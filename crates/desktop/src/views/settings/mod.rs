@@ -14,11 +14,12 @@ mod settings_tests;
 use std::collections::HashMap;
 
 use gpui::{
-    AppContext as _, Context, Entity, InteractiveElement, IntoElement, ParentElement,
-    Render, StatefulInteractiveElement, Styled, Subscription, Window, div,
-    prelude::FluentBuilder as _, px,
+    AppContext as _, Context, Entity, InteractiveElement, IntoElement, ParentElement, Render,
+    StatefulInteractiveElement, Styled, Subscription, Window, div, prelude::FluentBuilder as _, px,
 };
-use gpui_component::{Icon, IconName, h_flex, input::InputState, scroll::ScrollableElement as _, v_flex};
+use gpui_component::{
+    Icon, IconName, h_flex, input::InputState, scroll::ScrollableElement as _, v_flex,
+};
 use gpui_kit_assets::IconName as KitIcon;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -508,7 +509,8 @@ impl SettingsView {
                 .map(|inp| inp.read(cx).value().trim().to_owned())
                 .unwrap_or_default();
             if val.is_empty() {
-                self.credentials_feedback = Some(("Enter a key value before saving.".to_owned(), true));
+                self.credentials_feedback =
+                    Some(("Enter a key value before saving.".to_owned(), true));
                 cx.notify();
                 return;
             }
@@ -772,20 +774,12 @@ impl Render for SettingsView {
                     cx.notify();
                 }))
                 .child(
-                    h_flex()
-                        .items_center()
-                        .gap_2p5()
-                        .child(icon)
-                        .child(
-                            div()
-                                .text_size(TYPE_SECONDARY)
-                                .text_color(if selected {
-                                    rush.text
-                                } else {
-                                    rush.text_muted
-                                })
-                                .child(label),
-                        ),
+                    h_flex().items_center().gap_2p5().child(icon).child(
+                        div()
+                            .text_size(TYPE_SECONDARY)
+                            .text_color(if selected { rush.text } else { rush.text_muted })
+                            .child(label),
+                    ),
                 )
                 .when(show_dot, |this| {
                     this.child(
@@ -888,7 +882,8 @@ impl Render for SettingsView {
             .min_w_0()
             .h_full()
             .bg(rush.canvas)
-            .rounded_tl(crate::theme::RADIUS_WORK).rounded_bl(crate::theme::RADIUS_WORK)
+            .rounded_tl(crate::theme::RADIUS_WORK)
+            .rounded_bl(crate::theme::RADIUS_WORK)
             .overflow_y_scroll()
             .track_scroll(&self.page_scroll)
             .vertical_scrollbar(&self.page_scroll)

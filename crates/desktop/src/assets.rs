@@ -8,18 +8,12 @@ use gpui_kit_assets::AllAssets;
 
 /// Bundled RushDino icons, served at their `assets/` relative path.
 const RUSH_ICONS: &[(&str, &[u8])] = &[
-    (
-        HOUSE_FILL,
-        include_bytes!("../assets/icons/house-fill.svg"),
-    ),
+    (HOUSE_FILL, include_bytes!("../assets/icons/house-fill.svg")),
     (
         COLUMNS_3_FILL,
         include_bytes!("../assets/icons/columns-3-fill.svg"),
     ),
-    (
-        BOXES_FILL,
-        include_bytes!("../assets/icons/boxes-fill.svg"),
-    ),
+    (BOXES_FILL, include_bytes!("../assets/icons/boxes-fill.svg")),
     (BRAIN_FILL, include_bytes!("../assets/icons/brain-fill.svg")),
     (
         MESSAGES_SQUARE_FILL,
@@ -37,7 +31,10 @@ const RUSH_ICONS: &[(&str, &[u8])] = &[
         TRIANGLE_ALERT_FILL,
         include_bytes!("../assets/icons/triangle-alert-fill.svg"),
     ),
-    (CURSOR_FILL, include_bytes!("../assets/icons/cursor-fill.svg")),
+    (
+        CURSOR_FILL,
+        include_bytes!("../assets/icons/cursor-fill.svg"),
+    ),
     (
         CURSOR_OUTLINE,
         include_bytes!("../assets/icons/cursor-outline.svg"),
@@ -108,7 +105,10 @@ mod tests {
             assert!(bytes.starts_with(b"<svg"), "{path} is not an SVG");
         }
         let icon = RushAssets.load(APP_ICON).unwrap().expect(APP_ICON);
-        assert!(icon.starts_with(b"\x89PNG\r\n\x1a\n"), "{APP_ICON} is not a PNG");
+        assert!(
+            icon.starts_with(b"\x89PNG\r\n\x1a\n"),
+            "{APP_ICON} is not a PNG"
+        );
         assert!(RushAssets.load("icons/house.svg").unwrap().is_some());
     }
 }

@@ -23,9 +23,8 @@ async fn context_starts_at_its_cursor_and_a_model_switch_keeps_eight_user_turns(
                 .expect("save");
         }
     }
-    let ids = |messages: &[Message]| -> Vec<String> {
-        messages.iter().map(|m| m.id.clone()).collect()
-    };
+    let ids =
+        |messages: &[Message]| -> Vec<String> { messages.iter().map(|m| m.id.clone()).collect() };
 
     // First use binds the model and returns everything.
     let all = manager
@@ -35,11 +34,13 @@ async fn context_starts_at_its_cursor_and_a_model_switch_keeps_eight_user_turns(
     assert_eq!(all.len(), 24);
 
     // A cursor and summary from compaction: summary pair, then the cursor onward.
-    sqlx::query("UPDATE conversations SET context_start_id='m10-0', context_summary='earlier' WHERE id=?")
-        .bind(&conversation.id)
-        .execute(manager.pool.as_ref())
-        .await
-        .unwrap();
+    sqlx::query(
+        "UPDATE conversations SET context_start_id='m10-0', context_summary='earlier' WHERE id=?",
+    )
+    .bind(&conversation.id)
+    .execute(manager.pool.as_ref())
+    .await
+    .unwrap();
     let compacted = manager
         .context_messages(&conversation.id, "p/a")
         .await

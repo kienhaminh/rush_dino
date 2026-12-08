@@ -161,7 +161,10 @@ mod tests {
         assert_eq!(clipped, "hello ");
 
         redactor.update_secrets(vec!["new-rotated-secret".into()]);
-        assert_eq!(redactor.redact("old my-secret-value"), "old my-secret-value");
+        assert_eq!(
+            redactor.redact("old my-secret-value"),
+            "old my-secret-value"
+        );
         assert_eq!(
             redactor.redact("rotated new-rotated-secret"),
             "rotated [REDACTED:credential]"
@@ -190,9 +193,8 @@ mod tests {
             "tok_1234_extended".into(),
             "other-secret".into(),
         ]);
-        let out = redactor.redact(
-            "a=tok_1234_extended b=other-secret c=sk-abc123def456ghi789jkl012 d=tok_1234",
-        );
+        let out = redactor
+            .redact("a=tok_1234_extended b=other-secret c=sk-abc123def456ghi789jkl012 d=tok_1234");
         assert!(out.contains("a=[REDACTED:credential]"), "{out}");
         assert!(out.contains("b=[REDACTED:credential]"), "{out}");
         assert!(out.contains("c=[REDACTED:api_key:sha256:"), "{out}");

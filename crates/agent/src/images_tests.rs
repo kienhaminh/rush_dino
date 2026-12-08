@@ -123,11 +123,9 @@ async fn fenced_calls_save_in_space_and_unfenced_calls_keep_default() {
             .await
             .unwrap();
         assert_eq!(image.path.parent(), Some(root.as_path()));
-        assert!(
-            std::fs::read(image.path)
-                .unwrap()
-                .starts_with(b"\x89PNG\r\n\x1a\n")
-        );
+        assert!(std::fs::read(image.path)
+            .unwrap()
+            .starts_with(b"\x89PNG\r\n\x1a\n"));
     }
     let image = images.generate(image_request("codex"), None).await.unwrap();
     assert_eq!(
@@ -156,12 +154,10 @@ async fn retired_or_replaced_space_does_not_receive_image() {
     rushdino_common::db::run_migrations(&pool).await.unwrap();
     let images = ImageGenerator::new(None, dir.path().join("images"))
         .with_image_broker(Arc::new(ImageBroker(SaveAction::Retire(pool, mission))));
-    assert!(
-        images
-            .generate(image_request("codex"), Some(&caller))
-            .await
-            .is_err()
-    );
+    assert!(images
+        .generate(image_request("codex"), Some(&caller))
+        .await
+        .is_err());
     assert_eq!(std::fs::read_dir(&root).unwrap().count(), 0);
     assert!(!dir.path().join("images").exists());
 
@@ -177,12 +173,10 @@ async fn retired_or_replaced_space_does_not_receive_image() {
             mission_id: Some("image-replace-test".into()),
             ..caller
         };
-        assert!(
-            images
-                .generate(image_request("codex"), Some(&caller))
-                .await
-                .is_err()
-        );
+        assert!(images
+            .generate(image_request("codex"), Some(&caller))
+            .await
+            .is_err());
         assert_eq!(std::fs::read_dir(elsewhere).unwrap().count(), 0);
         assert_eq!(
             std::fs::read_dir(root.with_extension("moved"))
@@ -199,11 +193,9 @@ fn image_save_does_not_replace_existing_file() {
     let destination = super::ImageDestination::new(dir.path(), None).unwrap();
     let path = dir.path().join("existing.png");
     std::fs::write(&path, b"original").unwrap();
-    assert!(
-        destination
-            .save_new("existing.png", b"replacement")
-            .is_err()
-    );
+    assert!(destination
+        .save_new("existing.png", b"replacement")
+        .is_err());
     assert_eq!(std::fs::read(path).unwrap(), b"original");
 }
 

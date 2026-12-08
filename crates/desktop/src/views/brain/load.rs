@@ -32,16 +32,16 @@ impl AppState {
             },
             move |s,
                   (
-                      records,
-                      pins,
-                      changes,
-                      skills,
-                      skill_proposals,
-                      health,
-                      sim,
-                      agenda,
-                      briefs,
-                  ),
+                records,
+                pins,
+                changes,
+                skills,
+                skill_proposals,
+                health,
+                sim,
+                agenda,
+                briefs,
+            ),
                   _| {
                 if !s.brain.is_current(generation) {
                     return;
@@ -69,7 +69,10 @@ impl AppState {
             cx.notify();
             return;
         };
-        if matches!(self.brain.proposal_action.get(&id), Some(UndoState::Pending)) {
+        if matches!(
+            self.brain.proposal_action.get(&id),
+            Some(UndoState::Pending)
+        ) {
             return;
         }
         self.brain
@@ -87,7 +90,9 @@ impl AppState {
                 }
                 Err(err) => {
                     let message = proposal_error(err.status_code, &err.message);
-                    s.brain.proposal_action.insert(id, UndoState::Failed(message));
+                    s.brain
+                        .proposal_action
+                        .insert(id, UndoState::Failed(message));
                 }
             },
         );
@@ -103,7 +108,10 @@ impl AppState {
             cx.notify();
             return;
         };
-        if matches!(self.brain.proposal_action.get(&id), Some(UndoState::Pending)) {
+        if matches!(
+            self.brain.proposal_action.get(&id),
+            Some(UndoState::Pending)
+        ) {
             return;
         }
         self.brain
@@ -121,7 +129,9 @@ impl AppState {
                 }
                 Err(err) => {
                     let message = proposal_error(err.status_code, &err.message);
-                    s.brain.proposal_action.insert(id, UndoState::Failed(message));
+                    s.brain
+                        .proposal_action
+                        .insert(id, UndoState::Failed(message));
                 }
             },
         );
@@ -195,7 +205,10 @@ impl AppState {
         cx.notify();
         self.spawn_tokio(
             cx,
-            async move { api.enqueue_brain_agenda(&gap_key, &scope, &query, &summary).await },
+            async move {
+                api.enqueue_brain_agenda(&gap_key, &scope, &query, &summary)
+                    .await
+            },
             move |s, result, cx| match result {
                 Ok(_) => {
                     s.brain.agenda_enqueue = Some(UndoState::Done);

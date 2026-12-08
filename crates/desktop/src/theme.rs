@@ -2,13 +2,14 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, App, BoxShadow, Div, ElementId, Entity, Global, Hsla, InteractiveElement, IntoElement,
-    ParentElement, Pixels, SharedString, StatefulInteractiveElement, Styled, Window,
+    AnyElement, App, BoxShadow, Div, ElementId, Entity, Global, Hsla, InteractiveElement,
+    IntoElement, ParentElement, Pixels, SharedString, StatefulInteractiveElement, Styled, Window,
     WindowAppearance, div, prelude::FluentBuilder as _, px, rgb,
 };
 use gpui_base::{Easing, Spring};
 use gpui_component::{
-    Colorize as _, Icon, IconName, MotionTokens, Sizable, Size, Theme as ComponentTheme, ThemeColor, ThemeMode,
+    Colorize as _, Icon, IconName, MotionTokens, Sizable, Size, Theme as ComponentTheme,
+    ThemeColor, ThemeMode,
     button::{Button, ButtonVariants},
     dialog::DialogEntrance,
     h_flex,
@@ -280,8 +281,16 @@ pub fn hex(value: u32) -> Hsla {
 impl RushTheme {
     /// Surface and selection ring for the avatar picker popover.
     pub fn bot_avatar_picker(self) -> Self {
-        let raised = if self.is_dark { LINEAR_SURFACE_3 } else { LINEAR_INVERSE_SURFACE_1 };
-        Self { raised: hex(raised), accent: hex(LINEAR_PRIMARY), ..self }
+        let raised = if self.is_dark {
+            LINEAR_SURFACE_3
+        } else {
+            LINEAR_INVERSE_SURFACE_1
+        };
+        Self {
+            raised: hex(raised),
+            accent: hex(LINEAR_PRIMARY),
+            ..self
+        }
     }
 
     pub fn global(cx: &App) -> &Self {
@@ -864,17 +873,26 @@ pub fn page_content_padding(window: &Window) -> Pixels {
 
 /// Titles sharing a compact toolbar with window controls.
 pub fn toolbar_title<T: Styled>(element: T) -> T {
-    element.text_size(TYPE_HEADLINE).line_height(px(20.0)).font_weight(gpui::FontWeight::MEDIUM)
+    element
+        .text_size(TYPE_HEADLINE)
+        .line_height(px(20.0))
+        .font_weight(gpui::FontWeight::MEDIUM)
 }
 
 /// Standalone page titles above a reading or settings column.
 pub fn page_title<T: Styled>(element: T) -> T {
-    element.text_size(TYPE_TITLE).line_height(px(26.0)).font_weight(gpui::FontWeight::MEDIUM)
+    element
+        .text_size(TYPE_TITLE)
+        .line_height(px(26.0))
+        .font_weight(gpui::FontWeight::MEDIUM)
 }
 
 /// Headings introducing a group of related items.
 pub fn section_heading<T: Styled>(element: T) -> T {
-    element.text_size(TYPE_SECONDARY).line_height(px(18.0)).font_weight(gpui::FontWeight::MEDIUM)
+    element
+        .text_size(TYPE_SECONDARY)
+        .line_height(px(18.0))
+        .font_weight(gpui::FontWeight::MEDIUM)
 }
 
 /// A custom input frame. Reserve its edge at rest and paint it when the editor has focus.
@@ -896,9 +914,9 @@ impl<T: Styled + IntoElement + 'static> EmbeddedField<T> {
 impl<T: Styled + IntoElement + 'static> gpui::RenderOnce for EmbeddedField<T> {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let focused = self.editor.focus_handle(cx).is_focused(window);
-        self.frame
-            .border_1()
-            .when(focused, |frame| frame.border_color(cx.rush_theme().border_strong))
+        self.frame.border_1().when(focused, |frame| {
+            frame.border_color(cx.rush_theme().border_strong)
+        })
     }
 }
 
@@ -919,7 +937,11 @@ pub fn embedded_search(editor: &Entity<InputState>, rush: &RushTheme) -> Input {
         .appearance(false)
         .cleanable(true)
         .rounded(RADIUS_SM)
-        .prefix(Icon::new(IconName::Search).size(px(14.0)).text_color(rush.icon))
+        .prefix(
+            Icon::new(IconName::Search)
+                .size(px(14.0))
+                .text_color(rush.icon),
+        )
 }
 
 /// Single-line field or select in the `sm` tier (24px, 5px corners, 12px text), for rows of
@@ -1224,7 +1246,9 @@ impl<T: Copy + PartialEq + 'static> gpui::RenderOnce for SegmentedControl<T> {
         let disabled = self.disabled;
         let fill = self.fill;
         let focus = window
-            .use_keyed_state(ElementId::from(self.id_prefix), cx, |_, cx| cx.focus_handle())
+            .use_keyed_state(ElementId::from(self.id_prefix), cx, |_, cx| {
+                cx.focus_handle()
+            })
             .read(cx)
             .clone();
         let focused = !disabled && focus.is_focused(window);
@@ -1243,14 +1267,15 @@ impl<T: Copy + PartialEq + 'static> gpui::RenderOnce for SegmentedControl<T> {
             .when(!disabled, |this| {
                 let on_select = self.on_select.clone();
                 let values = values.clone();
-                this.track_focus(&focus.clone().tab_stop(true))
-                    .on_key_down(move |event: &gpui::KeyDownEvent, window, cx| {
+                this.track_focus(&focus.clone().tab_stop(true)).on_key_down(
+                    move |event: &gpui::KeyDownEvent, window, cx| {
                         let key = event.keystroke.key.as_str();
                         if let Some(next) = segment_key_target(values.len(), current, key) {
                             cx.stop_propagation();
                             on_select(values[next], window, cx);
                         }
-                    })
+                    },
+                )
             })
             .when(focused, |this| this.focus_ring_style(window, cx));
 
@@ -1280,9 +1305,7 @@ impl<T: Copy + PartialEq + 'static> gpui::RenderOnce for SegmentedControl<T> {
                     .when(!is_selected, |this| this.text_color(rush.text_muted))
                     .when(!disabled, |this| {
                         this.cursor_pointer()
-                            .when(!is_selected, |this| {
-                                this.hover(|s| s.text_color(rush.text))
-                            })
+                            .when(!is_selected, |this| this.hover(|s| s.text_color(rush.text)))
                             .on_click(move |_, window, cx| {
                                 focus.focus(window, cx);
                                 handler(value, window, cx);

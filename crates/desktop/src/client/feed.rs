@@ -470,62 +470,69 @@ impl ConversationFeed {
             None
         };
 
-        let (new_cursor, new_state, mut runs, removed_runs, older_cursor, is_snapshot, committed_assistant_message) =
-            match update {
-                ConversationUpdates::Snapshot {
+        let (
+            new_cursor,
+            new_state,
+            mut runs,
+            removed_runs,
+            older_cursor,
+            is_snapshot,
+            committed_assistant_message,
+        ) = match update {
+            ConversationUpdates::Snapshot {
+                cursor,
+                messages,
+                older_cursor,
+                state,
+                ..
+            } => {
+                if let Some(entries) = next_entries.as_mut() {
+                    for entry in messages {
+                        entries.insert(entry.message.id.clone(), entry);
+                    }
+                }
+                (
                     cursor,
-                    messages,
+                    state,
+                    Vec::new(),
+                    HashSet::new(),
                     older_cursor,
-                    state,
-                    ..
-                } => {
-                    if let Some(entries) = next_entries.as_mut() {
-                        for entry in messages {
-                            entries.insert(entry.message.id.clone(), entry);
-                        }
+                    true,
+                    false,
+                )
+            }
+            ConversationUpdates::Delta {
+                cursor,
+                upserts,
+                removed_message_ids,
+                run_upserts,
+                removed_run_ids,
+                state,
+                ..
+            } => {
+                let has_assistant_upsert = upserts.iter().any(|entry| {
+                    entry.message.role == ChatRole::Assistant
+                        && !entry.message.content.trim().is_empty()
+                });
+                if let Some(entries) = next_entries.as_mut() {
+                    for id in removed_message_ids {
+                        entries.remove(&id);
                     }
-                    (
-                        cursor,
-                        state,
-                        Vec::new(),
-                        HashSet::new(),
-                        older_cursor,
-                        true,
-                        false,
-                    )
+                    for entry in upserts {
+                        entries.insert(entry.message.id.clone(), entry);
+                    }
                 }
-                ConversationUpdates::Delta {
+                (
                     cursor,
-                    upserts,
-                    removed_message_ids,
-                    run_upserts,
-                    removed_run_ids,
                     state,
-                    ..
-                } => {
-                    let has_assistant_upsert = upserts.iter().any(|entry| {
-                        entry.message.role == ChatRole::Assistant
-                            && !entry.message.content.trim().is_empty()
-                    });
-                    if let Some(entries) = next_entries.as_mut() {
-                        for id in removed_message_ids {
-                            entries.remove(&id);
-                        }
-                        for entry in upserts {
-                            entries.insert(entry.message.id.clone(), entry);
-                        }
-                    }
-                    (
-                        cursor,
-                        state,
-                        run_upserts,
-                        removed_run_ids.into_iter().collect::<HashSet<_>>(),
-                        None,
-                        false,
-                        has_assistant_upsert,
-                    )
-                }
-            };
+                    run_upserts,
+                    removed_run_ids.into_iter().collect::<HashSet<_>>(),
+                    None,
+                    false,
+                    has_assistant_upsert,
+                )
+            }
+        };
 
         let (observed_ids, existing_active_id) = {
             let g = inner.lock().await;
@@ -643,7 +650,11 @@ mod tests {
         let (feed, _rx) = ConversationFeed::start(&rt, api, "desktop");
         {
             let tasks = feed.tasks.lock().expect("tasks mutex");
-            assert_eq!(tasks.len(), 3, "start() must register all tasks synchronously");
+            assert_eq!(
+                tasks.len(),
+                3,
+                "start() must register all tasks synchronously"
+            );
         }
 
         rt.block_on(feed.stop());

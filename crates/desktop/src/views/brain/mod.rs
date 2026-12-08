@@ -34,8 +34,8 @@ use crate::shell::page_sidebar::{
 use crate::shell::{WINDOW_HEADER_HEIGHT, window_drag};
 use crate::state::{AppState, NavSection};
 use crate::theme::{
-    ActiveRushTheme as _, EmbeddedField, PAGE_SIDEBAR_WIDTH, RADIUS_SM, RushTheme, TYPE_BODY, TYPE_MICRO,
-    TYPE_SECONDARY, embedded_search,
+    ActiveRushTheme as _, EmbeddedField, PAGE_SIDEBAR_WIDTH, RADIUS_SM, RushTheme, TYPE_BODY,
+    TYPE_MICRO, TYPE_SECONDARY, embedded_search,
 };
 
 /// Inspector width (mock `.br-ins`).
@@ -104,8 +104,9 @@ pub struct BrainView {
 impl BrainView {
     pub fn new(app_state: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search memories"));
-        let agenda_scope =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Scope (e.g. skill:deploy-sop or main)"));
+        let agenda_scope = cx.new(|cx| {
+            InputState::new(window, cx).placeholder("Scope (e.g. skill:deploy-sop or main)")
+        });
         let agenda_query =
             cx.new(|cx| InputState::new(window, cx).placeholder("Focused web search query"));
         let agenda_summary =
@@ -355,7 +356,11 @@ impl BrainView {
 
     /// The notch keeps Show sidebar, and Search where the tab has something to search.
     fn notch_buttons(&self) -> usize {
-        if self.tab == BrainTab::Knowledge { 1 } else { 2 }
+        if self.tab == BrainTab::Knowledge {
+            1
+        } else {
+            2
+        }
     }
 
     fn render_side(
@@ -405,7 +410,11 @@ impl BrainView {
             .w(px(PAGE_SIDEBAR_WIDTH))
             .h_full()
             .flex_shrink_0()
-            .child(sidebar_header_with("brain-side-header", header_buttons, window))
+            .child(sidebar_header_with(
+                "brain-side-header",
+                header_buttons,
+                window,
+            ))
             .when(self.search_shown(), |this| {
                 this.child(div().px(px(10.0)).pb_3().child(self.search_field(rush)))
             })
@@ -486,7 +495,11 @@ fn side_row(
         .rounded(RADIUS_SM)
         .cursor_pointer()
         .text_size(TYPE_SECONDARY)
-        .text_color(if selected { rush.text } else { rush.text_subtle })
+        .text_color(if selected {
+            rush.text
+        } else {
+            rush.text_subtle
+        })
         .when(selected, |this| this.font_weight(FontWeight::MEDIUM))
         .hover(|s| s.bg(rush.fill).text_color(rush.text))
         .active(|s| s.bg(rush.selection))
@@ -521,7 +534,11 @@ impl Render for BrainView {
                 .map(|a| a.name.clone())
                 .filter(|n| !n.trim().is_empty())
                 .unwrap_or_else(|| "Dino".to_owned());
-            let projects = s.spaces.list.iter().map(|space| (space.id.clone(), space.name.clone()));
+            let projects = s
+                .spaces
+                .list
+                .iter()
+                .map(|space| (space.id.clone(), space.name.clone()));
             let names = ScopeNames::new(
                 projects,
                 agents.iter().map(|a| (a.id.clone(), a.name.clone())),
@@ -561,7 +578,9 @@ impl Render for BrainView {
                 .child(div().flex_1().min_h_0().child(parts::knowledge_empty(rush)))
                 .into_any_element(),
             BrainTab::Skills => skills::render(self, &data, &context, floating, rush, window, cx),
-            BrainTab::Learning => learning::render(self, &data, &context, floating, rush, window, cx),
+            BrainTab::Learning => {
+                learning::render(self, &data, &context, floating, rush, window, cx)
+            }
         };
         // A selection that no longer exists (undone, reloaded away) closes the inspector.
         if self.selected.is_some() && !self.selection_exists(cx) {
@@ -572,7 +591,8 @@ impl Render for BrainView {
         if self.tab != BrainTab::Knowledge {
             notch.push(self.search_button("brain-notch-search", cx));
         }
-        let sidebar = (!collapsed).then(|| self.render_side(&data, &context.names, rush, window, cx));
+        let sidebar =
+            (!collapsed).then(|| self.render_side(&data, &context.names, rush, window, cx));
 
         div()
             .id("brain")

@@ -50,11 +50,7 @@ pub(crate) fn build_indexed_models(models: &[AvailableModel]) -> Vec<IndexedMode
         .iter()
         .map(|m| {
             let label = m.label();
-            let search_key = format!(
-                "{}\0{}",
-                m.id.to_lowercase(),
-                label.to_lowercase()
-            );
+            let search_key = format!("{}\0{}", m.id.to_lowercase(), label.to_lowercase());
             IndexedModel {
                 id: m.id.clone(),
                 label: SharedString::from(label),
@@ -138,8 +134,7 @@ impl ModelPicker {
     fn browse(&mut self, profile_id: String, window: &mut Window, cx: &mut Context<Self>) {
         self.browsing = Some(profile_id);
         self.list_scroll.scroll_to_item(0, ScrollStrategy::Top);
-        self.search
-            .update(cx, |s, cx| s.set_value("", window, cx));
+        self.search.update(cx, |s, cx| s.set_value("", window, cx));
         cx.notify();
     }
 
@@ -167,7 +162,8 @@ impl ModelPicker {
         }
         if catalog_changed || self.cached_query != query_lower {
             self.cached_query = query_lower.to_owned();
-            self.cached_filtered = Arc::new(filter_indexed_models(&self.cached_models, query_lower));
+            self.cached_filtered =
+                Arc::new(filter_indexed_models(&self.cached_models, query_lower));
         }
     }
 
@@ -175,7 +171,10 @@ impl ModelPicker {
     /// does not offer (web `handleModelChange`).
     fn pick(&mut self, choice: (String, String), window: &mut Window, cx: &mut Context<Self>) {
         let state = self.app_state.read(cx);
-        let agent_id = state.active_bot_id.clone().unwrap_or_else(|| "main".to_owned());
+        let agent_id = state
+            .active_bot_id
+            .clone()
+            .unwrap_or_else(|| "main".to_owned());
         let saved_effort = state
             .agents
             .iter()
@@ -200,7 +199,10 @@ impl Render for ModelPicker {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let rush = *cx.rush_theme();
         let state = self.app_state.read(cx);
-        let agent_id = state.active_bot_id.clone().unwrap_or_else(|| "main".to_owned());
+        let agent_id = state
+            .active_bot_id
+            .clone()
+            .unwrap_or_else(|| "main".to_owned());
         let agent = state.agents.iter().find(|a| a.id == agent_id);
         let non_empty = |v: Option<&String>| v.filter(|s| !s.trim().is_empty()).cloned();
         let chosen_model = agent.and_then(|a| {
@@ -273,9 +275,9 @@ impl Render for ModelPicker {
                                 .into_any_element()
                         }),
                     )
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.browse(id.clone(), window, cx)
-                    })),
+                    .on_click(
+                        cx.listener(move |this, _, window, cx| this.browse(id.clone(), window, cx)),
+                    ),
             );
         }
 
@@ -317,9 +319,11 @@ impl Render for ModelPicker {
                                             .tooltip(move |window, cx| {
                                                 Tooltip::new(tooltip_id.clone()).build(window, cx)
                                             })
-                                            .on_click(cx.listener(move |this, _, window, cx| {
-                                                this.pick(choice.clone(), window, cx)
-                                            })),
+                                            .on_click(
+                                                cx.listener(move |this, _, window, cx| {
+                                                    this.pick(choice.clone(), window, cx)
+                                                }),
+                                            ),
                                         )
                                     })
                                     .collect()
@@ -419,7 +423,11 @@ impl Render for ModelPicker {
                                 });
                                 this.set_open(false, window, cx);
                             }))
-                            .child(Icon::new(IconName::Settings).size(px(14.0)).text_color(rush.icon))
+                            .child(
+                                Icon::new(IconName::Settings)
+                                    .size(px(14.0))
+                                    .text_color(rush.icon),
+                            )
                             .child("Manage providers"),
                     ),
             )
@@ -473,7 +481,11 @@ fn model_row(
         .when(free, |this| this.child(free_tag(rush)))
         .child(div().flex_1())
         .when(checked, |this| {
-            this.child(Icon::new(IconName::Check).size(px(16.0)).text_color(rush.text))
+            this.child(
+                Icon::new(IconName::Check)
+                    .size(px(16.0))
+                    .text_color(rush.text),
+            )
         })
 }
 
@@ -562,10 +574,16 @@ fn effort_row(
                     ),
             )
             .child(
-                segmented("model-picker-effort", &options, selected, &rush, move |index, _, cx| {
-                    let patch = AgentSetupPatch::effort(&agent_id, &efforts[index]);
-                    app_state.update(cx, |s, cx| s.update_bot_setup(patch, cx));
-                })
+                segmented(
+                    "model-picker-effort",
+                    &options,
+                    selected,
+                    &rush,
+                    move |index, _, cx| {
+                        let patch = AgentSetupPatch::effort(&agent_id, &efforts[index]);
+                        app_state.update(cx, |s, cx| s.update_bot_setup(patch, cx));
+                    },
+                )
                 .fill(true),
             )
             .into_any_element(),

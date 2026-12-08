@@ -9,14 +9,14 @@ use std::{
     time::Duration,
 };
 
-use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
+use base64::Engine as _;
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 use rushdino_common::{
-    AppError, Result, provider_failure::ProviderFailure, service_usage::ServiceUsageStore,
+    provider_failure::ProviderFailure, service_usage::ServiceUsageStore, AppError, Result,
 };
 
 use crate::{

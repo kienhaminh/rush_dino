@@ -11,7 +11,9 @@ use std::{
 };
 
 use rushdino_common::{init, AppError, Result};
-use rushdino_security::confinement::{compile_with, sandbox_command, Allowances, DomainGrant, SANDBOX_EXEC};
+use rushdino_security::confinement::{
+    compile_with, sandbox_command, Allowances, DomainGrant, SANDBOX_EXEC,
+};
 use serde_json::Value;
 use tokio::{
     io::{AsyncRead, AsyncReadExt},
@@ -210,11 +212,7 @@ pub(crate) struct BoundedJsonLines<R> {
 }
 
 impl<R: AsyncRead + Unpin> BoundedJsonLines<R> {
-    pub(crate) fn new(
-        reader: R,
-        max_line_bytes: usize,
-        max_total_bytes: Option<usize>,
-    ) -> Self {
+    pub(crate) fn new(reader: R, max_line_bytes: usize, max_total_bytes: Option<usize>) -> Self {
         Self {
             reader,
             chunk: vec![0u8; 16 * 1024].into_boxed_slice(),

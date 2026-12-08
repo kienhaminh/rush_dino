@@ -14,11 +14,8 @@ use rushdino_security::taint::TaintLevel;
 use tokio::sync::mpsc;
 
 use crate::{
-    react_loop::StreamingEvent,
-    react_loop_guard::TurnGuard,
-    runtime_context::ToolExecutionContext,
-    tool_contract::ToolInvocation,
-    tool_orchestrator::execute_invocation,
+    react_loop::StreamingEvent, react_loop_guard::TurnGuard, runtime_context::ToolExecutionContext,
+    tool_contract::ToolInvocation, tool_orchestrator::execute_invocation,
     tool_registry::ToolRegistry,
 };
 
@@ -183,7 +180,9 @@ pub(crate) async fn dispatch_tool_calls(
     }
 
     // Append normally executed tool results.
-    for outcome in crate::tracing::scope::within(trace, run_in_call_order(futures, concurrency_safe)).await {
+    for outcome in
+        crate::tracing::scope::within(trace, run_in_call_order(futures, concurrency_safe)).await
+    {
         let call_id = outcome.invocation.call_id;
         let tool_name = outcome.invocation.tool_name;
         let arguments = outcome.invocation.arguments;
@@ -209,7 +208,10 @@ pub(crate) async fn dispatch_tool_calls(
                 guard.record_failure(&tool_name, kind);
                 match crate::tool_call_metrics::next_step(kind) {
                     Some(step) => {
-                        format!("[tool_error:{tool_name}] {kind}: {}\nNext: {step}", outcome.output)
+                        format!(
+                            "[tool_error:{tool_name}] {kind}: {}\nNext: {step}",
+                            outcome.output
+                        )
                     }
                     None => format!("[tool_error:{tool_name}] {}", outcome.output),
                 }

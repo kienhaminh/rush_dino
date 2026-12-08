@@ -45,7 +45,11 @@ impl MetricsTab {
 
 /// The tab on screen: a hidden tab (Developer mode off) shows Overview.
 pub fn visible_tab(chosen: MetricsTab, developer_mode: bool) -> MetricsTab {
-    if developer_mode { chosen } else { MetricsTab::Overview }
+    if developer_mode {
+        chosen
+    } else {
+        MetricsTab::Overview
+    }
 }
 
 fn query<K: AsRef<str>, V: AsRef<str>>(pairs: &[(K, V)]) -> String {
@@ -100,7 +104,10 @@ pub const CACHE_TRUNCATED: &str =
 
 pub fn cache_path(range: MetricsRange, tz_offset_minutes: i32, conversation: &str) -> String {
     let offset = tz_offset_minutes.to_string();
-    let mut pairs = vec![("range", range.as_str()), ("tzOffsetMinutes", offset.as_str())];
+    let mut pairs = vec![
+        ("range", range.as_str()),
+        ("tzOffsetMinutes", offset.as_str()),
+    ];
     if !conversation.is_empty() {
         pairs.push(("conversationId", conversation));
     }
@@ -108,7 +115,11 @@ pub fn cache_path(range: MetricsRange, tz_offset_minutes: i32, conversation: &st
 }
 
 pub fn conversation_title(c: &CacheConversation) -> String {
-    if c.title.trim().is_empty() { "Untitled conversation".to_owned() } else { c.title.clone() }
+    if c.title.trim().is_empty() {
+        "Untitled conversation".to_owned()
+    } else {
+        c.title.clone()
+    }
 }
 
 impl PromptCacheReport {
@@ -257,7 +268,11 @@ pub const BREAKDOWN_ZERO: &str =
     "Prompt breakdowns were recorded, with zero tokens across the selected parts.";
 
 pub fn breakdown_note(by: GroupBy) -> String {
-    let utc = if by == GroupBy::Day { "Day groups use UTC. " } else { "" };
+    let utc = if by == GroupBy::Day {
+        "Day groups use UTC. "
+    } else {
+        ""
+    };
     format!(
         "{utc}Mean prompt breakdown is estimated per call; totals multiply each mean by its group’s call count. Skill and agent indexes are part of L2 slow."
     )
@@ -265,16 +280,27 @@ pub fn breakdown_note(by: GroupBy) -> String {
 
 /// `/api/metrics/compare?from=…&groupBy=…` (Breakdown, and the Compare value lists).
 pub fn groups_path(from: &str, by: &str) -> String {
-    format!("/api/metrics/compare?{}", query(&[("from", from), ("groupBy", by)]))
+    format!(
+        "/api/metrics/compare?{}",
+        query(&[("from", from), ("groupBy", by)])
+    )
 }
 
 pub fn has_breakdown(groups: &[CohortGroup]) -> bool {
-    groups.iter().any(|g| g.figures.calls > 0.0 && !g.figures.mean_prompt_breakdown.is_empty())
+    groups
+        .iter()
+        .any(|g| g.figures.calls > 0.0 && !g.figures.mean_prompt_breakdown.is_empty())
 }
 
 /// One prompt part's tokens in one group: its mean per call times the group's calls.
 pub fn group_part_tokens(group: &CohortGroup, part: &str) -> f64 {
-    group.figures.mean_prompt_breakdown.get(part).copied().unwrap_or(0.0) * group.figures.calls
+    group
+        .figures
+        .mean_prompt_breakdown
+        .get(part)
+        .copied()
+        .unwrap_or(0.0)
+        * group.figures.calls
 }
 
 /// Each part's total over all groups, in `PROMPT_PARTS` order.
@@ -332,7 +358,11 @@ impl Dimension {
 
     /// How a recorded value reads in the picker (purposes are labelled).
     pub fn value_label(self, value: &str) -> String {
-        if self == Self::Purpose { label(value) } else { value.to_owned() }
+        if self == Self::Purpose {
+            label(value)
+        } else {
+            value.to_owned()
+        }
     }
 }
 
@@ -354,7 +384,9 @@ impl CohortFilter {
     }
 
     pub fn is_empty(&self) -> bool {
-        [&self.model, &self.agent, &self.purpose].iter().all(|v| v.trim().is_empty())
+        [&self.model, &self.agent, &self.purpose]
+            .iter()
+            .all(|v| v.trim().is_empty())
     }
 }
 
@@ -370,7 +402,11 @@ pub fn compare_ready(a: &CohortFilter, b: &CohortFilter) -> bool {
 pub fn compare_path(from: &str, a: &CohortFilter, b: &CohortFilter) -> String {
     let mut pairs = vec![("from".to_owned(), from)];
     for (prefix, c) in [("a.", a), ("b.", b)] {
-        for (key, value) in [("model", &c.model), ("botId", &c.agent), ("purpose", &c.purpose)] {
+        for (key, value) in [
+            ("model", &c.model),
+            ("botId", &c.agent),
+            ("purpose", &c.purpose),
+        ] {
             pairs.push((format!("{prefix}{key}"), value.as_str()));
         }
     }
@@ -379,7 +415,11 @@ pub fn compare_path(from: &str, a: &CohortFilter, b: &CohortFilter) -> String {
 
 /// The recorded values one dimension offers, from its groups (empty keys dropped).
 pub fn catalog_values(groups: &[CohortGroup]) -> Vec<String> {
-    groups.iter().filter_map(|g| g.key.clone()).filter(|k| !k.is_empty()).collect()
+    groups
+        .iter()
+        .filter_map(|g| g.key.clone())
+        .filter(|k| !k.is_empty())
+        .collect()
 }
 
 /// Whether a change in a compare row is better, worse or neither.
@@ -403,7 +443,11 @@ fn signed(v: f64, digits: usize) -> String {
     if v == 0.0 {
         return "0".to_owned();
     }
-    let abs = if digits == 0 { number(Some(v.abs().round())) } else { number(Some(v.abs())) };
+    let abs = if digits == 0 {
+        number(Some(v.abs().round()))
+    } else {
+        number(Some(v.abs()))
+    };
     format!("{}{abs}", if v > 0.0 { "+" } else { "−" })
 }
 
@@ -422,8 +466,20 @@ fn change(delta: Option<f64>, better: Better) -> Change {
     match (delta, better) {
         (None, _) | (_, Better::Neither) => Change::Neutral,
         (Some(0.0), _) => Change::Neutral,
-        (Some(d), Better::Lower) => if d < 0.0 { Change::Better } else { Change::Worse },
-        (Some(d), Better::Higher) => if d > 0.0 { Change::Better } else { Change::Worse },
+        (Some(d), Better::Lower) => {
+            if d < 0.0 {
+                Change::Better
+            } else {
+                Change::Worse
+            }
+        }
+        (Some(d), Better::Higher) => {
+            if d > 0.0 {
+                Change::Better
+            } else {
+                Change::Worse
+            }
+        }
     }
 }
 
@@ -437,44 +493,175 @@ pub fn compare_rows(a: &CohortFigures, b: &CohortFigures, d: &CohortDelta) -> Ve
         if v == 0.0 {
             money(Some(0.0))
         } else {
-            format!("{}{}", if v > 0.0 { "+" } else { "−" }, money(Some(v.abs() / 1_000_000.0)))
+            format!(
+                "{}{}",
+                if v > 0.0 { "+" } else { "−" },
+                money(Some(v.abs() / 1_000_000.0))
+            )
         }
     });
-    let dur_delta = opt(|v| if v == 0.0 { "0 ms".to_owned() } else { format!("{} ms", signed(v, 0)) });
+    let dur_delta = opt(|v| {
+        if v == 0.0 {
+            "0 ms".to_owned()
+        } else {
+            format!("{} ms", signed(v, 0))
+        }
+    });
     let dec_delta = opt(|v| signed(v, 1));
     type Fmt<'a> = &'a dyn Fn(Option<f64>) -> String;
-    let row = |l: &str, av: Option<f64>, bv: Option<f64>, dv: Option<f64>, f: Fmt, fd: Fmt, better| CompareRow {
-        label: l.to_owned(),
-        a: f(av),
-        b: f(bv),
-        delta: fd(dv),
-        change: change(dv, better),
-    };
+    let row =
+        |l: &str, av: Option<f64>, bv: Option<f64>, dv: Option<f64>, f: Fmt, fd: Fmt, better| {
+            CompareRow {
+                label: l.to_owned(),
+                a: f(av),
+                b: f(bv),
+                delta: fd(dv),
+                change: change(dv, better),
+            }
+        };
     let (at, bt, dt) = (&a.tokens_per_turn, &b.tokens_per_turn, &d.tokens_per_turn);
     let mut rows = vec![
-        row("Turns", Some(a.turns), Some(b.turns), d.turns, &count, &tokens_delta, Better::Neither),
-        row("LLM calls", Some(a.calls), Some(b.calls), d.calls, &count, &tokens_delta, Better::Neither),
-        row("Prompt / turn", at.prompt, bt.prompt, dt.prompt, &count, &tokens_delta, Better::Lower),
-        row("Completion / turn", at.completion, bt.completion, dt.completion, &count, &tokens_delta, Better::Lower),
-        row("Cache read / turn", at.cache_read, bt.cache_read, dt.cache_read, &count, &tokens_delta, Better::Higher),
-        row("Cache write / turn", at.cache_write, bt.cache_write, dt.cache_write, &count, &tokens_delta, Better::Neither),
-        row("Cache hit rate", a.cache_hit_rate, b.cache_hit_rate, d.cache_hit_rate, &percent, &rate_delta, Better::Higher),
-        row("Cost / turn", a.cost_per_turn_micro_usd, b.cost_per_turn_micro_usd, d.cost_per_turn_micro_usd, &cost, &cost_delta, Better::Lower),
-        row("Latency p50", a.latency_p50_ms, b.latency_p50_ms, d.latency_p50_ms, &duration, &dur_delta, Better::Lower),
-        row("Latency p95", a.latency_p95_ms, b.latency_p95_ms, d.latency_p95_ms, &duration, &dur_delta, Better::Lower),
-        row("LLM iterations / turn", a.llm_iterations_per_turn, b.llm_iterations_per_turn, d.llm_iterations_per_turn, &count, &dec_delta, Better::Lower),
-        row("Tool calls / turn", a.tool_calls_per_turn, b.tool_calls_per_turn, d.tool_calls_per_turn, &count, &dec_delta, Better::Lower),
-        row("Failure rate", a.failure_rate, b.failure_rate, d.failure_rate, &percent, &rate_delta, Better::Lower),
+        row(
+            "Turns",
+            Some(a.turns),
+            Some(b.turns),
+            d.turns,
+            &count,
+            &tokens_delta,
+            Better::Neither,
+        ),
+        row(
+            "LLM calls",
+            Some(a.calls),
+            Some(b.calls),
+            d.calls,
+            &count,
+            &tokens_delta,
+            Better::Neither,
+        ),
+        row(
+            "Prompt / turn",
+            at.prompt,
+            bt.prompt,
+            dt.prompt,
+            &count,
+            &tokens_delta,
+            Better::Lower,
+        ),
+        row(
+            "Completion / turn",
+            at.completion,
+            bt.completion,
+            dt.completion,
+            &count,
+            &tokens_delta,
+            Better::Lower,
+        ),
+        row(
+            "Cache read / turn",
+            at.cache_read,
+            bt.cache_read,
+            dt.cache_read,
+            &count,
+            &tokens_delta,
+            Better::Higher,
+        ),
+        row(
+            "Cache write / turn",
+            at.cache_write,
+            bt.cache_write,
+            dt.cache_write,
+            &count,
+            &tokens_delta,
+            Better::Neither,
+        ),
+        row(
+            "Cache hit rate",
+            a.cache_hit_rate,
+            b.cache_hit_rate,
+            d.cache_hit_rate,
+            &percent,
+            &rate_delta,
+            Better::Higher,
+        ),
+        row(
+            "Cost / turn",
+            a.cost_per_turn_micro_usd,
+            b.cost_per_turn_micro_usd,
+            d.cost_per_turn_micro_usd,
+            &cost,
+            &cost_delta,
+            Better::Lower,
+        ),
+        row(
+            "Latency p50",
+            a.latency_p50_ms,
+            b.latency_p50_ms,
+            d.latency_p50_ms,
+            &duration,
+            &dur_delta,
+            Better::Lower,
+        ),
+        row(
+            "Latency p95",
+            a.latency_p95_ms,
+            b.latency_p95_ms,
+            d.latency_p95_ms,
+            &duration,
+            &dur_delta,
+            Better::Lower,
+        ),
+        row(
+            "LLM iterations / turn",
+            a.llm_iterations_per_turn,
+            b.llm_iterations_per_turn,
+            d.llm_iterations_per_turn,
+            &count,
+            &dec_delta,
+            Better::Lower,
+        ),
+        row(
+            "Tool calls / turn",
+            a.tool_calls_per_turn,
+            b.tool_calls_per_turn,
+            d.tool_calls_per_turn,
+            &count,
+            &dec_delta,
+            Better::Lower,
+        ),
+        row(
+            "Failure rate",
+            a.failure_rate,
+            b.failure_rate,
+            d.failure_rate,
+            &percent,
+            &rate_delta,
+            Better::Lower,
+        ),
     ];
     let has = |f: &CohortFigures| f.calls > 0.0 && !f.mean_prompt_breakdown.is_empty();
     for (key, part, _) in PROMPT_PARTS {
         let av = has(a).then(|| a.mean_prompt_breakdown.get(key).copied().unwrap_or(0.0));
         let bv = has(b).then(|| b.mean_prompt_breakdown.get(key).copied().unwrap_or(0.0));
         let dv = match (av, bv) {
-            (Some(x), Some(y)) => Some(d.mean_prompt_breakdown.get(key).copied().flatten().unwrap_or(y - x)),
+            (Some(x), Some(y)) => Some(
+                d.mean_prompt_breakdown
+                    .get(key)
+                    .copied()
+                    .flatten()
+                    .unwrap_or(y - x),
+            ),
             _ => None,
         };
-        rows.push(row(&format!("{part} / call"), av, bv, dv, &count, &tokens_delta, Better::Lower));
+        rows.push(row(
+            &format!("{part} / call"),
+            av,
+            bv,
+            dv,
+            &count,
+            &tokens_delta,
+            Better::Lower,
+        ));
     }
     rows
 }
@@ -563,7 +750,11 @@ pub fn bottlenecks_path(from: &str) -> String {
 
 /// "abcdefghijkl…" for long ids.
 pub fn short_id(id: &str) -> String {
-    if id.chars().count() > 14 { format!("{}…", id.chars().take(12).collect::<String>()) } else { id.to_owned() }
+    if id.chars().count() > 14 {
+        format!("{}…", id.chars().take(12).collect::<String>())
+    } else {
+        id.to_owned()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -584,10 +775,21 @@ impl BottlenecksResponse {
             .iter()
             .map(|i| {
                 let title = match &i.within {
-                    Some(w) => format!("{} (in {})", prompt_part_label(&i.part), prompt_part_label(w)),
+                    Some(w) => format!(
+                        "{} (in {})",
+                        prompt_part_label(&i.part),
+                        prompt_part_label(w)
+                    ),
                     None => prompt_part_label(&i.part),
                 };
-                (title, format!("{} tokens · {} of prompt", compact(Some(i.tokens)), percent(i.share)))
+                (
+                    title,
+                    format!(
+                        "{} tokens · {} of prompt",
+                        compact(Some(i.tokens)),
+                        percent(i.share)
+                    ),
+                )
             })
             .collect();
         let tools = self
@@ -629,7 +831,11 @@ impl BottlenecksResponse {
             .cache_breaks
             .iter()
             .map(|c| {
-                let agent = c.bot_id.as_deref().map(|a| format!(" · {a}")).unwrap_or_default();
+                let agent = c
+                    .bot_id
+                    .as_deref()
+                    .map(|a| format!(" · {a}"))
+                    .unwrap_or_default();
                 (
                     format!("Conversation {}{agent}", short_id(&c.conversation_id)),
                     format!(
@@ -666,21 +872,43 @@ impl BottlenecksResponse {
                 title: "Prompt parts",
                 note: None,
                 rows: parts,
-                traces: self.prompt_parts.iter().map(|p| p.trace_ids.first().cloned()).collect(),
+                traces: self
+                    .prompt_parts
+                    .iter()
+                    .map(|p| p.trace_ids.first().cloned())
+                    .collect(),
             },
             RankedSection {
                 title: "Tools",
                 note: None,
                 rows: tools,
-                traces: self.tools.iter().map(|t| t.trace_ids.first().cloned()).collect(),
+                traces: self
+                    .tools
+                    .iter()
+                    .map(|t| t.trace_ids.first().cloned())
+                    .collect(),
             },
-            RankedSection { title: "Skills", note, rows: skills, traces: Vec::new() },
-            RankedSection { title: "Cache breaks", note: None, rows: breaks, traces: Vec::new() },
+            RankedSection {
+                title: "Skills",
+                note,
+                rows: skills,
+                traces: Vec::new(),
+            },
+            RankedSection {
+                title: "Cache breaks",
+                note: None,
+                rows: breaks,
+                traces: Vec::new(),
+            },
             RankedSection {
                 title: "Loops",
                 note: None,
                 rows: loops,
-                traces: self.loops.iter().map(|l| Some(l.trace_id.clone())).collect(),
+                traces: self
+                    .loops
+                    .iter()
+                    .map(|l| Some(l.trace_id.clone()))
+                    .collect(),
             },
         ]
     }

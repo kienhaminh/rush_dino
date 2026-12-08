@@ -227,17 +227,15 @@ pub(crate) fn derive_agent_live_status(
         pending_input_requests,
         paused_agents,
     );
-    let running = runs
-        .iter()
-        .find(|run| {
-            run.state == RunState::Running
-                && run_matches_agent(
-                    run.conversation_id.as_deref(),
-                    run.session_id.as_deref(),
-                    run.source.as_deref(),
-                    agent_id,
-                )
-        });
+    let running = runs.iter().find(|run| {
+        run.state == RunState::Running
+            && run_matches_agent(
+                run.conversation_id.as_deref(),
+                run.session_id.as_deref(),
+                run.source.as_deref(),
+                agent_id,
+            )
+    });
     status.activity = running.map(|run| AgentActivity::from_tool(run.active_tool.as_deref()));
     status.current_step = running.and_then(|run| run.current_step.clone());
     status
@@ -514,7 +512,11 @@ fn input_request_matches_agent(
     }
     if agent_id == crate::agent_manager::MAIN_BOT_ID {
         let is_peer_title = (req.payload.spec.title.ends_with(" needs your approval")
-            || req.payload.spec.title.ends_with(" wants to run a risky command"))
+            || req
+                .payload
+                .spec
+                .title
+                .ends_with(" wants to run a risky command"))
             && !req.payload.spec.title.starts_with(&format!("{humanized} "));
         let on_desktop = req.conversation_id == rushdino_common::models::DESKTOP_CONVERSATION_ID
             || req.session_id == rushdino_common::models::DESKTOP_CONVERSATION_ID;

@@ -50,12 +50,16 @@ pub(crate) async fn launch(binary: &Path, launch: &Launch) -> Result<AppServer> 
     #[cfg(not(feature = "test-support"))]
     let scratch_in: Option<&Path> = None;
 
-    let scratch = ConfinedScratch::new(launch.scratch_prefix, scratch_in).map_err(|_| unavailable())?;
+    let scratch =
+        ConfinedScratch::new(launch.scratch_prefix, scratch_in).map_err(|_| unavailable())?;
     let home = scratch.mkdir("home").map_err(|_| unavailable())?;
     let codex_home = scratch.mkdir("codex-home").map_err(|_| unavailable())?;
     let tmp = scratch.mkdir("tmp").map_err(|_| unavailable())?;
     scratch
-        .write_secret_file("codex-home/config.toml", isolated_config(launch.features).as_bytes())
+        .write_secret_file(
+            "codex-home/config.toml",
+            isolated_config(launch.features).as_bytes(),
+        )
         .map_err(|_| unavailable())?;
 
     let protected = protected_homes();

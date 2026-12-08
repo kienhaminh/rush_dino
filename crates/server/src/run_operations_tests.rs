@@ -101,8 +101,8 @@ async fn state(home: &std::path::Path) -> crate::runtime_state::RuntimeState {
 
 #[tokio::test]
 async fn start_replays_original_admission_without_engine_skills_or_current_defaults() {
-    use rushdino_common::AppError;
     use super::RunOperationStatus;
+    use rushdino_common::AppError;
     let home = tempfile::tempdir().unwrap();
     let state = state(home.path()).await;
     // There is deliberately no engine, config file, installed skill or provider credential.
@@ -425,10 +425,13 @@ async fn standalone_chat_survives_provider_refresh() {
 
 async fn setup_fixture_engine(
     home: &std::path::Path,
-) -> (crate::runtime_state::RuntimeState, tokio::task::JoinHandle<()>) {
+) -> (
+    crate::runtime_state::RuntimeState,
+    tokio::task::JoinHandle<()>,
+) {
     use axum::{response::Json, routing::post, Router};
-    use rushdino_common::{
-        config::{AuthMethod, ChatModelChoice, ProfileSecrets, Provider, ProviderProfile},
+    use rushdino_common::config::{
+        AuthMethod, ChatModelChoice, ProfileSecrets, Provider, ProviderProfile,
     };
     let state = state(home).await;
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -551,8 +554,10 @@ async fn atomic_admission_concurrent_identical_requests_share_receipt_and_mismat
     let home = tempfile::tempdir().unwrap();
     let (state, provider) = setup_fixture_engine(home.path()).await;
 
-    let first_input: super::StartRunInput = serde_json::from_value(json!({"message":"race"})).unwrap();
-    let second_input: super::StartRunInput = serde_json::from_value(json!({"message":"race"})).unwrap();
+    let first_input: super::StartRunInput =
+        serde_json::from_value(json!({"message":"race"})).unwrap();
+    let second_input: super::StartRunInput =
+        serde_json::from_value(json!({"message":"race"})).unwrap();
     let (a, b) = tokio::join!(
         super::start(&state, "operator", None, "req-race", first_input),
         super::start(&state, "operator", None, "req-race", second_input),
@@ -579,7 +584,10 @@ async fn atomic_admission_concurrent_identical_requests_share_receipt_and_mismat
     .await
     .err()
     .unwrap();
-    assert!(matches!(conflict, rushdino_common::AppError::Conflict(_)), "{conflict}");
+    assert!(
+        matches!(conflict, rushdino_common::AppError::Conflict(_)),
+        "{conflict}"
+    );
 
     let _ = super::wait(
         &state,

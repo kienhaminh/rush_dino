@@ -131,7 +131,9 @@ fn operator_chat(bot: &str) -> ToolContext {
 }
 
 fn open(url: &str) -> BrowserAction {
-    BrowserAction::Open { url: url.to_owned() }
+    BrowserAction::Open {
+        url: url.to_owned(),
+    }
 }
 
 fn click(target: &str) -> BrowserAction {
@@ -158,7 +160,11 @@ async fn each_bot_gets_its_own_pinned_tab_in_the_operators_chrome() {
 
     let log = rig.log();
     assert_eq!(log.len(), 3, "{log:?}");
-    assert!(log[0].contains("--session bot-main --json --config"), "{}", log[0]);
+    assert!(
+        log[0].contains("--session bot-main --json --config"),
+        "{}",
+        log[0]
+    );
     assert!(log[0].contains("--action-policy"), "{}", log[0]);
     assert!(log[0].contains("--max-output 30000"), "{}", log[0]);
     assert!(log[0].contains("--idle-timeout 900s"), "{}", log[0]);
@@ -168,10 +174,18 @@ async fn each_bot_gets_its_own_pinned_tab_in_the_operators_chrome() {
         log[0]
     );
     assert!(log[1].contains("--session bot-pixel "), "{}", log[1]);
-    assert!(log[1].ends_with("--pin-tab open https://example.org/a"), "{}", log[1]);
+    assert!(
+        log[1].ends_with("--pin-tab open https://example.org/a"),
+        "{}",
+        log[1]
+    );
     // The bot's tab is open: later pages load in it.
     assert!(log[2].contains("--session bot-main "), "{}", log[2]);
-    assert!(log[2].ends_with("open https://example.com/next"), "{}", log[2]);
+    assert!(
+        log[2].ends_with("open https://example.com/next"),
+        "{}",
+        log[2]
+    );
     assert!(!log[2].contains("--auto-connect"), "{}", log[2]);
 }
 
@@ -188,7 +202,11 @@ async fn a_configured_devtools_endpoint_replaces_finding_chrome() {
 #[tokio::test]
 async fn opens_only_web_pages() {
     let rig = rig(None, |_| {});
-    for url in ["file:///etc/passwd", "javascript:alert(1)", "chrome://settings"] {
+    for url in [
+        "file:///etc/passwd",
+        "javascript:alert(1)",
+        "chrome://settings",
+    ] {
         let err = rig
             .service
             .run(&operator_chat("main"), open(url))
@@ -242,7 +260,10 @@ async fn reading_needs_an_open_tab_and_no_approval() {
 async fn acting_on_a_site_asks_the_operator_once_when_they_allow_the_site() {
     let rig = rig(Some("site"), |_| {});
     let ctx = operator_chat("main");
-    rig.service.run(&ctx, open("https://www.example.com/cart")).await.unwrap();
+    rig.service
+        .run(&ctx, open("https://www.example.com/cart"))
+        .await
+        .unwrap();
     rig.service
         .run(
             &ctx,
@@ -285,10 +306,18 @@ async fn acting_on_a_site_asks_the_operator_once_when_they_allow_the_site() {
 async fn allow_once_asks_again_next_time() {
     let rig = rig(Some("once"), |_| {});
     let ctx = operator_chat("main");
-    rig.service.run(&ctx, open("https://example.com")).await.unwrap();
+    rig.service
+        .run(&ctx, open("https://example.com"))
+        .await
+        .unwrap();
     rig.service.run(&ctx, click("e1")).await.unwrap();
     rig.service
-        .run(&ctx, BrowserAction::Press { key: "Enter".into() })
+        .run(
+            &ctx,
+            BrowserAction::Press {
+                key: "Enter".into(),
+            },
+        )
         .await
         .unwrap();
     assert_eq!(rig.asked(), 2);
@@ -300,7 +329,10 @@ async fn a_refusal_or_no_answer_stops_the_action() {
     for answer in [Some("deny"), None] {
         let rig = rig(answer, |_| {});
         let ctx = operator_chat("main");
-        rig.service.run(&ctx, open("https://example.com")).await.unwrap();
+        rig.service
+            .run(&ctx, open("https://example.com"))
+            .await
+            .unwrap();
         let err = rig.service.run(&ctx, click("e1")).await.unwrap_err();
         assert!(err.to_string().contains("did not allow"), "{err}");
         assert!(!rig.sent("click @e1"));
@@ -312,7 +344,10 @@ async fn approval_belongs_to_one_bot() {
     let rig = rig(Some("site"), |_| {});
     for bot in ["main", "pixel"] {
         let ctx = operator_chat(bot);
-        rig.service.run(&ctx, open("https://example.com")).await.unwrap();
+        rig.service
+            .run(&ctx, open("https://example.com"))
+            .await
+            .unwrap();
         rig.service.run(&ctx, click("e1")).await.unwrap();
     }
     assert_eq!(rig.asked(), 2);
@@ -331,7 +366,10 @@ async fn a_teammate_asks_in_the_chat_its_work_came_from() {
         }),
         ..ToolContext::default()
     };
-    rig.service.run(&ctx, open("https://example.com")).await.unwrap();
+    rig.service
+        .run(&ctx, open("https://example.com"))
+        .await
+        .unwrap();
     rig.service.run(&ctx, click("e1")).await.unwrap();
     let question = rig.operator.asked.lock().unwrap()[0].clone();
     assert_eq!(question.conversation_id, "conversation-1");
@@ -346,7 +384,10 @@ async fn a_turn_with_no_chat_may_read_but_not_act() {
         actor_id: "main".into(),
         ..ToolContext::default()
     };
-    rig.service.run(&ctx, open("https://example.com")).await.unwrap();
+    rig.service
+        .run(&ctx, open("https://example.com"))
+        .await
+        .unwrap();
     rig.service
         .run(&ctx, BrowserAction::GetText { target: None })
         .await
@@ -383,20 +424,31 @@ async fn background_and_outside_channel_turns_cannot_use_the_browser() {
 async fn a_tab_the_operator_closed_is_forgotten_and_reopened_fresh() {
     let rig = rig(Some("site"), |_| {});
     let ctx = operator_chat("main");
-    rig.service.run(&ctx, open("https://example.com")).await.unwrap();
+    rig.service
+        .run(&ctx, open("https://example.com"))
+        .await
+        .unwrap();
     rig.service.run(&ctx, click("e1")).await.unwrap();
     std::fs::write(rig.state.join("gone"), "").unwrap();
 
     let err = rig
         .service
-        .run(&ctx, BrowserAction::Snapshot { interactive_only: true })
+        .run(
+            &ctx,
+            BrowserAction::Snapshot {
+                interactive_only: true,
+            },
+        )
         .await
         .unwrap_err();
     assert!(err.to_string().contains("tab was closed"), "{err}");
     let err = rig.service.run(&ctx, click("e1")).await.unwrap_err();
     assert!(err.to_string().contains("no page is open"), "{err}");
 
-    rig.service.run(&ctx, open("https://example.com/again")).await.unwrap();
+    rig.service
+        .run(&ctx, open("https://example.com/again"))
+        .await
+        .unwrap();
     assert!(rig.sent("--pin-tab open https://example.com/again"));
     assert!(rig.sent("tab new https://example.com/again"));
     // Approval went with the old tab.
@@ -408,9 +460,15 @@ async fn a_tab_the_operator_closed_is_forgotten_and_reopened_fresh() {
 async fn opening_in_a_closed_tab_binds_a_new_one() {
     let rig = rig(None, |_| {});
     let ctx = operator_chat("main");
-    rig.service.run(&ctx, open("https://example.com")).await.unwrap();
+    rig.service
+        .run(&ctx, open("https://example.com"))
+        .await
+        .unwrap();
     std::fs::write(rig.state.join("gone"), "").unwrap();
-    rig.service.run(&ctx, open("https://example.com/b")).await.unwrap();
+    rig.service
+        .run(&ctx, open("https://example.com/b"))
+        .await
+        .unwrap();
     let log = rig.log();
     assert!(log[1].ends_with("open https://example.com/b"), "{log:?}");
     assert!(log[2].ends_with("tab new https://example.com/b"), "{log:?}");
@@ -426,7 +484,10 @@ async fn screenshots_go_to_the_workspace_screenshots_folder() {
         workspace_fenced: true,
         ..operator_chat("main")
     };
-    rig.service.run(&ctx, open("https://example.com")).await.unwrap();
+    rig.service
+        .run(&ctx, open("https://example.com"))
+        .await
+        .unwrap();
     let shot = rig
         .service
         .run(
@@ -442,7 +503,10 @@ async fn screenshots_go_to_the_workspace_screenshots_folder() {
     assert!(relative.starts_with("screenshots/"), "{relative}");
     assert!(relative.ends_with("-checkout-page.png"), "{relative}");
     assert!(space.join(relative).is_file());
-    assert!(rig.sent(&format!("screenshot --full -- {}", space.join(relative).display())));
+    assert!(rig.sent(&format!(
+        "screenshot --full -- {}",
+        space.join(relative).display()
+    )));
 
     let plain = rig
         .service
@@ -456,17 +520,25 @@ async fn screenshots_go_to_the_workspace_screenshots_folder() {
         .await
         .unwrap();
     let path = PathBuf::from(plain["path"].as_str().unwrap());
-    assert!(path.starts_with(rig.data_dir.join("documents/screenshots")), "{path:?}");
+    assert!(
+        path.starts_with(rig.data_dir.join("documents/screenshots")),
+        "{path:?}"
+    );
 }
 
 #[tokio::test]
 async fn idle_tabs_close_and_the_tab_itself_is_closed_first() {
     let rig = rig(Some("site"), |_| {});
     let ctx = operator_chat("main");
-    rig.service.run(&ctx, open("https://example.com")).await.unwrap();
+    rig.service
+        .run(&ctx, open("https://example.com"))
+        .await
+        .unwrap();
     rig.service.run(&ctx, click("e1")).await.unwrap();
 
-    rig.service.close_idle_after(Duration::from_secs(3600)).await;
+    rig.service
+        .close_idle_after(Duration::from_secs(3600))
+        .await;
     assert!(!rig.sent("tab close"));
 
     rig.service.close_idle_after(Duration::ZERO).await;
@@ -524,7 +596,9 @@ async fn headless_mode_shares_one_browser_between_bots() {
     assert!(log.iter().any(|line| line.contains("--session bot-pixel ")
         && line.contains("--cdp ws://127.0.0.1:1/devtools/browser/fake")));
     assert_eq!(
-        log.iter().filter(|line| line.ends_with("open about:blank")).count(),
+        log.iter()
+            .filter(|line| line.ends_with("open about:blank"))
+            .count(),
         1
     );
 
@@ -543,10 +617,18 @@ async fn leftover_tabs_from_an_earlier_run_are_closed() {
     rig.service.close_leftovers().await;
     let log = rig.log();
     assert!(log[0].ends_with("session list"), "{log:?}");
-    assert!(log.iter().any(|l| l.contains("--session bot-main ") && l.ends_with("tab close")));
-    assert!(log.iter().any(|l| l.contains("--session bot-main ") && l.ends_with(" close")));
-    assert!(log.iter().any(|l| l.contains("--session rd-host ") && l.ends_with(" close")));
-    assert!(!log.iter().any(|l| l.contains("--session rd-host ") && l.ends_with("tab close")));
+    assert!(log
+        .iter()
+        .any(|l| l.contains("--session bot-main ") && l.ends_with("tab close")));
+    assert!(log
+        .iter()
+        .any(|l| l.contains("--session bot-main ") && l.ends_with(" close")));
+    assert!(log
+        .iter()
+        .any(|l| l.contains("--session rd-host ") && l.ends_with(" close")));
+    assert!(!log
+        .iter()
+        .any(|l| l.contains("--session rd-host ") && l.ends_with("tab close")));
 }
 
 #[tokio::test]
@@ -556,16 +638,29 @@ async fn agent_browser_runs_with_a_deny_by_default_policy() {
         .run(&operator_chat("main"), open("https://example.com"))
         .await
         .unwrap();
-    let policy: Value = serde_json::from_slice(
-        &std::fs::read(rig.data_dir.join("browser/policy.json")).unwrap(),
-    )
-    .unwrap();
+    let policy: Value =
+        serde_json::from_slice(&std::fs::read(rig.data_dir.join("browser/policy.json")).unwrap())
+            .unwrap();
     assert_eq!(policy["default"], "deny");
     let allowed: Vec<_> = policy["allow"].as_array().unwrap().iter().collect();
-    for action in ["navigate", "snapshot", "click", "fill", "close", "tab_close"] {
+    for action in [
+        "navigate",
+        "snapshot",
+        "click",
+        "fill",
+        "close",
+        "tab_close",
+    ] {
         assert!(allowed.iter().any(|a| *a == action), "{action}");
     }
-    for action in ["evaluate", "upload", "download", "cookies_get", "state_save", "tab_list"] {
+    for action in [
+        "evaluate",
+        "upload",
+        "download",
+        "cookies_get",
+        "state_save",
+        "tab_list",
+    ] {
         assert!(!allowed.iter().any(|a| *a == action), "{action}");
     }
     #[cfg(unix)]
@@ -673,17 +768,31 @@ async fn real_agent_browser_drives_a_page_in_its_own_tab() {
 
     let opened = service.run(&ctx, open(&url)).await.unwrap();
     assert_eq!(opened["url"], url.as_str());
-    assert_eq!(tabs().await, before + 1, "the bot works in a new tab of its own");
+    assert_eq!(
+        tabs().await,
+        before + 1,
+        "the bot works in a new tab of its own"
+    );
 
     let page = service
-        .run(&ctx, BrowserAction::Snapshot { interactive_only: true })
+        .run(
+            &ctx,
+            BrowserAction::Snapshot {
+                interactive_only: true,
+            },
+        )
         .await
         .unwrap();
     let text = page["page"].as_str().unwrap();
     let ref_of = |name: &str| {
         let line = text.lines().find(|line| line.contains(name)).unwrap();
         let at = line.find("ref=").unwrap() + 4;
-        line[at..].trim_end_matches(']').split([']', ',']).next().unwrap().to_owned()
+        line[at..]
+            .trim_end_matches(']')
+            .split([']', ','])
+            .next()
+            .unwrap()
+            .to_owned()
     };
     service
         .run(
@@ -733,7 +842,9 @@ async fn real_agent_browser_drives_a_page_in_its_own_tab() {
 
     // agent-browser keeps a small run dir per namespace; this test's namespace is throwaway.
     if let Some(home) = dirs::home_dir() {
-        let namespace = home.join(".agent-browser/namespaces").join(&service.namespace);
+        let namespace = home
+            .join(".agent-browser/namespaces")
+            .join(&service.namespace);
         let _ = std::fs::remove_dir_all(namespace);
     }
 }

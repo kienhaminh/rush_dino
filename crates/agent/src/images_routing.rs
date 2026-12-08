@@ -2,9 +2,9 @@ use super::{GeneratedImage, ImageDestination, ImageGenerator};
 use crate::system_broker::ImageGenerationRequest;
 use crate::tool_call_metrics::NOT_CONFIGURED;
 use rushdino_common::{
-    AppError, Result,
     error::RefusalKind,
     provider_failure::{ProviderErrorKind, ProviderFailure},
+    AppError, Result,
 };
 
 impl ImageGenerator {

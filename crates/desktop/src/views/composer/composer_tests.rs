@@ -4,10 +4,20 @@ use super::*;
 fn attachments_follow_the_text_by_their_local_paths() {
     let message = ComposerMessage {
         text: "Lift the melody".into(),
-        attachments: vec![Attachment { path: "/tmp/lyrics-v2.md".into(), name: "lyrics-v2.md".into(), is_dir: false }],
+        attachments: vec![Attachment {
+            path: "/tmp/lyrics-v2.md".into(),
+            name: "lyrics-v2.md".into(),
+            is_dir: false,
+        }],
     };
-    assert_eq!(message.into_text(), "Lift the melody\n\nAttached:\n- /tmp/lyrics-v2.md");
-    let plain = ComposerMessage { text: "hi".into(), attachments: Vec::new() };
+    assert_eq!(
+        message.into_text(),
+        "Lift the melody\n\nAttached:\n- /tmp/lyrics-v2.md"
+    );
+    let plain = ComposerMessage {
+        text: "hi".into(),
+        attachments: Vec::new(),
+    };
     assert_eq!(plain.into_text(), "hi");
 }
 

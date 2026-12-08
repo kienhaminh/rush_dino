@@ -3,7 +3,9 @@ use serde_json::Value;
 
 /// Resolve an agent's current display name while preserving its stable routing ID.
 pub fn agent_display_name<'a>(id: &'a str, agents: &'a [AgentSummary]) -> &'a str {
-    agents.iter().find(|agent| agent.id == id)
+    agents
+        .iter()
+        .find(|agent| agent.id == id)
         .map(|agent| agent.name.trim())
         .filter(|name| !name.is_empty())
         .unwrap_or(if id == "main" { "Dino" } else { id })
@@ -143,12 +145,20 @@ fn manager_in<'a>(agents: &'a [AgentSummary], agent: &'a AgentSummary) -> &'a st
 pub fn bots_below(agents: &[AgentSummary], id: &str) -> std::collections::HashSet<String> {
     let mut below = std::collections::HashSet::new();
     if id == "main" {
-        below.extend(agents.iter().filter(|a| a.id != "main").map(|a| a.id.clone()));
+        below.extend(
+            agents
+                .iter()
+                .filter(|a| a.id != "main")
+                .map(|a| a.id.clone()),
+        );
         return below;
     }
     let mut stack = vec![id.to_owned()];
     while let Some(cur) = stack.pop() {
-        for a in agents.iter().filter(|a| a.id != "main" && manager_in(agents, a) == cur) {
+        for a in agents
+            .iter()
+            .filter(|a| a.id != "main" && manager_in(agents, a) == cur)
+        {
             if a.id != id && below.insert(a.id.clone()) {
                 stack.push(a.id.clone());
             }
@@ -159,7 +169,10 @@ pub fn bots_below(agents: &[AgentSummary], id: &str) -> std::collections::HashSe
 
 /// Peer bots in team order: each manager followed by the bots that report to it, siblings by
 /// name, with how many levels each sits below Main (1 for a bot directly under Main).
-pub fn team_order<'a>(agents: &'a [AgentSummary], peers: &[&'a AgentSummary]) -> Vec<(&'a AgentSummary, usize)> {
+pub fn team_order<'a>(
+    agents: &'a [AgentSummary],
+    peers: &[&'a AgentSummary],
+) -> Vec<(&'a AgentSummary, usize)> {
     let ids: std::collections::HashSet<&str> = peers.iter().map(|a| a.id.as_str()).collect();
     let mut out: Vec<(&AgentSummary, usize)> = Vec::new();
     let mut seen = std::collections::HashSet::new();

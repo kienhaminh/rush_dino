@@ -4,24 +4,16 @@ use gpui::{
     AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
     StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _, px,
 };
-use gpui_component::{
-    Disableable as _,
-    checkbox::Checkbox,
-    h_flex,
-    input::Input,
-    v_flex,
-};
+use gpui_component::{Disableable as _, checkbox::Checkbox, h_flex, input::Input, v_flex};
 use serde_json::Value;
 
 use crate::models::{InputFieldSpec, InputFieldType, InputRequest};
 use crate::theme::{
-    RADIUS_CONTROL_SM, RADIUS_LG, RushTheme, TYPE_HEADLINE, TYPE_MICRO, TYPE_SECONDARY,
-    field_area, field_control, ghost_button,
+    RADIUS_CONTROL_SM, RADIUS_LG, RushTheme, TYPE_HEADLINE, TYPE_MICRO, TYPE_SECONDARY, field_area,
+    field_control, ghost_button,
 };
 use crate::views::chat::helpers::{validate_form_values, visible_form_fields};
-use crate::views::chat::input_requests::{
-    CALLOUT_MAX_WIDTH, RequestDraft, request_action_button,
-};
+use crate::views::chat::input_requests::{CALLOUT_MAX_WIDTH, RequestDraft, request_action_button};
 use crate::views::chat::view::ChatView;
 
 pub fn render_form_card(

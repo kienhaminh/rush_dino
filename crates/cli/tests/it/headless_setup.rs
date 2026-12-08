@@ -38,7 +38,6 @@ fn fake_tailscale(dir: &Path) {
     }
 }
 
-
 fn rushdino(home: &Path, path: &Path, args: &[&str], stdin: Option<&str>) -> Output {
     let mut child = Command::new(env!("CARGO_BIN_EXE_rushdino"))
         .env("RUSHDINO_HOME", home)
@@ -206,14 +205,25 @@ fn cli_sets_up_a_private_remote_server_over_tailscale() {
     let bin = tempfile::tempdir().expect("fake bin");
     fake_tailscale(bin.path());
 
-    let output = rushdino(home, no_tailscale.path(), &["init", "--remote", "--tailnet"], None);
-    assert!(!output.status.success(), "remote --tailnet succeeded without Tailscale");
+    let output = rushdino(
+        home,
+        no_tailscale.path(),
+        &["init", "--remote", "--tailnet"],
+        None,
+    );
+    assert!(
+        !output.status.success(),
+        "remote --tailnet succeeded without Tailscale"
+    );
     assert!(String::from_utf8_lossy(&output.stderr).contains("tailscale.com/download"));
 
     let output = rushdino(home, bin.path(), &["init", "--remote", "--tailnet"], None);
     assert!(output.status.success(), "{output:?}");
     let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(stdout.contains(&format!("https://{TAILNET_NAME}")), "{stdout}");
+    assert!(
+        stdout.contains(&format!("https://{TAILNET_NAME}")),
+        "{stdout}"
+    );
     assert!(stdout.contains("rushdino pair approve"), "{stdout}");
 
     let served = std::fs::read_to_string(bin.path().join("serve.log")).expect("serve called");
@@ -227,5 +237,8 @@ fn cli_sets_up_a_private_remote_server_over_tailscale() {
         .api_secret()
         .expect("api_secret")
         .to_owned();
-    assert!(!stdout.contains(&secret), "init must never print api_secret");
+    assert!(
+        !stdout.contains(&secret),
+        "init must never print api_secret"
+    );
 }

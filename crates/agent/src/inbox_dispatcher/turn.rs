@@ -74,8 +74,7 @@ impl InboxDispatcher {
         let conv_id = crate::agent_message_store::inbox_conversation_id(agent_name, queue_key);
         let from_channel = crate::channel_turn::channel_of_sender(&message.from_agent).is_some()
             || crate::channel_turn::channel_of_conversation(&conv_id).is_some();
-        let from_trigger = crate::event_triggers::trigger_of_sender(&message.from_agent)
-            .is_some()
+        let from_trigger = crate::event_triggers::trigger_of_sender(&message.from_agent).is_some()
             || crate::event_triggers::trigger_of_conversation(&conv_id).is_some();
 
         let provider_label = provider.label().to_owned();
@@ -88,23 +87,9 @@ impl InboxDispatcher {
         let pool = self.turn.conversation.pool();
 
         // Run independent pre-TTFT DB lookups & conversation setup concurrently.
-        let (
-            folder_res,
-            guidance_res,
-            pins,
-            self_notes,
-            recent_task_log,
-            prior_res,
-        ) = tokio::join!(
-            crate::mission_folders::folder_for(
-                pool.as_ref(),
-                message.mission_id.as_deref(),
-            ),
-            crate::dreaming::records::agent_guidance_section(
-                pool.as_ref(),
-                agent_name,
-                true,
-            ),
+        let (folder_res, guidance_res, pins, self_notes, recent_task_log, prior_res) = tokio::join!(
+            crate::mission_folders::folder_for(pool.as_ref(), message.mission_id.as_deref(),),
+            crate::dreaming::records::agent_guidance_section(pool.as_ref(), agent_name, true,),
             async {
                 if from_channel {
                     None

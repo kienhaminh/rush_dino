@@ -159,7 +159,10 @@ pub fn compact(value: Option<f64>) -> String {
         return UNAVAILABLE.to_owned();
     };
     let units = [(1.0, ""), (1e3, "K"), (1e6, "M"), (1e9, "B"), (1e12, "T")];
-    let mut i = units.iter().rposition(|(size, _)| v.abs() >= *size).unwrap_or(0);
+    let mut i = units
+        .iter()
+        .rposition(|(size, _)| v.abs() >= *size)
+        .unwrap_or(0);
     // 999,950 rounds to 1,000K: move up a unit, as the web's compact notation does.
     while i + 1 < units.len() && (v.abs() / units[i].0 * 10.0).round() / 10.0 >= 1000.0 {
         i += 1;
@@ -207,7 +210,9 @@ pub fn label(raw: &str) -> String {
     let mut spaced = String::new();
     let mut prev: Option<char> = None;
     for c in raw.chars() {
-        if c.is_ascii_uppercase() && prev.is_some_and(|p| p.is_ascii_lowercase() || p.is_ascii_digit()) {
+        if c.is_ascii_uppercase()
+            && prev.is_some_and(|p| p.is_ascii_lowercase() || p.is_ascii_digit())
+        {
             spaced.push(' ');
         }
         spaced.push(if c == '_' { ' ' } else { c });
@@ -227,7 +232,11 @@ pub fn label(raw: &str) -> String {
 }
 
 /// A cost total that says when some or all of its requests had no price.
-pub fn priced_cost(usd: Option<f64>, unpriced: Option<f64>, requests: f64) -> (String, Option<String>) {
+pub fn priced_cost(
+    usd: Option<f64>,
+    unpriced: Option<f64>,
+    requests: f64,
+) -> (String, Option<String>) {
     let unpriced_count = unpriced.unwrap_or(0.0);
     let value = if requests > 0.0 && unpriced_count >= requests {
         PRICE_UNAVAILABLE.to_owned()
@@ -257,7 +266,11 @@ pub struct Kpi {
 }
 
 fn spark(values: Vec<f64>) -> Vec<f64> {
-    if values.iter().any(|v| *v > 0.0) { values } else { Vec::new() }
+    if values.iter().any(|v| *v > 0.0) {
+        values
+    } else {
+        Vec::new()
+    }
 }
 
 impl Overview {
@@ -265,7 +278,8 @@ impl Overview {
     pub fn kpis(&self) -> Vec<Kpi> {
         let t = &self.totals;
         let requests: f64 = self.services.iter().map(|s| s.requests).sum();
-        let (_, unpriced_note) = priced_cost(t.service_cost_usd, t.unpriced_service_requests, requests);
+        let (_, unpriced_note) =
+            priced_cost(t.service_cost_usd, t.unpriced_service_requests, requests);
         let has_cache_calls = self.cache.calls.is_some_and(|c| c > 0.0);
         let series = |f: &dyn Fn(&Bucket) -> Option<f64>| {
             spark(self.timeline.iter().map(|b| f(b).unwrap_or(0.0)).collect())
@@ -297,7 +311,11 @@ impl Overview {
                 value: number(t.llm_calls),
                 detail: Some(format!(
                     "Cache hit {}",
-                    percent(if has_cache_calls { self.cache.hit_rate } else { None })
+                    percent(if has_cache_calls {
+                        self.cache.hit_rate
+                    } else {
+                        None
+                    })
                 )),
                 values: series(&|b| b.llm_calls),
                 index: 4,
@@ -333,7 +351,11 @@ impl Overview {
                 number(t.conversations),
                 Some(format!("{} messages", number(t.messages))),
             ),
-            ("Log errors", number(t.log_errors), Some("Server log".to_owned())),
+            (
+                "Log errors",
+                number(t.log_errors),
+                Some("Server log".to_owned()),
+            ),
         ]
     }
 
@@ -361,7 +383,11 @@ impl Overview {
 
     /// "14:00" for hourly buckets, "11-30" for daily ones.
     pub fn bucket_labels(&self) -> Vec<String> {
-        let (from, to) = if self.bucket_unit == "hour" { (11, 16) } else { (5, 10) };
+        let (from, to) = if self.bucket_unit == "hour" {
+            (11, 16)
+        } else {
+            (5, 10)
+        };
         self.timeline
             .iter()
             .map(|b| b.bucket.get(from..to).unwrap_or(&b.bucket).to_owned())
@@ -382,11 +408,19 @@ impl Overview {
 
     /// "Runs by state" and "Server log levels", without zero rows or empty groups.
     pub fn state_groups(&self) -> Vec<(&'static str, Vec<&LabelCount>)> {
-        [("Runs by state", &self.run_states), ("Server log levels", &self.log_levels)]
-            .into_iter()
-            .map(|(title, items)| (title, items.iter().filter(|i| i.count > 0.0).collect::<Vec<_>>()))
-            .filter(|(_, items)| !items.is_empty())
-            .collect()
+        [
+            ("Runs by state", &self.run_states),
+            ("Server log levels", &self.log_levels),
+        ]
+        .into_iter()
+        .map(|(title, items)| {
+            (
+                title,
+                items.iter().filter(|i| i.count > 0.0).collect::<Vec<_>>(),
+            )
+        })
+        .filter(|(_, items)| !items.is_empty())
+        .collect()
     }
 }
 
@@ -394,7 +428,11 @@ impl Overview {
 pub fn token_stack(b: &Bucket) -> [f64; 3] {
     let prompt = b.prompt_tokens.unwrap_or(0.0);
     let cached = b.cache_read_tokens.unwrap_or(0.0).min(prompt);
-    [cached, (prompt - cached).max(0.0), b.completion_tokens.unwrap_or(0.0)]
+    [
+        cached,
+        (prompt - cached).max(0.0),
+        b.completion_tokens.unwrap_or(0.0),
+    ]
 }
 
 /// An answer applies only if no newer read started after it.

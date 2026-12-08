@@ -454,9 +454,15 @@ async fn start_http_run_in_with_request_id(
         }
         None => uuid::Uuid::new_v4().to_string(),
     };
-    let admission =
-        start_with_mission(runtime, &logical_owner, None, &request_id, input, mission_id)
-            .await?;
+    let admission = start_with_mission(
+        runtime,
+        &logical_owner,
+        None,
+        &request_id,
+        input,
+        mission_id,
+    )
+    .await?;
     let data = match (admission.status, admission.data) {
         (RunOperationStatus::Accepted | RunOperationStatus::Succeeded, Some(data)) => data,
         _ => {

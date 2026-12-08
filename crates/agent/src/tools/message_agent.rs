@@ -78,8 +78,12 @@ impl TypedTool for MessageAgentTool {
     }
 
     fn metadata(&self) -> ToolMetadata {
-        ToolMetadata::builtin("message_agent", ToolCategory::Agents, ToolAvailability::BaseBot)
-            .with_concurrency_safe(true)
+        ToolMetadata::builtin(
+            "message_agent",
+            ToolCategory::Agents,
+            ToolAvailability::BaseBot,
+        )
+        .with_concurrency_safe(true)
     }
 
     fn description(&self) -> &str {

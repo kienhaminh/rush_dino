@@ -12,7 +12,9 @@ mod dev_tests;
 use std::future::Future;
 use std::sync::Arc;
 
-use gpui::{AnyElement, Context, Entity, Hsla, IntoElement, ParentElement as _, Styled as _, div, px};
+use gpui::{
+    AnyElement, Context, Entity, Hsla, IntoElement, ParentElement as _, Styled as _, div, px,
+};
 
 use crate::client::ApiClient;
 use crate::state::AppState;

@@ -329,8 +329,16 @@ printf '%s\n' '{{"type":"turn.completed","usage":{{"input_tokens":1,"output_toke
             space_turn,
             &["--sandbox", "workspace-write", "--cd", &space_arg],
         ),
-        ("main outside a space", test_exec_ctx(), &["--sandbox", "read-only"]),
-        ("background session", background_turn, &["--sandbox", "read-only"]),
+        (
+            "main outside a space",
+            test_exec_ctx(),
+            &["--sandbox", "read-only"],
+        ),
+        (
+            "background session",
+            background_turn,
+            &["--sandbox", "read-only"],
+        ),
     ];
     for (name, exec_ctx, expected) in cases {
         let registry = Arc::new(ToolRegistry::new());
@@ -361,11 +369,13 @@ printf '%s\n' '{{"type":"turn.completed","usage":{{"input_tokens":1,"output_toke
         let args = std::fs::read_to_string(&args_log).unwrap();
         let args: Vec<&str> = args.lines().collect();
         assert!(
-            args.windows(expected.len()).any(|window| window == expected),
+            args.windows(expected.len())
+                .any(|window| window == expected),
             "{name}: expected {expected:?} in {args:?}"
         );
         assert!(
-            args.windows(2).any(|w| w == ["-c", "approval_policy=\"never\""]),
+            args.windows(2)
+                .any(|w| w == ["-c", "approval_policy=\"never\""]),
             "{name}: {args:?}"
         );
     }

@@ -5,9 +5,9 @@
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, AppContext as _, Context, Entity, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
-    Render, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
-    prelude::FluentBuilder as _, px, relative,
+    AnyElement, AppContext as _, Context, Entity, FontWeight, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
+    Subscription, Window, div, prelude::FluentBuilder as _, px, relative,
 };
 use gpui_component::{
     Disableable as _, IconName, Sizable as _, WindowExt as _, h_flex,
@@ -20,8 +20,9 @@ use gpui_component::{
 use super::model::{
     COMPACT_HINT, ContextReading, ContextSnapshot, HOST_MEASURING, HOST_PATH, HOST_REFRESH_MS,
     HostMetrics, NOT_MEASURED, REFRESHED, SNAPSHOT_EMPTY, SNAPSHOT_FOOTER, SNAPSHOT_MISSING,
-    SNAPSHOT_TRUNCATED, TraceDetail, activity_on_screen, compact_blocked, context_path, context_reading, context_span,
-    format_section, host_error_line, host_summary, live_metrics, trace_path,
+    SNAPSHOT_TRUNCATED, TraceDetail, activity_on_screen, compact_blocked, context_path,
+    context_reading, context_span, format_section, host_error_line, host_summary, live_metrics,
+    trace_path,
 };
 use super::{SERVER_NOT_READY, request, snapshot_mode};
 use crate::fonts::MONO_FONT_FAMILY;
@@ -44,12 +45,17 @@ struct ChatFacts {
 
 impl ChatFacts {
     fn measured_at(&self) -> &str {
-        self.metrics.as_ref().and_then(|m| m.measured_at.as_deref()).unwrap_or("")
+        self.metrics
+            .as_ref()
+            .and_then(|m| m.measured_at.as_deref())
+            .unwrap_or("")
     }
 
     /// The breakdown belongs to one trace and one measurement.
     fn trace_key(&self) -> Option<String> {
-        self.trace_id.as_ref().map(|id| format!("{id}|{}", self.measured_at()))
+        self.trace_id
+            .as_ref()
+            .map(|id| format!("{id}|{}", self.measured_at()))
     }
 
     /// A compaction result belongs to one conversation and one measurement.
@@ -70,7 +76,9 @@ fn facts(app_state: &Entity<AppState>, cx: &gpui::App) -> ChatFacts {
             .rev()
             .find(|m| m.role == crate::models::ChatRole::Assistant && m.trace_id.is_some())
             .and_then(|m| m.trace_id.clone()),
-        run_active: state.and_then(|c| c.active_run.as_ref()).is_some_and(|r| r.is_active()),
+        run_active: state
+            .and_then(|c| c.active_run.as_ref())
+            .is_some_and(|r| r.is_active()),
     }
 }
 
@@ -107,7 +115,11 @@ impl DevPanel {
                     && s.developer_mode
                     && s.active_section == NavSection::Chat
                     && s.active_bot_id.as_deref() == Some("main");
-                (s.connection_generation, this.context_open && panel_vis, panel_vis)
+                (
+                    s.connection_generation,
+                    this.context_open && panel_vis,
+                    panel_vis,
+                )
             };
             let prev_gen = this.last_connection_generation;
             if next_gen != prev_gen {
@@ -156,15 +168,29 @@ impl DevPanel {
             .unwrap_or_default();
         self.context_open = expand.iter().any(|e| e == "context");
         self.activity_open = expand.iter().any(|e| e == "activity");
-        self.trace.data = f.get("trace").and_then(|v| serde_json::from_value(v.clone()).ok());
+        self.trace.data = f
+            .get("trace")
+            .and_then(|v| serde_json::from_value(v.clone()).ok());
         if let Some(d) = &self.trace.data {
             self.trace.key = d.trace_id.clone();
         }
-        self.trace.error = f.get("contextError").and_then(|v| v.as_str()).map(str::to_owned);
-        self.host.data = f.get("host").and_then(|v| serde_json::from_value(v.clone()).ok());
-        self.host.error = f.get("hostError").and_then(|v| v.as_str()).map(str::to_owned);
+        self.trace.error = f
+            .get("contextError")
+            .and_then(|v| v.as_str())
+            .map(str::to_owned);
+        self.host.data = f
+            .get("host")
+            .and_then(|v| serde_json::from_value(v.clone()).ok());
+        self.host.error = f
+            .get("hostError")
+            .and_then(|v| v.as_str())
+            .map(str::to_owned);
         if let Some(r) = f.get("compactResult").and_then(|v| v.as_str()) {
-            self.compact_result = Some(if let Some(e) = r.strip_prefix("error:") { Err(e.to_owned()) } else { Ok(r.to_owned()) });
+            self.compact_result = Some(if let Some(e) = r.strip_prefix("error:") {
+                Err(e.to_owned())
+            } else {
+                Ok(r.to_owned())
+            });
         }
     }
 
@@ -176,11 +202,17 @@ impl DevPanel {
         let (Some(id), Some(key)) = (f.trace_id.clone(), f.trace_key()) else {
             return;
         };
-        if !force && self.trace.key == key && (self.trace.data.is_some() || self.trace.loading || self.trace.error.is_some()) {
+        if !force
+            && self.trace.key == key
+            && (self.trace.data.is_some() || self.trace.loading || self.trace.error.is_some())
+        {
             return;
         }
         if self.trace.key != key {
-            self.trace = Slot { key: key.clone(), ..Slot::default() };
+            self.trace = Slot {
+                key: key.clone(),
+                ..Slot::default()
+            };
         }
         let sent = self.trace.start();
         let path = trace_path(&id);
@@ -244,7 +276,9 @@ impl DevPanel {
         self.read_host(cx);
         cx.spawn(async move |this, cx| {
             loop {
-                cx.background_executor().timer(Duration::from_millis(HOST_REFRESH_MS)).await;
+                cx.background_executor()
+                    .timer(Duration::from_millis(HOST_REFRESH_MS))
+                    .await;
                 let keep = this
                     .update(cx, |p, cx| {
                         let keep = p.activity_shown(cx);
@@ -272,7 +306,11 @@ impl DevPanel {
         let ok = request(
             &self.app_state,
             cx,
-            move |api| async move { api.get::<HostMetrics>(HOST_PATH).await.map_err(|e| e.message) },
+            move |api| async move {
+                api.get::<HostMetrics>(HOST_PATH)
+                    .await
+                    .map_err(|e| e.message)
+            },
             move |p: &mut Self, result, cx| {
                 p.host.finish(sent, result);
                 cx.notify();
@@ -296,7 +334,12 @@ impl DevPanel {
         let ok = request(
             &self.app_state,
             cx,
-            move |api| async move { api.compact_conversation(&conversation).await.map(|r| r.status).map_err(|e| e.message) },
+            move |api| async move {
+                api.compact_conversation(&conversation)
+                    .await
+                    .map(|r| r.status)
+                    .map_err(|e| e.message)
+            },
             move |p: &mut Self, result, cx| {
                 p.compacting = false;
                 p.compact_result = Some(result);
@@ -312,16 +355,31 @@ impl DevPanel {
         cx.notify();
     }
 
-    fn reading(&self, f: &ChatFacts) -> (Option<ConversationMetrics>, ContextReading, Option<SnapshotRef>) {
+    fn reading(
+        &self,
+        f: &ChatFacts,
+    ) -> (
+        Option<ConversationMetrics>,
+        ContextReading,
+        Option<SnapshotRef>,
+    ) {
         let live = live_metrics(f.metrics.as_ref()).cloned();
         let span = self
             .trace
             .data
             .as_ref()
-            .filter(|_| snapshot_mode() || f.trace_key().as_deref() == Some(self.trace.key.as_str()))
+            .filter(|_| {
+                snapshot_mode() || f.trace_key().as_deref() == Some(self.trace.key.as_str())
+            })
             .and_then(|t| context_span(t, &f.conversation_id, live.as_ref()));
         let reading = context_reading(live.as_ref(), span);
-        let snapshot = span.map(|s| (s.trace_id.clone(), s.span_id.clone(), s.input_excerpt.clone()));
+        let snapshot = span.map(|s| {
+            (
+                s.trace_id.clone(),
+                s.span_id.clone(),
+                s.input_excerpt.clone(),
+            )
+        });
         (live, reading, snapshot)
     }
 
@@ -331,23 +389,35 @@ impl DevPanel {
         let Some(m) = live else {
             return v_flex()
                 .gap_2()
-                .child(muted(if compacted { REFRESHED } else { NOT_MEASURED }, rush))
+                .child(muted(
+                    if compacted { REFRESHED } else { NOT_MEASURED },
+                    rush,
+                ))
                 .child(self.actions(f, &r, None, compacted, None, rush, cx))
                 .into_any_element();
         };
-        let meter = r.segments().map(|segs| {
-            h_flex().w_full().h(px(8.0)).rounded(RADIUS_PILL).bg(rush.fill).overflow_hidden().children(
-                segs.into_iter().enumerate().map(|(i, (label, color, tokens, frac))| {
-                    let tip = format!("{label}: {}", super::model::compact(tokens));
-                    div()
-                        .id(SharedString::from(format!("context-seg-{i}")))
-                        .h_full()
-                        .w(relative(frac))
-                        .bg(crate::views::metrics::series(rush, color))
-                        .tooltip(move |w, cx| gpui_component::tooltip::Tooltip::new(tip.clone()).build(w, cx))
-                }),
-            )
-        });
+        let meter =
+            r.segments().map(|segs| {
+                h_flex()
+                    .w_full()
+                    .h(px(8.0))
+                    .rounded(RADIUS_PILL)
+                    .bg(rush.fill)
+                    .overflow_hidden()
+                    .children(segs.into_iter().enumerate().map(
+                        |(i, (label, color, tokens, frac))| {
+                            let tip = format!("{label}: {}", super::model::compact(tokens));
+                            div()
+                                .id(SharedString::from(format!("context-seg-{i}")))
+                                .h_full()
+                                .w(relative(frac))
+                                .bg(crate::views::metrics::series(rush, color))
+                                .tooltip(move |w, cx| {
+                                    gpui_component::tooltip::Tooltip::new(tip.clone()).build(w, cx)
+                                })
+                        },
+                    ))
+            });
         let loading_parts = r.parts.is_none() && self.trace.loading;
         let failed_parts = r.parts.is_none() && self.trace.error.is_some();
         v_flex()
@@ -355,12 +425,29 @@ impl DevPanel {
             .child(
                 h_flex()
                     .justify_between()
-                    .child(div().text_size(TYPE_SECONDARY).text_color(rush.text).child(r.title()))
-                    .child(div().text_size(TYPE_MICRO).text_color(rush.text_muted).child(r.amount())),
+                    .child(
+                        div()
+                            .text_size(TYPE_SECONDARY)
+                            .text_color(rush.text)
+                            .child(r.title()),
+                    )
+                    .child(
+                        div()
+                            .text_size(TYPE_MICRO)
+                            .text_color(rush.text_muted)
+                            .child(r.amount()),
+                    ),
             )
             .children(meter)
-            .child(h_flex().justify_between().child(muted("Prompt caching", rush)).child(muted(r.cache_line(), rush)))
-            .when(r.limit.is_none(), |this| this.child(muted("Window limit unavailable", rush)))
+            .child(
+                h_flex()
+                    .justify_between()
+                    .child(muted("Prompt caching", rush))
+                    .child(muted(r.cache_line(), rush)),
+            )
+            .when(r.limit.is_none(), |this| {
+                this.child(muted("Window limit unavailable", rush))
+            })
             .children(r.rows().into_iter().map(|(label, color, amount, pct)| {
                 h_flex()
                     .gap_2()
@@ -369,14 +456,34 @@ impl DevPanel {
                         div()
                             .size(px(8.0))
                             .rounded(px(2.0))
-                            .when(color > 0, |this| this.bg(crate::views::metrics::series(rush, color)))
+                            .when(color > 0, |this| {
+                                this.bg(crate::views::metrics::series(rush, color))
+                            })
                             .when(color == 0, |this| this.border_1().border_color(rush.hair)),
                     )
                     .child(div().flex_1().min_w_0().child(muted(label, rush)))
-                    .child(div().w(px(48.0)).flex_shrink_0().whitespace_nowrap().text_right().text_size(TYPE_MICRO).text_color(rush.text).child(amount))
-                    .child(div().w(px(52.0)).flex_shrink_0().whitespace_nowrap().text_right().child(muted(pct, rush)))
+                    .child(
+                        div()
+                            .w(px(48.0))
+                            .flex_shrink_0()
+                            .whitespace_nowrap()
+                            .text_right()
+                            .text_size(TYPE_MICRO)
+                            .text_color(rush.text)
+                            .child(amount),
+                    )
+                    .child(
+                        div()
+                            .w(px(52.0))
+                            .flex_shrink_0()
+                            .whitespace_nowrap()
+                            .text_right()
+                            .child(muted(pct, rush)),
+                    )
             }))
-            .when(loading_parts, |this| this.child(muted("Loading usage breakdown…", rush)))
+            .when(loading_parts, |this| {
+                this.child(muted("Loading usage breakdown…", rush))
+            })
             .when(failed_parts, |this| {
                 this.child(
                     h_flex().child(
@@ -403,7 +510,10 @@ impl DevPanel {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let blocked = compact_blocked(f.run_active, r.share());
-        let result = self.compact_result.clone().filter(|_| self.compact_key == f.compact_key());
+        let result = self
+            .compact_result
+            .clone()
+            .filter(|_| self.compact_key == f.compact_key());
         let done = matches!(&result, Some(Ok(status)) if status == "compacted");
         let label = if self.compacting {
             "Compacting…"
@@ -435,14 +545,24 @@ impl DevPanel {
                                 .small()
                                 .label("View context")
                                 .on_click(move |_, window, cx| {
-                                    open_context(app_state.clone(), trace.clone(), span.clone(), excerpt.clone(), model.clone(), window, cx)
+                                    open_context(
+                                        app_state.clone(),
+                                        trace.clone(),
+                                        span.clone(),
+                                        excerpt.clone(),
+                                        model.clone(),
+                                        window,
+                                        cx,
+                                    )
                                 }),
                         )
                     }),
             )
             .when_some(result, |this, result| {
                 this.child(match result {
-                    Ok(status) if status == "unchanged" => muted("No older history to compact.", rush),
+                    Ok(status) if status == "unchanged" => {
+                        muted("No older history to compact.", rush)
+                    }
                     Ok(_) => div().into_any_element(),
                     Err(e) => muted(format!("Could not compact session. {e}"), rush),
                 })
@@ -459,15 +579,19 @@ impl DevPanel {
         };
         v_flex()
             .gap_2()
-            .when(self.host.error.is_some(), |this| this.child(self.host_error(true, rush, cx)))
+            .when(self.host.error.is_some(), |this| {
+                this.child(self.host_error(true, rush, cx))
+            })
             .children(h.rows().into_iter().map(|(label, value, bar)| {
                 v_flex()
                     .gap_1()
                     .child(
-                        h_flex()
-                            .justify_between()
-                            .child(muted(label, rush))
-                            .child(div().text_size(TYPE_MICRO).text_color(rush.text).child(value)),
+                        h_flex().justify_between().child(muted(label, rush)).child(
+                            div()
+                                .text_size(TYPE_MICRO)
+                                .text_color(rush.text)
+                                .child(value),
+                        ),
                     )
                     .when_some(bar, |this, frac| {
                         this.child(
@@ -476,11 +600,22 @@ impl DevPanel {
                                 .h(px(4.0))
                                 .rounded(RADIUS_PILL)
                                 .bg(rush.fill)
-                                .child(div().h_full().w(relative(frac)).rounded(RADIUS_PILL).bg(rush.series.indigo)),
+                                .child(
+                                    div()
+                                        .h_full()
+                                        .w(relative(frac))
+                                        .rounded(RADIUS_PILL)
+                                        .bg(rush.series.indigo),
+                                ),
                         )
                     })
             }))
-            .child(h_flex().justify_between().child(muted("Host uptime", rush)).child(muted(h.uptime(), rush)))
+            .child(
+                h_flex()
+                    .justify_between()
+                    .child(muted("Host uptime", rush))
+                    .child(muted(h.uptime(), rush)),
+            )
             .into_any_element()
     }
 
@@ -488,7 +623,13 @@ impl DevPanel {
         v_flex()
             .gap_1()
             .items_start()
-            .child(div().w_full().text_size(TYPE_MICRO).text_color(rush.danger).child(host_error_line(has_sample)))
+            .child(
+                div()
+                    .w_full()
+                    .text_size(TYPE_MICRO)
+                    .text_color(rush.danger)
+                    .child(host_error_line(has_sample)),
+            )
             .child(
                 secondary_button("host-retry")
                     .small()
@@ -523,15 +664,27 @@ fn item(
                 .cursor_pointer()
                 .hover(|s| s.bg(rush.fill))
                 .on_click(on_toggle)
-                .child(div().flex_1().text_size(TYPE_SECONDARY).text_color(rush.text).child(title))
+                .child(
+                    div()
+                        .flex_1()
+                        .text_size(TYPE_SECONDARY)
+                        .text_color(rush.text)
+                        .child(title),
+                )
                 .children(summary)
                 .child(
-                    gpui_component::Icon::new(if open { IconName::ChevronUp } else { IconName::ChevronDown })
-                        .size(px(14.0))
-                        .text_color(rush.icon),
+                    gpui_component::Icon::new(if open {
+                        IconName::ChevronUp
+                    } else {
+                        IconName::ChevronDown
+                    })
+                    .size(px(14.0))
+                    .text_color(rush.icon),
                 ),
         )
-        .when_some(body.filter(|_| open), |this, body| this.child(div().px_2().pb_2().child(body)))
+        .when_some(body.filter(|_| open), |this, body| {
+            this.child(div().px_2().pb_2().child(body))
+        })
         .into_any_element()
 }
 
@@ -556,16 +709,25 @@ impl Render for DevPanel {
                             .h(px(4.0))
                             .rounded(RADIUS_PILL)
                             .bg(rush.fill)
-                            .child(div().h_full().w(relative((p / 100.0).clamp(0.0, 1.0) as f32)).rounded(RADIUS_PILL).bg(rush.series.indigo)),
+                            .child(
+                                div()
+                                    .h_full()
+                                    .w(relative((p / 100.0).clamp(0.0, 1.0) as f32))
+                                    .rounded(RADIUS_PILL)
+                                    .bg(rush.series.indigo),
+                            ),
                     )
                     .child(muted(format!("{p:.1}%"), &rush))
                     .into_any_element(),
                 None => muted("Unavailable", &rush),
             })
         };
-        let activity_summary = self
-            .activity_open
-            .then(|| muted(host_summary(self.host.data.is_some(), self.host.error.is_some()), &rush));
+        let activity_summary = self.activity_open.then(|| {
+            muted(
+                host_summary(self.host.data.is_some(), self.host.error.is_some()),
+                &rush,
+            )
+        });
         let entity = cx.entity();
         let entity2 = entity.clone();
         let context_body = self.context_open.then(|| self.context_body(&f, &rush, cx));
@@ -577,12 +739,24 @@ impl Render for DevPanel {
             .border_1()
             .border_color(rush.hair)
             .bg(rush.canvas)
-            .child(item("dev-context", "Context", context_summary, self.context_open, context_body, &rush, move |_, _, cx| {
-                entity.update(cx, |p, cx| p.toggle_context(cx))
-            }))
-            .child(item("dev-activity", "Activity Monitor", activity_summary, self.activity_open, activity_body, &rush, move |_, _, cx| {
-                entity2.update(cx, |p, cx| p.toggle_activity(cx))
-            }))
+            .child(item(
+                "dev-context",
+                "Context",
+                context_summary,
+                self.context_open,
+                context_body,
+                &rush,
+                move |_, _, cx| entity.update(cx, |p, cx| p.toggle_context(cx)),
+            ))
+            .child(item(
+                "dev-activity",
+                "Activity Monitor",
+                activity_summary,
+                self.activity_open,
+                activity_body,
+                &rush,
+                move |_, _, cx| entity2.update(cx, |p, cx| p.toggle_activity(cx)),
+            ))
     }
 }
 
@@ -591,22 +765,32 @@ impl DevPanel {
     /// Opens the dialog a capture scene asks for, once.
     fn open_from_snapshot(&self, f: &ChatFacts, window: &mut Window, cx: &mut Context<Self>) {
         let app_state = self.app_state.clone();
-        if let Some(id) = super::snapshot::take("openTrace").and_then(|v| v.as_str().map(str::to_owned)) {
-            window.defer(cx, move |window, cx| super::open_trace(app_state, id, window, cx));
+        if let Some(id) =
+            super::snapshot::take("openTrace").and_then(|v| v.as_str().map(str::to_owned))
+        {
+            window.defer(cx, move |window, cx| {
+                super::open_trace(app_state, id, window, cx)
+            });
             return;
         }
         if super::snapshot::take("openContext").is_some() {
             let (live, _, snap) = self.reading(f);
             if let Some((trace, span, excerpt)) = snap {
                 let model = live.map(|m| m.model);
-                window.defer(cx, move |window, cx| open_context(app_state, trace, span, excerpt, model, window, cx));
+                window.defer(cx, move |window, cx| {
+                    open_context(app_state, trace, span, excerpt, model, window, cx)
+                });
             }
         }
     }
 }
 
 fn muted(text: impl Into<SharedString>, rush: &RushTheme) -> AnyElement {
-    div().text_size(TYPE_MICRO).text_color(rush.text_muted).child(text.into()).into_any_element()
+    div()
+        .text_size(TYPE_MICRO)
+        .text_color(rush.text_muted)
+        .child(text.into())
+        .into_any_element()
 }
 
 // ---------- Context details ----------
@@ -651,8 +835,13 @@ fn open_context(
         };
         #[cfg(feature = "visual-snapshot")]
         if let Some(f) = super::snapshot::current() {
-            d.snapshot.data = f.get("snapshot").map(|v| serde_json::from_value(v.clone()).unwrap_or(None));
-            d.raw = f.get("contextRaw").and_then(|v| v.as_bool()).unwrap_or(false);
+            d.snapshot.data = f
+                .get("snapshot")
+                .map(|v| serde_json::from_value(v.clone()).unwrap_or(None));
+            d.raw = f
+                .get("contextRaw")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
             if let Some(i) = f.get("contextSection").and_then(|v| v.as_u64()) {
                 d.section = i as usize;
             }
@@ -667,9 +856,12 @@ fn open_context(
     window.open_dialog(cx, move |d, window, cx| {
         let h = (f32::from(window.viewport_size().height) - 200.0).clamp(300.0, 640.0);
         d.title(
-            v_flex()
-                .child("Context details")
-                .child(div().text_size(TYPE_MICRO).font_weight(FontWeight::NORMAL).child(subtitle.clone())),
+            v_flex().child("Context details").child(
+                div()
+                    .text_size(TYPE_MICRO)
+                    .font_weight(FontWeight::NORMAL)
+                    .child(subtitle.clone()),
+            ),
         )
         .w(px(760.0))
         .child(div().h(px(h)).child(view.clone()))
@@ -688,7 +880,11 @@ impl ContextDetails {
         let ok = request(
             &self.app_state,
             cx,
-            move |api| async move { api.get::<Option<ContextSnapshot>>(&path).await.map_err(|e| e.message) },
+            move |api| async move {
+                api.get::<Option<ContextSnapshot>>(&path)
+                    .await
+                    .map_err(|e| e.message)
+            },
             move |d: &mut Self, result, cx| {
                 d.snapshot.finish(sent, result);
                 cx.notify();
@@ -707,7 +903,12 @@ impl Render for ContextDetails {
         let body = match (&self.snapshot.data, &self.snapshot.error) {
             (None, Some(_)) => v_flex()
                 .gap_2()
-                .child(div().text_size(TYPE_SECONDARY).text_color(rush.danger).child("Could not load context."))
+                .child(
+                    div()
+                        .text_size(TYPE_SECONDARY)
+                        .text_color(rush.danger)
+                        .child("Could not load context."),
+                )
                 .child(
                     h_flex().child(
                         secondary_button("context-details-retry")
@@ -727,39 +928,56 @@ impl Render for ContextDetails {
                 .gap_2()
                 .child(muted(SNAPSHOT_MISSING, &rush))
                 .when_some(self.excerpt.clone().filter(|e| !e.is_empty()), |this, e| {
-                    this.child(div().text_size(TYPE_SECONDARY).text_color(rush.text).child("Saved input excerpt"))
-                        .child(code(e, &rush))
+                    this.child(
+                        div()
+                            .text_size(TYPE_SECONDARY)
+                            .text_color(rush.text)
+                            .child("Saved input excerpt"),
+                    )
+                    .child(code(e, &rush))
                 })
                 .into_any_element(),
             (Some(Some(snap)), _) => {
                 let entity = cx.entity();
                 let entity2 = entity.clone();
                 let label = SECTION_LABELS[self.section.min(SECTION_LABELS.len() - 1)];
-                let section = snap.sections.iter().find(|s| s.label == label).cloned().unwrap_or_default();
+                let section = snap
+                    .sections
+                    .iter()
+                    .find(|s| s.label == label)
+                    .cloned()
+                    .unwrap_or_default();
                 let picker = secondary_button("context-section")
                     .small()
                     .label(label)
                     .icon(IconName::ChevronDown)
                     .dropdown_menu(move |menu, _, _| {
-                        SECTION_LABELS.iter().enumerate().fold(menu.min_w(px(220.0)), |menu, (i, l)| {
-                            let entity = entity.clone();
-                            menu.item(PopupMenuItem::new(*l).checked(*l == label).on_click(move |_, _, cx| {
-                                entity.update(cx, |d, cx| {
-                                    d.section = i;
-                                    cx.notify();
-                                })
-                            }))
-                        })
+                        SECTION_LABELS.iter().enumerate().fold(
+                            menu.min_w(px(220.0)),
+                            |menu, (i, l)| {
+                                let entity = entity.clone();
+                                menu.item(PopupMenuItem::new(*l).checked(*l == label).on_click(
+                                    move |_, _, cx| {
+                                        entity.update(cx, |d, cx| {
+                                            d.section = i;
+                                            cx.notify();
+                                        })
+                                    },
+                                ))
+                            },
+                        )
                     });
                 let mode = segmented(
                     "context-mode",
                     &[(false, "Formatted"), (true, "Raw")],
                     self.raw,
                     &rush,
-                    move |raw, _, cx| entity2.update(cx, |d, cx| {
-                        d.raw = raw;
-                        cx.notify();
-                    }),
+                    move |raw, _, cx| {
+                        entity2.update(cx, |d, cx| {
+                            d.raw = raw;
+                            cx.notify();
+                        })
+                    },
                 );
                 let text = if section.content.trim().is_empty() {
                     muted(SNAPSHOT_EMPTY, &rush)
@@ -768,20 +986,39 @@ impl Render for ContextDetails {
                 } else {
                     v_flex()
                         .gap_3()
-                        .children(format_section(label, &section.content).into_iter().enumerate().map(|(i, b)| {
-                            v_flex()
-                                .gap_1()
-                                .when(i > 0, |this| this.pt_3().border_t_1().border_color(rush.hair))
-                                .when_some(b.heading, |this, h| {
-                                    this.child(div().text_size(TYPE_SECONDARY).font_weight(FontWeight::MEDIUM).text_color(rush.text).child(h))
-                                })
-                                .when(!b.body.is_empty(), |this| {
-                                    this.child(div().text_size(TYPE_SECONDARY).text_color(rush.text).child(b.body))
-                                })
-                                .when_some(b.schema, |this, schema| {
-                                    this.child(muted("Parameters", &rush)).child(code(schema, &rush))
-                                })
-                        }))
+                        .children(
+                            format_section(label, &section.content)
+                                .into_iter()
+                                .enumerate()
+                                .map(|(i, b)| {
+                                    v_flex()
+                                        .gap_1()
+                                        .when(i > 0, |this| {
+                                            this.pt_3().border_t_1().border_color(rush.hair)
+                                        })
+                                        .when_some(b.heading, |this, h| {
+                                            this.child(
+                                                div()
+                                                    .text_size(TYPE_SECONDARY)
+                                                    .font_weight(FontWeight::MEDIUM)
+                                                    .text_color(rush.text)
+                                                    .child(h),
+                                            )
+                                        })
+                                        .when(!b.body.is_empty(), |this| {
+                                            this.child(
+                                                div()
+                                                    .text_size(TYPE_SECONDARY)
+                                                    .text_color(rush.text)
+                                                    .child(b.body),
+                                            )
+                                        })
+                                        .when_some(b.schema, |this, schema| {
+                                            this.child(muted("Parameters", &rush))
+                                                .child(code(schema, &rush))
+                                        })
+                                }),
+                        )
                         .into_any_element()
                 };
                 v_flex()
@@ -789,8 +1026,17 @@ impl Render for ContextDetails {
                     .min_h_0()
                     .gap_2()
                     .child(h_flex().gap_2().child(picker).child(mode))
-                    .when(section.truncated, |this| this.child(muted(SNAPSHOT_TRUNCATED, &rush)))
-                    .child(div().id("context-details-scroll").flex_1().min_h_0().overflow_y_scrollbar().child(text))
+                    .when(section.truncated, |this| {
+                        this.child(muted(SNAPSHOT_TRUNCATED, &rush))
+                    })
+                    .child(
+                        div()
+                            .id("context-details-scroll")
+                            .flex_1()
+                            .min_h_0()
+                            .overflow_y_scrollbar()
+                            .child(text),
+                    )
                     .into_any_element()
             }
         };
@@ -798,7 +1044,9 @@ impl Render for ContextDetails {
             .size_full()
             .gap_2()
             .child(div().flex_1().min_h_0().child(body))
-            .when(matches!(self.snapshot.data, Some(Some(_))), |this| this.child(muted(SNAPSHOT_FOOTER, &rush)))
+            .when(matches!(self.snapshot.data, Some(Some(_))), |this| {
+                this.child(muted(SNAPSHOT_FOOTER, &rush))
+            })
     }
 }
 

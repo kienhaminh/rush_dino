@@ -10,7 +10,9 @@ use gpui_component::h_flex;
 use serde_json::Value;
 
 use crate::models::AgentSummary;
-use crate::theme::{ActiveRushTheme as _, AvatarPaint, BOT_AVATAR_COLORS, BotAvatarColorSpec, RADIUS_PILL, hex};
+use crate::theme::{
+    ActiveRushTheme as _, AvatarPaint, BOT_AVATAR_COLORS, BotAvatarColorSpec, RADIUS_PILL, hex,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum BotAvatarShape {
@@ -51,7 +53,9 @@ impl BotAvatarShape {
 
     pub fn from_str_name(raw: &str) -> Option<Self> {
         let name = raw.trim();
-        Self::ALL.into_iter().find(|&value| value.as_str().eq_ignore_ascii_case(name))
+        Self::ALL
+            .into_iter()
+            .find(|&value| value.as_str().eq_ignore_ascii_case(name))
     }
 
     /// Exact path + eye anchor transform of the shape.
@@ -180,7 +184,9 @@ impl BotAvatarExpression {
 
     pub fn from_str_name(raw: &str) -> Option<Self> {
         let name = raw.trim();
-        Self::ALL.into_iter().find(|&value| value != Self::Focused && value.as_str().eq_ignore_ascii_case(name))
+        Self::ALL
+            .into_iter()
+            .find(|&value| value != Self::Focused && value.as_str().eq_ignore_ascii_case(name))
     }
 }
 
@@ -225,7 +231,8 @@ fn default_bot_avatar(agent_id: &str) -> ResolvedBotAvatar {
     let seed = hash_seed(if agent_id.is_empty() { "bot" } else { agent_id });
     ResolvedBotAvatar {
         shape: BotAvatarShape::ALL[seed as usize % BotAvatarShape::ALL.len()],
-        expression: BotAvatarExpression::CALM[(seed >> 4) as usize % BotAvatarExpression::CALM.len()],
+        expression: BotAvatarExpression::CALM
+            [(seed >> 4) as usize % BotAvatarExpression::CALM.len()],
         color: &BOT_AVATAR_COLORS[(seed >> 8) as usize % BOT_AVATAR_COLORS.len()],
     }
 }
@@ -234,12 +241,22 @@ pub fn resolve_bot_avatar(agent_id: &str, explicit: Option<&Value>) -> ResolvedB
     let default = default_bot_avatar(agent_id);
     let Some(spec) = explicit else { return default };
     ResolvedBotAvatar {
-        shape: spec.get("shape").and_then(Value::as_str)
-            .and_then(BotAvatarShape::from_str_name).unwrap_or(default.shape),
-        expression: spec.get("expression").or_else(|| spec.get("mood")).and_then(Value::as_str)
-            .and_then(BotAvatarExpression::from_str_name).unwrap_or(default.expression),
-        color: spec.get("color").and_then(Value::as_str)
-            .and_then(find_color_by_id).unwrap_or(default.color),
+        shape: spec
+            .get("shape")
+            .and_then(Value::as_str)
+            .and_then(BotAvatarShape::from_str_name)
+            .unwrap_or(default.shape),
+        expression: spec
+            .get("expression")
+            .or_else(|| spec.get("mood"))
+            .and_then(Value::as_str)
+            .and_then(BotAvatarExpression::from_str_name)
+            .unwrap_or(default.expression),
+        color: spec
+            .get("color")
+            .and_then(Value::as_str)
+            .and_then(find_color_by_id)
+            .unwrap_or(default.color),
     }
 }
 
@@ -362,9 +379,16 @@ pub(super) fn animated_eyes(
         .text_color(hex(face.color.paint(dark).eye))
         .with_transformation(
             Transformation::rotate(angle)
-                .with_scaling(gpui::size(scale * EYE_WIDTH, scale * EYE_HEIGHT * open_height))
+                .with_scaling(gpui::size(
+                    scale * EYE_WIDTH,
+                    scale * EYE_HEIGHT * open_height,
+                ))
                 .with_translation(
-                    offset + gpui::point(px((x * cos - y * sin) * unit), px((x * sin + y * cos) * unit)),
+                    offset
+                        + gpui::point(
+                            px((x * cos - y * sin) * unit),
+                            px((x * sin + y * cos) * unit),
+                        ),
                 ),
         )
 }
@@ -552,7 +576,10 @@ pub struct BotAccent {
 
 pub fn bot_accent(agent: Option<&AgentSummary>, id_hint: &str, is_dark: bool) -> BotAccent {
     let paint = resolve_shown_avatar(agent, id_hint).color.paint(is_dark);
-    BotAccent { fill: hex(paint.fill), on_fill: hex(paint.eye) }
+    BotAccent {
+        fill: hex(paint.fill),
+        on_fill: hex(paint.eye),
+    }
 }
 
 /// Renders one avatar of an overlapping stack. It takes `size_px` in layout; a band of
@@ -570,7 +597,9 @@ pub fn render_stacked_bot_avatar(
     let gap = size_px * STACK_GAP_SHARE;
     let cutout = AvatarCutout::new(gap, size_px, surface);
     avatar_image(resolved, size_px, cx.rush_theme().is_dark, Some(cutout))
-        .m(px(-(avatar_canvas_px(size_px, cutout.width()) - size_px) / 2.0))
+        .m(px(
+            -(avatar_canvas_px(size_px, cutout.width()) - size_px) / 2.0
+        ))
         .flex_shrink_0()
         .into_any_element()
 }
@@ -585,7 +614,11 @@ pub fn render_bot_avatar(
     render_avatar_preview(resolve_shown_avatar(agent, id_hint), size_px, cx)
 }
 
-pub(super) fn render_avatar_preview(avatar: ResolvedBotAvatar, size_px: f32, cx: &App) -> AnyElement {
+pub(super) fn render_avatar_preview(
+    avatar: ResolvedBotAvatar,
+    size_px: f32,
+    cx: &App,
+) -> AnyElement {
     avatar_image(avatar, size_px, cx.rush_theme().is_dark, None)
         .flex_shrink_0()
         .into_any_element()
@@ -611,8 +644,20 @@ fn fallback_face(paint: AvatarPaint, size_px: f32) -> AnyElement {
             h_flex()
                 .items_center()
                 .gap(px(gap))
-                .child(div().w(px(eye_w)).h(px(eye_h)).rounded(RADIUS_PILL).bg(eye_color))
-                .child(div().w(px(eye_w)).h(px(eye_h)).rounded(RADIUS_PILL).bg(eye_color)),
+                .child(
+                    div()
+                        .w(px(eye_w))
+                        .h(px(eye_h))
+                        .rounded(RADIUS_PILL)
+                        .bg(eye_color),
+                )
+                .child(
+                    div()
+                        .w(px(eye_w))
+                        .h(px(eye_h))
+                        .rounded(RADIUS_PILL)
+                        .bg(eye_color),
+                ),
         )
         .into_any_element()
 }
@@ -682,7 +727,13 @@ mod tests {
             let side = (56.0 * scale) as u16;
             let image = rasterize_avatar(&resolved, false, None, side, &renderer).unwrap();
             assert_eq!(i32::from(image.size(0).width), i32::from(side));
-            let alpha = image.as_bytes(0).unwrap().as_chunks::<4>().0.iter().map(|p| p[3]);
+            let alpha = image
+                .as_bytes(0)
+                .unwrap()
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|p| p[3]);
             assert!(alpha.filter(|a| (26..230).contains(a)).count() > usize::from(side) / 2);
         }
     }
@@ -709,7 +760,11 @@ mod tests {
     }
 
     fn stacked_cutout(size_px: f32) -> AvatarCutout {
-        AvatarCutout::new(size_px * STACK_GAP_SHARE, size_px, crate::theme::hex(0x1a2b3c))
+        AvatarCutout::new(
+            size_px * STACK_GAP_SHARE,
+            size_px,
+            crate::theme::hex(0x1a2b3c),
+        )
     }
 
     #[test]

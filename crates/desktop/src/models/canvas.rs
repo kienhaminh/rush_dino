@@ -9,7 +9,10 @@ use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
 
 /// A frame without a declared size.
-pub const DEFAULT_FRAME_SIZE: FrameSize = FrameSize { width: 1440.0, height: 900.0 };
+pub const DEFAULT_FRAME_SIZE: FrameSize = FrameSize {
+    width: 1440.0,
+    height: 900.0,
+};
 /// Canvas units between two frames stacked on a page.
 pub const FRAME_GAP: f64 = 120.0;
 /// The zoom levels the zoom chip steps through.
@@ -125,15 +128,42 @@ pub struct ParsedFrame {
 }
 
 const SKIPPED: &[&str] = &[
-    "script", "style", "meta", "link", "title", "head", "defs", "noscript", "template", "desc", "metadata",
-    "lineargradient", "radialgradient", "clippath", "mask", "filter", "symbol", "br", "wbr",
+    "script",
+    "style",
+    "meta",
+    "link",
+    "title",
+    "head",
+    "defs",
+    "noscript",
+    "template",
+    "desc",
+    "metadata",
+    "lineargradient",
+    "radialgradient",
+    "clippath",
+    "mask",
+    "filter",
+    "symbol",
+    "br",
+    "wbr",
 ];
-const TEXT_TAGS: &[&str] = &["text", "tspan", "h1", "h2", "h3", "h4", "h5", "h6", "p", "span", "a", "label", "strong", "em", "small", "li"];
+const TEXT_TAGS: &[&str] = &[
+    "text", "tspan", "h1", "h2", "h3", "h4", "h5", "h6", "p", "span", "a", "label", "strong", "em",
+    "small", "li",
+];
 const IMAGE_TAGS: &[&str] = &["img", "image", "picture", "video", "canvas"];
-const SHAPE_TAGS: &[&str] = &["rect", "circle", "ellipse", "path", "line", "polyline", "polygon", "hr"];
+const SHAPE_TAGS: &[&str] = &[
+    "rect", "circle", "ellipse", "path", "line", "polyline", "polygon", "hr",
+];
 /// HTML elements whose text is not markup.
-const RAW_TEXT: &[&str] = &["script", "style", "textarea", "title", "xmp", "noscript", "template"];
-const VOID: &[&str] = &["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"];
+const RAW_TEXT: &[&str] = &[
+    "script", "style", "textarea", "title", "xmp", "noscript", "template",
+];
+const VOID: &[&str] = &[
+    "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source",
+    "track", "wbr",
+];
 
 // ---- Tokenizer -------------------------------------------------------------------------------
 
@@ -158,7 +188,11 @@ struct Doc {
 
 impl Doc {
     fn attr(&self, ix: usize, name: &str) -> Option<&str> {
-        self.elements[ix].attrs.iter().find(|(k, _)| k == name).map(|(_, v)| v.as_str())
+        self.elements[ix]
+            .attrs
+            .iter()
+            .find(|(k, _)| k == name)
+            .map(|(_, v)| v.as_str())
     }
 
     fn children(&self, parent: Option<usize>) -> impl Iterator<Item = usize> + '_ {
@@ -208,7 +242,9 @@ fn find_close(s: &str, from: usize, tag: &str) -> Option<usize> {
     let mut i = from;
     while let Some(lt) = find_from(s, i, "</") {
         let start = lt + 2;
-        if bytes.len() >= start + needle.len() && bytes[start..start + needle.len()].eq_ignore_ascii_case(needle) {
+        if bytes.len() >= start + needle.len()
+            && bytes[start..start + needle.len()].eq_ignore_ascii_case(needle)
+        {
             return Some(lt);
         }
         i = start;
@@ -270,7 +306,11 @@ pub(crate) fn parse_attrs(inner: &str) -> Vec<(String, String)> {
             i += 1;
         }
         let start = i;
-        while i < bytes.len() && !bytes[i].is_ascii_whitespace() && bytes[i] != b'=' && bytes[i] != b'/' {
+        while i < bytes.len()
+            && !bytes[i].is_ascii_whitespace()
+            && bytes[i] != b'='
+            && bytes[i] != b'/'
+        {
             i += 1;
         }
         if start == i {
@@ -289,7 +329,10 @@ pub(crate) fn parse_attrs(inner: &str) -> Vec<(String, String)> {
             if i < bytes.len() && (bytes[i] == b'"' || bytes[i] == b'\'') {
                 let quote = bytes[i];
                 let vstart = i + 1;
-                let vend = inner[vstart..].bytes().position(|b| b == quote).map_or(inner.len(), |p| vstart + p);
+                let vend = inner[vstart..]
+                    .bytes()
+                    .position(|b| b == quote)
+                    .map_or(inner.len(), |p| vstart + p);
                 value = decode_entities(&inner[vstart..vend]);
                 i = (vend + 1).min(bytes.len());
             } else {
@@ -335,11 +378,13 @@ fn tokenize(src: &str, xml: bool) -> Doc {
     };
     while i < src.len() {
         let Some(lt) = find_from(src, i, "<") else {
-            doc.text.push((stack.last().copied(), decode_entities(&src[i..])));
+            doc.text
+                .push((stack.last().copied(), decode_entities(&src[i..])));
             break;
         };
         if lt > i {
-            doc.text.push((stack.last().copied(), decode_entities(&src[i..lt])));
+            doc.text
+                .push((stack.last().copied(), decode_entities(&src[i..lt])));
         }
         let rest = &src[lt..];
         if rest.starts_with("<!--") {
@@ -355,7 +400,8 @@ fn tokenize(src: &str, xml: bool) -> Doc {
         if rest.starts_with("<![CDATA[") {
             let end = find_from(src, lt + 9, "]]>");
             let text_end = end.unwrap_or(src.len());
-            doc.text.push((stack.last().copied(), src[lt + 9..text_end].to_owned()));
+            doc.text
+                .push((stack.last().copied(), src[lt + 9..text_end].to_owned()));
             i = end.map_or(src.len(), |e| e + 3);
             continue;
         }
@@ -397,7 +443,10 @@ fn tokenize(src: &str, xml: bool) -> Doc {
             i = end + 1;
             continue;
         }
-        let name_len = rest[1..].bytes().take_while(|b| !b.is_ascii_whitespace() && *b != b'>' && *b != b'/').count();
+        let name_len = rest[1..]
+            .bytes()
+            .take_while(|b| !b.is_ascii_whitespace() && *b != b'>' && *b != b'/')
+            .count();
         if name_len == 0 || !rest.as_bytes()[1].is_ascii_alphabetic() {
             // A lone `<` is text in HTML and an error in XML.
             if xml {
@@ -425,8 +474,18 @@ fn tokenize(src: &str, xml: bool) -> Doc {
         let parent = stack.last().copied();
         let in_svg = tag == "svg" || xml || parent.is_some_and(|p| doc.elements[p].in_svg);
         let ix = doc.elements.len();
-        let span = Span { start: lt, open_end: gt + 1, stop: gt + 1 };
-        doc.elements.push(Element { tag: tag.clone(), attrs: parse_attrs(inner), end: ix + 1, in_svg, span });
+        let span = Span {
+            start: lt,
+            open_end: gt + 1,
+            stop: gt + 1,
+        };
+        doc.elements.push(Element {
+            tag: tag.clone(),
+            attrs: parse_attrs(inner),
+            end: ix + 1,
+            in_svg,
+            span,
+        });
         if self_closing || (!in_svg && VOID.contains(&tag.as_str())) {
             continue;
         }
@@ -498,12 +557,19 @@ fn meta_size(content: &str) -> Option<FrameSize> {
     let strict = |s: &str| {
         let s = s.trim();
         let ok = !s.is_empty()
-            && s.split_once('.').map_or(s.bytes().all(|b| b.is_ascii_digit()), |(a, b)| {
-                !a.is_empty() && !b.is_empty() && a.bytes().all(|c| c.is_ascii_digit()) && b.bytes().all(|c| c.is_ascii_digit())
-            });
+            && s.split_once('.')
+                .map_or(s.bytes().all(|b| b.is_ascii_digit()), |(a, b)| {
+                    !a.is_empty()
+                        && !b.is_empty()
+                        && a.bytes().all(|c| c.is_ascii_digit())
+                        && b.bytes().all(|c| c.is_ascii_digit())
+                });
         if ok { positive(s.parse().ok()) } else { None }
     };
-    Some(FrameSize { width: strict(w)?, height: strict(h)? })
+    Some(FrameSize {
+        width: strict(w)?,
+        height: strict(h)?,
+    })
 }
 
 fn frame_size(doc: &Doc, svg_root: Option<usize>) -> FrameSize {
@@ -515,14 +581,26 @@ fn frame_size(doc: &Doc, svg_root: Option<usize>) -> FrameSize {
             .filter(|s| !s.is_empty())
             .map(|s| s.parse().unwrap_or(f64::NAN))
             .collect();
-        let vb = |i: usize| if view_box.len() == 4 { positive(Some(view_box[i])) } else { None };
+        let vb = |i: usize| {
+            if view_box.len() == 4 {
+                positive(Some(view_box[i]))
+            } else {
+                None
+            }
+        };
         let side = |name: &str| {
             let raw = doc.attr(root, name).unwrap_or("");
-            if raw.contains('%') { None } else { positive(num(Some(raw))) }
+            if raw.contains('%') {
+                None
+            } else {
+                positive(num(Some(raw)))
+            }
         };
         return FrameSize {
             width: side("width").or(vb(2)).unwrap_or(DEFAULT_FRAME_SIZE.width),
-            height: side("height").or(vb(3)).unwrap_or(DEFAULT_FRAME_SIZE.height),
+            height: side("height")
+                .or(vb(3))
+                .unwrap_or(DEFAULT_FRAME_SIZE.height),
         };
     }
     doc.elements
@@ -555,7 +633,10 @@ fn layer_kind(tag: &str, has_children: bool) -> LayerKind {
 
 /// The element's given name, if its markup names it.
 fn given_name(doc: &Doc, ix: usize) -> Option<&str> {
-    let named = doc.attr(ix, "data-name").or_else(|| doc.attr(ix, "id")).or_else(|| doc.attr(ix, "aria-label"));
+    let named = doc
+        .attr(ix, "data-name")
+        .or_else(|| doc.attr(ix, "id"))
+        .or_else(|| doc.attr(ix, "aria-label"));
     named.map(str::trim).filter(|n| !n.is_empty())
 }
 
@@ -567,7 +648,11 @@ fn layer_name(doc: &Doc, ix: usize) -> String {
     if TEXT_TAGS.contains(&tag.as_str()) {
         let text = doc.text_content(ix, 32);
         if !text.is_empty() {
-            return if text.chars().count() > 32 { format!("{}…", text.chars().take(31).collect::<String>()) } else { text };
+            return if text.chars().count() > 32 {
+                format!("{}…", text.chars().take(31).collect::<String>())
+            } else {
+                text
+            };
         }
     }
     tag.clone()
@@ -588,7 +673,13 @@ fn svg_props(doc: &Doc, ix: usize) -> LayerProps {
 }
 
 /// Layers under `parent`; recursion is bounded by `MAX_DEPTH`, not by the markup.
-fn walk(doc: &Doc, parent: Option<usize>, prefix: &str, depth: usize, budget: &mut usize) -> Vec<Layer> {
+fn walk(
+    doc: &Doc,
+    parent: Option<usize>,
+    prefix: &str,
+    depth: usize,
+    budget: &mut usize,
+) -> Vec<Layer> {
     let mut layers = Vec::new();
     let mut index = 0;
     for ix in doc.children(parent) {
@@ -600,9 +691,17 @@ fn walk(doc: &Doc, parent: Option<usize>, prefix: &str, depth: usize, budget: &m
             continue;
         }
         *budget -= 1;
-        let id = if prefix.is_empty() { index.to_string() } else { format!("{prefix}.{index}") };
+        let id = if prefix.is_empty() {
+            index.to_string()
+        } else {
+            format!("{prefix}.{index}")
+        };
         index += 1;
-        let children = if depth < MAX_DEPTH { walk(doc, Some(ix), &id, depth + 1, budget) } else { Vec::new() };
+        let children = if depth < MAX_DEPTH {
+            walk(doc, Some(ix), &id, depth + 1, budget)
+        } else {
+            Vec::new()
+        };
         layers.push(Layer {
             name: layer_name(doc, ix),
             tag: tag.clone(),
@@ -619,7 +718,10 @@ fn walk(doc: &Doc, parent: Option<usize>, prefix: &str, depth: usize, budget: &m
 
 /// Reads a frame's size and layers from its markup without running it.
 pub fn parse_frame(content: &str, kind: FrameKind) -> ParsedFrame {
-    let empty = ParsedFrame { size: DEFAULT_FRAME_SIZE, layers: Vec::new() };
+    let empty = ParsedFrame {
+        size: DEFAULT_FRAME_SIZE,
+        layers: Vec::new(),
+    };
     match kind {
         FrameKind::Svg => {
             let doc = tokenize(content, true);
@@ -627,13 +729,19 @@ pub fn parse_frame(content: &str, kind: FrameKind) -> ParsedFrame {
                 return empty;
             };
             let mut budget = MAX_LAYERS;
-            ParsedFrame { size: frame_size(&doc, Some(root)), layers: walk(&doc, Some(root), "", 0, &mut budget) }
+            ParsedFrame {
+                size: frame_size(&doc, Some(root)),
+                layers: walk(&doc, Some(root), "", 0, &mut budget),
+            }
         }
         FrameKind::Html => {
             let doc = tokenize(content, false);
             let root = doc.find("body").or_else(|| doc.find("html"));
             let mut budget = MAX_LAYERS;
-            ParsedFrame { size: frame_size(&doc, None), layers: walk(&doc, root, "", 0, &mut budget) }
+            ParsedFrame {
+                size: frame_size(&doc, None),
+                layers: walk(&doc, root, "", 0, &mut budget),
+            }
         }
     }
 }
@@ -661,13 +769,24 @@ pub struct PlacedFrame {
 }
 
 /// Frames of one page stacked top to bottom, in canvas units.
-pub fn layout_frames(frames: &[CanvasFrame], sizes: &HashMap<String, FrameSize>) -> Vec<PlacedFrame> {
+pub fn layout_frames(
+    frames: &[CanvasFrame],
+    sizes: &HashMap<String, FrameSize>,
+) -> Vec<PlacedFrame> {
     let mut y = 0.0;
     frames
         .iter()
         .map(|frame| {
-            let size = sizes.get(&frame.path).copied().unwrap_or(DEFAULT_FRAME_SIZE);
-            let placed = PlacedFrame { frame: frame.clone(), x: 0.0, y, size };
+            let size = sizes
+                .get(&frame.path)
+                .copied()
+                .unwrap_or(DEFAULT_FRAME_SIZE);
+            let placed = PlacedFrame {
+                frame: frame.clone(),
+                x: 0.0,
+                y,
+                size,
+            };
             y += size.height + FRAME_GAP;
             placed
         })
@@ -681,7 +800,10 @@ pub fn layout_frames(frames: &[CanvasFrame], sizes: &HashMap<String, FrameSize>)
 pub enum FrameContent {
     Loading,
     /// Read and parsed; the drawing is kept in `CanvasState::images`.
-    Ready { content: String, parsed: ParsedFrame },
+    Ready {
+        content: String,
+        parsed: ParsedFrame,
+    },
     Failed,
 }
 
@@ -695,7 +817,12 @@ pub enum FrameImage {
 
 /// The key a frame's content and image are cached under: a changed file reads again.
 pub fn frame_key(frame: &CanvasFrame) -> String {
-    format!("{}\u{1f}{}\u{1f}{}", frame.path, frame.modified_at.as_deref().unwrap_or(""), frame.bytes)
+    format!(
+        "{}\u{1f}{}\u{1f}{}",
+        frame.path,
+        frame.modified_at.as_deref().unwrap_or(""),
+        frame.bytes
+    )
 }
 
 /// What a canvas window keeps: the bundle's pages, each frame's text and drawing, and what is
@@ -728,33 +855,48 @@ impl CanvasState {
     /// changed keeps its old text and drawing aside until the new ones are ready. Returns the
     /// frames that appeared since the last read.
     pub fn apply_detail(&mut self, detail: CanvasDetail) -> Vec<String> {
-        let listed: HashMap<&str, String> =
-            detail.pages.iter().flat_map(|p| p.frames.iter().map(|f| (f.path.as_str(), frame_key(f)))).collect();
+        let listed: HashMap<&str, String> = detail
+            .pages
+            .iter()
+            .flat_map(|p| p.frames.iter().map(|f| (f.path.as_str(), frame_key(f))))
+            .collect();
         let changed = |key: &str| listed.get(key_path(key)).is_some_and(|now| now != key);
         for (key, content) in &self.frames {
             if let FrameContent::Ready { content, .. } = content
                 && changed(key)
             {
-                self.previous.insert(key_path(key).to_owned(), content.clone());
+                self.previous
+                    .insert(key_path(key).to_owned(), content.clone());
             }
         }
         for (key, image) in &self.images {
             if let FrameImage::Ready(image) = image
                 && changed(key)
             {
-                self.stale_images.insert(key_path(key).to_owned(), image.clone());
+                self.stale_images
+                    .insert(key_path(key).to_owned(), image.clone());
             }
         }
-        self.frames.retain(|k, _| listed.get(key_path(k)) == Some(k));
-        self.images.retain(|k, _| listed.get(key_path(k)) == Some(k));
-        self.previous.retain(|path, _| listed.contains_key(path.as_str()));
-        self.stale_images.retain(|path, _| listed.contains_key(path.as_str()));
+        self.frames
+            .retain(|k, _| listed.get(key_path(k)) == Some(k));
+        self.images
+            .retain(|k, _| listed.get(key_path(k)) == Some(k));
+        self.previous
+            .retain(|path, _| listed.contains_key(path.as_str()));
+        self.stale_images
+            .retain(|path, _| listed.contains_key(path.as_str()));
         let added = match &self.detail {
             Some(old) => {
-                let before: std::collections::HashSet<&str> =
-                    old.pages.iter().flat_map(|p| p.frames.iter().map(|f| f.path.as_str())).collect();
-                let mut added: Vec<String> =
-                    listed.keys().filter(|p| !before.contains(*p)).map(|p| (*p).to_owned()).collect();
+                let before: std::collections::HashSet<&str> = old
+                    .pages
+                    .iter()
+                    .flat_map(|p| p.frames.iter().map(|f| f.path.as_str()))
+                    .collect();
+                let mut added: Vec<String> = listed
+                    .keys()
+                    .filter(|p| !before.contains(*p))
+                    .map(|p| (*p).to_owned())
+                    .collect();
                 added.sort();
                 added
             }
@@ -766,13 +908,20 @@ impl CanvasState {
     }
 
     pub fn zoom(&self) -> f64 {
-        if self.zoom > 0.0 { self.zoom } else { DEFAULT_ZOOM }
+        if self.zoom > 0.0 {
+            self.zoom
+        } else {
+            DEFAULT_ZOOM
+        }
     }
 
     /// The page shown: the picked one, else the first.
     pub fn page(&self) -> Option<&CanvasPage> {
         let pages = &self.detail.as_ref()?.pages;
-        pages.iter().find(|p| Some(&p.folder) == self.selected_page.as_ref()).or_else(|| pages.first())
+        pages
+            .iter()
+            .find(|p| Some(&p.folder) == self.selected_page.as_ref())
+            .or_else(|| pages.first())
     }
 
     pub fn parsed(&self, frame: &CanvasFrame) -> Option<&ParsedFrame> {
@@ -787,7 +936,11 @@ impl CanvasState {
         let Some(page) = self.page() else {
             return Vec::new();
         };
-        let sizes = page.frames.iter().filter_map(|f| Some((f.path.clone(), self.parsed(f)?.size))).collect();
+        let sizes = page
+            .frames
+            .iter()
+            .filter_map(|f| Some((f.path.clone(), self.parsed(f)?.size)))
+            .collect();
         layout_frames(&page.frames, &sizes)
     }
 
@@ -811,7 +964,11 @@ impl CanvasState {
     pub fn selection_label(&self) -> Option<String> {
         let path = self.selected_frame.as_ref()?;
         let placed = self.placed().into_iter().find(|p| &p.frame.path == path)?;
-        if let Some(layer) = self.selected_layer.as_ref().and_then(|id| find_layer(&self.parsed(&placed.frame)?.layers, id)) {
+        if let Some(layer) = self
+            .selected_layer
+            .as_ref()
+            .and_then(|id| find_layer(&self.parsed(&placed.frame)?.layers, id))
+        {
             return Some(layer.name.clone());
         }
         Some(placed.frame.name.clone())

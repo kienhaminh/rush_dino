@@ -370,9 +370,14 @@ impl RunStore {
 
     /// Replaces the step plan of a run that is still going. Returns `false` when the run is
     /// missing or already finished, so a late call cannot rewrite a closed run.
-    pub async fn set_plan(&self, run_id: &str, plan: &[crate::runtime::RunPlanStep]) -> Result<bool> {
-        let raw = serde_json::to_string(plan)
-            .map_err(|error| rushdino_common::AppError::Agent(format!("plan is invalid: {error}")))?;
+    pub async fn set_plan(
+        &self,
+        run_id: &str,
+        plan: &[crate::runtime::RunPlanStep],
+    ) -> Result<bool> {
+        let raw = serde_json::to_string(plan).map_err(|error| {
+            rushdino_common::AppError::Agent(format!("plan is invalid: {error}"))
+        })?;
         let updated = sqlx::query(
             "UPDATE runtime_runs SET plan_json = ?1, updated_at = ?2 \
              WHERE id = ?3 AND state NOT IN ('completed','failed','aborted')",

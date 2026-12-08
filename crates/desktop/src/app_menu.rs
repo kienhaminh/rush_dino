@@ -142,7 +142,10 @@ mod tests {
         }
         for binding in key_bindings() {
             let name = binding.action().name();
-            assert!(actions.contains(&name), "{name} has a shortcut but no menu item");
+            assert!(
+                actions.contains(&name),
+                "{name} has a shortcut but no menu item"
+            );
         }
     }
 }

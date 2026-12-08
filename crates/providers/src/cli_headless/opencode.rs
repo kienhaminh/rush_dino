@@ -125,7 +125,11 @@ impl NdjsonCliHandler for OpenCodeState {
                 }
             }
             Some("step_finish") => {
-                self.usage = parse_opencode_usage(value.pointer("/part/tokens").or_else(|| value.get("tokens")));
+                self.usage = parse_opencode_usage(
+                    value
+                        .pointer("/part/tokens")
+                        .or_else(|| value.get("tokens")),
+                );
             }
             Some("error") => {
                 let message = value
@@ -172,14 +176,8 @@ impl NdjsonCliHandler for OpenCodeState {
 
 fn parse_opencode_usage(raw: Option<&Value>) -> Option<Usage> {
     let tokens = raw?;
-    let input = tokens
-        .get("input")
-        .and_then(Value::as_u64)
-        .unwrap_or(0) as u32;
-    let output = tokens
-        .get("output")
-        .and_then(Value::as_u64)
-        .unwrap_or(0) as u32;
+    let input = tokens.get("input").and_then(Value::as_u64).unwrap_or(0) as u32;
+    let output = tokens.get("output").and_then(Value::as_u64).unwrap_or(0) as u32;
     let cache_read = tokens
         .pointer("/cache/read")
         .and_then(Value::as_u64)

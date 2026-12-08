@@ -89,7 +89,9 @@ async fn main_messages_teammate_with_contract_and_auto_wakes_on_reply() {
                 .as_array()
                 .and_then(|msgs| msgs.last())
                 .map(text_of)
-                .is_some_and(|s| s.contains("## Expected Proof\n\nExact file path and line numbers")),
+                .is_some_and(
+                    |s| s.contains("## Expected Proof\n\nExact file path and line numbers")
+                ),
         "{scout_all_messages}"
     );
     assert!(

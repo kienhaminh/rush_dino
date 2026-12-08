@@ -93,6 +93,8 @@ pub fn pair_label(paired: bool, pending: bool) -> &'static str {
 /// the server can never point the operator's browser anywhere else.
 pub fn bot_link(username: &str) -> Option<String> {
     let valid = (1..=64).contains(&username.len())
-        && username.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_');
+        && username
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_');
     valid.then(|| format!("https://t.me/{username}"))
 }

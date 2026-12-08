@@ -263,11 +263,9 @@ async fn import_build_sessions(
     with_threads: bool,
     with_runs: bool,
 ) -> Result<()> {
-    let sessions = sqlx::query(
-        "SELECT * FROM build_sessions ORDER BY created_at ASC",
-    )
-    .fetch_all(&mut **tx)
-    .await?;
+    let sessions = sqlx::query("SELECT * FROM build_sessions ORDER BY created_at ASC")
+        .fetch_all(&mut **tx)
+        .await?;
     for row in sessions {
         let id: String = row.try_get("id")?;
         let repo_id: Option<String> = row.try_get("repo_id")?;
@@ -303,17 +301,19 @@ async fn import_build_sessions(
             }
         }
         if with_runs {
-            let runs = sqlx::query(
-                "SELECT * FROM build_runs WHERE session_id = ?1 ORDER BY started_at",
-            )
-            .bind(&id)
-            .fetch_all(&mut **tx)
-            .await?;
+            let runs =
+                sqlx::query("SELECT * FROM build_runs WHERE session_id = ?1 ORDER BY started_at")
+                    .bind(&id)
+                    .fetch_all(&mut **tx)
+                    .await?;
             for run in runs {
                 let agent: String = run.try_get("agent_id")?;
                 let status: String = run.try_get("status")?;
                 let run_summary: String = run.try_get("summary")?;
-                summary.push_str(&format!("\nRun by {agent} ({status}): {}", run_summary.trim()));
+                summary.push_str(&format!(
+                    "\nRun by {agent} ({status}): {}",
+                    run_summary.trim()
+                ));
                 if let Some(output) = text(&run, "verification_output") {
                     summary.push_str(&format!("\nVerification:\n{}", clipped(&output)));
                 }
@@ -341,10 +341,9 @@ async fn import_experiments(
     project_spaces: &HashMap<String, String>,
     with_runs: bool,
 ) -> Result<()> {
-    let experiments =
-        sqlx::query("SELECT * FROM research_experiments ORDER BY created_at ASC")
-            .fetch_all(&mut **tx)
-            .await?;
+    let experiments = sqlx::query("SELECT * FROM research_experiments ORDER BY created_at ASC")
+        .fetch_all(&mut **tx)
+        .await?;
     let titles: HashMap<String, String> = experiments
         .iter()
         .filter_map(|row| Some((text(row, "id")?, text(row, "title")?)))

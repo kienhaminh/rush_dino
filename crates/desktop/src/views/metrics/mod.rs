@@ -46,8 +46,8 @@ use gpui_kit_assets::IconName as KitIcon;
 
 use crate::state::{AppState, NavSection, SettingsSectionKind};
 use crate::theme::{
-    ActiveRushTheme as _, RADIUS_PILL, RADIUS_XS, RushTheme, TYPE_BODY, TYPE_MICRO,
-    TYPE_SECONDARY, TYPE_TITLE, secondary_button, segmented,
+    ActiveRushTheme as _, RADIUS_PILL, RADIUS_XS, RushTheme, TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY,
+    TYPE_TITLE, secondary_button, segmented,
 };
 
 use self::model::{
@@ -162,7 +162,10 @@ impl MetricsPanel {
             .or_else(|| fixture.get("refreshError"))
             .and_then(|v| v.as_str())
             .map(str::to_owned);
-        self.load.loading = fixture.get("loading").and_then(|v| v.as_bool()).unwrap_or(false);
+        self.load.loading = fixture
+            .get("loading")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
         self.needs_load = false;
         self.tabs.apply_snapshot(&fixture);
     }
@@ -265,7 +268,11 @@ fn series_color(rush: &RushTheme, index: usize) -> Hsla {
 }
 
 fn sparkline(values: &[f64], color: Hsla) -> AnyElement {
-    let max = values.iter().cloned().fold(0.0_f64, f64::max).max(f64::MIN_POSITIVE);
+    let max = values
+        .iter()
+        .cloned()
+        .fold(0.0_f64, f64::max)
+        .max(f64::MIN_POSITIVE);
     h_flex()
         .h(px(SPARK_HEIGHT))
         .w_full()
@@ -320,7 +327,9 @@ fn legend(items: &[(&str, Hsla)], rush: &RushTheme) -> AnyElement {
 fn x_axis(labels: &[String], rush: &RushTheme) -> AnyElement {
     h_flex()
         .justify_between()
-        .when_some(labels.first(), |this, first| this.child(muted(first.clone(), rush)))
+        .when_some(labels.first(), |this, first| {
+            this.child(muted(first.clone(), rush))
+        })
         .when(labels.len() > 1, |this| {
             this.child(muted(labels.last().cloned().unwrap_or_default(), rush))
         })
@@ -362,50 +371,87 @@ fn plot(axis: AnyElement, body: AnyElement, labels: &[String], rush: &RushTheme)
     v_flex()
         .gap_1()
         .child(
-            h_flex()
-                .gap_2()
-                .items_start()
-                .child(axis)
-                .child(div().relative().flex_1().h(px(CHART_HEIGHT)).child(grid(rush)).child(body)),
+            h_flex().gap_2().items_start().child(axis).child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .h(px(CHART_HEIGHT))
+                    .child(grid(rush))
+                    .child(body),
+            ),
         )
         .child(div().pl(px(AXIS_WIDTH + 8.0)).child(x_axis(labels, rush)))
         .into_any_element()
 }
 
 fn token_chart(data: &Overview, rush: &RushTheme) -> AnyElement {
-    let colors = [rush.series.purple.opacity(0.55), rush.series.teal, rush.series.sky];
+    let colors = [
+        rush.series.purple.opacity(0.55),
+        rush.series.teal,
+        rush.series.sky,
+    ];
     let labels = data.bucket_labels();
     let stacks: Vec<[f64; 3]> = data.timeline.iter().map(token_stack).collect();
-    let top = nice_max(stacks.iter().map(|s| s.iter().sum::<f64>()).fold(0.0_f64, f64::max));
+    let top = nice_max(
+        stacks
+            .iter()
+            .map(|s| s.iter().sum::<f64>())
+            .fold(0.0_f64, f64::max),
+    );
     let columns = h_flex()
         .absolute()
         .size_full()
         .items_end()
         .gap(px(2.0))
-        .children(data.timeline.iter().zip(stacks).enumerate().map(|(i, (bucket, stack))| {
-            let total: f64 = stack.iter().sum();
-            let label = labels.get(i).cloned().unwrap_or_default();
-            hover_column(format!("metrics-token-{i}"), token_tooltip(&label, bucket))
-                .flex()
-                .flex_col()
-                .justify_end()
-                .child(
-                    // Top of the column first: output, input, cached input.
-                    v_flex()
-                        .w_full()
-                        .h(relative((total / top) as f32))
-                        .children(stack.into_iter().enumerate().rev().filter(|(_, v)| *v > 0.0).map(
-                            |(i, v)| div().w_full().h(relative((v / total) as f32)).bg(colors[i]),
-                        )),
-                )
-        }));
+        .children(
+            data.timeline
+                .iter()
+                .zip(stacks)
+                .enumerate()
+                .map(|(i, (bucket, stack))| {
+                    let total: f64 = stack.iter().sum();
+                    let label = labels.get(i).cloned().unwrap_or_default();
+                    hover_column(format!("metrics-token-{i}"), token_tooltip(&label, bucket))
+                        .flex()
+                        .flex_col()
+                        .justify_end()
+                        .child(
+                            // Top of the column first: output, input, cached input.
+                            v_flex()
+                                .w_full()
+                                .h(relative((total / top) as f32))
+                                .children(
+                                    stack
+                                        .into_iter()
+                                        .enumerate()
+                                        .rev()
+                                        .filter(|(_, v)| *v > 0.0)
+                                        .map(|(i, v)| {
+                                            div()
+                                                .w_full()
+                                                .h(relative((v / total) as f32))
+                                                .bg(colors[i])
+                                        }),
+                                ),
+                        )
+                }),
+        );
     v_flex()
         .gap_1p5()
         .child(legend(
-            &[("Cached input", colors[0]), ("Input", colors[1]), ("Output", colors[2])],
+            &[
+                ("Cached input", colors[0]),
+                ("Input", colors[1]),
+                ("Output", colors[2]),
+            ],
             rush,
         ))
-        .child(plot(y_axis(top, compact, rush), columns.into_any_element(), &labels, rush))
+        .child(plot(
+            y_axis(top, compact, rush),
+            columns.into_any_element(),
+            &labels,
+            rush,
+        ))
         .into_any_element()
 }
 
@@ -417,7 +463,14 @@ fn latency_chart(data: &Overview, rush: &RushTheme) -> AnyElement {
         data.timeline.iter().map(|b| b.avg_latency_ms).collect(),
         data.timeline.iter().map(|b| b.avg_ttft_ms).collect(),
     ];
-    let top = nice_max(series.iter().flatten().flatten().cloned().fold(0.0_f64, f64::max));
+    let top = nice_max(
+        series
+            .iter()
+            .flatten()
+            .flatten()
+            .cloned()
+            .fold(0.0_f64, f64::max),
+    );
     let count = data.timeline.len().max(1);
     let lines = canvas(
         |_, _, _| (),
@@ -462,7 +515,10 @@ fn latency_chart(data: &Overview, rush: &RushTheme) -> AnyElement {
                         let c = at(i, *v);
                         window.paint_quad(
                             gpui::fill(
-                                Bounds::new(point(c.x - px(2.5), c.y - px(2.5)), size(px(5.0), px(5.0))),
+                                Bounds::new(
+                                    point(c.x - px(2.5), c.y - px(2.5)),
+                                    size(px(5.0), px(5.0)),
+                                ),
                                 color,
                             )
                             .corner_radii(px(2.5)),
@@ -474,16 +530,27 @@ fn latency_chart(data: &Overview, rush: &RushTheme) -> AnyElement {
     )
     .absolute()
     .size_full();
-    let hovers = h_flex().absolute().size_full().children(data.timeline.iter().enumerate().map(|(i, b)| {
-        let label = labels.get(i).cloned().unwrap_or_default();
-        hover_column(format!("metrics-latency-{i}"), latency_tooltip(&label, b))
-    }));
+    let hovers = h_flex()
+        .absolute()
+        .size_full()
+        .children(data.timeline.iter().enumerate().map(|(i, b)| {
+            let label = labels.get(i).cloned().unwrap_or_default();
+            hover_column(format!("metrics-latency-{i}"), latency_tooltip(&label, b))
+        }));
     v_flex()
         .gap_1p5()
-        .child(legend(&[("Full response", colors[0]), ("First token", colors[1])], rush))
+        .child(legend(
+            &[("Full response", colors[0]), ("First token", colors[1])],
+            rush,
+        ))
         .child(plot(
             y_axis(top, duration, rush),
-            div().absolute().size_full().child(lines).child(hovers).into_any_element(),
+            div()
+                .absolute()
+                .size_full()
+                .child(lines)
+                .child(hovers)
+                .into_any_element(),
             &labels,
             rush,
         ))
@@ -511,7 +578,10 @@ fn chart_section(title: &'static str, chart: Option<AnyElement>, rush: &RushThem
 fn overview(data: &Overview, rush: &RushTheme) -> AnyElement {
     let kpis = data.kpis();
     let secondary = data.secondary();
-    let (tokens, latency) = (data.has_token_measurements(), data.has_latency_measurements());
+    let (tokens, latency) = (
+        data.has_token_measurements(),
+        data.has_latency_measurements(),
+    );
     let top = data.top_models();
     let groups = data.state_groups();
 
@@ -529,7 +599,8 @@ fn overview(data: &Overview, rush: &RushTheme) -> AnyElement {
             .when(latency, |this| {
                 this.child(chart_section(
                     "Latency",
-                    data.has_latency_timeline().then(|| latency_chart(data, rush)),
+                    data.has_latency_timeline()
+                        .then(|| latency_chart(data, rush)),
                     rush,
                 ))
             })
@@ -541,23 +612,31 @@ fn overview(data: &Overview, rush: &RushTheme) -> AnyElement {
     v_flex()
         .w_full()
         .gap_6()
-        .child(h_flex().gap_6().items_start().children(kpis.iter().map(|k| kpi_card(k, rush))))
         .child(
-            h_flex().gap_6().items_start().children(secondary.into_iter().map(|(name, value, detail)| {
-                v_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .gap_0p5()
-                    .child(muted(name, rush))
-                    .child(
-                        div()
-                            .text_size(TYPE_BODY)
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(rush.text)
-                            .child(value),
-                    )
-                    .when_some(detail, |this, d| this.child(muted(d, rush)))
-            })),
+            h_flex()
+                .gap_6()
+                .items_start()
+                .children(kpis.iter().map(|k| kpi_card(k, rush))),
+        )
+        .child(
+            h_flex()
+                .gap_6()
+                .items_start()
+                .children(secondary.into_iter().map(|(name, value, detail)| {
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .gap_0p5()
+                        .child(muted(name, rush))
+                        .child(
+                            div()
+                                .text_size(TYPE_BODY)
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(rush.text)
+                                .child(value),
+                        )
+                        .when_some(detail, |this, d| this.child(muted(d, rush)))
+                })),
         )
         .child(charts)
         .when(!top.is_empty() || !groups.is_empty(), |this| {
@@ -576,7 +655,9 @@ fn overview(data: &Overview, rush: &RushTheme) -> AnyElement {
                                     let card = format!("{} · {}", m.provider, m.model);
                                     h_flex()
                                         .id(SharedString::from(format!("metrics-model-{i}")))
-                                        .tooltip(move |window, cx| Tooltip::new(card.clone()).build(window, cx))
+                                        .tooltip(move |window, cx| {
+                                            Tooltip::new(card.clone()).build(window, cx)
+                                        })
                                         .gap_2()
                                         .items_center()
                                         .child(
@@ -609,29 +690,38 @@ fn overview(data: &Overview, rush: &RushTheme) -> AnyElement {
                                                 .text_color(rush.text)
                                                 .child(compact(Some(m.total_tokens))),
                                         )
-                                        .child(div().w(px(48.0)).flex_shrink_0().whitespace_nowrap().child(muted(percent(*share), rush)))
+                                        .child(
+                                            div()
+                                                .w(px(48.0))
+                                                .flex_shrink_0()
+                                                .whitespace_nowrap()
+                                                .child(muted(percent(*share), rush)),
+                                        )
                                 })),
                         )
                     })
                     .when(!groups.is_empty(), |this| {
-                        this.child(v_flex().w(px(220.0)).gap_4().children(groups.into_iter().map(
-                            |(title, items)| {
-                                v_flex().gap_1().child(heading(title, rush)).children(items.into_iter().map(
-                                    |item| {
-                                        h_flex()
-                                            .justify_between()
-                                            .child(muted(label(&item.label), rush))
-                                            .child(
-                                                div()
-                                                    .text_size(TYPE_MICRO)
-                                                    .font_weight(FontWeight::MEDIUM)
-                                                    .text_color(rush.text)
-                                                    .child(number(Some(item.count))),
-                                            )
-                                    },
-                                ))
-                            },
-                        )))
+                        this.child(
+                            v_flex()
+                                .w(px(220.0))
+                                .gap_4()
+                                .children(groups.into_iter().map(|(title, items)| {
+                                    v_flex().gap_1().child(heading(title, rush)).children(
+                                        items.into_iter().map(|item| {
+                                            h_flex()
+                                                .justify_between()
+                                                .child(muted(label(&item.label), rush))
+                                                .child(
+                                                    div()
+                                                        .text_size(TYPE_MICRO)
+                                                        .font_weight(FontWeight::MEDIUM)
+                                                        .text_color(rush.text)
+                                                        .child(number(Some(item.count))),
+                                                )
+                                        }),
+                                    )
+                                })),
+                        )
                     }),
             )
         })
@@ -673,7 +763,13 @@ impl Render for MetricsPanel {
                     .text_color(rush.text)
                     .child("Metrics"),
             )
-            .child(h_flex().gap_2().items_center().child(range_control).child(refresh));
+            .child(
+                h_flex()
+                    .gap_2()
+                    .items_center()
+                    .child(range_control)
+                    .child(refresh),
+            );
 
         let error_block = |message: String, retry: bool, cx: &mut Context<Self>| {
             v_flex()

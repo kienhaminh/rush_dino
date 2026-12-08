@@ -68,7 +68,10 @@ async fn a_pair_trading_messages_alone_is_held_after_the_streak() {
         async move {
             let ctx = context(from);
             inbox
-                .run(&ctx, json!({"action":"send","to":to,"content":"Thanks, waiting."}))
+                .run(
+                    &ctx,
+                    json!({"action":"send","to":to,"content":"Thanks, waiting."}),
+                )
                 .await
                 .unwrap()
         }
@@ -117,7 +120,10 @@ async fn a_pair_trading_messages_alone_is_held_after_the_streak() {
 
     // Someone else joining the conversation starts a new streak.
     inbox
-        .run(&context("main"), json!({"action":"send","to":"rex","content":"Status?"}))
+        .run(
+            &context("main"),
+            json!({"action":"send","to":"rex","content":"Status?"}),
+        )
         .await
         .unwrap();
     assert!(send("rex", "bronto").await.contains("queued"));
@@ -168,7 +174,10 @@ async fn the_sender_is_the_running_agent_and_reads_only_its_own_inbox() {
         .await
         .is_err());
     assert!(inbox
-        .run(&trike, json!({"action":"send","from":"main","to":"rex","content":"forged"}))
+        .run(
+            &trike,
+            json!({"action":"send","from":"main","to":"rex","content":"forged"})
+        )
         .await
         .is_err());
     inbox
@@ -180,7 +189,10 @@ async fn the_sender_is_the_running_agent_and_reads_only_its_own_inbox() {
     assert_eq!(rex.len(), 2, "trike's check must not read rex's inbox");
     assert!(rex.iter().any(|message| message.from_agent == "trike"));
 
-    assert!(inbox.run(&context("ghost"), json!({"action":"check"})).await.is_err());
+    assert!(inbox
+        .run(&context("ghost"), json!({"action":"check"}))
+        .await
+        .is_err());
 }
 
 async fn team(
@@ -195,7 +207,10 @@ async fn team(
     ensure_rushdino_dir_at(home.path()).unwrap();
     let pool = Arc::new(db::init_pool(&home.path().join("data.db")).await.unwrap());
     db::run_migrations(&pool).await.unwrap();
-    let manager = Arc::new(AgentManager::with_pool(pool.clone(), home.path().join("agents")));
+    let manager = Arc::new(AgentManager::with_pool(
+        pool.clone(),
+        home.path().join("agents"),
+    ));
     for name in names {
         manager
             .save_bot(&rushdino_agent::AgentTemplate {
@@ -236,7 +251,10 @@ async fn main_woken_by_a_teammate_is_held_in_a_loop_but_not_in_the_operators_tur
                 ..context(from)
             };
             inbox
-                .run(&ctx, json!({"action":"send","to":to,"content":"Next round"}))
+                .run(
+                    &ctx,
+                    json!({"action":"send","to":to,"content":"Next round"}),
+                )
                 .await
                 .unwrap()
         }

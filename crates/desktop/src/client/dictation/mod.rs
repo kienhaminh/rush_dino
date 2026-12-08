@@ -116,10 +116,13 @@ enum RawServerEvent {
 
 pub fn parse_server_event(raw: &str) -> Result<ServerEvent, String> {
     if raw.len() > MAX_EVENT_BYTES {
-        return Err("Dictation returned an invalid response. Your draft is ready to review.".to_owned());
+        return Err(
+            "Dictation returned an invalid response. Your draft is ready to review.".to_owned(),
+        );
     }
-    let parsed = serde_json::from_str::<RawServerEvent>(raw)
-        .map_err(|_| "Dictation returned an invalid response. Your draft is ready to review.".to_owned())?;
+    let parsed = serde_json::from_str::<RawServerEvent>(raw).map_err(|_| {
+        "Dictation returned an invalid response. Your draft is ready to review.".to_owned()
+    })?;
     match parsed {
         RawServerEvent::Answer { sdp } if !sdp.is_empty() && sdp.len() <= MAX_SDP_BYTES => {
             Ok(ServerEvent::Answer { sdp })
@@ -138,7 +141,9 @@ pub fn parse_server_event(raw: &str) -> Result<ServerEvent, String> {
                 .to_owned();
             Ok(ServerEvent::Error(text))
         }
-        _ => Err("Dictation returned an invalid response. Your draft is ready to review.".to_owned()),
+        _ => {
+            Err("Dictation returned an invalid response. Your draft is ready to review.".to_owned())
+        }
     }
 }
 
@@ -260,16 +265,17 @@ async fn run_ws_session(
     updates: mpsc::UnboundedSender<SessionUpdate>,
 ) {
     let connect_started = tokio::time::Instant::now();
-    let offer_sdp = match tokio::time::timeout(CONNECT_TIMEOUT, wait_for_offer(&mut action_rx)).await {
-        Ok(Some(sdp)) => sdp,
-        Ok(None) => return,
-        Err(_) => {
-            let _ = updates.send(SessionUpdate::Error(
-                "Dictation took too long to connect. Try again.".to_owned(),
-            ));
-            return;
-        }
-    };
+    let offer_sdp =
+        match tokio::time::timeout(CONNECT_TIMEOUT, wait_for_offer(&mut action_rx)).await {
+            Ok(Some(sdp)) => sdp,
+            Ok(None) => return,
+            Err(_) => {
+                let _ = updates.send(SessionUpdate::Error(
+                    "Dictation took too long to connect. Try again.".to_owned(),
+                ));
+                return;
+            }
+        };
 
     let remaining = CONNECT_TIMEOUT.saturating_sub(connect_started.elapsed());
     let stream = match tokio::time::timeout(

@@ -110,7 +110,8 @@ fn default_volume() -> f64 {
 
 impl Song {
     pub fn parse(text: &str) -> Result<Self, String> {
-        let song: Self = serde_json::from_str(text).map_err(|e| format!("This song file cannot be read: {e}"))?;
+        let song: Self = serde_json::from_str(text)
+            .map_err(|e| format!("This song file cannot be read: {e}"))?;
         if song.format != SONG_FORMAT {
             return Err(format!("Not a RushDino song (format \"{}\")", song.format));
         }
@@ -123,12 +124,22 @@ impl Song {
 
     /// Beats in one bar, from the meter's top number.
     pub fn beats_per_bar(&self) -> f64 {
-        self.meter.split('/').next().and_then(|n| n.trim().parse::<f64>().ok()).filter(|n| *n > 0.0).unwrap_or(4.0)
+        self.meter
+            .split('/')
+            .next()
+            .and_then(|n| n.trim().parse::<f64>().ok())
+            .filter(|n| *n > 0.0)
+            .unwrap_or(4.0)
     }
 
     /// Bars the song spans: the last section's end, or the last note or chord.
     pub fn total_bars(&self) -> u32 {
-        let sections = self.sections.iter().map(|s| s.start_bar + s.bars.saturating_sub(1)).max().unwrap_or(0);
+        let sections = self
+            .sections
+            .iter()
+            .map(|s| s.start_bar + s.bars.saturating_sub(1))
+            .max()
+            .unwrap_or(0);
         let notes = self.notes.iter().map(|n| n.bar).max().unwrap_or(0);
         let chords = self.chords.iter().map(|c| c.bar).max().unwrap_or(0);
         sections.max(notes).max(chords)
@@ -146,8 +157,16 @@ impl Song {
     /// starts after a rest or every two bars. Each line carries the chords that fall in it.
     pub fn lyric_lines(&self, section: &Section) -> Vec<LyricLine> {
         let end = section.start_bar + section.bars;
-        let mut notes: Vec<&Note> = self.notes.iter().filter(|n| n.bar >= section.start_bar && n.bar < end).collect();
-        notes.sort_by(|a, b| (a.bar, a.beat).partial_cmp(&(b.bar, b.beat)).unwrap_or(std::cmp::Ordering::Equal));
+        let mut notes: Vec<&Note> = self
+            .notes
+            .iter()
+            .filter(|n| n.bar >= section.start_bar && n.bar < end)
+            .collect();
+        notes.sort_by(|a, b| {
+            (a.bar, a.beat)
+                .partial_cmp(&(b.bar, b.beat))
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
         let mut lines: Vec<LyricLine> = Vec::new();
         let mut current: Option<LyricLine> = None;
         for note in notes {
@@ -156,9 +175,16 @@ impl Song {
                 if let Some(line) = current.take().filter(|l| !l.text.trim().is_empty()) {
                     lines.push(line);
                 }
-                current = Some(LyricLine { start_bar: note.bar, end_bar: note.bar, text: String::new(), chords: Vec::new() });
+                current = Some(LyricLine {
+                    start_bar: note.bar,
+                    end_bar: note.bar,
+                    text: String::new(),
+                    chords: Vec::new(),
+                });
             }
-            let Some(line) = current.as_mut() else { continue };
+            let Some(line) = current.as_mut() else {
+                continue;
+            };
             line.end_bar = note.bar;
             if let Some(syllable) = note.syllable.as_deref().filter(|s| !s.is_empty()) {
                 // A syllable ending in "-" joins the next one into one word.

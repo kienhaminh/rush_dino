@@ -13,7 +13,7 @@
 //!   gets a tool message for an unknown call.
 //!
 //! Writes `tool_call_ids.json` to `$CARGO_TARGET_TMPDIR`.
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 use crate::support::{
     server::{open_db, write_artifact},

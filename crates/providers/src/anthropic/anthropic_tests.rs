@@ -357,11 +357,8 @@ fn oauth_preserves_four_breakpoints_when_prior_and_last_both_marked() {
     );
     msg_a1.cache_breakpoint = Some(true);
 
-    let mut msg_u2 = rushdino_common::models::Message::new(
-        "u2",
-        rushdino_common::models::Role::User,
-        "latest",
-    );
+    let mut msg_u2 =
+        rushdino_common::models::Message::new("u2", rushdino_common::models::Role::User, "latest");
     msg_u2.cache_breakpoint = Some(true);
 
     let req = ChatRequest {

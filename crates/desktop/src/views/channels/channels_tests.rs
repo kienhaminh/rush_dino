@@ -132,8 +132,14 @@ fn a_refresh_that_reorders_the_list_keeps_the_shown_chat() {
     let shown = kept_pick(&first_load, None);
     assert_eq!(shown.as_deref(), Some("c1"));
     let reordered = vec![second.clone(), group()];
-    assert_eq!(kept_pick(&reordered, shown.as_deref()).as_deref(), Some("c1"));
-    assert_eq!(kept_pick(&[second], shown.as_deref()).as_deref(), Some("c2"));
+    assert_eq!(
+        kept_pick(&reordered, shown.as_deref()).as_deref(),
+        Some("c1")
+    );
+    assert_eq!(
+        kept_pick(&[second], shown.as_deref()).as_deref(),
+        Some("c2")
+    );
 }
 
 // Failure cases: a pending chat shows the bots' own replies or skipped spam as waiting
@@ -465,7 +471,11 @@ fn a_failed_refresh_keeps_the_section_it_already_shows() {
     };
     let mut slot: super::Section<u32> = None;
     merge(&mut slot, Err(err("down")));
-    assert_eq!(slot, Some(Err("down".to_owned())), "no data yet: show the error");
+    assert_eq!(
+        slot,
+        Some(Err("down".to_owned())),
+        "no data yet: show the error"
+    );
     merge(&mut slot, Ok(3));
     assert_eq!(slot, Some(Ok(3)));
     merge(&mut slot, Err(err("down again")));

@@ -61,7 +61,10 @@ impl BotPresence {
             "awaiting_approval" | "failed" => Self::Blocked,
             "queued" => Self::Thinking,
             "running" => {
-                let has_tool = run.active_tool.as_deref().is_some_and(|t| !t.trim().is_empty());
+                let has_tool = run
+                    .active_tool
+                    .as_deref()
+                    .is_some_and(|t| !t.trim().is_empty());
                 if has_tool || has_live_text || run.current_step().is_some() {
                     Self::Working
                 } else {
@@ -144,7 +147,13 @@ impl BotPresence {
 pub fn humanize_tool(raw: &str) -> String {
     raw.trim()
         .chars()
-        .map(|c| if matches!(c, '_' | '-' | '.' | ':') { ' ' } else { c })
+        .map(|c| {
+            if matches!(c, '_' | '-' | '.' | ':') {
+                ' '
+            } else {
+                c
+            }
+        })
         .collect::<String>()
         .split_whitespace()
         .collect::<Vec<_>>()
@@ -184,9 +193,16 @@ impl PresenceMemory {
             // Once a run has started working it stays Working through the short gaps between
             // tool calls, instead of flipping back to Thinking each time.
             let worked = raw.is_busy() && entry.busy && entry.worked || raw == BotPresence::Working;
-            let shown =
-                if raw == BotPresence::Thinking && worked { BotPresence::Working } else { raw };
-            *entry = Seen { busy: raw.is_busy(), worked, done_until: None };
+            let shown = if raw == BotPresence::Thinking && worked {
+                BotPresence::Working
+            } else {
+                raw
+            };
+            *entry = Seen {
+                busy: raw.is_busy(),
+                worked,
+                done_until: None,
+            };
             return (shown, None);
         }
         if entry.busy {
@@ -245,12 +261,14 @@ pub enum Motion {
     Celebrate,
 }
 
-const SEARCH_WORDS: [&str; 9] =
-    ["search", "fetch", "browse", "web", "read", "grep", "find", "lookup", "research"];
+const SEARCH_WORDS: [&str; 9] = [
+    "search", "fetch", "browse", "web", "read", "grep", "find", "lookup", "research",
+];
 
 /// A tool that looks things up rather than changes them.
 pub fn is_search_tool(tool: Option<&str>) -> bool {
-    tool.map(str::to_ascii_lowercase).is_some_and(|t| SEARCH_WORDS.iter().any(|w| t.contains(w)))
+    tool.map(str::to_ascii_lowercase)
+        .is_some_and(|t| SEARCH_WORDS.iter().any(|w| t.contains(w)))
 }
 
 impl Motion {
@@ -300,14 +318,23 @@ impl Motion {
             Self::Glance | Self::Still => (straight, breath(1.0)),
             Self::Sway => {
                 let wave = (phase * 2.0 * TAU).sin();
-                let pose = AvatarPose { tilt_tenths: wave * 40.0, ..straight };
+                let pose = AvatarPose {
+                    tilt_tenths: wave * 40.0,
+                    ..straight
+                };
                 (pose, breath(2.0))
             }
             Self::Celebrate => {
                 const SPIN: f32 = 0.55;
                 if phase < SPIN {
                     let turn = smoothstep(phase / SPIN) * 3600.0;
-                    (AvatarPose { tilt_tenths: turn, ..straight }, 0.0)
+                    (
+                        AvatarPose {
+                            tilt_tenths: turn,
+                            ..straight
+                        },
+                        0.0,
+                    )
                 } else {
                     let hop = ((phase - SPIN) / (1.0 - SPIN) * PI).sin();
                     (straight, -5.0 * hop)
@@ -338,7 +365,11 @@ pub fn rest_pose(bot_id: &str) -> AvatarPose {
 /// Opacity (`0.3..=1.0`) of thinking dot `index` (`0..3`) at `phase`: lit one after another.
 pub fn dot_opacity(phase: f32, index: usize) -> f32 {
     let local = (phase - index as f32 * 0.18).rem_euclid(1.0);
-    if local < 0.45 { 0.3 + 0.7 * (local / 0.45 * std::f32::consts::PI).sin() } else { 0.3 }
+    if local < 0.45 {
+        0.3 + 0.7 * (local / 0.45 * std::f32::consts::PI).sin()
+    } else {
+        0.3
+    }
 }
 
 /// How lit (`0.0..=1.0`) character `index` of `len` is as the shimmer band passes at `phase`.
@@ -400,18 +431,20 @@ pub fn render_presence_row(
                 move |this, phase| {
                     let len = text.chars().count();
                     let highlights =
-                        text.char_indices().enumerate().filter_map(|(ix, (at, ch))| {
-                            let level = shimmer_level(phase, ix, len);
-                            (level > 0.0).then(|| {
-                                (
-                                    at..at + ch.len_utf8(),
-                                    HighlightStyle {
-                                        color: Some(base.blend(lit.opacity(level))),
-                                        ..Default::default()
-                                    },
-                                )
-                            })
-                        });
+                        text.char_indices()
+                            .enumerate()
+                            .filter_map(|(ix, (at, ch))| {
+                                let level = shimmer_level(phase, ix, len);
+                                (level > 0.0).then(|| {
+                                    (
+                                        at..at + ch.len_utf8(),
+                                        HighlightStyle {
+                                            color: Some(base.blend(lit.opacity(level))),
+                                            ..Default::default()
+                                        },
+                                    )
+                                })
+                            });
                     this.child(
                         StyledText::new(text.clone())
                             .with_highlights(highlights.collect::<Vec<_>>()),
@@ -461,13 +494,22 @@ mod tests {
     #[test]
     fn runs_map_onto_the_six_presence_states() {
         assert_eq!(BotPresence::of_run(None, false), BotPresence::Idle);
-        assert_eq!(BotPresence::of_run(Some(&run("queued", None)), false), BotPresence::Thinking);
-        assert_eq!(BotPresence::of_run(Some(&run("running", None)), false), BotPresence::Thinking);
+        assert_eq!(
+            BotPresence::of_run(Some(&run("queued", None)), false),
+            BotPresence::Thinking
+        );
+        assert_eq!(
+            BotPresence::of_run(Some(&run("running", None)), false),
+            BotPresence::Thinking
+        );
         assert_eq!(
             BotPresence::of_run(Some(&run("running", Some("shell"))), false),
             BotPresence::Working
         );
-        assert_eq!(BotPresence::of_run(Some(&run("running", None)), true), BotPresence::Working);
+        assert_eq!(
+            BotPresence::of_run(Some(&run("running", None)), true),
+            BotPresence::Working
+        );
         assert_eq!(
             BotPresence::of_run(Some(&run("awaiting_input", None)), false),
             BotPresence::Waiting
@@ -476,8 +518,14 @@ mod tests {
             BotPresence::of_run(Some(&run("awaiting_approval", None)), false),
             BotPresence::Blocked
         );
-        assert_eq!(BotPresence::of_run(Some(&run("failed", None)), false), BotPresence::Blocked);
-        assert_eq!(BotPresence::of_run(Some(&run("completed", None)), false), BotPresence::Idle);
+        assert_eq!(
+            BotPresence::of_run(Some(&run("failed", None)), false),
+            BotPresence::Blocked
+        );
+        assert_eq!(
+            BotPresence::of_run(Some(&run("completed", None)), false),
+            BotPresence::Idle
+        );
     }
 
     #[test]
@@ -523,8 +571,12 @@ mod tests {
 
     #[test]
     fn only_waiting_and_blocked_raise_the_needs_you_badge() {
-        for p in [BotPresence::Idle, BotPresence::Thinking, BotPresence::Working, BotPresence::Done]
-        {
+        for p in [
+            BotPresence::Idle,
+            BotPresence::Thinking,
+            BotPresence::Working,
+            BotPresence::Done,
+        ] {
             assert!(!p.needs_you(), "{p:?}");
         }
         assert!(BotPresence::Waiting.needs_you());
@@ -543,7 +595,10 @@ mod tests {
         ]
         .map(|p| p.expression().expect("non-idle states change the face"));
         for face in faces {
-            assert!(!BotAvatarExpression::CALM.contains(&face), "{face:?} is a resting face");
+            assert!(
+                !BotAvatarExpression::CALM.contains(&face),
+                "{face:?} is a resting face"
+            );
         }
         for (i, a) in faces.iter().enumerate() {
             for b in &faces[i + 1..] {
@@ -558,25 +613,43 @@ mod tests {
             BotPresence::Working.describe("Dino", Some("web_search")),
             "Dino is using web search"
         );
-        assert_eq!(BotPresence::Working.describe("Dino", Some("  ")), "Dino is working");
-        assert_eq!(BotPresence::Thinking.describe("Dino", None), "Dino is thinking");
+        assert_eq!(
+            BotPresence::Working.describe("Dino", Some("  ")),
+            "Dino is working"
+        );
+        assert_eq!(
+            BotPresence::Thinking.describe("Dino", None),
+            "Dino is thinking"
+        );
     }
 
     #[test]
     fn a_finished_run_shows_done_briefly_then_settles_to_idle() {
         let mut memory = PresenceMemory::default();
         let t0 = Instant::now();
-        assert_eq!(memory.settle("a", BotPresence::Idle, t0), (BotPresence::Idle, None));
-        assert_eq!(memory.settle("a", BotPresence::Working, t0).0, BotPresence::Working);
+        assert_eq!(
+            memory.settle("a", BotPresence::Idle, t0),
+            (BotPresence::Idle, None)
+        );
+        assert_eq!(
+            memory.settle("a", BotPresence::Working, t0).0,
+            BotPresence::Working
+        );
 
         let (shown, wake) = memory.settle("a", BotPresence::Idle, t0 + Duration::from_secs(1));
         assert_eq!(shown, BotPresence::Done);
         assert_eq!(wake, Some(DONE_HOLD));
 
         let mid = t0 + Duration::from_secs(3);
-        assert_eq!(memory.settle("a", BotPresence::Idle, mid).0, BotPresence::Done);
+        assert_eq!(
+            memory.settle("a", BotPresence::Idle, mid).0,
+            BotPresence::Done
+        );
         let after = t0 + Duration::from_secs(1) + DONE_HOLD;
-        assert_eq!(memory.settle("a", BotPresence::Idle, after), (BotPresence::Idle, None));
+        assert_eq!(
+            memory.settle("a", BotPresence::Idle, after),
+            (BotPresence::Idle, None)
+        );
     }
 
     #[test]
@@ -584,16 +657,28 @@ mod tests {
         let mut memory = PresenceMemory::default();
         let t0 = Instant::now();
         memory.settle("a", BotPresence::Waiting, t0);
-        assert_eq!(memory.settle("a", BotPresence::Idle, t0).0, BotPresence::Idle);
+        assert_eq!(
+            memory.settle("a", BotPresence::Idle, t0).0,
+            BotPresence::Idle
+        );
     }
 
     #[test]
     fn each_presence_moves_its_own_way() {
         assert_eq!(Motion::of(BotPresence::Idle, None), Motion::Rest);
         assert_eq!(Motion::of(BotPresence::Thinking, None), Motion::Dots);
-        assert_eq!(Motion::of(BotPresence::Working, Some("web_search")), Motion::Glance);
-        assert_eq!(Motion::of(BotPresence::Working, Some("fs.read_file")), Motion::Glance);
-        assert_eq!(Motion::of(BotPresence::Working, Some("shell")), Motion::Sway);
+        assert_eq!(
+            Motion::of(BotPresence::Working, Some("web_search")),
+            Motion::Glance
+        );
+        assert_eq!(
+            Motion::of(BotPresence::Working, Some("fs.read_file")),
+            Motion::Glance
+        );
+        assert_eq!(
+            Motion::of(BotPresence::Working, Some("shell")),
+            Motion::Sway
+        );
         assert_eq!(Motion::of(BotPresence::Working, None), Motion::Sway);
         assert_eq!(Motion::of(BotPresence::Waiting, None), Motion::Still);
         assert_eq!(Motion::of(BotPresence::Done, None), Motion::Celebrate);
@@ -607,7 +692,11 @@ mod tests {
         assert_eq!(Motion::Rest.frame(0.3, rest).0, rest);
         for motion in [Motion::Glance, Motion::Still] {
             for step in 0..20 {
-                assert_eq!(motion.frame(step as f32 / 20.0, rest).0.tilt_tenths, 0.0, "{motion:?}");
+                assert_eq!(
+                    motion.frame(step as f32 / 20.0, rest).0.tilt_tenths,
+                    0.0,
+                    "{motion:?}"
+                );
             }
         }
     }
@@ -627,7 +716,10 @@ mod tests {
         let rest = AvatarPose::default();
         assert_eq!(Motion::Celebrate.frame(0.0, rest).0.tilt_tenths, 0.0);
         assert!(Motion::Celebrate.frame(0.54, rest).0.tilt_tenths > 3500.0);
-        assert!(Motion::Celebrate.frame(0.78, rest).1 < -4.0, "mid-hop is up");
+        assert!(
+            Motion::Celebrate.frame(0.78, rest).1 < -4.0,
+            "mid-hop is up"
+        );
         let (end, offset) = Motion::Celebrate.frame(0.999, rest);
         assert_eq!(end, AvatarPose::default());
         assert!(offset.abs() < 0.1);
@@ -651,7 +743,10 @@ mod tests {
                     a.tilt_tenths,
                     b.tilt_tenths
                 );
-                assert!((b.eye_dx_tenths - a.eye_dx_tenths).abs() <= 10.0, "{motion:?} frame {i}");
+                assert!(
+                    (b.eye_dx_tenths - a.eye_dx_tenths).abs() <= 10.0,
+                    "{motion:?} frame {i}"
+                );
             }
         }
     }
@@ -671,8 +766,14 @@ mod tests {
     #[test]
     fn the_shimmer_band_crosses_the_whole_line() {
         let len = 12;
-        assert!((0..len).all(|i| shimmer_level(0.0, i, len) < 0.01), "starts off the left edge");
-        assert!((0..len).all(|i| shimmer_level(1.0, i, len) < 0.01), "ends off the right edge");
+        assert!(
+            (0..len).all(|i| shimmer_level(0.0, i, len) < 0.01),
+            "starts off the left edge"
+        );
+        assert!(
+            (0..len).all(|i| shimmer_level(1.0, i, len) < 0.01),
+            "ends off the right edge"
+        );
         let mid: Vec<f32> = (0..len).map(|i| shimmer_level(0.5, i, len)).collect();
         assert!(mid[len / 2] > 0.7 && mid[0] < 0.01);
     }
@@ -681,7 +782,10 @@ mod tests {
     fn the_status_line_names_the_step_without_the_bot() {
         assert_eq!(BotPresence::Thinking.status_line(None), "Thinking");
         assert_eq!(BotPresence::Thinking.status_line(Some("  ")), "Thinking");
-        assert_eq!(BotPresence::Working.status_line(Some(" Đọc code chat ")), "Đọc code chat");
+        assert_eq!(
+            BotPresence::Working.status_line(Some(" Đọc code chat ")),
+            "Đọc code chat"
+        );
         assert_eq!(BotPresence::Working.status_line(None), "Working");
         assert_eq!(
             BotPresence::Waiting.status_line(Some("Đọc code chat")),
@@ -694,17 +798,30 @@ mod tests {
     fn a_run_with_a_plan_works_on_its_current_step() {
         let mut planned = run("running", None);
         planned.plan = vec![
-            crate::models::RunPlanStep { title: "Read the code".into(), status: "done".into() },
+            crate::models::RunPlanStep {
+                title: "Read the code".into(),
+                status: "done".into(),
+            },
             crate::models::RunPlanStep {
                 title: "Fix the bug".into(),
                 status: "in_progress".into(),
             },
-            crate::models::RunPlanStep { title: "Run tests".into(), status: "pending".into() },
+            crate::models::RunPlanStep {
+                title: "Run tests".into(),
+                status: "pending".into(),
+            },
         ];
         assert_eq!(planned.current_step(), Some("Fix the bug"));
-        assert_eq!(BotPresence::of_run(Some(&planned), false), BotPresence::Working);
+        assert_eq!(
+            BotPresence::of_run(Some(&planned), false),
+            BotPresence::Working
+        );
         planned.plan[1].status = "done".into();
-        assert_eq!(planned.current_step(), Some("Run tests"), "falls back to the next open step");
+        assert_eq!(
+            planned.current_step(),
+            Some("Run tests"),
+            "falls back to the next open step"
+        );
         planned.plan[2].status = "done".into();
         assert_eq!(planned.current_step(), None);
     }
@@ -713,12 +830,30 @@ mod tests {
     fn a_working_run_does_not_flip_back_to_thinking_between_tools() {
         let mut memory = PresenceMemory::default();
         let t0 = Instant::now();
-        assert_eq!(memory.settle("a", BotPresence::Thinking, t0).0, BotPresence::Thinking);
-        assert_eq!(memory.settle("a", BotPresence::Working, t0).0, BotPresence::Working);
-        assert_eq!(memory.settle("a", BotPresence::Thinking, t0).0, BotPresence::Working);
-        assert_eq!(memory.settle("a", BotPresence::Working, t0).0, BotPresence::Working);
+        assert_eq!(
+            memory.settle("a", BotPresence::Thinking, t0).0,
+            BotPresence::Thinking
+        );
+        assert_eq!(
+            memory.settle("a", BotPresence::Working, t0).0,
+            BotPresence::Working
+        );
+        assert_eq!(
+            memory.settle("a", BotPresence::Thinking, t0).0,
+            BotPresence::Working
+        );
+        assert_eq!(
+            memory.settle("a", BotPresence::Working, t0).0,
+            BotPresence::Working
+        );
         // A question to the operator ends the stretch; the next turn thinks again first.
-        assert_eq!(memory.settle("a", BotPresence::Waiting, t0).0, BotPresence::Waiting);
-        assert_eq!(memory.settle("a", BotPresence::Thinking, t0).0, BotPresence::Thinking);
+        assert_eq!(
+            memory.settle("a", BotPresence::Waiting, t0).0,
+            BotPresence::Waiting
+        );
+        assert_eq!(
+            memory.settle("a", BotPresence::Thinking, t0).0,
+            BotPresence::Thinking
+        );
     }
 }

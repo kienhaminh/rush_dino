@@ -3,9 +3,8 @@
 
 use gpui::{
     Anchor, AnyElement, Context, FontWeight, HighlightStyle, InteractiveElement as _, IntoElement,
-    ParentElement as _, SharedString, Styled, StyledText, Window,
-    div,
-    prelude::FluentBuilder as _, px,
+    ParentElement as _, SharedString, Styled, StyledText, Window, div, prelude::FluentBuilder as _,
+    px,
 };
 use gpui_component::{
     Icon, IconName, Selectable as _, Sizable as _, h_flex,
@@ -118,7 +117,12 @@ fn render_header(
     let mut label: Vec<AnyElement> = Vec::new();
     for (index, part) in summary.into_iter().enumerate() {
         if index > 0 {
-            label.push(div().text_color(rush.text_subtle).child("·").into_any_element());
+            label.push(
+                div()
+                    .text_color(rush.text_subtle)
+                    .child("·")
+                    .into_any_element(),
+            );
         }
         label.push(div().child(part).into_any_element());
     }
@@ -584,7 +588,11 @@ fn history_row(
     };
     row.child(line)
         .when_some(undo_error(data, change), |this, error| {
-            this.child(div().pl(px(64.0)).child(parts::trail_detail(error, rush.danger)))
+            this.child(
+                div()
+                    .pl(px(64.0))
+                    .child(parts::trail_detail(error, rush.danger)),
+            )
         })
         .into_any_element()
 }
@@ -798,7 +806,11 @@ fn render_inspector(
             body.push(parts::body_text(record.qualifiers.join(" · "), rush));
         }
         body.push(parts::stats(stats, rush));
-        body.push(parts::section("Where it came from", parts::trail(steps, rush), rush));
+        body.push(parts::section(
+            "Where it came from",
+            parts::trail(steps, rush),
+            rush,
+        ));
         body.push(parts::section("Who can use it", who, rush));
 
         let mut title = vec![names.label(scope)];

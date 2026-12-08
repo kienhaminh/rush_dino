@@ -5,7 +5,12 @@ use crate::theme::TYPE_HEADLINE;
 const RECENT_LIMIT: usize = 6;
 
 impl SpacesView {
-    pub(super) fn render_overview(&self, padding: gpui::Pixels, rush: RushTheme, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_overview(
+        &self,
+        padding: gpui::Pixels,
+        rush: RushTheme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let spaces = &self.app_state.read(cx).spaces;
         let has_spaces = !spaces.list.is_empty();
         let first_space = spaces.loaded && !has_spaces && spaces.list_error.is_none();
@@ -80,11 +85,25 @@ impl SpacesView {
                 )))
                 .when(partial, |body| body.child(note("Some space listings are incomplete or unavailable.", rush.text_subtle)))
             });
-        v_flex().size_full()
-            .child(div().flex_shrink_0().px(padding).pt(padding)
-                .child(div().w_full().max_w(px(220.0)).child(field_control(Input::new(&self.search)).cleanable(true))))
-            .child(div().id("spaces-overview").flex_1().min_h_0().overflow_y_scroll().track_scroll(&self.overview_scroll)
-                .child(content))
+        v_flex()
+            .size_full()
+            .child(
+                div().flex_shrink_0().px(padding).pt(padding).child(
+                    div()
+                        .w_full()
+                        .max_w(px(220.0))
+                        .child(field_control(Input::new(&self.search)).cleanable(true)),
+                ),
+            )
+            .child(
+                div()
+                    .id("spaces-overview")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .track_scroll(&self.overview_scroll)
+                    .child(content),
+            )
             .into_any_element()
     }
 
@@ -98,10 +117,23 @@ impl SpacesView {
         let mut preview = Vec::new();
         let status = match tree {
             Some(Load::Ready(tree)) => {
-                let count = tree.entries.iter().filter(|entry| !entry.is_folder()).count();
-                let direct = || tree.entries.iter().filter(|entry| entry.parent().is_empty());
-                preview.extend(direct().filter(|entry| entry.is_folder())
-                    .chain(direct().filter(|entry| !entry.is_folder())).take(3).map(TreeEntry::name));
+                let count = tree
+                    .entries
+                    .iter()
+                    .filter(|entry| !entry.is_folder())
+                    .count();
+                let direct = || {
+                    tree.entries
+                        .iter()
+                        .filter(|entry| entry.parent().is_empty())
+                };
+                preview.extend(
+                    direct()
+                        .filter(|entry| entry.is_folder())
+                        .chain(direct().filter(|entry| !entry.is_folder()))
+                        .take(3)
+                        .map(TreeEntry::name),
+                );
                 if tree.truncated {
                     format!("{count} files listed")
                 } else if count == 1 {
@@ -110,7 +142,9 @@ impl SpacesView {
                     format!("{count} files")
                 }
             }
-            Some(Load::Failed(TreeError::FolderMissing)) if !space.managed => "Folder not found".to_owned(),
+            Some(Load::Failed(TreeError::FolderMissing)) if !space.managed => {
+                "Folder not found".to_owned()
+            }
             Some(Load::Failed(TreeError::FolderMissing)) => "Files unavailable".to_owned(),
             Some(Load::Failed(TreeError::Other(_))) => "Couldn’t load files".to_owned(),
             _ => "Loading files…".to_owned(),
@@ -137,7 +171,11 @@ impl SpacesView {
                 h_flex()
                     .items_center()
                     .gap_2()
-                    .child(Icon::new(KitIcon::Folder).size(px(22.0)).text_color(rush.icon))
+                    .child(
+                        Icon::new(KitIcon::Folder)
+                            .size(px(22.0))
+                            .text_color(rush.icon),
+                    )
                     .child(
                         div()
                             .ml_auto()
@@ -157,16 +195,25 @@ impl SpacesView {
                             .text_size(TYPE_HEADLINE)
                             .child(space.name.clone()),
                     )
-                    .when(!preview.is_empty(), |tile| tile.child(div().truncate()
-                        .text_size(TYPE_SECONDARY).text_color(rush.text_muted).child(preview.join(" · "))))
-                    .when(!space.managed, |tile| tile.child(
-                        div()
-                            .truncate()
-                            .font_family(MONO_FONT_FAMILY)
-                            .text_size(TYPE_MICRO)
-                            .text_color(rush.text_subtle)
-                            .child(tilde(&space.path)),
-                    )),
+                    .when(!preview.is_empty(), |tile| {
+                        tile.child(
+                            div()
+                                .truncate()
+                                .text_size(TYPE_SECONDARY)
+                                .text_color(rush.text_muted)
+                                .child(preview.join(" · ")),
+                        )
+                    })
+                    .when(!space.managed, |tile| {
+                        tile.child(
+                            div()
+                                .truncate()
+                                .font_family(MONO_FONT_FAMILY)
+                                .text_size(TYPE_MICRO)
+                                .text_color(rush.text_subtle)
+                                .child(tilde(&space.path)),
+                        )
+                    }),
             )
             .into_any_element()
     }
@@ -185,7 +232,12 @@ impl SpacesView {
         } else {
             format!("{} / {}", space.name, file.parent())
         };
-        let location = match file.last_editor.as_deref().map(str::trim).filter(|editor| !editor.is_empty()) {
+        let location = match file
+            .last_editor
+            .as_deref()
+            .map(str::trim)
+            .filter(|editor| !editor.is_empty())
+        {
             Some(editor) => format!("{location} · {editor}"),
             None => location,
         };
@@ -195,7 +247,9 @@ impl SpacesView {
             .map(|t| ago(t, now))
             .unwrap_or_default();
         h_flex()
-            .id(SharedString::from(format!("overview-file-{space_id}/{path}")))
+            .id(SharedString::from(format!(
+                "overview-file-{space_id}/{path}"
+            )))
             .tab_index(0)
             .border_1()
             .border_color(gpui::transparent_black())

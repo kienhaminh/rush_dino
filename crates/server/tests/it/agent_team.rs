@@ -482,7 +482,10 @@ async fn team_activity_lists_pages_filters_and_reads_messages_without_mutating_t
     let (replies, replies_truncated) = store.replies("detail-parent").await.unwrap();
     assert_eq!(detail_msg.id, "detail-parent");
     assert_eq!(
-        replies.iter().map(|item| item.id.as_str()).collect::<Vec<_>>(),
+        replies
+            .iter()
+            .map(|item| item.id.as_str())
+            .collect::<Vec<_>>(),
         ["reply-older", "reply-newer"]
     );
     assert!(!replies_truncated);
@@ -862,10 +865,7 @@ async fn main_bot_is_readable_and_editable_in_db_and_protected_from_deletion() {
 
 #[tokio::test]
 async fn per_bot_memory_api_persists_and_stays_isolated_from_global_recall() {
-    let home = std::env::temp_dir().join(format!(
-        "rushdino-bot-memory-{}",
-        uuid::Uuid::new_v4()
-    ));
+    let home = std::env::temp_dir().join(format!("rushdino-bot-memory-{}", uuid::Uuid::new_v4()));
     let (app, state) = create_test_app_with_state(&home).await;
 
     let create_req = Request::builder()
@@ -927,7 +927,10 @@ async fn per_bot_memory_api_persists_and_stays_isolated_from_global_recall() {
     );
     let recall_ctx = rushdino_agent::ToolExecutionContext::default();
     let raw = recall
-        .run(&recall_ctx, json!({ "query": "private-task-token-99", "maxResults": 5 }))
+        .run(
+            &recall_ctx,
+            json!({ "query": "private-task-token-99", "maxResults": 5 }),
+        )
         .await
         .expect("recall run");
     let parsed: Value = serde_json::from_str(&raw).expect("parse recall JSON");
@@ -943,10 +946,7 @@ async fn per_bot_memory_api_persists_and_stays_isolated_from_global_recall() {
 
 #[tokio::test]
 async fn runtime_view_reports_full_deduped_tools_and_migration_unrestricts_legacy_bots() {
-    let home = std::env::temp_dir().join(format!(
-        "rushdino-team-runtime-{}",
-        uuid::Uuid::new_v4()
-    ));
+    let home = std::env::temp_dir().join(format!("rushdino-team-runtime-{}", uuid::Uuid::new_v4()));
     let (app, state) = create_test_app_with_state(&home).await;
     let pool = state.pool();
 
@@ -1072,8 +1072,14 @@ async fn runtime_view_reports_full_deduped_tools_and_migration_unrestricts_legac
     };
     assert_eq!(load_tools("legacy-default").await, None);
     assert_eq!(load_tools("build-lead").await, None);
-    assert_eq!(load_tools("custom-only").await.as_deref(), Some("read, glob"));
-    assert_eq!(load_tools("mute-bot").await.as_deref(), Some("__no_tools__"));
+    assert_eq!(
+        load_tools("custom-only").await.as_deref(),
+        Some("read, glob")
+    );
+    assert_eq!(
+        load_tools("mute-bot").await.as_deref(),
+        Some("__no_tools__")
+    );
 
     let _ = std::fs::remove_dir_all(home);
 }

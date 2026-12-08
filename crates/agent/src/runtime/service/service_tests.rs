@@ -589,7 +589,10 @@ async fn check_active_execution_allows_completed_parent_and_stops_aborted_parent
         .submit_assistant_run("s1", "desktop", "Parent", "hi", "openai", "gpt-5")
         .await
         .unwrap();
-    runtime.mark_completed(&parent.id, "delegated").await.unwrap();
+    runtime
+        .mark_completed(&parent.id, "delegated")
+        .await
+        .unwrap();
 
     let child_id = uuid::Uuid::new_v4().to_string();
     runtime
@@ -661,8 +664,7 @@ async fn check_active_execution_allows_completed_parent_and_stops_aborted_parent
         ..Default::default()
     };
     let waited = tokio::spawn(async move {
-        crate::runtime::interrupt_on_abort(Some(&ctx2), std::future::pending::<Result<()>>())
-            .await
+        crate::runtime::interrupt_on_abort(Some(&ctx2), std::future::pending::<Result<()>>()).await
     });
     tokio::task::yield_now().await;
     runtime.abort_run(&active_parent.id).await.unwrap();

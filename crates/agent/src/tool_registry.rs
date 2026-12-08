@@ -172,7 +172,12 @@ impl ToolRegistry {
 
     /// Every installed built-in, server-core, and external tool definition.
     pub fn definitions(&self) -> Vec<ToolDefinition> {
-        if let Some(cached) = self.cached_defs.read().unwrap_or_else(|e| e.into_inner()).as_ref() {
+        if let Some(cached) = self
+            .cached_defs
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+        {
             return cached.clone();
         }
         let defs: Vec<ToolDefinition> = self
@@ -376,7 +381,10 @@ impl SessionToolContext {
             .into_iter()
             .map(|tool| {
                 let source = tool.metadata().source.source_label().to_owned();
-                (tool.name().to_owned(), (tool.description().to_owned(), source))
+                (
+                    tool.name().to_owned(),
+                    (tool.description().to_owned(), source),
+                )
             })
             .collect()
     }
@@ -393,7 +401,9 @@ impl SessionToolContext {
                 }
                 match tool.metadata().availability {
                     ToolAvailability::BaseBot => true,
-                    ToolAvailability::FullWorkspace => unrestricted || allowed.contains(&tool.name()),
+                    ToolAvailability::FullWorkspace => {
+                        unrestricted || allowed.contains(&tool.name())
+                    }
                     ToolAvailability::Contextual => false,
                 }
             })

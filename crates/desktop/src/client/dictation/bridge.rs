@@ -290,10 +290,9 @@ mod imp {
                 _navigation: Option<&WKNavigation>,
                 error: &NSError,
             ) {
-                let _ = self
-                    .ivars()
-                    .events
-                    .send(BridgeEvent::Failed(error.localizedDescription().to_string()));
+                let _ = self.ivars().events.send(BridgeEvent::Failed(
+                    error.localizedDescription().to_string(),
+                ));
             }
 
             #[unsafe(method(webView:didFailProvisionalNavigation:withError:))]
@@ -303,10 +302,9 @@ mod imp {
                 _navigation: Option<&WKNavigation>,
                 error: &NSError,
             ) {
-                let _ = self
-                    .ivars()
-                    .events
-                    .send(BridgeEvent::Failed(error.localizedDescription().to_string()));
+                let _ = self.ivars().events.send(BridgeEvent::Failed(
+                    error.localizedDescription().to_string(),
+                ));
             }
 
             #[unsafe(method(webViewWebContentProcessDidTerminate:))]
@@ -328,12 +326,12 @@ mod imp {
                 decision_handler: &block2::DynBlock<dyn Fn(WKPermissionDecision)>,
             ) {
                 let host = unsafe { origin.host() }.to_string();
-                let decision = if media_type == WKMediaCaptureType::Microphone && host == "localhost"
-                {
-                    WKPermissionDecision::Grant
-                } else {
-                    WKPermissionDecision::Deny
-                };
+                let decision =
+                    if media_type == WKMediaCaptureType::Microphone && host == "localhost" {
+                        WKPermissionDecision::Grant
+                    } else {
+                        WKPermissionDecision::Deny
+                    };
                 decision_handler.call((decision,));
             }
         }
@@ -394,9 +392,10 @@ mod imp {
                     .setJavaScriptCanOpenWindowsAutomatically(false);
                 config.setWebsiteDataStore(&WKWebsiteDataStore::nonPersistentDataStore(mtm));
                 let handler_name = NSString::from_str(HANDLER_NAME);
-                config
-                    .userContentController()
-                    .addScriptMessageHandler_name(ProtocolObject::from_ref(&*delegate), &handler_name);
+                config.userContentController().addScriptMessageHandler_name(
+                    ProtocolObject::from_ref(&*delegate),
+                    &handler_name,
+                );
             }
 
             let frame = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(1.0, 1.0));
@@ -456,7 +455,8 @@ mod imp {
         }
 
         fn eval(&self, script: &str) {
-            let view = LIVE.with(|live| live.borrow().get(&self.key).map(|entry| entry.view.clone()));
+            let view =
+                LIVE.with(|live| live.borrow().get(&self.key).map(|entry| entry.view.clone()));
             if let Some(view) = view {
                 let js = NSString::from_str(script);
                 unsafe { view.evaluateJavaScript_completionHandler(&js, None) };

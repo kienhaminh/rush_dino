@@ -153,7 +153,9 @@ async fn old_package_data_becomes_spaces_results_and_canvases_once() {
     assert_eq!(by_title("Baseline").kind, "chat");
     assert!(by_title("Baseline").summary.contains("acc"));
     assert!(by_title("Baseline").summary.contains("[0.5,0.9]"));
-    assert!(by_title("Wider").summary.contains("Follows experiment: Baseline"));
+    assert!(by_title("Wider")
+        .summary
+        .contains("Follows experiment: Baseline"));
     // A plain design folder inside a Space is listed with its chat.
     assert_eq!(by_title("Figures").conversation_id.as_deref(), Some("c-d3"));
     assert!(by_title("Figures").summary.contains("folder figures"));

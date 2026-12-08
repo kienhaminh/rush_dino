@@ -64,7 +64,12 @@ async fn processes_outlive_the_call_report_ready_output_and_stop() {
         listener.local_addr().expect("addr").port()
     };
     // The engine needs a configured provider, though this process test never calls it.
-    let config = crate::support::write_home(home, port, "background-processes-secret", Some("http://127.0.0.1:9"));
+    let config = crate::support::write_home(
+        home,
+        port,
+        "background-processes-secret",
+        Some("http://127.0.0.1:9"),
+    );
     let pool = Arc::new(
         db::open_and_migrate(&config.db_path)
             .await

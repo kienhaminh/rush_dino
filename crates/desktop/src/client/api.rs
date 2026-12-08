@@ -190,20 +190,14 @@ impl ApiClient {
                 .body(body_bytes);
         }
 
-        let response = req
-            .send()
-            .await
-            .map_err(|e| {
-                ApiError::new(format!("HTTP request failed: {e}"), None, None).with_retryable(true)
-            })?;
+        let response = req.send().await.map_err(|e| {
+            ApiError::new(format!("HTTP request failed: {e}"), None, None).with_retryable(true)
+        })?;
         let status = response.status();
-        let data = response
-            .bytes()
-            .await
-            .map_err(|e| {
-                ApiError::new(format!("Failed reading response body: {e}"), None, None)
-                    .with_retryable(true)
-            })?;
+        let data = response.bytes().await.map_err(|e| {
+            ApiError::new(format!("Failed reading response body: {e}"), None, None)
+                .with_retryable(true)
+        })?;
 
         if !status.is_success() {
             let retryable = ApiError::parse_retryable(&data);
@@ -211,7 +205,7 @@ impl ApiClient {
             let message = ApiError::parse_error_message(&data)
                 .unwrap_or_else(|| format!("Server returned HTTP {}", status.as_u16()));
             return Err(
-                ApiError::new(message, Some(status.as_u16()), code).with_retryable(retryable),
+                ApiError::new(message, Some(status.as_u16()), code).with_retryable(retryable)
             );
         }
 
@@ -486,7 +480,8 @@ impl ApiClient {
                         if event == "changed" {
                             let _ = events_tx.send(ConversationSseEvent::Changed);
                         } else if event == "delta"
-                            && let Ok(delta) = serde_json::from_str::<LiveStreamDeltaEvent>(&data_buf)
+                            && let Ok(delta) =
+                                serde_json::from_str::<LiveStreamDeltaEvent>(&data_buf)
                         {
                             let _ = events_tx.send(ConversationSseEvent::Delta(delta));
                         }
@@ -562,7 +557,10 @@ impl ApiClient {
     }
 
     pub fn telegram_path(agent_id: &str, suffix: &str) -> String {
-        format!("/api/agents/{}/telegram{suffix}", Self::path_segment(agent_id))
+        format!(
+            "/api/agents/{}/telegram{suffix}",
+            Self::path_segment(agent_id)
+        )
     }
 
     /// Model catalog of one provider profile (web `settingsApi.models`).
@@ -596,7 +594,12 @@ impl ApiClient {
         // Main has a dedicated read-only GET route and is always present. Its setup
         // and avatar edits use the same partial update supported by existing servers.
         if agent_id == "main" {
-            return self.post_json("/api/agents", Some(&json!({ "name": "main", "avatar": avatar }))).await;
+            return self
+                .post_json(
+                    "/api/agents",
+                    Some(&json!({ "name": "main", "avatar": avatar })),
+                )
+                .await;
         }
         let path = format!("/api/agents/{}", Self::path_segment(agent_id));
         self.send_json(Method::PATCH, &path, Some(&json!({ "avatar": avatar })))
@@ -649,7 +652,11 @@ impl ApiClient {
         .await
     }
 
-    pub async fn assign_agent_work(&self, agent_id: &str, message: &str) -> Result<Value, ApiError> {
+    pub async fn assign_agent_work(
+        &self,
+        agent_id: &str,
+        message: &str,
+    ) -> Result<Value, ApiError> {
         let body = json!({ "message": message });
         self.post_json(
             &format!("/api/agents/{}/assign", Self::path_segment(agent_id)),
@@ -738,8 +745,8 @@ impl ApiClient {
             .into_client_request()
             .map_err(|e| ApiError::new(e.to_string(), None, None))?;
         let auth = self.authorization("GET", PATH, b"");
-        let value = HeaderValue::from_str(&auth)
-            .map_err(|e| ApiError::new(e.to_string(), None, None))?;
+        let value =
+            HeaderValue::from_str(&auth).map_err(|e| ApiError::new(e.to_string(), None, None))?;
         request.headers_mut().insert("authorization", value);
         Ok(request)
     }

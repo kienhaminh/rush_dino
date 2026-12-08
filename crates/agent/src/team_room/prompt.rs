@@ -44,7 +44,12 @@ pub(super) async fn turn_input(pool: &Arc<SqlitePool>, message_id: &str) -> Resu
 
     let mut out = header(&room, &members, me);
     if let Some(brief) = posts.iter().find(|p| p.kind == PostKind::Brief) {
-        let _ = write!(out, "\n## Brief (from {})\n\n{}\n", brief.author, brief.body.trim());
+        let _ = write!(
+            out,
+            "\n## Brief (from {})\n\n{}\n",
+            brief.author,
+            brief.body.trim()
+        );
     }
     let task = wake
         .task_id
@@ -353,7 +358,11 @@ pub(super) async fn context_block(pool: &SqlitePool, bot: &str) -> Result<Option
 }
 
 fn header(room: &Room, members: &[Member], me: &str) -> String {
-    let role = if me == room.lead { "the lead" } else { "a member" };
+    let role = if me == room.lead {
+        "the lead"
+    } else {
+        "a member"
+    };
     let others: Vec<&str> = members
         .iter()
         .filter(|m| m.role == "member")
@@ -410,7 +419,11 @@ fn section<'a>(out: &mut String, title: &str, posts: impl Iterator<Item = &'a Po
         } else if post.kind == PostKind::Note {
             label.push_str(", note");
         }
-        let _ = write!(body, "\n### {label}\n\n{}\n", clip(&post.body, DISCUSSION_CHARS));
+        let _ = write!(
+            body,
+            "\n### {label}\n\n{}\n",
+            clip(&post.body, DISCUSSION_CHARS)
+        );
     }
     if !body.is_empty() {
         let _ = write!(out, "\n## {title}\n{body}");
@@ -428,10 +441,21 @@ fn new_since(out: &mut String, posts: &[Post], seen: i64, me: &str) {
                 PostKind::Update | PostKind::Question | PostKind::Note | PostKind::Decision
             )
         })
-        .map(|p| format!("- {} ({}): {}", p.author, p.kind.as_str(), clip(&p.body, LINE_CHARS)))
+        .map(|p| {
+            format!(
+                "- {} ({}): {}",
+                p.author,
+                p.kind.as_str(),
+                clip(&p.body, LINE_CHARS)
+            )
+        })
         .collect();
     if !lines.is_empty() {
-        let _ = write!(out, "\n## New in the room since your last turn\n\n{}\n", lines.join("\n"));
+        let _ = write!(
+            out,
+            "\n## New in the room since your last turn\n\n{}\n",
+            lines.join("\n")
+        );
     }
 }
 

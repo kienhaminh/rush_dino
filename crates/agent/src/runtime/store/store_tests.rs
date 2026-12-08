@@ -89,6 +89,9 @@ async fn a_plan_is_kept_on_a_live_run_and_frozen_once_it_ends() {
         )
         .await
         .unwrap();
-    assert!(!store.set_plan(&run.id, &[]).await.unwrap(), "a finished run keeps its plan");
+    assert!(
+        !store.set_plan(&run.id, &[]).await.unwrap(),
+        "a finished run keeps its plan"
+    );
     assert_eq!(store.get_run(&run.id).await.unwrap().plan, plan);
 }

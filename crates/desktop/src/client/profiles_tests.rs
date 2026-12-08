@@ -43,7 +43,10 @@ fn saved_servers_round_trip_deduplicates_remote_and_reuses_local() {
         "My Railway".to_owned(),
         "https://rushdino.tail.ts.net".to_owned(),
     );
-    assert_eq!(servers.active_profile_id.as_deref(), Some(first.id.as_str()));
+    assert_eq!(
+        servers.active_profile_id.as_deref(),
+        Some(first.id.as_str())
+    );
 
     let updated = servers.upsert_remote(
         "Railway Prod".to_owned(),

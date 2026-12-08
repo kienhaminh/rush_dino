@@ -62,11 +62,12 @@ impl Consolidator<'_> {
                 )));
             }
             if let Some(bot_id) = checks::guidance_agent_id(target.as_deref()) {
-                let exists: i64 = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM bots WHERE id = ?1)")
-                    .bind(bot_id)
-                    .fetch_one(&**self.pool)
-                    .await
-                    .map_err(rushdino_common::AppError::from)?;
+                let exists: i64 =
+                    sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM bots WHERE id = ?1)")
+                        .bind(bot_id)
+                        .fetch_one(&**self.pool)
+                        .await
+                        .map_err(rushdino_common::AppError::from)?;
                 if exists == 0 {
                     return Err(Stop::Drop(format!("Guidance names unknown bot {bot_id}")));
                 }
@@ -118,7 +119,8 @@ impl Consolidator<'_> {
         self.unblocked(&claim, &ids).await?;
         let issue = (kind == "guidance").then(|| issue_of(proposed, &claim));
         if let Some(issue) = &issue {
-            self.one_new_per_issue(issue, target.as_deref(), plan).await?;
+            self.one_new_per_issue(issue, target.as_deref(), plan)
+                .await?;
             let target_scope = target
                 .as_deref()
                 .unwrap_or(crate::agent_manager::MAIN_BOT_ID);
@@ -317,9 +319,15 @@ impl Consolidator<'_> {
     /// target is new in this batch, waits for a test, or is active but not yet carried by
     /// the target's prompt: at most one new item per Issue enters each prompt, so its effect
     /// stays attributable.
-    async fn one_new_per_issue(&self, issue: &str, target: Option<&str>, plan: &Plan) -> Checked<()> {
+    async fn one_new_per_issue(
+        &self,
+        issue: &str,
+        target: Option<&str>,
+        plan: &Plan,
+    ) -> Checked<()> {
         let target_key = target.unwrap_or(crate::agent_manager::MAIN_BOT_ID);
-        let same_target = |other: Option<&str>| other.unwrap_or(crate::agent_manager::MAIN_BOT_ID) == target_key;
+        let same_target =
+            |other: Option<&str>| other.unwrap_or(crate::agent_manager::MAIN_BOT_ID) == target_key;
         let same = |other: Option<&str>| {
             other.is_some_and(|other| checks::normalize(other) == checks::normalize(issue))
         };
@@ -329,11 +337,11 @@ impl Consolidator<'_> {
                  has one"
             )))
         };
-        if plan
-            .records
-            .iter()
-            .any(|record| record.kind == "guidance" && same_target(record.target.as_deref()) && same(record.issue.as_deref()))
-        {
+        if plan.records.iter().any(|record| {
+            record.kind == "guidance"
+                && same_target(record.target.as_deref())
+                && same(record.issue.as_deref())
+        }) {
             return refused();
         }
         if plan.changes.iter().any(|change| {

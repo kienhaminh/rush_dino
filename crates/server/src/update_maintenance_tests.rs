@@ -53,10 +53,17 @@ fn an_apply_request_is_refused_while_a_failed_update_is_recorded() {
         r#"{"version":"9.0.0","message":"candidate failed validation health check"}"#,
     )
     .unwrap();
-    let error = refuse_after_failed_update(updates.path()).unwrap_err().to_string();
-    assert!(error.contains("9.0.0") && error.contains("updates retry"), "{error}");
+    let error = refuse_after_failed_update(updates.path())
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("9.0.0") && error.contains("updates retry"),
+        "{error}"
+    );
     std::fs::write(updates.path().join("installing.json"), "{}").unwrap();
-    let error = refuse_after_failed_update(updates.path()).unwrap_err().to_string();
+    let error = refuse_after_failed_update(updates.path())
+        .unwrap_err()
+        .to_string();
     assert!(error.contains("repair"), "{error}");
 }
 
@@ -106,9 +113,13 @@ fn set_update_mode_preserves_held_version_and_reads_snapshot() {
     )
     .unwrap();
 
-    let snapshot =
-        super::set_update_mode_at(home.path(), rushdino_common::updates::UpdateMode::Download, true, true)
-            .unwrap();
+    let snapshot = super::set_update_mode_at(
+        home.path(),
+        rushdino_common::updates::UpdateMode::Download,
+        true,
+        true,
+    )
+    .unwrap();
     assert_eq!(
         snapshot.mode,
         Some(rushdino_common::updates::UpdateMode::Download)

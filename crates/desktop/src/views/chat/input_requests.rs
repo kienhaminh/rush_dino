@@ -6,7 +6,9 @@ use gpui::{
     Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
-    Disableable as _, Icon, IconName, Sizable as _, button::Button, h_flex,
+    Disableable as _, Icon, IconName, Sizable as _,
+    button::Button,
+    h_flex,
     input::{Input, InputState, TextareaState},
     v_flex,
 };
@@ -299,13 +301,12 @@ fn render_question_card(
                 }))
                 .child(render_choice_indicator(other_active, multi, rush))
                 .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .child(EmbeddedField::new(
-                            field_control(Input::new(input)).appearance(false).rounded(RADIUS_XS),
-                            input.clone(),
-                        )),
+                    div().flex_1().min_w_0().child(EmbeddedField::new(
+                        field_control(Input::new(input))
+                            .appearance(false)
+                            .rounded(RADIUS_XS),
+                        input.clone(),
+                    )),
                 ),
             )
         })

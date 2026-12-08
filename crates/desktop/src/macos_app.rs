@@ -112,13 +112,19 @@ mod tests {
         assert_eq!(window_title(NavSection::Chat, None), "RushDino");
         assert_eq!(window_title(NavSection::Brain, None), "RushDino — Brain");
         assert_eq!(window_title(NavSection::Board, None), "RushDino — Board");
-        assert_eq!(window_title(NavSection::Channels, None), "RushDino — Channels");
+        assert_eq!(
+            window_title(NavSection::Channels, None),
+            "RushDino — Channels"
+        );
         assert_eq!(window_title(NavSection::Spaces, None), "RushDino — Spaces");
         assert_eq!(
             window_title(NavSection::Spaces, Some("Album 2027")),
             "RushDino — Album 2027"
         );
-        assert_eq!(window_title(NavSection::Settings, None), "RushDino — Settings");
+        assert_eq!(
+            window_title(NavSection::Settings, None),
+            "RushDino — Settings"
+        );
     }
 
     #[test]

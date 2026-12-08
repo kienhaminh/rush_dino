@@ -803,7 +803,10 @@ async fn apply_staged_skips_preflight_when_server_readiness_is_busy() {
     });
 
     let client = crate::api_client::ApiClient::for_url_for_tests(format!("http://{addr}"));
-    let mut child = Command::new("/bin/sh").args(["-c", "sleep 5"]).spawn().unwrap();
+    let mut child = Command::new("/bin/sh")
+        .args(["-c", "sleep 5"])
+        .spawn()
+        .unwrap();
     staging::apply_staged_ready_and_install(home.path(), &staged, &mut child, &client)
         .await
         .unwrap();
@@ -813,7 +816,10 @@ async fn apply_staged_skips_preflight_when_server_readiness_is_busy() {
     assert!(!home.path().join("updates/preflight.db").exists());
     let seen = seen_paths.lock().unwrap();
     assert_eq!(seen.len(), 1);
-    assert!(seen[0].starts_with("GET /api/version/readiness"), "{seen:?}");
+    assert!(
+        seen[0].starts_with("GET /api/version/readiness"),
+        "{seen:?}"
+    );
 }
 
 #[tokio::test]
@@ -1013,7 +1019,10 @@ async fn crash_budget_persists_across_nonzero_exits_and_watchdog_restarts() {
         )
         .unwrap();
         fixture.wait_for_starts(4).await;
-        assert!(!budget_path.exists(), "explicit restart clears crash budget");
+        assert!(
+            !budget_path.exists(),
+            "explicit restart clears crash budget"
+        );
         stop2.send(()).unwrap();
     };
     let (res2, ()) = tokio::time::timeout(Duration::from_secs(10), async {

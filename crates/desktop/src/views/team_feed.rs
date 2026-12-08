@@ -24,8 +24,8 @@ use crate::models::team_thread::{
 };
 use crate::models::{AgentSummary, BotTask, ChatMessage, ChatRole, InputRequest};
 use crate::theme::{
-    BUBBLE_MAX_SHARE, RADIUS_LG, RADIUS_PILL, RushTheme, TYPE_BODY, TYPE_MICRO,
-    TYPE_SECONDARY, field_control, ghost_button, secondary_button,
+    BUBBLE_MAX_SHARE, RADIUS_LG, RADIUS_PILL, RushTheme, TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY,
+    field_control, ghost_button, secondary_button,
 };
 use crate::views::chat::avatar::render_bot_avatar;
 
@@ -70,8 +70,20 @@ pub(crate) fn render_feed<V: FeedHost>(
     window: &mut Window,
     cx: &mut Context<V>,
 ) -> AnyElement {
-    let FeedData { id, entries, agents, tasks, requests, working, loaded, empty } = data;
-    let names: HashMap<String, String> = agents.iter().map(|a| (a.id.clone(), a.name.clone())).collect();
+    let FeedData {
+        id,
+        entries,
+        agents,
+        tasks,
+        requests,
+        working,
+        loaded,
+        empty,
+    } = data;
+    let names: HashMap<String, String> = agents
+        .iter()
+        .map(|a| (a.id.clone(), a.name.clone()))
+        .collect();
     let now = chrono::Local::now();
 
     let feed_len = entries.len() + requests.len() + usize::from(working);
@@ -89,10 +101,21 @@ pub(crate) fn render_feed<V: FeedHost>(
     let mut rows: Vec<AnyElement> = Vec::new();
     for (index, entry) in entries.iter().enumerate() {
         match entry {
-            TimelineEntry::Chat(m) if m.role == ChatRole::User => rows.push(user_bubble(m, now, rush)),
+            TimelineEntry::Chat(m) if m.role == ChatRole::User => {
+                rows.push(user_bubble(m, now, rush))
+            }
             TimelineEntry::Chat(m) => rows.push(dino_message(id, m, &agents, now, rush, cx)),
             TimelineEntry::Post(p, n) => {
-                rows.push(post_row(id, p, *n, open_posts.contains(&p.id), &names, &agents, rush, cx));
+                rows.push(post_row(
+                    id,
+                    p,
+                    *n,
+                    open_posts.contains(&p.id),
+                    &names,
+                    &agents,
+                    rush,
+                    cx,
+                ));
             }
         }
         if Some(index) == first_user && !tasks.is_empty() {
@@ -123,7 +146,11 @@ pub(crate) fn render_feed<V: FeedHost>(
                 .py_8()
                 .text_size(TYPE_SECONDARY)
                 .text_color(rush.text_muted)
-                .child(if loaded { empty } else { "Loading the thread…".to_owned() })
+                .child(if loaded {
+                    empty
+                } else {
+                    "Loading the thread…".to_owned()
+                })
                 .into_any_element(),
         );
     }
@@ -163,12 +190,22 @@ fn question_card<V: FeedHost>(
         .bg(rush.attention_surface)
         .text_size(TYPE_SECONDARY)
         .text_color(rush.text)
-        .child(div().font_weight(FontWeight::MEDIUM).child(spec.title.clone()))
-        .when_some(spec.description.clone(), |this, d| this.child(div().text_color(rush.text_muted).child(d)));
+        .child(
+            div()
+                .font_weight(FontWeight::MEDIUM)
+                .child(spec.title.clone()),
+        )
+        .when_some(spec.description.clone(), |this, d| {
+            this.child(div().text_color(rush.text_muted).child(d))
+        });
     let skip = {
         let id = id.clone();
         ghost_button(key("skip"))
-            .label(spec.cancel_label.clone().unwrap_or_else(|| "Skip".to_owned()))
+            .label(
+                spec.cancel_label
+                    .clone()
+                    .unwrap_or_else(|| "Skip".to_owned()),
+            )
             .on_click(cx.listener(move |this, _, _, cx| this.answer(id.clone(), None, cx)))
     };
     match question_shape(request) {
@@ -178,10 +215,13 @@ fn question_card<V: FeedHost>(
                 let id = id.clone();
                 secondary_button(key(&format!("opt-{ix}")))
                     .label(label)
-                    .on_click(cx.listener(move |this, _, _, cx| this.answer(id.clone(), Some(values.clone()), cx)))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.answer(id.clone(), Some(values.clone()), cx)
+                    }))
                     .into_any_element()
             });
-            card.child(h_flex().flex_wrap().gap_2().children(buttons).child(skip)).into_any_element()
+            card.child(h_flex().flex_wrap().gap_2().children(buttons).child(skip))
+                .into_any_element()
         }
         QuestionShape::Text { label, .. } => {
             let input = view
@@ -198,7 +238,11 @@ fn question_card<V: FeedHost>(
                         .gap_2()
                         .child(
                             secondary_button(key("send"))
-                                .label(spec.submit_label.clone().unwrap_or_else(|| "Send answer".to_owned()))
+                                .label(
+                                    spec.submit_label
+                                        .clone()
+                                        .unwrap_or_else(|| "Send answer".to_owned()),
+                                )
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     let text = submit_input.read(cx).value().to_string();
                                     if text.trim().is_empty() {
@@ -219,7 +263,11 @@ fn find_agent<'a>(agents: &'a [AgentSummary], id: &str) -> Option<&'a AgentSumma
     agents.iter().find(|a| a.id == id)
 }
 
-fn user_bubble(m: &ChatMessage, now: chrono::DateTime<chrono::Local>, rush: RushTheme) -> AnyElement {
+fn user_bubble(
+    m: &ChatMessage,
+    now: chrono::DateTime<chrono::Local>,
+    rush: RushTheme,
+) -> AnyElement {
     let time = m.created_at.as_deref().map(|t| clock_time(t, now));
     v_flex()
         .items_end()
@@ -236,7 +284,13 @@ fn user_bubble(m: &ChatMessage, now: chrono::DateTime<chrono::Local>, rush: Rush
                 .child(crate::models::spaces::tags_as_text(operator_text(&m.content)).into_owned()),
         )
         .when_some(time, |this, t| {
-            this.child(div().font_family(crate::fonts::MONO_FONT_FAMILY).text_size(TYPE_MICRO).text_color(rush.text_subtle).child(t))
+            this.child(
+                div()
+                    .font_family(crate::fonts::MONO_FONT_FAMILY)
+                    .text_size(TYPE_MICRO)
+                    .text_color(rush.text_subtle)
+                    .child(t),
+            )
         })
         .into_any_element()
 }
@@ -255,11 +309,21 @@ fn speaker(
         .items_center()
         .text_size(TYPE_SECONDARY)
         .child(render_bot_avatar(find_agent(agents, id), id, 20.0, cx))
-        .child(div().font_weight(FontWeight::MEDIUM).text_color(rush.text).child(name))
+        .child(
+            div()
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(rush.text)
+                .child(name),
+        )
         .children(extra)
         .when_some(time, |this, t| {
             this.child(
-                div().ml_auto().font_family(crate::fonts::MONO_FONT_FAMILY).text_size(TYPE_MICRO).text_color(rush.text_subtle).child(t),
+                div()
+                    .ml_auto()
+                    .font_family(crate::fonts::MONO_FONT_FAMILY)
+                    .text_size(TYPE_MICRO)
+                    .text_color(rush.text_subtle)
+                    .child(t),
             )
         })
         .into_any_element()
@@ -277,7 +341,15 @@ fn dino_message<V: FeedHost>(
     let host = cx.entity().downgrade();
     v_flex()
         .gap_1()
-        .child(speaker("main", crate::models::agent_display_name("main", agents).to_owned(), None, time, agents, rush, cx))
+        .child(speaker(
+            "main",
+            crate::models::agent_display_name("main", agents).to_owned(),
+            None,
+            time,
+            agents,
+            rush,
+            cx,
+        ))
         .child(
             div()
                 .pl(px(28.0))
@@ -323,7 +395,12 @@ fn post_row<V: FeedHost>(
             }
             cx.notify();
         }))
-        .child(render_bot_avatar(find_agent(agents, &p.from_agent), &p.from_agent, 22.0, cx))
+        .child(render_bot_avatar(
+            find_agent(agents, &p.from_agent),
+            &p.from_agent,
+            22.0,
+            cx,
+        ))
         .child(
             v_flex()
                 .flex_1()
@@ -334,7 +411,12 @@ fn post_row<V: FeedHost>(
                         .gap_1p5()
                         .items_center()
                         .text_size(TYPE_SECONDARY)
-                        .child(div().font_weight(FontWeight::MEDIUM).text_color(rush.text).child(from))
+                        .child(
+                            div()
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(rush.text)
+                                .child(from),
+                        )
                         .child(div().text_color(rush.text_subtle).child("→"))
                         .child(div().text_color(rush.text_muted).child(to))
                         .when(!p.kind.is_empty(), |this| {
@@ -384,18 +466,41 @@ fn work_items(
             .px_3()
             .gap_2()
             .text_size(TYPE_SECONDARY)
-            .child(div().size(px(6.0)).rounded(RADIUS_PILL).bg(match t.status.as_str() {
-                "done" => rush.success,
-                "blocked" => rush.danger,
-                "in_progress" | "review" => rush.accent,
-                _ => rush.border_strong,
-            }))
-            .child(div().flex_1().min_w_0().truncate().text_color(rush.text).child(t.title.clone()))
+            .child(
+                div()
+                    .size(px(6.0))
+                    .rounded(RADIUS_PILL)
+                    .bg(match t.status.as_str() {
+                        "done" => rush.success,
+                        "blocked" => rush.danger,
+                        "in_progress" | "review" => rush.accent,
+                        _ => rush.border_strong,
+                    }),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_color(rush.text)
+                    .child(t.title.clone()),
+            )
             .when_some(who, |this, id| {
                 this.child(render_bot_avatar(find_agent(agents, &id), &id, 16.0, cx))
-                    .child(div().text_size(TYPE_MICRO).text_color(rush.text_muted).child(bot_name(&id, names)))
+                    .child(
+                        div()
+                            .text_size(TYPE_MICRO)
+                            .text_color(rush.text_muted)
+                            .child(bot_name(&id, names)),
+                    )
             })
-            .child(div().w(px(72.0)).text_size(TYPE_MICRO).text_color(rush.text_subtle).child(crate::models::task_status_label(&t.status)))
+            .child(
+                div()
+                    .w(px(72.0))
+                    .text_size(TYPE_MICRO)
+                    .text_color(rush.text_subtle)
+                    .child(crate::models::task_status_label(&t.status)),
+            )
             .into_any_element()
     });
     v_flex()
@@ -409,7 +514,11 @@ fn work_items(
                 .gap_2()
                 .text_size(TYPE_MICRO)
                 .child(div().text_color(rush.text_muted).child("Work items"))
-                .child(div().text_color(rush.text_subtle).child(format!("{done} of {} done", tasks.len()))),
+                .child(
+                    div()
+                        .text_color(rush.text_subtle)
+                        .child(format!("{done} of {} done", tasks.len())),
+                ),
         )
         .children(rows)
         .into_any_element()

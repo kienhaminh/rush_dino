@@ -29,5 +29,7 @@ pub async fn patch_credentials(
     State(state): State<AppState>,
     Json(patch): Json<Value>,
 ) -> Result<Json<Value>> {
-    Ok(Json(config_service::patch_credentials(&state, patch).await?))
+    Ok(Json(
+        config_service::patch_credentials(&state, patch).await?,
+    ))
 }

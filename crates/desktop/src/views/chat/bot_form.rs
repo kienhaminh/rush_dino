@@ -10,7 +10,10 @@ pub struct BotFormValues {
 }
 
 /// Validates bot form fields before submitting `POST /api/agents`.
-pub fn validate_bot_form(values: &BotFormValues, existing_agents: &[AgentSummary]) -> Result<(), String> {
+pub fn validate_bot_form(
+    values: &BotFormValues,
+    existing_agents: &[AgentSummary],
+) -> Result<(), String> {
     let trimmed_name = values.name.trim();
     if trimmed_name.is_empty() {
         return Err("Bot name is required.".to_owned());
@@ -116,9 +119,36 @@ mod tests {
             sample_agent("reviewer", "Reviewer"),
         ];
 
-        assert!(validate_bot_form(&BotFormValues { name: "   ".into(), ..Default::default() }, &existing).is_err());
-        assert!(validate_bot_form(&BotFormValues { name: "Main".into(), ..Default::default() }, &existing).is_err());
-        assert!(validate_bot_form(&BotFormValues { name: "Reviewer".into(), ..Default::default() }, &existing).is_err());
+        assert!(
+            validate_bot_form(
+                &BotFormValues {
+                    name: "   ".into(),
+                    ..Default::default()
+                },
+                &existing
+            )
+            .is_err()
+        );
+        assert!(
+            validate_bot_form(
+                &BotFormValues {
+                    name: "Main".into(),
+                    ..Default::default()
+                },
+                &existing
+            )
+            .is_err()
+        );
+        assert!(
+            validate_bot_form(
+                &BotFormValues {
+                    name: "Reviewer".into(),
+                    ..Default::default()
+                },
+                &existing
+            )
+            .is_err()
+        );
 
         let valid = BotFormValues {
             name: "Planner".to_owned(),

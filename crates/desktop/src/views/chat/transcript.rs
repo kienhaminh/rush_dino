@@ -9,7 +9,9 @@ use gpui::{
     Pixels, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, list,
     prelude::FluentBuilder as _, px,
 };
-use gpui_component::{Icon, IconName, h_flex, scroll::ScrollableElement as _, text::TextViewStyle, v_flex};
+use gpui_component::{
+    Icon, IconName, h_flex, scroll::ScrollableElement as _, text::TextViewStyle, v_flex,
+};
 
 use crate::client::LiveStreamDraft;
 use crate::models::{
@@ -18,19 +20,20 @@ use crate::models::{
 };
 use crate::shell::{WINDOW_HEADER_HEIGHT, window_drag};
 use crate::theme::{
-    ActiveRushTheme as _, COLUMN_MAX_WIDTH, RADIUS_PILL, RushTheme,
-    TYPE_HEADLINE, TYPE_MICRO, TYPE_SECONDARY, TYPE_TITLE, ghost_button,
+    ActiveRushTheme as _, COLUMN_MAX_WIDTH, RADIUS_PILL, RushTheme, TYPE_HEADLINE, TYPE_MICRO,
+    TYPE_SECONDARY, TYPE_TITLE, ghost_button,
 };
 use crate::views::chat::avatar::bot_accent;
-use crate::views::chat::presence::{
-    BotPresence, render_presence_avatar, repaint_after, settle_presence,
-};
 use crate::views::chat::helpers::{
     BotOption, TranscriptTurn, active_bot_option, build_bot_options, format_day_label_with_today,
-    group_agent_notes_by_turn_index, group_messages_into_turns, is_human_or_main, is_system_wake, paginate_turns,
+    group_agent_notes_by_turn_index, group_messages_into_turns, is_human_or_main, is_system_wake,
+    paginate_turns,
 };
 use crate::views::chat::input_requests::render_pending_input_request;
 use crate::views::chat::motion::{EnterMotion, animate_enter};
+use crate::views::chat::presence::{
+    BotPresence, render_presence_avatar, repaint_after, settle_presence,
+};
 use crate::views::chat::team_room_card::{render_team_room_card, room_slots};
 use crate::views::chat::turn_cards::{
     render_agent_message_note, render_agent_turn, render_direct_bot_reply,
@@ -249,10 +252,8 @@ pub(crate) fn plan_list_sync(
     }
 
     // Detect prepended older history (`load-older` / earlier turns) so the current viewport anchor stays put.
-    if let Some((old_anchor, anchor_key)) = old_keys
-        .iter()
-        .enumerate()
-        .find(|(_, k)| !is_header_key(k))
+    if let Some((old_anchor, anchor_key)) =
+        old_keys.iter().enumerate().find(|(_, k)| !is_header_key(k))
         && let Some(new_anchor) = new_keys.iter().position(|k| k == anchor_key)
         && (old_anchor != new_anchor || old_keys[..old_anchor] != new_keys[..new_anchor])
     {
@@ -361,9 +362,7 @@ pub(crate) fn build_transcript_plan_with_older(
         let last_user_prompt: Option<SharedString> = combined_messages
             .iter()
             .rev()
-            .find(|m| {
-                m.role == crate::models::ChatRole::User && turn_senders(&m.content).is_none()
-            })
+            .find(|m| m.role == crate::models::ChatRole::User && turn_senders(&m.content).is_none())
             .map(|m| SharedString::from(m.content.clone()));
         let first_day_label = visible_turns
             .first()
@@ -415,7 +414,13 @@ pub(crate) fn build_transcript_plan_with_older(
                     let allow_retry =
                         !is_live && is_last && last_user_prompt.is_some() && !has_text;
                     let trace_id = developer_mode
-                        .then(|| agent_turn.replies.iter().rev().find_map(|m| m.trace_id.clone()))
+                        .then(|| {
+                            agent_turn
+                                .replies
+                                .iter()
+                                .rev()
+                                .find_map(|m| m.trace_id.clone())
+                        })
                         .flatten();
                     if has_text || allow_retry || trace_id.is_some() {
                         let turn_id = &agent_turn.id;
@@ -471,7 +476,11 @@ pub(crate) fn build_transcript_plan_with_older(
             for room in room_slots.get(&ix).into_iter().flatten() {
                 let expanded = expanded_rooms.contains(&room.id);
                 // The key changes with the room, so the card is measured again when it grows.
-                keys.push(format!("room:{}:{}:{expanded}", room.id, room.version_key()));
+                keys.push(format!(
+                    "room:{}:{}:{expanded}",
+                    room.id,
+                    room.version_key()
+                ));
                 rows.push(TranscriptRow::TeamRoom {
                     room: (*room).clone(),
                     expanded,
@@ -689,7 +698,9 @@ fn hash_row_tail(row: &TranscriptRow, hasher: &mut DefaultHasher) {
             id.hash(hasher);
             content_len.hash(hasher);
         }
-        TranscriptRow::PendingInputRequest { request, primary, .. } => {
+        TranscriptRow::PendingInputRequest {
+            request, primary, ..
+        } => {
             request.request_id.hash(hasher);
             primary.hash(hasher);
         }
@@ -786,10 +797,9 @@ fn render_transcript_row(
             rush,
             cx,
         ),
-        TranscriptRow::PeerOperatorMessage {
-            content,
-            ..
-        } => render_direct_operator_message(content.clone(), false, rush),
+        TranscriptRow::PeerOperatorMessage { content, .. } => {
+            render_direct_operator_message(content.clone(), false, rush)
+        }
         TranscriptRow::PeerBotReply {
             element_id,
             copy_prefix,
@@ -803,7 +813,12 @@ fn render_transcript_row(
             md_style,
         ),
         TranscriptRow::PeerWorking { .. } => {
-            let bot_id = view.app_state().read(cx).active_bot_id.clone().unwrap_or_default();
+            let bot_id = view
+                .app_state()
+                .read(cx)
+                .active_bot_id
+                .clone()
+                .unwrap_or_default();
             let agent = agents.iter().find(|a| a.id == bot_id);
             render_working_bubble(agent, &bot_id, cx)
         }
@@ -879,7 +894,10 @@ fn render_transcript_row(
 /// Whether the newest message in the chat is this run's own: then its status row stays hidden
 /// under it until the bot starts its next tool.
 pub(crate) fn run_just_spoke(run: &ConversationRun, messages: &[ChatMessage]) -> bool {
-    let has_tool = run.active_tool.as_deref().is_some_and(|t| !t.trim().is_empty());
+    let has_tool = run
+        .active_tool
+        .as_deref()
+        .is_some_and(|t| !t.trim().is_empty());
     let Some(run_trace) = run.trace_id.as_deref().filter(|_| !has_tool) else {
         return false;
     };
@@ -941,7 +959,8 @@ pub fn render_transcript_area(
         let active_conversation_id = app_state.active_conversation_id.clone();
         let developer_mode = app_state.developer_mode;
         let bot_options = build_bot_options(&app_state.agents);
-        let active_bot = active_bot_option(&bot_options, app_state.active_bot_id.as_deref()).clone();
+        let active_bot =
+            active_bot_option(&bot_options, app_state.active_bot_id.as_deref()).clone();
         let active_agent = app_state
             .agents
             .iter()
@@ -1265,7 +1284,8 @@ pub fn render_transcript_area(
                         // Keeps the work area's rounded top-left corner.
                         .rounded_tl(crate::theme::RADIUS_WORK)
                         .bg({
-                            #[allow(clippy::disallowed_methods)] // Floating chat header fade exception.
+                            #[allow(clippy::disallowed_methods)]
+                            // Floating chat header fade exception.
                             gpui::linear_gradient(
                                 180.0,
                                 gpui::linear_color_stop(rush.canvas.opacity(0.92), 0.0),
@@ -1340,7 +1360,10 @@ fn render_transcript_header(
                 }))
                 .child({
                     let raw = if bot_id == "main" {
-                        BotPresence::of_run(active_run.filter(|r| r.is_active() || r.is_failed()), false)
+                        BotPresence::of_run(
+                            active_run.filter(|r| r.is_active() || r.is_failed()),
+                            false,
+                        )
                     } else {
                         BotPresence::Idle
                     };
@@ -1352,16 +1375,27 @@ fn render_transcript_header(
                         bot_id,
                         36.0,
                         presence,
-                        active_run.and_then(|r| r.active_tool.as_deref()).filter(|_| bot_id == "main"),
+                        active_run
+                            .and_then(|r| r.active_tool.as_deref())
+                            .filter(|_| bot_id == "main"),
                         false,
                     )
                 })
                 .child({
-                    let label = div().min_w_0().truncate().text_size(TYPE_HEADLINE)
-                        .line_height(px(16.0)).font_weight(gpui::FontWeight::MEDIUM)
-                        .text_color(rush.text).child(bot_name.to_owned());
+                    let label = div()
+                        .min_w_0()
+                        .truncate()
+                        .text_size(TYPE_HEADLINE)
+                        .line_height(px(16.0))
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .text_color(rush.text)
+                        .child(bot_name.to_owned());
                     if bot_id == "main" {
-                        super::main_name::editable_name("header-rename-main", label, view.app_state().clone())
+                        super::main_name::editable_name(
+                            "header-rename-main",
+                            label,
+                            view.app_state().clone(),
+                        )
                     } else {
                         label
                     }
@@ -1381,10 +1415,8 @@ fn render_transcript_header(
                     )
                 })
                 .when_some(active_run.filter(|r| r.is_active()), |this, run| {
-                    let waiting = matches!(
-                        run.state.as_str(),
-                        "awaiting_approval" | "awaiting_input"
-                    );
+                    let waiting =
+                        matches!(run.state.as_str(), "awaiting_approval" | "awaiting_input");
                     let (dot_color, label) = if waiting {
                         (rush.attention_fill, "Waiting on you")
                     } else {

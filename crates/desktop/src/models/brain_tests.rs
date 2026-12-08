@@ -304,10 +304,11 @@ fn scopes_read_and_sort_by_project_and_bot_names() {
         .map(|s| s.label)
         .collect();
     assert_eq!(labels, ["All", "General", "Ankylo", "p-gone", "Zebra app"]);
-    let groups: Vec<String> = group_by_scope(filter_entries(&entries, &MemoryFilter::default()), &names)
-        .into_iter()
-        .map(|(label, _)| label)
-        .collect();
+    let groups: Vec<String> =
+        group_by_scope(filter_entries(&entries, &MemoryFilter::default()), &names)
+            .into_iter()
+            .map(|(label, _)| label)
+            .collect();
     assert_eq!(groups, ["General", "Ankylo", "p-gone", "Zebra app"]);
 }
 
@@ -317,7 +318,10 @@ fn scopes_read_and_sort_by_project_and_bot_names() {
 fn who_can_use_it_follows_scope_and_target() {
     let names = ScopeNames::new(
         [("p-1".to_owned(), "RushDino".to_owned())],
-        [("main".to_owned(), "Dino".to_owned()), ("ankylo".to_owned(), "Ankylo".to_owned())],
+        [
+            ("main".to_owned(), "Dino".to_owned()),
+            ("ankylo".to_owned(), "Ankylo".to_owned()),
+        ],
     );
     let bots = ["main".to_owned(), "ankylo".to_owned()];
     let general = scope_audience("general", &names, &bots);
@@ -341,7 +345,10 @@ fn who_can_use_it_follows_scope_and_target() {
 #[test]
 fn backtick_spans_become_inline_code() {
     let text = "Use `bun`, not npm; run `bun run --cwd web test`.";
-    assert_eq!(plain_text(text), "Use bun, not npm; run bun run --cwd web test.");
+    assert_eq!(
+        plain_text(text),
+        "Use bun, not npm; run bun run --cwd web test."
+    );
     assert_eq!(
         inline_code(text),
         [
@@ -378,14 +385,23 @@ fn trail_phrases_follow_the_operation() {
         change_phrase(&c)
     };
     assert_eq!(op("add", "added", "dreamer"), "added it");
-    assert_eq!(op("split", "added", "dreamer"), "split it from a broader memory");
-    assert_eq!(op("merge", "edited", "dreamer"), "merged older memories into it");
+    assert_eq!(
+        op("split", "added", "dreamer"),
+        "split it from a broader memory"
+    );
+    assert_eq!(
+        op("merge", "edited", "dreamer"),
+        "merged older memories into it"
+    );
     assert_eq!(op("rephrase", "edited", "dreamer"), "reworded it");
     assert_eq!(op("pin_rephrase", "edited", "dreamer"), "reworded it");
     assert_eq!(op("retire", "retired", "dreamer"), "retired it");
     assert_eq!(op("pin_retire", "retired", "dreamer"), "retired it");
     assert_eq!(op("return", "edited", "dreamer"), "brought it back");
-    assert_eq!(op("reclassify", "edited", "dreamer"), "moved it between short- and long-term");
+    assert_eq!(
+        op("reclassify", "edited", "dreamer"),
+        "moved it between short- and long-term"
+    );
     assert_eq!(op("delete", "deleted", "dreamer"), "deleted it");
     assert_eq!(op("pin_delete", "deleted", "dreamer"), "deleted it");
     assert_eq!(op("pin_add", "added", "main"), "pinned your words");
@@ -404,7 +420,13 @@ fn trail_phrases_follow_the_operation() {
 // "your words".
 #[test]
 fn rows_name_their_source_and_uses() {
-    let mut guidance = record("r1", "guidance", "active", "When x, y", "2026-11-14T09:00:00Z");
+    let mut guidance = record(
+        "r1",
+        "guidance",
+        "active",
+        "When x, y",
+        "2026-11-14T09:00:00Z",
+    );
     guidance.evidence = vec!["o1".to_owned(), "o2".to_owned()];
     guidance.effect = Some(GuidanceEffect {
         opportunities: 31,
@@ -428,8 +450,14 @@ fn escape_closes_inspector_then_clears_and_hides_search_then_history() {
     let step = |inspector: bool, search_open: bool, query: &str, history: bool| {
         escape_step(inspector, search_open, query, history)
     };
-    assert_eq!(step(true, true, "bun", true), Some(EscapeStep::CloseInspector));
-    assert_eq!(step(false, true, "bun", true), Some(EscapeStep::ClearSearch));
+    assert_eq!(
+        step(true, true, "bun", true),
+        Some(EscapeStep::CloseInspector)
+    );
+    assert_eq!(
+        step(false, true, "bun", true),
+        Some(EscapeStep::ClearSearch)
+    );
     assert_eq!(step(false, true, "", true), Some(EscapeStep::HideSearch));
     assert_eq!(step(false, false, "", true), Some(EscapeStep::LeaveHistory));
     assert_eq!(step(false, false, "", false), None);
@@ -633,7 +661,13 @@ fn tab_counts_follow_loaded_data() {
 
 #[test]
 fn staged_memory_and_learning_helpers_format_cleanly() {
-    let mut staged = record("r-staged", "memory", "staged", "Use bun test", "2026-12-03T10:00:00Z");
+    let mut staged = record(
+        "r-staged",
+        "memory",
+        "staged",
+        "Use bun test",
+        "2026-12-03T10:00:00Z",
+    );
     staged.scope = "agent:coder".to_owned();
     assert_eq!(record_state(&staged.status), Some(StatusFilter::InUse));
     let entries = memory_entries(std::slice::from_ref(&staged), &[], &[]);
@@ -642,7 +676,10 @@ fn staged_memory_and_learning_helpers_format_cleanly() {
     assert_eq!(record_scope_key(&staged), "agent:coder");
     assert_eq!(scope_display("main", "Rex"), "Rex");
     assert_eq!(scope_display("agent:coder", "Rex"), "Bot: coder");
-    assert_eq!(scope_display("skill:code-review", "Rex"), "Skill: code-review");
+    assert_eq!(
+        scope_display("skill:code-review", "Rex"),
+        "Skill: code-review"
+    );
 
     let proposals = vec![
         SkillProposal {

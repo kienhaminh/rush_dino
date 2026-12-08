@@ -117,7 +117,11 @@ pub fn activity_subtitle(tz_offset_minutes: i32) -> String {
 
 /// The tool picker: "All tools" (empty) first, then every recorded tool and the chosen one.
 pub fn tool_options(tools: &[String], chosen: &str) -> Vec<String> {
-    let mut list: Vec<String> = tools.iter().cloned().chain((!chosen.is_empty()).then(|| chosen.to_owned())).collect();
+    let mut list: Vec<String> = tools
+        .iter()
+        .cloned()
+        .chain((!chosen.is_empty()).then(|| chosen.to_owned()))
+        .collect();
     list.sort();
     list.dedup();
     list
@@ -133,7 +137,10 @@ pub fn activity_kpis(activity: &ToolActivity) -> [(String, &'static str); 4] {
     let completed = calls - sum.running;
     [
         (compact(Some(calls)), "Recorded calls"),
-        (percent((completed > 0.0).then(|| sum.succeeded / completed)), "Success rate · finished calls"),
+        (
+            percent((completed > 0.0).then(|| sum.succeeded / completed)),
+            "Success rate · finished calls",
+        ),
         (number(Some(sum.failed)), "Failed"),
         (number(Some(sum.blocked)), "Blocked"),
     ]
@@ -157,14 +164,19 @@ pub fn activity_label(bucket: &str, range: MetricsRange) -> String {
 }
 
 fn zone(tz_offset_minutes: i32) -> FixedOffset {
-    FixedOffset::east_opt(tz_offset_minutes * 60).unwrap_or_else(|| FixedOffset::east_opt(0).expect("utc"))
+    FixedOffset::east_opt(tz_offset_minutes * 60)
+        .unwrap_or_else(|| FixedOffset::east_opt(0).expect("utc"))
 }
 
 /// A bucket key ("2026-11-30" or "2026-11-30T14:00") as local time.
 pub fn bucket_start(bucket: &str, tz_offset_minutes: i32) -> Option<DateTime<FixedOffset>> {
     let naive = NaiveDateTime::parse_from_str(bucket, "%Y-%m-%dT%H:%M")
         .ok()
-        .or_else(|| NaiveDate::parse_from_str(bucket, "%Y-%m-%d").ok().and_then(|d| d.and_hms_opt(0, 0, 0)))?;
+        .or_else(|| {
+            NaiveDate::parse_from_str(bucket, "%Y-%m-%d")
+                .ok()
+                .and_then(|d| d.and_hms_opt(0, 0, 0))
+        })?;
     zone(tz_offset_minutes).from_local_datetime(&naive).single()
 }
 
@@ -174,11 +186,20 @@ fn instant(raw: Option<&str>) -> Option<DateTime<FixedOffset>> {
 
 /// A bucket counts only if recording had started before it ended; earlier ones are blank,
 /// not zero.
-pub fn bucket_covered(bucket: &str, range: MetricsRange, first_recorded_at: Option<&str>, tz: i32) -> bool {
+pub fn bucket_covered(
+    bucket: &str,
+    range: MetricsRange,
+    first_recorded_at: Option<&str>,
+    tz: i32,
+) -> bool {
     let (Some(start), Some(first)) = (bucket_start(bucket, tz), instant(first_recorded_at)) else {
         return false;
     };
-    let len = if range == MetricsRange::Day { Duration::hours(1) } else { Duration::days(1) };
+    let len = if range == MetricsRange::Day {
+        Duration::hours(1)
+    } else {
+        Duration::days(1)
+    };
     start + len > first
 }
 
@@ -233,7 +254,10 @@ pub fn cell_card(date: &str, hour: u32, counts: &Outcomes, available: bool) -> S
     if !available {
         return format!("{head}\nNo coverage");
     }
-    let mut lines = vec![head, format!("{} recorded calls", number(Some(counts.total())))];
+    let mut lines = vec![
+        head,
+        format!("{} recorded calls", number(Some(counts.total()))),
+    ];
     for (name, v) in OUTCOME_NAMES.iter().zip(counts.values()) {
         lines.push(format!("{name} {}", number(Some(v))));
     }
@@ -264,7 +288,11 @@ impl ToolGroup {
     }
 }
 
-pub const MIN_CALLS: [(f64, &str); 3] = [(1.0, "Min. 1 call"), (5.0, "Min. 5 calls"), (20.0, "Min. 20 calls")];
+pub const MIN_CALLS: [(f64, &str); 3] = [
+    (1.0, "Min. 1 call"),
+    (5.0, "Min. 5 calls"),
+    (20.0, "Min. 20 calls"),
+];
 
 /// failed / (succeeded + failed), or none without finished calls.
 pub fn error_rate(t: &OptimizationTool) -> Option<f64> {
@@ -272,7 +300,11 @@ pub fn error_rate(t: &OptimizationTool) -> Option<f64> {
     (finished > 0.0).then(|| t.counts.failed / finished)
 }
 
-pub fn filter_tools(tools: &[OptimizationTool], group: ToolGroup, min_calls: f64) -> Vec<&OptimizationTool> {
+pub fn filter_tools(
+    tools: &[OptimizationTool],
+    group: ToolGroup,
+    min_calls: f64,
+) -> Vec<&OptimizationTool> {
     tools
         .iter()
         .filter(|t| t.calls >= min_calls)
@@ -313,8 +345,15 @@ impl BubbleScale {
             .fold(1.0_f64, f64::max);
         let magnitude = 10f64.powf(highest.log10().floor());
         let y_max_s = (highest * 1.1 / magnitude).ceil() * magnitude;
-        let max_total_ms = all.iter().map(|t| t.total_duration_ms.unwrap_or(0.0)).fold(1.0_f64, f64::max);
-        Self { max_calls, y_max_s, max_total_ms }
+        let max_total_ms = all
+            .iter()
+            .map(|t| t.total_duration_ms.unwrap_or(0.0))
+            .fold(1.0_f64, f64::max);
+        Self {
+            max_calls,
+            y_max_s,
+            max_total_ms,
+        }
     }
 
     /// 0–1 across the log-scaled call axis.
@@ -375,7 +414,8 @@ pub fn selected_line(t: &OptimizationTool) -> String {
     )
 }
 
-pub const QUALITY_SERIES: [&str; 3] = ["Unrelated tool", "Mismatched arguments", "Unhelpful result"];
+pub const QUALITY_SERIES: [&str; 3] =
+    ["Unrelated tool", "Mismatched arguments", "Unhelpful result"];
 
 /// Per bucket, the three warning rates (percent of assessed calls), `None` when nothing was
 /// assessed; plus the "{judged}/{calls} assessed" line.
@@ -385,7 +425,11 @@ pub fn quality(tools: &[&OptimizationTool], buckets: &[String]) -> (Vec<[Option<
         .iter()
         .map(|bucket| {
             let (mut judged, mut flags) = (0.0, [0.0; 3]);
-            for q in tools.iter().flat_map(|t| t.quality.iter()).filter(|q| &q.bucket == bucket) {
+            for q in tools
+                .iter()
+                .flat_map(|t| t.quality.iter())
+                .filter(|q| &q.bucket == bucket)
+            {
                 judged += q.judged;
                 flags[0] += q.irrelevant;
                 flags[1] += q.argument_mismatch;
@@ -396,7 +440,11 @@ pub fn quality(tools: &[&OptimizationTool], buckets: &[String]) -> (Vec<[Option<
         })
         .collect();
     let calls: f64 = tools.iter().map(|t| t.calls).sum();
-    let mut line = format!("{}/{} assessed", number(Some(judged_total)), number(Some(calls)));
+    let mut line = format!(
+        "{}/{} assessed",
+        number(Some(judged_total)),
+        number(Some(calls))
+    );
     if calls > 0.0 {
         line.push_str(&format!(" · {}", percent(Some(judged_total / calls))));
     }
@@ -406,7 +454,11 @@ pub fn quality(tools: &[&OptimizationTool], buckets: &[String]) -> (Vec<[Option<
 /// "11-30 14:00" when the key has a time, else the key from its month on.
 pub fn quality_label(bucket: &str) -> String {
     if bucket.contains('T') {
-        format!("{} {}", bucket.get(5..10).unwrap_or(bucket), bucket.get(11..16).unwrap_or(""))
+        format!(
+            "{} {}",
+            bucket.get(5..10).unwrap_or(bucket),
+            bucket.get(11..16).unwrap_or("")
+        )
     } else {
         bucket.get(5..).unwrap_or(bucket).to_owned()
     }

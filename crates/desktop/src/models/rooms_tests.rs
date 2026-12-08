@@ -30,10 +30,16 @@ fn room(phase: &str, outcome: &str) -> TeamRoom {
 
 #[test]
 fn status_names_the_step_and_its_progress() {
-    assert_eq!(room("analyze", "open").status_label(), "Analyzing · 1 of 2 posted");
+    assert_eq!(
+        room("analyze", "open").status_label(),
+        "Analyzing · 1 of 2 posted"
+    );
     assert_eq!(room("debate", "open").status_label(), "Debating · round 1");
     // A task waiting on its review is not finished yet.
-    assert_eq!(room("work", "open").status_label(), "Working · 1 of 2 tasks done");
+    assert_eq!(
+        room("work", "open").status_label(),
+        "Working · 1 of 2 tasks done"
+    );
     assert_eq!(room("closed", "delivered").status_label(), "Done");
     assert_eq!(room("closed", "cancelled").status_label(), "Closed");
     assert_eq!(room("closed", "failed").status_label(), "Stopped");

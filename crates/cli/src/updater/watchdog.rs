@@ -210,7 +210,9 @@ enum BackgroundTaskResult {
     },
 }
 
-async fn await_background(slot: &mut Option<JoinHandle<BackgroundTaskResult>>) -> Option<BackgroundTaskResult> {
+async fn await_background(
+    slot: &mut Option<JoinHandle<BackgroundTaskResult>>,
+) -> Option<BackgroundTaskResult> {
     match slot.as_mut() {
         Some(handle) => {
             let outcome = handle.await.ok();

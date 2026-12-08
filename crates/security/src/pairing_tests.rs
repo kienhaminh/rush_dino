@@ -42,7 +42,11 @@ fn challenge_bound_pairing_succeeds_once_and_rejects_replay() {
 
     // Wrong secret fails even after approval and does NOT consume the entry.
     assert_eq!(
-        store.complete_at(&started.request_id, "wrong-secret-material-at-least-32-bytes", now),
+        store.complete_at(
+            &started.request_id,
+            "wrong-secret-material-at-least-32-bytes",
+            now
+        ),
         Err(PairingError::Unauthorized)
     );
     assert_eq!(
@@ -170,10 +174,7 @@ fn validates_inputs() {
         store.start_at("Valid", &"z".repeat(64), now),
         Err(PairingError::InvalidChallengeHash)
     );
-    assert_eq!(
-        store.approve_at("ABC", now),
-        Err(PairingError::InvalidCode)
-    );
+    assert_eq!(store.approve_at("ABC", now), Err(PairingError::InvalidCode));
     assert_eq!(
         store.complete_at("rdpr_1", "short", now),
         Err(PairingError::Unauthorized)

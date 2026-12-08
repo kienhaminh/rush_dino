@@ -32,14 +32,19 @@ pub struct PageSidebars {
 
 impl Default for PageSidebars {
     fn default() -> Self {
-        Self { collapsed: vec![NavSection::Spaces] }
+        Self {
+            collapsed: vec![NavSection::Spaces],
+        }
     }
 }
 
 impl PageSidebars {
     /// Pages whose sidebar collapses.
     pub fn collapsible(section: NavSection) -> bool {
-        matches!(section, NavSection::Board | NavSection::Brain | NavSection::Spaces)
+        matches!(
+            section,
+            NavSection::Board | NavSection::Brain | NavSection::Spaces
+        )
     }
 
     pub fn is_collapsed(&self, section: NavSection) -> bool {
@@ -94,7 +99,11 @@ pub fn header_icon_button(
 /// The sidebar button: hides the sidebar from its header band, shows it from the notch. It
 /// sends the same action as ⌘\, so the shell decides which page it applies to.
 pub fn sidebar_toggle(id: &'static str, collapsed: bool) -> gpui_component::button::Button {
-    let tooltip = if collapsed { "Show sidebar" } else { "Hide sidebar" };
+    let tooltip = if collapsed {
+        "Show sidebar"
+    } else {
+        "Hide sidebar"
+    };
     header_icon_button(id, KitIcon::PanelLeft, tooltip).on_click(|_, window, cx| {
         window.dispatch_action(Box::new(ToggleSidebar), cx);
     })
@@ -251,7 +260,10 @@ mod tests {
     #[test]
     fn the_notch_fits_its_buttons_past_the_lights() {
         assert_eq!(notch_width(2), px(44.0 + 28.0 + 4.0 + 28.0 + 12.0));
-        assert_eq!(notch_width_for(2, true), px(12.0 + 28.0 + 4.0 + 28.0 + 12.0));
+        assert_eq!(
+            notch_width_for(2, true),
+            px(12.0 + 28.0 + 4.0 + 28.0 + 12.0)
+        );
         assert!(notch_width(1) >= crate::shell::LIGHTS_INSET + NOTCH_BUTTON);
     }
 }

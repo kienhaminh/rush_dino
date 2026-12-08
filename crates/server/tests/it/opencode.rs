@@ -1,16 +1,16 @@
 use std::path::Path;
 
 use axum::{
-    Json, Router,
     http::HeaderMap,
     response::{IntoResponse, Response},
     routing::post,
+    Json, Router,
 };
 use rushdino_common::{
-    AppConfig, CredentialsConfig,
     config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile},
+    AppConfig, CredentialsConfig,
 };
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 use crate::support::{self, signed::serve};
 
@@ -199,12 +199,10 @@ async fn zen_and_go_profiles_route_each_model_to_its_wire_api() {
     let go_reply: Value = go_response.json().await.unwrap();
     assert_eq!(go_reply["content"], "messages:minimax-m3");
     for model in ["gemini-3.1-pro", "no-such-model"] {
-        assert!(
-            !chat(&client, &base, zen_id, model)
-                .await
-                .status()
-                .is_success()
-        );
+        assert!(!chat(&client, &base, zen_id, model)
+            .await
+            .status()
+            .is_success());
     }
 
     let bad_auth = client

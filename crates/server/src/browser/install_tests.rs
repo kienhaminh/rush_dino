@@ -62,7 +62,10 @@ fn refuses_a_package_that_does_not_match_its_pin() {
 #[test]
 fn finds_nothing_in_a_package_without_the_binary() {
     let package = tgz(&[("package/package.json", b"{}")]);
-    assert_eq!(extract_file(&package, "package/bin/agent-browser").unwrap(), None);
+    assert_eq!(
+        extract_file(&package, "package/bin/agent-browser").unwrap(),
+        None
+    );
     assert!(extract_file(b"not gzip", "x").is_err());
 }
 

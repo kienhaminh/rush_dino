@@ -2,12 +2,12 @@
 //! sent to OpenAI because it starts with `sk-`.
 use std::collections::HashMap;
 
-use axum::{Json, Router, http::HeaderMap, routing::post};
+use axum::{http::HeaderMap, routing::post, Json, Router};
 use rushdino_common::{
-    AppConfig, CredentialsConfig,
     config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile},
+    AppConfig, CredentialsConfig,
 };
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 use crate::support::{self, server::write_artifact, signed::serve};
 

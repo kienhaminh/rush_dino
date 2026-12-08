@@ -333,7 +333,10 @@ fn walk_folder(root: &Path, linked: bool) -> Result<Listing> {
             if meta.is_dir() {
                 if is_git_dir(name)
                     || (dir.as_os_str().is_empty() && name.eq_ignore_ascii_case(RUNTIME_DIR))
-                    || (linked && LINKED_SKIPPED_DIRS.iter().any(|s| s.eq_ignore_ascii_case(name)))
+                    || (linked
+                        && LINKED_SKIPPED_DIRS
+                            .iter()
+                            .any(|s| s.eq_ignore_ascii_case(name)))
                 {
                     continue;
                 }
@@ -650,7 +653,8 @@ pub async fn create_file(
     let parent = clean_parent(parent)?;
     let title = clean_name(name)?;
     let name = clean_name(&kinds::with_extension(&title, kind))?;
-    let title = kind.extension()
+    let title = kind
+        .extension()
         .and_then(|ext| title.strip_suffix(&format!(".{ext}")))
         .unwrap_or(&title)
         .to_owned();

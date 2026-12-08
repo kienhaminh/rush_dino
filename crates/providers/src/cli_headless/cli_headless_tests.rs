@@ -106,8 +106,19 @@ printf '%s\n' '{{"type":"result","is_error":false,"result":"Hello world","usage"
     assert_eq!(usage.cache_read_tokens, Some(4));
 
     let args = fs::read_to_string(&args_log).unwrap();
-    assert!(args.contains("--tools\n\n") || args.lines().collect::<Vec<_>>().windows(2).any(|w| w == ["--tools", ""]));
-    assert!(args.lines().collect::<Vec<_>>().windows(2).any(|w| w == ["--setting-sources", ""]));
+    assert!(
+        args.contains("--tools\n\n")
+            || args
+                .lines()
+                .collect::<Vec<_>>()
+                .windows(2)
+                .any(|w| w == ["--tools", ""])
+    );
+    assert!(args
+        .lines()
+        .collect::<Vec<_>>()
+        .windows(2)
+        .any(|w| w == ["--setting-sources", ""]));
     assert!(args.contains("disableAllHooks"));
     assert!(args.contains("--strict-mcp-config"));
     assert!(args.contains("mcp__rushdino__*"));
@@ -185,7 +196,9 @@ printf '%s\n' '{{"event":"result","result":{{"status":"SUCCESS","response":"OK\n
     let lines: Vec<_> = args.lines().collect();
     assert!(!lines.contains(&"--print"));
     assert!(!lines.contains(&"--settings"));
-    assert!(lines.windows(2).any(|w| w == ["--output-format", "stream-json"]));
+    assert!(lines
+        .windows(2)
+        .any(|w| w == ["--output-format", "stream-json"]));
     assert!(lines.windows(2).any(|w| w == ["--effort", "medium"]));
     assert!(lines.windows(2).any(|w| w == ["-p", "hello agy"]));
 
@@ -273,7 +286,9 @@ printf '%s\n' '{{"type":"turn.completed","usage":{{"input_tokens":7,"cached_inpu
     let args = fs::read_to_string(&args_log).unwrap();
     assert!(!args.contains("codex-env-secret"));
     assert!(args.contains("mcp_servers.rushdino.bearer_token_env_var=\"RUSHDINO_MCP_TOKEN\""));
-    assert!(fs::read_to_string(&stdin_log).unwrap().contains("hello codex"));
+    assert!(fs::read_to_string(&stdin_log)
+        .unwrap()
+        .contains("hello codex"));
 }
 
 /// Codex's own shell and patch tools follow RushDino's sandbox, never `sandbox_mode` or
@@ -316,8 +331,12 @@ printf '%s\n' '{{"type":"turn.completed","usage":{{"input_tokens":1,"output_toke
             .collect()
     };
     let has = |args: &[String], expected: &[&str]| {
-        args.windows(expected.len())
-            .any(|window| window.iter().map(String::as_str).eq(expected.iter().copied()))
+        args.windows(expected.len()).any(|window| {
+            window
+                .iter()
+                .map(String::as_str)
+                .eq(expected.iter().copied())
+        })
     };
 
     // No turn workspace: read-only, started in a throwaway folder.
@@ -331,7 +350,9 @@ printf '%s\n' '{{"type":"turn.completed","usage":{{"input_tokens":1,"output_toke
     let args = logged_args();
     assert!(has(&args, &["--sandbox", "read-only", "--cd"]), "{args:?}");
     assert!(has(&args, &["-c", "approval_policy=\"never\""]), "{args:?}");
-    assert!(!args.iter().any(|a| a == "workspace-write" || a == "danger-full-access"));
+    assert!(!args
+        .iter()
+        .any(|a| a == "workspace-write" || a == "danger-full-access"));
     assert_eq!(fs::read_to_string(&cwd_log).unwrap().trim(), "exists");
 
     // A turn workspace: writes there only, with no extra roots and no network.
@@ -351,8 +372,14 @@ printf '%s\n' '{{"type":"turn.completed","usage":{{"input_tokens":1,"output_toke
         has(&args, &["--sandbox", "workspace-write", "--cd", &root_arg]),
         "{args:?}"
     );
-    assert!(has(&args, &["-c", "sandbox_workspace_write.writable_roots=[]"]));
-    assert!(has(&args, &["-c", "sandbox_workspace_write.network_access=false"]));
+    assert!(has(
+        &args,
+        &["-c", "sandbox_workspace_write.writable_roots=[]"]
+    ));
+    assert!(has(
+        &args,
+        &["-c", "sandbox_workspace_write.network_access=false"]
+    ));
     assert!(has(&args, &["-c", "approval_policy=\"never\""]));
 }
 

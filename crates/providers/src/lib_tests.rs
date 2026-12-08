@@ -33,7 +33,10 @@ fn tier_catalog_is_only_used_for_official_endpoints() {
         assert_eq!(official.resolve_tier(ModelTier::Balanced).model, balanced);
         assert_eq!(official.resolve_tier(ModelTier::Deep).model, balanced);
         assert!(official.tier_of(balanced).is_some());
-        assert_eq!(official.cap_tier(ModelTier::Deep, balanced), ModelTier::Fast);
+        assert_eq!(
+            official.cap_tier(ModelTier::Deep, balanced),
+            ModelTier::Fast
+        );
 
         let custom_config = match config {
             ProviderConfig::OpenAI { auth, model, .. } => ProviderConfig::OpenAI {

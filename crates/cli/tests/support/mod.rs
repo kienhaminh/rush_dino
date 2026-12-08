@@ -1,7 +1,6 @@
 //! Shared harness for CLI E2E tests: disposable runtime homes, the production
 //! server on a real listener, the real `rushdino` binary and signed HTTP.
 
-
 use std::{
     path::{Path, PathBuf},
     process::Command,

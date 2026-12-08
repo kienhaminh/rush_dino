@@ -2,8 +2,8 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use gpui::{
-    AnyElement, App, Image, ImageFormat, ImageSource, IntoElement as _, RenderImage, Styled as _,
-    DevicePixels, SvgRenderer, SvgSize, img, px, size,
+    AnyElement, App, DevicePixels, Image, ImageFormat, ImageSource, IntoElement as _, RenderImage,
+    Styled as _, SvgRenderer, SvgSize, img, px, size,
 };
 
 /// Device pixels per logical pixel for rasterized brand marks (Retina).
@@ -159,18 +159,54 @@ mod tests {
 
     #[test]
     fn maps_provider_cli_and_credential_ids() {
-        assert_eq!(BrandLogoKind::from_str_id("openai"), Some(BrandLogoKind::OpenAI));
-        assert_eq!(BrandLogoKind::from_str_id("codex"), Some(BrandLogoKind::OpenAI));
-        assert_eq!(BrandLogoKind::from_str_id("claude"), Some(BrandLogoKind::Anthropic));
-        assert_eq!(BrandLogoKind::from_str_id("agy"), Some(BrandLogoKind::Antigravity));
-        assert_eq!(BrandLogoKind::from_str_id("opencode"), Some(BrandLogoKind::OpenCode));
-        assert_eq!(BrandLogoKind::from_str_id("openrouter_api_key"), Some(BrandLogoKind::OpenRouter));
-        assert_eq!(BrandLogoKind::from_str_id("vercel"), Some(BrandLogoKind::Vercel));
-        assert_eq!(BrandLogoKind::from_str_id("typesafe_api_key"), Some(BrandLogoKind::TypeSafe));
-        assert_eq!(BrandLogoKind::from_str_id("gemini"), Some(BrandLogoKind::Gemini));
-        assert_eq!(BrandLogoKind::from_str_id("gemini_api_key"), Some(BrandLogoKind::Gemini));
-        assert_eq!(BrandLogoKind::from_str_id("tinyfish"), Some(BrandLogoKind::TinyFish));
-        assert_eq!(BrandLogoKind::from_str_id("tinyfish_api_key"), Some(BrandLogoKind::TinyFish));
+        assert_eq!(
+            BrandLogoKind::from_str_id("openai"),
+            Some(BrandLogoKind::OpenAI)
+        );
+        assert_eq!(
+            BrandLogoKind::from_str_id("codex"),
+            Some(BrandLogoKind::OpenAI)
+        );
+        assert_eq!(
+            BrandLogoKind::from_str_id("claude"),
+            Some(BrandLogoKind::Anthropic)
+        );
+        assert_eq!(
+            BrandLogoKind::from_str_id("agy"),
+            Some(BrandLogoKind::Antigravity)
+        );
+        assert_eq!(
+            BrandLogoKind::from_str_id("opencode"),
+            Some(BrandLogoKind::OpenCode)
+        );
+        assert_eq!(
+            BrandLogoKind::from_str_id("openrouter_api_key"),
+            Some(BrandLogoKind::OpenRouter)
+        );
+        assert_eq!(
+            BrandLogoKind::from_str_id("vercel"),
+            Some(BrandLogoKind::Vercel)
+        );
+        assert_eq!(
+            BrandLogoKind::from_str_id("typesafe_api_key"),
+            Some(BrandLogoKind::TypeSafe)
+        );
+        assert_eq!(
+            BrandLogoKind::from_str_id("gemini"),
+            Some(BrandLogoKind::Gemini)
+        );
+        assert_eq!(
+            BrandLogoKind::from_str_id("gemini_api_key"),
+            Some(BrandLogoKind::Gemini)
+        );
+        assert_eq!(
+            BrandLogoKind::from_str_id("tinyfish"),
+            Some(BrandLogoKind::TinyFish)
+        );
+        assert_eq!(
+            BrandLogoKind::from_str_id("tinyfish_api_key"),
+            Some(BrandLogoKind::TinyFish)
+        );
         assert_eq!(BrandLogoKind::from_str_id("unknown"), None);
     }
 
@@ -200,6 +236,10 @@ mod tests {
         };
         // Raster pixels scale with the display size (not a fixed 24px source downscaled).
         assert_eq!(width_at(11.0) * 16, width_at(16.0) * 11);
-        assert_eq!(width_at(11.0), 22, "not rasterized at exact 2x device pixels");
+        assert_eq!(
+            width_at(11.0),
+            22,
+            "not rasterized at exact 2x device pixels"
+        );
     }
 }

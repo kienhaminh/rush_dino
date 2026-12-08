@@ -159,7 +159,13 @@ async fn file_turns_stay_in_the_space_folder() {
     let sibling = sibling.canonicalize().unwrap();
     // The folder sits inside this checkout; a Space there must not touch the checkout's branch.
     let checkout_branch = std::process::Command::new("git")
-        .args(["-C", env!("CARGO_MANIFEST_DIR"), "rev-parse", "--abbrev-ref", "HEAD"])
+        .args([
+            "-C",
+            env!("CARGO_MANIFEST_DIR"),
+            "rev-parse",
+            "--abbrev-ref",
+            "HEAD",
+        ])
         .output()
         .unwrap()
         .stdout;
@@ -196,11 +202,20 @@ async fn file_turns_stay_in_the_space_folder() {
     assert_eq!(status, StatusCode::OK, "{file}");
     let path = file["path"].as_str().unwrap().to_owned();
     let after = std::process::Command::new("git")
-        .args(["-C", env!("CARGO_MANIFEST_DIR"), "rev-parse", "--abbrev-ref", "HEAD"])
+        .args([
+            "-C",
+            env!("CARGO_MANIFEST_DIR"),
+            "rev-parse",
+            "--abbrev-ref",
+            "HEAD",
+        ])
         .output()
         .unwrap()
         .stdout;
-    assert_eq!(after, checkout_branch, "a Space inside another repository switched its branch");
+    assert_eq!(
+        after, checkout_branch,
+        "a Space inside another repository switched its branch"
+    );
 
     let scout_task = json!({"steps": [
         step("bash", json!({"command": "echo scout > scout.txt && pwd -P"})),
@@ -233,7 +248,10 @@ async fn file_turns_stay_in_the_space_folder() {
     // The inbox row settles before the teammate's turn has run both of its steps.
     let deadline = Instant::now() + Duration::from_secs(60);
     while tool_results(&h, true).len() < 2 {
-        assert!(Instant::now() < deadline, "the teammate's turn did not finish");
+        assert!(
+            Instant::now() < deadline,
+            "the teammate's turn did not finish"
+        );
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
 

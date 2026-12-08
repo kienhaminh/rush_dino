@@ -95,7 +95,10 @@ pub struct SendMessageOptions {
 
 impl SendMessageOptions {
     /// Populates unset provenance and source conversation fields from an explicit execution context.
-    pub fn with_execution_context(mut self, ctx: &crate::runtime_context::ToolExecutionContext) -> Self {
+    pub fn with_execution_context(
+        mut self,
+        ctx: &crate::runtime_context::ToolExecutionContext,
+    ) -> Self {
         if self.root_chat_conversation_id.is_none() {
             self.root_chat_conversation_id = ctx
                 .root_chat
@@ -107,7 +110,9 @@ impl SendMessageOptions {
                         .filter(|conv| !is_inbox_conversation(conv))
                         .map(str::to_owned)
                 })
-                .or_else(|| origin_of_conversation(ctx.conversation_id.as_deref()).map(str::to_owned));
+                .or_else(|| {
+                    origin_of_conversation(ctx.conversation_id.as_deref()).map(str::to_owned)
+                });
         }
         if self.root_run_id.is_none() {
             self.root_run_id = ctx.root_run_id.clone().or_else(|| ctx.run_id.clone());

@@ -5,9 +5,7 @@ use std::sync::Arc;
 
 use serde_json::Value;
 
-use rushdino_common::{
-    config::REDACTED_SECRET, AppConfig, AppError, CredentialsConfig, Result,
-};
+use rushdino_common::{config::REDACTED_SECRET, AppConfig, AppError, CredentialsConfig, Result};
 
 use crate::state::AppState;
 

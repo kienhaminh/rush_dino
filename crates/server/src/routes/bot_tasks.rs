@@ -62,7 +62,9 @@ pub async fn create_task(
 /// The operator changed a bot's board, so its auto-pull run starts over.
 async fn operator_touched(state: &AppState, bot: Option<&str>) -> Result<()> {
     if let Some(bot) = bot {
-        HierarchyStore::new(state.pool()).reset_autopull_streak(bot).await?;
+        HierarchyStore::new(state.pool())
+            .reset_autopull_streak(bot)
+            .await?;
     }
     Ok(())
 }
@@ -90,7 +92,11 @@ pub async fn add_note(
     let store = BotTaskStore::new(state.pool());
     let note = store.add_note(&id, OPERATOR, &payload.body).await?;
     let task = store.get(&id).await?;
-    operator_touched(&state, task.as_ref().and_then(|t| t.assigned_agent.as_deref())).await?;
+    operator_touched(
+        &state,
+        task.as_ref().and_then(|t| t.assigned_agent.as_deref()),
+    )
+    .await?;
     Ok(Json(note))
 }
 

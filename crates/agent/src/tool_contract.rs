@@ -258,7 +258,9 @@ impl IntoToolOutput for String {
 impl IntoToolOutput for Value {
     fn into_tool_output(self, tool_name: &str) -> Result<String> {
         serde_json::to_string_pretty(&self).map_err(|err| {
-            AppError::Agent(format!("failed to serialize output for `{tool_name}`: {err}"))
+            AppError::Agent(format!(
+                "failed to serialize output for `{tool_name}`: {err}"
+            ))
         })
     }
 }
@@ -269,7 +271,9 @@ pub struct JsonOutput<T>(pub T);
 impl<T: Serialize + Send> IntoToolOutput for JsonOutput<T> {
     fn into_tool_output(self, tool_name: &str) -> Result<String> {
         serde_json::to_string_pretty(&self.0).map_err(|err| {
-            AppError::Agent(format!("failed to serialize output for `{tool_name}`: {err}"))
+            AppError::Agent(format!(
+                "failed to serialize output for `{tool_name}`: {err}"
+            ))
         })
     }
 }
@@ -345,7 +349,8 @@ pub fn schema_for_type<T: JsonSchema + 'static>() -> Value {
         return cached.clone();
     }
     let root = schemars::schema_for!(T);
-    let raw = serde_json::to_value(root).unwrap_or_else(|_| serde_json::json!({ "type": "object" }));
+    let raw =
+        serde_json::to_value(root).unwrap_or_else(|_| serde_json::json!({ "type": "object" }));
     let normalized = normalize_tool_schema(raw);
     cache
         .write()
@@ -388,11 +393,7 @@ fn resolve_node(
     defs: &Map<String, Value>,
     active_refs: &mut HashSet<String>,
 ) -> Value {
-    if let Some(ref_str) = node
-        .get("$ref")
-        .and_then(Value::as_str)
-        .map(str::to_owned)
-    {
+    if let Some(ref_str) = node.get("$ref").and_then(Value::as_str).map(str::to_owned) {
         let def_name = ref_str
             .strip_prefix("#/$defs/")
             .or_else(|| ref_str.strip_prefix("#/definitions/"));

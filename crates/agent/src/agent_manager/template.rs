@@ -91,13 +91,18 @@ pub fn default_avatar_for_new_bot(id: &str, taken: &[&str]) -> BotAvatarSpec {
 /// has none, every peer gets one and shared colors are spread out. Each bot keeps its shape
 /// and face; the first bot (by id) to show a color keeps it, later ones move to a free color.
 /// Returns the bots to save; empty once every peer has an avatar, so it runs once.
-pub fn spread_peer_avatar_colors(bots: &[(String, Option<BotAvatarSpec>)]) -> Vec<(String, BotAvatarSpec)> {
+pub fn spread_peer_avatar_colors(
+    bots: &[(String, Option<BotAvatarSpec>)],
+) -> Vec<(String, BotAvatarSpec)> {
     let peers: Vec<&(String, Option<BotAvatarSpec>)> =
         bots.iter().filter(|(id, _)| id != MAIN_BOT_ID).collect();
     if peers.iter().all(|(_, avatar)| avatar.is_some()) {
         return Vec::new();
     }
-    let main_avatar = bots.iter().find(|(id, _)| id == MAIN_BOT_ID).and_then(|(_, a)| a.as_ref());
+    let main_avatar = bots
+        .iter()
+        .find(|(id, _)| id == MAIN_BOT_ID)
+        .and_then(|(_, a)| a.as_ref());
     let mut taken = vec![shown_avatar_color(MAIN_BOT_ID, main_avatar)];
     let mut changed = Vec::new();
     // Stored avatars claim their colors first, so a color someone picked wins over a hashed one.
@@ -112,7 +117,11 @@ pub fn spread_peer_avatar_colors(bots: &[(String, Option<BotAvatarSpec>)]) -> Ve
         let mut spec = avatar.clone().unwrap_or(hashed);
         let picked = default_avatar_for_new_bot(id, &taken).color;
         // Keep the bot's own color while it is free; otherwise the next free one.
-        spec.color = if taken.contains(&color) { picked } else { color.to_owned() };
+        spec.color = if taken.contains(&color) {
+            picked
+        } else {
+            color.to_owned()
+        };
         if let Some(c) = BOT_AVATAR_COLORS.iter().find(|c| **c == spec.color) {
             taken.push(c);
         }
@@ -262,33 +271,52 @@ mod avatar_default_tests {
         ];
         let changed = spread_peer_avatar_colors(&bots);
         let ids: Vec<&str> = changed.iter().map(|(id, _)| id.as_str()).collect();
-        assert!(!ids.contains(&"alpha"), "the first bot with a stored color keeps it");
+        assert!(
+            !ids.contains(&"alpha"),
+            "the first bot with a stored color keeps it"
+        );
         assert!(!ids.contains(&"main"));
         let beta = &changed.iter().find(|(id, _)| id == "beta").unwrap().1;
         assert_ne!(beta.color, "red");
-        assert_eq!((beta.shape.as_str(), beta.expression.as_str()), ("cloud", "shy"));
+        assert_eq!(
+            (beta.shape.as_str(), beta.expression.as_str()),
+            ("cloud", "shy")
+        );
         let gamma = &changed.iter().find(|(id, _)| id == "gamma").unwrap().1;
         assert_ne!(gamma.color, "green", "Dino already uses green");
 
         let mut seen = vec!["green", "red"];
         for (id, avatar) in &changed {
             assert!(validate_avatar(avatar).is_ok(), "{id}");
-            assert!(!seen.contains(&avatar.color.as_str()), "{id} reused {}", avatar.color);
+            assert!(
+                !seen.contains(&avatar.color.as_str()),
+                "{id} reused {}",
+                avatar.color
+            );
             seen.push(avatar.color.as_str());
         }
         let delta = &changed.iter().find(|(id, _)| id == "delta").unwrap().1;
         let hashed = default_avatar_for_new_bot("delta", &[]);
-        assert_eq!((&delta.shape, &delta.expression), (&hashed.shape, &hashed.expression));
+        assert_eq!(
+            (&delta.shape, &delta.expression),
+            (&hashed.shape, &hashed.expression)
+        );
 
         // Saved back, nothing is left to fix: later deliberate choices are never touched.
         let after: Vec<(String, Option<BotAvatarSpec>)> = bots
             .iter()
             .map(|(id, a)| {
-                let fixed = changed.iter().find(|(c, _)| c == id).map(|(_, s)| s.clone());
+                let fixed = changed
+                    .iter()
+                    .find(|(c, _)| c == id)
+                    .map(|(_, s)| s.clone());
                 (id.clone(), fixed.or_else(|| a.clone()))
             })
             .collect();
-        let main_bare = after.iter().filter(|(id, a)| id != "main" && a.is_none()).count();
+        let main_bare = after
+            .iter()
+            .filter(|(id, a)| id != "main" && a.is_none())
+            .count();
         assert_eq!(main_bare, 0);
         assert!(spread_peer_avatar_colors(&after).is_empty());
     }
@@ -311,6 +339,9 @@ mod avatar_default_tests {
         let hashed = shown_avatar_color("architect", None);
         let spec = default_avatar_for_new_bot("architect", &[hashed]);
         assert_ne!(spec.color, hashed);
-        assert_eq!(default_avatar_for_new_bot("architect", &BOT_AVATAR_COLORS).color, hashed);
+        assert_eq!(
+            default_avatar_for_new_bot("architect", &BOT_AVATAR_COLORS).color,
+            hashed
+        );
     }
 }

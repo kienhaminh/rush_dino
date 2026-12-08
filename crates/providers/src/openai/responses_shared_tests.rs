@@ -37,10 +37,7 @@ fn assistant_message_ids_remain_stable_across_array_shifts() {
     let providers = HashSet::new();
 
     let shorter = convert_responses_messages(
-        &[
-            Message::new("u1", Role::User, "Hello"),
-            assistant.clone(),
-        ],
+        &[Message::new("u1", Role::User, "Hello"), assistant.clone()],
         None,
         false,
         &providers,

@@ -25,7 +25,9 @@ use super::{
 use crate::{
     agent_manager::MAIN_BOT_ID,
     agent_message_store::{AgentMessage, AgentMessageState, AgentMessageStore, SendMessageOptions},
-    bot_tasks::{BotTaskPriority, BotTaskStatus, BotTaskStore, CreateBotTaskInput, UpdateBotTaskInput},
+    bot_tasks::{
+        BotTaskPriority, BotTaskStatus, BotTaskStore, CreateBotTaskInput, UpdateBotTaskInput,
+    },
     team_hierarchy::HierarchyStore,
     team_ops::{normalize_agent_name, OPERATOR_ID},
 };
@@ -276,8 +278,16 @@ impl Rooms {
         if !room.done_criteria.is_empty() {
             let _ = write!(brief_post, "\n\nDone when: {}", room.done_criteria);
         }
-        store::insert_post(self.pool(), &room.id, &lead, PostKind::Brief, 0, None, &brief_post)
-            .await?;
+        store::insert_post(
+            self.pool(),
+            &room.id,
+            &lead,
+            PostKind::Brief,
+            0,
+            None,
+            &brief_post,
+        )
+        .await?;
 
         if req.discuss {
             for bot in &members {
@@ -287,7 +297,10 @@ impl Rooms {
                     Purpose::Analyze,
                     0,
                     None,
-                    format!("Team room \"{}\": write your own analysis of the brief.", room.title),
+                    format!(
+                        "Team room \"{}\": write your own analysis of the brief.",
+                        room.title
+                    ),
                 )
                 .await?;
             }
@@ -349,7 +362,12 @@ impl Rooms {
     }
 
     /// One more critique round with the lead's question, while the lead decides.
-    pub async fn continue_debate(&self, room_id: &str, actor: &str, question: &str) -> Result<RoomView> {
+    pub async fn continue_debate(
+        &self,
+        room_id: &str,
+        actor: &str,
+        question: &str,
+    ) -> Result<RoomView> {
         let _guard = ROOM_GUARD.lock().await;
         let room = self.require_room(room_id).await?;
         require_lead(&room, actor)?;
@@ -383,7 +401,13 @@ impl Rooms {
 
     /// A reviewer's verdict on a task: passed tasks are done; failed ones go back to their
     /// assignee with the notes, at most [`MAX_REWORK`] times before the lead is asked.
-    pub async fn review(&self, actor: &str, task_id: &str, pass: bool, notes: &str) -> Result<RoomView> {
+    pub async fn review(
+        &self,
+        actor: &str,
+        task_id: &str,
+        pass: bool,
+        notes: &str,
+    ) -> Result<RoomView> {
         let _guard = ROOM_GUARD.lock().await;
         let actor = normalize_agent_name(actor);
         let Some(task) = store::room_task(self.messages.pool(), task_id).await? else {
@@ -418,7 +442,8 @@ impl Rooms {
                 "say what must change in notes when the review fails".to_owned(),
             ));
         }
-        self.settle_review(&room, &task, &actor, pass, notes).await?;
+        self.settle_review(&room, &task, &actor, pass, notes)
+            .await?;
         if room.phase == Phase::Work {
             self.advance_work(&room).await?;
         }
@@ -426,7 +451,13 @@ impl Rooms {
     }
 
     /// A post by a member: a progress update, a question, or a note.
-    pub async fn post(&self, room_id: &str, actor: &str, kind: PostKind, body: &str) -> Result<Post> {
+    pub async fn post(
+        &self,
+        room_id: &str,
+        actor: &str,
+        kind: PostKind,
+        body: &str,
+    ) -> Result<Post> {
         let _guard = ROOM_GUARD.lock().await;
         let actor = normalize_agent_name(actor);
         let room = self.require_room(room_id).await?;
@@ -523,7 +554,10 @@ impl Rooms {
         if actor != room.lead && actor != MAIN_BOT_ID {
             return Err(forbidden(
                 "not_room_lead",
-                format!("only {} (the lead) or main closes room {}", room.lead, room.id),
+                format!(
+                    "only {} (the lead) or main closes room {}",
+                    room.lead, room.id
+                ),
             ));
         }
         if room.phase == Phase::Closed {
@@ -562,12 +596,28 @@ impl Rooms {
         let mut advance = true;
         match wake.purpose {
             Purpose::Analyze => {
-                self.post_output(&room, &agent, PostKind::Analysis, 0, None, &body, "analysis")
-                    .await?;
+                self.post_output(
+                    &room,
+                    &agent,
+                    PostKind::Analysis,
+                    0,
+                    None,
+                    &body,
+                    "analysis",
+                )
+                .await?;
             }
             Purpose::Critique => {
-                self.post_output(&room, &agent, PostKind::Critique, wake.round, None, &body, "critique")
-                    .await?;
+                self.post_output(
+                    &room,
+                    &agent,
+                    PostKind::Critique,
+                    wake.round,
+                    None,
+                    &body,
+                    "critique",
+                )
+                .await?;
             }
             Purpose::Decide => {
                 if room.phase == Phase::Decide && wake.state == WakeState::Pending {
@@ -578,8 +628,16 @@ impl Rooms {
             }
             Purpose::Replan => {
                 if !body.is_empty() {
-                    store::insert_post(self.pool(), &room.id, &agent, PostKind::Note, room.round, wake.task_id.as_deref(), &body)
-                        .await?;
+                    store::insert_post(
+                        self.pool(),
+                        &room.id,
+                        &agent,
+                        PostKind::Note,
+                        room.round,
+                        wake.task_id.as_deref(),
+                        &body,
+                    )
+                    .await?;
                 }
             }
             Purpose::Work => {
@@ -588,19 +646,29 @@ impl Rooms {
                 } else {
                     body
                 };
-                store::insert_post(self.pool(), &room.id, &agent, PostKind::Result, room.round, wake.task_id.as_deref(), &body)
-                    .await?;
+                store::insert_post(
+                    self.pool(),
+                    &room.id,
+                    &agent,
+                    PostKind::Result,
+                    room.round,
+                    wake.task_id.as_deref(),
+                    &body,
+                )
+                .await?;
             }
             Purpose::Review => {
                 if let Some(task_id) = wake.task_id.as_deref() {
                     if let Some(task) = store::room_task(self.messages.pool(), task_id).await? {
-                        if task.review_state == ReviewState::Pending && room.phase != Phase::Closed {
+                        if task.review_state == ReviewState::Pending && room.phase != Phase::Closed
+                        {
                             let notes = if body.is_empty() {
                                 "the reviewer gave no verdict".to_owned()
                             } else {
                                 format!("no verdict given; the reviewer wrote: {body}")
                             };
-                            self.settle_review(&room, &task, &agent, true, &notes).await?;
+                            self.settle_review(&room, &task, &agent, true, &notes)
+                                .await?;
                         }
                     }
                 }
@@ -613,8 +681,16 @@ impl Rooms {
                     } else {
                         body
                     };
-                    store::insert_post(self.pool(), &room.id, &agent, PostKind::Answer, room.round, None, &answer)
-                        .await?;
+                    store::insert_post(
+                        self.pool(),
+                        &room.id,
+                        &agent,
+                        PostKind::Answer,
+                        room.round,
+                        None,
+                        &answer,
+                    )
+                    .await?;
                     self.close_with(&room, Outcome::Delivered).await?;
                     self.report_to_requester(&room, &answer).await?;
                 }
@@ -649,7 +725,11 @@ impl Rooms {
                     if let Some(room) = store::get_room(self.pool(), &wake.room_id).await? {
                         self.note(
                             &room,
-                            &format!("{}'s {} turn ended without a post.", wake.bot_id, wake.purpose.as_str()),
+                            &format!(
+                                "{}'s {} turn ended without a post.",
+                                wake.bot_id,
+                                wake.purpose.as_str()
+                            ),
                         )
                         .await?;
                         if wake.purpose == Purpose::Decide && room.phase == Phase::Decide {
@@ -770,8 +850,11 @@ impl Rooms {
             queued += 1;
         }
         if queued == 0 {
-            self.note(&room, "No critique round: the room has used its turn budget.")
-                .await?;
+            self.note(
+                &room,
+                "No critique round: the room has used its turn budget.",
+            )
+            .await?;
             self.enter_decide(&room).await?;
         }
         Ok(())
@@ -786,7 +869,10 @@ impl Rooms {
             Purpose::Decide,
             room.round,
             None,
-            format!("Team room \"{}\": decide the plan and split the work.", room.title),
+            format!(
+                "Team room \"{}\": decide the plan and split the work.",
+                room.title
+            ),
         )
         .await?;
         Ok(())
@@ -801,7 +887,10 @@ impl Rooms {
             Purpose::Deliver,
             room.round,
             None,
-            format!("Team room \"{}\": check the work and give the final answer.", room.title),
+            format!(
+                "Team room \"{}\": check the work and give the final answer.",
+                room.title
+            ),
         )
         .await?;
         Ok(())
@@ -833,8 +922,16 @@ impl Rooms {
             text.trim().to_owned()
         };
         store::set_decision(self.pool(), &room.id, &decision).await?;
-        store::insert_post(self.pool(), &room.id, &room.lead, PostKind::Decision, room.round, None, &decision)
-            .await?;
+        store::insert_post(
+            self.pool(),
+            &room.id,
+            &room.lead,
+            PostKind::Decision,
+            room.round,
+            None,
+            &decision,
+        )
+        .await?;
         self.enter_deliver(room).await
     }
 
@@ -898,7 +995,8 @@ impl Rooms {
                     "The room has used its turn budget; going to the answer with the work done so far.",
                 )
                 .await?;
-                self.skip_member_wakes(room, "the room ran out of turns").await?;
+                self.skip_member_wakes(room, "the room ran out of turns")
+                    .await?;
                 return self.enter_deliver(room).await;
             }
         }
@@ -929,7 +1027,10 @@ impl Rooms {
             Purpose::Work,
             room.round,
             Some(&task.task.id),
-            format!("Team room \"{}\": your task \"{}\".", room.title, task.task.title),
+            format!(
+                "Team room \"{}\": your task \"{}\".",
+                room.title, task.task.title
+            ),
         )
         .await?;
         Ok(true)
@@ -975,7 +1076,14 @@ impl Rooms {
         Ok(())
     }
 
-    async fn settle_review(&self, room: &Room, task: &RoomTask, actor: &str, pass: bool, notes: &str) -> Result<()> {
+    async fn settle_review(
+        &self,
+        room: &Room,
+        task: &RoomTask,
+        actor: &str,
+        pass: bool,
+        notes: &str,
+    ) -> Result<()> {
         let board = self.board();
         let verdict = if pass { "PASS" } else { "CHANGES NEEDED" };
         let body = if notes.is_empty() {
@@ -983,8 +1091,16 @@ impl Rooms {
         } else {
             format!("{verdict}: \"{}\": {notes}", task.task.title)
         };
-        store::insert_post(self.pool(), &room.id, actor, PostKind::Review, room.round, Some(&task.task.id), &clip(&body, MAX_POST_CHARS))
-            .await?;
+        store::insert_post(
+            self.pool(),
+            &room.id,
+            actor,
+            PostKind::Review,
+            room.round,
+            Some(&task.task.id),
+            &clip(&body, MAX_POST_CHARS),
+        )
+        .await?;
         if pass {
             store::set_review_state(self.pool(), &task.task.id, ReviewState::Passed).await?;
             set_status(&board, &task.task.id, BotTaskStatus::Done).await?;
@@ -1023,7 +1139,11 @@ impl Rooms {
             Purpose::Analyze | Purpose::Critique => {
                 self.note(
                     &room,
-                    &format!("{} could not post its {}: {why}", wake.bot_id, wake.purpose.as_str()),
+                    &format!(
+                        "{} could not post its {}: {why}",
+                        wake.bot_id,
+                        wake.purpose.as_str()
+                    ),
                 )
                 .await?;
                 self.advance(&room.id).await?;
@@ -1060,9 +1180,13 @@ impl Rooms {
                 }
             }
             Purpose::Decide | Purpose::Replan | Purpose::Deliver => {
-                self.skip_member_wakes(&room, "the room's lead could not go on").await?;
-                self.note(&room, &format!("The lead's {} turn failed: {why}", wake.purpose.as_str()))
+                self.skip_member_wakes(&room, "the room's lead could not go on")
                     .await?;
+                self.note(
+                    &room,
+                    &format!("The lead's {} turn failed: {why}", wake.purpose.as_str()),
+                )
+                .await?;
                 let outcome = if cancelled {
                     Outcome::Cancelled
                 } else {
@@ -1092,7 +1216,12 @@ impl Rooms {
         self.resolve_plan(room, members, plan).await.map(|_| ())
     }
 
-    async fn resolve_plan(&self, room: &Room, members: &[String], plan: &Plan) -> Result<Vec<ResolvedTask>> {
+    async fn resolve_plan(
+        &self,
+        room: &Room,
+        members: &[String],
+        plan: &Plan,
+    ) -> Result<Vec<ResolvedTask>> {
         required(&plan.decision, "decision")?;
         let existing = if room.id.is_empty() {
             Vec::new()
@@ -1104,7 +1233,9 @@ impl Rooms {
                 "one room holds at most {MAX_ROOM_TASKS} tasks"
             )));
         }
-        let org = HierarchyStore::new(self.messages.pool().clone()).org().await?;
+        let org = HierarchyStore::new(self.messages.pool().clone())
+            .org()
+            .await?;
 
         let mut keys: HashMap<String, usize> = HashMap::new();
         let existing_keys: HashMap<String, String> = existing
@@ -1131,7 +1262,9 @@ impl Rooms {
             }
             let title = required(&task.title, "task title")?;
             if title.chars().count() > 200 {
-                return Err(invalid(format!("task title \"{key}\" is over 200 characters")));
+                return Err(invalid(format!(
+                    "task title \"{key}\" is over 200 characters"
+                )));
             }
             if let Some(priority) = task.priority.as_deref() {
                 BotTaskPriority::parse(priority)?;
@@ -1290,8 +1423,15 @@ impl Rooms {
                     Dep::Existing(id) => id.clone(),
                 })
                 .collect();
-            store::insert_room_task(self.pool(), &ids[i], &room.id, &task.key, &deps, task.reviewer.as_deref())
-                .await?;
+            store::insert_room_task(
+                self.pool(),
+                &ids[i],
+                &room.id,
+                &task.key,
+                &deps,
+                task.reviewer.as_deref(),
+            )
+            .await?;
             store::insert_member(self.pool(), &room.id, &task.assignee, "member").await?;
             if let Some(reviewer) = &task.reviewer {
                 store::insert_member(self.pool(), &room.id, reviewer, "member").await?;
@@ -1328,8 +1468,16 @@ impl Rooms {
         if !lines.is_empty() {
             let _ = write!(post, "\n\nTasks:\n{}", lines.join("\n"));
         }
-        store::insert_post(self.pool(), &room.id, &room.lead, PostKind::Decision, room.round, None, &clip(&post, MAX_POST_CHARS))
-            .await?;
+        store::insert_post(
+            self.pool(),
+            &room.id,
+            &room.lead,
+            PostKind::Decision,
+            room.round,
+            None,
+            &clip(&post, MAX_POST_CHARS),
+        )
+        .await?;
         if room.phase != Phase::Work {
             store::set_phase(self.pool(), &room.id, Phase::Work, room.round).await?;
         }
@@ -1405,7 +1553,12 @@ impl Rooms {
 
     /// Stops the member steps still waiting to run.
     async fn skip_member_wakes(&self, room: &Room, reason: &str) -> Result<()> {
-        for purpose in [Purpose::Analyze, Purpose::Critique, Purpose::Work, Purpose::Review] {
+        for purpose in [
+            Purpose::Analyze,
+            Purpose::Critique,
+            Purpose::Work,
+            Purpose::Review,
+        ] {
             store::skip_pending_wakes(self.pool(), &room.id, Some(purpose), reason).await?;
         }
         Ok(())
@@ -1426,7 +1579,10 @@ impl Rooms {
         if !dropped.is_empty() {
             self.note(
                 room,
-                &format!("Tasks that never started were taken off the board: {}.", dropped.join(", ")),
+                &format!(
+                    "Tasks that never started were taken off the board: {}.",
+                    dropped.join(", ")
+                ),
             )
             .await?;
         }
@@ -1492,8 +1648,16 @@ impl Rooms {
 
     /// A note from the room itself.
     async fn note(&self, room: &Room, body: &str) -> Result<()> {
-        store::insert_post(self.pool(), &room.id, ROOM_SENDER, PostKind::Note, room.round, None, body)
-            .await?;
+        store::insert_post(
+            self.pool(),
+            &room.id,
+            ROOM_SENDER,
+            PostKind::Note,
+            room.round,
+            None,
+            body,
+        )
+        .await?;
         Ok(())
     }
 
@@ -1633,7 +1797,10 @@ fn require_lead(room: &Room, actor: &str) -> Result<()> {
     } else {
         Err(forbidden(
             "not_room_lead",
-            format!("only {} (the lead) can do this in room {}", room.lead, room.id),
+            format!(
+                "only {} (the lead) can do this in room {}",
+                room.lead, room.id
+            ),
         ))
     }
 }

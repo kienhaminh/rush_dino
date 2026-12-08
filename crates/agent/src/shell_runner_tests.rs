@@ -9,8 +9,7 @@ fn shell_path_does_not_prepend_current_executable_directory() {
     let exe_dir = exe.parent().expect("exe parent");
     let orig_dirs: Vec<std::path::PathBuf> =
         std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()).collect();
-    let shell_dirs: Vec<std::path::PathBuf> =
-        std::env::split_paths(&super::shell_path()).collect();
+    let shell_dirs: Vec<std::path::PathBuf> = std::env::split_paths(&super::shell_path()).collect();
 
     assert!(
         orig_dirs.contains(&exe_dir.to_path_buf()) || !shell_dirs.contains(&exe_dir.to_path_buf()),
@@ -42,9 +41,8 @@ async fn cancelling_shell_run_kills_its_process_group() {
     let script =
         "(printf started > child-started; sleep 0.8; printf leaked > descendant-ran) & wait";
     let task_cwd = cwd.clone();
-    let run = tokio::spawn(async move {
-        run_shell(script, &task_cwd, Duration::from_secs(10)).await
-    });
+    let run =
+        tokio::spawn(async move { run_shell(script, &task_cwd, Duration::from_secs(10)).await });
 
     tokio::time::timeout(Duration::from_secs(2), async {
         while !child_started.exists() {

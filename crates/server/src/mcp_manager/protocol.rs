@@ -357,8 +357,7 @@ pub(super) async fn call_mcp_tool(
     tool_name: &str,
     arguments: Value,
 ) -> anyhow::Result<String> {
-    let (mut sse, message_endpoint) =
-        connect_and_initialize(client, sse_url, auth_header).await?;
+    let (mut sse, message_endpoint) = connect_and_initialize(client, sse_url, auth_header).await?;
 
     // tools/call
     post_jsonrpc(

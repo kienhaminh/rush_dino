@@ -1,7 +1,8 @@
 //! Browse one physical directory at a time. All writes target the directory being shown.
 use super::*;
 use crate::models::spaces::{
-    FolderContents, FolderPreview, TreeEntry, entry_detail, entry_meta, file_name, folder_contents, parent_path,
+    FolderContents, FolderPreview, TreeEntry, entry_detail, entry_meta, file_name, folder_contents,
+    parent_path,
 };
 use crate::theme::ghost_button;
 use gpui::Div;
@@ -24,7 +25,13 @@ impl SpacesView {
         cx.notify();
     }
 
-    fn location(&self, space: &FolderSpace, parent: &str, rush: RushTheme, cx: &Context<Self>) -> AnyElement {
+    fn location(
+        &self,
+        space: &FolderSpace,
+        parent: &str,
+        rush: RushTheme,
+        cx: &Context<Self>,
+    ) -> AnyElement {
         let mut route = vec![];
         let mut path = parent;
         while !path.is_empty() {
@@ -73,9 +80,12 @@ impl SpacesView {
                         .dropdown_menu(move |menu, _, _| {
                             ancestors.iter().fold(menu, |menu, (path, name)| {
                                 let (entity, id, path) = (entity.clone(), id.clone(), path.clone());
-                                menu.item(PopupMenuItem::new(name.clone()).on_click(move |_, _, cx| {
-                                    let _ = entity.update(cx, |this, cx| this.browse(&id, &path, cx));
-                                }))
+                                menu.item(PopupMenuItem::new(name.clone()).on_click(
+                                    move |_, _, cx| {
+                                        let _ = entity
+                                            .update(cx, |this, cx| this.browse(&id, &path, cx));
+                                    },
+                                ))
                             })
                         }),
                 );
@@ -102,9 +112,15 @@ impl SpacesView {
         rush: RushTheme,
         cx: &Context<Self>,
     ) -> AnyElement {
-        let (open_id, open_path, folder) = (space.id.clone(), entry.path.clone(), entry.is_folder());
+        let (open_id, open_path, folder) =
+            (space.id.clone(), entry.path.clone(), entry.is_folder());
         let drop_id = space.id.clone();
-        let drop_target = if folder { entry.path.as_str() } else { entry.parent() }.to_owned();
+        let drop_target = if folder {
+            entry.path.as_str()
+        } else {
+            entry.parent()
+        }
+        .to_owned();
         let (id, path) = (space.id.clone(), entry.path.clone());
         let absolute = std::path::Path::new(&space.path).join(&entry.path);
         let app_state = self.app_state.clone();
@@ -119,7 +135,9 @@ impl SpacesView {
                 if folder {
                     this.browse(&open_id, &open_path, cx);
                 } else {
-                    this.app_state.update(cx, |state, cx| state.open_file_window(&open_id, &open_path, cx));
+                    this.app_state.update(cx, |state, cx| {
+                        state.open_file_window(&open_id, &open_path, cx)
+                    });
                 }
             }))
             .on_drop(cx.listener(move |this, paths: &ExternalPaths, _, cx| {
@@ -129,25 +147,36 @@ impl SpacesView {
             .context_menu(move |menu, _, _| {
                 let absolute = absolute.clone();
                 let (app_state, id, path) = (app_state.clone(), id.clone(), path.clone());
-                menu.item(PopupMenuItem::new("Show in Finder").on_click(move |_, _, _| {
-                    let _ = open::that(if folder {
-                        absolute.as_path()
-                    } else {
-                        absolute.parent().unwrap_or(&absolute)
-                    });
-                }))
+                menu.item(
+                    PopupMenuItem::new("Show in Finder").on_click(move |_, _, _| {
+                        let _ = open::that(if folder {
+                            absolute.as_path()
+                        } else {
+                            absolute.parent().unwrap_or(&absolute)
+                        });
+                    }),
+                )
                 .separator()
-                .item(PopupMenuItem::new("Move to trash").on_click(move |_, _, cx| {
-                    app_state.update(cx, |state, cx| state.space_delete_entry(&id, path.clone(), cx));
-                }))
+                .item(
+                    PopupMenuItem::new("Move to trash").on_click(move |_, _, cx| {
+                        app_state.update(cx, |state, cx| {
+                            state.space_delete_entry(&id, path.clone(), cx)
+                        });
+                    }),
+                )
             })
             .into_any_element()
     }
 
     fn import_drop(&self, id: &str, parent: &str, paths: &ExternalPaths, cx: &mut Context<Self>) {
-        let sources = paths.paths().iter().map(|p| p.to_string_lossy().into_owned()).collect();
-        self.app_state
-            .update(cx, |state, cx| state.space_import(id, parent.to_owned(), sources, cx));
+        let sources = paths
+            .paths()
+            .iter()
+            .map(|p| p.to_string_lossy().into_owned())
+            .collect();
+        self.app_state.update(cx, |state, cx| {
+            state.space_import(id, parent.to_owned(), sources, cx)
+        });
     }
 
     fn folder_tile(
@@ -172,7 +201,11 @@ impl SpacesView {
                     .min_w_0()
                     .gap_2()
                     .items_center()
-                    .child(Icon::new(KitIcon::Folder).size(px(18.0)).text_color(rush.icon))
+                    .child(
+                        Icon::new(KitIcon::Folder)
+                            .size(px(18.0))
+                            .text_color(rush.icon),
+                    )
                     .child(
                         div()
                             .min_w_0()
@@ -245,7 +278,12 @@ impl SpacesView {
                 v_flex()
                     .flex_1()
                     .min_w_0()
-                    .child(div().truncate().text_size(TYPE_BODY).child(file.name().to_owned()))
+                    .child(
+                        div()
+                            .truncate()
+                            .text_size(TYPE_BODY)
+                            .child(file.name().to_owned()),
+                    )
                     .child(
                         div()
                             .truncate()
@@ -258,10 +296,16 @@ impl SpacesView {
                 match working {
                     Some(p) => div().text_color(rush.accent_text).child(format!(
                         "{} is {}",
-                        if p.bot_name.is_empty() { &p.bot_id } else { &p.bot_name },
+                        if p.bot_name.is_empty() {
+                            &p.bot_id
+                        } else {
+                            &p.bot_name
+                        },
                         working_verb(file.kind)
                     )),
-                    None => div().text_color(rush.text_subtle).child(entry_meta(file, now)),
+                    None => div()
+                        .text_color(rush.text_subtle)
+                        .child(entry_meta(file, now)),
                 }
                 .min_w_0()
                 .max_w(px(160.0))
@@ -290,39 +334,64 @@ impl SpacesView {
         let mut list = v_flex().w_full().min_w_0().gap_5();
         if let Some(draft) = draft {
             list = list.child(
-                v_flex().gap_2()
-                    .child(section_heading(if draft.is_file { "New file" } else { "New folder" }, rush))
-                    .child(h_flex().gap_2().items_center()
-                        .child(file_icon(if draft.is_file { KitIcon::FileText } else { KitIcon::Folder }, !draft.is_file, rush))
-                        .child(div().w(px(220.0)).child(field_control(Input::new(&draft.input))))),
+                v_flex()
+                    .gap_2()
+                    .child(section_heading(
+                        if draft.is_file {
+                            "New file"
+                        } else {
+                            "New folder"
+                        },
+                        rush,
+                    ))
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .items_center()
+                            .child(file_icon(
+                                if draft.is_file {
+                                    KitIcon::FileText
+                                } else {
+                                    KitIcon::Folder
+                                },
+                                !draft.is_file,
+                                rush,
+                            ))
+                            .child(
+                                div()
+                                    .w(px(220.0))
+                                    .child(field_control(Input::new(&draft.input))),
+                            ),
+                    ),
             );
         }
         if !contents.folders.is_empty() {
-            list =
-                list.child(
-                    v_flex()
-                        .gap_2()
-                        .child(section_heading("Folders", rush))
-                        .child(
-                            h_flex().gap_2().flex_wrap().items_stretch().children(
-                                contents
-                                    .folders
-                                    .iter()
-                                    .take(self.folder_limit)
-                                    .map(|folder| self.folder_tile(space, folder, rush, cx)),
-                            ),
-                        )
-                        .when(contents.folders.len() > self.folder_limit, |group| {
-                            group.child(
-                                div().child(ghost_button("more-folders").label("Show more folders").on_click(
-                                    cx.listener(|this, _, _, cx| {
+            list = list.child(
+                v_flex()
+                    .gap_2()
+                    .child(section_heading("Folders", rush))
+                    .child(
+                        h_flex().gap_2().flex_wrap().items_stretch().children(
+                            contents
+                                .folders
+                                .iter()
+                                .take(self.folder_limit)
+                                .map(|folder| self.folder_tile(space, folder, rush, cx)),
+                        ),
+                    )
+                    .when(contents.folders.len() > self.folder_limit, |group| {
+                        group.child(
+                            div().child(
+                                ghost_button("more-folders")
+                                    .label("Show more folders")
+                                    .on_click(cx.listener(|this, _, _, cx| {
                                         this.folder_limit += FOLDER_PAGE;
                                         cx.notify();
-                                    }),
-                                )),
-                            )
-                        }),
-                );
+                                    })),
+                            ),
+                        )
+                    }),
+            );
         }
         if !contents.files.is_empty() {
             list = list.child(
@@ -330,8 +399,11 @@ impl SpacesView {
                     .gap_1()
                     .child(section_heading("Files", rush))
                     .children(contents.files.iter().take(self.file_limit).map(|file| {
-                        let working = people
-                            .and_then(|people| people.iter().find(|p| p.path.as_deref() == Some(file.path.as_str())));
+                        let working = people.and_then(|people| {
+                            people
+                                .iter()
+                                .find(|p| p.path.as_deref() == Some(file.path.as_str()))
+                        });
                         self.browser_file(space, file, parent, working, now, rush, cx)
                     }))
                     .when(contents.files.len() > self.file_limit, |group| {
@@ -384,7 +456,12 @@ impl SpacesView {
         let mut parent = self.target(&space.id);
         if let Some(Load::Ready(tree)) = tree {
             // When a directory disappears between refreshes, return to its closest visible ancestor.
-            while !parent.is_empty() && !tree.entries.iter().any(|e| e.is_folder() && e.path == parent) {
+            while !parent.is_empty()
+                && !tree
+                    .entries
+                    .iter()
+                    .any(|e| e.is_folder() && e.path == parent)
+            {
                 parent.truncate(parent_path(&parent).len());
                 self.new_entry = None;
                 self.filter = FileFilter::All;
@@ -399,7 +476,11 @@ impl SpacesView {
                 Some(Load::Failed(_)) => true,
                 _ => false,
             };
-        let show_presence = at_root && spaces.presence.get(&space.id).is_some_and(|p| !p.is_empty());
+        let show_presence = at_root
+            && spaces
+                .presence
+                .get(&space.id)
+                .is_some_and(|p| !p.is_empty());
 
         let mut header = h_flex()
             .flex_shrink_0()
@@ -412,7 +493,9 @@ impl SpacesView {
         let listing = match tree {
             Some(Load::Ready(tree)) => {
                 let mut contents = folder_contents(&tree.entries, &parent, self.filter);
-                if self.filter != FileFilter::All && !contents.counts.iter().any(|(f, _)| *f == self.filter) {
+                if self.filter != FileFilter::All
+                    && !contents.counts.iter().any(|(f, _)| *f == self.filter)
+                {
                     self.filter = FileFilter::All;
                     contents = folder_contents(&tree.entries, &parent, self.filter);
                 }
@@ -432,12 +515,17 @@ impl SpacesView {
                     .gap_2()
                     .child(self.listing(space, &parent, &contents, tree.truncated, rush, cx))
                     .when(tree.truncated, |list| {
-                        list.child(note("Only part of this folder could be listed.", rush.text_subtle))
+                        list.child(note(
+                            "Only part of this folder could be listed.",
+                            rush.text_subtle,
+                        ))
                     })
                     .into_any_element()
             }
             Some(Load::Failed(TreeError::Other(err))) => note(err, rush.danger),
-            Some(Load::Failed(TreeError::FolderMissing)) => self.render_missing_folder(space, rush, cx),
+            Some(Load::Failed(TreeError::FolderMissing)) => {
+                self.render_missing_folder(space, rush, cx)
+            }
             _ => note("Reading the folder…", rush.text_subtle),
         };
         let id = space.id.clone();

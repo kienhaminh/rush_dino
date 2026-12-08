@@ -1,24 +1,29 @@
 use serde_json::json;
 
-use crate::models::{CliModelEntry, CliProviderStatus, QuotaCredits, QuotaWindow, SubscriptionMetrics};
+use crate::models::{
+    CliModelEntry, CliProviderStatus, QuotaCredits, QuotaWindow, SubscriptionMetrics,
+};
 
 use super::components::DotTone;
 use super::count_noun;
-use super::profile_key_provider;
-use super::{
-    should_reload_on_settings_observe,
-};
 use super::general::extract_port_from_url;
+use super::profile_key_provider;
 use super::providers::{
     cli_provider_status_copy, credential_is_set, oauth_status_label, profile_api_key_set,
 };
+use super::should_reload_on_settings_observe;
 use super::usage::{
     QuotaTone, format_credits_summary, format_remaining_percent, format_remaining_whole,
     format_reset_relative, format_reset_timestamp, group_quota_windows, is_using_credits_active,
     quota_bar_tone, quota_window_label,
 };
 
-fn make_window(id: &str, label: &str, used_percent: f64, duration_mins: Option<i64>) -> QuotaWindow {
+fn make_window(
+    id: &str,
+    label: &str,
+    used_percent: f64,
+    duration_mins: Option<i64>,
+) -> QuotaWindow {
     QuotaWindow {
         id: id.to_owned(),
         label: label.to_owned(),
@@ -140,7 +145,10 @@ fn using_credits_highlight_and_bar_tone_follow_rushdino_rules() {
     );
     assert!(is_using_credits_active(&sub_using_credits));
     assert_eq!(quota_bar_tone(&five_hour, true), QuotaTone::Normal);
-    assert_eq!(quota_bar_tone(&weekly_exhausted, true), QuotaTone::Attention);
+    assert_eq!(
+        quota_bar_tone(&weekly_exhausted, true),
+        QuotaTone::Attention
+    );
 
     let sub_exhausted_no_credits = make_subscription(
         "available",
@@ -159,7 +167,12 @@ fn using_credits_highlight_and_bar_tone_follow_rushdino_rules() {
 
     let sub_weekly_ok = make_subscription(
         "available",
-        vec![make_window("anthropic.seven_day", "7-day", 60.0, Some(10080))],
+        vec![make_window(
+            "anthropic.seven_day",
+            "7-day",
+            60.0,
+            Some(10080),
+        )],
         Some(QuotaCredits {
             has_credits: true,
             unlimited: true,
@@ -192,10 +205,7 @@ fn reset_timestamp_and_credential_helpers_handle_valid_and_empty_inputs() {
     assert!(profile_api_key_set(Some(&creds), "p-or"));
     assert!(!profile_api_key_set(Some(&creds), "p-oauth"));
 
-    assert_eq!(
-        extract_port_from_url("http://127.0.0.1:28847"),
-        Some(28847)
-    );
+    assert_eq!(extract_port_from_url("http://127.0.0.1:28847"), Some(28847));
     assert_eq!(extract_port_from_url("http://localhost"), None);
 }
 
@@ -221,17 +231,27 @@ fn cli_provider_status_copy_covers_all_auth_states() {
         observed_at: "2026-12-03T06:00:00Z".to_owned(),
     };
 
-    let (tone, label, detail) = cli_provider_status_copy(&base("claude", "claude", "ready", "claude auth login"));
+    let (tone, label, detail) =
+        cli_provider_status_copy(&base("claude", "claude", "ready", "claude auth login"));
     assert!(matches!(tone, DotTone::Ok));
     assert_eq!(label, "Connected");
     assert_eq!(detail.as_deref(), Some("Max (5x) · 1.0.0"));
 
-    let (tone, label, detail) = cli_provider_status_copy(&base("opencode", "opencode", "needs_login", "opencode auth login"));
+    let (tone, label, detail) = cli_provider_status_copy(&base(
+        "opencode",
+        "opencode",
+        "needs_login",
+        "opencode auth login",
+    ));
     assert!(matches!(tone, DotTone::Live));
     assert_eq!(label, "Sign in required");
-    assert_eq!(detail.as_deref(), Some("Run `opencode auth login` in your terminal"));
+    assert_eq!(
+        detail.as_deref(),
+        Some("Run `opencode auth login` in your terminal")
+    );
 
-    let (tone, label, detail) = cli_provider_status_copy(&base("codex", "codex", "not_installed", "codex login"));
+    let (tone, label, detail) =
+        cli_provider_status_copy(&base("codex", "codex", "not_installed", "codex login"));
     assert!(matches!(tone, DotTone::Idle));
     assert_eq!(label, "Not installed");
     assert_eq!(detail.as_deref(), Some("codex not found on PATH"));
@@ -287,9 +307,19 @@ fn family_quota_windows_group_under_one_heading() {
     let labels: Vec<&str> = groups[0].windows.iter().map(|(l, _)| l.as_str()).collect();
     assert_eq!(labels, ["Current session", "Weekly"]);
     assert_eq!(groups[1].name, Some("Claude & GPT"));
-    assert!(groups.iter().flat_map(|g| &g.windows).all(|(l, _)| !l.contains('·')));
+    assert!(
+        groups
+            .iter()
+            .flat_map(|g| &g.windows)
+            .all(|(l, _)| !l.contains('·'))
+    );
 
-    let plain = vec![make_window("anthropic.five_hour", "5-hour", 10.0, Some(300))];
+    let plain = vec![make_window(
+        "anthropic.five_hour",
+        "5-hour",
+        10.0,
+        Some(300),
+    )];
     let groups = group_quota_windows(&plain);
     assert_eq!(groups.len(), 1);
     assert_eq!(groups[0].name, None);
@@ -311,14 +341,23 @@ fn reset_reads_as_time_today_weekday_this_week_and_date_beyond() {
     use chrono::{Duration, Local, TimeZone};
     let now = Local.with_ymd_and_hms(2026, 12, 3, 9, 0, 0).unwrap();
     let at = |d: Duration| (now + d).to_rfc3339();
-    assert_eq!(format_reset_relative(Some(&at(Duration::hours(11))), now).unwrap(), "Resets 20:00");
+    assert_eq!(
+        format_reset_relative(Some(&at(Duration::hours(11))), now).unwrap(),
+        "Resets 20:00"
+    );
     let in_five_days = now + Duration::days(5);
     assert_eq!(
         format_reset_relative(Some(&at(Duration::days(5))), now).unwrap(),
         format!("Resets {}", in_five_days.format("%a 09:00"))
     );
-    assert_eq!(format_reset_relative(Some(&at(Duration::days(9))), now).unwrap(), "Resets Dec 12");
-    assert_eq!(format_reset_relative(Some("soon"), now).unwrap(), "Resets soon");
+    assert_eq!(
+        format_reset_relative(Some(&at(Duration::days(9))), now).unwrap(),
+        "Resets Dec 12"
+    );
+    assert_eq!(
+        format_reset_relative(Some("soon"), now).unwrap(),
+        "Resets soon"
+    );
 }
 
 #[test]
@@ -330,12 +369,22 @@ fn settings_observe_reloads_on_entry_and_generation_change_without_spam() {
 
     // Staying open does NOT re-trigger on unrelated AppState notifications.
     assert!(!should_reload_on_settings_observe(
-        true, true, true, Some(1), 1, false,
+        true,
+        true,
+        true,
+        Some(1),
+        1,
+        false,
     ));
 
     // Leaving and re-entering triggers a fresh reload for the same connection generation.
     assert!(should_reload_on_settings_observe(
-        true, true, false, Some(1), 1, false,
+        true,
+        true,
+        false,
+        Some(1),
+        1,
+        false,
     ));
 
     // Connection generation change resets loaded_for_generation to None and reloads even if already open.
@@ -343,12 +392,22 @@ fn settings_observe_reloads_on_entry_and_generation_change_without_spam() {
         true, true, true, None, 2, false,
     ));
     assert!(should_reload_on_settings_observe(
-        true, true, true, Some(1), 2, false,
+        true,
+        true,
+        true,
+        Some(1),
+        2,
+        false,
     ));
 
     // In-flight loading suppresses duplicate reloads on re-entry or generation change.
     assert!(!should_reload_on_settings_observe(
-        true, true, false, Some(1), 1, true,
+        true,
+        true,
+        false,
+        Some(1),
+        1,
+        true,
     ));
     assert!(!should_reload_on_settings_observe(
         true, true, true, None, 2, true,

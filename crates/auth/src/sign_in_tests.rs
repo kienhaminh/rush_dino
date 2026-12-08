@@ -366,9 +366,9 @@ fn cancelled_caller_still_persists_rotated_tokens() {
 
 #[tokio::test]
 async fn openrouter_sign_in_validates_urls_and_exchanges_code() {
+    use rushdino_common::config::Provider;
     use std::io::{Read, Write};
     use std::net::TcpListener;
-    use rushdino_common::config::Provider;
 
     assert!(!crate::supports_sign_in(&Provider::OpenRouter));
 
@@ -379,26 +379,22 @@ async fn openrouter_sign_in_validates_urls_and_exchanges_code() {
     let pending = crate::start_openrouter(callback, "state-123").unwrap();
     assert!(pending.auth_url.starts_with("https://openrouter.ai/auth"));
 
-    assert!(
-        crate::complete_openrouter(
-            &pending,
-            callback,
-            "http://localhost:43210/openrouter/callback?code=abc&state=wrong",
-            None,
-        )
-        .await
-        .is_err()
-    );
-    assert!(
-        crate::complete_openrouter(
-            &pending,
-            callback,
-            "http://localhost:9999/openrouter/callback?code=abc&state=state-123",
-            None,
-        )
-        .await
-        .is_err()
-    );
+    assert!(crate::complete_openrouter(
+        &pending,
+        callback,
+        "http://localhost:43210/openrouter/callback?code=abc&state=wrong",
+        None,
+    )
+    .await
+    .is_err());
+    assert!(crate::complete_openrouter(
+        &pending,
+        callback,
+        "http://localhost:9999/openrouter/callback?code=abc&state=state-123",
+        None,
+    )
+    .await
+    .is_err());
     let denied = crate::complete_openrouter(
         &pending,
         callback,
@@ -419,7 +415,10 @@ async fn openrouter_sign_in_validates_urls_and_exchanges_code() {
     .await
     .unwrap_err()
     .to_string();
-    assert!(mismatched_error.contains("state mismatch"), "{mismatched_error}");
+    assert!(
+        mismatched_error.contains("state mismatch"),
+        "{mismatched_error}"
+    );
 
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap();
@@ -452,7 +451,8 @@ async fn openrouter_sign_in_validates_urls_and_exchanges_code() {
 }
 
 #[tokio::test]
-async fn cached_token_source_caches_valid_token_and_invalidates_on_credential_change_or_disconnect() {
+async fn cached_token_source_caches_valid_token_and_invalidates_on_credential_change_or_disconnect()
+{
     use rushdino_common::config::{AuthMethod, Provider, ProviderProfile};
 
     let home = std::env::temp_dir().join(format!(
@@ -524,7 +524,9 @@ async fn distinct_profiles_do_not_serialize_on_same_lock() {
     let lock_b = super::profile_lock("profile-b");
     let guard_a = lock_a.lock_owned().await;
     // Acquiring lock_b while lock_a is held must succeed immediately.
-    let guard_b = lock_b.try_lock().expect("distinct profile lock should not block");
+    let guard_b = lock_b
+        .try_lock()
+        .expect("distinct profile lock should not block");
     drop(guard_b);
     drop(guard_a);
 }

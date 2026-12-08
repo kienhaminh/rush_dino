@@ -5,7 +5,9 @@ use gpui::{
     AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, Styled, Window,
     div, px,
 };
-use gpui_component::{Disableable as _, Sizable as _, h_flex, scroll::ScrollableElement as _, v_flex};
+use gpui_component::{
+    Disableable as _, Sizable as _, h_flex, scroll::ScrollableElement as _, v_flex,
+};
 
 use crate::fonts::MONO_FONT_FAMILY;
 use crate::models::brain::{
@@ -13,8 +15,7 @@ use crate::models::brain::{
     pending_skill_proposals, plural, proposal_status_label,
 };
 use crate::theme::{
-    ActiveRushTheme as _, RADIUS_MD, RushTheme, TYPE_MICRO, primary_button,
-    secondary_button,
+    ActiveRushTheme as _, RADIUS_MD, RushTheme, TYPE_MICRO, primary_button, secondary_button,
 };
 
 use super::parts::{self, LIST_PAD_X};

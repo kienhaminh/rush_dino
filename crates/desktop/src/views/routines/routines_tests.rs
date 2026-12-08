@@ -31,23 +31,37 @@ fn cadence_is_detected_from_the_saved_schedule() {
         ("0 9 * * 5", Cadence::WeeklyFriday),
         ("*/5 * * * *", Cadence::Cron),
     ] {
-        let r = routine(json!({ "id": "l", "agentId": "main", "name": "n", "prompt": "p", "cronExpr": cron, "enabled": true }));
+        let r = routine(
+            json!({ "id": "l", "agentId": "main", "name": "n", "prompt": "p", "cronExpr": cron, "enabled": true }),
+        );
         assert_eq!(detect_cadence(Some(&r)), cadence, "{cron}");
     }
-    let r = routine(json!({ "id": "l", "agentId": "main", "name": "n", "prompt": "p", "intervalSecs": 600, "enabled": true }));
+    let r = routine(
+        json!({ "id": "l", "agentId": "main", "name": "n", "prompt": "p", "intervalSecs": 600, "enabled": true }),
+    );
     assert_eq!(detect_cadence(Some(&r)), Cadence::Interval);
 }
 
 #[test]
 fn schedule_labels_match_the_web() {
     let cron = |c: &str, tz: Option<&str>| {
-        routine(json!({ "id": "l", "agentId": "main", "name": "n", "prompt": "p", "cronExpr": c, "timezone": tz, "enabled": true }))
+        routine(
+            json!({ "id": "l", "agentId": "main", "name": "n", "prompt": "p", "cronExpr": c, "timezone": tz, "enabled": true }),
+        )
     };
     assert_eq!(schedule_label(&cron("0 * * * *", None)), "Hourly");
-    assert_eq!(schedule_label(&cron("0 7 * * *", Some("local"))), "Daily 07:00 (local)");
-    assert_eq!(schedule_label(&cron("*/5 * * * *", Some("UTC"))), "Cron: */5 * * * * (UTC)");
+    assert_eq!(
+        schedule_label(&cron("0 7 * * *", Some("local"))),
+        "Daily 07:00 (local)"
+    );
+    assert_eq!(
+        schedule_label(&cron("*/5 * * * *", Some("UTC"))),
+        "Cron: */5 * * * * (UTC)"
+    );
     let every = |s: i64| {
-        routine(json!({ "id": "l", "agentId": "main", "name": "n", "prompt": "p", "intervalSecs": s, "enabled": true }))
+        routine(
+            json!({ "id": "l", "agentId": "main", "name": "n", "prompt": "p", "intervalSecs": s, "enabled": true }),
+        )
     };
     assert_eq!(schedule_label(&every(7200)), "Every 2h");
     assert_eq!(schedule_label(&every(300)), "Every 5m");
@@ -90,7 +104,10 @@ fn invalid_drafts_are_refused_before_sending() {
     assert_eq!(d.create_body("main").unwrap_err(), "Name the routine.");
     let mut d = draft();
     d.prompt = String::new();
-    assert_eq!(d.create_body("main").unwrap_err(), "Write the routine's prompt.");
+    assert_eq!(
+        d.create_body("main").unwrap_err(),
+        "Write the routine's prompt."
+    );
     let mut d = draft();
     d.cadence = Cadence::Interval;
     d.interval_secs = "0".to_owned();
@@ -103,7 +120,10 @@ fn invalid_drafts_are_refused_before_sending() {
     let mut d = draft();
     d.cadence = Cadence::Cron;
     d.cron_expr = "  ".to_owned();
-    assert_eq!(d.create_body("main").unwrap_err(), "Enter a cron expression.");
+    assert_eq!(
+        d.create_body("main").unwrap_err(),
+        "Enter a cron expression."
+    );
 }
 
 #[test]
@@ -134,20 +154,62 @@ fn raw_run_states_become_words() {
 fn bodies_only_use_fields_the_server_requests_accept() {
     use std::collections::BTreeSet;
     // `CreateAgentLoopRequest` / `UpdateAgentLoopRequest` in crates/server/src/routes/agent_loops.rs.
-    let create: BTreeSet<&str> = ["agentId", "name", "prompt", "intervalSecs", "cronExpr", "enabled", "modelTier", "timezone", "quietIfEmpty"].into();
-    let update: BTreeSet<&str> = ["name", "prompt", "intervalSecs", "cronExpr", "enabled", "modelTier", "timezone", "quietIfEmpty"].into();
+    let create: BTreeSet<&str> = [
+        "agentId",
+        "name",
+        "prompt",
+        "intervalSecs",
+        "cronExpr",
+        "enabled",
+        "modelTier",
+        "timezone",
+        "quietIfEmpty",
+    ]
+    .into();
+    let update: BTreeSet<&str> = [
+        "name",
+        "prompt",
+        "intervalSecs",
+        "cronExpr",
+        "enabled",
+        "modelTier",
+        "timezone",
+        "quietIfEmpty",
+    ]
+    .into();
     let mut d = draft();
     d.model_tier = "fast".into();
     let body = d.create_body("main").unwrap();
-    assert!(body.as_object().unwrap().keys().all(|k| create.contains(k.as_str())), "{body}");
+    assert!(
+        body.as_object()
+            .unwrap()
+            .keys()
+            .all(|k| create.contains(k.as_str())),
+        "{body}"
+    );
     let body = d.update_body().unwrap();
-    assert!(body.as_object().unwrap().keys().all(|k| update.contains(k.as_str())), "{body}");
+    assert!(
+        body.as_object()
+            .unwrap()
+            .keys()
+            .all(|k| update.contains(k.as_str())),
+        "{body}"
+    );
 }
 
 #[test]
 fn a_failed_read_keeps_the_list_already_shown() {
     use super::model::list_after_read;
-    assert_eq!(list_after_read(Some(Ok(vec![1])), Err("x".into())), Some(Ok(vec![1])));
-    assert_eq!(list_after_read::<i32>(None, Err("x".into())), Some(Err("x".into())));
-    assert_eq!(list_after_read(Some(Ok(vec![1])), Ok(vec![2])), Some(Ok(vec![2])));
+    assert_eq!(
+        list_after_read(Some(Ok(vec![1])), Err("x".into())),
+        Some(Ok(vec![1]))
+    );
+    assert_eq!(
+        list_after_read::<i32>(None, Err("x".into())),
+        Some(Err("x".into()))
+    );
+    assert_eq!(
+        list_after_read(Some(Ok(vec![1])), Ok(vec![2])),
+        Some(Ok(vec![2]))
+    );
 }

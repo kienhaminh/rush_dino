@@ -218,7 +218,9 @@ pub async fn poll_pairing(pairing: &ActivePairing) -> Result<PairingPollResult, 
             let api_secret = body
                 .api_secret
                 .filter(|s| !s.trim().is_empty())
-                .ok_or_else(|| "Server approved pairing without returning a credential.".to_owned())?;
+                .ok_or_else(|| {
+                    "Server approved pairing without returning a credential.".to_owned()
+                })?;
             Ok(PairingPollResult::Approved {
                 api_secret,
                 server_name: body

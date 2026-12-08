@@ -188,7 +188,10 @@ fn to_action(args: BrowserArgs) -> Result<BrowserAction> {
             ms: args.ms,
         },
         BrowserToolAction::GetText => BrowserAction::GetText {
-            target: args.target.clone().filter(|target| !target.trim().is_empty()),
+            target: args
+                .target
+                .clone()
+                .filter(|target| !target.trim().is_empty()),
         },
         BrowserToolAction::Screenshot => BrowserAction::Screenshot {
             full_page: args.full_page,

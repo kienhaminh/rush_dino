@@ -74,17 +74,18 @@ pub(super) fn to_anthropic_body(
         // OAuth requires the Claude Code identity block first; skip caching this 12-token block
         // so the 4-breakpoint budget goes to tools, caller system, prior_history, and messages.last.
         system_blocks.push(json!({"type": "text", "text": CLAUDE_CODE_IDENTITY}));
-        let caller_text = if let Some(layers) = request.system_layers.as_deref().filter(|l| !l.is_empty()) {
-            layers.join("\n\n")
-        } else {
-            request
-                .messages
-                .iter()
-                .filter(|m| matches!(m.role, rushdino_common::models::Role::System))
-                .map(|m| m.content.as_str())
-                .collect::<Vec<_>>()
-                .join("\n\n")
-        };
+        let caller_text =
+            if let Some(layers) = request.system_layers.as_deref().filter(|l| !l.is_empty()) {
+                layers.join("\n\n")
+            } else {
+                request
+                    .messages
+                    .iter()
+                    .filter(|m| matches!(m.role, rushdino_common::models::Role::System))
+                    .map(|m| m.content.as_str())
+                    .collect::<Vec<_>>()
+                    .join("\n\n")
+            };
         if !caller_text.is_empty() {
             if breakpoints_count < 4 {
                 system_blocks.push(json!({
@@ -107,25 +108,27 @@ pub(super) fn to_anthropic_body(
             1024
         };
 
-        let raw_layers: Vec<String> = if let Some(layers) = request.system_layers.as_ref().filter(|l| !l.is_empty()) {
-            layers.clone()
-        } else {
-            let s = request
-                .messages
-                .iter()
-                .filter(|m| matches!(m.role, rushdino_common::models::Role::System))
-                .map(|m| m.content.as_str())
-                .collect::<Vec<_>>()
-                .join("\n\n");
-            if s.is_empty() {
-                vec![]
+        let raw_layers: Vec<String> =
+            if let Some(layers) = request.system_layers.as_ref().filter(|l| !l.is_empty()) {
+                layers.clone()
             } else {
-                vec![s]
-            }
-        };
+                let s = request
+                    .messages
+                    .iter()
+                    .filter(|m| matches!(m.role, rushdino_common::models::Role::System))
+                    .map(|m| m.content.as_str())
+                    .collect::<Vec<_>>()
+                    .join("\n\n");
+                if s.is_empty() {
+                    vec![]
+                } else {
+                    vec![s]
+                }
+            };
 
         let system_has_breakpoint = request.messages.iter().any(|m| {
-            matches!(m.role, rushdino_common::models::Role::System) && m.cache_breakpoint == Some(true)
+            matches!(m.role, rushdino_common::models::Role::System)
+                && m.cache_breakpoint == Some(true)
         });
 
         let mut merged_layers: Vec<String> = Vec::new();

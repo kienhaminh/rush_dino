@@ -18,10 +18,8 @@ struct TempDirGuard(PathBuf);
 impl TempDirGuard {
     fn new() -> Self {
         let id = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!(
-            "rushdino-design-rules-{}-{id}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("rushdino-design-rules-{}-{id}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         Self(dir)
     }
@@ -110,9 +108,13 @@ fn check_desktop_design_rules(desktop_root: &Path) -> Vec<String> {
         }
         let text = fs::read_to_string(&path).unwrap_or_default();
 
-        if ["FontWeight::BOLD", "FontWeight::EXTRA_BOLD", "FontWeight::BLACK"]
-            .iter()
-            .any(|tok| text.contains(tok))
+        if [
+            "FontWeight::BOLD",
+            "FontWeight::EXTRA_BOLD",
+            "FontWeight::BLACK",
+        ]
+        .iter()
+        .any(|tok| text.contains(tok))
         {
             errors.push(format!(
                 "{rel}: FontWeight::BOLD/EXTRA_BOLD/BLACK are disallowed"
@@ -162,7 +164,10 @@ fn rejects_bold_generic_labels_and_multiple_primary_buttons() {
     .unwrap();
 
     let errors = check_desktop_design_rules(&tmp.0);
-    assert!(errors.iter().any(|e| e.contains("FontWeight::BOLD")), "{errors:?}");
+    assert!(
+        errors.iter().any(|e| e.contains("FontWeight::BOLD")),
+        "{errors:?}"
+    );
     assert!(
         errors.iter().any(|e| e.contains("generic button labels")),
         "{errors:?}"

@@ -13,25 +13,33 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     Animation, AnimationExt as _, AnyElement, AppContext as _, Context, Entity, EventEmitter,
-    ExternalPaths, FocusHandle, Focusable, InteractiveElement as _, IntoElement, ParentElement as _,
-    PathPromptOptions, Pixels, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Subscription, Window, canvas, div, prelude::FluentBuilder as _, px,
+    ExternalPaths, FocusHandle, Focusable, InteractiveElement as _, IntoElement,
+    ParentElement as _, PathPromptOptions, Pixels, Render, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Window, canvas, div,
+    prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
     Icon, IconName, h_flex,
-    input::{Enter, Escape, InlineToken, InputEvent, InputToken, MoveDown, MoveUp, Textarea, TextareaState},
+    input::{
+        Enter, Escape, InlineToken, InputEvent, InputToken, MoveDown, MoveUp, Textarea,
+        TextareaState,
+    },
     v_flex,
 };
 use gpui_kit_assets::IconName as KitIcon;
 
-use crate::client::dictation::{DictationDraftAnchor, DictationPhase, DictationWsSession, bridge::WebRtcBridge};
+use crate::client::dictation::{
+    DictationDraftAnchor, DictationPhase, DictationWsSession, bridge::WebRtcBridge,
+};
 use crate::models::spaces::FileKind;
 use crate::state::AppState;
 use crate::theme::{
     ActiveRushTheme as _, EmbeddedField, RADIUS_CONTROL_SM, RADIUS_LG, RADIUS_PILL, RADIUS_TRACK,
     RADIUS_XS, RushTheme, TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY,
 };
-use mention::{MentionItem, MentionList, item_place, mention_items, mention_query, token_reference, walk_query};
+use mention::{
+    MentionItem, MentionList, item_place, mention_items, mention_query, token_reference, walk_query,
+};
 
 /// Round action buttons (mic, send, stop).
 const ROUND: f32 = 28.0;
@@ -58,7 +66,10 @@ impl Attachment {
     pub fn from_path(path: &std::path::Path) -> Self {
         Self {
             path: path.to_string_lossy().into_owned(),
-            name: path.file_name().map_or_else(|| path.to_string_lossy().into_owned(), |n| n.to_string_lossy().into_owned()),
+            name: path.file_name().map_or_else(
+                || path.to_string_lossy().into_owned(),
+                |n| n.to_string_lossy().into_owned(),
+            ),
             is_dir: path.is_dir(),
         }
     }
@@ -78,7 +89,11 @@ impl ComposerMessage {
         if self.attachments.is_empty() {
             return self.text;
         }
-        let list: Vec<String> = self.attachments.iter().map(|a| format!("- {}", a.path)).collect();
+        let list: Vec<String> = self
+            .attachments
+            .iter()
+            .map(|a| format!("- {}", a.path))
+            .collect();
         format!("{}\n\nAttached:\n{}", self.text, list.join("\n"))
     }
 }
@@ -153,17 +168,21 @@ impl Composer {
                 .auto_grow(1, MAX_LINES)
                 .submit_on_enter(true)
         });
-        let input_sub = cx.subscribe_in(&input, window, |this, _, event: &InputEvent, window, cx| match event {
-            InputEvent::Change => this.on_change(cx),
-            InputEvent::PressEnter { shift: false, .. } => {
-                if this.mention.is_some() {
-                    this.pick_highlighted(window, cx);
-                } else {
-                    this.send(window, cx);
+        let input_sub = cx.subscribe_in(
+            &input,
+            window,
+            |this, _, event: &InputEvent, window, cx| match event {
+                InputEvent::Change => this.on_change(cx),
+                InputEvent::PressEnter { shift: false, .. } => {
+                    if this.mention.is_some() {
+                        this.pick_highlighted(window, cx);
+                    } else {
+                        this.send(window, cx);
+                    }
                 }
-            }
-            _ => {}
-        });
+                _ => {}
+            },
+        );
         Self {
             app_state,
             input,
@@ -190,9 +209,16 @@ impl Composer {
         }
     }
 
-    pub fn set_placeholder(&mut self, placeholder: impl Into<SharedString>, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn set_placeholder(
+        &mut self,
+        placeholder: impl Into<SharedString>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let placeholder = placeholder.into();
-        self.input.update(cx, |input, cx| input.set_placeholder(placeholder, window, cx));
+        self.input.update(cx, |input, cx| {
+            input.set_placeholder(placeholder, window, cx)
+        });
     }
 
     /// Keep the text until the host calls [`Self::finish_send`].
@@ -204,7 +230,9 @@ impl Composer {
     /// The held send landed (`ok`) or failed. On success the box clears, unless the user has
     /// typed something else since.
     pub fn finish_send(&mut self, ok: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(sent) = self.in_flight.take() else { return };
+        let Some(sent) = self.in_flight.take() else {
+            return;
+        };
         if ok && self.message_text(cx) == sent {
             self.clear(window, cx);
         }
@@ -228,14 +256,19 @@ impl Composer {
 
     /// Clears the box after a send the server accepted.
     pub fn clear(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.input.update(cx, |input, cx| input.set_value("", window, cx));
+        self.input
+            .update(cx, |input, cx| input.set_value("", window, cx));
         self.attachments.clear();
         self.has_text = false;
         self.mention = None;
         cx.notify();
     }
 
-    pub fn add_attachments(&mut self, paths: impl IntoIterator<Item = std::path::PathBuf>, cx: &mut Context<Self>) {
+    pub fn add_attachments(
+        &mut self,
+        paths: impl IntoIterator<Item = std::path::PathBuf>,
+        cx: &mut Context<Self>,
+    ) {
         for path in paths {
             let attachment = Attachment::from_path(&path);
             if !self.attachments.contains(&attachment) {
@@ -259,8 +292,16 @@ impl Composer {
         }
         self.mention = mention_query(&text, cursor).map(|(at, query)| {
             let list = mention_items(&self.app_state.read(cx).spaces, query);
-            let highlighted = self.mention.as_ref().filter(|m| m.at == at).map_or(0, |m| m.highlighted);
-            Mention { at, highlighted: highlighted.min(list.items.len().saturating_sub(1)), list }
+            let highlighted = self
+                .mention
+                .as_ref()
+                .filter(|m| m.at == at)
+                .map_or(0, |m| m.highlighted);
+            Mention {
+                at,
+                highlighted: highlighted.min(list.items.len().saturating_sub(1)),
+                list,
+            }
         });
         cx.notify();
     }
@@ -276,7 +317,11 @@ impl Composer {
     }
 
     fn pick_highlighted(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(item) = self.mention.as_ref().and_then(|m| m.list.items.get(m.highlighted).cloned()) else {
+        let Some(item) = self
+            .mention
+            .as_ref()
+            .and_then(|m| m.list.items.get(m.highlighted).cloned())
+        else {
             self.mention = None;
             cx.notify();
             return;
@@ -286,7 +331,9 @@ impl Composer {
 
     /// Tags a file, folder or Space at the `@query`, or walks into a folder.
     fn pick(&mut self, item: MentionItem, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(at) = self.mention.as_ref().map(|m| m.at) else { return };
+        let Some(at) = self.mention.as_ref().map(|m| m.at) else {
+            return;
+        };
         let cursor = self.input.read(cx).cursor();
         if item.walks_in() {
             if let Some(query) = walk_query(&item) {
@@ -300,7 +347,10 @@ impl Composer {
         let label = format!("@{}", item.token_label());
         let token = InlineToken::new(item.token_id(), label.clone());
         self.input.update(cx, |input, cx| {
-            if input.replace_range_with_token(at..cursor, token, window, cx).is_ok() {
+            if input
+                .replace_range_with_token(at..cursor, token, window, cx)
+                .is_ok()
+            {
                 input.insert(" ", window, cx);
             }
         });
@@ -335,7 +385,10 @@ impl Composer {
         if self.in_flight.is_some() {
             return;
         }
-        let message = ComposerMessage { text: text.clone(), attachments: self.attachments.clone() };
+        let message = ComposerMessage {
+            text: text.clone(),
+            attachments: self.attachments.clone(),
+        };
         if self.hold_until_sent {
             self.in_flight = Some(text);
             cx.emit(ComposerEvent::Send(message));
@@ -381,7 +434,9 @@ impl Composer {
             underline: None,
             strikethrough: None,
         };
-        let line = window.text_system().shape_line(text.into(), TYPE_BODY, &[run], None);
+        let line = window
+            .text_system()
+            .shape_line(text.into(), TYPE_BODY, &[run], None);
         line.width > self.text_width
     }
 
@@ -405,7 +460,9 @@ impl Composer {
                 .text_color(rush.on_primary)
                 .hover(|s| s.bg(rush.primary_hover))
                 .when(!server_ready, |s| s.opacity(0.45))
-                .tooltip(|window, cx| gpui_component::tooltip::Tooltip::new("Send").build(window, cx))
+                .tooltip(|window, cx| {
+                    gpui_component::tooltip::Tooltip::new("Send").build(window, cx)
+                })
                 .on_click(cx.listener(|this, _, window, cx| this.send(window, cx)))
                 .child(Icon::new(IconName::ArrowUp).size(px(15.0)));
             // The arrow scales in with a small overshoot, then settles.
@@ -414,7 +471,11 @@ impl Composer {
                     SharedString::from(format!("{}-pop-{}", self.id, self.pop_generation)),
                     Animation::new(POP_IN),
                     |el, t| {
-                        let scale = if t < 0.66 { 0.4 + 0.7 * (t / 0.66) } else { 1.1 - 0.1 * ((t - 0.66) / 0.34) };
+                        let scale = if t < 0.66 {
+                            0.4 + 0.7 * (t / 0.66)
+                        } else {
+                            1.1 - 0.1 * ((t - 0.66) / 0.34)
+                        };
                         el.size(px(ROUND * scale)).opacity(t.min(1.0))
                     },
                 )
@@ -425,18 +486,25 @@ impl Composer {
                 .bg(rush.primary)
                 .text_color(rush.on_primary)
                 .hover(|s| s.bg(rush.primary_hover))
-                .tooltip(|window, cx| gpui_component::tooltip::Tooltip::new("Stop").build(window, cx))
+                .tooltip(|window, cx| {
+                    gpui_component::tooltip::Tooltip::new("Stop").build(window, cx)
+                })
                 .on_click(cx.listener(|_, _, _, cx| cx.emit(ComposerEvent::Stop)))
                 .child(div().size(px(9.0)).rounded(px(2.0)).bg(rush.on_primary))
                 .into_any_element();
         }
-        let busy = matches!(self.dictation_phase, DictationPhase::Checking | DictationPhase::Connecting);
+        let busy = matches!(
+            self.dictation_phase,
+            DictationPhase::Checking | DictationPhase::Connecting
+        );
         base("mic")
             .bg(rush.fill)
             .text_color(rush.icon)
             .hover(|s| s.bg(rush.selection).text_color(rush.text))
             .when(!server_ready || busy, |s| s.opacity(0.45))
-            .tooltip(|window, cx| gpui_component::tooltip::Tooltip::new("Dictate").build(window, cx))
+            .tooltip(|window, cx| {
+                gpui_component::tooltip::Tooltip::new("Dictate").build(window, cx)
+            })
             .on_click(cx.listener(|this, _, window, cx| this.toggle_dictation(window, cx)))
             .child(Icon::new(KitIcon::Mic).size(px(15.0)))
             .into_any_element()
@@ -454,7 +522,9 @@ impl Composer {
             .cursor_pointer()
             .text_color(rush.icon)
             .hover(|s| s.bg(rush.fill).text_color(rush.text))
-            .tooltip(|window, cx| gpui_component::tooltip::Tooltip::new("Attach files").build(window, cx))
+            .tooltip(|window, cx| {
+                gpui_component::tooltip::Tooltip::new("Attach files").build(window, cx)
+            })
             .on_click(cx.listener(|this, _, window, cx| this.attach_with_picker(window, cx)))
             .child(Icon::new(IconName::Plus).size(px(15.0)))
             .into_any_element()
@@ -495,7 +565,11 @@ impl Composer {
 
     fn render_chips(&self, rush: RushTheme, cx: &mut Context<Self>) -> AnyElement {
         let chips = self.attachments.iter().enumerate().map(|(ix, a)| {
-            let icon = if a.is_dir { KitIcon::Folder } else { KitIcon::File };
+            let icon = if a.is_dir {
+                KitIcon::Folder
+            } else {
+                KitIcon::File
+            };
             h_flex()
                 .h(px(28.0))
                 .pl_2()
@@ -507,7 +581,11 @@ impl Composer {
                 .text_size(TYPE_MICRO)
                 .text_color(rush.text)
                 .child(Icon::new(icon).size(px(14.0)).text_color(rush.icon))
-                .child(div().max_w(px(180.0)).truncate().child(if a.is_dir { format!("{}/", a.name) } else { a.name.clone() }))
+                .child(div().max_w(px(180.0)).truncate().child(if a.is_dir {
+                    format!("{}/", a.name)
+                } else {
+                    a.name.clone()
+                }))
                 .child(
                     div()
                         .id(SharedString::from(format!("{}-chip-{ix}", self.id)))
@@ -528,7 +606,11 @@ impl Composer {
                         .child(Icon::new(IconName::Close).size(px(11.0))),
                 )
         });
-        h_flex().flex_wrap().gap_1p5().children(chips).into_any_element()
+        h_flex()
+            .flex_wrap()
+            .gap_1p5()
+            .children(chips)
+            .into_any_element()
     }
 
     fn render_mention(&self, rush: RushTheme, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -551,17 +633,44 @@ impl Composer {
                     .into_any_element(),
             );
         } else if !mention.list.items.is_empty() {
-            rows.push(div().px_3().pt_2().pb_1().text_size(TYPE_MICRO).text_color(rush.text_subtle).child("Files · recent first").into_any_element());
+            rows.push(
+                div()
+                    .px_3()
+                    .pt_2()
+                    .pb_1()
+                    .text_size(TYPE_MICRO)
+                    .text_color(rush.text_subtle)
+                    .child("Files · recent first")
+                    .into_any_element(),
+            );
         }
         let mut shown_spaces_label = false;
         for (ix, item) in mention.list.items.iter().enumerate() {
-            if matches!(item, MentionItem::Space(_)) && mention.list.folder.is_none() && !shown_spaces_label {
+            if matches!(item, MentionItem::Space(_))
+                && mention.list.folder.is_none()
+                && !shown_spaces_label
+            {
                 shown_spaces_label = true;
-                rows.push(div().px_3().pt_2().pb_1().text_size(TYPE_MICRO).text_color(rush.text_subtle).child("Spaces").into_any_element());
+                rows.push(
+                    div()
+                        .px_3()
+                        .pt_2()
+                        .pb_1()
+                        .text_size(TYPE_MICRO)
+                        .text_color(rush.text_subtle)
+                        .child("Spaces")
+                        .into_any_element(),
+                );
             }
             let selected = ix == mention.highlighted;
             let (icon, name) = match item {
-                MentionItem::WholeFolder { path, .. } => (KitIcon::Folder, format!("Tag the whole folder {}/", crate::models::spaces::file_name(path))),
+                MentionItem::WholeFolder { path, .. } => (
+                    KitIcon::Folder,
+                    format!(
+                        "Tag the whole folder {}/",
+                        crate::models::spaces::file_name(path)
+                    ),
+                ),
                 MentionItem::Space(space) => (KitIcon::Folder, space.name.clone()),
                 other => (kind_icon(other.kind()), other.token_label()),
             };
@@ -578,15 +687,38 @@ impl Composer {
                     .cursor_pointer()
                     .when(selected, |s| s.bg(rush.fill))
                     .hover(|s| s.bg(rush.fill))
-                    .on_click(cx.listener(move |this, _, window, cx| this.pick(item_for_click.clone(), window, cx)))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.pick(item_for_click.clone(), window, cx)
+                    }))
                     .child(Icon::new(icon).size(px(14.0)).text_color(rush.icon))
-                    .child(div().flex_1().min_w_0().truncate().text_size(TYPE_SECONDARY).text_color(rush.text).child(name))
-                    .child(div().text_size(TYPE_MICRO).text_color(rush.text_subtle).child(item_place(item)))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(TYPE_SECONDARY)
+                            .text_color(rush.text)
+                            .child(name),
+                    )
+                    .child(
+                        div()
+                            .text_size(TYPE_MICRO)
+                            .text_color(rush.text_subtle)
+                            .child(item_place(item)),
+                    )
                     .into_any_element(),
             );
         }
         if mention.list.items.is_empty() {
-            rows.push(div().px_3().py_2().text_size(TYPE_SECONDARY).text_color(rush.text_subtle).child("No files match").into_any_element());
+            rows.push(
+                div()
+                    .px_3()
+                    .py_2()
+                    .text_size(TYPE_SECONDARY)
+                    .text_color(rush.text_subtle)
+                    .child("No files match")
+                    .into_any_element(),
+            );
         }
         Some(
             v_flex()
@@ -608,22 +740,26 @@ impl Composer {
         let elapsed = self.dictation_started.map_or(0, |t| t.elapsed().as_secs());
         let timer = format!("{}:{:02}", elapsed / 60, elapsed % 60);
         let finishing = self.dictation_phase == DictationPhase::Finalizing;
-        let bars = h_flex().gap(px(2.0)).items_center().h(px(16.0)).children((0..7).map(|i| {
-            let base = [6.0, 12.0, 16.0, 10.0, 14.0, 8.0, 5.0][i];
-            div()
-                .w(px(2.0))
-                .h(px(base))
-                .rounded(px(1.0))
-                .bg(rush.accent)
-                .with_animation(
-                    SharedString::from(format!("{}-wave-{i}", self.id)),
-                    Animation::new(Duration::from_millis(900 + i as u64 * 70)).repeat(),
-                    move |el, t| {
-                        let wave = (t * std::f32::consts::TAU).sin().abs();
-                        el.h(px(4.0 + (base - 4.0) * wave))
-                    },
-                )
-        }));
+        let bars = h_flex()
+            .gap(px(2.0))
+            .items_center()
+            .h(px(16.0))
+            .children((0..7).map(|i| {
+                let base = [6.0, 12.0, 16.0, 10.0, 14.0, 8.0, 5.0][i];
+                div()
+                    .w(px(2.0))
+                    .h(px(base))
+                    .rounded(px(1.0))
+                    .bg(rush.accent)
+                    .with_animation(
+                        SharedString::from(format!("{}-wave-{i}", self.id)),
+                        Animation::new(Duration::from_millis(900 + i as u64 * 70)).repeat(),
+                        move |el, t| {
+                            let wave = (t * std::f32::consts::TAU).sin().abs();
+                            el.h(px(4.0 + (base - 4.0) * wave))
+                        },
+                    )
+            }));
         let cancel = div()
             .id(SharedString::from(format!("{}-dictation-cancel", self.id)))
             .size(px(ROUND))
@@ -634,7 +770,9 @@ impl Composer {
             .cursor_pointer()
             .text_color(rush.icon)
             .hover(|s| s.bg(rush.fill))
-            .tooltip(|window, cx| gpui_component::tooltip::Tooltip::new("Cancel dictation").build(window, cx))
+            .tooltip(|window, cx| {
+                gpui_component::tooltip::Tooltip::new("Cancel dictation").build(window, cx)
+            })
             .on_click(cx.listener(|this, _, _, cx| this.cancel_dictation(cx)))
             .child(Icon::new(IconName::Close).size(px(14.0)));
         let done = div()
@@ -648,7 +786,9 @@ impl Composer {
             .bg(rush.primary)
             .text_color(rush.on_primary)
             .when(finishing, |s| s.opacity(0.45))
-            .tooltip(|window, cx| gpui_component::tooltip::Tooltip::new("Finish dictation").build(window, cx))
+            .tooltip(|window, cx| {
+                gpui_component::tooltip::Tooltip::new("Finish dictation").build(window, cx)
+            })
             .on_click(cx.listener(|this, _, _, cx| this.stop_dictation(cx)))
             .child(Icon::new(IconName::Check).size(px(14.0)));
         let meta = h_flex()
@@ -656,13 +796,25 @@ impl Composer {
             .items_center()
             .flex_shrink_0()
             .child(bars)
-            .child(div().text_size(TYPE_SECONDARY).text_color(rush.text_subtle).child(timer));
+            .child(
+                div()
+                    .text_size(TYPE_SECONDARY)
+                    .text_color(rush.text_subtle)
+                    .child(timer),
+            );
         if tall {
             v_flex()
                 .w_full()
                 .gap_2()
                 .child(self.render_textarea(rush, cx))
-                .child(h_flex().items_center().child(meta).child(div().flex_1()).child(cancel).child(done))
+                .child(
+                    h_flex()
+                        .items_center()
+                        .child(meta)
+                        .child(div().flex_1())
+                        .child(cancel)
+                        .child(done),
+                )
                 .into_any_element()
         } else {
             h_flex()
@@ -723,7 +875,9 @@ impl Render for Composer {
             v_flex()
                 .w_full()
                 .gap_2()
-                .when(!self.attachments.is_empty(), |this| this.child(self.render_chips(rush, cx)))
+                .when(!self.attachments.is_empty(), |this| {
+                    this.child(self.render_chips(rush, cx))
+                })
                 .child(self.render_textarea(rush, cx))
                 .child(
                     h_flex()
@@ -760,15 +914,17 @@ impl Render for Composer {
                     this.rounded(RADIUS_PILL).px_1p5().py_0p5()
                 }
             })
-            .on_drag_move::<ExternalPaths>(cx.listener(|this, event: &gpui::DragMoveEvent<ExternalPaths>, _, cx| {
-                let over = event.bounds.contains(&event.event.position);
-                let count = event.drag(cx).paths().len();
-                if over != this.drag_over || count != this.drag_count {
-                    this.drag_over = over;
-                    this.drag_count = count;
-                    cx.notify();
-                }
-            }))
+            .on_drag_move::<ExternalPaths>(cx.listener(
+                |this, event: &gpui::DragMoveEvent<ExternalPaths>, _, cx| {
+                    let over = event.bounds.contains(&event.event.position);
+                    let count = event.drag(cx).paths().len();
+                    if over != this.drag_over || count != this.drag_count {
+                        this.drag_over = over;
+                        this.drag_count = count;
+                        cx.notify();
+                    }
+                },
+            ))
             .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
                 this.drag_over = false;
                 this.add_attachments(paths.paths().iter().cloned(), cx);
@@ -801,7 +957,10 @@ impl Render for Composer {
             .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
                 // → walks into the highlighted folder.
                 if event.keystroke.key == "right"
-                    && let Some(item) = this.mention.as_ref().and_then(|m| m.list.items.get(m.highlighted).cloned())
+                    && let Some(item) = this
+                        .mention
+                        .as_ref()
+                        .and_then(|m| m.list.items.get(m.highlighted).cloned())
                     && item.walks_in()
                 {
                     this.pick(item, window, cx);
@@ -850,23 +1009,28 @@ impl Render for Composer {
                                 .id(SharedString::from(format!("{}-dictation-dismiss", self.id)))
                                 .cursor_pointer()
                                 .text_color(rush.text_subtle)
-                                .on_click(cx.listener(|this, _, _, cx| this.dismiss_dictation_error(cx)))
+                                .on_click(
+                                    cx.listener(|this, _, _, cx| this.dismiss_dictation_error(cx)),
+                                )
                                 .child(Icon::new(IconName::Close).size(px(12.0))),
                         ),
                 )
             })
-            .when_some(self.working_label.clone().filter(|_| self.working), |this, label| {
-                this.child(
-                    h_flex()
-                        .px_1()
-                        .gap_1p5()
-                        .items_center()
-                        .text_size(TYPE_MICRO)
-                        .text_color(rush.text_subtle)
-                        .child(div().size(px(6.0)).rounded(RADIUS_PILL).bg(rush.accent))
-                        .child(label),
-                )
-            })
+            .when_some(
+                self.working_label.clone().filter(|_| self.working),
+                |this, label| {
+                    this.child(
+                        h_flex()
+                            .px_1()
+                            .gap_1p5()
+                            .items_center()
+                            .text_size(TYPE_MICRO)
+                            .text_color(rush.text_subtle)
+                            .child(div().size(px(6.0)).rounded(RADIUS_PILL).bg(rush.accent))
+                            .child(label),
+                    )
+                },
+            )
             .when_some(self.selection.clone(), |this, selection| {
                 this.child(
                     h_flex().child(

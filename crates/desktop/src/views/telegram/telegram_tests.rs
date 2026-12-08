@@ -1,8 +1,8 @@
 use serde_json::json;
 
 use super::model::{
-    TelegramConnection, bot_link, pair_command, paired_line, pair_label,
-    submit_label, validate_token,
+    TelegramConnection, bot_link, pair_command, pair_label, paired_line, submit_label,
+    validate_token,
 };
 
 fn status(value: serde_json::Value) -> TelegramConnection {
@@ -42,7 +42,9 @@ fn token_is_trimmed_and_required() {
 
 #[test]
 fn paired_line_names_the_user_without_exposing_a_chat_id() {
-    let mut s = status(json!({ "state": "connected", "paired": true, "tokenConfigured": true, "allowedChatId": 42 }));
+    let mut s = status(
+        json!({ "state": "connected", "paired": true, "tokenConfigured": true, "allowedChatId": 42 }),
+    );
     assert_eq!(paired_line(&s), "Private chat paired");
     s.allowed_username = Some("operator".to_owned());
     assert_eq!(paired_line(&s), "Paired with @operator");
@@ -60,7 +62,10 @@ fn labels_follow_the_connection_state() {
 
 #[test]
 fn bot_link_goes_only_to_a_plain_telegram_username() {
-    assert_eq!(bot_link("dino_bot").as_deref(), Some("https://t.me/dino_bot"));
+    assert_eq!(
+        bot_link("dino_bot").as_deref(),
+        Some("https://t.me/dino_bot")
+    );
     assert_eq!(bot_link("evil.com/x"), None);
     assert_eq!(bot_link("a b"), None);
     assert_eq!(bot_link(""), None);
@@ -69,7 +74,9 @@ fn bot_link_goes_only_to_a_plain_telegram_username() {
 
 #[test]
 fn debug_output_never_shows_a_pairing_code() {
-    let s = status(json!({ "state": "pairing", "paired": false, "pairingCode": "SECRET", "tokenConfigured": true }));
+    let s = status(
+        json!({ "state": "pairing", "paired": false, "pairingCode": "SECRET", "tokenConfigured": true }),
+    );
     assert!(!format!("{s:?}").contains("SECRET"));
 }
 
@@ -90,14 +97,23 @@ fn a_status_read_sent_before_an_action_is_dropped() {
 #[test]
 fn routes_keep_the_token_in_the_body_and_escape_the_bot_id() {
     use crate::client::ApiClient;
-    assert_eq!(ApiClient::telegram_path("main", ""), "/api/agents/main/telegram");
-    assert_eq!(ApiClient::telegram_path("a/b", "/pair"), "/api/agents/a%2Fb/telegram/pair");
+    assert_eq!(
+        ApiClient::telegram_path("main", ""),
+        "/api/agents/main/telegram"
+    );
+    assert_eq!(
+        ApiClient::telegram_path("a/b", "/pair"),
+        "/api/agents/a%2Fb/telegram/pair"
+    );
 }
 
 #[test]
 fn enter_connects_only_when_the_form_is_shown_and_idle() {
     use super::model::enter_submits;
     assert!(enter_submits(true, false));
-    assert!(!enter_submits(false, false), "status unknown: no form to submit");
+    assert!(
+        !enter_submits(false, false),
+        "status unknown: no form to submit"
+    );
     assert!(!enter_submits(true, true), "a request is running");
 }

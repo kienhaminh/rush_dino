@@ -72,36 +72,37 @@ pub(crate) async fn run_once(runtime: &RuntimeState) {
                 )
                 .await
                 {
-                        Ok(choice) => {
-                            resolved = Some(choice);
-                            break;
-                        }
-                        Err(error) => tracing::debug!(
-                            profile_id = %profile.id,
-                            %error,
-                            "idle compaction provider unavailable"
-                        ),
+                    Ok(choice) => {
+                        resolved = Some(choice);
+                        break;
                     }
-                }
-                let Some(resolved) = resolved else {
-                    continue;
-                };
-                let provider = rushdino_providers::ProviderService::from_config(&resolved.provider_config)?;
-                match engine
-                    .compact_idle_conversation(&id, &provider, &measured.model, &settings)
-                    .await
-                {
-                    Ok(true) => tracing::info!(conversation_id = %id, "idle session compacted"),
-                    Ok(false) | Err(rushdino_common::AppError::Conflict(_)) => {}
-                    Err(error) => {
-                        tracing::warn!(conversation_id = %id, %error, "idle compaction failed")
-                    }
+                    Err(error) => tracing::debug!(
+                        profile_id = %profile.id,
+                        %error,
+                        "idle compaction provider unavailable"
+                    ),
                 }
             }
-            let _ = engine;
-            Ok(())
+            let Some(resolved) = resolved else {
+                continue;
+            };
+            let provider =
+                rushdino_providers::ProviderService::from_config(&resolved.provider_config)?;
+            match engine
+                .compact_idle_conversation(&id, &provider, &measured.model, &settings)
+                .await
+            {
+                Ok(true) => tracing::info!(conversation_id = %id, "idle session compacted"),
+                Ok(false) | Err(rushdino_common::AppError::Conflict(_)) => {}
+                Err(error) => {
+                    tracing::warn!(conversation_id = %id, %error, "idle compaction failed")
+                }
+            }
         }
-        .await;
+        let _ = engine;
+        Ok(())
+    }
+    .await;
     if let Err(error) = result {
         tracing::warn!(%error, "idle compaction scan failed");
     }

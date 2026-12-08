@@ -6,10 +6,8 @@ use gpui::{
     div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
-    Disableable as _, Icon, IconName, Sizable as _, h_flex,
-    input::Input,
-    scroll::ScrollableElement as _,
-    v_flex,
+    Disableable as _, Icon, IconName, Sizable as _, h_flex, input::Input,
+    scroll::ScrollableElement as _, v_flex,
 };
 
 use crate::fonts::MONO_FONT_FAMILY;
@@ -41,7 +39,9 @@ pub(super) fn render(
     let body = match view.learning_section {
         LearningSection::Health => render_health(view, data, &now, &context.main_name, rush, cx),
         LearningSection::Agenda => render_agenda(view, data, &now, &context.main_name, rush, cx),
-        LearningSection::Research => render_research(view, data, &now, &context.main_name, rush, cx),
+        LearningSection::Research => {
+            render_research(view, data, &now, &context.main_name, rush, cx)
+        }
     };
     let main = v_flex()
         .flex_1()
@@ -55,17 +55,32 @@ pub(super) fn render(
             .sim
             .ready()
             .and_then(|list| list.iter().find(|e| &e.id == id))
-            .map(|entry| render_sim_inspector(entry, &now, &context.main_name, floating, rush, window, cx)),
+            .map(|entry| {
+                render_sim_inspector(entry, &now, &context.main_name, floating, rush, window, cx)
+            }),
         Some(Selected::Agenda(id)) => data
             .agenda
             .ready()
             .and_then(|list| list.iter().find(|a| &a.id == id))
-            .map(|item| render_agenda_inspector(view, data, item, &now, &context.main_name, floating, rush, cx)),
+            .map(|item| {
+                render_agenda_inspector(
+                    view,
+                    data,
+                    item,
+                    &now,
+                    &context.main_name,
+                    floating,
+                    rush,
+                    cx,
+                )
+            }),
         Some(Selected::Brief(id)) => data
             .briefs
             .ready()
             .and_then(|list| list.iter().find(|b| &b.id == id))
-            .map(|brief| render_brief_inspector(brief, &now, &context.main_name, floating, rush, cx)),
+            .map(|brief| {
+                render_brief_inspector(brief, &now, &context.main_name, floating, rush, cx)
+            }),
         _ => None,
     };
 
@@ -202,7 +217,12 @@ fn render_health(
     } else if let Some(entries) = data.sim.ready() {
         let shown: Vec<&SimEntry> = entries
             .iter()
-            .filter(|e| matches_query(&view.query, &[&e.issue_key, &e.target_scope, &e.target_model, &e.rationale]))
+            .filter(|e| {
+                matches_query(
+                    &view.query,
+                    &[&e.issue_key, &e.target_scope, &e.target_model, &e.rationale],
+                )
+            })
             .collect();
         let selected_id = match &view.selected {
             Some(Selected::SimEntry(id)) => Some(id.as_str()),
@@ -225,7 +245,16 @@ fn render_health(
             let count = shown.len();
             let rows: Vec<AnyElement> = shown
                 .into_iter()
-                .map(|entry| sim_row(entry, selected_id == Some(entry.id.as_str()), now, main_name, rush, cx))
+                .map(|entry| {
+                    sim_row(
+                        entry,
+                        selected_id == Some(entry.id.as_str()),
+                        now,
+                        main_name,
+                        rush,
+                        cx,
+                    )
+                })
                 .collect();
             sections.push(parts::group("Improvement ledger", Some(count), rows, rush));
         }
@@ -249,7 +278,10 @@ fn render_health(
 
 fn health_stats(health: &DreamHealthDigest, rush: RushTheme) -> AnyElement {
     let active_value = if health.guidance_staged > 0 {
-        format!("{} ({} staged)", health.guidance_active, health.guidance_staged)
+        format!(
+            "{} ({} staged)",
+            health.guidance_active, health.guidance_staged
+        )
     } else {
         health.guidance_active.to_string()
     };
@@ -325,7 +357,11 @@ fn render_sim_inspector(
     cx: &mut Context<BrainView>,
 ) -> AnyElement {
     let mut rows = vec![
-        parts::kv_row("Target", scope_display(&entry.target_scope, main_name), rush),
+        parts::kv_row(
+            "Target",
+            scope_display(&entry.target_scope, main_name),
+            rush,
+        ),
         parts::kv_row("Status", sim_status_label(&entry.status).to_owned(), rush),
         parts::kv_row("Updated", format_day(&entry.updated_at, now), rush),
     ];
@@ -349,7 +385,11 @@ fn render_sim_inspector(
             rush,
         ));
     }
-    if let Some(observed) = entry.observed_effect.as_deref().filter(|s| !s.trim().is_empty()) {
+    if let Some(observed) = entry
+        .observed_effect
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+    {
         body.push(parts::section(
             "Observed effect",
             vec![parts::body_text(observed.to_owned(), rush)],
@@ -520,7 +560,16 @@ fn render_agenda(
         let count = group.len();
         let rows: Vec<AnyElement> = group
             .into_iter()
-            .map(|item| agenda_row(item, selected_id == Some(item.id.as_str()), now, main_name, rush, cx))
+            .map(|item| {
+                agenda_row(
+                    item,
+                    selected_id == Some(item.id.as_str()),
+                    now,
+                    main_name,
+                    rush,
+                    cx,
+                )
+            })
             .collect();
         sections.push(parts::group(title, Some(count), rows, rush));
     }
@@ -591,7 +640,11 @@ fn render_agenda_inspector(
     let rows = vec![
         parts::kv_row("Scope", scope_display(&item.target_scope, main_name), rush),
         parts::kv_row("Status", agenda_status_label(&item.status).to_owned(), rush),
-        parts::kv_row("Seen", plural(item.occurrence_count.max(0) as usize, "time", "times"), rush),
+        parts::kv_row(
+            "Seen",
+            plural(item.occurrence_count.max(0) as usize, "time", "times"),
+            rush,
+        ),
         parts::kv_row("Updated", format_day(&item.updated_at, now), rush),
     ];
 
@@ -698,7 +751,16 @@ fn render_research(
     let count = shown.len();
     let rows: Vec<AnyElement> = shown
         .into_iter()
-        .map(|brief| brief_row(brief, selected_id == Some(brief.id.as_str()), now, main_name, rush, cx))
+        .map(|brief| {
+            brief_row(
+                brief,
+                selected_id == Some(brief.id.as_str()),
+                now,
+                main_name,
+                rush,
+                cx,
+            )
+        })
         .collect();
 
     div()
@@ -762,11 +824,19 @@ fn brief_row(
                         .text_color(rush.danger),
                 )
             })
-            .child(parts::row_title(brief.query.clone(), rush).flex_1().min_w_0()),
+            .child(
+                parts::row_title(brief.query.clone(), rush)
+                    .flex_1()
+                    .min_w_0(),
+            ),
     )
     .child(parts::row_meta(
         meta,
-        if flagged { rush.danger } else { rush.text_subtle },
+        if flagged {
+            rush.danger
+        } else {
+            rush.text_subtle
+        },
     ))
     .into_any_element()
 }

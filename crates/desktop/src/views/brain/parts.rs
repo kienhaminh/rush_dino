@@ -15,8 +15,8 @@ use crate::models::AgentSummary;
 use crate::models::brain::{TextSpan, quote_words};
 use crate::shell::WINDOW_HEADER_HEIGHT;
 use crate::theme::{
-    RADIUS_CONTROL_SM, RADIUS_MD, RushTheme, TYPE_BODY, TYPE_HEADLINE, TYPE_MICRO,
-    TYPE_SECONDARY, icon_button, secondary_button,
+    RADIUS_CONTROL_SM, RADIUS_MD, RushTheme, TYPE_BODY, TYPE_HEADLINE, TYPE_MICRO, TYPE_SECONDARY,
+    icon_button, secondary_button,
 };
 use crate::views::chat::avatar::{STACK_OVERLAP_SHARE, render_stacked_bot_avatar};
 
@@ -34,11 +34,7 @@ const TRAIL_ICON: f32 = 20.0;
 const STACK_MAX: usize = 6;
 
 /// A group or section heading: Secondary weight 500 in `textSubtle`, with an optional count.
-fn heading(
-    title: impl Into<SharedString>,
-    count: Option<usize>,
-    rush: RushTheme,
-) -> gpui::Div {
+fn heading(title: impl Into<SharedString>, count: Option<usize>, rush: RushTheme) -> gpui::Div {
     h_flex()
         .h(px(20.0))
         .gap_2()
@@ -449,11 +445,7 @@ pub(super) fn trail(steps: Vec<TrailStep>, rush: RushTheme) -> Vec<AnyElement> {
         .into_iter()
         .enumerate()
         .map(|(index, step)| {
-            let connector = |show: bool| {
-                div()
-                    .w(px(1.0))
-                    .when(show, |this| this.bg(rush.hair2))
-            };
+            let connector = |show: bool| div().w(px(1.0)).when(show, |this| this.bg(rush.hair2));
             h_flex()
                 .w_full()
                 .items_stretch()
@@ -545,7 +537,9 @@ pub(super) fn avatar_stack(
         .children(ids[..shown].iter().enumerate().map(|(index, id)| {
             div()
                 .flex()
-                .when(index > 0, |this| this.ml(px(-STACK_AVATAR * STACK_OVERLAP_SHARE)))
+                .when(index > 0, |this| {
+                    this.ml(px(-STACK_AVATAR * STACK_OVERLAP_SHARE))
+                })
                 .child(render_stacked_bot_avatar(
                     agents.iter().find(|a| &a.id == id),
                     id,

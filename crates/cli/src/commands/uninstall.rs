@@ -14,7 +14,10 @@ pub struct UninstallArgs {
 pub async fn run(args: UninstallArgs) -> Result<()> {
     let home = init::default_home_dir();
     super::confirm_destructive(
-        &format!("Stop RushDino and delete all local state at {}?", home.display()),
+        &format!(
+            "Stop RushDino and delete all local state at {}?",
+            home.display()
+        ),
         args.yes,
     )?;
 
@@ -41,7 +44,10 @@ pub async fn run(args: UninstallArgs) -> Result<()> {
             "✔".green(),
             home.display()
         );
-        println!("{} Note: CLI binary remains. To fully remove, delete the executable from your PATH.", "i".yellow());
+        println!(
+            "{} Note: CLI binary remains. To fully remove, delete the executable from your PATH.",
+            "i".yellow()
+        );
     } else {
         println!(
             "{} Nothing to uninstall. Directory {} does not exist.",

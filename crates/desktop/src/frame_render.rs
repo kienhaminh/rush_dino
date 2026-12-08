@@ -26,11 +26,17 @@ pub const MAX_SNAPSHOT_PIXELS: f64 = 16_000_000.0;
 pub fn snapshot_width(width: f64, height: f64) -> f64 {
     let by_area = (MAX_SNAPSHOT_PIXELS / (width * height).max(1.0)).sqrt();
     let by_width = MAX_SNAPSHOT_PIXELS_WIDE / width.max(1.0);
-    (width * SNAPSHOT_SCALE.min(by_area).min(by_width)).max(1.0).floor()
+    (width * SNAPSHOT_SCALE.min(by_area).min(by_width))
+        .max(1.0)
+        .floor()
 }
 
 /// The PNG of `html` drawn at `width` × `height` points. Call on the main thread.
-pub fn render_html(html: &str, width: f64, height: f64) -> oneshot::Receiver<Result<Vec<u8>, String>> {
+pub fn render_html(
+    html: &str,
+    width: f64,
+    height: f64,
+) -> oneshot::Receiver<Result<Vec<u8>, String>> {
     let (tx, rx) = oneshot::channel();
     let width = width.clamp(1.0, MAX_SNAPSHOT_SIDE);
     let height = height.clamp(1.0, MAX_SNAPSHOT_SIDE);
@@ -59,8 +65,15 @@ pub const CONTENT_RULES: &str = r#"[
 mod imp {
     use super::oneshot;
 
-    pub fn render(_html: &str, _width: f64, _height: f64, tx: oneshot::Sender<Result<Vec<u8>, String>>) {
-        let _ = tx.send(Err("HTML frames are drawn only in the macOS app.".to_owned()));
+    pub fn render(
+        _html: &str,
+        _width: f64,
+        _height: f64,
+        tx: oneshot::Sender<Result<Vec<u8>, String>>,
+    ) {
+        let _ = tx.send(Err(
+            "HTML frames are drawn only in the macOS app.".to_owned()
+        ));
     }
 }
 
@@ -72,12 +85,21 @@ mod imp {
     use block2::RcBlock;
     use objc2::rc::Retained;
     use objc2::runtime::ProtocolObject;
-    use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, Message as _, define_class, msg_send};
-    use objc2_app_kit::{NSAppearance, NSAppearanceCustomization as _, NSBitmapImageFileType, NSBitmapImageRep, NSImage};
-    use objc2_foundation::{NSDictionary, NSError, NSNumber, NSObject, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString};
+    use objc2::{
+        DefinedClass, MainThreadMarker, MainThreadOnly, Message as _, define_class, msg_send,
+    };
+    use objc2_app_kit::{
+        NSAppearance, NSAppearanceCustomization as _, NSBitmapImageFileType, NSBitmapImageRep,
+        NSImage,
+    };
+    use objc2_foundation::{
+        NSDictionary, NSError, NSNumber, NSObject, NSObjectProtocol, NSPoint, NSRect, NSSize,
+        NSString,
+    };
     use objc2_web_kit::{
-        WKContentRuleList, WKContentRuleListStore, WKNavigation, WKNavigationAction, WKNavigationActionPolicy,
-        WKNavigationDelegate, WKSnapshotConfiguration, WKWebView, WKWebViewConfiguration, WKWebsiteDataStore,
+        WKContentRuleList, WKContentRuleListStore, WKNavigation, WKNavigationAction,
+        WKNavigationActionPolicy, WKNavigationDelegate, WKSnapshotConfiguration, WKWebView,
+        WKWebViewConfiguration, WKWebsiteDataStore,
     };
 
     use super::{CONTENT_RULES, oneshot};
@@ -137,7 +159,11 @@ mod imp {
                 // Meta refresh, link targets, form posts and frames all ask here; only the load
                 // of the frame's text itself goes through.
                 let allow = self.ivars().first.replace(false);
-                decision.call((if allow { WKNavigationActionPolicy::Allow } else { WKNavigationActionPolicy::Cancel },));
+                decision.call((if allow {
+                    WKNavigationActionPolicy::Allow
+                } else {
+                    WKNavigationActionPolicy::Cancel
+                },));
             }
 
             #[unsafe(method(webView:didFinishNavigation:))]
@@ -146,12 +172,22 @@ mod imp {
             }
 
             #[unsafe(method(webView:didFailNavigation:withError:))]
-            fn did_fail(&self, _web_view: &WKWebView, _navigation: Option<&WKNavigation>, error: &NSError) {
+            fn did_fail(
+                &self,
+                _web_view: &WKWebView,
+                _navigation: Option<&WKNavigation>,
+                error: &NSError,
+            ) {
                 self.finish(Err(error.localizedDescription().to_string()));
             }
 
             #[unsafe(method(webView:didFailProvisionalNavigation:withError:))]
-            fn did_fail_provisional(&self, _web_view: &WKWebView, _navigation: Option<&WKNavigation>, error: &NSError) {
+            fn did_fail_provisional(
+                &self,
+                _web_view: &WKWebView,
+                _navigation: Option<&WKNavigation>,
+                error: &NSError,
+            ) {
                 self.finish(Err(error.localizedDescription().to_string()));
             }
 
@@ -163,8 +199,20 @@ mod imp {
     );
 
     impl FrameDelegate {
-        fn new(mtm: MainThreadMarker, key: usize, width: f64, height: f64, reply: Reply) -> Retained<Self> {
-            let this = Self::alloc(mtm).set_ivars(Ivars { key, width, height, first: Cell::new(true), reply: RefCell::new(Some(reply)) });
+        fn new(
+            mtm: MainThreadMarker,
+            key: usize,
+            width: f64,
+            height: f64,
+            reply: Reply,
+        ) -> Retained<Self> {
+            let this = Self::alloc(mtm).set_ivars(Ivars {
+                key,
+                width,
+                height,
+                first: Cell::new(true),
+                reply: RefCell::new(Some(reply)),
+            });
             unsafe { msg_send![super(this), init] }
         }
 
@@ -176,18 +224,28 @@ mod imp {
             let key = ivars.key;
             let config = unsafe { WKSnapshotConfiguration::new(mtm) };
             unsafe {
-                config.setRect(NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(ivars.width, ivars.height)));
-                config.setSnapshotWidth(Some(&NSNumber::new_f64(super::snapshot_width(ivars.width, ivars.height))));
+                config.setRect(NSRect::new(
+                    NSPoint::new(0.0, 0.0),
+                    NSSize::new(ivars.width, ivars.height),
+                ));
+                config.setSnapshotWidth(Some(&NSNumber::new_f64(super::snapshot_width(
+                    ivars.width,
+                    ivars.height,
+                ))));
             }
             let done = RcBlock::new(move |image: *mut NSImage, error: *mut NSError| {
                 let result = match unsafe { image.as_ref() } {
                     Some(image) => png(image),
-                    None => Err(unsafe { error.as_ref() }
-                        .map_or_else(|| "The frame could not be drawn.".to_owned(), |e| e.localizedDescription().to_string())),
+                    None => Err(unsafe { error.as_ref() }.map_or_else(
+                        || "The frame could not be drawn.".to_owned(),
+                        |e| e.localizedDescription().to_string(),
+                    )),
                 };
                 finish_key(key, result);
             });
-            unsafe { web_view.takeSnapshotWithConfiguration_completionHandler(Some(&config), &done) };
+            unsafe {
+                web_view.takeSnapshotWithConfiguration_completionHandler(Some(&config), &done)
+            };
         }
 
         fn finish(&self, result: Result<Vec<u8>, String>) {
@@ -206,10 +264,15 @@ mod imp {
     }
 
     fn png(image: &NSImage) -> Result<Vec<u8>, String> {
-        let tiff = image.TIFFRepresentation().ok_or("The frame image has no data.")?;
-        let rep = NSBitmapImageRep::imageRepWithData(&tiff).ok_or("The frame image could not be read.")?;
-        let data = unsafe { rep.representationUsingType_properties(NSBitmapImageFileType::PNG, &NSDictionary::new()) }
-            .ok_or("The frame image could not be encoded.")?;
+        let tiff = image
+            .TIFFRepresentation()
+            .ok_or("The frame image has no data.")?;
+        let rep = NSBitmapImageRep::imageRepWithData(&tiff)
+            .ok_or("The frame image could not be read.")?;
+        let data = unsafe {
+            rep.representationUsingType_properties(NSBitmapImageFileType::PNG, &NSDictionary::new())
+        }
+        .ok_or("The frame image could not be encoded.")?;
         Ok(data.to_vec())
     }
 
@@ -218,7 +281,12 @@ mod imp {
             let _ = reply.send(Err("Frames are drawn on the main thread.".to_owned()));
             return;
         };
-        let job = Job { html: html.to_owned(), width, height, reply };
+        let job = Job {
+            html: html.to_owned(),
+            width,
+            height,
+            reply,
+        };
         // The rule list compiles once; jobs wait for it, and none starts without it.
         let ready = RULES.with(|rules| {
             let mut rules = rules.borrow_mut();
@@ -255,9 +323,11 @@ mod imp {
             match unsafe { list.as_ref() } {
                 Some(list) => {
                     let list: Retained<WKContentRuleList> = list.retain();
-                    let waiting = RULES.with(|rules| match rules.borrow_mut().replace(Rules::Ready(list.clone())) {
-                        Some(Rules::Compiling(waiting)) => waiting,
-                        _ => Vec::new(),
+                    let waiting = RULES.with(|rules| {
+                        match rules.borrow_mut().replace(Rules::Ready(list.clone())) {
+                            Some(Rules::Compiling(waiting)) => waiting,
+                            _ => Vec::new(),
+                        }
                     });
                     if let Some(mtm) = MainThreadMarker::new() {
                         for job in waiting {
@@ -265,23 +335,32 @@ mod imp {
                         }
                     }
                 }
-                None => fail_rules(
-                    unsafe { error.as_ref() }
-                        .map_or_else(|| "The frame sandbox could not be set up.".to_owned(), |e| e.localizedDescription().to_string()),
-                ),
+                None => fail_rules(unsafe { error.as_ref() }.map_or_else(
+                    || "The frame sandbox could not be set up.".to_owned(),
+                    |e| e.localizedDescription().to_string(),
+                )),
             }
         });
         let id = NSString::from_str("rushdino-design-frames");
         let rules = NSString::from_str(CONTENT_RULES);
-        unsafe { store.compileContentRuleListForIdentifier_encodedContentRuleList_completionHandler(Some(&id), Some(&rules), Some(&done)) };
+        unsafe {
+            store.compileContentRuleListForIdentifier_encodedContentRuleList_completionHandler(
+                Some(&id),
+                Some(&rules),
+                Some(&done),
+            )
+        };
     }
 
     /// Without the rule list nothing is drawn (fail closed).
     fn fail_rules(err: String) {
-        let waiting = RULES.with(|rules| match rules.borrow_mut().replace(Rules::Failed(err.clone())) {
-            Some(Rules::Compiling(waiting)) => waiting,
-            _ => Vec::new(),
-        });
+        let waiting =
+            RULES.with(
+                |rules| match rules.borrow_mut().replace(Rules::Failed(err.clone())) {
+                    Some(Rules::Compiling(waiting)) => waiting,
+                    _ => Vec::new(),
+                },
+            );
         for job in waiting {
             let _ = job.reply.send(Err(err.clone()));
         }
@@ -295,21 +374,37 @@ mod imp {
         });
         let config = unsafe { WKWebViewConfiguration::new(mtm) };
         unsafe {
-            config.defaultWebpagePreferences().setAllowsContentJavaScript(false);
-            config.preferences().setJavaScriptCanOpenWindowsAutomatically(false);
+            config
+                .defaultWebpagePreferences()
+                .setAllowsContentJavaScript(false);
+            config
+                .preferences()
+                .setJavaScriptCanOpenWindowsAutomatically(false);
             config.setWebsiteDataStore(&WKWebsiteDataStore::nonPersistentDataStore(mtm));
             config.userContentController().addContentRuleList(rules);
         }
         let frame = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(job.width, job.height));
-        let view = unsafe { WKWebView::initWithFrame_configuration(WKWebView::alloc(mtm), frame, &config) };
+        let view = unsafe {
+            WKWebView::initWithFrame_configuration(WKWebView::alloc(mtm), frame, &config)
+        };
         let delegate = FrameDelegate::new(mtm, key, job.width, job.height, job.reply);
         unsafe { view.setNavigationDelegate(Some(ProtocolObject::from_ref(&*delegate))) };
         // Frames draw in the light appearance whatever the app's or the Mac's theme, so a frame's
         // picture is the same for everyone (its `prefers-color-scheme` reads light).
-        if let Some(light) = NSAppearance::appearanceNamed(unsafe { objc2_app_kit::NSAppearanceNameAqua }) {
+        if let Some(light) =
+            NSAppearance::appearanceNamed(unsafe { objc2_app_kit::NSAppearanceNameAqua })
+        {
             view.setAppearance(Some(&light));
         }
-        LIVE.with(|live| live.borrow_mut().insert(key, Live { _view: view.clone(), _delegate: delegate }));
+        LIVE.with(|live| {
+            live.borrow_mut().insert(
+                key,
+                Live {
+                    _view: view.clone(),
+                    _delegate: delegate,
+                },
+            )
+        });
         let html = NSString::from_str(&job.html);
         unsafe { view.loadHTMLString_baseURL(&html, None) };
     }
@@ -323,11 +418,20 @@ mod tests {
     fn a_drawing_is_twice_the_frame_and_never_past_the_pixel_caps() {
         assert_eq!(snapshot_width(400.0, 300.0), 800.0);
         assert_eq!(snapshot_width(1440.0, 900.0), 2880.0);
-        for (w, h) in [(6000.0, 6000.0), (1440.0, 6000.0), (6000.0, 100.0), (390.0, 6000.0)] {
+        for (w, h) in [
+            (6000.0, 6000.0),
+            (1440.0, 6000.0),
+            (6000.0, 100.0),
+            (390.0, 6000.0),
+        ] {
             let wide = snapshot_width(w, h);
             let tall = wide * h / w;
             assert!(wide <= MAX_SNAPSHOT_PIXELS_WIDE, "{w}x{h}: {wide} wide");
-            assert!(wide * tall <= MAX_SNAPSHOT_PIXELS + 1.0, "{w}x{h}: {} pixels", wide * tall);
+            assert!(
+                wide * tall <= MAX_SNAPSHOT_PIXELS + 1.0,
+                "{w}x{h}: {} pixels",
+                wide * tall
+            );
         }
     }
 }

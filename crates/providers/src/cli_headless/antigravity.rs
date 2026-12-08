@@ -101,10 +101,7 @@ struct AntigravityState {
 }
 
 impl AntigravityState {
-    fn emit_cumulative_or_delta(
-        buffer: &mut String,
-        incoming: &str,
-    ) -> Option<String> {
+    fn emit_cumulative_or_delta(buffer: &mut String, incoming: &str) -> Option<String> {
         if incoming.is_empty() {
             return None;
         }
@@ -173,7 +170,8 @@ impl NdjsonCliHandler for AntigravityState {
                     .or_else(|| step.get("response").and_then(Value::as_str))
                     .or_else(|| step.get("text").and_then(Value::as_str))
                 {
-                    if let Some(delta) = Self::emit_cumulative_or_delta(&mut self.streamed_text, text)
+                    if let Some(delta) =
+                        Self::emit_cumulative_or_delta(&mut self.streamed_text, text)
                     {
                         record_ttft(first_token, started);
                         chunks.push(ChatChunk::text(delta));
@@ -214,7 +212,8 @@ impl NdjsonCliHandler for AntigravityState {
                     return Err(ProviderFailure::stream(message));
                 }
                 if let Some(text) = result.get("response").and_then(Value::as_str) {
-                    if let Some(delta) = Self::emit_cumulative_or_delta(&mut self.streamed_text, text)
+                    if let Some(delta) =
+                        Self::emit_cumulative_or_delta(&mut self.streamed_text, text)
                     {
                         record_ttft(first_token, started);
                         chunks.push(ChatChunk::text(delta));
@@ -236,7 +235,8 @@ impl NdjsonCliHandler for AntigravityState {
                     return Err(ProviderFailure::stream(message));
                 }
                 if let Some(text) = value.get("response").and_then(Value::as_str) {
-                    if let Some(delta) = Self::emit_cumulative_or_delta(&mut self.streamed_text, text)
+                    if let Some(delta) =
+                        Self::emit_cumulative_or_delta(&mut self.streamed_text, text)
                     {
                         record_ttft(first_token, started);
                         chunks.push(ChatChunk::text(delta));

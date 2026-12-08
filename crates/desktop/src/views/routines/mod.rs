@@ -32,10 +32,13 @@ use std::time::Duration;
 
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
-    ParentElement, Render, SharedString, Styled, Subscription, Task, Window, div, prelude::FluentBuilder as _, px,
+    ParentElement, Render, SharedString, Styled, Subscription, Task, Window, div,
+    prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
-    Disableable, Icon, IconName, Sizable as _, WindowExt as _, checkbox::Checkbox, h_flex,
+    Disableable, Icon, IconName, Sizable as _, WindowExt as _,
+    checkbox::Checkbox,
+    h_flex,
     input::{Input, InputEvent, InputState, TextareaState},
     menu::{DropdownMenu as _, PopupMenuItem},
     v_flex,
@@ -392,7 +395,14 @@ impl RoutinesDialog {
         );
     }
 
-    fn act(&mut self, id: String, method: Method, suffix: &str, body: Option<Value>, cx: &mut Context<Self>) {
+    fn act(
+        &mut self,
+        id: String,
+        method: Method,
+        suffix: &str,
+        body: Option<Value>,
+        cx: &mut Context<Self>,
+    ) {
         if self.busy_id.is_some() {
             return;
         }
@@ -423,14 +433,22 @@ impl RoutinesDialog {
 }
 
 fn text(value: impl Into<SharedString>, size: gpui::Pixels, color: gpui::Hsla) -> gpui::Div {
-    div().text_size(size).line_height(px(if size == TYPE_MICRO { 16.0 } else { 18.0 })).text_color(color).child(value.into())
+    div()
+        .text_size(size)
+        .line_height(px(if size == TYPE_MICRO { 16.0 } else { 18.0 }))
+        .text_color(color)
+        .child(value.into())
 }
 
 fn error_line(message: &str, rush: &RushTheme) -> AnyElement {
     h_flex()
         .gap_1p5()
         .items_start()
-        .child(Icon::new(IconName::CircleX).size(px(14.0)).text_color(rush.danger))
+        .child(
+            Icon::new(IconName::CircleX)
+                .size(px(14.0))
+                .text_color(rush.danger),
+        )
         .child(text(message.to_owned(), TYPE_MICRO, rush.danger))
         .into_any_element()
 }
@@ -462,19 +480,21 @@ impl RoutinesDialog {
                 let entity = entity.clone();
                 let selected = self.draft.model_tier.clone();
                 move |menu, _, _| {
-                    MODEL_TIERS.iter().fold(menu.min_w(px(160.0)), |menu, (value, label)| {
-                        let entity = entity.clone();
-                        menu.item(
-                            PopupMenuItem::new(*label)
-                                .checked(*value == selected)
-                                .on_click(move |_, _, cx| {
-                                    entity.update(cx, |this, cx| {
-                                        this.draft.model_tier = (*value).to_owned();
-                                        cx.notify();
-                                    });
-                                }),
-                        )
-                    })
+                    MODEL_TIERS
+                        .iter()
+                        .fold(menu.min_w(px(160.0)), |menu, (value, label)| {
+                            let entity = entity.clone();
+                            menu.item(
+                                PopupMenuItem::new(*label)
+                                    .checked(*value == selected)
+                                    .on_click(move |_, _, cx| {
+                                        entity.update(cx, |this, cx| {
+                                            this.draft.model_tier = (*value).to_owned();
+                                            cx.notify();
+                                        });
+                                    }),
+                            )
+                        })
                 }
             });
 
@@ -486,20 +506,22 @@ impl RoutinesDialog {
                 let entity = entity.clone();
                 let selected = self.draft.cadence;
                 move |menu, _, _| {
-                    Cadence::ALL.iter().fold(menu.min_w(px(180.0)), |menu, cadence| {
-                        let entity = entity.clone();
-                        let cadence = *cadence;
-                        menu.item(
-                            PopupMenuItem::new(cadence.label())
-                                .checked(cadence == selected)
-                                .on_click(move |_, _, cx| {
-                                    entity.update(cx, |this, cx| {
-                                        this.draft.cadence = cadence;
-                                        cx.notify();
-                                    });
-                                }),
-                        )
-                    })
+                    Cadence::ALL
+                        .iter()
+                        .fold(menu.min_w(px(180.0)), |menu, cadence| {
+                            let entity = entity.clone();
+                            let cadence = *cadence;
+                            menu.item(
+                                PopupMenuItem::new(cadence.label())
+                                    .checked(cadence == selected)
+                                    .on_click(move |_, _, cx| {
+                                        entity.update(cx, |this, cx| {
+                                            this.draft.cadence = cadence;
+                                            cx.notify();
+                                        });
+                                    }),
+                            )
+                        })
                 }
             });
 
@@ -569,8 +591,19 @@ impl RoutinesDialog {
                     .w_full()
                     .gap_3()
                     .items_end()
-                    .child(field("Routine name", field_control(Input::new(&self.name_input)), rush).flex_1())
-                    .child(field("Model tier", h_flex().child(tier_menu), rush).flex_shrink_0().w(px(150.0))),
+                    .child(
+                        field(
+                            "Routine name",
+                            field_control(Input::new(&self.name_input)),
+                            rush,
+                        )
+                        .flex_1(),
+                    )
+                    .child(
+                        field("Model tier", h_flex().child(tier_menu), rush)
+                            .flex_shrink_0()
+                            .w(px(150.0)),
+                    ),
             )
             .child(
                 h_flex()
@@ -579,12 +612,18 @@ impl RoutinesDialog {
                     .items_end()
                     // Menu triggers keep their own width, label at the start, not stretched and centred.
                     .child(field("Cadence", h_flex().child(cadence_menu), rush).flex_1())
-                    .child(field("Timezone", timezone, rush).flex_shrink_0().w(px(150.0))),
+                    .child(
+                        field("Timezone", timezone, rush)
+                            .flex_shrink_0()
+                            .w(px(150.0)),
+                    ),
             )
             .child(schedule)
             .child(field("Prompt", field_area(&self.prompt_input), rush))
             .child(quiet)
-            .when_some(self.form_error.as_deref(), |this, err| this.child(error_line(err, rush)))
+            .when_some(self.form_error.as_deref(), |this, err| {
+                this.child(error_line(err, rush))
+            })
             .child(
                 h_flex()
                     .w_full()
@@ -618,14 +657,25 @@ impl RoutinesDialog {
             .into_any_element()
     }
 
-    fn render_routine(&self, routine: &RoutineLoop, ix: usize, rush: &RushTheme, cx: &mut Context<Self>) -> AnyElement {
+    fn render_routine(
+        &self,
+        routine: &RoutineLoop,
+        ix: usize,
+        rush: &RushTheme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let busy = self.busy_id.is_some();
         let confirming = self.confirm_delete.as_deref() == Some(routine.id.as_str());
         let history = self.history_open.as_deref() == Some(routine.id.as_str());
 
         let mut meta = vec![
             schedule_label(routine),
-            if routine.enabled { "Enabled" } else { "Disabled" }.to_owned(),
+            if routine.enabled {
+                "Enabled"
+            } else {
+                "Disabled"
+            }
+            .to_owned(),
         ];
         if routine.quiet_if_empty {
             meta.push("Quiet if empty".to_owned());
@@ -661,7 +711,9 @@ impl RoutinesDialog {
                     .disabled(busy)
                     .on_click(cx.listener({
                         let id = id.clone();
-                        move |this, _, window, cx| this.open_form(Form::Edit(id.clone()), window, cx)
+                        move |this, _, window, cx| {
+                            this.open_form(Form::Edit(id.clone()), window, cx)
+                        }
                     })),
             )
             .child(
@@ -757,16 +809,23 @@ impl RoutinesDialog {
                         .gap_3()
                         .items_start()
                         .child(
-                            text(status_label(&run.status), TYPE_MICRO, if run.status == "failed" {
-                                rush.danger
-                            } else {
-                                rush.text
-                            })
+                            text(
+                                status_label(&run.status),
+                                TYPE_MICRO,
+                                if run.status == "failed" {
+                                    rush.danger
+                                } else {
+                                    rush.text
+                                },
+                            )
                             .w(px(150.0))
                             .flex_shrink_0(),
                         )
                         .child(text(detail, TYPE_MICRO, rush.text_muted).flex_1().min_w_0())
-                        .child(text(format_stamp(&run.started_at), TYPE_MICRO, rush.text_subtle).flex_shrink_0())
+                        .child(
+                            text(format_stamp(&run.started_at), TYPE_MICRO, rush.text_subtle)
+                                .flex_shrink_0(),
+                        )
                 }))
                 .into_any_element(),
         });
@@ -784,9 +843,13 @@ impl RoutinesDialog {
             .when(!stamps.is_empty(), |this| {
                 this.child(text(stamps.join(" · "), TYPE_MICRO, rush.text_subtle))
             })
-            .when_some(routine.last_error.as_deref().filter(|e| !e.trim().is_empty()), |this, err| {
-                this.child(text(err.to_owned(), TYPE_MICRO, rush.danger))
-            })
+            .when_some(
+                routine
+                    .last_error
+                    .as_deref()
+                    .filter(|e| !e.trim().is_empty()),
+                |this, err| this.child(text(err.to_owned(), TYPE_MICRO, rush.danger)),
+            )
             .child(div().pt_1().child(actions))
             .when_some(runs, |this, runs| this.child(div().pt_1().child(runs)))
             .into_any_element()
@@ -825,7 +888,11 @@ impl Render for RoutinesDialog {
                     })),
             );
 
-        let mut body = v_flex().w_full().gap_3().text_size(TYPE_SECONDARY).child(header);
+        let mut body = v_flex()
+            .w_full()
+            .gap_3()
+            .text_size(TYPE_SECONDARY)
+            .child(header);
         if form_open {
             body = body.child(self.render_form(&rush, cx));
         }
@@ -837,7 +904,10 @@ impl Render for RoutinesDialog {
             None => text("Loading routines…", TYPE_MICRO, rush.text_muted).into_any_element(),
             Some(Err(err)) => v_flex()
                 .gap_2()
-                .child(error_line(&format!("Unable to load routines: {err}"), &rush))
+                .child(error_line(
+                    &format!("Unable to load routines: {err}"),
+                    &rush,
+                ))
                 .child(
                     secondary_button("routine-retry")
                         .small()

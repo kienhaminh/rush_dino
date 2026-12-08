@@ -205,17 +205,13 @@ pub fn evaluate_trial(case: &GoldenCase, trial: usize, obs: &TrialObservation) -
     if !obs.ended_cleanly {
         failures.push("turn did not finish with a clean reply".to_owned());
     }
-    let skill_unchanged = !obs.skill_sha256_before.is_empty()
-        && obs.skill_sha256_before == obs.skill_sha256_after;
+    let skill_unchanged =
+        !obs.skill_sha256_before.is_empty() && obs.skill_sha256_before == obs.skill_sha256_after;
     if !skill_unchanged {
         failures.push("skill file sha256 changed during trial".to_owned());
     }
     if let Some(req_skill) = case.assertions.must_load_skill.as_deref() {
-        if !obs
-            .loaded_skills
-            .iter()
-            .any(|loaded| loaded == req_skill)
-        {
+        if !obs.loaded_skills.iter().any(|loaded| loaded == req_skill) {
             failures.push(format!("expected skill `{req_skill}` to be loaded"));
         }
     }
@@ -353,9 +349,10 @@ pub fn evaluate_promotion_gate(
             CaseKind::Core | CaseKind::NearMiss | CaseKind::Invariant
         ) && base_res.passed
         {
-            let cand_failed = candidate.results.iter().any(|c| {
-                c.case_id == base_res.case_id && c.trial == base_res.trial && !c.passed
-            });
+            let cand_failed = candidate
+                .results
+                .iter()
+                .any(|c| c.case_id == base_res.case_id && c.trial == base_res.trial && !c.passed);
             if cand_failed {
                 reasons.push(format!(
                     "regression on case `{}` trial {}",

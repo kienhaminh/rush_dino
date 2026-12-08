@@ -19,11 +19,7 @@ fn pending_oauth_store_takes_fresh_sessions_and_drops_expired_ones() {
         let created_at = std::time::Instant::now();
         store.insert(
             "session-1".to_owned(),
-            PendingOAuthSession::from_login(
-                "profile-1".to_owned(),
-                pending_login(),
-                created_at,
-            ),
+            PendingOAuthSession::from_login("profile-1".to_owned(), pending_login(), created_at),
         );
 
         let session = store.take_if_fresh(
@@ -47,11 +43,7 @@ fn pending_oauth_store_bounds_outcomes_and_handles_clock_skew() {
     let created_at = std::time::Instant::now();
     store.insert(
         "skew".to_owned(),
-        PendingOAuthSession::from_login(
-            "profile-1".to_owned(),
-            pending_login(),
-            created_at,
-        ),
+        PendingOAuthSession::from_login("profile-1".to_owned(), pending_login(), created_at),
     );
     // Earlier timestamp must not panic and must not silently treat session as expired.
     let session = store.take_if_fresh(
