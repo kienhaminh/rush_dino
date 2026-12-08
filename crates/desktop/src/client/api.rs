@@ -607,6 +607,11 @@ impl ApiClient {
         self.get("/api/agents/main").await
     }
 
+    pub async fn rename_main_bot(&self, display_name: &str) -> Result<AgentSummary, ApiError> {
+        let body = json!({ "name": "main", "displayName": display_name });
+        self.post_json("/api/agents", Some(&body)).await
+    }
+
     pub async fn persist_agent(
         &self,
         request: &PersistAgentRequest,

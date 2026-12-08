@@ -157,7 +157,7 @@ pub struct AppState {
     /// Bot whose avatar save is in flight; picker controls stay locked until it completes.
     pub avatar_saving: Option<String>,
     pub avatar_error: Option<(String, String)>,
-    avatar_save_generation: u64,
+    roster_edit_generation: u64,
     setup_catalog_loading: bool,
     setup_catalog_loaded_at: Option<std::time::Instant>,
     last_feed_metadata_refresh: Option<std::time::Instant>,
@@ -319,7 +319,7 @@ impl AppState {
             setup_saving: None,
             avatar_saving: None,
             avatar_error: None,
-            avatar_save_generation: 0,
+            roster_edit_generation: 0,
             setup_catalog_loading: false,
             setup_catalog_loaded_at: None,
             last_feed_metadata_refresh: None,
@@ -614,7 +614,7 @@ impl AppState {
         self.setup_saving = None;
         self.avatar_saving = None;
         self.avatar_error = None;
-        self.avatar_save_generation = self.avatar_save_generation.wrapping_add(1);
+        self.roster_edit_generation = self.roster_edit_generation.wrapping_add(1);
         self.setup_catalog_loading = false;
         self.setup_catalog_loaded_at = None;
         self.last_feed_metadata_refresh = None;
@@ -889,6 +889,19 @@ impl AppState {
         );
     }
 
+    /// Apply the confirmed name immediately and discard roster reads issued before the rename.
+    pub(crate) fn apply_main_name(&mut self, updated: AgentSummary, cx: &mut Context<Self>) {
+        self.roster_edit_generation = self.roster_edit_generation.wrapping_add(1);
+        if let Some(main) = self.agents.iter_mut().find(|a| a.id == "main") {
+            main.name = updated.name;
+        } else {
+            self.agents.insert(0, updated);
+        }
+        self.agents_version = self.agents_version.wrapping_add(1);
+        self.refresh_agents(cx);
+        cx.notify();
+    }
+
     /// Persists one full avatar specification, keeping the target stable across selection changes.
     pub fn update_bot_avatar(
         &mut self,
@@ -906,7 +919,7 @@ impl AppState {
         };
         self.avatar_saving = Some(bot_id.clone());
         self.avatar_error = None;
-        self.avatar_save_generation = self.avatar_save_generation.wrapping_add(1);
+        self.roster_edit_generation = self.roster_edit_generation.wrapping_add(1);
         let conn_gen = self.connection_generation;
         cx.notify();
         let target = bot_id.clone();
@@ -918,7 +931,7 @@ impl AppState {
                     return;
                 }
                 state.avatar_saving = None;
-                state.avatar_save_generation = state.avatar_save_generation.wrapping_add(1);
+                state.roster_edit_generation = state.roster_edit_generation.wrapping_add(1);
                 match result {
                     Ok(updated) if updated.id == target => {
                         if let Some(agent) = state.agents.iter_mut().find(|agent| agent.id == target)
@@ -1165,7 +1178,7 @@ impl AppState {
             return;
         };
         let conn_gen = self.connection_generation;
-        let avatar_gen = self.avatar_save_generation;
+        let edit_generation = self.roster_edit_generation;
         self.spawn_tokio(
             cx,
             async move {
@@ -1184,7 +1197,7 @@ impl AppState {
             },
             move |state, result, _| {
                 if state.connection_generation != conn_gen
-                    || state.avatar_save_generation != avatar_gen
+                    || state.roster_edit_generation != edit_generation
                 {
                     return;
                 }

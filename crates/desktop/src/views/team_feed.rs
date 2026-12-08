@@ -59,7 +59,7 @@ pub(crate) struct FeedData {
     pub requests: Vec<InputRequest>,
     pub working: bool,
     pub loaded: bool,
-    pub empty: &'static str,
+    pub empty: String,
 }
 
 /// The feed rows, scrolled to the bottom when they grow.
@@ -123,7 +123,7 @@ pub(crate) fn render_feed<V: FeedHost>(
                 .py_8()
                 .text_size(TYPE_SECONDARY)
                 .text_color(rush.text_muted)
-                .child(if loaded { empty } else { "Loading the thread…" })
+                .child(if loaded { empty } else { "Loading the thread…".to_owned() })
                 .into_any_element(),
         );
     }
@@ -277,7 +277,7 @@ fn dino_message<V: FeedHost>(
     let host = cx.entity().downgrade();
     v_flex()
         .gap_1()
-        .child(speaker("main", "Dino".to_owned(), None, time, agents, rush, cx))
+        .child(speaker("main", crate::models::agent_display_name("main", agents).to_owned(), None, time, agents, rush, cx))
         .child(
             div()
                 .pl(px(28.0))

@@ -60,7 +60,7 @@ fn window_point(click: ClickAt, width: f32, height: f32) -> gpui::Point<gpui::Pi
 
 /// Scenes whose steps must end where they started (a blocked key, or search opened, cleared
 /// and hidden again), so no "no visible effect" warning for them.
-const EXPECTED_NO_EFFECT: &[&str] = &["telegram_dialog_busy_escape", "brain_search_hidden"];
+const EXPECTED_NO_EFFECT: &[&str] = &["telegram_dialog_busy_escape", "telegram_dialog_overview_enter", "brain_search_hidden"];
 
 struct Scene {
     name: &'static str,
@@ -249,7 +249,12 @@ fn scenes() -> Vec<Scene> {
         // A request in flight: Escape must not close the dialog.
         steps_scene("telegram_dialog_busy_escape", setup_telegram_busy, Some(TELEGRAM_CONNECT), &[], Some("escape")),
         click_scene("telegram_dialog_load_error", setup_telegram_load_error, TELEGRAM_CONNECT),
-        steps_scene("telegram_dialog_disconnect_confirm", setup_telegram_connected, Some(TELEGRAM_CONNECT), &[TELEGRAM_DISCONNECT], None),
+        steps_scene("telegram_dialog_manage_menu", setup_telegram_connected, Some(TELEGRAM_CONNECT), &[TELEGRAM_MANAGE], None),
+        steps_scene("telegram_dialog_disconnect_confirm", setup_telegram_connected, Some(TELEGRAM_CONNECT), &[TELEGRAM_MANAGE, TELEGRAM_DISCONNECT], None),
+        steps_scene("telegram_dialog_replace", setup_telegram_connected, Some(TELEGRAM_CONNECT), &[TELEGRAM_MANAGE, TELEGRAM_REPLACE], None),
+        steps_scene("telegram_dialog_replace_cancel", setup_telegram_connected, Some(TELEGRAM_CONNECT), &[TELEGRAM_MANAGE, TELEGRAM_REPLACE, TELEGRAM_CANCEL], None),
+        click_scene("telegram_dialog_pairing_expired", setup_telegram_pairing_expired, TELEGRAM_CONNECT),
+        steps_scene("telegram_dialog_overview_enter", setup_telegram_connected, Some(TELEGRAM_CONNECT), &[], Some("enter")),
         Scene { small: true, ..click_scene("telegram_dialog_pairing_small", setup_telegram_pairing, TELEGRAM_CONNECT) },
         // Enter right after opening, empty field: validates in place, dialog stays open.
         steps_scene("telegram_dialog_enter_empty", setup_telegram_disconnected, Some(TELEGRAM_CONNECT), &[], Some("enter")),
@@ -1447,8 +1452,19 @@ fn setup_telegram_pairing(_: &mut AppState) {
     })));
 }
 
-/// Disconnect in the connected dialog (480 px, centred).
-const TELEGRAM_DISCONNECT: ClickAt = |w, _| (w / 2.0 + 78.0, 300.0);
+// Dialog menu and footer targets, relative to the 420 px centered dialog.
+const TELEGRAM_MANAGE: ClickAt = |w, h| (w / 2.0 - 125.0, h / 2.0 + 41.0);
+const TELEGRAM_REPLACE: ClickAt = |w, h| (w / 2.0 - 120.0, h / 2.0 + 74.0);
+const TELEGRAM_DISCONNECT: ClickAt = |w, h| (w / 2.0 - 120.0, h / 2.0 + 138.0);
+const TELEGRAM_CANCEL: ClickAt = |w, h| (w / 2.0 + 80.0, h / 2.0 + 59.0);
+
+fn setup_telegram_pairing_expired(_: &mut AppState) {
+    telegram_snapshot::set(Some(json!({
+        "botId": "main", "connected": false, "state": "pairing",
+        "botUsername": "rushdino_dino_bot", "paired": false,
+        "tokenConfigured": true,
+    })));
+}
 
 fn setup_telegram_busy(_: &mut AppState) {
     telegram_snapshot::set(Some(json!({

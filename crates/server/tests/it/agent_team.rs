@@ -748,7 +748,7 @@ async fn http_rejects_caller_tokens_while_in_process_memory_and_messaging_work()
 #[tokio::test]
 async fn main_bot_is_readable_and_editable_in_db_and_protected_from_deletion() {
     let home = std::env::temp_dir().join(format!("rushdino-main-bot-{}", uuid::Uuid::new_v4()));
-    let app = create_test_app(&home).await;
+    let (app, state) = create_test_app_with_state(&home).await;
 
     let response = app
         .clone()
@@ -766,6 +766,38 @@ async fn main_bot_is_readable_and_editable_in_db_and_protected_from_deletion() {
     let main_bot: Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(main_bot["id"], "main");
     assert_eq!(main_bot["name"], "Dino");
+
+    let (status, renamed) = send_json(
+        &app,
+        Method::POST,
+        "/api/agents",
+        json!({ "name": "main", "displayName": "Dino Prime" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{renamed}");
+    assert_eq!(renamed["id"], "main");
+    assert_eq!(renamed["name"], "Dino Prime");
+    for key in [
+        "description",
+        "systemPrompt",
+        "rules",
+        "avatar",
+        "model",
+        "inboxEnabled",
+    ] {
+        assert_eq!(renamed[key], main_bot[key], "{key} changed during rename");
+    }
+    let (_, fetched) = send_json(&app, Method::GET, "/api/agents/main", json!({})).await;
+    assert_eq!(fetched["name"], "Dino Prime");
+    let reloaded = rushdino_agent::AgentManager::with_pool(state.pool(), home.join("agents"));
+    reloaded.hydrate().await.unwrap();
+    let persisted = reloaded.get_main();
+    assert_eq!(persisted.name, "main");
+    assert_eq!(persisted.display_name.as_deref(), Some("Dino Prime"));
+    assert_eq!(
+        persisted.system_prompt,
+        main_bot["systemPrompt"].as_str().unwrap()
+    );
 
     let (status, updated) = send_json(
         &app,

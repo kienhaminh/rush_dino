@@ -1,6 +1,14 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+/// Resolve an agent's current display name while preserving its stable routing ID.
+pub fn agent_display_name<'a>(id: &'a str, agents: &'a [AgentSummary]) -> &'a str {
+    agents.iter().find(|agent| agent.id == id)
+        .map(|agent| agent.name.trim())
+        .filter(|name| !name.is_empty())
+        .unwrap_or(if id == "main" { "Dino" } else { id })
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AgentMood {

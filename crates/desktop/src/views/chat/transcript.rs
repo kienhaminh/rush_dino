@@ -1356,14 +1356,16 @@ fn render_transcript_header(
                         false,
                     )
                 })
-                .child(
-                    div()
-                        .text_size(TYPE_HEADLINE)
-                        .line_height(px(16.0))
-                        .font_weight(gpui::FontWeight::MEDIUM)
-                        .text_color(rush.text)
-                        .child(bot_name.to_owned()),
-                )
+                .child({
+                    let label = div().min_w_0().truncate().text_size(TYPE_HEADLINE)
+                        .line_height(px(16.0)).font_weight(gpui::FontWeight::MEDIUM)
+                        .text_color(rush.text).child(bot_name.to_owned());
+                    if bot_id == "main" {
+                        super::main_name::editable_name("header-rename-main", label, view.app_state().clone())
+                    } else {
+                        label
+                    }
+                })
                 .when(!inspector_open, |this| {
                     this.child(
                         div()

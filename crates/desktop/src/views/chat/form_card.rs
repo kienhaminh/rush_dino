@@ -8,7 +8,7 @@ use gpui_component::{
     Disableable as _,
     checkbox::Checkbox,
     h_flex,
-    input::{Input, Textarea},
+    input::Input,
     v_flex,
 };
 use serde_json::Value;
@@ -145,7 +145,7 @@ fn render_form_field(
         }
         InputFieldType::Textarea => {
             if let Some(ta) = draft.form_textareas.get(&field.name) {
-                field_area(Textarea::new(ta)).into_any_element()
+                field_area(ta).into_any_element()
             } else {
                 div().into_any_element()
             }

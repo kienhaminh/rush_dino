@@ -36,7 +36,7 @@ use gpui::{
 };
 use gpui_component::{
     Disableable, Icon, IconName, Sizable as _, WindowExt as _, checkbox::Checkbox, h_flex,
-    input::{Input, InputEvent, InputState, Textarea, TextareaState},
+    input::{Input, InputEvent, InputState, TextareaState},
     menu::{DropdownMenu as _, PopupMenuItem},
     v_flex,
 };
@@ -582,7 +582,7 @@ impl RoutinesDialog {
                     .child(field("Timezone", timezone, rush).flex_shrink_0().w(px(150.0))),
             )
             .child(schedule)
-            .child(field("Prompt", field_area(Textarea::new(&self.prompt_input)), rush))
+            .child(field("Prompt", field_area(&self.prompt_input), rush))
             .child(quiet)
             .when_some(self.form_error.as_deref(), |this, err| this.child(error_line(err, rush)))
             .child(

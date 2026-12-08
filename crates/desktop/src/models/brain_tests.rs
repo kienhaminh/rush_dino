@@ -640,9 +640,9 @@ fn staged_memory_and_learning_helpers_format_cleanly() {
     assert_eq!(entries.len(), 1);
     assert!(entries[0].staged);
     assert_eq!(record_scope_key(&staged), "agent:coder");
-    assert_eq!(scope_display("main"), "Dino");
-    assert_eq!(scope_display("agent:coder"), "Bot: coder");
-    assert_eq!(scope_display("skill:code-review"), "Skill: code-review");
+    assert_eq!(scope_display("main", "Rex"), "Rex");
+    assert_eq!(scope_display("agent:coder", "Rex"), "Bot: coder");
+    assert_eq!(scope_display("skill:code-review", "Rex"), "Skill: code-review");
 
     let proposals = vec![
         SkillProposal {

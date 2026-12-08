@@ -13,8 +13,8 @@ use gpui_component::{
 
 use crate::models::{InputFieldSpec, InputFieldType, InputRequest};
 use crate::theme::{
-    RADIUS_LG, RADIUS_MD, RADIUS_PILL, RADIUS_XS, RushTheme, TYPE_BODY, TYPE_SECONDARY,
-    ghost_button, primary_button, secondary_button,
+    EmbeddedField, RADIUS_LG, RADIUS_MD, RADIUS_PILL, RADIUS_XS, RushTheme, TYPE_BODY,
+    TYPE_SECONDARY, field_control, ghost_button, primary_button, secondary_button,
 };
 use crate::views::chat::form_card::render_form_card;
 use crate::views::chat::helpers::{
@@ -302,7 +302,10 @@ fn render_question_card(
                     div()
                         .flex_1()
                         .min_w_0()
-                        .child(Input::new(input).small().appearance(false).px_0()),
+                        .child(EmbeddedField::new(
+                            field_control(Input::new(input)).appearance(false).rounded(RADIUS_XS),
+                            input.clone(),
+                        )),
                 ),
             )
         })

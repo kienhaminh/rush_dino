@@ -75,6 +75,8 @@ fn answers_open_questions_by_shape() {
 fn names_bots() {
     let names: HashMap<String, String> = [("designer".to_owned(), "Designer".to_owned())].into();
     assert_eq!(bot_name("main", &names), "Dino");
+    let renamed = [("main".to_owned(), "Rex".to_owned())].into();
+    assert_eq!(bot_name("main", &renamed), "Rex");
     assert_eq!(bot_name("designer", &names), "Designer");
     assert_eq!(bot_name("x", &names), "x");
 }

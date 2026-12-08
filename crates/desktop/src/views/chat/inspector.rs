@@ -150,14 +150,16 @@ pub fn render_inspector(
                             .pt(px(64.0))
                             .pb_1()
                             .child(avatar_picker(view.app_state().clone(), agent.as_ref(), &active_bot_id, INSPECTOR_AVATAR_SIZE, cx))
-                            .child(
-                                div()
-                                    .text_size(TYPE_HEADLINE)
-                                    .line_height(px(22.0))
-                                    .font_weight(gpui::FontWeight::MEDIUM)
-                                    .text_color(rush.text)
-                                    .child(bot_name.clone()),
-                            ),
+                            .child({
+                                let label = div().min_w_0().truncate().text_size(TYPE_HEADLINE)
+                                    .line_height(px(22.0)).font_weight(gpui::FontWeight::MEDIUM)
+                                    .text_color(rush.text).child(bot_name.clone());
+                                if active_bot_id == "main" {
+                                    super::main_name::editable_name("info-rename-main", label, view.app_state().clone())
+                                } else {
+                                    label
+                                }
+                            }),
                     )
                     .child(inspector_section(
                         "Work",
@@ -594,7 +596,7 @@ fn is_main_id(id: &str) -> bool {
 /// Bot display name for a task assignee (`main` is Dino).
 fn agent_display_name(agents: &[crate::models::AgentSummary], id: &str) -> String {
     if is_main_id(id) {
-        return "Dino".to_owned();
+        return crate::models::agent_display_name(id, agents).to_owned();
     }
     agents
         .iter()
