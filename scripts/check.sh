@@ -1,0 +1,189 @@
+#!/usr/bin/env bash
+# The pre-merge gate: run it before merging into dev, or ask for it on a branch.
+#
+#   scripts/check.sh [fast|full] [--base <ref>]
+#
+# fast (default, a few minutes on the Mac with a warm target/):
+#   rustfmt check (workspace and desktop), workspace clippy with -D warnings, repo_rules,
+#   then tests for what changed since the merge base with --base (default origin/dev):
+#   each changed workspace crate, the desktop crate (clippy and tests) and scripts/tests.
+#   A change to Cargo.toml, Cargo.lock or rust-toolchain.toml tests the whole workspace.
+# full (nightly or on demand): everything in fast, plus every workspace test, desktop clippy
+#   and tests, script tests and syntax, whatever changed, and a dead code report (never fails).
+#
+# Every step runs even after one fails; the summary lists what failed and the exit code is
+# non-zero. Tests get a disposable RUSHDINO_HOME, so nothing here reads or writes ~/.rushdino.
+set -uo pipefail
+
+level=fast base=""
+while (($#)); do
+  case "$1" in
+    fast | full) level="$1"; shift ;;
+    --base) base="${2:?--base needs a ref}"; shift 2 ;;
+    -h | --help) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    *) printf 'check: unexpected argument: %s\n' "$1" >&2; exit 2 ;;
+  esac
+done
+
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
+cd "$root" || exit 2
+
+# Tests make their own temp homes; this keeps a test that forgets away from the real one.
+check_home="$(mktemp -d "${TMPDIR:-/tmp}/rushdino-check-home.XXXXXX")"
+trap 'rm -rf "$check_home"' EXIT
+export RUSHDINO_HOME="$check_home"
+
+# Like scripts/dev-build.sh: a machine config that names sccache must not break the build where
+# sccache is not installed.
+if [[ -z "${RUSTC_WRAPPER+set}" ]] && ! command -v sccache >/dev/null; then
+  export RUSTC_WRAPPER=""
+fi
+
+passed=() failed=() skipped=()
+started=$SECONDS
+
+step() {
+  local name="$1" t0=$SECONDS
+  shift
+  printf '\n==> %s\n' "$name"
+  if "$@"; then
+    passed+=("$name ($((SECONDS - t0))s)")
+  else
+    failed+=("$name ($((SECONDS - t0))s)")
+    printf '!!! %s failed\n' "$name"
+  fi
+}
+
+skip() {
+  skipped+=("$1: $2")
+}
+
+in_desktop() {
+  (cd crates/desktop && "$@")
+}
+
+# --- What changed --------------------------------------------------------------------------
+
+if [[ -z "$base" ]]; then
+  base=origin/dev
+  git rev-parse --verify --quiet "$base^{commit}" >/dev/null || base=dev
+fi
+if ! merge_base="$(git merge-base HEAD "$base" 2>/dev/null)"; then
+  printf 'check: no merge base with %s; checking everything\n' "$base" >&2
+  level=full
+fi
+
+changed_files() {
+  git diff --name-only "$merge_base"
+  git ls-files --others --exclude-standard
+}
+
+# Bash 3.2 (macOS /bin/bash): no associative arrays, and "${a[@]}" of an empty array trips
+# `set -u`, so crate directories are a space-separated list.
+crate_dirs=" " all_workspace=0 desktop=0 scripts=0
+if [[ "$level" == full ]]; then
+  all_workspace=1 desktop=1 scripts=1
+else
+  while IFS= read -r path; do
+    case "$path" in
+      Cargo.toml | Cargo.lock | rust-toolchain.toml | clippy.toml) all_workspace=1 ;;
+      crates/desktop/*) desktop=1 ;;
+      crates/*/*)
+        dir="${path#crates/}"
+        dir="${dir%%/*}"
+        if [[ -f "crates/$dir/Cargo.toml" && "$crate_dirs" != *" $dir "* ]]; then
+          crate_dirs="$crate_dirs$dir "
+        fi
+        ;;
+      scripts/*) scripts=1 ;;
+    esac
+  done < <(changed_files | sort -u)
+fi
+
+packages=""
+for dir in $crate_dirs; do
+  name="$(sed -n 's/^name = "\(.*\)"$/\1/p' "crates/$dir/Cargo.toml" | head -n 1)"
+  [[ -n "$name" && "$name" != rushdino-workspace-hack ]] && packages="$packages $name"
+done
+packages="${packages# }"
+
+printf 'check: %s against %s (merge base %s)\n' "$level" "$base" "${merge_base:-none}"
+if ((all_workspace)); then
+  printf 'check: workspace tests: all crates\n'
+elif [[ -n "$packages" ]]; then
+  printf 'check: workspace tests: %s\n' "$packages"
+fi
+
+# --- Environment notes ---------------------------------------------------------------------
+
+git_version="$(git --version | sed -n 's/^git version \([0-9]*\)\.\([0-9]*\).*/\1 \2/p')"
+read -r git_major git_minor <<<"${git_version:-0 0}"
+if ((git_major < 2 || (git_major == 2 && git_minor < 44))); then
+  printf 'check: warning: git %s.%s is older than 2.44; Space git tests need --no-lazy-fetch\n' \
+    "$git_major" "$git_minor" >&2
+fi
+
+# --- Steps ---------------------------------------------------------------------------------
+
+step "rustfmt (workspace)" cargo fmt --all -- --check
+step "rustfmt (desktop)" in_desktop cargo fmt -- --check
+step "clippy (workspace)" cargo clippy --workspace --all-targets --locked -- -D warnings
+step "repo rules" cargo test --locked -p rushdino-common --test repo_rules
+
+# Server integration tests start the shipped server through target/debug/rushdino; build it
+# first so they never run an older binary left in target/.
+build_cli() {
+  cargo build --locked -p rushdino-cli --bin rushdino
+}
+
+if ((all_workspace)); then
+  step "build CLI" build_cli
+  step "tests (workspace)" cargo test --locked --workspace --no-fail-fast
+elif [[ -n "$packages" ]]; then
+  [[ "$crate_dirs" == *" server "* ]] && step "build CLI" build_cli
+  # shellcheck disable=SC2046 # one -p per package name; names have no spaces
+  step "tests ($packages)" cargo test --locked --no-fail-fast $(printf -- '-p %s ' $packages)
+else
+  skip "workspace tests" "no workspace crate changed"
+fi
+
+if ((desktop)); then
+  step "clippy (desktop)" in_desktop cargo clippy --locked --all-targets -- -D warnings
+  step "tests (desktop)" in_desktop cargo test --locked --no-fail-fast
+else
+  skip "desktop clippy and tests" "crates/desktop did not change"
+fi
+
+script_syntax() {
+  local file ok=0
+  for file in scripts/*.sh scripts/*/*.sh deploy/railway/entrypoint.sh; do
+    bash -n "$file" || ok=1
+  done
+  return "$ok"
+}
+
+if ((scripts)); then
+  step "script tests" python3 -m unittest discover -s scripts/tests
+  step "script syntax" script_syntax
+else
+  skip "script tests" "scripts/ did not change"
+fi
+
+# Dead code is a report, not a gate: its findings need a decision (remove, or list as reviewed in
+# .config/deadcode.toml), and orphan-files reads target/, so it is exact only after full builds.
+if [[ "$level" == full ]]; then
+  printf '\n==> dead code (report only)\n'
+  if python3 scripts/deadcode.py; then
+    passed+=("dead code (report)")
+  else
+    skipped+=("dead code: findings above; not a gate failure")
+  fi
+fi
+
+# --- Summary -------------------------------------------------------------------------------
+
+printf '\n==> check %s summary (%ss)\n' "$level" "$((SECONDS - started))"
+for item in ${passed[@]+"${passed[@]}"}; do printf '  ok    %s\n' "$item"; done
+for item in ${skipped[@]+"${skipped[@]}"}; do printf '  skip  %s\n' "$item"; done
+for item in ${failed[@]+"${failed[@]}"}; do printf '  FAIL  %s\n' "$item"; done
+[[ -z "${failed[*]:-}" ]]
