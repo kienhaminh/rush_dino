@@ -730,4 +730,10 @@ async fn real_agent_browser_drives_a_page_in_its_own_tab() {
     assert_eq!(tabs().await, before + 1);
     service.shutdown().await;
     assert_eq!(tabs().await, before, "shutdown closes every bot tab");
+
+    // agent-browser keeps a small run dir per namespace; this test's namespace is throwaway.
+    if let Some(home) = dirs::home_dir() {
+        let namespace = home.join(".agent-browser/namespaces").join(&service.namespace);
+        let _ = std::fs::remove_dir_all(namespace);
+    }
 }
