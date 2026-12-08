@@ -41,22 +41,20 @@ fn token_is_trimmed_and_required() {
 }
 
 #[test]
-fn paired_line_prefers_the_username_then_the_chat() {
-    let mut s = status(json!({ "state": "connected", "paired": true, "tokenConfigured": true }));
-    assert_eq!(paired_line(&s), "Private DM paired");
-    s.allowed_chat_id = Some(42);
-    assert_eq!(paired_line(&s), "Chat ID 42");
+fn paired_line_names_the_user_without_exposing_a_chat_id() {
+    let mut s = status(json!({ "state": "connected", "paired": true, "tokenConfigured": true, "allowedChatId": 42 }));
+    assert_eq!(paired_line(&s), "Private chat paired");
     s.allowed_username = Some("operator".to_owned());
     assert_eq!(paired_line(&s), "Paired with @operator");
 }
 
 #[test]
-fn labels_follow_the_web_dialog() {
+fn labels_follow_the_connection_state() {
     assert_eq!(submit_label(false, false), "Connect");
     assert_eq!(submit_label(true, false), "Save token");
     assert_eq!(submit_label(true, true), "Connecting…");
     assert_eq!(pair_label(true, false), "Pair another chat");
-    assert_eq!(pair_label(false, false), "New code");
+    assert_eq!(pair_label(false, false), "Generate new code");
     assert_eq!(pair_label(false, true), "Generating…");
 }
 

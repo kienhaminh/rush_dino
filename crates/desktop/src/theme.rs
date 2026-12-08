@@ -847,6 +847,16 @@ pub fn sync_system_appearance(window: Option<&mut Window>, cx: &mut App) {
 // a `crate::ui` module once one exists.
 // ---------------------------------------------------------------------------
 
+/// Titles sharing a compact toolbar with window controls.
+pub fn toolbar_title<T: Styled>(element: T) -> T {
+    element.text_size(TYPE_HEADLINE).line_height(px(20.0)).font_weight(gpui::FontWeight::MEDIUM)
+}
+
+/// Headings introducing a group of related items.
+pub fn section_heading<T: Styled>(element: T) -> T {
+    element.text_size(TYPE_SECONDARY).line_height(px(18.0)).font_weight(gpui::FontWeight::MEDIUM)
+}
+
 /// Height of list and palette rows.
 pub const LIST_ROW_HEIGHT: Pixels = px(40.0);
 
