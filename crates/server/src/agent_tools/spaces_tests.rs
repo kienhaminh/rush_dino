@@ -40,6 +40,35 @@ fn args(action: SpaceAction, space_id: &str) -> SpaceArgs {
 }
 
 #[tokio::test]
+async fn a_home_chat_can_publish_generated_bytes_to_a_chosen_space() {
+    let (tool, _, _, home) = tool_with_two_spaces().await;
+    let space = tool.store.create("Report").await.unwrap();
+    let docs = home.path().join("runtime/documents/images");
+    std::fs::create_dir_all(&docs).unwrap();
+    let image = docs.join("figure.png");
+    let bytes = [0x89, 0x50, 0x4e, 0x47, 0, 0xff];
+    std::fs::write(&image, bytes).unwrap();
+    let ctx = ToolContext {
+        actor_id: "artist".into(),
+        ..Default::default()
+    };
+    let import = |path: &Path| SpaceArgs {
+        path: Some(path.to_string_lossy().into_owned()),
+        ..args(SpaceAction::ImportArtifact, &space.id)
+    };
+    let result = tool.call(&ctx, import(&image)).await.unwrap();
+    assert_eq!(result["entry"]["lastEditor"], "artist");
+    assert_eq!(
+        std::fs::read(Path::new(&space.path).join("figure.png")).unwrap(),
+        bytes
+    );
+    assert!(tool.call(&ctx, import(&image)).await.is_err());
+    let private = home.path().join("runtime/data.db");
+    assert!(tool.call(&ctx, import(&private)).await.is_err());
+    assert!(!Path::new(&space.path).join("data.db").exists());
+}
+
+#[tokio::test]
 async fn a_bot_writes_a_file_and_lists_it_as_a_result() {
     let (tool, album, _, _home) = tool_with_two_spaces().await;
     let ctx = ToolContext {

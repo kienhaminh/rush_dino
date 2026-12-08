@@ -17,7 +17,7 @@ pub struct ServerCoreToolContributor {
     pub channel_platforms: crate::channels::ChannelPlatformSlot,
     pub config_path: PathBuf,
     pub credentials_path: PathBuf,
-    /// The runtime home, kept out of every Space folder.
+    /// Runtime home containing managed Space storage and bot-generated documents.
     pub data_dir: PathBuf,
     pub effective_profile_id: Option<String>,
     pub effective_provider_kind: Option<Provider>,

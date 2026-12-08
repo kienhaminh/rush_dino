@@ -31,6 +31,7 @@ pub struct Space {
     pub id: String,
     pub name: String,
     pub path: String,
+    pub managed: bool,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -132,6 +133,7 @@ fn map_space(row: &sqlx::sqlite::SqliteRow) -> Result<Space> {
         id: row.try_get("id")?,
         name: row.try_get("name")?,
         path: row.try_get("path")?,
+        managed: row.try_get("managed")?,
         created_at: row.try_get("created_at")?,
         updated_at: row.try_get("updated_at")?,
     })
@@ -151,7 +153,7 @@ fn map_file(row: &sqlx::sqlite::SqliteRow) -> Result<SpaceFile> {
     })
 }
 
-const SPACE_COLUMNS: &str = "id, name, path, created_at, updated_at";
+const SPACE_COLUMNS: &str = "id, name, path, managed, created_at, updated_at";
 const FILE_COLUMNS: &str =
     "id, space_id, path, conversation_id, mission_id, created_at, updated_at";
 
@@ -223,6 +225,29 @@ impl SpaceStore {
     /// The Space's folder, checked again on every use: a folder moved or swapped since it was
     /// added never serves files or runs a turn.
     fn folder(&self, space: &Space) -> Result<PathBuf> {
+        if space.managed {
+            let id = Uuid::parse_str(&space.id)
+                .map_err(|_| AppError::Validation("invalid managed Space id".into()))?;
+            let expected = self
+                .data_dir
+                .canonicalize()?
+                .join("space-files")
+                .join(id.to_string());
+            let actual = expected.canonicalize().map_err(|err| match err.kind() {
+                std::io::ErrorKind::NotFound => AppError::Refused {
+                    kind: rushdino_common::RefusalKind::Invalid,
+                    code: "space_folder_missing",
+                    message: "This Space’s files are unavailable.".into(),
+                },
+                _ => err.into(),
+            })?;
+            if expected != Path::new(&space.path) || actual != expected || !expected.is_dir() {
+                return Err(AppError::Validation(
+                    "the managed Space storage is unavailable".into(),
+                ));
+            }
+            return Ok(expected);
+        }
         let folder =
             folders::validate_folder(&space.path, &self.data_dir, dirs::home_dir().as_deref())?;
         // The path was stored canonical, as mission folders are; a folder (or one above it)
@@ -255,6 +280,55 @@ impl SpaceStore {
     pub(crate) async fn get(&self, id: &str) -> Result<Space> {
         let mut conn = self.pool.acquire().await?;
         load_space(&mut conn, id).await
+    }
+
+    pub(crate) async fn id_for_folder(&self, folder: &Path) -> Result<String> {
+        let path = folder.canonicalize()?;
+        sqlx::query_scalar("SELECT id FROM spaces WHERE path = ?1")
+            .bind(path.to_string_lossy().as_ref())
+            .fetch_optional(self.pool.as_ref())
+            .await?
+            .ok_or_else(|| {
+                AppError::NotFound("the Space for this turn is no longer available".into())
+            })
+    }
+
+    /// A Space's name is a display label. Its storage and identity survive renames.
+    pub(crate) async fn create(&self, raw_name: &str) -> Result<Space> {
+        let name = raw_name.trim();
+        if name.is_empty() {
+            return Err(AppError::Validation("Space name is required".into()));
+        }
+        let parent = self.data_dir.canonicalize()?.join("space-files");
+        match std::fs::create_dir(&parent) {
+            Ok(()) => {}
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(err) => return Err(err.into()),
+        }
+        if parent.canonicalize()? != parent || !parent.is_dir() {
+            return Err(AppError::Validation(
+                "invalid managed Space storage directory".into(),
+            ));
+        }
+        let id = Uuid::new_v4().to_string();
+        let path = parent.join(&id);
+        let mut tx = self.pool.begin().await?;
+        sqlx::query(
+            "INSERT INTO spaces (id, name, path, managed, created_at, updated_at) VALUES (?1, ?2, ?3, 1, ?4, ?4)",
+        )
+        .bind(&id)
+        .bind(name)
+        .bind(path.to_string_lossy().as_ref())
+        .bind(now_iso())
+        .execute(&mut *tx)
+        .await?;
+        let space = load_space(&mut tx, &id).await?;
+        std::fs::create_dir(&path)?;
+        if let Err(err) = tx.commit().await {
+            let _ = std::fs::remove_dir(&path);
+            return Err(err.into());
+        }
+        Ok(space)
     }
 
     /// Adds a folder as a Space (or renames it, when it is one already and a name is given).
@@ -337,7 +411,7 @@ impl SpaceStore {
     /// The Space's tree, each entry marked with who last wrote it through RushDino.
     pub(crate) async fn tree(&self, id: &str) -> Result<Value> {
         let (space, folder) = self.space_and_folder(id).await?;
-        let mut tree = files::list_tree(&folder).await?;
+        let mut tree = files::list_tree(&folder, !space.managed).await?;
         let editors: Vec<(String, String)> =
             sqlx::query_as("SELECT path, editor FROM space_edits WHERE space_id = ?1")
                 .bind(id)
@@ -362,6 +436,38 @@ impl SpaceStore {
                 .fetch_optional(self.pool.as_ref())
                 .await?;
         Ok(entry)
+    }
+
+    /// Publish an existing bot output without granting the bot the operator's file picker.
+    pub(crate) async fn import_artifact(
+        &self,
+        id: &str,
+        parent: &str,
+        source: &str,
+        workspace: Option<&Path>,
+        fenced: bool,
+        bot: &str,
+    ) -> Result<TreeEntry> {
+        let (_, dest) = self.space_and_folder(id).await?;
+        let runtime = self.data_dir.canonicalize()?;
+        let documents = runtime.join("documents");
+        let workspace = workspace.map(Path::canonicalize).transpose()?;
+        let base = workspace.as_deref().unwrap_or(&runtime);
+        let source = base.join(source).canonicalize()?;
+        let allowed = if !fenced && source.starts_with(&documents) {
+            documents
+        } else if let Some(workspace) =
+            workspace.filter(|w| !runtime.starts_with(w) && source.starts_with(w))
+        {
+            workspace
+        } else {
+            return Err(AppError::Validation(
+                "publish a file from the bot's workspace or generated documents".into(),
+            ));
+        };
+        let entry = files::copy_artifact(&dest, parent, source, allowed).await?;
+        self.record_edit(id, &entry.path, bot).await?;
+        self.with_editor(id, entry).await
     }
 
     async fn record_edit(&self, id: &str, path: &str, editor: &str) -> Result<()> {

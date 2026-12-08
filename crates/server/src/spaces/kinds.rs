@@ -46,17 +46,20 @@ impl FileKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum NewFileKind {
+    /// An empty file with the operator's exact filename.
+    File,
     Canvas,
     Song,
     Doc,
 }
 
 impl NewFileKind {
-    pub fn extension(self) -> &'static str {
+    pub fn extension(self) -> Option<&'static str> {
         match self {
-            Self::Canvas => "canvas",
-            Self::Song => "song",
-            Self::Doc => "md",
+            Self::File => None,
+            Self::Canvas => Some("canvas"),
+            Self::Song => Some("song"),
+            Self::Doc => Some("md"),
         }
     }
 }
@@ -125,7 +128,7 @@ fn kind_by_extension(path: &str) -> FileKind {
 
 /// `name` with the kind's extension added when it does not end with it already.
 pub fn with_extension(name: &str, kind: NewFileKind) -> String {
-    let ext = kind.extension();
+    let Some(ext) = kind.extension() else { return name.to_owned() };
     let suffix = format!(".{ext}");
     if name.to_ascii_lowercase().ends_with(&suffix) {
         name.to_owned()

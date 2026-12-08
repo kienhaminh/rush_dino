@@ -1,33 +1,34 @@
 ---
 title: "Spaces"
 sidebarTitle: "Overview"
-description: "Local folders the operator adds, holding files of many kinds; each opened file has its own team chat, and a Space lists what the bots made."
+description: "Named spaces for files and bot deliverables, with a team chat for each opened file."
 ---
 
-A Space is a real folder on the operator's machine that the operator adds to RushDino. It holds files of many kinds: canvases, songs, docs, code, text, images, PDFs and audio. Each file the operator opens gets its own team chat with Main and the bots, fenced to the Space folder. Coding and research happen in normal bot chats; what the bots make is saved as files into a Space and listed in its **Results**.
+A Space is a named place to organize work and keep the files the team produces. The operator can create an empty Space by name or link an existing folder. It holds files of many kinds: canvases, songs, docs, code, text, images, PDFs and audio. Each file the operator opens gets its own team chat with Main and the bots, fenced to the Space folder. Coding and research happen in normal bot chats; what the bots make is saved as files into a Space and listed in its **Results**.
 
-<Info>**Status:** Built on the server: Spaces and their folder validation, the file tree with kinds, reading and writing files, the operator's file operations (new folder, new canvas/song/doc, import, move or rename, trash), canvas pages and frames, one team chat per opened file, Results, presence, bot cursors, the `space` tool, `rushdino space`, and the one-time import of the old Space packages' data. The desktop's Spaces page and file windows are in [Desktop app](desktop-app.md). Not built: the songwriting checker and arrangement rules ([Music](music.md)).</Info>
+<Info>**Status:** Built on the server: managed Spaces and validated folder links, the file tree with kinds, reading and writing files, the operator's file operations (new folder, named file or template, import, move or rename, trash), canvas pages and frames, one team chat per opened file, Results, presence, bot cursors, the `space` tool, `rushdino space`, and the one-time import of the old Space packages' data. The desktop's Spaces page and file windows are in [Desktop app](desktop-app.md). Not built: the songwriting checker and arrangement rules ([Music](music.md)).</Info>
 
 ## Rules
 
-### A Space is a folder
+### Creating a Space
 
-- **Only the operator adds a Space** (`POST /api/spaces`, `rushdino space add <path>`). Adding a folder grants the bots write access to it. The path must be absolute (or `~/…`), name an existing directory, and is stored canonical; one folder is one Space. It may be neither the runtime home, inside it or one of its parents, nor the user's home folder or one of its parents. The Add Space picker (`GET /api/spaces/browse`) lists subfolders, hides the runtime home and marks protected folders not selectable.
-- **The folder is checked again on every use.** A folder moved or swapped since it was added serves no file and runs no turn.
+- **New Space** takes a name alone (`POST /api/spaces` with `{"name":"Research"}`, or `rushdino space create Research`). The server allocates an empty directory under `space-files/<space-id>` in its runtime home. Renaming a Space changes its label and preserves its ID, files, Results and chats.
+- **Link existing folder** keeps an existing directory in place (`POST /api/spaces`, `rushdino space add <path>`). Adding a folder grants the bots write access to it. The path must be absolute (or `~/…`), name an existing directory, and is stored canonical; one folder is one Space. It may be neither the runtime home, inside it or one of its parents, nor the user's home folder or one of its parents. The Add Space picker (`GET /api/spaces/browse`) lists subfolders, hides the runtime home and marks protected folders not selectable.
+- **The folder is checked again on every use.** A folder moved or swapped since it was added serves no file and runs no turn. When the folder is missing, the desktop keeps its saved Results visible and offers **Retry** and **Remove from RushDino**. Restoring the folder at its saved path makes its files available again on the next read.
 - **Removing a Space never touches the folder.** It deletes the Space's rows (opened files, Results, edit marks), retires every file's mission so running turns and their background processes stop, and keeps the files' conversations as chat history.
 - **Files stay on disk; rows are only an index.** RushDino keeps its own state inside a Space only in `.rushdino/` (the trash), which is never listed and never named by a request.
 
-Why: a Space is where the work already lives, so the operator opens and edits the same files with any other app, and nothing is lost when a Space is removed from RushDino.
+Managed and linked Spaces expose the same file tree.
 
 ### Files and kinds
 
 - **A file's kind comes from its name.** `*.canvas` folders (and every file inside one) are a **canvas** (a file that is itself named `*.canvas`, like an Obsidian JSON Canvas, is not); `*.song` is a **song**; `.md`/`.markdown`/`.mdx` is a **doc**; source and config files are **code**; `.txt`, `.csv`, `.log` and the like are **text**; then **image**, **pdf** and **audio** (MIDI files included); anything else is **other**. The kind decides which viewer or editor the file opens in.
 - **A canvas** is a `*.canvas` folder of pages: frames directly inside it form the first page, `Frames`, and each direct subfolder holding a frame is a page, in name order. A frame is one `.svg` or `.html` file. Hidden entries and symlinks are ignored. A canvas is one entry of the tree and one file with one chat.
 - **A song** is `*.song` JSON, RushDino's own format (`"format": "rushdino.song"`, `"version": 1`): title, language, key, meter, tempo, sections, notes (bar, beat, pitch, duration, syllable), chords (bar, beat, symbol), style, and tracks (part, instrument, volume, mute, solo). See [Music](music.md).
-- **New files start from a template.** The New menu and the `space` tool make a canvas (an empty `*.canvas` folder), a song (format v1 with no notes and one melody track), or a doc (its title as a heading); the kind's extension is added to the name.
-- **The tree** lists folders and files with kind, size, modified time and who last wrote each through RushDino (a bot id or `operator`). In a git repository it comes from `git ls-files` (so `.gitignore` is honoured); otherwise it walks the folder, skipping `.git`, `node_modules`, `target` and similar. It stops at 20 000 entries.
+- **New files** can be empty with any valid single filename, including its extension. The New menu and the `space` tool make a canvas (an empty `*.canvas` folder), a song (format v1 with no notes and one melody track), or a doc (its title as a heading); the kind's extension is added to the name.
+- **The tree** lists folders and files with kind, size, modified time and who last wrote each through RushDino (a bot id or `operator`). Managed Spaces show user-created folders, including build and output folders. Linked folders use `git ls-files` when inside a repository and otherwise skip common build and dependency folders. The tree skips Git internals and the Space’s trash and stops at 20 000 entries.
 - **Reading and writing.** A read returns text, or marks the file binary, cut at 1 MiB. A write takes at most 8 MB of text from a bot, and from the app less than the server's 2 MB request limit. Given the `modifiedAt` of the last read, a write is refused with `409` when the file changed since, so the operator and a bot never overwrite each other's edits unseen. A bot must pass that `modifiedAt` to replace an existing file, and never rewrites a file larger than a read returns.
-- **The operator's file operations** are new folder, new canvas/song/doc, import (copy local files or folders in, renaming on a name clash; nothing from the runtime home), move or rename (an opened file keeps its chat, Results and edit marks), and move to trash (`.rushdino/trash/<time>/` in the Space, so a delete can be undone by hand; an opened file keeps its chat). A move or trash never replaces an existing entry. When RushDino makes the Space's `.rushdino/` it adds a `.gitignore` there, so the trash stays out of a git repository's status.
+- **The operator's file operations** are new folder, named file, canvas/song/doc, import (copy local files or folders in, renaming on a name clash; nothing from the runtime home), move or rename (an opened file keeps its chat, Results and edit marks), and move to trash (`.rushdino/trash/<time>/` in the Space, so a delete can be undone by hand; an opened file keeps its chat). A move or trash never replaces an existing entry. When RushDino makes the Space's `.rushdino/` it adds a `.gitignore` there, so the trash stays out of a git repository's status.
 
 ### Paths stay inside the Space
 
@@ -51,7 +52,7 @@ Why: a chat about a file needs the file in view and "this" to mean what the oper
 
 ### Results
 
-- **What the bots make is saved as files into a Space.** There is no Build or Research Space: coding and research happen in normal bot chats, and the deliverable (a report, a doc, a canvas, a song) is written into the right Space.
+- **What the bots make is saved as files into a Space.** There is no Build or Research Space: coding and research happen in normal bot chats, and the deliverable is written into the requested Space. A file chat and its delegated turns use their own Space automatically. Generated images from those turns are saved directly in its root. From a general chat, a bot can copy an existing generated file into a chosen Space with `import_artifact`.
 - **A Result lists it.** The `space` tool's `save_result` records a title, a one-or-two-sentence summary, the bot and the chat it came from, and either a path that must exist in the Space or an `http(s)` link. `GET /api/spaces/:id/results` lists them newest first, each with its kind (the file's kind, `link`, or `chat` for imported work that is only its conversation).
 
 ### The `space` tool
@@ -66,11 +67,12 @@ Every bot holds one in-process `space` tool. Its actions:
 | `read_canvas` | A canvas's pages and frames |
 | `write_file` | Write a text file (created if missing); pass `expected_modified_at` from the last read |
 | `create_folder` | Make a folder |
-| `create_file` | Make a new canvas, song or doc from its template |
+| `create_file` | Make an empty file with its exact filename, or a canvas, song or doc from its template |
+| `import_artifact` | Copy a bot-produced file, including images or PDFs, from the bot's work area or generated documents to a Space folder. Existing filenames are protected. |
 | `save_result` | List a file of the Space, or a link, in its Results |
 | `list_results` | The Space's Results, newest first |
 
-- **A fenced turn changes only its own Space.** In a turn pinned to a Space folder (a file's team chat), `write_file`, `create_folder` and `create_file` on another Space are refused. Writes record the bot as the file's last editor.
+- **A fenced turn changes only its own Space.** The tool defaults to the pinned Space when a file chat or its delegated work omits `space_id`. Writes, imports and publishing Results are restricted to that Space. Writes record the bot as the file's last editor.
 
 ### HTTP routes and CLI
 
@@ -78,13 +80,13 @@ All routes are Operator-only.
 
 | Route | Does |
 | --- | --- |
-| `GET`, `POST /api/spaces` | List Spaces; add a local folder as a Space |
+| `GET`, `POST /api/spaces` | List Spaces, create one by name, or link an existing folder by path |
 | `GET /api/spaces/browse` | Browse folders on the machine for Add Space |
 | `GET`, `PATCH`, `DELETE /api/spaces/:id` | Read, rename, or remove a Space (folder kept) |
 | `GET /api/spaces/:id/tree` | Folders and files with kinds |
 | `GET`, `PUT /api/spaces/:id/file?path=` | Read one file; write one text file |
 | `POST /api/spaces/:id/folders` | Make a folder |
-| `POST /api/spaces/:id/files` | Make a new canvas, song or doc |
+| `POST /api/spaces/:id/files` | Create an empty named file or initialize a canvas, song or doc |
 | `POST /api/spaces/:id/import` | Copy local files or folders in |
 | `POST /api/spaces/:id/move` | Move or rename |
 | `DELETE /api/spaces/:id/entries?path=` | Move to the Space's trash |
@@ -96,7 +98,7 @@ All routes are Operator-only.
 | `GET /api/spaces/:id/presence` | Bots working on the Space's files now |
 | `GET /api/spaces/:id/cursors?path=` | Each bot's cursor in an opened file: where its latest calls work |
 
-CLI: `rushdino space list | add <path> [--name] | rename <id> <name> | remove <id> | files <id> | read <id> <path> | results <id>`, each with `--json`.
+CLI: `rushdino space list | create <name> | add <path> [--name] | rename <id> <name> | remove <id> | files <id> | read <id> <path> | results <id>`, each with `--json`.
 
 ### Older data
 
@@ -107,6 +109,7 @@ CLI: `rushdino space list | add <path> [--name] | rename <id> <name> | remove <i
 | Path | Holds |
 | --- | --- |
 | `crates/common/migrations/20261206150000_folder_spaces.sql` | `spaces`, `space_files`, `space_results`, `space_edits`, `space_legacy_imports`; Memory scope by Space; the package ledger and bot Space columns dropped |
+| `crates/common/migrations/20261208090000_managed_spaces.sql` | Storage ownership for named and linked Spaces |
 | `crates/server/src/spaces/mod.rs` | The Spaces module and active runs by conversation |
 | `crates/server/src/spaces/store.rs` | `SpaceStore`: Spaces, file operations, each file's team chat, Results, presence, the turn header |
 | `crates/server/src/spaces/files.rs` | The tree, reads and writes, and path checks inside the Space folder |

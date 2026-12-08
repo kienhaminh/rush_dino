@@ -1,10 +1,10 @@
-use super::{GeneratedImage, ImageGenerator};
+use super::{GeneratedImage, ImageDestination, ImageGenerator};
 use crate::system_broker::ImageGenerationRequest;
 use crate::tool_call_metrics::NOT_CONFIGURED;
 use rushdino_common::{
+    AppError, Result,
     error::RefusalKind,
     provider_failure::{ProviderErrorKind, ProviderFailure},
-    AppError, Result,
 };
 
 impl ImageGenerator {
@@ -12,6 +12,7 @@ impl ImageGenerator {
         &self,
         request: &ImageGenerationRequest,
         filename: &str,
+        destination: &ImageDestination,
     ) -> Result<GeneratedImage> {
         let mut failures = Vec::new();
         let mut kinds = Vec::new();
@@ -45,7 +46,10 @@ impl ImageGenerator {
                 failures.push("Gemini: GEMINI_API_KEY missing".to_owned());
                 continue;
             }
-            match self.generate_provider(provider, request, filename).await {
+            match self
+                .generate_provider(provider, request, filename, destination)
+                .await
+            {
                 Ok(mut result) => {
                     result.fallback = failures;
                     return Ok(result);
@@ -83,6 +87,7 @@ impl ImageGenerator {
         provider: &str,
         request: &ImageGenerationRequest,
         filename: &str,
+        destination: &ImageDestination,
     ) -> Result<GeneratedImage> {
         if provider == "gemini" {
             let api_key = self.api_key().ok_or_else(|| AppError::Refused {
@@ -96,7 +101,8 @@ impl ImageGenerator {
                     &request.prompt,
                     &request.resolution,
                     request.aspect_ratio.as_deref(),
-                    self.output_path(filename)?,
+                    filename,
+                    destination,
                 )
                 .await;
         }
@@ -112,8 +118,7 @@ impl ImageGenerator {
         } else {
             broker.generate_codex_image(request.clone()).await?
         };
-        let output = self.output_path(filename)?;
-        tokio::fs::write(&output, bytes).await?;
+        let output = destination.save(filename, &bytes)?;
         if let Some(usage_store) = &self.usage_store {
             usage_store.record(provider, "image_generation", None).await;
         }

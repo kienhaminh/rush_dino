@@ -11,7 +11,7 @@ ownership and lifecycle contracts.
 ### Organisation
 
 **Space**:
-A local folder the operator adds to RushDino, holding files of many kinds (canvas, song, doc, code, text, image, PDF, audio); each opened file has its own team chat, and the Space lists the Results the bots saved there. See [Spaces](features/spaces.md). An agent's working folder is a "workspace" in code, a different thing.
+A named place the operator creates for files and bot deliverables, backed by RushDino storage or a linked folder. It holds files of many kinds (canvas, song, doc, code, text, image, PDF, audio); each opened file has its own team chat, and the Space lists the Results the bots saved there. See [Spaces](features/spaces.md). An agent's working folder is a "workspace" in code, a different thing.
 _Avoid_: Workspace (an agent's working folder in code), project, package, plugin
 
 **Channel**:

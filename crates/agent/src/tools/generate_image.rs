@@ -3,7 +3,7 @@ use std::{sync::Arc, time::Duration};
 use async_trait::async_trait;
 use schemars::JsonSchema;
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use rushdino_common::Result;
 
@@ -138,7 +138,7 @@ impl TypedTool for GenerateImageTool {
     }
 
     fn description(&self) -> &str {
-        "Generate one PNG image under documents/images from a visual prompt. Omit `backend` \
+        "Generate one PNG image in the current Space, or under documents/images outside a Space, from a visual prompt. Omit `provider` \
          (auto) to try Codex, then Antigravity, then Gemini, stopping at the first image; a \
          named backend never falls back. Keep the user's subject, style and any exact text. \
          One call per image; on failure report it instead of retrying. Show the returned \
@@ -146,7 +146,19 @@ impl TypedTool for GenerateImageTool {
     }
 
     async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Self::Output> {
+        if ctx.turn == crate::caller::Turn::Background {
+            return Err(rushdino_common::AppError::Refused {
+                kind: rushdino_common::error::RefusalKind::Forbidden,
+                code: crate::caller::READ_ONLY,
+                message: "background sessions cannot generate images".into(),
+            });
+        }
         let caller = Caller::from_context(ctx);
+        if ctx.workspace_fenced && caller.is_none() {
+            return Err(rushdino_common::AppError::Validation(
+                "Space caller is missing".into(),
+            ));
+        }
         let generated = self
             .images
             .generate(

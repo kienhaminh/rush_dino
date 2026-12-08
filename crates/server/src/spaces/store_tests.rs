@@ -20,12 +20,133 @@ fn runtime(pool: &Arc<SqlitePool>) -> rushdino_agent::AgentRuntime {
     rushdino_agent::AgentRuntime::new(pool.clone())
 }
 
+#[tokio::test]
+async fn managed_spaces_keep_their_own_files_and_results_after_rename_and_reopen() {
+    let (store, pool, home) = store().await;
+    assert!(store.create("  ").await.is_err());
+    let space = store.create("  Research  ").await.unwrap();
+    let other = store.create("Research").await.unwrap();
+    assert!(space.managed && other.managed);
+    assert_ne!(space.path, other.path);
+    assert_eq!(space.name, "Research");
+    assert!(store.add(&space.path, None).await.is_err());
+    store
+        .create_folder(&space.id, "", "Notes", "operator")
+        .await
+        .unwrap();
+    let file = store
+        .create_file(
+            &space.id,
+            "Notes",
+            "brief.yaml",
+            NewFileKind::File,
+            "operator",
+        )
+        .await
+        .unwrap();
+    assert_eq!(file.path, "Notes/brief.yaml");
+    store.create_folder(&space.id, "", "target", "operator").await.unwrap();
+    let tree = store.tree(&space.id).await.unwrap();
+    assert!(tree["entries"].as_array().unwrap().iter().any(|entry| entry["path"] == "target"));
+    store
+        .write(
+            &space.id,
+            "Notes/findings.md",
+            "# Observations".into(),
+            None,
+            "scout",
+        )
+        .await
+        .unwrap();
+    store
+        .save_result(
+            &space.id,
+            NewResult {
+                title: "Findings".into(),
+                path: Some("Notes/findings.md".into()),
+                url: None,
+                summary: String::new(),
+                bot_id: Some("scout".into()),
+                conversation_id: Some("discussion".into()),
+            },
+        )
+        .await
+        .unwrap();
+    store.rename(&space.id, "Research archive").await.unwrap();
+    let data_dir = store.data_dir.clone();
+    drop(store);
+    pool.close().await;
+    let reopened = SpaceStore::new(
+        Arc::new(
+            db::open_and_migrate(&home.path().join("data.db"))
+                .await
+                .unwrap(),
+        ),
+        data_dir,
+    );
+    let persisted = reopened.get(&space.id).await.unwrap();
+    assert!(persisted.managed);
+    assert_eq!(persisted.path, space.path);
+    assert_eq!(persisted.name, "Research archive");
+    assert_eq!(
+        reopened.read(&space.id, &file.path).await.unwrap()["file"]["content"],
+        ""
+    );
+    let result = reopened.results(&space.id).await.unwrap().pop().unwrap();
+    assert_eq!(result.bot_id.as_deref(), Some("scout"));
+    assert_eq!(
+        reopened
+            .read(&space.id, result.path.as_deref().unwrap())
+            .await
+            .unwrap()["file"]["content"],
+        "# Observations"
+    );
+    assert!(reopened.tree(&other.id).await.unwrap()["entries"]
+        .as_array()
+        .unwrap()
+        .is_empty());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn managed_storage_rejects_a_redirected_root() {
+    let (store, _, home) = store().await;
+    let outside = home.path().join("unrelated");
+    fs::create_dir(&outside).unwrap();
+    let space = store.create("Research").await.unwrap();
+    fs::remove_dir(&space.path).unwrap();
+    std::os::unix::fs::symlink(&outside, &space.path).unwrap();
+    assert!(store
+        .write(&space.id, "test", "hello".into(), None, "scout")
+        .await
+        .is_err());
+    assert!(!outside.join("test").exists());
+}
+
+#[tokio::test]
+async fn missing_space_folder_can_be_restored_and_read_again() {
+    let (store, _, home) = store().await;
+    let folder = home.path().join("worktree");
+    let moved = home.path().join("moved");
+    fs::create_dir(&folder).unwrap();
+    fs::write(folder.join("plan.md"), "Plan").unwrap();
+    let space = store.add(folder.to_str().unwrap(), None).await.unwrap();
+    fs::rename(&folder, &moved).unwrap();
+    let err = store.tree(&space.id).await.unwrap_err();
+    assert_eq!(err.error_code(), "space_folder_missing", "{err}");
+    assert!(!folder.exists());
+    fs::rename(moved, folder).unwrap();
+    let tree = store.tree(&space.id).await.unwrap();
+    assert_eq!(tree["entries"][0]["path"], "plan.md");
+}
+
 #[test]
 fn prompt_header_names_the_file_and_keeps_values_on_one_line() {
     let space = Space {
         id: "s1".into(),
         name: "Album | 2027]".into(),
         path: "/x".into(),
+        managed: false,
         created_at: String::new(),
         updated_at: String::new(),
     };

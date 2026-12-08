@@ -1,6 +1,5 @@
-//! Spaces (docs/features/spaces.md): a Space is a local folder the operator added, holding files
-//! of many kinds (canvas, song, doc, code, media). Each opened file has one team chat with Main and
-//! the bots, fenced to the Space folder, and the Space lists the Results the bots saved there.
+//! A Space holds files, file chats and published Results. New Spaces have their own storage.
+//! Operators can also link an existing folder. Each file chat works within its Space.
 
 pub(crate) mod cursors;
 mod files;

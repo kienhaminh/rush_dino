@@ -1,4 +1,4 @@
-//! Routes for Spaces: a Space is a local folder of many kinds of files; each opened file has one
+//! Routes for Spaces: a Space holds files in managed storage or a linked folder; each opened file has one
 //! team chat with Main and the bots, fenced to the Space folder. Domain logic lives in
 //! `crate::spaces`.
 
@@ -22,7 +22,8 @@ use crate::state::AppState;
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct AddSpaceRequest {
-    pub path: String,
+    /// An existing folder to link. Omit to create a named Space with its own storage.
+    pub path: Option<String>,
     pub name: Option<String>,
 }
 
@@ -105,11 +106,12 @@ pub async fn add_space(
     State(state): State<AppState>,
     Json(payload): Json<AddSpaceRequest>,
 ) -> Result<Json<Space>> {
-    Ok(Json(
-        store(&state)
-            .add(&payload.path, payload.name.as_deref())
-            .await?,
-    ))
+    let store = store(&state);
+    let space = match payload.path {
+        Some(path) => store.add(&path, payload.name.as_deref()).await?,
+        None => store.create(payload.name.as_deref().unwrap_or_default()).await?,
+    };
+    Ok(Json(space))
 }
 
 pub async fn browse_folders(

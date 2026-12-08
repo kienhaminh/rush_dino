@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
-use rushdino_common::{AppError, Result};
+use rushdino_common::{AppError, RefusalKind, Result};
 
 /// A local folder the operator offers as a Space: an existing directory, stored canonical, that
 /// is neither the runtime home, inside it, one of its parents, nor the user's home itself. Its
@@ -26,7 +26,15 @@ pub fn validate_folder(
         )));
     }
     let canonical = Path::new(expanded.as_ref()).canonicalize().map_err(|err| {
-        AppError::Validation(format!("Space path `{raw_path}` is invalid: {err}"))
+        if err.kind() == std::io::ErrorKind::NotFound {
+            AppError::Refused {
+                kind: RefusalKind::Invalid,
+                code: "space_folder_missing",
+                message: format!("No folder was found at `{raw_path}`."),
+            }
+        } else {
+            AppError::Validation(format!("Space path `{raw_path}` is invalid: {err}"))
+        }
     })?;
     if !canonical.is_dir() {
         return Err(AppError::Validation(format!(

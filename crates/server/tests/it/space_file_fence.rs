@@ -69,6 +69,85 @@ fn step(tool: &str, args: Value) -> Value {
 }
 
 #[tokio::test]
+async fn a_bot_publishes_a_document_to_its_named_space_without_a_folder_picker() {
+    let home = tempfile::tempdir().unwrap();
+    let h = ToolHarness::start(home.path(), |_| {}).await;
+    let (status, space) = h
+        .api
+        .call(
+            Method::POST,
+            "/api/spaces",
+            Some(json!({"name": "Product research"})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{space}");
+    assert_eq!(space["managed"], true);
+    let route = format!("/api/spaces/{}", space["id"].as_str().unwrap());
+    let (status, file) = h
+        .api
+        .call(
+            Method::POST,
+            &format!("{route}/files"),
+            Some(json!({"kind": "file", "name": "brief.txt"})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{file}");
+    let task = json!({"steps": [
+        step("space", json!({"action": "create_folder", "name": "Reports"})),
+        step("write", json!({"path": "Reports/observations.csv", "content": "count\n3\n"})),
+        step("space", json!({"action": "write_file", "path": "Reports/findings.md", "content": "# Findings\nActual report contents."})),
+        step("space", json!({"action": "save_result", "path": "Reports/findings.md", "title": "Research findings"})),
+    ]});
+    let (status, sent) = h
+        .api
+        .call(
+            Method::POST,
+            &format!("{route}/files/messages"),
+            Some(json!({
+                "path": "brief.txt", "message": task.to_string()
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{sent}");
+    let run_route = format!("/api/runs/{}", sent["run"]["id"].as_str().unwrap());
+    let finished = eventually(
+        || h.api.get(&run_route),
+        |r| {
+            matches!(
+                r["snapshot"]["state"].as_str(),
+                Some("completed" | "failed")
+            )
+        },
+    )
+    .await;
+    assert_eq!(finished["snapshot"]["state"], "completed", "{finished}");
+    let results = h.api.get(&format!("{route}/results")).await;
+    let result = &results[0];
+    assert_eq!(result["title"], "Research findings", "{results}");
+    assert_eq!(result["botId"], "main");
+    assert_eq!(result["path"], "Reports/findings.md");
+    let file = h
+        .api
+        .get(&format!("{route}/file?path=Reports%2Ffindings.md"))
+        .await;
+    assert_eq!(
+        file["file"]["content"],
+        "# Findings\nActual report contents."
+    );
+    let tree = h.api.get(&format!("{route}/tree")).await;
+    assert!(tree["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|e| e["path"] == "Reports/findings.md"));
+    let csv = h
+        .api
+        .get(&format!("{route}/file?path=Reports%2Fobservations.csv"))
+        .await;
+    assert_eq!(csv["file"]["content"], "count\n3\n");
+}
+
+#[tokio::test]
 async fn file_turns_stay_in_the_space_folder() {
     let base = Path::new(env!("CARGO_TARGET_TMPDIR")).join("space_file_fence");
     let _ = std::fs::remove_dir_all(&base);

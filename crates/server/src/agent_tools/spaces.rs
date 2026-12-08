@@ -32,7 +32,9 @@ pub enum SpaceAction {
     WriteFile,
     /// Make a folder.
     CreateFolder,
-    /// Make a new canvas, song or doc from its empty template.
+    /// Copy an existing generated artifact (including a binary) into the Space, keeping its filename.
+    ImportArtifact,
+    /// Make an empty named file or initialize a canvas, song or doc from its template.
     CreateFile,
     /// List a file of the Space (or a link) in its Results, so the operator finds what you made.
     SaveResult,
@@ -44,21 +46,21 @@ pub enum SpaceAction {
 pub struct SpaceArgs {
     /// Operation to run
     pub action: SpaceAction,
-    /// Space id (every action but list_spaces)
+    /// Destination Space. A Space file's team chat and its delegated turns default to their own Space.
     pub space_id: Option<String>,
     /// Path relative to the Space folder, `/`-separated (read_file, read_canvas, write_file,
-    /// save_result)
+    /// save_result). For import_artifact, the source file returned by a generator or produced in your workspace.
     pub path: Option<String>,
     /// Full new text of the file (write_file)
     pub content: Option<String>,
     /// `modifiedAt` from your last read_file of this path; required to replace an existing file
     /// (write_file)
     pub expected_modified_at: Option<String>,
-    /// Folder to create in, relative; empty for the Space folder (create_folder, create_file)
+    /// Destination folder relative to the Space root (create_folder, create_file, import_artifact).
     pub parent: Option<String>,
     /// New folder or file name (create_folder, create_file); the kind's extension is added
     pub name: Option<String>,
-    /// canvas, song or doc (create_file)
+    /// file (exact filename), canvas, song or doc (create_file)
     pub kind: Option<NewFileKind>,
     /// Result title (save_result)
     pub title: Option<String>,
@@ -116,14 +118,16 @@ impl TypedTool for SpaceTool {
     }
 
     fn description(&self) -> &str {
-        "Spaces: the operator's folders of files. Kinds: canvas (a `*.canvas` folder of pages \
+        "Spaces are named places for the operator's files and bot deliverables. Kinds: canvas (a `*.canvas` folder of pages \
          (subfolders) holding .svg/.html frames), song (`*.song` JSON: format rushdino.song v1 with \
          title, language, key, meter, tempo, sections, notes {bar, beat, pitch, duration, syllable}, \
          chords {bar, beat, symbol}, style, tracks {part, instrument, volume, mute, solo}; keep keys \
          you do not change), doc (`*.md`), code, text, image, pdf, audio. List Spaces, list and read \
-         files, write a text file, make a folder or a new canvas/song/doc. When you make a report, \
-         doc, canvas, song or other deliverable for the operator, save it as a file in the right \
-         Space and call save_result so it shows in the Space's Results. Link a file in a message as \
+         files, write text, make folders or files. Save reports, documents and other generated artifacts \
+         as actual files in the Space for the task. In a Space file chat or its delegated work, omit \
+         space_id to use that same Space. In other chats use the requested Space; import_artifact \
+         copies an existing file from your workspace or generated documents into it. Call save_result \
+         with the saved relative path so it shows in Results. Link a file in a message as \
          [name](rushdino://space/<spaceId>/<url-encoded path>) so the operator can open its window."
     }
 
@@ -135,7 +139,16 @@ impl TypedTool for SpaceTool {
         if matches!(args.action, SpaceAction::ListSpaces) {
             return Ok(json!({ "items": self.store.list().await? }));
         }
-        let id = require_non_empty(args.space_id, "space_id")?;
+        let id = match args.space_id {
+            None if ctx.workspace_fenced => {
+                let folder = ctx
+                    .workspace_override
+                    .as_deref()
+                    .ok_or_else(|| AppError::Validation("this turn has no Space folder".into()))?;
+                self.store.id_for_folder(folder).await?
+            }
+            id => require_non_empty(id, "space_id")?,
+        };
         let bot = ctx.actor_or_main().to_owned();
         match args.action {
             SpaceAction::ListSpaces => unreachable!("handled above"),
@@ -149,6 +162,22 @@ impl TypedTool for SpaceTool {
                 self.store.canvas(&id, &path).await
             }
             SpaceAction::ListResults => Ok(json!({ "items": self.store.results(&id).await? })),
+            SpaceAction::ImportArtifact => {
+                self.check_fence(ctx, &id).await?;
+                let source = require_non_empty(args.path, "path")?;
+                let entry = self
+                    .store
+                    .import_artifact(
+                        &id,
+                        args.parent.as_deref().unwrap_or(""),
+                        &source,
+                        ctx.workspace_override.as_deref(),
+                        ctx.workspace_fenced,
+                        &bot,
+                    )
+                    .await?;
+                Ok(json!({ "entry": entry }))
+            }
             SpaceAction::WriteFile => {
                 self.check_fence(ctx, &id).await?;
                 let path = require_non_empty(args.path, "path")?;

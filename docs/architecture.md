@@ -5,8 +5,7 @@ title: "Architecture"
 RushDino is a single-operator place to chat with a team of bots: the operator talks
 to Main (Dino) or directly to any teammate, and the team carries out the work on the host where the server runs — either the operator's own machine or a self-hosted remote host reached over Tailscale.
 RushDino provides the local environment, tools, and safety boundary so Main and peer bots operate and self-manage autonomously without risking host integrity.
-The core is chat with a team; [Spaces](features/spaces.md) are the operator's local folders of
-files that the team works in.
+The core is chat with a team. [Spaces](features/spaces.md) organize files and preserve the team's deliverables on the server host.
 [The glossary](glossary.md) defines the vocabulary; the
 feature pages record each rule and why it exists. The code is the
 implementation reference, so this file keeps only the shape and the rules.
@@ -26,7 +25,7 @@ flowchart TD
 | Boundary | Owns |
 | --- | --- |
 | Desktop app (`crates/desktop/`) | The only operator surface, a cross-platform GPUI desktop client; connects to a remote RushDino server over Tailscale (via saved server profiles and OS keychain credentials, or `RUSHDINO_URL`) or launches its own `rushdino start --foreground` server when installed locally. A server it launches lives only as long as the desktop process: it holds a lifeline the desktop keeps open and shuts down gracefully once that closes, however the desktop ended (quit, signal, kill or crash). Servers started any other way never watch a lifeline |
-| Server | HTTP/SSE/WebSocket adapters (returning shared structured `code` and `retryable` errors), atomic runtime state, `WorkerSupervisor` background workers, provider resolution, Spaces (local folders of files, one team chat per opened file), platform-decoupled channels, and background timers (idle compaction, Dreaming schedule, retention). A stop request (SIGTERM, SIGINT or a closed lifeline) takes the graceful shutdown path from the moment startup begins, before any port opens |
+| Server | HTTP/SSE/WebSocket adapters (returning shared structured `code` and `retryable` errors), atomic runtime state, `WorkerSupervisor` background workers, provider resolution, Spaces (named storage or linked folders, one team chat per opened file), platform-decoupled channels, and background timers (idle compaction, Dreaming schedule, retention). A stop request (SIGTERM, SIGINT or a closed lifeline) takes the graceful shutdown path from the moment startup begins, before any port opens |
 | Agent runtime | Turns, unified 4-layer tools with output secret redaction, team messaging, conversation completion, queues, cancellation, Background processes, Memory, Dreaming |
 | Providers | LLM transports, first-content/semantic-idle deadlines, model catalog/tiers and subscription quotas; independent of Auth, with Claude and OpenAI OAuth resolving the pinned connection's current token through `TokenProvider` before each request |
 | Auth | Provider subscription sign-in (OAuth), token refresh, and `CachedTokenSource` validated against `credentials.toml` `mtime` and size |
@@ -140,7 +139,7 @@ Windows: [Windows](features/operations.md#windows).
 ## Direction
 
 The desktop app and local server come first. The core is chat with a team and nothing else; Spaces are
-the operator's folders the team works in. Chat must feel immediate, and
+named places to keep the team's work. Chat must feel immediate, and
 background work must not slow it.
 
 ### The core
@@ -151,7 +150,7 @@ background work must not slow it.
 - **One install-wide scope.** Memory, Dreaming and runtime guardrails belong to the core and have one scope for the install. Every Space and every teammate shares them; no Space has its own.
 - **Safety is owned by the core.** One safety authority serves chat, team messaging work and background work, and a Space cannot replace or narrow it. Refreshing a provider does not end the lifetime of Background processes. Stopping work: [Runaway work](features/safety.md#runaway-work).
 - **Building the core does not start background work.** Recovering state and making chat ready is separate from dispatching inbox work and scheduling Dreaming; only the serving entry point starts those.
-- **Spaces are folders, not modules.** A Space is a local folder the operator adds; its file kinds (canvas, song, doc and viewers) are server code, not installed packages, and coding and research happen in normal chats whose output is saved into a Space. See [Spaces](features/spaces.md).
+- **Spaces own the team's deliverables.** Each Space has a stable ID and either a server-managed storage directory or an existing folder the operator links. Coding and research produce files in the chosen Space, with file kinds and viewers provided by the server and desktop. See [Spaces](features/spaces.md).
 - **The operator talks to Main by default.** Main starts a conversation, routes work and brings teammate results together.
 - **Single-operator runtime, local or self-hosted over Tailscale.** Each install belongs to one operator and keeps its runtime, SQLite store and workspaces on that host (local machine, Linux VPS, or persistent-volume container such as Railway). Remote access goes only over the operator's private Tailscale tailnet, never the public internet and never a shared multi-tenant hosted loop.
 - **Development data is disposable.** Until a release, tables that no feature uses may be dropped without a compatibility migration.

@@ -17,7 +17,7 @@ Agents execute RushDino backend operations directly through typed in-process too
   - `memory`: read-only recall across long-term Memory/Observations (`search_memory`), conversation history (`search_history`, `read_history`, `get_history`), and the caller's durable inbox (`inbox`), plus bot self-management (`read_self`, `update_self_notes`, `update_self_rules`) scoped strictly to the caller's own bot ID (and unavailable in read-only background turns).
   - `routines`: list, inspect, create, update, and delete recurring scheduled routines (`agent_loops`) and inspect run history (`list_runs`). Peer bots may manage only their own routines (`actor_id`), Main may manage routines across the team, and read-only background turns cannot mutate routines.
   - `background_process`: start, list, check status, read logs, wait on, and stop server-owned background processes under the exact same sensitive-file check, mission-folder workspace pinning, and process-group controls as `bash`.
-  - `generate_image`: generate one PNG under `documents/images` using the configured local CLI or Gemini image backends.
+  - `generate_image`: generate one PNG in the current Space on a file mission, or under `documents/images` for general work using the configured local CLI or Gemini image backends.
   - `capabilities`: discover installed coding agent CLIs (`codex`, `claude`, `agy`, `opencode`) and active provider transport layers before delegation.
   - `browser`: drive a real web browser in a tab of the bot's own ([Browser](#browser)).
   - `space`: list the operator's Spaces, list and read their files and canvases, write text files, make folders and new canvases, songs or docs, and save and list Results; a turn fenced to one Space folder may change files only in that Space ([Spaces](spaces.md#the-space-tool)).
@@ -57,7 +57,7 @@ Why: giving Main, teammates and the operator one deterministic capability report
 
 ### Images
 
-- **`generate_image` (for agents) and `rushdino image generate` (for the operator CLI)** share `ImageGenerator`, block until the image is saved under the runtime home's `documents/images`, and return one result.
+- **`generate_image` (for agents) and `rushdino image generate` (for the operator CLI)** share `ImageGenerator`, return one result after saving the PNG. A bot working on a Space mission saves into that Space. The operator CLI and general chats use the runtime home's `documents/images`.
 - **Backends are local CLIs first.** Without a named backend it tries each in a fixed order, moving on only when one is unavailable or denies authentication or quota. A named backend never switches.
 - **The `[local_clis]` config section says where those CLIs are;** a `[coding_agents]` section is read as the same thing.
 

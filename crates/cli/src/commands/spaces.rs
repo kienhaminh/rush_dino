@@ -14,8 +14,14 @@ pub struct SpaceArgs {
 
 #[derive(Subcommand, Debug)]
 pub enum SpaceAction {
-    /// List Spaces (local folders the bots work in)
+    /// List Spaces
     List {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Create an empty named Space with its own storage
+    Create {
+        name: String,
         #[arg(long)]
         json: bool,
     },
@@ -72,7 +78,7 @@ pub async fn run(args: SpaceArgs) -> Result<()> {
             let items = data["items"].as_array().cloned().unwrap_or_default();
             if items.is_empty() {
                 println!(
-                    "{} No Spaces yet. Add a folder with `rushdino space add <path>`.",
+                    "{} No Spaces yet. Create one with `rushdino space create <name>`.",
                     "i".yellow()
                 );
             }
@@ -81,9 +87,25 @@ pub async fn run(args: SpaceArgs) -> Result<()> {
                     "  {} {} {}",
                     item["name"].as_str().unwrap_or("-").bold(),
                     item["id"].as_str().unwrap_or("-").dimmed(),
-                    item["path"].as_str().unwrap_or("")
+                    if item["managed"].as_bool() == Some(true) {
+                        ""
+                    } else {
+                        item["path"].as_str().unwrap_or("")
+                    }
                 );
             }
+        }
+        SpaceAction::Create { name, json } => {
+            let data = client.post("/api/spaces", json!({ "name": name })).await?;
+            if json {
+                return print_json(&data);
+            }
+            println!(
+                "{} created Space {} ({})",
+                "✔".green(),
+                data["name"].as_str().unwrap_or("-").bold(),
+                data["id"].as_str().unwrap_or("-")
+            );
         }
         SpaceAction::Add { path, name, json } => {
             let data = client

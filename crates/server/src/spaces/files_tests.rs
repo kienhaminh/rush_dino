@@ -45,7 +45,10 @@ async fn the_tree_lists_folders_files_and_canvases_as_one_entry() {
     fs::create_dir_all(base.join("node_modules/x")).unwrap();
     fs::write(base.join("node_modules/x/i.js"), "").unwrap();
 
-    let tree = list_tree(base).await.unwrap();
+    let managed = list_tree(base, false).await.unwrap();
+    assert!(managed.entries.iter().any(|e| e.path == "node_modules/x/i.js"));
+    assert!(!managed.entries.iter().any(|e| e.path.starts_with(".rushdino")));
+    let tree = list_tree(base, true).await.unwrap();
     assert_eq!(
         kinds_by_path(&tree),
         [
@@ -160,7 +163,7 @@ async fn new_files_folders_writes_moves_and_trash() {
     assert!(trashed.starts_with(".rushdino/trash/"));
     assert!(!base.join("Notes.md").exists());
     assert!(base.join(&trashed).is_file());
-    let tree = list_tree(base).await.unwrap();
+    let tree = list_tree(base, true).await.unwrap();
     assert!(tree
         .entries
         .iter()

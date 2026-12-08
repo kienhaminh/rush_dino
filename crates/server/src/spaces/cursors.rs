@@ -174,7 +174,8 @@ fn step(call: &ToolActivity, folder: &Path, space_id: &str) -> CursorStep {
 
 /// A `space` tool call; its paths count only when it names this Space.
 fn space_step(call: &ToolActivity, space_id: &str) -> (CursorAction, Option<String>) {
-    let here = call.arg("space_id") == Some(space_id);
+    // These calls are from this file's pinned mission. Omitted IDs default to its Space.
+    let here = call.arg("space_id").is_none_or(|id| id == space_id);
     let path = |raw: Option<&str>| {
         raw.filter(|_| here)
             .and_then(|raw| relative(Path::new(""), raw))
@@ -182,6 +183,17 @@ fn space_step(call: &ToolActivity, space_id: &str) -> (CursorAction, Option<Stri
     match call.arg("action").unwrap_or_default() {
         "read_file" | "read_canvas" => (CursorAction::View, path(call.arg("path"))),
         "write_file" => (CursorAction::Edit, path(call.arg("path"))),
+        "import_artifact" => {
+            let target = call
+                .arg("path")
+                .and_then(|source| Path::new(source).file_name())
+                .and_then(|name| name.to_str())
+                .map(|name| Path::new(call.arg("parent").unwrap_or("")).join(name));
+            (
+                CursorAction::Create,
+                path(target.as_deref().and_then(Path::to_str)),
+            )
+        }
         "create_folder" => (CursorAction::Create, path(created(call, None).as_deref())),
         "create_file" => {
             let kind = call

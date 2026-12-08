@@ -28,8 +28,8 @@ pub const RUNTIME_DIR: &str = ".rushdino";
 const MAX_LIST_BYTES: usize = 16 * 1024 * 1024;
 /// The most folder entries the walk looks at, folders included, before it stops.
 const MAX_WALK_ENTRIES: usize = 200_000;
-/// Folders skipped when the Space is not a git repository, so there is no `.gitignore` to read.
-const SKIPPED_DIRS: &[&str] = &[".git", "node_modules", "target", ".venv", "__pycache__"];
+/// Dependency and build folders skipped in a linked working directory without a Git listing.
+const LINKED_SKIPPED_DIRS: &[&str] = &["node_modules", "target", ".venv", "__pycache__"];
 
 pub(crate) fn is_git_dir(name: &str) -> bool {
     name.eq_ignore_ascii_case(".git")
@@ -224,15 +224,15 @@ async fn blocking<T: Send + 'static>(
 }
 
 /// The Space's tree: folders and files, a `*.canvas` bundle as one entry, `.rushdino` left out.
-/// From `git ls-files` (`.gitignore` honoured) when the folder is in a git repository, otherwise a
-/// walk that skips `.git`, `node_modules`, …
-pub async fn list_tree(root: &Path) -> Result<Tree> {
+/// Linked folders use Git's listing when available. Managed Spaces show their own directory tree.
+pub async fn list_tree(root: &Path, linked: bool) -> Result<Tree> {
     let root = canonical_root(root)?;
-    let (paths, dirs, truncated) = match list_git(&root).await {
+    let git_listing = if linked { list_git(&root).await } else { None };
+    let (paths, dirs, truncated) = match git_listing {
         Some(listing) => listing,
         None => {
             let walk_root = root.clone();
-            blocking(move || walk_folder(&walk_root)).await?
+            blocking(move || walk_folder(&walk_root, linked)).await?
         }
     };
     blocking(move || Ok(build_tree(&root, paths, dirs, truncated))).await
@@ -302,7 +302,7 @@ async fn git_work_tree_holds(root: &Path) -> bool {
     }
 }
 
-fn walk_folder(root: &Path) -> Result<Listing> {
+fn walk_folder(root: &Path, linked: bool) -> Result<Listing> {
     let mut files = Vec::new();
     let mut dirs = Vec::new();
     let mut truncated = false;
@@ -331,10 +331,14 @@ fn walk_folder(root: &Path) -> Result<Listing> {
             };
             let rel_str = rel_str.replace(std::path::MAIN_SEPARATOR, "/");
             if meta.is_dir() {
-                if !SKIPPED_DIRS.iter().any(|s| s.eq_ignore_ascii_case(name)) {
-                    dirs.push(rel_str);
-                    pending.push(rel);
+                if is_git_dir(name)
+                    || (dir.as_os_str().is_empty() && name.eq_ignore_ascii_case(RUNTIME_DIR))
+                    || (linked && LINKED_SKIPPED_DIRS.iter().any(|s| s.eq_ignore_ascii_case(name)))
+                {
+                    continue;
                 }
+                dirs.push(rel_str);
+                pending.push(rel);
                 continue;
             }
             files.push(rel_str);
@@ -646,8 +650,8 @@ pub async fn create_file(
     let parent = clean_parent(parent)?;
     let title = clean_name(name)?;
     let name = clean_name(&kinds::with_extension(&title, kind))?;
-    let title = title
-        .strip_suffix(&format!(".{}", kind.extension()))
+    let title = kind.extension()
+        .and_then(|ext| title.strip_suffix(&format!(".{ext}")))
         .unwrap_or(&title)
         .to_owned();
     let rel = join_rel(parent.as_deref(), &name);
@@ -662,8 +666,9 @@ pub async fn create_file(
                     _ => AppError::from(err),
                 })
             }
-            NewFileKind::Song | NewFileKind::Doc => {
+            NewFileKind::File | NewFileKind::Song | NewFileKind::Doc => {
                 let text = match kind {
+                    NewFileKind::File => String::new(),
                     NewFileKind::Song => kinds::empty_song(&title),
                     _ => kinds::empty_doc(&title),
                 };
@@ -696,6 +701,53 @@ fn free_name(dir: &Path, name: &str) -> String {
 const MAX_IMPORT_DEPTH: usize = 64;
 const MAX_IMPORT_ENTRIES: usize = 50_000;
 const MAX_IMPORT_BYTES: u64 = 4 * 1024 * 1024 * 1024;
+
+/// Copies a single bot-produced regular file. Publish the complete file without overwriting an
+/// existing deliverable. The operator's broader folder-import permissions are not used here.
+pub async fn copy_artifact(
+    root: &Path,
+    parent: &str,
+    source: PathBuf,
+    allowed: PathBuf,
+) -> Result<TreeEntry> {
+    use std::io::Read as _;
+
+    let dest = canonical_root(root)?;
+    let parent = clean_parent(parent)?;
+    let name = clean_name(source.file_name().and_then(|n| n.to_str()).unwrap_or(""))?;
+    let rel = join_rel(parent.as_deref(), &name);
+    blocking(move || {
+        let (input, len) =
+            super::safe_fs::open_verified_file_inside(&allowed, &source, &name, true)?;
+        if len > MAX_IMPORT_BYTES {
+            return Err(AppError::Validation(
+                "artifact exceeds the import size limit".into(),
+            ));
+        }
+        let dir = resolve_dir(&dest, parent.as_deref())?;
+        let mut staged = tempfile::NamedTempFile::new_in(&dir)?;
+        if !super::safe_fs::opened_inside(staged.as_file(), &dest, true) {
+            return Err(outside(&name));
+        }
+        if std::io::copy(&mut input.take(MAX_IMPORT_BYTES + 1), staged.as_file_mut())?
+            > MAX_IMPORT_BYTES
+        {
+            return Err(AppError::Validation(
+                "artifact exceeds the import size limit".into(),
+            ));
+        }
+        staged.persist_noclobber(dir.join(&name)).map_err(|err| {
+            if err.error.kind() == std::io::ErrorKind::AlreadyExists {
+                AppError::Conflict(format!("`{name}` already exists"))
+            } else {
+                AppError::Io(err.error)
+            }
+        })?;
+        Ok(())
+    })
+    .await?;
+    entry(root, &rel).await
+}
 
 struct ImportBudget<'a> {
     root: &'a Path,
