@@ -145,7 +145,7 @@ background work must not slow it.
 
 ### The core
 
-- **The core.** One Main bot the operator chats with, any bots the operator adds to the team, and what chat cannot run without: conversations, the agent runtime and team messaging, model providers, runtime guardrails, Background processes, tracing and metrics, Memory, Dreaming, skills, settings, dictation, image generation through the CLI and the operator's apps. A new install starts with Main alone.
+- **The core.** One Main bot the operator chats with, any bots the operator adds to the team, and what chat cannot run without: conversations, the agent runtime and team messaging, model providers, runtime guardrails, Background processes, tracing and metrics, Memory, Dreaming, skills, settings, dictation, image generation through the CLI and the operator's apps, and a browser tab per bot in the operator's own Chrome. A new install starts with Main alone.
 - **Nothing else is in the core,** not even behind a flag. A capability outside it is a skill, or a kind of file in a Space.
 - **How work is done.** The operator works with the team through chat and `message_agent`. Agents edit files and run commands in their own workspace and run servers as Background processes. Dreaming, idle compaction and retention run on internal timers, not on a scheduler the operator programs.
 - **One install-wide scope.** Memory, Dreaming and runtime guardrails belong to the core and have one scope for the install. Every Space and every teammate shares them; no Space has its own.

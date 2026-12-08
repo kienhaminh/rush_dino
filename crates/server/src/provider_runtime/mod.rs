@@ -129,6 +129,7 @@ pub async fn refresh_runtime_from_disk(
                 context_window_lookup: Some(runtime.catalogs().context_window_lookup()),
                 ..AgentConfig::default()
             };
+            runtime.browser().set_config(config.browser.clone());
             let tool_contributors: Vec<Arc<dyn ToolContributor>> = vec![Arc::new(
                 crate::agent_tools::ServerCoreToolContributor {
                     pool: runtime.pool(),
@@ -138,6 +139,7 @@ pub async fn refresh_runtime_from_disk(
                     data_dir: config.data_dir.clone(),
                     effective_profile_id: Some(resolved.profile_id.clone()),
                     effective_provider_kind: Some(resolved.provider_kind.clone()),
+                    browser: Some(runtime.browser().clone()),
                 },
             )];
             let engine_inner = AgentEngine::new(

@@ -6,6 +6,7 @@ use std::{path::PathBuf, sync::Arc};
 use rushdino_agent::tool_registry::{Tool, ToolContributor, ToolSource};
 use rushdino_common::{config::Provider, AppError, Result};
 
+pub mod browser;
 pub mod capabilities;
 pub mod channels;
 pub mod spaces;
@@ -20,6 +21,8 @@ pub struct ServerCoreToolContributor {
     pub data_dir: PathBuf,
     pub effective_profile_id: Option<String>,
     pub effective_provider_kind: Option<Provider>,
+    /// The bots' browser, when `[browser]` lets bots use one.
+    pub browser: Option<Arc<crate::browser::BrowserService>>,
 }
 
 impl ToolContributor for ServerCoreToolContributor {
@@ -28,7 +31,7 @@ impl ToolContributor for ServerCoreToolContributor {
     }
 
     fn contribute(&self) -> Vec<Arc<dyn Tool>> {
-        vec![
+        let mut tools: Vec<Arc<dyn Tool>> = vec![
             Arc::new(spaces::SpaceTool::new(crate::spaces::SpaceStore::new(
                 self.pool.clone(),
                 self.data_dir.clone(),
@@ -44,7 +47,11 @@ impl ToolContributor for ServerCoreToolContributor {
                 self.pool.clone(),
                 self.channel_platforms.clone(),
             )),
-        ]
+        ];
+        if let Some(browser) = self.browser.as_ref().filter(|browser| browser.enabled()) {
+            tools.push(Arc::new(browser::BrowserTool::new(browser.clone())));
+        }
+        tools
     }
 }
 

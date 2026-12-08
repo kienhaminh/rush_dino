@@ -120,6 +120,7 @@ async fn main_turns_send_the_basic_tools_and_point_at_the_cli() {
         "generate_image",
         "space",
         "capabilities",
+        "browser",
     ] {
         assert!(
             names.iter().any(|name| name == basic),

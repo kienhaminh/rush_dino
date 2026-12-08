@@ -1,0 +1,739 @@
+use std::sync::Mutex as StdMutex;
+
+use async_trait::async_trait;
+use rushdino_agent::{InputRequest, InputRequestResult, RootChat, UserInputBroker};
+use rushdino_common::config::{BrowserConfig, BrowserMode};
+
+use super::*;
+
+/// Answers every approval question with `answer` and keeps the questions.
+struct FakeOperator {
+    answer: Option<&'static str>,
+    asked: StdMutex<Vec<InputRequest>>,
+}
+
+#[async_trait]
+impl UserInputBroker for FakeOperator {
+    async fn request_user_input(&self, request: InputRequest) -> Result<InputRequestResult> {
+        self.asked.lock().unwrap().push(request);
+        Ok(match self.answer {
+            Some(answer) => InputRequestResult::submitted(json!({ "answer": answer })),
+            None => InputRequestResult::cancelled(),
+        })
+    }
+}
+
+/// A stand-in agent-browser: logs each command line to `log` and answers like the real one.
+const FAKE_AGENT_BROWSER: &str = r#"#!/bin/sh
+state="__STATE__"
+printf '%s\n' "$*" >> "$state/log"
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --namespace|--session|--config|--action-policy|--max-output|--idle-timeout|--cdp) shift 2 ;;
+    --json|--auto-connect|--pin-tab) shift ;;
+    *) break ;;
+  esac
+done
+gone() { printf '%s\n' '{"success":false,"data":{"targetId":"T1"},"error":"tab_gone: bound tab is gone","code":"tab_gone"}'; exit 1; }
+case "$1 $2" in
+  "tab new")
+    printf '%s' "$3" > "$state/url"; rm -f "$state/gone"
+    printf '{"success":true,"data":{"lifecycle":{},"targetId":"T1","tabId":"t1","url":"%s","title":"Fake"},"error":null}\n' "$3" ;;
+  "tab close"|"close "*) printf '%s\n' '{"success":true,"data":{"closed":true},"error":null}' ;;
+  "get url") [ -f "$state/gone" ] && gone
+    printf '{"success":true,"data":{"url":"%s"},"error":null}\n' "$(cat "$state/url")" ;;
+  "get cdp-url") printf '%s\n' '{"success":true,"data":{"cdpUrl":"ws://127.0.0.1:1/devtools/browser/fake"},"error":null}' ;;
+  "get text") printf '%s\n' '{"success":true,"data":{"origin":"https://example.com/","text":"Hello"},"error":null}' ;;
+  "session list") printf '{"success":true,"data":{"sessions":[%s]}}\n' "$(cat "$state/sessions" 2>/dev/null)" ;;
+  *)
+    [ -f "$state/gone" ] && gone
+    case "$1" in
+      open) printf '%s' "$2" > "$state/url"
+        printf '{"success":true,"data":{"url":"%s","title":"Fake"},"error":null}\n' "$2" ;;
+      snapshot) printf '%s\n' '{"success":true,"data":{"lifecycle":{},"origin":"https://example.com/","refs":{"e1":{"name":"Place order","role":"button"},"e2":{"name":"Name","role":"textbox"}},"removedRefs":[],"snapshot":"- button \"Place order\" [ref=e1]"},"error":null}' ;;
+      screenshot) for last; do :; done; : > "$last"
+        printf '{"success":true,"data":{"path":"%s"},"error":null}\n' "$last" ;;
+      *) printf '{"success":true,"data":{"done":"%s"},"error":null}\n' "$1" ;;
+    esac ;;
+esac
+"#;
+
+struct Rig {
+    _dir: tempfile::TempDir,
+    state: PathBuf,
+    data_dir: PathBuf,
+    operator: Arc<FakeOperator>,
+    service: BrowserService,
+}
+
+fn rig(answer: Option<&'static str>, configure: impl FnOnce(&mut BrowserConfig)) -> Rig {
+    let dir = tempfile::tempdir().unwrap();
+    let state = dir.path().join("state");
+    let data_dir = dir.path().join("home");
+    std::fs::create_dir_all(&state).unwrap();
+    std::fs::create_dir_all(&data_dir).unwrap();
+    let binary = dir.path().join("agent-browser");
+    std::fs::write(
+        &binary,
+        FAKE_AGENT_BROWSER.replace("__STATE__", &state.to_string_lossy()),
+    )
+    .unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let mut config = BrowserConfig {
+        binary: Some(binary),
+        ..BrowserConfig::default()
+    };
+    configure(&mut config);
+    let operator = Arc::new(FakeOperator {
+        answer,
+        asked: StdMutex::new(Vec::new()),
+    });
+    let service = BrowserService::new(data_dir.clone(), config, operator.clone());
+    Rig {
+        _dir: dir,
+        state,
+        data_dir,
+        operator,
+        service,
+    }
+}
+
+impl Rig {
+    fn log(&self) -> Vec<String> {
+        std::fs::read_to_string(self.state.join("log"))
+            .unwrap_or_default()
+            .lines()
+            .map(str::to_owned)
+            .collect()
+    }
+
+    fn sent(&self, command: &str) -> bool {
+        self.log().iter().any(|line| line.ends_with(command))
+    }
+
+    fn asked(&self) -> usize {
+        self.operator.asked.lock().unwrap().len()
+    }
+}
+
+fn operator_chat(bot: &str) -> ToolContext {
+    ToolContext {
+        actor_id: bot.to_owned(),
+        session_id: Some("session-1".to_owned()),
+        conversation_id: Some("conversation-1".to_owned()),
+        run_id: Some("run-1".to_owned()),
+        ..ToolContext::default()
+    }
+}
+
+fn open(url: &str) -> BrowserAction {
+    BrowserAction::Open { url: url.to_owned() }
+}
+
+fn click(target: &str) -> BrowserAction {
+    BrowserAction::Click {
+        target: target.to_owned(),
+    }
+}
+
+#[tokio::test]
+async fn each_bot_gets_its_own_pinned_tab_in_the_operators_chrome() {
+    let rig = rig(None, |_| {});
+    rig.service
+        .run(&operator_chat("main"), open("example.com"))
+        .await
+        .unwrap();
+    rig.service
+        .run(&operator_chat("pixel"), open("https://example.org/a"))
+        .await
+        .unwrap();
+    rig.service
+        .run(&operator_chat("main"), open("https://example.com/next"))
+        .await
+        .unwrap();
+
+    let log = rig.log();
+    assert_eq!(log.len(), 3, "{log:?}");
+    assert!(log[0].contains("--session bot-main --json --config"), "{}", log[0]);
+    assert!(log[0].contains("--action-policy"), "{}", log[0]);
+    assert!(log[0].contains("--max-output 30000"), "{}", log[0]);
+    assert!(log[0].contains("--idle-timeout 900s"), "{}", log[0]);
+    assert!(
+        log[0].ends_with("--auto-connect --pin-tab open https://example.com/"),
+        "{}",
+        log[0]
+    );
+    assert!(log[1].contains("--session bot-pixel "), "{}", log[1]);
+    assert!(log[1].ends_with("--pin-tab open https://example.org/a"), "{}", log[1]);
+    // The bot's tab is open: later pages load in it.
+    assert!(log[2].contains("--session bot-main "), "{}", log[2]);
+    assert!(log[2].ends_with("open https://example.com/next"), "{}", log[2]);
+    assert!(!log[2].contains("--auto-connect"), "{}", log[2]);
+}
+
+#[tokio::test]
+async fn a_configured_devtools_endpoint_replaces_finding_chrome() {
+    let rig = rig(None, |config| config.cdp = Some("9222".into()));
+    rig.service
+        .run(&operator_chat("main"), open("https://example.com"))
+        .await
+        .unwrap();
+    assert!(rig.sent("--cdp 9222 --pin-tab open https://example.com/"));
+}
+
+#[tokio::test]
+async fn opens_only_web_pages() {
+    let rig = rig(None, |_| {});
+    for url in ["file:///etc/passwd", "javascript:alert(1)", "chrome://settings"] {
+        let err = rig
+            .service
+            .run(&operator_chat("main"), open(url))
+            .await
+            .unwrap_err();
+        assert!(
+            err.to_string().contains("http") || err.to_string().contains("web address"),
+            "{url}: {err}"
+        );
+    }
+    assert!(rig.log().is_empty());
+}
+
+#[tokio::test]
+async fn reading_needs_an_open_tab_and_no_approval() {
+    let rig = rig(None, |_| {});
+    let err = rig
+        .service
+        .run(
+            &operator_chat("main"),
+            BrowserAction::Snapshot {
+                interactive_only: true,
+            },
+        )
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("open"), "{err}");
+
+    rig.service
+        .run(&operator_chat("main"), open("https://example.com"))
+        .await
+        .unwrap();
+    let page = rig
+        .service
+        .run(
+            &operator_chat("main"),
+            BrowserAction::Snapshot {
+                interactive_only: true,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(page["url"], "https://example.com/");
+    assert!(page["page"].as_str().unwrap().contains("Place order"));
+    assert!(page.get("refs").is_none() && page.get("lifecycle").is_none());
+    assert!(rig.sent("snapshot -i"));
+    assert_eq!(rig.asked(), 0);
+}
+
+#[tokio::test]
+async fn acting_on_a_site_asks_the_operator_once_when_they_allow_the_site() {
+    let rig = rig(Some("site"), |_| {});
+    let ctx = operator_chat("main");
+    rig.service.run(&ctx, open("https://www.example.com/cart")).await.unwrap();
+    rig.service
+        .run(
+            &ctx,
+            BrowserAction::Snapshot {
+                interactive_only: true,
+            },
+        )
+        .await
+        .unwrap();
+
+    rig.service.run(&ctx, click("e1")).await.unwrap();
+    rig.service
+        .run(
+            &ctx,
+            BrowserAction::Fill {
+                target: "@e2".into(),
+                text: "--Kien".into(),
+            },
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(rig.asked(), 1);
+    let question = rig.operator.asked.lock().unwrap()[0].clone();
+    assert_eq!(question.session_id, "session-1");
+    assert_eq!(question.conversation_id, "conversation-1");
+    let spec = question.payload.spec;
+    assert!(spec.title.contains("example.com"), "{}", spec.title);
+    let description = spec.description.unwrap();
+    assert!(
+        description.contains("click button \"Place order\""),
+        "{description}"
+    );
+    assert!(rig.sent("click @e1"));
+    // Typed text follows `--`, so it is never read as a flag.
+    assert!(rig.sent("fill @e2 -- --Kien"));
+}
+
+#[tokio::test]
+async fn allow_once_asks_again_next_time() {
+    let rig = rig(Some("once"), |_| {});
+    let ctx = operator_chat("main");
+    rig.service.run(&ctx, open("https://example.com")).await.unwrap();
+    rig.service.run(&ctx, click("e1")).await.unwrap();
+    rig.service
+        .run(&ctx, BrowserAction::Press { key: "Enter".into() })
+        .await
+        .unwrap();
+    assert_eq!(rig.asked(), 2);
+    assert!(rig.sent("press -- Enter"));
+}
+
+#[tokio::test]
+async fn a_refusal_or_no_answer_stops_the_action() {
+    for answer in [Some("deny"), None] {
+        let rig = rig(answer, |_| {});
+        let ctx = operator_chat("main");
+        rig.service.run(&ctx, open("https://example.com")).await.unwrap();
+        let err = rig.service.run(&ctx, click("e1")).await.unwrap_err();
+        assert!(err.to_string().contains("did not allow"), "{err}");
+        assert!(!rig.sent("click @e1"));
+    }
+}
+
+#[tokio::test]
+async fn approval_belongs_to_one_bot() {
+    let rig = rig(Some("site"), |_| {});
+    for bot in ["main", "pixel"] {
+        let ctx = operator_chat(bot);
+        rig.service.run(&ctx, open("https://example.com")).await.unwrap();
+        rig.service.run(&ctx, click("e1")).await.unwrap();
+    }
+    assert_eq!(rig.asked(), 2);
+}
+
+#[tokio::test]
+async fn a_teammate_asks_in_the_chat_its_work_came_from() {
+    let rig = rig(Some("site"), |_| {});
+    let ctx = ToolContext {
+        actor_id: "pixel".into(),
+        conversation_id: Some("inbox-pixel".into()),
+        run_id: Some("run-2".into()),
+        root_chat: Some(RootChat {
+            session_id: Some("session-1".into()),
+            conversation_id: "conversation-1".into(),
+        }),
+        ..ToolContext::default()
+    };
+    rig.service.run(&ctx, open("https://example.com")).await.unwrap();
+    rig.service.run(&ctx, click("e1")).await.unwrap();
+    let question = rig.operator.asked.lock().unwrap()[0].clone();
+    assert_eq!(question.conversation_id, "conversation-1");
+    assert_eq!(question.agent_id.as_deref(), Some("pixel"));
+    assert!(question.payload.spec.title.contains("pixel"));
+}
+
+#[tokio::test]
+async fn a_turn_with_no_chat_may_read_but_not_act() {
+    let rig = rig(Some("site"), |_| {});
+    let ctx = ToolContext {
+        actor_id: "main".into(),
+        ..ToolContext::default()
+    };
+    rig.service.run(&ctx, open("https://example.com")).await.unwrap();
+    rig.service
+        .run(&ctx, BrowserAction::GetText { target: None })
+        .await
+        .unwrap();
+    let err = rig.service.run(&ctx, click("e1")).await.unwrap_err();
+    assert!(err.to_string().contains("approval"), "{err}");
+    assert_eq!(rig.asked(), 0);
+    assert!(!rig.sent("click @e1"));
+}
+
+#[tokio::test]
+async fn background_and_outside_channel_turns_cannot_use_the_browser() {
+    let rig = rig(Some("site"), |_| {});
+    let background = ToolContext {
+        turn: rushdino_agent::caller::Turn::Background,
+        ..operator_chat("main")
+    };
+    let channel = ToolContext {
+        conversation_id: Some("channel-telegram-42".into()),
+        ..operator_chat("main")
+    };
+    for ctx in [background, channel] {
+        let err = rig
+            .service
+            .run(&ctx, open("https://example.com"))
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("cannot use"), "{err}");
+    }
+    assert!(rig.log().is_empty());
+}
+
+#[tokio::test]
+async fn a_tab_the_operator_closed_is_forgotten_and_reopened_fresh() {
+    let rig = rig(Some("site"), |_| {});
+    let ctx = operator_chat("main");
+    rig.service.run(&ctx, open("https://example.com")).await.unwrap();
+    rig.service.run(&ctx, click("e1")).await.unwrap();
+    std::fs::write(rig.state.join("gone"), "").unwrap();
+
+    let err = rig
+        .service
+        .run(&ctx, BrowserAction::Snapshot { interactive_only: true })
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("tab was closed"), "{err}");
+    let err = rig.service.run(&ctx, click("e1")).await.unwrap_err();
+    assert!(err.to_string().contains("no page is open"), "{err}");
+
+    rig.service.run(&ctx, open("https://example.com/again")).await.unwrap();
+    assert!(rig.sent("--pin-tab open https://example.com/again"));
+    assert!(rig.sent("tab new https://example.com/again"));
+    // Approval went with the old tab.
+    rig.service.run(&ctx, click("e1")).await.unwrap();
+    assert_eq!(rig.asked(), 2);
+}
+
+#[tokio::test]
+async fn opening_in_a_closed_tab_binds_a_new_one() {
+    let rig = rig(None, |_| {});
+    let ctx = operator_chat("main");
+    rig.service.run(&ctx, open("https://example.com")).await.unwrap();
+    std::fs::write(rig.state.join("gone"), "").unwrap();
+    rig.service.run(&ctx, open("https://example.com/b")).await.unwrap();
+    let log = rig.log();
+    assert!(log[1].ends_with("open https://example.com/b"), "{log:?}");
+    assert!(log[2].ends_with("tab new https://example.com/b"), "{log:?}");
+}
+
+#[tokio::test]
+async fn screenshots_go_to_the_workspace_screenshots_folder() {
+    let rig = rig(None, |_| {});
+    let space = rig.data_dir.join("space");
+    std::fs::create_dir_all(&space).unwrap();
+    let ctx = ToolContext {
+        workspace_override: Some(space.clone()),
+        workspace_fenced: true,
+        ..operator_chat("main")
+    };
+    rig.service.run(&ctx, open("https://example.com")).await.unwrap();
+    let shot = rig
+        .service
+        .run(
+            &ctx,
+            BrowserAction::Screenshot {
+                full_page: true,
+                name: Some("../../checkout page".into()),
+            },
+        )
+        .await
+        .unwrap();
+    let relative = shot["relativePath"].as_str().unwrap();
+    assert!(relative.starts_with("screenshots/"), "{relative}");
+    assert!(relative.ends_with("-checkout-page.png"), "{relative}");
+    assert!(space.join(relative).is_file());
+    assert!(rig.sent(&format!("screenshot --full -- {}", space.join(relative).display())));
+
+    let plain = rig
+        .service
+        .run(
+            &operator_chat("main"),
+            BrowserAction::Screenshot {
+                full_page: false,
+                name: None,
+            },
+        )
+        .await
+        .unwrap();
+    let path = PathBuf::from(plain["path"].as_str().unwrap());
+    assert!(path.starts_with(rig.data_dir.join("documents/screenshots")), "{path:?}");
+}
+
+#[tokio::test]
+async fn idle_tabs_close_and_the_tab_itself_is_closed_first() {
+    let rig = rig(Some("site"), |_| {});
+    let ctx = operator_chat("main");
+    rig.service.run(&ctx, open("https://example.com")).await.unwrap();
+    rig.service.run(&ctx, click("e1")).await.unwrap();
+
+    rig.service.close_idle_after(Duration::from_secs(3600)).await;
+    assert!(!rig.sent("tab close"));
+
+    rig.service.close_idle_after(Duration::ZERO).await;
+    let log = rig.log();
+    let closing: Vec<_> = log.iter().rev().take(2).rev().collect();
+    assert!(closing[0].ends_with("tab close"), "{log:?}");
+    assert!(closing[1].ends_with("close"), "{log:?}");
+    let err = rig.service.run(&ctx, click("e1")).await.unwrap_err();
+    assert!(err.to_string().contains("no page is open"), "{err}");
+}
+
+#[tokio::test]
+async fn closing_by_hand_and_at_shutdown_closes_the_tab() {
+    let rig = rig(None, |_| {});
+    rig.service
+        .run(&operator_chat("main"), open("https://example.com"))
+        .await
+        .unwrap();
+    rig.service
+        .run(&operator_chat("pixel"), open("https://example.com"))
+        .await
+        .unwrap();
+    rig.service
+        .run(&operator_chat("main"), BrowserAction::Close)
+        .await
+        .unwrap();
+    rig.service.shutdown().await;
+    let closes: Vec<_> = rig
+        .log()
+        .into_iter()
+        .filter(|line| line.ends_with("tab close"))
+        .collect();
+    assert_eq!(closes.len(), 2, "{closes:?}");
+    assert!(closes[0].contains("--session bot-main "));
+    assert!(closes[1].contains("--session bot-pixel "));
+}
+
+#[tokio::test]
+async fn headless_mode_shares_one_browser_between_bots() {
+    let rig = rig(None, |config| config.mode = BrowserMode::Headless);
+    rig.service
+        .run(&operator_chat("main"), open("https://example.com"))
+        .await
+        .unwrap();
+    rig.service
+        .run(&operator_chat("pixel"), open("https://example.com"))
+        .await
+        .unwrap();
+    let log = rig.log();
+    assert!(log[0].contains("--session rd-host ") && log[0].ends_with("open about:blank"));
+    assert!(log[1].contains("--session rd-host ") && log[1].ends_with("get cdp-url"));
+    assert!(log[2].ends_with(
+        "--cdp ws://127.0.0.1:1/devtools/browser/fake --pin-tab open https://example.com/"
+    ));
+    assert!(log.iter().any(|line| line.contains("--session bot-pixel ")
+        && line.contains("--cdp ws://127.0.0.1:1/devtools/browser/fake")));
+    assert_eq!(
+        log.iter().filter(|line| line.ends_with("open about:blank")).count(),
+        1
+    );
+
+    // Once no bot has a tab, the headless browser closes too.
+    rig.service.close_idle_after(Duration::ZERO).await;
+    assert!(rig
+        .log()
+        .last()
+        .is_some_and(|line| line.contains("--session rd-host ") && line.ends_with("close")));
+}
+
+#[tokio::test]
+async fn leftover_tabs_from_an_earlier_run_are_closed() {
+    let rig = rig(None, |_| {});
+    std::fs::write(rig.state.join("sessions"), r#""bot-main","rd-host""#).unwrap();
+    rig.service.close_leftovers().await;
+    let log = rig.log();
+    assert!(log[0].ends_with("session list"), "{log:?}");
+    assert!(log.iter().any(|l| l.contains("--session bot-main ") && l.ends_with("tab close")));
+    assert!(log.iter().any(|l| l.contains("--session bot-main ") && l.ends_with(" close")));
+    assert!(log.iter().any(|l| l.contains("--session rd-host ") && l.ends_with(" close")));
+    assert!(!log.iter().any(|l| l.contains("--session rd-host ") && l.ends_with("tab close")));
+}
+
+#[tokio::test]
+async fn agent_browser_runs_with_a_deny_by_default_policy() {
+    let rig = rig(None, |_| {});
+    rig.service
+        .run(&operator_chat("main"), open("https://example.com"))
+        .await
+        .unwrap();
+    let policy: Value = serde_json::from_slice(
+        &std::fs::read(rig.data_dir.join("browser/policy.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(policy["default"], "deny");
+    let allowed: Vec<_> = policy["allow"].as_array().unwrap().iter().collect();
+    for action in ["navigate", "snapshot", "click", "fill", "close", "tab_close"] {
+        assert!(allowed.iter().any(|a| *a == action), "{action}");
+    }
+    for action in ["evaluate", "upload", "download", "cookies_get", "state_save", "tab_list"] {
+        assert!(!allowed.iter().any(|a| *a == action), "{action}");
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(rig.data_dir.join("browser/policy.json"))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o077, 0);
+    }
+}
+
+#[test]
+fn session_names_are_safe_and_distinct() {
+    assert_eq!(session_name("main"), "bot-main");
+    assert_eq!(session_name("pixel_2-a"), "bot-pixel_2-a");
+    let odd = session_name("Thư ký");
+    assert!(odd.starts_with("bot-Th_") && odd.len() > "bot-Th_".len());
+    assert!(odd
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'));
+    assert_ne!(session_name("a b"), session_name("a_b"));
+}
+
+#[test]
+fn targets_are_refs_when_they_look_like_refs() {
+    assert_eq!(element("e3"), "@e3");
+    assert_eq!(element("@e12"), "@e12");
+    assert_eq!(element("#email"), "#email");
+    assert_eq!(element("email"), "email");
+}
+
+#[test]
+fn approval_covers_the_host_without_www() {
+    assert_eq!(site_of("https://www.example.com/a?b"), "example.com");
+    assert_eq!(site_of("http://localhost:8765/x"), "localhost");
+    assert_eq!(web_url("example.com/a").unwrap(), "https://example.com/a");
+}
+
+const ORDER_PAGE: &str = "<html><head><title>Order</title></head><body><h1>Order</h1>\
+<label>Name <input id=n></label>\
+<button onclick=\"document.body.insertAdjacentHTML('beforeend','<p>Thanks '+document.getElementById('n').value+'</p>')\">Place order</button>\
+</body></html>";
+
+/// Serves [`ORDER_PAGE`] on a loopback port.
+async fn serve_order_page() -> String {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        while let Ok((mut socket, _)) = listener.accept().await {
+            tokio::spawn(async move {
+                let mut buf = [0u8; 2048];
+                let _ = socket.read(&mut buf).await;
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\ncontent-type: text/html\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{ORDER_PAGE}",
+                    ORDER_PAGE.len()
+                );
+                let _ = socket.write_all(response.as_bytes()).await;
+            });
+        }
+    });
+    format!("http://{addr}/order")
+}
+
+/// Drives a real agent-browser attached to a real Chrome:
+/// `RUSHDINO_TEST_AGENT_BROWSER=<agent-browser> RUSHDINO_TEST_CDP=<port> cargo test -p
+/// rushdino-server --lib real_agent_browser -- --ignored`
+#[tokio::test]
+#[ignore = "needs agent-browser and a Chrome with a remote debugging port"]
+async fn real_agent_browser_drives_a_page_in_its_own_tab() {
+    let binary = std::env::var_os("RUSHDINO_TEST_AGENT_BROWSER").map(PathBuf::from);
+    let cdp = std::env::var("RUSHDINO_TEST_CDP").expect("RUSHDINO_TEST_CDP");
+    let dir = tempfile::tempdir().unwrap();
+    let operator = Arc::new(FakeOperator {
+        answer: Some("site"),
+        asked: StdMutex::new(Vec::new()),
+    });
+    let service = BrowserService::new(
+        dir.path().to_path_buf(),
+        BrowserConfig {
+            binary,
+            cdp: Some(cdp.clone()),
+            ..BrowserConfig::default()
+        },
+        operator.clone(),
+    );
+    let tabs = || async {
+        let list: Value = reqwest::get(format!("http://127.0.0.1:{cdp}/json/list"))
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        list.as_array()
+            .unwrap()
+            .iter()
+            .filter(|tab| tab["type"] == "page")
+            .count()
+    };
+    let before = tabs().await;
+    let url = serve_order_page().await;
+    let ctx = operator_chat("main");
+
+    let opened = service.run(&ctx, open(&url)).await.unwrap();
+    assert_eq!(opened["url"], url.as_str());
+    assert_eq!(tabs().await, before + 1, "the bot works in a new tab of its own");
+
+    let page = service
+        .run(&ctx, BrowserAction::Snapshot { interactive_only: true })
+        .await
+        .unwrap();
+    let text = page["page"].as_str().unwrap();
+    let ref_of = |name: &str| {
+        let line = text.lines().find(|line| line.contains(name)).unwrap();
+        let at = line.find("ref=").unwrap() + 4;
+        line[at..].trim_end_matches(']').split([']', ',']).next().unwrap().to_owned()
+    };
+    service
+        .run(
+            &ctx,
+            BrowserAction::Fill {
+                target: ref_of("textbox \"Name\""),
+                text: "Kien".into(),
+            },
+        )
+        .await
+        .unwrap();
+    service
+        .run(&ctx, click(&ref_of("button \"Place order\"")))
+        .await
+        .unwrap();
+    service
+        .run(
+            &ctx,
+            BrowserAction::Wait {
+                text: Some("Thanks Kien".into()),
+                ms: None,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(operator.asked.lock().unwrap().len(), 1);
+    let shot = service
+        .run(
+            &ctx,
+            BrowserAction::Screenshot {
+                full_page: false,
+                name: Some("order".into()),
+            },
+        )
+        .await
+        .unwrap();
+    assert!(PathBuf::from(shot["path"].as_str().unwrap()).is_file());
+
+    service.run(&ctx, BrowserAction::Close).await.unwrap();
+    assert_eq!(tabs().await, before, "closing removes the bot's tab");
+
+    // Back later: a new tab of its own again, and the site needs a new yes.
+    service.run(&ctx, open(&url)).await.unwrap();
+    assert_eq!(tabs().await, before + 1);
+    service.shutdown().await;
+    assert_eq!(tabs().await, before, "shutdown closes every bot tab");
+
+    // agent-browser keeps a small run dir per namespace; this test's namespace is throwaway.
+    if let Some(home) = dirs::home_dir() {
+        let namespace = home.join(".agent-browser/namespaces").join(&service.namespace);
+        let _ = std::fs::remove_dir_all(namespace);
+    }
+}

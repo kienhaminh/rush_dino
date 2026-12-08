@@ -74,6 +74,8 @@ pub struct RuntimeState {
     system_broker: SharedSystemBroker,
     /// Background processes agents started; they outlive engine swaps (ADR 0060).
     background_processes: Arc<rushdino_agent::background_processes::BackgroundProcesses>,
+    /// Bots' browser tabs; they outlive engine swaps.
+    browser: Arc<crate::browser::BrowserService>,
     /// Runtime-only override for the agent's thinking level.
     /// Shared with the engine via Arc so it survives engine swaps.
     pub thinking_level_override: Arc<RwLock<Option<ThinkingLevel>>>,
@@ -110,6 +112,11 @@ impl RuntimeState {
         let background_processes = rushdino_agent::background_processes::BackgroundProcesses::new(
             initial_config.data_dir.join("background-processes"),
         );
+        let browser = Arc::new(crate::browser::BrowserService::new(
+            initial_config.data_dir.clone(),
+            initial_config.browser.clone(),
+            system_broker.clone(),
+        ));
         let initial_thinking = initial_config
             .agent
             .thinking_level
@@ -125,6 +132,7 @@ impl RuntimeState {
         }));
         Self {
             background_processes,
+            browser,
             refresh_lock: tokio::sync::Mutex::new(()),
             engine_background_enabled: std::sync::atomic::AtomicBool::new(false),
             #[cfg(feature = "test-support")]
@@ -263,6 +271,10 @@ impl RuntimeState {
         &self,
     ) -> &Arc<rushdino_agent::background_processes::BackgroundProcesses> {
         &self.background_processes
+    }
+
+    pub(crate) fn browser(&self) -> &Arc<crate::browser::BrowserService> {
+        &self.browser
     }
 
     pub(crate) fn system_broker(&self) -> SharedSystemBroker {
