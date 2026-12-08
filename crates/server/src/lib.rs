@@ -10,6 +10,7 @@ mod attention_service;
 mod background_choice;
 mod background_workers;
 mod broker;
+mod browser;
 mod capabilities_service;
 mod channels;
 mod cli_providers;

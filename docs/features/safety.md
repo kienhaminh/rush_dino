@@ -5,7 +5,7 @@ description: "Runtime guardrails on commands, agent data, runaway work, and oper
 
 Safety belongs to the core and is enforced by the runtime server at admission and execution, not in prompts.
 
-<Info>**Status:** Built. The runtime server checks commands, data access, retrieved content, and HTTP requests while letting bots work autonomously without permission-level prompts, and holds a local CLI's own tools to the turn's workspace.</Info>
+<Info>**Status:** Built. The runtime server checks commands, data access, retrieved content, and HTTP requests while letting bots work autonomously without permission-level prompts, holds a local CLI's own tools to the turn's workspace, and asks the operator before a bot acts on a site in their browser.</Info>
 
 ## Rules
 
@@ -16,6 +16,7 @@ Safety belongs to the core and is enforced by the runtime server at admission an
 - **In-process file tools guard workspace and runtime data.** `read`, `write`, `edit`, `glob`, and `grep` canonicalize paths, refuse reading or listing protected runtime state (`credentials.toml`, `.env*`, `data.db*`, `.locks`) and refuse writing runtime configuration or `credentials.toml`, preventing symlink or pattern escapes.
 - **Space file missions stay pinned to their Space folder (the write fence).** A turn on a Space file's team chat resolves its working folder through the server-issued mission (`mission_folders`): shell commands start there, and its shell and file tools write only in that folder and the temp directories. Only the server pins a mission, from a folder the operator added as a Space; no request or tool argument names it. Its file tools never write inside a `.git` folder. The `space` tool refuses a fenced turn's writes to another Space, and refuses any change from a background session or a turn started by an outside channel. Space writes refuse hard links and any file whose opened path is outside the Space. A symlink swap stops the turn, and removing the Space immediately refuses later shell commands and file writes and stops in-flight commands and background processes (`mission_retired`). See [Spaces](spaces.md#one-team-chat-per-file).
 - **A local CLI's own tools get no more than the turn's workspace.** On a local CLI connection (`cli:codex`, `cli:claude`, `cli:opencode`, `cli:antigravity`), RushDino's tools reach the bot through the MCP bridge and keep every rule above. RushDino also decides, on every call, what the CLI's own built-in shell and file tools may change, and never takes it from the operator's CLI config (`sandbox_mode` and `approval_policy` in `~/.codex/config.toml` are overridden): a turn with tools on a Space file's mission writes only in its Space folder, a teammate's turn only in its own folder, and Main outside a Space, a background session and calls without tools only read. Codex enforces it with its OS sandbox (`--sandbox`, `--cd`, no extra writable roots, no network, `approval_policy = "never"`, `.git` read-only); Claude Code runs with its built-in tools off; Antigravity runs with command execution off and offers no file-writing tool; OpenCode, which has no OS sandbox, has its own shell and edits denied.
+- **A bot asks before it acts in the operator's browser.** The `browser` tool reads pages freely, but a click, typing, a key press or a choice on a site waits for the operator's answer in chat, once per site while the bot's tab stays open. agent-browser runs under a deny-by-default action policy without scripts, cookies, storage, uploads or downloads, and background and outside-channel turns cannot use the browser ([Browser](tools-and-commands.md#browser)).
 - **Retrieved and incoming data stays guarded.** Tool outputs and external fetches run through secret redaction and prompt-injection/taint guardrails so runtime secrets do not leave in responses, traces, or commands, and retrieved web or external-channel content never acquires operator authority.
 - **Role separation is organizational, not a sandbox.** Splitting work across teammates isolates roles, self-managed rules/notes, and workspaces, not OS credentials or secrets.
 
@@ -62,6 +63,7 @@ Why: keeping all agent backend operations in-process and gating every HTTP endpo
 | `crates/security/src/guardrail/secret_redactor.rs`, `crates/security/src/guardrail/pattern_registry.rs` | Runtime secret redaction and guardrail pattern registry |
 | `crates/agent/src/tool_orchestrator.rs` | 4-layer tool execution and output secret redaction |
 | `crates/server/src/broker/shell.rs`, `crates/server/src/input_guard.rs` | Server-side shell execution broker and request input guards |
+| `crates/server/src/browser/` | Bot browser sessions and approval before acting on a site |
 | `crates/common/src/error.rs` | Shared structured API error envelope (`code`, `retryable`) |
 | `crates/server/src/api_routes.rs` | The Operator-only HTTP route table |
 | `crates/server/src/request_auth.rs` | Request authentication (Operator HMAC) |

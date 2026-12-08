@@ -151,6 +151,49 @@ impl Default for LocalClisConfig {
     }
 }
 
+/// Which browser the `browser` tool drives.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum BrowserMode {
+    /// The operator's own running Chrome (144 or newer, with remote debugging turned on at
+    /// `chrome://inspect/#remote-debugging`): no second browser, each bot works in its own tab.
+    #[default]
+    Chrome,
+    /// A separate headless browser, for a server with no desktop Chrome to attach to.
+    Headless,
+}
+
+/// The `browser` tool: bots drive a browser through agent-browser, one tab per bot.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct BrowserConfig {
+    /// Bots may use the browser (default `true`). A bot with its own tool list also needs
+    /// `browser` named in it.
+    pub enabled: bool,
+    pub mode: BrowserMode,
+    /// In `chrome` mode, attach to this DevTools endpoint (a port such as `9222`, or a URL)
+    /// instead of finding the running Chrome.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cdp: Option<String>,
+    /// A bot's tab closes after this many minutes unused (default 10).
+    pub idle_minutes: u32,
+    /// Run this agent-browser binary instead of the pinned copy RushDino downloads.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub binary: Option<PathBuf>,
+}
+
+impl Default for BrowserConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            mode: BrowserMode::default(),
+            cdp: None,
+            idle_minutes: 10,
+            binary: None,
+        }
+    }
+}
+
 /// Failure limits and loop guards for autonomous work.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
@@ -442,6 +485,8 @@ pub struct AppConfig {
     #[serde(default)]
     pub local_clis: LocalClisConfig,
     #[serde(default)]
+    pub browser: BrowserConfig,
+    #[serde(default)]
     pub tracing: TracingConfig,
     #[serde(default)]
     pub limits: LimitsConfig,
@@ -489,6 +534,7 @@ impl Default for AppConfig {
             agent: AgentSection::default(),
             mcp_servers: Vec::new(),
             local_clis: LocalClisConfig::default(),
+            browser: BrowserConfig::default(),
             tracing: TracingConfig::default(),
             limits: LimitsConfig::default(),
             prompt: PromptConfig::default(),

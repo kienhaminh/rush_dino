@@ -45,6 +45,23 @@ impl AppState {
                     .spawn_cancellable(move |cancel| run_process_wake_worker(runtime_weak, cancel))
                     .await;
 
+                let browser = self.runtime.browser().clone();
+                self.workers
+                    .spawn_cancellable(move |_cancel| async move {
+                        browser.close_leftovers().await;
+                    })
+                    .await;
+                self.workers
+                    .spawn_periodic(
+                        Arc::downgrade(&self.runtime),
+                        std::time::Duration::from_secs(30),
+                        true,
+                        |runtime| async move {
+                            runtime.browser().close_idle().await;
+                        },
+                    )
+                    .await;
+
                 let booted = chrono::Utc::now();
                 self.workers
                     .spawn_periodic(
@@ -115,6 +132,7 @@ impl AppState {
         }
         self.telegram.shutdown().await;
         self.mcp_manager.shutdown().await;
+        self.runtime.browser().shutdown().await;
         self.runtime.background_processes().shutdown().await;
     }
 }

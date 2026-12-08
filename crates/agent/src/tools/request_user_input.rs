@@ -163,36 +163,38 @@ impl TypedTool for RequestUserInputTool {
                     .to_owned(),
             ));
         }
-        let (session_id, conversation_id) = match &ctx.root_chat {
-            Some(root) => (root.session_id.clone(), Some(root.conversation_id.clone())),
-            None => (ctx.session_id.clone(), ctx.conversation_id.clone()),
-        };
-        let session_id = session_id.ok_or_else(|| {
-            AppError::Agent("request_user_input requires a websocket session".to_owned())
-        })?;
-        let conversation_id = conversation_id.ok_or_else(|| {
-            AppError::Agent("request_user_input requires a conversation context".to_owned())
-        })?;
-        let run_id = ctx.run_id.clone().ok_or_else(|| {
-            AppError::Agent("request_user_input requires an active run context".to_owned())
-        })?;
-
-        let spec = normalize_spec(args)?;
-        let result = self
-            .broker
-            .request_user_input(InputRequest {
-                request_id: Uuid::new_v4().to_string(),
-                agent_id: ctx.root_chat.as_ref().map(|_| ctx.actor_id.clone()),
-                session_id,
-                conversation_id,
-                run_id: Some(run_id),
-                payload: InputRequestPayload { spec },
-                created_at: Utc::now().to_rfc3339(),
-            })
-            .await?;
+        let request = input_request_for(ctx, normalize_spec(args)?)?;
+        let result = self.broker.request_user_input(request).await?;
 
         Ok(json!(result))
     }
+}
+
+/// A question for the user of the chat `ctx` serves, asked as `ctx`'s bot: a teammate's turn
+/// asks in its root chat. Fails when the turn has no chat and run to ask in.
+pub fn input_request_for(ctx: &ToolContext, spec: InputRequestSpec) -> Result<InputRequest> {
+    let (session_id, conversation_id) = match &ctx.root_chat {
+        Some(root) => (root.session_id.clone(), Some(root.conversation_id.clone())),
+        None => (ctx.session_id.clone(), ctx.conversation_id.clone()),
+    };
+    let session_id = session_id.ok_or_else(|| {
+        AppError::Agent("request_user_input requires a websocket session".to_owned())
+    })?;
+    let conversation_id = conversation_id.ok_or_else(|| {
+        AppError::Agent("request_user_input requires a conversation context".to_owned())
+    })?;
+    let run_id = ctx.run_id.clone().ok_or_else(|| {
+        AppError::Agent("request_user_input requires an active run context".to_owned())
+    })?;
+    Ok(InputRequest {
+        request_id: Uuid::new_v4().to_string(),
+        agent_id: ctx.root_chat.as_ref().map(|_| ctx.actor_id.clone()),
+        session_id,
+        conversation_id,
+        run_id: Some(run_id),
+        payload: InputRequestPayload { spec },
+        created_at: Utc::now().to_rfc3339(),
+    })
 }
 
 fn asks_for_secret(args: &RequestUserInputArgs) -> bool {

@@ -38,6 +38,7 @@ chrono.workspace = true
 dirs.workspace = true
 libc = "0.2"
 futures.workspace = true
+flate2 = "1"
 serde.workspace = true
 serde_json.workspace = true
 sqlx.workspace = true
