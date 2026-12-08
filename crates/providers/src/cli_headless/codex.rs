@@ -1,21 +1,24 @@
-use std::time::Instant;
+use std::{ffi::OsString, path::Path, time::Instant};
 
 use rushdino_common::{provider_failure::ProviderFailure, Result};
 use serde_json::Value;
 use tokio::sync::mpsc;
 
-use crate::types::{ChatChunk, ChatRequest, Usage};
+use crate::types::{ChatChunk, ChatRequest, CliSandbox, Usage};
 
 use super::{
     build_cli_command, done_chunk, extract_system_prompt, first_non_empty_stderr,
     format_conversation_prompt, prompt_with_system, record_ttft, run_ndjson_cli,
-    CliHeadlessProvider, NdjsonCliHandler,
+    CliHeadlessProvider, NdjsonCliHandler, TempWorkDir,
 };
 
 pub(super) async fn stream(
     provider: &CliHeadlessProvider,
     request: ChatRequest,
 ) -> Result<mpsc::Receiver<ChatChunk>> {
+    // A read-only turn starts in an empty folder, so codex picks up no AGENTS.md or project
+    // config from wherever the server happens to run.
+    let scratch = TempWorkDir::new("rushdino-codex")?;
     let mut cmd = build_cli_command(&provider.binary, &provider.home);
     cmd.args([
         "exec",
@@ -24,6 +27,7 @@ pub(super) async fn stream(
         &provider.model,
         "--skip-git-repo-check",
     ]);
+    cmd.args(sandbox_args(&request.cli_sandbox, scratch.path()));
 
     if let Some(effort) = request
         .thinking_level
@@ -52,7 +56,35 @@ pub(super) async fn stream(
     let user_prompt = format_conversation_prompt(&request.messages);
     let prompt = prompt_with_system(system_prompt.as_deref(), &user_prompt);
 
-    run_ndjson_cli(cmd, Some(prompt), None, CodexState::default())
+    run_ndjson_cli(cmd, Some(prompt), Some(scratch), CodexState::default())
+}
+
+/// The harness's sandbox as `codex exec` flags. Each one overrides the operator's
+/// `~/.codex/config.toml` (and a project's `.codex/config.toml`) for this call only: `--sandbox`
+/// also stops a `default_permissions` profile from applying, `approval_policy = "never"` hands a
+/// refused command back to the model instead of waiting for a person nobody is watching, and the
+/// workspace-write table is reset so a config cannot add writable folders or turn on network.
+/// Codex keeps `.git` inside the root read-only on its own.
+fn sandbox_args(sandbox: &CliSandbox, scratch: &Path) -> Vec<OsString> {
+    let mut args: Vec<OsString> = Vec::new();
+    match sandbox {
+        CliSandbox::ReadOnly => {
+            args.extend(["--sandbox".into(), "read-only".into(), "--cd".into()]);
+            args.push(scratch.into());
+        }
+        CliSandbox::WorkspaceWrite { root } => {
+            args.extend(["--sandbox".into(), "workspace-write".into(), "--cd".into()]);
+            args.push(root.into());
+            args.extend([
+                "-c".into(),
+                "sandbox_workspace_write.writable_roots=[]".into(),
+                "-c".into(),
+                "sandbox_workspace_write.network_access=false".into(),
+            ]);
+        }
+    }
+    args.extend(["-c".into(), "approval_policy=\"never\"".into()]);
+    args
 }
 
 #[derive(Default)]

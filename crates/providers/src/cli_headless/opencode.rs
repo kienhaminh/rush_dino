@@ -48,9 +48,12 @@ pub(super) async fn stream(
                         "disabled": false
                     }
                 }
-            }
+            },
+            "permissions": own_tools_denied()
         });
         temp.write_secret_file("opencode.json", &opencode_json.to_string())?;
+        // `--auto` approves what is not denied: RushDino's tools on the bridge, never
+        // opencode's own shell or edits.
         cmd.arg("--auto");
     }
 
@@ -60,6 +63,18 @@ pub(super) async fn stream(
     cmd.arg(prompt);
 
     run_ndjson_cli(cmd, None, Some(temp), OpenCodeState::default())
+}
+
+/// OpenCode has no OS sandbox that could hold its own shell or edits inside the turn's
+/// workspace, so under every [`crate::types::CliSandbox`] they are denied and the bot changes
+/// files through RushDino's tools on the bridge, as on Claude Code. A denied tool is not offered
+/// to the model at all (checked with opencode 2.1.1). Project `policies` are ignored, so a rule
+/// in the operator's own global opencode config that allows them again would still win.
+fn own_tools_denied() -> Value {
+    ["shell", "edit"]
+        .iter()
+        .map(|action| json!({ "action": action, "resource": "*", "effect": "deny" }))
+        .collect()
 }
 
 #[derive(Default)]

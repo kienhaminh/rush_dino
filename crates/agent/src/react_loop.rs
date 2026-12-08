@@ -7,7 +7,7 @@ use rushdino_common::{
     AppError, Result, RichContent,
 };
 use rushdino_providers::{
-    types::{ChatRequest, ChatResponse},
+    types::{ChatRequest, ChatResponse, CliSandbox},
     Provider,
 };
 use tokio::sync::mpsc;
@@ -475,6 +475,7 @@ async fn drive_cli_headless(
     };
     if let Some(bridge) = &bridge {
         request.mcp_bridge = Some(bridge.endpoint());
+        request.cli_sandbox = cli_sandbox(exec_ctx);
     }
     let call = crate::tracing::LlmCall::start(&request, crate::tracing::purpose::of_iteration(0))
         .with_context(&request, turns.trace);
@@ -489,6 +490,20 @@ async fn drive_cli_headless(
     crate::runtime::check_active_execution(Some(exec_ctx)).await?;
     let response = turns.conclude(response, presented, &mut messages).await?;
     Ok((response, messages, timing))
+}
+
+/// What the CLI's own shell and file tools may change in a turn with tools (one without tools
+/// keeps the read-only default): its workspace, which is the Space folder on a Space file's
+/// mission or a teammate's own folder. Main outside a Space works in the runtime home, next to
+/// config, credentials and `data.db`, and a background session only reads, so their CLI tools
+/// only read; RushDino's own tools on the bridge stay available for the rest.
+fn cli_sandbox(exec_ctx: &ToolExecutionContext) -> CliSandbox {
+    match &exec_ctx.workspace_override {
+        Some(root) if exec_ctx.turn != crate::caller::Turn::Background => {
+            CliSandbox::WorkspaceWrite { root: root.clone() }
+        }
+        _ => CliSandbox::ReadOnly,
+    }
 }
 
 async fn inject_steering(
@@ -580,6 +595,7 @@ fn build_chat_request(
         prompt_cache_key: None,
         system_layers: None,
         mcp_bridge: None,
+        cli_sandbox: Default::default(),
     };
     crate::prompt_cache::prepare_chat_request(&mut req, Some(exec_ctx));
     req

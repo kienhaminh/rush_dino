@@ -143,6 +143,7 @@ async fn claude_provider_reloads_the_pinned_connection_before_each_call() {
         prompt_cache_key: None,
         system_layers: None,
         mcp_bridge: None,
+        cli_sandbox: Default::default(),
     };
     let mut credentials = CredentialsConfig::default();
     for token in ["original-test-token", "rotated-test-token"] {

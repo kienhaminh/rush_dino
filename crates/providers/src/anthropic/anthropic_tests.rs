@@ -51,6 +51,7 @@ fn anthropic_body_system_layers_forward_merging() {
         prompt_cache_key: None,
         system_layers: Some(vec![l1, l2, l3]),
         mcp_bridge: None,
+        cli_sandbox: Default::default(),
     };
 
     let body = to_anthropic_body(req, "claude-3-7-sonnet".into(), false, false);
@@ -107,6 +108,7 @@ fn anthropic_body_rolling_history_and_ephemeral() {
         prompt_cache_key: None,
         system_layers: None,
         mcp_bridge: None,
+        cli_sandbox: Default::default(),
     };
 
     let body = to_anthropic_body(req, "claude-3-7-sonnet".into(), false, false);
@@ -148,6 +150,7 @@ fn anthropic_body_haiku_threshold_2048() {
         prompt_cache_key: None,
         system_layers: Some(vec![l1]),
         mcp_bridge: None,
+        cli_sandbox: Default::default(),
     };
 
     // For sonnet (min 1024), gets breakpoint
@@ -201,6 +204,7 @@ async fn stream_chat_emits_http_errors_as_failed_stream_chunk() {
             prompt_cache_key: None,
             system_layers: None,
             mcp_bridge: None,
+            cli_sandbox: Default::default(),
         })
         .await
         .expect("stream_chat should return receiver and emit HTTP error on stream");

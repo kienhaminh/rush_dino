@@ -285,3 +285,88 @@ printf '{"type":"result","is_error":false,"result":"CLI got: %s","usage":{"input
     assert_eq!(messages.last().unwrap().role, Role::Assistant);
     assert_eq!(messages.last().unwrap().content, "CLI got: echoed:from-cli");
 }
+
+/// The CLI's own tools get the turn's workspace and nothing more (docs/features/safety.md):
+/// a Space file's turn writes only in its Space folder, while Main outside a Space (whose
+/// workspace is the runtime home) and a background session only read.
+#[cfg(unix)]
+#[tokio::test]
+async fn headless_cli_own_tools_write_only_in_the_turn_workspace() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let temp = tempfile::tempdir().unwrap();
+    let space = temp.path().join("space");
+    std::fs::create_dir_all(&space).unwrap();
+    let args_log = temp.path().join("args.log");
+    let script_path = temp.path().join("codex-shim");
+    let script = format!(
+        r#"#!/bin/sh
+set -eu
+cat >/dev/null
+printf '%s\n' "$@" > "{args}"
+printf '%s\n' '{{"type":"item.completed","item":{{"id":"m1","type":"agent_message","text":"ok"}}}}'
+printf '%s\n' '{{"type":"turn.completed","usage":{{"input_tokens":1,"output_tokens":1}}}}'
+"#,
+        args = args_log.display()
+    );
+    std::fs::write(&script_path, script).unwrap();
+    std::fs::set_permissions(&script_path, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let space_turn = ToolExecutionContext {
+        workspace_override: Some(space.clone()),
+        workspace_fenced: true,
+        ..test_exec_ctx()
+    };
+    let background_turn = ToolExecutionContext {
+        workspace_override: Some(space.clone()),
+        turn: crate::caller::Turn::Background,
+        ..test_exec_ctx()
+    };
+    let space_arg = space.display().to_string();
+    let cases: [(&str, ToolExecutionContext, &[&str]); 3] = [
+        (
+            "space file turn",
+            space_turn,
+            &["--sandbox", "workspace-write", "--cd", &space_arg],
+        ),
+        ("main outside a space", test_exec_ctx(), &["--sandbox", "read-only"]),
+        ("background session", background_turn, &["--sandbox", "read-only"]),
+    ];
+    for (name, exec_ctx, expected) in cases {
+        let registry = Arc::new(ToolRegistry::new());
+        registry.register(EchoTool);
+        let provider = Arc::new(
+            Provider::from_config(&ProviderConfig::CliHeadless {
+                backend: CliBackendKind::Codex,
+                binary: script_path.clone(),
+                home: temp.path().to_path_buf(),
+                model: "gpt-6.2-sol".to_owned(),
+            })
+            .unwrap(),
+        );
+        run_react_loop(
+            provider,
+            registry,
+            Arc::new(SessionToolContext::new(vec![Arc::new(EchoTool)])),
+            &exec_ctx,
+            vec![Message::new("u", Role::User, "hi")],
+            &AgentConfig::default(),
+            None,
+            None,
+            None,
+        )
+        .await
+        .unwrap_or_else(|err| panic!("{name}: {err}"));
+
+        let args = std::fs::read_to_string(&args_log).unwrap();
+        let args: Vec<&str> = args.lines().collect();
+        assert!(
+            args.windows(expected.len()).any(|window| window == expected),
+            "{name}: expected {expected:?} in {args:?}"
+        );
+        assert!(
+            args.windows(2).any(|w| w == ["-c", "approval_policy=\"never\""]),
+            "{name}: {args:?}"
+        );
+    }
+}

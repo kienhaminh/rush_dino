@@ -339,6 +339,7 @@ impl Proposer<'_> {
                 prompt_cache_key: None,
                 system_layers: None,
                 mcp_bridge: None,
+                cli_sandbox: Default::default(),
             };
             let response = traced::chat(provider, request, Purpose::Dreaming, None).await?;
             let mut accounting = lines.clone();

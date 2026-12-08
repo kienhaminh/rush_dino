@@ -387,6 +387,7 @@ async fn summarize_history(provider: &Provider, messages: &[Message]) -> Result<
             prompt_cache_key: None,
             system_layers: None,
             mcp_bridge: None,
+            cli_sandbox: Default::default(),
         },
         crate::tracing::Purpose::Compaction,
         None,

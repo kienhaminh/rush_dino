@@ -400,6 +400,7 @@ async fn extract_with_llm(
         prompt_cache_key: None,
         system_layers: None,
         mcp_bridge: None,
+        cli_sandbox: Default::default(),
     };
 
     let response = crate::tracing::traced::chat_with_context(
