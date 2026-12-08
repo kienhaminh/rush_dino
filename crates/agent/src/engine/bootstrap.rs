@@ -173,17 +173,24 @@ impl super::AgentEngine {
     /// guidance, pinned instructions, reply surface, and selected run skills.
     pub(crate) async fn build_conversation_system_prompt(
         &self,
-        _conversation_id: &str,
+        conversation_id: &str,
         selected_skills: &[LoadedSkill],
         background: Option<crate::background_scope::BackgroundKind>,
         source: Option<&str>,
     ) -> Result<Message> {
         let main_bot = self.agent_manager.get_main();
         let agents = self.agent_manager.list();
-        let tools = match background {
+        let mut tools = match background {
             Some(kind) => self.background_tooling(kind),
             None => self.session_ctx.for_main(),
         };
+        // The prompt names only the tools the turn keeps (the react loop enforces the same).
+        if let Some(channel) = crate::channel_turn::channel_of_conversation(conversation_id) {
+            let scope = crate::channel_turn::channel_tools(Some(self.pool.as_ref()), channel).await;
+            if scope == crate::channel_turn::ChannelTools::Restricted {
+                tools = crate::channel_turn::restrict(&tools);
+            }
+        }
         let tool_defs = tools.active_definitions();
         let skills = if tool_defs.iter().any(|t| t.name == "skill_search") {
             Vec::new()

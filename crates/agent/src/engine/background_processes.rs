@@ -84,6 +84,7 @@ impl ProcessLauncher {
                         idle_timeout,
                         owner: None,
                         tracer: self.tracer.clone(),
+                        guard_home: None,
                     })
                 })
                 .await;
@@ -119,6 +120,7 @@ impl ProcessLauncher {
                     idle_timeout,
                     owner: Some(caller.clone()),
                     tracer: self.tracer.clone(),
+                    guard_home: Some(self.home.clone()),
                 })
             })
             .await

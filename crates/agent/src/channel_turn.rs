@@ -4,7 +4,9 @@
 //! channel's own conversation `channel-<id>`. Every turn serving that conversation, Main's or a
 //! teammate's on lane `inbox-<bot>@channel-<id>`, is a channel turn.
 
-use crate::runtime_context::ToolExecutionContext;
+use sqlx::SqlitePool;
+
+use crate::{runtime_context::ToolExecutionContext, tool_registry::SessionToolContext};
 
 /// The inbox sender of a message that came from an outside chat.
 pub const CHANNEL_SENDER_PREFIX: &str = "channel:";
@@ -56,6 +58,86 @@ pub fn channel_of_context(context: &ToolExecutionContext) -> Option<String> {
                 .and_then(channel_of_conversation)
         })
         .map(str::to_owned)
+}
+
+/// The tools a channel turn keeps while its channel has [`ChannelTools::Restricted`], the
+/// default: speaking in its chats, asking a teammate (whose turn for it is a channel turn too),
+/// asking the operator, the web, and skills. No shell, file, Memory, board, Space or browser
+/// tool, and no tool from an outside MCP server: the turn follows text from people the operator
+/// does not control, and its answer is posted back to them.
+pub const RESTRICTED_TOOLS: &[&str] = &[
+    "channel_send",
+    "channel_summary",
+    "message_agent",
+    "send_user",
+    "request_user_input",
+    "web_search",
+    "web_fetch",
+    "skill_search",
+    "skill_load",
+    "update_plan",
+];
+
+/// What the bots may use in one channel's turns; the operator sets it on the Channels page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ChannelTools {
+    /// Only [`RESTRICTED_TOOLS`], and no shell or file tool of a local CLI's own.
+    #[default]
+    Restricted,
+    /// Every tool the bot has, under the channel rules that hold for every channel turn.
+    Full,
+}
+
+impl ChannelTools {
+    pub const ALL: [Self; 2] = [Self::Restricted, Self::Full];
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Restricted => "restricted",
+            Self::Full => "full",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|tools| tools.as_str() == value)
+    }
+}
+
+/// The stored tool scope of `channel_id`. Anything but a stored `full` (no pool, no such
+/// channel, an unreadable row) is [`ChannelTools::Restricted`].
+pub async fn channel_tools(pool: Option<&SqlitePool>, channel_id: &str) -> ChannelTools {
+    let Some(pool) = pool else {
+        return ChannelTools::Restricted;
+    };
+    match sqlx::query_scalar::<_, String>("SELECT tools FROM channels WHERE id = ?1")
+        .bind(channel_id)
+        .fetch_optional(pool)
+        .await
+    {
+        Ok(Some(tools)) => ChannelTools::parse(&tools).unwrap_or_default(),
+        Ok(None) => ChannelTools::Restricted,
+        Err(error) => {
+            tracing::warn!(%error, channel = channel_id, "could not read a channel's tools; restricting");
+            ChannelTools::Restricted
+        }
+    }
+}
+
+/// Whether this turn serves an outside channel whose tools are restricted.
+pub async fn restricted_turn(context: &ToolExecutionContext) -> bool {
+    match channel_of_context(context) {
+        Some(channel) => {
+            channel_tools(context.run_pool.as_deref(), &channel).await == ChannelTools::Restricted
+        }
+        None => false,
+    }
+}
+
+/// `tools` narrowed to [`RESTRICTED_TOOLS`] for a restricted channel turn.
+pub(crate) fn restrict(tools: &SessionToolContext) -> SessionToolContext {
+    tools
+        .restricted_to(RESTRICTED_TOOLS)
+        .inherit_tool_metrics(tools)
 }
 
 /// Whether an answer means "say nothing".

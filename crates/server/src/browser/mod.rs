@@ -1,10 +1,12 @@
 //! The browser bots drive, through agent-browser (Vercel, Apache-2.0).
 //!
 //! The server owns every browser session: each bot gets its own agent-browser session pinned to
-//! its own tab, by default in the operator's running Chrome so no second browser starts. Reading
-//! a page needs no approval; before a bot clicks, types or picks on a site the operator is asked
-//! in chat, once per site while the bot's tab stays open. A tab unused for
-//! [`BrowserConfig::idle_minutes`] closes, and so does every tab when the server stops.
+//! its own tab, by default in the operator's running Chrome so no second browser starts. The
+//! operator is asked in chat before a bot opens or reads a page on a site it has no yes for,
+//! since the page shows what the operator sees signed in, and again before it clicks, types or
+//! picks there, unless they allowed the whole site; a yes for a site holds while the bot's tab
+//! stays open. A tab unused for [`BrowserConfig::idle_minutes`] closes, and so does every tab
+//! when the server stops.
 
 pub(crate) mod install;
 
@@ -110,6 +112,14 @@ impl ScrollDirection {
 }
 
 impl BrowserAction {
+    /// Reading the page shows the bot what the operator sees there, signed in.
+    fn reads_page(&self) -> bool {
+        matches!(
+            self,
+            Self::Snapshot { .. } | Self::GetText { .. } | Self::Screenshot { .. }
+        )
+    }
+
     /// Clicks, typing and picks change something on a site, so they need the operator's yes.
     fn acts_on_page(&self) -> bool {
         matches!(
@@ -145,8 +155,10 @@ struct BotSession {
 #[derive(Default)]
 struct TabState {
     open: bool,
-    /// Sites the operator let this bot act on; forgotten when the tab closes.
+    /// Sites the operator let this bot visit and act on; forgotten when the tab closes.
     allowed_sites: HashSet<String>,
+    /// The site the operator let this bot look at once, for the visit it was asked about.
+    visit: Option<String>,
     /// Element descriptions from the bot's last snapshot, by ref, for approval questions.
     refs: HashMap<String, String>,
 }
@@ -155,7 +167,13 @@ impl TabState {
     fn forget(&mut self) {
         self.open = false;
         self.allowed_sites.clear();
+        self.visit = None;
         self.refs.clear();
+    }
+
+    /// Whether the bot may look at pages on `site`.
+    fn may_visit(&self, site: &str) -> bool {
+        self.allowed_sites.contains(site) || self.visit.as_deref() == Some(site)
     }
 }
 
@@ -171,6 +189,15 @@ struct Reply {
 enum Approval {
     Site,
     Once,
+}
+
+/// What the operator is asked to allow.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Ask {
+    /// Opening or reading a page on a site.
+    Visit,
+    /// Clicking, typing or picking on a site.
+    Act,
 }
 
 impl BrowserService {
@@ -234,7 +261,23 @@ impl BrowserService {
         }
         if let BrowserAction::Open { url } = &action {
             let url = web_url(url)?;
-            return self.open(session, tab, &url).await;
+            let site = site_of(&url);
+            let approval = if tab.allowed_sites.contains(&site) {
+                None
+            } else {
+                // A "once" covers the visit it was asked for; the next page opened asks again.
+                tab.visit = None;
+                Some(
+                    self.ask(ctx, session, Ask::Visit, &site, &url, "open this page")
+                        .await?,
+                )
+            };
+            let opened = self.open(session, tab, &url).await?;
+            // After the open, which forgets a closed tab's approvals and binds a new tab.
+            if let Some(approval) = approval {
+                grant(tab, Ask::Visit, site, approval);
+            }
+            return Ok(opened);
         }
         if !tab.open {
             return Err(AppError::Validation(
@@ -244,6 +287,8 @@ impl BrowserService {
         }
         if action.acts_on_page() {
             self.approve(ctx, session, tab, &action).await?;
+        } else if action.reads_page() {
+            self.approve_reading(ctx, session, tab).await?;
         }
         let shot = match &action {
             BrowserAction::Screenshot { name, .. } => {
@@ -289,6 +334,42 @@ impl BrowserService {
         Ok(data)
     }
 
+    /// The page the bot's tab shows now.
+    async fn current_url(&self, session: &BotSession, tab: &mut TabState) -> Result<String> {
+        let reply = self
+            .exec(&session.name, &args(["get", "url"]), COMMAND_TIMEOUT)
+            .await?;
+        let reply = self.check_tab(tab, reply)?;
+        Ok(reply.data["url"].as_str().unwrap_or_default().to_owned())
+    }
+
+    /// Asks the operator before the bot reads a page on a site it may not visit: a click or a
+    /// redirect can take its tab to a site nobody asked about.
+    async fn approve_reading(
+        &self,
+        ctx: &ToolContext,
+        session: &BotSession,
+        tab: &mut TabState,
+    ) -> Result<()> {
+        let url = self.current_url(session, tab).await?;
+        let site = site_of(&url);
+        if tab.may_visit(&site) {
+            return Ok(());
+        }
+        let approval = self
+            .ask(
+                ctx,
+                session,
+                Ask::Visit,
+                &site,
+                &url,
+                "read the page its tab shows",
+            )
+            .await?;
+        grant(tab, Ask::Visit, site, approval);
+        Ok(())
+    }
+
     /// Asks the operator before the bot acts on a site it has no yes for.
     async fn approve(
         &self,
@@ -297,20 +378,35 @@ impl BrowserService {
         tab: &mut TabState,
         action: &BrowserAction,
     ) -> Result<()> {
-        let reply = self
-            .exec(&session.name, &args(["get", "url"]), COMMAND_TIMEOUT)
-            .await?;
-        let reply = self.check_tab(tab, reply)?;
-        let url = reply.data["url"].as_str().unwrap_or_default().to_owned();
+        let url = self.current_url(session, tab).await?;
         let site = site_of(&url);
         if tab.allowed_sites.contains(&site) {
             return Ok(());
         }
         let what = describe(action, &tab.refs);
-        let spec = approval_spec(&session.bot, &site, &url, &what);
+        let approval = self.ask(ctx, session, Ask::Act, &site, &url, &what).await?;
+        grant(tab, Ask::Act, site, approval);
+        Ok(())
+    }
+
+    /// The operator's answer to one approval question; anything but a yes is an error.
+    async fn ask(
+        &self,
+        ctx: &ToolContext,
+        session: &BotSession,
+        ask: Ask,
+        site: &str,
+        url: &str,
+        what: &str,
+    ) -> Result<Approval> {
+        let spec = approval_spec(&session.bot, ask, site, url, what);
         let request = input_request_for(ctx, spec).map_err(|_| {
+            let doing = match ask {
+                Ask::Visit => "opening or reading pages on",
+                Ask::Act => "acting on",
+            };
             AppError::Validation(format!(
-                "acting on {site} needs the operator's approval, and this turn has no chat to ask \
+                "{doing} {site} needs the operator's approval, and this turn has no chat to ask \
                  in; ask the operator from a chat first"
             ))
         })?;
@@ -325,16 +421,11 @@ impl BrowserService {
                 .to_owned(),
             InputRequestStatus::Cancelled => String::new(),
         };
-        match parse_approval(&choice) {
-            Some(Approval::Site) => {
-                tab.allowed_sites.insert(site);
-                Ok(())
-            }
-            Some(Approval::Once) => Ok(()),
-            None => Err(AppError::Validation(format!(
+        parse_approval(&choice).ok_or_else(|| {
+            AppError::Validation(format!(
                 "the operator did not allow you to {what} on {site}; do not try it another way"
-            ))),
-        }
+            ))
+        })
     }
 
     /// Turns a closed tab into a clear error and forgets it.
@@ -861,21 +952,47 @@ const ALLOW_SITE: &str = "site";
 const ALLOW_ONCE: &str = "once";
 const DENY: &str = "deny";
 
-fn approval_spec(bot: &str, site: &str, url: &str, what: &str) -> InputRequestSpec {
+/// Records the operator's yes: a site-wide one lets the bot visit and act there until its tab
+/// closes; a one-time visit lets it look at that site until it opens another page.
+fn grant(tab: &mut TabState, ask: Ask, site: String, approval: Approval) {
+    match (approval, ask) {
+        (Approval::Site, _) => {
+            tab.allowed_sites.insert(site);
+        }
+        (Approval::Once, Ask::Visit) => tab.visit = Some(site),
+        (Approval::Once, Ask::Act) => {}
+    }
+}
+
+fn approval_spec(bot: &str, ask: Ask, site: &str, url: &str, what: &str) -> InputRequestSpec {
     let who = if bot == "main" { "Main" } else { bot };
     let option = |label: String, value: &str| InputFieldOption {
         label,
         value: value.to_owned(),
     };
+    let (title, description) = match ask {
+        Ask::Visit => (
+            format!("Let {who} open {site} in your browser?"),
+            format!(
+                "{who} wants to {what}: {url}. It sees the page as you do, signed in as you. \
+                 \"Allow on {site}\" also lets it click and type there without asking again until \
+                 its tab closes; \"Allow this once\" lets it look at this visit only."
+            ),
+        ),
+        Ask::Act => (
+            format!("Let {who} act on {site} in your browser?"),
+            format!(
+                "{who} wants to {what} on {url}. \"Allow on {site}\" lets it click and type there \
+                 without asking again until its tab closes."
+            ),
+        ),
+    };
     InputRequestSpec {
         version: 1,
         columns: 1,
         kind: InputRequestKind::Question,
-        title: format!("Let {who} act on {site} in your browser?"),
-        description: Some(format!(
-            "{who} wants to {what} on {url}. \"Allow on {site}\" lets it click and type there \
-             without asking again until its tab closes."
-        )),
+        title,
+        description: Some(description),
         submit_label: None,
         cancel_label: None,
         fields: vec![InputFieldSpec {

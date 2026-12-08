@@ -109,6 +109,9 @@ pub struct Launch {
     pub idle_timeout: Option<Duration>,
     pub owner: Option<Caller>,
     pub tracer: Option<Arc<TraceStore>>,
+    /// The runtime home whose private state a bot's process may not reach
+    /// (`crate::shell_runner::guarded_shell`); `None` for the operator's own processes.
+    pub guard_home: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]

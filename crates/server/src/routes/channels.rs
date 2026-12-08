@@ -41,9 +41,11 @@ pub async fn get(
 pub struct UpdateChannelRequest {
     pub state: Option<String>,
     pub notes: Option<String>,
+    /// `restricted` or `full`: what the bots may use in this chat's turns.
+    pub tools: Option<String>,
 }
 
-/// PATCH /api/channels/:id — set a channel's state or notes.
+/// PATCH /api/channels/:id — set a channel's state, notes or tools.
 pub async fn update(
     Path(id): Path<String>,
     State(state): State<AppState>,
@@ -56,6 +58,7 @@ pub async fn update(
         ChannelUpdate {
             state: body.state,
             notes: body.notes,
+            tools: body.tools,
         },
     )
     .await?;

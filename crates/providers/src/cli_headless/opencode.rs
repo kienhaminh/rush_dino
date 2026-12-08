@@ -4,7 +4,7 @@ use rushdino_common::{provider_failure::ProviderFailure, Result};
 use serde_json::{json, Value};
 use tokio::sync::mpsc;
 
-use crate::types::{ChatChunk, ChatRequest, Usage};
+use crate::types::{ChatChunk, ChatRequest, CliSandbox, Usage};
 
 use super::{
     build_cli_command, done_chunk, extract_system_prompt, first_non_empty_stderr,
@@ -34,10 +34,14 @@ pub(super) async fn stream(
         }
     }
 
-    if let Some(bridge) = &request.mcp_bridge {
-        let opencode_json = json!({
+    let no_own_tools = request.cli_sandbox == CliSandbox::NoOwnTools;
+    if request.mcp_bridge.is_some() || no_own_tools {
+        let mut opencode_json = json!({
             "$schema": "https://opencode.ai/config.json",
-            "mcp": {
+            "permissions": own_tools_denied(&request.cli_sandbox)
+        });
+        if let Some(bridge) = &request.mcp_bridge {
+            opencode_json["mcp"] = json!({
                 "servers": {
                     &bridge.server_name: {
                         "type": "remote",
@@ -48,13 +52,12 @@ pub(super) async fn stream(
                         "disabled": false
                     }
                 }
-            },
-            "permissions": own_tools_denied()
-        });
+            });
+            // `--auto` approves what is not denied: RushDino's tools on the bridge, never
+            // opencode's own shell or edits.
+            cmd.arg("--auto");
+        }
         temp.write_secret_file("opencode.json", &opencode_json.to_string())?;
-        // `--auto` approves what is not denied: RushDino's tools on the bridge, never
-        // opencode's own shell or edits.
-        cmd.arg("--auto");
     }
 
     let system_prompt = extract_system_prompt(&request);
@@ -69,9 +72,22 @@ pub(super) async fn stream(
 /// workspace, so under every [`crate::types::CliSandbox`] they are denied and the bot changes
 /// files through RushDino's tools on the bridge, as on Claude Code. A denied tool is not offered
 /// to the model at all (checked with opencode 2.1.1). Project `policies` are ignored, so a rule
-/// in the operator's own global opencode config that allows them again would still win.
-fn own_tools_denied() -> Value {
-    ["shell", "edit"]
+/// in the operator's own global opencode config that allows them again would still win. With no
+/// tools of its own, its file reading and searching, other folders and subagents are denied too.
+fn own_tools_denied(sandbox: &CliSandbox) -> Value {
+    let actions: &[&str] = match sandbox {
+        CliSandbox::NoOwnTools => &[
+            "shell",
+            "edit",
+            "read",
+            "glob",
+            "grep",
+            "external_directory",
+            "subagent",
+        ],
+        _ => &["shell", "edit"],
+    };
+    actions
         .iter()
         .map(|action| json!({ "action": action, "resource": "*", "effect": "deny" }))
         .collect()

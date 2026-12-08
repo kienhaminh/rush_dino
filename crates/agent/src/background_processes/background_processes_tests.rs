@@ -15,6 +15,7 @@ fn launch(command: &str, cwd: &Path) -> Launch {
         idle_timeout: None,
         owner: None,
         tracer: None,
+        guard_home: None,
     }
 }
 

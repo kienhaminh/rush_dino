@@ -42,9 +42,10 @@ async fn cancelling_shell_run_kills_its_process_group() {
     let script =
         "(printf started > child-started; sleep 0.8; printf leaked > descendant-ran) & wait";
     let task_cwd = cwd.clone();
-    let run = tokio::spawn(async move {
-        run_shell(script, &task_cwd, Duration::from_secs(10)).await
-    });
+    let run =
+        tokio::spawn(
+            async move { run_shell(script, &task_cwd, Duration::from_secs(10), None).await },
+        );
 
     tokio::time::timeout(Duration::from_secs(2), async {
         while !child_started.exists() {
@@ -93,7 +94,7 @@ fn agent_shells_find_user_toolchains_a_launchd_server_lacks() {
 async fn noisy_command_output_is_bounded_and_preserves_head_and_tail() {
     let temp = tempfile::tempdir().expect("temporary directory");
     let script = "printf 'HEAD_MARKER\\n'; yes '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef' | head -n 30000; printf 'TAIL_MARKER\\n'";
-    let output = run_shell(script, temp.path(), Duration::from_secs(10))
+    let output = run_shell(script, temp.path(), Duration::from_secs(10), None)
         .await
         .expect("shell");
     assert_eq!(output.status, "exit status: 0", "{}", output.stderr);
@@ -105,4 +106,63 @@ async fn noisy_command_output_is_bounded_and_preserves_head_and_tail() {
         "stdout exceeded cap: {}",
         output.stdout.len()
     );
+}
+
+// Failure case: a platform without the OS guard runs something other than a plain `sh -c`.
+#[cfg(all(unix, not(target_os = "macos")))]
+#[test]
+fn without_the_os_guard_a_bot_shell_is_plain_sh() {
+    let home = tempfile::tempdir().expect("runtime home");
+    let command = super::guarded_shell("echo hi", Some(home.path())).expect("shell");
+    let command = command.as_std();
+    assert_eq!(command.get_program(), "/bin/sh");
+    let args: Vec<_> = command.get_args().collect();
+    assert_eq!(args, ["-c", "echo hi"]);
+}
+
+// Failure cases: a bot shell reads the operator's credentials or the database, a guard that
+// cannot be built lets the command run unguarded, or the guard stops ordinary work in the home.
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn a_bot_shell_cannot_read_the_runtime_secrets() {
+    let home = tempfile::tempdir().expect("runtime home");
+    let home = home.path().canonicalize().expect("real home");
+    std::fs::write(
+        home.join("credentials.toml"),
+        "api_secret = \"SECRET_MARKER\"",
+    )
+    .unwrap();
+    std::fs::write(home.join("data.db"), "DB_MARKER").unwrap();
+    std::fs::write(home.join("notes.md"), "NOTES_MARKER").unwrap();
+    let run = |script: &'static str| {
+        let home = home.clone();
+        async move {
+            run_shell(script, &home, Duration::from_secs(10), Some(&home))
+                .await
+                .expect("shell")
+        }
+    };
+
+    let secret = run("cat credentials.toml data.db").await;
+    assert!(
+        !secret.stdout.contains("SECRET_MARKER"),
+        "{}",
+        secret.stdout
+    );
+    assert!(!secret.stdout.contains("DB_MARKER"), "{}", secret.stdout);
+    assert_ne!(secret.status, "exit status: 0");
+
+    let notes = run("cat notes.md && echo made > made.txt && cat made.txt").await;
+    assert_eq!(notes.status, "exit status: 0", "{}", notes.stderr);
+    assert!(notes.stdout.contains("NOTES_MARKER"));
+    assert!(notes.stdout.contains("made"));
+
+    let unguarded = run_shell(
+        "true",
+        &home,
+        Duration::from_secs(10),
+        Some(std::path::Path::new("/")),
+    )
+    .await;
+    assert!(unguarded.is_err(), "a guard for / must refuse the command");
 }

@@ -18,7 +18,6 @@ use std::{
 use chrono::Utc;
 use rushdino_common::{AppError, Result};
 use tokio::{
-    process::Command,
     sync::{mpsc, watch},
     time::Instant,
 };
@@ -160,10 +159,10 @@ impl BackgroundProcesses {
         }
 
         let id = format!("proc_{}", &uuid::Uuid::new_v4().simple().to_string()[..12]);
-        let mut command = Command::new("/bin/sh");
+        let mut command =
+            crate::shell_runner::guarded_shell(&launch.command, launch.guard_home.as_deref())?;
         command
             .env_remove(rushdino_common::config::API_SECRET_ENV)
-            .args(["-c", &launch.command])
             .current_dir(&launch.cwd)
             .env("PATH", crate::shell_runner::shell_path())
             .envs(launch.env.iter().map(|(k, v)| (k.as_str(), v.as_str())))

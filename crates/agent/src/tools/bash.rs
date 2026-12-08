@@ -108,9 +108,14 @@ impl TypedTool for ShellExecTool {
             Err(err) => return Err(err),
         };
         let timeout_hint = if result.exit_status == "timed out" {
-            "\nhint: Command timed out. Start long-running commands with `background_process` (`action: \"start\"`, `name`, `command`)."
+            "\nhint: Command timed out. Start long-running commands with `background_process` (`action: \"start\"`, `name`, `command`).".to_owned()
+        } else if [&result.stdout, &result.stderr]
+            .iter()
+            .any(|text| text.contains(crate::shell_runner::NESTED_SANDBOX))
+        {
+            format!("\n{}", crate::shell_runner::NESTED_SANDBOX_HINT)
         } else {
-            ""
+            String::new()
         };
         Ok(format!(
             "status: {}\ncwd: {}\nstdout:\n{}\nstderr:\n{}{}",
