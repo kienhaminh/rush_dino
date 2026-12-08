@@ -1,5 +1,3 @@
-use std::collections::HashSet;
-
 use serde_json::json;
 
 use super::*;
@@ -32,33 +30,84 @@ fn reads_the_tree_route_shape() {
     }))
     .unwrap();
     assert_eq!(tree.entries[0].kind, FileKind::Folder);
-    assert_eq!(entry_detail(&tree.entries[0]), "4 files");
+    assert_eq!(entry_detail(&tree.entries[0]), "4 items");
     assert_eq!(entry_detail(&tree.entries[1]), "Song · 2 KB");
     assert_eq!(tree.entries[2].kind, FileKind::Other);
 }
 
 #[test]
-fn folders_come_first_and_children_show_only_when_open() {
-    let entries = sample();
-    let closed = visible_rows(&entries, &HashSet::new(), FileFilter::All);
+fn folder_contents_show_direct_entries_and_ordered_previews() {
+    let mut entries = sample();
+    entries.extend([
+        entry("assets/z.png", FileKind::Image),
+        entry("assets/B", FileKind::Folder),
+        entry("assets/a", FileKind::Folder),
+        entry("assets/a/nested.md", FileKind::Doc),
+        entry("empty", FileKind::Folder),
+        entry("app.canvas", FileKind::Canvas),
+    ]);
+    let root = folder_contents(&entries, "", FileFilter::All);
     assert_eq!(
-        closed.iter().map(|r| r.entry.path.as_str()).collect::<Vec<_>>(),
-        ["assets", "reports", "App.canvas", "Release notes.md"]
+        root.folders.iter().map(|f| f.entry.path.as_str()).collect::<Vec<_>>(),
+        ["assets", "empty", "reports"]
     );
-    let open = visible_rows(&entries, &HashSet::from(["assets".to_owned()]), FileFilter::All);
-    assert_eq!(open[1].entry.path, "assets/hero.png");
-    assert_eq!(open[1].depth, 1);
-    assert!(open[0].expanded);
+    assert_eq!(root.folders[0].sample, ["a", "B"]);
+    assert!(root.folders[1].sample.is_empty());
+    assert_eq!(root.counts, [(FileFilter::All, 7), (FileFilter::Docs, 3), (FileFilter::Media, 2), (FileFilter::Canvas, 2)]);
+    assert_eq!(
+        root.files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(),
+        ["App.canvas", "app.canvas", "Release notes.md"]
+    );
+    let assets = folder_contents(&entries, "assets", FileFilter::All);
+    assert_eq!(
+        assets.folders.iter().map(|f| f.entry.name()).collect::<Vec<_>>(),
+        ["a", "B"]
+    );
+    assert_eq!(assets.folders[0].sample, ["nested.md"]);
+    assert_eq!(
+        assets.files.iter().map(|f| f.name()).collect::<Vec<_>>(),
+        ["hero.png", "z.png"]
+    );
 }
 
 #[test]
-fn a_filter_lists_matching_files_flat() {
-    let entries = sample();
-    let docs = visible_rows(&entries, &HashSet::new(), FileFilter::Docs);
-    assert_eq!(docs.iter().map(|r| r.entry.path.as_str()).collect::<Vec<_>>(), ["Release notes.md", "reports/fix.md"]);
-    assert_eq!(filter_count(&entries, FileFilter::All), 4);
-    assert_eq!(filter_count(&entries, FileFilter::Canvas), 1);
-    assert_eq!(filter_count(&entries, FileFilter::Media), 1);
+fn folder_counts_and_filtered_files_include_only_its_subtree() {
+    let mut entries = sample();
+    entries.extend([
+        entry("reports/nested", FileKind::Folder),
+        entry("reports/nested/A.md", FileKind::Doc),
+        entry("reports/nested/b.song", FileKind::Song),
+        entry("reports/unknown", FileKind::Other),
+        entry("reports/nested/code.rs", FileKind::Code),
+        entry("reports2/outside.md", FileKind::Doc),
+    ]);
+    let docs = folder_contents(&entries, "reports", FileFilter::Docs);
+    assert!(docs.folders.is_empty());
+    assert_eq!(
+        docs.files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(),
+        ["reports/fix.md", "reports/nested/A.md"]
+    );
+    assert_eq!(
+        docs.counts,
+        [(FileFilter::All, 5), (FileFilter::Docs, 2), (FileFilter::Code, 1), (FileFilter::Songs, 1), (FileFilter::Other, 1)]
+    );
+    for (filter, expected) in [(FileFilter::Code, "reports/nested/code.rs"), (FileFilter::Other, "reports/unknown")] {
+        let filtered = folder_contents(&entries, "reports", filter);
+        assert_eq!(filtered.files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), [expected]);
+        assert!(filtered.folders.is_empty());
+    }
+    assert_eq!(FileFilter::Docs.label(), "Documents");
+    assert_eq!(FileFilter::Canvas.label(), "Canvases");
+    let empty = folder_contents(&entries, "missing", FileFilter::All);
+    assert!(empty.files.is_empty() && empty.folders.is_empty());
+    assert_eq!(empty.counts, [(FileFilter::All, 0)]);
+    assert_eq!(
+        entry_detail(&TreeEntry {
+            child_count: Some(1),
+            ..entry("f", FileKind::Folder)
+        }),
+        "1 item"
+    );
 }
 
 #[test]
@@ -171,7 +220,101 @@ fn recent_files_come_from_every_read_space_newest_first() {
     data.trees.insert("a".into(), Load::Ready(tree));
     let files = data.recent_files();
     assert_eq!(files[0].1.path, "new.md");
-    assert_eq!(data.selected_space().map(|s| s.id.as_str()), Some("a"));
+    assert!(data.selected_space().is_none());
+    data.selected = Some("a".into());
+    assert_eq!(data.selected_space().unwrap().id, "a");
+    data.selected = Some("removed".into());
+    assert!(data.selected_space().is_none());
+}
+
+#[test]
+fn overview_recent_files_span_available_folders_and_exclude_undated_entries() {
+    let mut data = SpacesData::default();
+    for id in ["a", "b", "missing"] {
+        data.list.push(FolderSpace { id: id.into(), ..Default::default() });
+    }
+    for (id, date) in [("a", "2026-12-01"), ("b", "2026-12-02")] {
+        let entries = vec![
+            TreeEntry { modified_at: Some(format!("{date}T01:00:00Z")), ..entry("report.md", FileKind::Doc) },
+            TreeEntry { modified_at: Some("2026-12-07T00:00:00Z".into()), ..entry("folder", FileKind::Folder) },
+            entry("undated.txt", FileKind::Text),
+        ];
+        data.trees.insert(id.into(), Load::Ready(SpaceTree { entries, ..Default::default() }));
+    }
+    data.trees.insert("missing".into(), Load::Failed(TreeError::FolderMissing));
+    assert_eq!(data.latest_files(6).len(), 2);
+    let latest = data.latest_files(1);
+    assert_eq!((latest[0].0.id.as_str(), latest[0].1.path.as_str()), ("b", "report.md"));
+}
+
+#[test]
+fn search_ranks_filenames_and_matches_terms_across_cached_fields() {
+    let mut data = SpacesData {
+        loaded: true,
+        list: vec![FolderSpace { id: "s".into(), name: "Project Alpha".into(), path: "/work/my project".into(), ..Default::default() }],
+        ..Default::default()
+    };
+    data.trees.insert("s".into(), Load::Ready(SpaceTree {
+        entries: vec![
+            TreeEntry { modified_at: Some("2026-12-08".into()), ..entry("report/other.md", FileKind::Doc) },
+            entry("reporting.md", FileKind::Doc),
+            entry("my-report.md", FileKind::Doc),
+            entry("report", FileKind::Doc),
+            TreeEntry { last_editor: Some("Dino".into()), ..entry("notes/Meeting Notes.md", FileKind::Doc) },
+            entry("report-folder", FileKind::Folder),
+        ],
+        ..Default::default()
+    }));
+    let found = data.search("REPORT", 3);
+    assert_eq!(found.file_count, 4);
+    assert_eq!(found.files.iter().map(|(_, e)| e.path.as_str()).collect::<Vec<_>>(), ["report", "reporting.md", "my-report.md"]);
+    assert!(!found.partial);
+    assert_eq!(data.search("dino alpha meeting", 10).files[0].1.path, "notes/Meeting Notes.md");
+    assert_eq!(data.search("project alpha", 10).spaces.len(), 1);
+    for path in ["notes/Meeting Notes.md", "/work/my project/notes/Meeting Notes.md", "/work/my project/no"] {
+        assert_eq!(data.search(path, 10).files[0].1.path, "notes/Meeting Notes.md");
+    }
+    assert_eq!(data.search("report", 0).file_count, 4);
+    assert!(data.search("report", 0).files.is_empty());
+}
+
+#[test]
+fn search_reports_incomplete_caches_and_ignores_stale_trees() {
+    let mut data = SpacesData { loaded: true, list: vec![FolderSpace { id: "a".into(), ..Default::default() }], ..Default::default() };
+    data.trees.insert("stale".into(), Load::Ready(SpaceTree { entries: vec![entry("match.md", FileKind::Doc)], ..Default::default() }));
+    assert!(data.search("match", 10).partial);
+    assert!(data.search("match", 10).files.is_empty());
+    for tree in [Load::Loading, Load::Failed(TreeError::FolderMissing), Load::Ready(SpaceTree { truncated: true, ..Default::default() })] {
+        data.trees.insert("a".into(), tree);
+        assert!(data.search("match", 10).partial);
+    }
+    data.trees.insert("a".into(), Load::Ready(SpaceTree::default()));
+    assert!(!data.search("match", 10).partial);
+    data.list_error = Some("unavailable".into());
+    assert!(data.search("match", 10).partial);
+    data.list_error = None;
+    data.loaded = false;
+    let blank = data.search("  ", 10);
+    assert!(blank.partial);
+    assert!(blank.spaces.is_empty() && blank.files.is_empty() && blank.file_count == 0);
+}
+
+#[test]
+fn search_breaks_equal_rank_by_recency_then_space_and_path() {
+    let mut data = SpacesData { loaded: true, ..Default::default() };
+    for id in ["b", "a"] {
+        data.list.push(FolderSpace { id: id.into(), ..Default::default() });
+        data.trees.insert(id.into(), Load::Ready(SpaceTree { entries: vec![
+            entry("z-report.md", FileKind::Doc),
+            entry("a-report.md", FileKind::Doc),
+            TreeEntry { modified_at: Some("2026-12-08".into()), ..entry("new-report.md", FileKind::Doc) },
+        ], ..Default::default() }));
+    }
+    let found = data.search("report", 4);
+    assert_eq!(found.file_count, 6);
+    assert_eq!(found.files.iter().map(|(s, e)| (s.id.as_str(), e.path.as_str())).collect::<Vec<_>>(), [
+        ("a", "new-report.md"), ("b", "new-report.md"), ("a", "a-report.md"), ("a", "z-report.md")
+    ]);
 }
 
 #[test]
@@ -189,4 +332,17 @@ fn a_sent_tag_reads_as_its_label() {
     let sent = format!("look at [Logo board.canvas]({link}) and [x](https://e.com) [a");
     assert_eq!(tags_as_text(&sent), "look at @Logo board.canvas and [x](https://e.com) [a");
     assert_eq!(tags_as_text("plain"), "plain");
+}
+
+#[test]
+fn managed_spaces_and_create_requests_are_backward_compatible() {
+    let legacy: FolderSpace = serde_json::from_value(serde_json::json!({"id":"old", "name":"Old", "path":"/work/old"})).unwrap();
+    assert!(!legacy.managed);
+    let managed: FolderSpace = serde_json::from_value(serde_json::json!({"id":"new", "name":"New", "path":"/internal/new", "managed":true})).unwrap();
+    assert!(managed.managed);
+    let data = SpacesData { loaded: true, list: vec![managed], ..Default::default() };
+    assert!(data.search("/internal/new", 10).spaces.is_empty());
+    assert_eq!(serde_json::to_value(AddSpaceRequest { path: None, name: Some("New".into()) }).unwrap(), serde_json::json!({"name":"New"}));
+    assert_eq!(serde_json::to_value(AddSpaceRequest { path: Some("/work/old".into()), name: None }).unwrap(), serde_json::json!({"path":"/work/old"}));
+    assert_eq!(serde_json::to_value(NewFileRequest { parent_path: "nested".into(), name: "notes.xyz".into(), kind: NewFileKind::File }).unwrap(), serde_json::json!({"parentPath":"nested", "name":"notes.xyz", "kind":"file"}));
 }

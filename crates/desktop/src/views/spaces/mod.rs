@@ -1,8 +1,9 @@
-//! The Spaces section (RushDino Mock, Space-Folder and Space-Folder-New): the Spaces on the left;
-//! the open Space's folder tree with its New menu and inline new-folder row, the results bots
-//! saved into it, and who is here. Each file opens its own window.
+//! Spaces opens on the folder overview. Each selected folder shows its files, saved Results
+//! and active bots.
 
+mod folder_browser;
 mod load;
+mod overview;
 
 use std::collections::HashSet;
 
@@ -22,47 +23,64 @@ use gpui_kit_assets::IconName as KitIcon;
 
 use crate::fonts::MONO_FONT_FAMILY;
 use crate::models::spaces::{
-    FileFilter, FolderSpace, Load, NewFileKind, SpacePresence, SpaceResult, TreeRow, entry_detail,
-    entry_meta, filter_count, presence_line, valid_entry_name, visible_rows,
+    FileFilter, FolderSpace, Load, NewFileKind, SpacePresence, SpaceResult, TreeError,
+    presence_line, valid_entry_name,
 };
-use crate::shell::page_sidebar::{header_icon_button, sidebar_header_with};
-use crate::shell::window_drag;
+use crate::shell::page_sidebar::{
+    collapsible_page, header_icon_button, notch_width_for, sidebar_header_with, sidebar_toggle,
+};
+use crate::shell::{WINDOW_HEADER_HEIGHT, window_drag};
 use crate::state::{AppState, NavSection};
 use crate::theme::{
-    ActiveRushTheme as _, PAGE_SIDEBAR_WIDTH, RADIUS_LG, RADIUS_MD, RADIUS_PILL, RADIUS_SM,
-    RushTheme, TYPE_BODY, TYPE_HEADING, TYPE_MICRO, TYPE_SECONDARY, field_control, primary_button,
+    ActiveRushTheme as _, PAGE_SIDEBAR_WIDTH, RADIUS_LG, RADIUS_PILL, RADIUS_SM,
+    RushTheme, TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY, field_control, primary_button,
     secondary_button,
 };
 use crate::views::chat::avatar::render_bot_avatar;
 use crate::views::composer::kind_icon;
 
-const PAGE_PAD_X: f32 = 28.0;
 const ROW_HEIGHT: f32 = 47.0;
+const SEARCH_PAGE_SIZE: usize = 20;
 /// Space between a column label and its list.
 const SECTION_GAP: f32 = 6.0;
 
-/// The inline row that names a new folder.
-struct NewFolderDraft {
+/// The inline editor for a new file or folder.
+struct NewEntryDraft {
     space_id: String,
     parent: String,
+    is_file: bool,
     input: Entity<InputState>,
+    _subscription: Subscription,
 }
 
 pub struct SpacesView {
     app_state: Entity<AppState>,
-    /// Open folders, by `spaceId/path`.
-    expanded: HashSet<String>,
     filter: FileFilter,
-    /// The folder New and Add files act in: the folder last opened, else the Space root.
+    /// The directory currently shown, scoped to its Space.
     target_folder: Option<(String, String)>,
-    new_folder: Option<NewFolderDraft>,
-    search: Option<Entity<InputState>>,
+    new_entry: Option<NewEntryDraft>,
+    new_space: Option<Entity<InputState>>,
+    new_space_subscription: Option<Subscription>,
+    search: Entity<InputState>,
+    search_limit: usize,
+    overview_scroll: gpui::ScrollHandle,
+    folder_scroll: gpui::ScrollHandle,
+    folder_limit: usize,
+    file_limit: usize,
     focus_handle: FocusHandle,
     _subscriptions: Vec<Subscription>,
 }
 
 impl SpacesView {
-    pub fn new(app_state: Entity<AppState>, _window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(app_state: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search spaces and files"));
+        let search_sub = cx.subscribe(&search, |this, _, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change) {
+                this.search_limit = SEARCH_PAGE_SIZE;
+                this.overview_scroll.set_offset(Default::default());
+                cx.notify();
+            }
+        });
         let state_sub = cx.observe(&app_state, |_, state, cx| {
             if state.read(cx).active_section == NavSection::Spaces {
                 cx.notify();
@@ -70,18 +88,49 @@ impl SpacesView {
         });
         Self {
             app_state,
-            expanded: HashSet::new(),
             filter: FileFilter::All,
             target_folder: None,
-            new_folder: None,
-            search: None,
+            new_entry: None,
+            new_space: None,
+            new_space_subscription: None,
+            search,
+            search_limit: SEARCH_PAGE_SIZE,
+            overview_scroll: gpui::ScrollHandle::new(),
+            folder_scroll: gpui::ScrollHandle::new(),
+            folder_limit: folder_browser::FOLDER_PAGE,
+            file_limit: folder_browser::FILE_PAGE,
             focus_handle: cx.focus_handle(),
-            _subscriptions: vec![state_sub],
+            _subscriptions: vec![state_sub, search_sub],
         }
     }
 
     fn selected(&self, cx: &gpui::App) -> Option<FolderSpace> {
         self.app_state.read(cx).spaces.selected_space().cloned()
+    }
+
+    fn open_space(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.new_space = None;
+        self.new_space_subscription = None;
+        self.new_entry = None;
+        self.filter = FileFilter::All;
+        self.target_folder = None;
+        self.reset_listing();
+        self.app_state.update(cx, |state, cx| state.select_space(id, cx));
+        cx.notify();
+    }
+
+    fn show_overview(&mut self, cx: &mut Context<Self>) {
+        self.new_space = None;
+        self.new_space_subscription = None;
+        self.new_entry = None;
+        self.filter = FileFilter::All;
+        self.target_folder = None;
+        self.app_state.update(cx, |state, cx| {
+            state.spaces.selected = None;
+            state.spaces.action_error = None;
+            state.refresh_spaces(cx);
+            cx.notify();
+        });
     }
 
     /// The folder New and Add files act in, for the open Space.
@@ -90,6 +139,39 @@ impl SpacesView {
             Some((id, path)) if id == space_id => path.clone(),
             _ => String::new(),
         }
+    }
+
+    fn start_new_space(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.show_overview(cx);
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder("Space name"));
+        input.update(cx, |input, cx| input.focus(window, cx));
+        let sub = cx.subscribe(&input, |this, _, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::PressEnter { .. }) {
+                this.commit_new_space(cx);
+            }
+        });
+        self.new_space = Some(input);
+        self.new_space_subscription = Some(sub);
+        cx.notify();
+    }
+
+    fn commit_new_space(&mut self, cx: &mut Context<Self>) {
+        let Some(input) = self.new_space.as_ref() else {
+            return;
+        };
+        let name = input.read(cx).value().trim().to_owned();
+        if name.is_empty() {
+            self.app_state.update(cx, |state, cx| {
+                state.spaces.action_error = Some("Enter a Space name.".into());
+                cx.notify();
+            });
+            return;
+        }
+        self.new_space = None;
+        self.new_space_subscription = None;
+        self.app_state
+            .update(cx, |state, cx| state.create_space(name, cx));
+        cx.notify();
     }
 
     fn add_space(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -114,6 +196,7 @@ impl SpacesView {
 
     fn upload(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(space) = self.selected(cx) else { return };
+        if self.app_state.read(cx).spaces.tree_folder_missing(&space.id) { return; }
         let parent = self.target(&space.id);
         let paths = cx.prompt_for_paths(PathPromptOptions {
             files: true,
@@ -132,28 +215,79 @@ impl SpacesView {
     }
 
     fn start_new_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(space) = self.selected(cx) else { return };
-        let parent = self.target(&space.id);
-        if !parent.is_empty() {
-            self.expanded.insert(format!("{}/{parent}", space.id));
+        self.start_new_entry(false, window, cx);
+    }
+
+    fn start_new_entry(&mut self, is_file: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(space) = self.selected(cx) else {
+            return;
+        };
+        if self
+            .app_state
+            .read(cx)
+            .spaces
+            .tree_folder_missing(&space.id)
+        {
+            return;
         }
-        let input = cx.new(|cx| InputState::new(window, cx).placeholder("Folder name"));
-        input.update(cx, |i, cx| i.focus(window, cx));
-        let sub = cx.subscribe_in(&input, window, |this, _, event: &InputEvent, _, cx| match event {
-            InputEvent::PressEnter { .. } => this.commit_new_folder(cx),
-            InputEvent::Blur => this.commit_new_folder(cx),
-            _ => {}
+        let parent = self.target(&space.id);
+        self.filter = FileFilter::All;
+        self.reset_listing();
+        let input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(if is_file {
+                "File name"
+            } else {
+                "Folder name"
+            })
         });
-        self._subscriptions.push(sub);
-        self.new_folder = Some(NewFolderDraft { space_id: space.id, parent, input });
+        input.update(cx, |i, cx| i.focus(window, cx));
+        let sub = cx.subscribe_in(
+            &input,
+            window,
+            |this, _, event: &InputEvent, _, cx| match event {
+                InputEvent::PressEnter { .. } => this.commit_new_entry(cx),
+                InputEvent::Blur => this.commit_new_entry(cx),
+                _ => {}
+            },
+        );
+        self.new_entry = Some(NewEntryDraft {
+            space_id: space.id,
+            parent,
+            is_file,
+            input,
+            _subscription: sub,
+        });
         cx.notify();
     }
 
-    fn commit_new_folder(&mut self, cx: &mut Context<Self>) {
-        let Some(draft) = self.new_folder.take() else { return };
-        let name = draft.input.read(cx).value().trim().to_owned();
+    fn commit_new_entry(&mut self, cx: &mut Context<Self>) {
+        let Some(draft) = self.new_entry.take() else {
+            return;
+        };
+        let name = draft.input.read(cx).value().to_string();
+        if name.is_empty() {
+            cx.notify();
+            return;
+        }
         if valid_entry_name(&name) {
-            self.app_state.update(cx, |state, cx| state.space_new_folder(&draft.space_id, draft.parent, name, cx));
+            self.app_state.update(cx, |state, cx| {
+                if draft.is_file {
+                    state.space_new_named_file(
+                        &draft.space_id,
+                        draft.parent,
+                        name,
+                        NewFileKind::File,
+                        cx,
+                    );
+                } else {
+                    state.space_new_folder(&draft.space_id, draft.parent, name, cx);
+                }
+            });
+        } else {
+            self.app_state.update(cx, |state, cx| {
+                state.spaces.action_error = Some("Enter a valid file or folder name.".into());
+                cx.notify();
+            });
         }
         cx.notify();
     }
@@ -162,21 +296,6 @@ impl SpacesView {
         let Some(space) = self.selected(cx) else { return };
         let parent = self.target(&space.id);
         self.app_state.update(cx, |state, cx| state.space_new_file(&space.id, parent, kind, cx));
-    }
-
-    fn open_row(&mut self, space: &FolderSpace, row: &TreeRow, cx: &mut Context<Self>) {
-        let entry = &row.entry;
-        if entry.is_folder() {
-            let key = format!("{}/{}", space.id, entry.path);
-            if !self.expanded.remove(&key) {
-                self.expanded.insert(key);
-            }
-            self.target_folder = Some((space.id.clone(), entry.path.clone()));
-            cx.notify();
-            return;
-        }
-        self.target_folder = Some((space.id.clone(), entry.parent().to_owned()));
-        self.app_state.update(cx, |state, cx| state.open_file_window(&space.id, &entry.path, cx));
     }
 
     fn on_key(&mut self, event: &gpui::KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -190,41 +309,33 @@ impl SpacesView {
         }
     }
 
-    fn render_sidebar(&mut self, rush: RushTheme, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn search_button(&self, id: &'static str, cx: &Context<Self>) -> AnyElement {
+        header_icon_button(id, KitIcon::Search, "Search spaces and files")
+            .on_click(cx.listener(|this, _, window, cx| {
+                if this.selected(cx).is_some() {
+                    this.show_overview(cx);
+                }
+                this.search.update(cx, |input, cx| input.focus(window, cx));
+            }))
+            .into_any_element()
+    }
+
+    fn render_sidebar(&self, rush: RushTheme, window: &Window, cx: &Context<Self>) -> AnyElement {
         let state = self.app_state.read(cx);
         let selected_id = state.spaces.selected_space().map(|s| s.id.clone());
         let busy: HashSet<String> = state.spaces.presence.iter().filter(|(_, p)| !p.is_empty()).map(|(id, _)| id.clone()).collect();
-        let query = self.search.as_ref().map(|s| s.read(cx).value().trim().to_lowercase()).unwrap_or_default();
-        let spaces: Vec<FolderSpace> = state
-            .spaces
-            .list
-            .iter()
-            .filter(|s| query.is_empty() || s.name.to_lowercase().contains(&query))
-            .cloned()
-            .collect();
         let loaded = state.spaces.loaded;
         let list_error = state.spaces.list_error.clone();
 
         let trailing = vec![
-            header_icon_button("spaces-add", KitIcon::Plus, "Add a folder as a Space")
-                .on_click(cx.listener(|this, _, window, cx| this.add_space(window, cx)))
+            header_icon_button("spaces-add", KitIcon::Plus, "Create a Space")
+                .on_click(cx.listener(|this, _, window, cx| this.start_new_space(window, cx)))
                 .into_any_element(),
-            header_icon_button("spaces-search", KitIcon::Search, "Search Spaces")
-                .on_click(cx.listener(|this, _, window, cx| {
-                    if this.search.take().is_none() {
-                        let input = cx.new(|cx| InputState::new(window, cx).placeholder("Search Spaces"));
-                        input.update(cx, |i, cx| i.focus(window, cx));
-                        let sub = cx.subscribe(&input, |_, _, _: &InputEvent, cx| cx.notify());
-                        this._subscriptions.push(sub);
-                        this.search = Some(input);
-                    }
-                    cx.notify();
-                }))
-                .into_any_element(),
+            self.search_button("spaces-search", cx),
         ];
 
-        let rows: Vec<AnyElement> = spaces
-            .into_iter()
+        let rows: Vec<AnyElement> = state.spaces.list
+            .iter()
             .map(|space| {
                 let selected = selected_id.as_deref() == Some(space.id.as_str());
                 let active = busy.contains(&space.id);
@@ -232,6 +343,8 @@ impl SpacesView {
                 let remove_id = space.id.clone();
                 let space_name = space.name.clone();
                 let folder = space.path.clone();
+                let missing = state.spaces.tree_folder_missing(&space.id);
+                let managed = space.managed;
                 let app_state = self.app_state.clone();
                 h_flex()
                     .id(SharedString::from(format!("space-row-{}", space.id)))
@@ -244,8 +357,7 @@ impl SpacesView {
                     .when(selected, |s| s.bg(rush.selection))
                     .when(!selected, |s| s.hover(|s| s.bg(rush.fill)))
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.new_folder = None;
-                        this.app_state.update(cx, |state, cx| state.select_space(&id, cx));
+                        this.open_space(&id, cx);
                     }))
                     .child(Icon::new(KitIcon::Folder).size(px(16.0)).text_color(rush.icon))
                     .child(div().flex_1().min_w_0().truncate().text_size(TYPE_BODY).text_color(rush.text).child(space.name.clone()))
@@ -255,26 +367,11 @@ impl SpacesView {
                         let app_state = app_state.clone();
                         let remove_id = remove_id.clone();
                         let name = space_name.clone();
-                        menu.item(PopupMenuItem::new("Show in Finder").on_click(move |_, _, _| {
+                        menu.when(!missing && !managed, |menu| menu.item(PopupMenuItem::new("Show in Finder").on_click(move |_, _, _| {
                             let _ = open::that(&folder);
-                        }))
-                        .separator()
+                        })).separator())
                         .item(PopupMenuItem::new("Remove from RushDino").on_click(move |_, window, cx| {
-                            // Removing stops the bots at work in it, so it asks first.
-                            let answer = window.prompt(
-                                gpui::PromptLevel::Warning,
-                                &format!("Remove {name} from RushDino?"),
-                                Some("The folder and its files stay on disk. Bots working in it stop, and its file windows close."),
-                                &["Remove", "Cancel"],
-                                cx,
-                            );
-                            let (app_state, remove_id) = (app_state.clone(), remove_id.clone());
-                            cx.spawn(async move |cx| {
-                                if answer.await == Ok(0) {
-                                    app_state.update(cx, |state, cx| state.remove_space(remove_id, cx));
-                                }
-                            })
-                            .detach();
+                            confirm_remove_space(app_state.clone(), remove_id.clone(), &name, managed, window, cx);
                         }))
                     })
                     .into_any_element()
@@ -286,9 +383,6 @@ impl SpacesView {
             .h_full()
             .flex_shrink_0()
             .child(sidebar_header_with("spaces-sidebar-header", trailing, window))
-            .when_some(self.search.clone(), |this, search| {
-                this.child(div().px_3().pb_2().child(field_control(Input::new(&search)).cleanable(true)))
-            })
             .child(
                 div()
                     .id("spaces-list")
@@ -303,25 +397,17 @@ impl SpacesView {
                             .child(div().h(px(28.0)).pt_2().px(px(10.0)).text_size(TYPE_SECONDARY).text_color(rush.text_subtle).child("Spaces"))
                             .children(rows)
                             .when(loaded && self.app_state.read(cx).spaces.list.is_empty(), |this| {
-                                this.child(div().px(px(10.0)).py_2().text_size(TYPE_SECONDARY).text_color(rush.text_subtle).child("No Spaces yet. Add a folder with +."))
+                                this.child(div().px(px(10.0)).py_2().text_size(TYPE_SECONDARY).text_color(rush.text_subtle).child("No Spaces yet. Create one with +."))
                             })
                             .when_some(list_error, |this, err| {
                                 this.child(div().px(px(10.0)).py_2().text_size(TYPE_SECONDARY).text_color(rush.danger).child(err))
                             }),
                     ),
             )
-            .child(
-                div()
-                    .px(px(18.0))
-                    .pb_4()
-                    .text_size(TYPE_MICRO)
-                    .text_color(rush.text_subtle)
-                    .child("A Space is any folder you add. Bots read and write only inside it."),
-            )
             .into_any_element()
     }
 
-    fn render_new_menu(&self, space: &FolderSpace, rush: RushTheme, cx: &mut Context<Self>) -> AnyElement {
+    fn render_new_menu(&self, space: &FolderSpace, rush: RushTheme, cx: &Context<Self>) -> AnyElement {
         let entity = cx.entity().downgrade();
         let target = self.target(&space.id);
         let header = if target.is_empty() { format!("New in {}", space.name) } else { format!("New in {target}/") };
@@ -356,6 +442,7 @@ impl SpacesView {
                 menu.min_w(px(230.0))
                     .label(header.clone())
                     .item(item("Folder", KitIcon::Folder, "⇧⌘N").on_click(on(|this, window, cx| this.start_new_folder(window, cx))))
+                    .item(item("File", KitIcon::FileText, "").on_click(on(|this, window, cx| this.start_new_entry(true, window, cx))))
                     .separator()
                     .item(item("Canvas", KitIcon::PanelsTopLeft, "").on_click(on(|this, _, cx| this.new_file(NewFileKind::Canvas, cx))))
                     .item(item("Song", KitIcon::Music, "").on_click(on(|this, _, cx| this.new_file(NewFileKind::Song, cx))))
@@ -366,194 +453,53 @@ impl SpacesView {
             .into_any_element()
     }
 
-    fn render_filters(&self, entries: &[crate::models::spaces::TreeEntry], rush: RushTheme, cx: &mut Context<Self>) -> AnyElement {
-        h_flex()
-            .p(px(2.0))
-            .gap(px(2.0))
-            .rounded(px(7.0))
-            .bg(rush.fill)
-            .children(FileFilter::ALL.into_iter().map(|filter| {
-                let selected = filter == self.filter;
-                let count = filter_count(entries, filter);
-                h_flex()
-                    .id(SharedString::from(format!("spaces-filter-{}", filter.label())))
-                    .h(px(24.0))
-                    .px_2p5()
-                    .gap_1()
-                    .items_center()
-                    .rounded(px(5.0))
-                    .cursor_pointer()
-                    .text_size(TYPE_SECONDARY)
-                    .when(selected, |s| s.bg(rush.raised).text_color(rush.text).shadow(rush.shadow_control()))
-                    .when(!selected, |s| s.text_color(rush.text_muted).hover(|s| s.text_color(rush.text)))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.filter = filter;
-                        cx.notify();
-                    }))
-                    .child(filter.label())
-                    .child(div().text_color(if selected { rush.text_muted } else { rush.text_subtle }).child(count.to_string()))
-            }))
-            .into_any_element()
-    }
-
-    fn render_tree(&mut self, space: &FolderSpace, rush: RushTheme, cx: &mut Context<Self>) -> AnyElement {
-        let now = chrono::Utc::now();
-        let state = self.app_state.read(cx);
-        let tree = state.spaces.trees.get(&space.id).cloned().unwrap_or_default();
-        let presence: Vec<SpacePresence> = state.spaces.presence.get(&space.id).cloned().unwrap_or_default();
-        let entries = match &tree {
-            Load::Ready(tree) => tree.entries.clone(),
-            Load::Failed(err) => {
-                return div().py_3().text_size(TYPE_SECONDARY).text_color(rush.danger).child(err.clone()).into_any_element();
-            }
-            _ => {
-                return div().py_3().text_size(TYPE_SECONDARY).text_color(rush.text_subtle).child("Reading the folder…").into_any_element();
-            }
-        };
-        let expanded: HashSet<String> = self
-            .expanded
-            .iter()
-            .filter_map(|k| k.strip_prefix(&format!("{}/", space.id)).map(str::to_owned))
-            .collect();
-        let rows = visible_rows(&entries, &expanded, self.filter);
-        let draft_at = self.new_folder.as_ref().filter(|d| d.space_id == space.id).map(|d| d.parent.clone());
-
-        let mut out: Vec<AnyElement> = Vec::new();
-        // A new folder at the root sits first.
-        if draft_at.as_deref() == Some("") {
-            out.push(self.render_draft_row(0, "", rush));
-        }
-        for (ix, row) in rows.iter().enumerate() {
-            let working = presence.iter().find(|p| p.path.as_deref() == Some(row.entry.path.as_str()));
-            out.push(self.render_tree_row(ix, space, row, working, now, rush, cx));
-            if row.entry.is_folder() && row.expanded && draft_at.as_deref() == Some(row.entry.path.as_str()) {
-                out.push(self.render_draft_row(row.depth + 1, &row.entry.path, rush));
-            }
-        }
-        if out.is_empty() {
-            let text = if self.filter == FileFilter::All { "This folder is empty. Add files or make one with New." } else { "No files of this kind." };
-            out.push(div().px_4().py_3().text_size(TYPE_SECONDARY).text_color(rush.text_subtle).child(text).into_any_element());
-        }
-        let truncated = matches!(&tree, Load::Ready(t) if t.truncated);
-        v_flex()
-            .gap_px()
-            .rounded(RADIUS_LG)
-            .overflow_hidden()
-            .children(out)
-            .when(truncated, |this| {
-                this.child(div().px_4().py_2().bg(rush.item).text_size(TYPE_MICRO).text_color(rush.text_subtle).child("Some files are not listed: the folder is very large."))
+    fn render_filter_menu(&self, filters: Vec<(FileFilter, usize)>, cx: &Context<Self>) -> AnyElement {
+        let entity = cx.entity().downgrade();
+        let selected = self.filter;
+        let label = |filter: FileFilter| if filter == FileFilter::All { "All files" } else { filter.label() };
+        secondary_button("spaces-file-filter")
+            .label(label(selected))
+            .icon(IconName::ChevronDown)
+            .dropdown_menu(move |menu, _, _| {
+                filters.iter().fold(menu.label("File type"), |menu, &(filter, count)| {
+                    let entity = entity.clone();
+                    menu.item(PopupMenuItem::new(format!("{} ({count})", label(filter)))
+                        .checked(filter == selected)
+                        .on_click(move |_, _, cx| {
+                            let _ = entity.update(cx, |this, cx| {
+                                this.filter = filter;
+                                this.reset_listing();
+                                cx.notify();
+                            });
+                        }))
+                })
             })
             .into_any_element()
     }
 
-    fn render_draft_row(&self, depth: usize, parent: &str, rush: RushTheme) -> AnyElement {
-        let Some(draft) = &self.new_folder else { return div().into_any_element() };
-        h_flex()
-            .h(px(ROW_HEIGHT - 3.0))
-            .pl(px(16.0 + 20.0 * depth as f32 + 20.0))
-            .pr_3()
-            .gap_3()
-            .items_center()
-            .bg(rush.accent_surface)
-            .child(file_icon_box(KitIcon::Folder, true, rush))
-            .child(div().w(px(220.0)).child(field_control(Input::new(&draft.input))))
-            .child(div().ml_auto().text_size(TYPE_MICRO).text_color(rush.text_subtle).child(if parent.is_empty() { String::new() } else { format!("in {parent}/") }))
-            .into_any_element()
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn render_tree_row(
-        &self,
-        ix: usize,
-        space: &FolderSpace,
-        row: &TreeRow,
-        working: Option<&SpacePresence>,
-        now: chrono::DateTime<chrono::Utc>,
-        rush: RushTheme,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let entry = row.entry.clone();
-        let is_folder = entry.is_folder();
-        // The folder New and Add files act in, as the New menu's "New in assets/" names it.
-        let is_target = is_folder && self.target(&space.id) == entry.path;
-        let title = if self.filter == FileFilter::All { entry.name().to_owned() } else { entry.path.clone() };
-        let meta = entry_meta(&entry, now);
-        let space_for_click = space.clone();
-        let row_for_click = row.clone();
-        let space_id = space.id.clone();
-        let path = entry.path.clone();
-        let abs = std::path::Path::new(&space.path).join(&entry.path);
+    fn render_missing_folder(&self, space: &FolderSpace, rush: RushTheme, cx: &Context<Self>) -> AnyElement {
+        let retry_id = space.id.clone();
+        let remove_id = space.id.clone();
+        let name = space.name.clone();
         let app_state = self.app_state.clone();
-        let drop_space = space.id.clone();
-        let drop_target = if is_folder { entry.path.clone() } else { entry.parent().to_owned() };
-        let drop_state = self.app_state.clone();
-        h_flex()
-            .id(SharedString::from(format!("space-tree-{ix}")))
-            .h(px(ROW_HEIGHT))
-            .pl(px(12.0 + 20.0 * row.depth as f32))
-            .pr_3()
-            .gap_2()
-            .items_center()
-            .bg(rush.item)
-            .cursor_pointer()
-            .hover(|s| s.bg(rush.item_raised))
-            .when(is_target, |s| s.bg(rush.selection))
-            .on_click(cx.listener(move |this, _, _, cx| this.open_row(&space_for_click, &row_for_click, cx)))
-            .on_drop(move |paths: &ExternalPaths, _, cx| {
-                let sources = paths.paths().iter().map(|p| p.to_string_lossy().into_owned()).collect();
-                drop_state.update(cx, |state, cx| state.space_import(&drop_space, drop_target.clone(), sources, cx));
-            })
-            .context_menu(move |menu, _, _| {
-                let abs = abs.clone();
-                let app_state = app_state.clone();
-                let (space_id, path) = (space_id.clone(), path.clone());
-                menu.item(PopupMenuItem::new("Show in Finder").on_click(move |_, _, _| {
-                    let _ = open::that(abs.parent().unwrap_or(&abs));
-                }))
-                .separator()
-                .item(PopupMenuItem::new("Move to trash").on_click(move |_, _, cx| {
-                    app_state.update(cx, |state, cx| state.space_delete_entry(&space_id, path.clone(), cx));
-                }))
-            })
-            .child(
-                div().w(px(16.0)).flex_shrink_0().when(is_folder, |s| {
-                    s.child(
-                        Icon::new(if row.expanded { IconName::ChevronDown } else { IconName::ChevronRight })
-                            .size(px(14.0))
-                            .text_color(rush.icon),
-                    )
-                }),
-            )
-            .child(file_icon_box(kind_icon(entry.kind), is_folder, rush))
-            .child(
-                v_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .child(div().truncate().text_size(TYPE_BODY).text_color(rush.text).child(title))
-                    .child(div().truncate().text_size(TYPE_MICRO).text_color(rush.text_subtle).child(entry_detail(&entry))),
-            )
-            .map(|this| match working {
-                Some(p) => this.child(
-                    h_flex()
-                        .gap_1p5()
-                        .items_center()
-                        .flex_shrink_0()
-                        .text_size(TYPE_MICRO)
-                        .text_color(rush.accent_text)
-                        .child(div().size(px(6.0)).rounded(RADIUS_PILL).bg(rush.accent))
-                        .child(format!(
-                            "{} is {}",
-                            if p.bot_name.is_empty() { p.bot_id.as_str() } else { p.bot_name.as_str() },
-                            working_verb(entry.kind)
-                        )),
-                ),
-                None => this.child(div().flex_shrink_0().text_size(TYPE_MICRO).text_color(rush.text_subtle).child(meta)),
-            })
+        let managed = space.managed;
+        v_flex()
+            .gap_3()
+            .child(div().text_size(TYPE_BODY).text_color(rush.text).child(if space.managed { "Space files are unavailable. Try again." } else { "Folder not found. Restore it at the saved path to access its files again." }))
+            .when(!space.managed, |view| view.child(div().text_size(TYPE_MICRO).font_family(MONO_FONT_FAMILY).text_color(rush.text_muted).child(tilde(&space.path))))
+            .child(h_flex().gap_2()
+                .child(secondary_button("spaces-retry").label("Retry").on_click(cx.listener(move |this, _, _, cx| {
+                    this.app_state.update(cx, |state, cx| state.load_space_tree(&retry_id, cx));
+                })))
+                .child(secondary_button("spaces-remove-missing").label("Remove from RushDino").on_click(move |_, window, cx| {
+                    confirm_remove_space(app_state.clone(), remove_id.clone(), &name, managed, window, cx);
+                })))
             .into_any_element()
     }
 
-    fn render_results(&self, space: &FolderSpace, rush: RushTheme, cx: &mut Context<Self>) -> AnyElement {
+    fn render_results(&self, space: &FolderSpace, rush: RushTheme, cx: &Context<Self>) -> AnyElement {
         let now = chrono::Utc::now();
+        let missing = self.app_state.read(cx).spaces.tree_folder_missing(&space.id);
         let results = self.app_state.read(cx).spaces.results.get(&space.id).cloned().unwrap_or_default();
         let items: Vec<SpaceResult> = match results {
             Load::Ready(items) => items,
@@ -566,10 +512,10 @@ impl SpacesView {
             return note("Nothing yet. Reports, docs and artifacts bots make for you land here.", rush.text_subtle);
         }
         let rows = items.into_iter().enumerate().map(|(ix, item)| {
-            let detail = match (&item.conversation_title, item.summary.is_empty()) {
-                (Some(title), _) if !title.is_empty() => format!("{} · from chat “{title}”", item.kind.label()),
-                (_, false) => format!("{} · {}", item.kind.label(), item.summary),
-                _ => item.kind.label().to_owned(),
+            let detail = if item.summary.is_empty() {
+                item.path.clone().or(item.conversation_title).unwrap_or_else(|| item.kind.label().to_owned())
+            } else {
+                item.summary
             };
             let when = crate::models::spaces::ago(&item.created_at, now);
             let who = item.bot_name.clone().unwrap_or_default();
@@ -579,7 +525,9 @@ impl SpacesView {
                 (true, _) => when,
             };
             let space_id = space.id.clone();
-            let title = item.path.clone().unwrap_or_else(|| item.title.clone());
+            let title = item.title;
+            let path = item.path.filter(|_| !missing);
+            let url = item.url.filter(|url| url.starts_with("https://") || url.starts_with("http://"));
             h_flex()
                 .id(SharedString::from(format!("space-result-{ix}")))
                 .h(px(ROW_HEIGHT + 1.0))
@@ -587,16 +535,15 @@ impl SpacesView {
                 .gap_3()
                 .items_center()
                 .bg(rush.item)
-                .cursor_pointer()
-                .hover(|s| s.bg(rush.item_raised))
+                .when(path.is_some() || url.is_some(), |s| s.cursor_pointer().hover(|s| s.bg(rush.item_raised)))
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    if let Some(path) = &item.path {
+                    if let Some(path) = &path {
                         this.app_state.update(cx, |state, cx| state.open_file_window(&space_id, path, cx));
-                    } else if let Some(url) = item.url.as_deref().filter(|u| u.starts_with("https://") || u.starts_with("http://")) {
+                    } else if let Some(url) = &url {
                         let _ = open::that(url);
                     }
                 }))
-                .child(file_icon_box(kind_icon(item.kind), false, rush))
+                .child(file_icon(kind_icon(item.kind), false, rush))
                 .child(
                     v_flex()
                         .flex_1()
@@ -604,15 +551,16 @@ impl SpacesView {
                         .child(div().truncate().text_size(TYPE_BODY).text_color(rush.text).child(title))
                         .child(div().truncate().text_size(TYPE_MICRO).text_color(rush.text_subtle).child(detail)),
                 )
-                .child(div().flex_shrink_0().text_size(TYPE_MICRO).text_color(rush.text_subtle).child(meta))
+                .child(div().min_w_0().max_w(px(140.0)).truncate().text_size(TYPE_MICRO).text_color(rush.text_subtle).child(meta))
                 .into_any_element()
         });
         v_flex().gap_px().rounded(RADIUS_LG).overflow_hidden().children(rows).into_any_element()
     }
 
-    fn render_presence(&self, space: &FolderSpace, rush: RushTheme, cx: &mut Context<Self>) -> AnyElement {
+    fn render_presence(&self, space: &FolderSpace, rush: RushTheme, cx: &Context<Self>) -> AnyElement {
         let state = self.app_state.read(cx);
         let presence = state.spaces.presence.get(&space.id).cloned().unwrap_or_default();
+        let missing = state.spaces.tree_folder_missing(&space.id);
         let agents = state.agents.clone();
         if presence.is_empty() {
             return note("No bot is working here now.", rush.text_subtle);
@@ -621,7 +569,7 @@ impl SpacesView {
             let agent = agents.iter().find(|a| a.id == p.bot_id);
             let name = agent.map(|a| a.name.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| if p.bot_name.is_empty() { p.bot_id.clone() } else { p.bot_name.clone() });
             let space_id = space.id.clone();
-            let path = p.path.clone();
+            let path = p.path.clone().filter(|_| !missing);
             h_flex()
                 .id(SharedString::from(format!("space-presence-{ix}")))
                 .h(px(ROW_HEIGHT + 1.0))
@@ -649,185 +597,37 @@ impl SpacesView {
         v_flex().gap_px().rounded(RADIUS_LG).overflow_hidden().children(rows.collect::<Vec<_>>()).into_any_element()
     }
 
-    fn render_main(&mut self, rush: RushTheme, cx: &mut Context<Self>) -> AnyElement {
-        let Some(space) = self.selected(cx) else {
-            let loaded = self.app_state.read(cx).spaces.loaded;
-            return v_flex()
-                .size_full()
-                .items_center()
-                .justify_center()
-                .gap_3()
-                .child(div().text_size(TYPE_BODY).text_color(rush.text_muted).child(if loaded {
-                    "Add a folder as a Space. Bots read and write only inside it."
-                } else {
-                    "Reading your Spaces…"
-                }))
-                .when(loaded, |this| {
-                    this.child(
-                        primary_button("spaces-empty-add")
-                            .label("Add a folder")
-                            .on_click(cx.listener(|this, _, window, cx| this.add_space(window, cx))),
-                    )
-                })
-                .into_any_element();
-        };
-        let entries = self
-            .app_state
-            .read(cx)
-            .spaces
-            .trees
-            .get(&space.id)
-            .and_then(|t| t.ready())
-            .map(|t| t.entries.clone())
-            .unwrap_or_default();
-        let action_error = self.app_state.read(cx).spaces.action_error.clone();
-        let target = self.target(&space.id);
-        let breadcrumb_tail = if target.is_empty() { "Files".to_owned() } else { target.clone() };
 
-        let header = window_drag(h_flex().id("spaces-header"))
-            .px(px(PAGE_PAD_X))
-            .pt(px(52.0))
-            .pb_4()
-            .gap_3()
-            .items_end()
-            .child(
-                v_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .gap_1()
-                    .child(div().truncate().text_size(TYPE_HEADING).font_weight(FontWeight::MEDIUM).text_color(rush.text).child(space.name.clone()))
-                    .child(div().truncate().font_family(MONO_FONT_FAMILY).text_size(TYPE_MICRO).text_color(rush.text_subtle).child(tilde(&space.path))),
-            )
-            .child(self.render_new_menu(&space, rush, cx))
-            .child(
-                primary_button("spaces-add-files")
-                    .label("Add files")
-                    .on_click(cx.listener(|this, _, window, cx| this.upload(window, cx))),
-            );
-
-        let files_col = v_flex()
-            .flex_1()
-            .min_w(px(280.0))
-            .gap(px(SECTION_GAP))
-            .child(
-                h_flex()
-                    .h(px(20.0))
-                    .px_0p5()
-                    .gap_1p5()
-                    .items_center()
-                    .text_size(TYPE_SECONDARY)
-                    .child(
-                        div()
-                            .id("spaces-crumb-root")
-                            .cursor_pointer()
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(rush.text)
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.target_folder = None;
-                                cx.notify();
-                            }))
-                            .child(space.name.clone()),
-                    )
-                    .child(div().text_color(rush.text_subtle).child("/"))
-                    .child(div().min_w_0().truncate().text_color(rush.text_subtle).child(breadcrumb_tail))
-                    .child(
-                        div()
-                            .ml_auto()
-                            .min_w_0()
-                            .flex_shrink(1.0)
-                            .truncate()
-                            .text_size(TYPE_MICRO)
-                            .text_color(rush.text_subtle)
-                            .child("each file opens its own window"),
-                    ),
-            )
-            .child(self.render_tree(&space, rush, cx));
-
-        let side_col = v_flex()
-            .flex_basis(px(412.0))
-            .flex_shrink(1.0)
-            .min_w(px(240.0))
-            .max_w(px(412.0))
-            .gap_4()
-            .child(
-                v_flex()
-                    .gap(px(SECTION_GAP))
-                    .child(column_label("Results", Some("what bots made from your chats"), rush))
-                    .child(self.render_results(&space, rush, cx)),
-            )
-            .child(
-                v_flex()
-                    .gap(px(SECTION_GAP))
-                    .child(column_label("Who is here", None, rush))
-                    .child(self.render_presence(&space, rush, cx)),
-            );
-
-        let space_id = space.id.clone();
-        let drop_state = self.app_state.clone();
-        v_flex()
-            .size_full()
-            .child(header)
-            .child(
-                h_flex()
-                    .px(px(PAGE_PAD_X))
-                    .pb_4()
-                    .gap_3()
-                    .items_center()
-                    .child(self.render_filters(&entries, rush, cx))
-                    .when_some(action_error, |this, err| {
-                        this.child(div().text_size(TYPE_SECONDARY).text_color(rush.danger).child(err))
-                    }),
-            )
-            .child(
-                div()
-                    .id("spaces-body")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .on_drop(move |paths: &ExternalPaths, _, cx| {
-                        let sources = paths.paths().iter().map(|p| p.to_string_lossy().into_owned()).collect();
-                        drop_state.update(cx, |state, cx| state.space_import(&space_id, String::new(), sources, cx));
-                    })
-                    .child(
-                        h_flex()
-                            .px(px(PAGE_PAD_X))
-                            .pb_6()
-                            .gap(px(20.0))
-                            .items_start()
-                            .child(files_col)
-                            .child(side_col),
-                    ),
-            )
-            .into_any_element()
-    }
 }
 
-fn column_label(text: &'static str, hint: Option<&'static str>, rush: RushTheme) -> AnyElement {
-    h_flex()
-        .h(px(20.0))
-        .px_0p5()
-        .items_center()
-        .text_size(TYPE_SECONDARY)
-        .text_color(rush.text_subtle)
-        .child(text)
-        .when_some(hint, |this, hint| {
-            this.child(div().ml_auto().pl_2().min_w_0().truncate().text_size(TYPE_MICRO).text_color(rush.text_subtle).child(hint))
-        })
-        .into_any_element()
+fn confirm_remove_space(app_state: Entity<AppState>, id: String, name: &str, managed: bool, window: &mut Window, cx: &mut gpui::App) {
+    let answer = window.prompt(
+        gpui::PromptLevel::Warning,
+        &format!("Remove {name} from RushDino?"),
+        Some(if managed { "Saved Results are removed, bots working in it stop, and its file windows close." } else { "The folder and its files stay on disk. Saved Results are removed, bots working in it stop, and its file windows close." }),
+        &["Remove", "Cancel"],
+        cx,
+    );
+    cx.spawn(async move |cx| {
+        if answer.await == Ok(0) {
+            app_state.update(cx, |state, cx| state.remove_space(id, cx));
+        }
+    }).detach();
+}
+
+fn section_heading(text: &'static str, rush: RushTheme) -> AnyElement {
+    crate::theme::section_heading(div()).text_color(rush.text).child(text).into_any_element()
 }
 
 fn note(text: &str, color: gpui::Hsla) -> AnyElement {
     div().px_0p5().py_2().text_size(TYPE_SECONDARY).text_color(color).child(text.to_owned()).into_any_element()
 }
 
-/// A file's kind icon on a small `canvas` square, as the mock's tree rows show it; folders
-/// wear the accent text color.
-fn file_icon_box(icon: KitIcon, folder: bool, rush: RushTheme) -> AnyElement {
+/// File and folder icons use the same quiet visual treatment as list rows.
+fn file_icon(icon: KitIcon, folder: bool, rush: RushTheme) -> AnyElement {
     div()
         .flex_shrink_0()
-        .size(px(28.0))
-        .rounded(RADIUS_MD)
-        .bg(rush.canvas)
+        .size(px(20.0))
         .flex()
         .items_center()
         .justify_center()
@@ -856,28 +656,47 @@ fn tilde(path: &str) -> String {
 impl Render for SpacesView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let rush = *cx.rush_theme();
-        let sidebar = self.render_sidebar(rush, window, cx);
-        let main = self.render_main(rush, cx);
+        let padding = crate::theme::page_content_padding(window);
+        let state = self.app_state.read(cx);
+        let collapsed = state.page_sidebars.is_collapsed(NavSection::Spaces);
+        let space = state.spaces.selected_space().cloned();
+        let show_actions = space.is_none() && !state.spaces.list.is_empty();
+        let notch = vec![
+            sidebar_toggle("spaces-show-sidebar", true).into_any_element(),
+            self.search_button("spaces-notch-search", cx),
+        ];
+        let header_inset = if collapsed {
+            notch_width_for(notch.len(), window.is_fullscreen()) + px(28.0)
+        } else {
+            padding
+        };
+        let title = space.as_ref().map(|s| s.name.as_str()).unwrap_or("Spaces").to_owned();
+        let header = window_drag(h_flex().id("spaces-header"))
+            .h(WINDOW_HEADER_HEIGHT).flex_shrink_0().items_center().gap_3()
+            .pl(header_inset).pr(padding)
+            .child(crate::theme::toolbar_title(div()).flex_1().min_w_0().truncate()
+                .text_color(rush.text).child(title))
+            .when(show_actions, |row| row
+                .child(header_icon_button("overview-refresh", KitIcon::RotateCw, "Refresh spaces")
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.app_state.update(cx, |state, cx| state.refresh_spaces(cx));
+                    })))
+                .child(primary_button("overview-add-folder").icon(Icon::new(KitIcon::Plus).size(px(14.0)))
+                    .label("New Space").on_click(cx.listener(|this, _, window, cx| this.start_new_space(window, cx)))));
+        let body = match space {
+            Some(space) => self.render_folder(&space, padding, rush, cx),
+            None => self.render_overview(padding, rush, cx),
+        };
+        let content = v_flex().size_full().child(header)
+            .child(div().flex_1().min_h_0().child(body)).into_any_element();
         div()
             .id("spaces")
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(Self::on_key))
             .size_full()
-            .child(
-                h_flex()
-                    .size_full()
-                    .child(sidebar)
-                    .child(
-                        div()
-                            .relative()
-                            .flex_1()
-                            .min_w_0()
-                            .h_full()
-                            .bg(rush.canvas)
-                            .rounded_tl(crate::theme::RADIUS_WORK)
-                            .rounded_bl(crate::theme::RADIUS_WORK)
-                            .child(main),
-                    ),
-            )
+            .child(collapsible_page(
+                "spaces-notch", collapsed, || self.render_sidebar(rush, window, cx),
+                notch, content, rush, window,
+            ))
     }
 }

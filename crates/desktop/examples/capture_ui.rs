@@ -238,10 +238,22 @@ fn scenes() -> Vec<Scene> {
         steps_scene("brain_learning_agenda", setup_brain_learning, Some(|_, _| (140.0, 157.0)), &[|_, _| (458.0, 23.0), |_, _| (536.0, 118.0)], None),
         steps_scene("brain_learning_research", setup_brain_learning, Some(|_, _| (140.0, 157.0)), &[|_, _| (534.0, 23.0), |_, _| (536.0, 148.0)], None),
         // Spaces: folders on the left, the picked folder's files, results and who is in it.
-        scene("spaces", setup_spaces, true),
+        Scene { small: true, ..click_scene("spaces", setup_spaces_overview, |_, _| (245.0, 192.0)) },
+        scene("spaces_overview", setup_spaces_overview, true),
+        click_scene("spaces_show_sidebar", setup_spaces_overview, |_, _| (106.0, 23.0)),
+        steps_scene("spaces_find_folder", setup_spaces, Some(|_, _| (138.0, 23.0)), &[], Some("a l b u m")),
+        Scene { small: true, ..steps_scene("spaces_find_file", setup_spaces_overview, Some(|_, _| (138.0, 23.0)), &[], Some("s o n g")) },
+        Scene { small: true, ..click_scene("spaces_subfolder", setup_spaces, |_, _| (170.0, 159.0)) },
+        steps_scene("spaces_parent_folder", setup_spaces, Some(|_, _| (170.0, 159.0)), &[|_, _| (212.0, 82.0)], None),
+        steps_scene("spaces_subfolder_new", setup_spaces, Some(|_, _| (170.0, 159.0)), &[|w, _| (w - 145.0, 82.0)], None),
+        scene("spaces_empty_folder", setup_spaces_empty_folder, false),
         scene("spaces_empty", setup_spaces_empty, false),
+        steps_scene("spaces_new_named", setup_spaces_empty, Some(|_, _| (145.0, 285.0)), &[], Some("r e s e a r c h")),
+        scene("spaces_missing_folder", setup_spaces_missing_folder, true),
         // "New" opens the menu of folder, canvas, song, doc and upload.
-        click_scene("spaces_new_menu", setup_spaces, |w, _| (w - 160.0, 23.0)),
+        click_scene("spaces_new_menu", setup_spaces, |w, _| (w - 145.0, 82.0)),
+        click_scene("spaces_all_folders", setup_spaces, |_, _| (110.0, 82.0)),
+        steps_scene("spaces_filtered", setup_spaces, Some(|w, _| (w - 218.0, 82.0)), &[|w, _| (w - 218.0, 173.0)], None),
         // Bot Info dialogs: Telegram (Connect) and routines (Create a routine).
         click_scene("telegram_dialog_connect", setup_telegram_disconnected, TELEGRAM_CONNECT),
         click_scene("telegram_dialog_pairing", setup_telegram_pairing, TELEGRAM_CONNECT),
@@ -610,6 +622,7 @@ fn capture_canvas_cursors(
                 id: SPACE.to_owned(),
                 name: "Landing".to_owned(),
                 path: "/Users/demo/RushDino/Landing".to_owned(),
+                managed: false,
                 created_at: String::new(),
                 updated_at: String::new(),
             }];
@@ -1309,10 +1322,44 @@ fn setup_spaces(state: &mut AppState) {
     state.spaces.presence.insert("s1".to_owned(), presence);
 }
 
+fn setup_spaces_missing_folder(state: &mut AppState) {
+    use rushdino_desktop::models::spaces::{Load, TreeError};
+
+    setup_spaces(state);
+    state.spaces.trees.insert("s1".to_owned(), Load::Failed(TreeError::FolderMissing));
+}
+
 fn setup_spaces_empty(state: &mut AppState) {
     state.active_section = NavSection::Spaces;
     state.spaces = Default::default();
     state.spaces.loaded = true;
+}
+
+fn setup_spaces_overview(state: &mut AppState) {
+    use rushdino_desktop::models::spaces::{Load, SpaceTree};
+    setup_spaces(state);
+    state.spaces.selected = None;
+    for (id, entries) in [
+        ("s2", json!([
+            { "path": "Summer demo.song", "kind": "song", "modifiedAt": "2026-12-06T10:30:00Z" },
+            { "path": "Lyrics.md", "kind": "doc", "modifiedAt": "2026-12-04T12:00:00Z" }
+        ])),
+        ("s3", json!([
+            { "path": "Interview notes.md", "kind": "doc", "modifiedAt": "2026-12-05T18:40:00Z" },
+            { "path": "References.pdf", "kind": "pdf", "modifiedAt": "2026-12-03T08:00:00Z" }
+        ])),
+    ] {
+        let tree: SpaceTree = serde_json::from_value(json!({ "entries": entries })).unwrap();
+        state.spaces.trees.insert(id.into(), Load::Ready(tree));
+    }
+}
+
+fn setup_spaces_empty_folder(state: &mut AppState) {
+    use rushdino_desktop::models::spaces::{Load, SpaceTree};
+    setup_spaces(state);
+    state.spaces.trees.insert("s1".into(), Load::Ready(SpaceTree::default()));
+    state.spaces.results.insert("s1".into(), Load::Ready(vec![]));
+    state.spaces.presence.clear();
 }
 
 fn setup_settings_general(state: &mut AppState) {

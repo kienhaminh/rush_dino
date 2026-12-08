@@ -4,11 +4,24 @@
 use gpui::Context;
 
 use crate::client::ApiError;
-use crate::models::spaces::{Load, NewFileKind, join_path};
+use crate::models::spaces::{Load, NewFileKind, SpaceTree, TreeError, join_path};
 use crate::state::AppState;
 
 fn message(err: ApiError) -> String {
     err.message
+}
+
+fn finish_tree_read(load: &mut Load<SpaceTree, TreeError>, result: Result<SpaceTree, ApiError>) {
+    match result {
+        Ok(tree) => *load = Load::Ready(tree),
+        Err(err) if err.code.as_deref() == Some("space_folder_missing") => {
+            *load = Load::Failed(TreeError::FolderMissing);
+        }
+        // Keep the last known tree or missing-folder state through a temporary outage.
+        Err(err) if matches!(load, Load::Ready(_))
+            || (err.retryable && matches!(load, Load::Failed(TreeError::FolderMissing))) => {}
+        Err(err) => *load = Load::Failed(TreeError::Other(message(err))),
+    }
 }
 
 impl AppState {
@@ -38,9 +51,7 @@ impl AppState {
         let Some(api) = self.api.clone() else {
             return;
         };
-        if !matches!(self.spaces.trees.get(space_id), Some(Load::Ready(_))) {
-            self.spaces.trees.insert(space_id.to_owned(), Load::Loading);
-        }
+        self.spaces.trees.entry(space_id.to_owned()).or_insert(Load::Loading);
         let id = space_id.to_owned();
         self.spawn_tokio(
             cx,
@@ -49,15 +60,9 @@ impl AppState {
                 async move { api.space_tree(&id).await }
             },
             move |state, result, _| {
-                let load = match result {
-                    Ok(tree) => Load::Ready(tree),
-                    // A failed reread keeps the tree that was shown.
-                    Err(err) => match state.spaces.trees.remove(&id) {
-                        Some(Load::Ready(tree)) => Load::Ready(tree),
-                        _ => Load::Failed(message(err)),
-                    },
-                };
-                state.spaces.trees.insert(id, load);
+                if let Some(load) = state.spaces.trees.get_mut(&id) {
+                    finish_tree_read(load, result);
+                }
             },
         );
     }
@@ -127,6 +132,22 @@ impl AppState {
         }
     }
 
+    pub fn create_space(&mut self, name: String, cx: &mut Context<Self>) {
+        let Some(api) = self.api.clone() else { return };
+        self.spawn_tokio(cx, async move { api.create_space(&name).await }, |state, result, cx| {
+            match result {
+                Ok(space) => {
+                    let id = space.id.clone();
+                    state.spaces.list.push(space);
+                    state.spaces.selected = None;
+                    state.select_space(&id, cx);
+                    state.refresh_spaces(cx);
+                }
+                Err(err) => { state.spaces.action_error = Some(message(err)); cx.notify(); }
+            }
+        });
+    }
+
     /// Adds a local folder as a Space and opens it.
     pub fn add_space(&mut self, path: String, cx: &mut Context<Self>) {
         let Some(api) = self.api.clone() else {
@@ -134,11 +155,12 @@ impl AppState {
         };
         self.spawn_tokio(cx, async move { api.add_space(&path, None).await }, |state, result, cx| match result {
             Ok(space) => {
-                state.spaces.selected = Some(space.id.clone());
+                let id = space.id.clone();
                 if !state.spaces.list.iter().any(|s| s.id == space.id) {
                     state.spaces.list.push(space);
                 }
-                state.spaces.action_error = None;
+                state.spaces.selected = None;
+                state.select_space(&id, cx);
                 state.refresh_spaces(cx);
             }
             Err(err) => state.spaces.action_error = Some(message(err)),
@@ -203,18 +225,22 @@ impl AppState {
 
     /// Creates a file from its kind's empty template and opens its window.
     pub fn space_new_file(&mut self, space_id: &str, parent: String, kind: NewFileKind, cx: &mut Context<Self>) {
-        let Some(api) = self.api.clone() else {
-            return;
-        };
-        let id = space_id.to_owned();
         let entries = self.spaces.trees.get(space_id).and_then(Load::ready).map(|t| t.entries.as_slice()).unwrap_or_default();
         let name = kind.free_name(entries, &parent);
+        self.space_new_named_file(space_id, parent, name, kind, cx);
+    }
+
+    pub fn space_new_named_file(&mut self, space_id: &str, parent: String, name: String, kind: NewFileKind, cx: &mut Context<Self>) {
+        let Some(api) = self.api.clone() else { return };
+        let id = space_id.to_owned();
         let edit = {
             let (id, parent, name) = (id.clone(), parent.clone(), name.clone());
             async move { api.space_new_file(&id, &parent, &name, kind).await }
         };
         self.space_edit(space_id, cx, edit, move |state, cx| {
-            state.open_file_window(&id, &join_path(&parent, &name), cx);
+            if kind != NewFileKind::File {
+                state.open_file_window(&id, &join_path(&parent, &name), cx);
+            }
         });
     }
 
@@ -235,5 +261,27 @@ impl AppState {
         };
         let id = space_id.to_owned();
         self.space_edit(space_id, cx, async move { api.space_delete_entry(&id, &path).await }, |_, _| {});
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_missing_folder_replaces_the_cached_tree_until_a_read_succeeds() {
+        let mut load = Load::Ready(SpaceTree::default());
+        let offline = ApiError::new("Connection failed", None, None).with_retryable(true);
+        finish_tree_read(&mut load, Err(offline.clone()));
+        assert!(load.ready().is_some());
+
+        let missing = ApiError::new("No folder at this path", Some(400), Some("space_folder_missing".into()));
+        finish_tree_read(&mut load, Err(missing));
+        assert_eq!(load, Load::Failed(TreeError::FolderMissing));
+        finish_tree_read(&mut load, Err(offline));
+        assert_eq!(load, Load::Failed(TreeError::FolderMissing));
+
+        finish_tree_read(&mut load, Ok(SpaceTree::default()));
+        assert!(load.ready().is_some());
     }
 }

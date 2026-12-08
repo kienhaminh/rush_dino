@@ -15,6 +15,8 @@ pub struct FolderSpace {
     /// The folder's absolute path.
     pub path: String,
     #[serde(default)]
+    pub managed: bool,
+    #[serde(default)]
     pub created_at: String,
     #[serde(default)]
     pub updated_at: String,
@@ -84,9 +86,11 @@ impl FileKind {
         match self {
             Self::Canvas => FileFilter::Canvas,
             Self::Song => FileFilter::Songs,
-            Self::Doc | Self::Text | Self::Code | Self::Pdf => FileFilter::Docs,
+            Self::Doc | Self::Text | Self::Pdf => FileFilter::Docs,
+            Self::Code => FileFilter::Code,
             Self::Image | Self::Audio => FileFilter::Media,
-            Self::Folder | Self::Other => FileFilter::All,
+            Self::Folder => FileFilter::All,
+            Self::Other => FileFilter::Other,
         }
     }
 }
@@ -95,6 +99,7 @@ impl FileKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum NewFileKind {
+    File,
     Canvas,
     Song,
     Doc,
@@ -103,6 +108,7 @@ pub enum NewFileKind {
 impl NewFileKind {
     pub fn label(self) -> &'static str {
         match self {
+            Self::File => "File",
             Self::Canvas => "Canvas",
             Self::Song => "Song",
             Self::Doc => "Doc",
@@ -112,6 +118,7 @@ impl NewFileKind {
     /// The name a new file starts with, before the user renames it.
     pub fn default_name(self) -> &'static str {
         match self {
+            Self::File => "Untitled.txt",
             Self::Canvas => "Untitled.canvas",
             Self::Song => "Untitled.song",
             Self::Doc => "Untitled.md",
@@ -140,19 +147,23 @@ pub enum FileFilter {
     Canvas,
     Songs,
     Docs,
+    Code,
     Media,
+    Other,
 }
 
 impl FileFilter {
-    pub const ALL: [Self; 5] = [Self::All, Self::Canvas, Self::Songs, Self::Docs, Self::Media];
+    pub const ALL: [Self; 7] = [Self::All, Self::Docs, Self::Code, Self::Media, Self::Canvas, Self::Songs, Self::Other];
 
     pub fn label(self) -> &'static str {
         match self {
             Self::All => "All",
-            Self::Canvas => "Canvas",
+            Self::Canvas => "Canvases",
             Self::Songs => "Songs",
-            Self::Docs => "Docs",
+            Self::Docs => "Documents",
+            Self::Code => "Code",
             Self::Media => "Media",
+            Self::Other => "Other",
         }
     }
 }
@@ -337,7 +348,8 @@ pub struct FileContent {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AddSpaceRequest {
-    pub path: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
 }
@@ -402,78 +414,98 @@ pub fn join_path(parent: &str, name: &str) -> String {
 /// A folder name the user typed is usable: not empty, no path separators, not `.`/`..`.
 pub fn valid_entry_name(name: &str) -> bool {
     let name = name.trim();
-    !name.is_empty() && name != "." && name != ".." && !name.contains(['/', '\\']) && !name.starts_with(".rushdino")
+    !name.is_empty()
+        && name.len() <= 255
+        && !matches!(name, "." | "..")
+        && !name.contains(['/', '\\', '\0'])
+        && !name.eq_ignore_ascii_case(".git")
+        && !name.eq_ignore_ascii_case(".rushdino")
 }
 
-/// A row of the Space screen's tree, in display order.
+/// A direct child folder and up to two of its immediate children's names.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TreeRow {
-    pub entry: TreeEntry,
-    pub depth: usize,
-    /// Only meaningful for folders.
-    pub expanded: bool,
+pub struct FolderPreview<'a> {
+    pub entry: &'a TreeEntry,
+    pub sample: Vec<&'a str>,
 }
 
-/// The visible rows: folders first then files, each level sorted by name, children shown only
-/// under expanded folders. With a filter other than All, files of that filter show flat with
-/// their folder path, and folders are left out.
-pub fn visible_rows(
-    entries: &[TreeEntry],
-    expanded: &std::collections::HashSet<String>,
-    filter: FileFilter,
-) -> Vec<TreeRow> {
-    if filter != FileFilter::All {
-        let mut files: Vec<&TreeEntry> = entries
-            .iter()
-            .filter(|e| !e.is_folder() && e.kind.filter() == filter)
-            .collect();
-        files.sort_by_key(|f| f.path.to_lowercase());
-        return files
-            .into_iter()
-            .map(|e| TreeRow { entry: e.clone(), depth: 0, expanded: false })
-            .collect();
-    }
-    let mut rows = Vec::new();
-    push_level(entries, "", 0, expanded, &mut rows);
-    rows
+/// The current folder's direct contents and subtree file counts.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FolderContents<'a> {
+    pub folders: Vec<FolderPreview<'a>>,
+    pub files: Vec<&'a TreeEntry>,
+    pub counts: Vec<(FileFilter, usize)>,
 }
 
-fn push_level(
-    entries: &[TreeEntry],
-    parent: &str,
-    depth: usize,
-    expanded: &std::collections::HashSet<String>,
-    rows: &mut Vec<TreeRow>,
-) {
-    let mut level: Vec<&TreeEntry> = entries.iter().filter(|e| e.parent() == parent).collect();
-    level.sort_by(|a, b| {
-        b.is_folder()
-            .cmp(&a.is_folder())
-            .then_with(|| a.name().to_lowercase().cmp(&b.name().to_lowercase()))
-    });
-    for entry in level {
-        let open = entry.is_folder() && expanded.contains(&entry.path);
-        rows.push(TreeRow { entry: entry.clone(), depth, expanded: open });
-        if open {
-            push_level(entries, &entry.path, depth + 1, expanded, rows);
+/// Project a folder without cloning entries or scanning the tree for each preview.
+pub fn folder_contents<'a>(entries: &'a [TreeEntry], parent: &str, filter: FileFilter) -> FolderContents<'a> {
+    let parent = parent.trim_matches('/');
+    let mut folders = Vec::new();
+    let mut files = Vec::new();
+    let mut children: std::collections::HashMap<&str, Vec<&TreeEntry>> = std::collections::HashMap::new();
+    let mut totals = [0usize; FileFilter::ALL.len()];
+    for entry in entries {
+        let relative = if parent.is_empty() {
+            Some(entry.path.as_str())
+        } else {
+            entry.path.strip_prefix(parent).and_then(|path| path.strip_prefix('/'))
+        };
+        let Some(relative) = relative.filter(|path| !path.is_empty()) else {
+            continue;
+        };
+        let direct = !relative.contains('/');
+        if entry.is_folder() {
+            if direct && filter == FileFilter::All {
+                folders.push(entry);
+            }
+        } else {
+            totals[0] += 1;
+            if let Some(index) = FileFilter::ALL.iter().position(|kind| *kind == entry.kind.filter())
+                && index != 0
+            {
+                totals[index] += 1;
+            }
+            if (filter == FileFilter::All && direct) || (filter != FileFilter::All && entry.kind.filter() == filter) {
+                files.push(entry);
+            }
+        }
+        if filter == FileFilter::All && !direct && relative.split_once('/').is_some_and(|(_, rest)| !rest.contains('/'))
+        {
+            children.entry(entry.parent()).or_default().push(entry);
         }
     }
-}
-
-/// How many entries of each filter the tree holds, for the tab counts.
-pub fn filter_count(entries: &[TreeEntry], filter: FileFilter) -> usize {
-    entries
-        .iter()
-        .filter(|e| !e.is_folder() && (filter == FileFilter::All || e.kind.filter() == filter))
-        .count()
+    let name_key = |entry: &&TreeEntry| (entry.name().to_lowercase(), entry.name().to_owned());
+    folders.sort_by_cached_key(name_key);
+    if filter == FileFilter::All {
+        files.sort_by_cached_key(name_key);
+    } else {
+        files.sort_by_cached_key(|entry| (entry.path.to_lowercase(), entry.path.clone()));
+    }
+    let folders = folders
+        .into_iter()
+        .map(|entry| {
+            let mut child_entries = children.remove(entry.path.as_str()).unwrap_or_default();
+            child_entries.sort_by_cached_key(|entry| (!entry.is_folder(), name_key(entry)));
+            FolderPreview {
+                entry,
+                sample: child_entries.into_iter().take(2).map(TreeEntry::name).collect(),
+            }
+        })
+        .collect();
+    let counts = FileFilter::ALL
+        .into_iter()
+        .zip(totals)
+        .filter(|(kind, count)| *kind == FileFilter::All || *count > 0)
+        .collect();
+    FolderContents { folders, files, counts }
 }
 
 /// The second line of a tree row: kind plus what is known about it.
 pub fn entry_detail(entry: &TreeEntry) -> String {
     if entry.is_folder() {
         return match entry.child_count {
-            Some(1) => "1 file".to_owned(),
-            Some(n) => format!("{n} files"),
+            Some(1) => "1 item".to_owned(),
+            Some(n) => format!("{n} items"),
             None => "Folder".to_owned(),
         };
     }
@@ -556,15 +588,15 @@ pub fn file_team(detail: &FileDetail) -> Vec<String> {
 
 /// One read a page makes, with its answer or its error.
 #[derive(Debug, Clone, PartialEq, Default)]
-pub enum Load<T> {
+pub enum Load<T, E = String> {
     #[default]
     Idle,
     Loading,
     Ready(T),
-    Failed(String),
+    Failed(E),
 }
 
-impl<T> Load<T> {
+impl<T, E> Load<T, E> {
     pub fn ready(&self) -> Option<&T> {
         match self {
             Self::Ready(value) => Some(value),
@@ -577,6 +609,12 @@ impl<T> Load<T> {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TreeError {
+    FolderMissing,
+    Other(String),
+}
+
 /// What the Spaces section holds while the app runs: the Spaces, the open one, and each read
 /// Space's tree, results and presence.
 #[derive(Debug, Clone, Default)]
@@ -585,34 +623,128 @@ pub struct SpacesData {
     /// The list has been read once, so an empty list means none were added.
     pub loaded: bool,
     pub list_error: Option<String>,
-    /// The Space shown; `None` shows the first.
+    /// The selected folder. Without a selection, Spaces opens its overview.
     pub selected: Option<String>,
-    pub trees: std::collections::HashMap<String, Load<SpaceTree>>,
+    pub trees: std::collections::HashMap<String, Load<SpaceTree, TreeError>>,
     pub results: std::collections::HashMap<String, Load<Vec<SpaceResult>>>,
     pub presence: std::collections::HashMap<String, Vec<SpacePresence>>,
     /// The last failed action on the Space screen (create, import, move, delete).
     pub action_error: Option<String>,
 }
 
+/// Search results borrow the registered Spaces and their cached tree entries.
+#[derive(Debug, Default)]
+pub struct SpaceSearchResults<'a> {
+    pub spaces: Vec<&'a FolderSpace>,
+    pub files: Vec<(&'a FolderSpace, &'a TreeEntry)>,
+    /// Number of matching files before the display limit.
+    pub file_count: usize,
+    /// Some registered content may not have been searched.
+    pub partial: bool,
+}
+
 impl SpacesData {
-    pub fn selected_space(&self) -> Option<&FolderSpace> {
-        match &self.selected {
-            Some(id) => self.list.iter().find(|s| &s.id == id).or_else(|| self.list.first()),
-            None => self.list.first(),
+    /// Search only the currently cached trees, without initiating any reads.
+    pub fn search(&self, query: &str, limit: usize) -> SpaceSearchResults<'_> {
+        let mut result = SpaceSearchResults {
+            partial: !self.loaded || self.list_error.is_some() || self.list.iter().any(|space| {
+                !matches!(self.trees.get(&space.id), Some(Load::Ready(tree)) if !tree.truncated)
+            }),
+            ..Default::default()
+        };
+        let query = query.trim().to_lowercase();
+        if query.is_empty() {
+            return result;
         }
+        let terms: Vec<_> = query.split_whitespace().collect();
+        let mut matches = Vec::new();
+        for space in &self.list {
+            let name = space.name.to_lowercase();
+            let root = if space.managed { String::new() } else { space.path.to_lowercase() };
+            if terms.iter().all(|term| name.contains(term) || root.contains(term)) {
+                result.spaces.push(space);
+            }
+            let Some(tree) = self.trees.get(&space.id).and_then(Load::ready) else { continue };
+            let mut full_path = format!("{}/", root.trim_end_matches('/'));
+            let root_len = full_path.len();
+            for entry in tree.entries.iter().filter(|entry| !entry.is_folder()) {
+                full_path.truncate(root_len);
+                full_path.push_str(&entry.path.to_lowercase());
+                let editor = entry.last_editor.as_deref().unwrap_or("").to_lowercase();
+                if !terms.iter().all(|term| {
+                    full_path.contains(term) || name.contains(term) || editor.contains(term)
+                }) {
+                    continue;
+                }
+                let path = &full_path[root_len..];
+                let filename = file_name(path);
+                let rank = if filename == query || path == query || full_path == query {
+                    0
+                } else if filename.starts_with(&query) {
+                    1
+                } else if terms.iter().all(|term| filename.contains(term)) {
+                    2
+                } else {
+                    3
+                };
+                matches.push((rank, space, entry));
+            }
+        }
+        result.spaces.sort_by(|a, b| b.updated_at.cmp(&a.updated_at).then_with(|| a.id.cmp(&b.id)));
+        result.file_count = matches.len();
+        let order = |a: &(u8, &FolderSpace, &TreeEntry), b: &(u8, &FolderSpace, &TreeEntry)| {
+            a.0.cmp(&b.0).then_with(|| b.2.modified_at.cmp(&a.2.modified_at))
+                .then_with(|| a.1.id.cmp(&b.1.id)).then_with(|| a.2.path.cmp(&b.2.path))
+        };
+        if matches.len() > limit {
+            matches.select_nth_unstable_by(limit, order);
+            matches.truncate(limit);
+        }
+        matches.sort_unstable_by(order);
+        result.files = matches.into_iter().map(|(_, space, entry)| (space, entry)).collect();
+        result
+    }
+
+    pub fn tree_folder_missing(&self, id: &str) -> bool {
+        matches!(self.trees.get(id), Some(Load::Failed(TreeError::FolderMissing)))
+    }
+
+    pub fn selected_space(&self) -> Option<&FolderSpace> {
+        self.space(self.selected.as_deref()?)
     }
 
     pub fn space(&self, id: &str) -> Option<&FolderSpace> {
         self.list.iter().find(|s| s.id == id)
     }
 
-    /// Files across every read Space, most recently changed first: what @ offers first.
-    pub fn recent_files(&self) -> Vec<(FolderSpace, TreeEntry)> {
-        let mut files: Vec<(FolderSpace, TreeEntry)> = self
-            .list
-            .iter()
+    fn entries(&self) -> impl Iterator<Item = (&FolderSpace, &TreeEntry)> {
+        self.list.iter()
             .filter_map(|space| Some((space, self.trees.get(&space.id)?.ready()?)))
-            .flat_map(|(space, tree)| tree.entries.iter().map(move |e| (space.clone(), e.clone())))
+            .flat_map(|(space, tree)| tree.entries.iter().map(move |entry| (space, entry)))
+    }
+
+    /// A short list for the overview. Only files with known modification times qualify.
+    pub fn latest_files(&self, limit: usize) -> Vec<(&FolderSpace, &TreeEntry)> {
+        let mut files: Vec<_> = self.entries()
+            .filter(|(_, entry)| !entry.is_folder() && entry.modified_at.is_some())
+            .collect();
+        let newest_first = |a: &(&FolderSpace, &TreeEntry), b: &(&FolderSpace, &TreeEntry)| {
+            b.1.modified_at.cmp(&a.1.modified_at)
+                .then_with(|| a.0.id.cmp(&b.0.id))
+                .then_with(|| a.1.path.cmp(&b.1.path))
+        };
+        if files.len() > limit {
+            files.select_nth_unstable_by(limit, newest_first);
+            files.truncate(limit);
+        }
+        files.sort_unstable_by(newest_first);
+        files
+    }
+
+    /// Entries across every read Space, most recently changed first: what @ offers first.
+    pub fn recent_files(&self) -> Vec<(FolderSpace, TreeEntry)> {
+        let mut files: Vec<_> = self.entries()
+            .map(|(space, entry)| (space.clone(), entry.clone()))
             .collect();
         files.sort_by(|a, b| b.1.modified_at.cmp(&a.1.modified_at));
         files

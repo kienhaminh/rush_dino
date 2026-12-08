@@ -850,6 +850,30 @@ pub fn sync_system_appearance(window: Option<&mut Window>, cx: &mut App) {
 /// Height of list and palette rows.
 pub const LIST_ROW_HEIGHT: Pixels = px(40.0);
 
+/// Outer content inset on each side of the work area, below any fixed toolbar.
+pub fn page_content_padding(window: &Window) -> Pixels {
+    if window.viewport_size().width < px(1100.0) {
+        px(16.0)
+    } else {
+        px(24.0)
+    }
+}
+
+/// Titles sharing a compact toolbar with window controls.
+pub fn toolbar_title<T: Styled>(element: T) -> T {
+    element.text_size(TYPE_HEADLINE).line_height(px(20.0)).font_weight(gpui::FontWeight::MEDIUM)
+}
+
+/// Standalone page titles above a reading or settings column.
+pub fn page_title<T: Styled>(element: T) -> T {
+    element.text_size(TYPE_TITLE).line_height(px(26.0)).font_weight(gpui::FontWeight::MEDIUM)
+}
+
+/// Headings introducing a group of related items.
+pub fn section_heading<T: Styled>(element: T) -> T {
+    element.text_size(TYPE_SECONDARY).line_height(px(18.0)).font_weight(gpui::FontWeight::MEDIUM)
+}
+
 /// Single-line field or select (`Input`, `Select`): default 28px height, `md` corners, 13px text.
 pub fn field_control<T: Styled + Sizable>(control: T) -> T {
     field_area(control.small()).h(CONTROL_HEIGHT)

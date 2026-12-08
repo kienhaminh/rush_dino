@@ -575,8 +575,14 @@ async fn space_round_trip(api: &ApiClient) {
     api.space_results(&space.id).await.expect("GET results");
     api.space_presence(&space.id).await.expect("GET presence");
     api.space_delete_entry(&space.id, "notes/Plan.md").await.expect("DELETE entries");
+    let moved = folder.with_extension("moved");
+    fs::rename(&folder, &moved).unwrap();
+    let err = api.space_tree(&space.id).await.expect_err("folder moved after registration");
+    assert_eq!(err.code.as_deref(), Some("space_folder_missing"));
+    api.space_results(&space.id).await.expect("saved results remain available");
     api.remove_space(&space.id).await.expect("DELETE space");
-    let _ = fs::remove_dir_all(&folder);
+    assert!(moved.join("Theme.song").is_file());
+    let _ = fs::remove_dir_all(moved);
 }
 
 #[cfg(target_os = "macos")]

@@ -633,6 +633,10 @@ impl AppState {
             if self.active_section == NavSection::Board {
                 self.board_task_id = None;
             }
+            if section == NavSection::Spaces {
+                self.spaces.selected = None;
+                self.spaces.action_error = None;
+            }
             self.active_section = section;
             self.persist_dev_state();
             self.refresh_for_section(section, cx);

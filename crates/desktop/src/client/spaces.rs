@@ -49,7 +49,12 @@ impl ApiClient {
     }
 
     pub async fn add_space(&self, path: &str, name: Option<&str>) -> Result<FolderSpace, ApiError> {
-        let request = AddSpaceRequest { path: path.to_owned(), name: name.map(str::to_owned) };
+        let request = AddSpaceRequest { path: Some(path.to_owned()), name: name.map(str::to_owned) };
+        self.post_json("/api/spaces", Some(&body(&request)?)).await
+    }
+
+    pub async fn create_space(&self, name: &str) -> Result<FolderSpace, ApiError> {
+        let request = AddSpaceRequest { path: None, name: Some(name.to_owned()) };
         self.post_json("/api/spaces", Some(&body(&request)?)).await
     }
 
