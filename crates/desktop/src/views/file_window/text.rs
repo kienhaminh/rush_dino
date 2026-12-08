@@ -13,7 +13,7 @@ use gpui_component::{
 
 use super::{FileWindow, spawn_api};
 use crate::models::spaces::{FileKind, ago};
-use crate::theme::{RushTheme, TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY, ghost_button};
+use crate::theme::{EmbeddedField, RADIUS_MD, RushTheme, TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY, ghost_button};
 
 pub(super) struct TextState {
     pub input: Option<Entity<TextareaState>>,
@@ -212,7 +212,10 @@ impl FileWindow {
                     .py_4()
                     .text_size(TYPE_BODY)
                     .when(mono, |this| this.font_family(crate::fonts::MONO_FONT_FAMILY))
-                    .child(Textarea::new(&input).appearance(false).bordered(false).h(relative(1.0))),
+                    .child(EmbeddedField::new(
+                        Textarea::new(&input).appearance(false).bordered(false).h(relative(1.0)).rounded(RADIUS_MD),
+                        input,
+                    )),
             )
             .into_any_element()
     }

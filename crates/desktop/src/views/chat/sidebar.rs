@@ -4,9 +4,9 @@ use gpui::{
     prelude::FluentBuilder as _, px, relative,
 };
 use gpui_component::{
-    Disableable as _, Icon, IconName, Sizable as _,
+    Disableable as _, Icon, IconName,
     h_flex,
-    input::{Input, Textarea},
+    input::Input,
     scroll::ScrollableElement as _,
     v_flex,
 };
@@ -204,7 +204,7 @@ pub fn render_sidebar(
                 div().px_3().pb_2().child(
                     field_control(Input::new(view.search_input()))
                         .cleanable(true)
-                        .prefix(Icon::new(IconName::Search).small().text_color(rush.icon)),
+                        .prefix(Icon::new(IconName::Search).size(px(14.0)).text_color(rush.icon)),
                 ),
             )
         })
@@ -496,7 +496,7 @@ pub fn render_bot_editor_overlay(
                     .child(field_row("Model", field_control(Input::new(&editor.model_input)), rush))
                     .child(field_row(
                         "System prompt",
-                        field_area(Textarea::new(&editor.system_prompt_input)),
+                        field_area(&editor.system_prompt_input),
                         rush,
                     )),
                     )

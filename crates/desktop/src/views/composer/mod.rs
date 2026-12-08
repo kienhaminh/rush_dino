@@ -28,8 +28,8 @@ use crate::client::dictation::{DictationDraftAnchor, DictationPhase, DictationWs
 use crate::models::spaces::FileKind;
 use crate::state::AppState;
 use crate::theme::{
-    ActiveRushTheme as _, RADIUS_CONTROL_SM, RADIUS_LG, RADIUS_PILL, RADIUS_TRACK, RADIUS_XS, RushTheme, TYPE_BODY, TYPE_MICRO,
-    TYPE_SECONDARY,
+    ActiveRushTheme as _, EmbeddedField, RADIUS_CONTROL_SM, RADIUS_LG, RADIUS_PILL, RADIUS_TRACK,
+    RADIUS_XS, RushTheme, TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY,
 };
 use mention::{MentionItem, MentionList, item_place, mention_items, mention_query, token_reference, walk_query};
 
@@ -736,7 +736,6 @@ impl Render for Composer {
         } else {
             h_flex()
                 .w_full()
-                .gap_1()
                 .items_center()
                 .child(self.render_plus(rush, cx))
                 .child(self.render_textarea(rush, cx))
@@ -751,14 +750,14 @@ impl Render for Composer {
             .relative()
             .w_full()
             .bg(rush.surface)
-            .border_1()
-            .border_color(if drag_over { rush.accent } else { rush.hair2 })
+            .border_color(rush.hair2)
+            .drag_over::<ExternalPaths>(move |style, _, _, _| style.border_color(rush.accent))
             .when(drag_over, |s| s.bg(rush.accent_surface))
             .map(|this| {
                 if tall {
-                    this.rounded(RADIUS_LG).px_3().pt_2p5().pb_2()
+                    this.rounded(RADIUS_LG).px_2p5().py_2()
                 } else {
-                    this.rounded(RADIUS_PILL).pl_1p5().pr_1p5().py_1()
+                    this.rounded(RADIUS_PILL).px_1p5().py_0p5()
                 }
             })
             .on_drag_move::<ExternalPaths>(cx.listener(|this, event: &gpui::DragMoveEvent<ExternalPaths>, _, cx| {
@@ -885,7 +884,7 @@ impl Render for Composer {
                     ),
                 )
             })
-            .child(field)
+            .child(EmbeddedField::new(field, self.input.clone()))
     }
 }
 

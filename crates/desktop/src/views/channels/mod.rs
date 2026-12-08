@@ -41,7 +41,7 @@ use gpui::{
 };
 use gpui_component::{
     Disableable, Icon, IconName, Sizable as _, WindowExt as _, h_flex,
-    input::{InputEvent, Textarea, TextareaState},
+    input::{InputEvent, TextareaState},
     menu::{DropdownMenu as _, PopupMenuItem},
     scroll::ScrollableElement as _,
     spinner::Spinner,
@@ -1381,7 +1381,7 @@ impl ChannelsView {
         let notes = v_flex()
             .w_full()
             .gap_2()
-            .child(field_area(Textarea::new(&self.notes_input)))
+            .child(field_area(&self.notes_input))
             .child(
                 h_flex()
                     .w_full()

@@ -4,8 +4,8 @@ use super::{
     BUBBLE_MAX_SHARE, DISABLED_OPACITY, FieldControl, MOTION_FAST, RADIUS_CONTROL_SM, RADIUS_LG,
     RADIUS_MD, RADIUS_PILL, RADIUS_SM, RADIUS_TRACK, RADIUS_XS, RushTheme, TYPE_BODY,
     TYPE_EYEBROW, TYPE_HEADING, TYPE_HEADLINE, TYPE_MICRO, TYPE_SECONDARY, TYPE_TITLE,
-    dialog_surface, field_area, field_control, field_control_sm, field_disabled, floating_surface,
-    motion_tokens,
+    dialog_surface, field_control, field_control_sm, field_disabled, floating_surface,
+    motion_tokens, style_field_area,
 };
 
 fn hsla_to_srgb(color: Hsla) -> (f64, f64, f64) {
@@ -191,6 +191,9 @@ fn field_is_default_height_with_md_corners_and_control_text() {
     assert_eq!(field.size, Some(gpui_component::Size::Small));
     let style = field.style();
     assert_eq!(height_of(style), Some(px(28.0)));
+    assert_eq!(style.padding.left, Some(px(8.0).into()));
+    assert_eq!(style.padding.right, style.padding.left);
+    assert_eq!(style.gap.width, Some(gpui::rems(0.375).into()));
     assert_eq!(px_of(style.corner_radii.top_left), Some(RADIUS_MD));
     assert_eq!(px_of(style.corner_radii.bottom_right), Some(RADIUS_MD));
     assert_eq!(px_of(style.text.font_size), Some(TYPE_SECONDARY));
@@ -244,9 +247,15 @@ fn dialog_surface_is_raised() {
 }
 
 #[test]
-fn multiline_field_keeps_its_height() {
-    let mut area = field_area(ProbeField::default());
+fn multiline_field_aligns_with_single_line_text_and_keeps_its_height() {
+    let mut area = style_field_area(ProbeField::default());
+    let size = area.size.expect("textarea size");
+    assert_eq!(size.input_px(), px(8.0));
     let style = area.style();
+    assert_eq!(style.padding.left, None);
+    assert_eq!(style.padding.right, None);
+    assert_eq!(style.padding.top, Some((px(8.0) - size.input_py()).into()));
+    assert_eq!(style.padding.bottom, style.padding.top);
     assert_eq!(height_of(style), None);
     assert_eq!(px_of(style.corner_radii.top_left), Some(RADIUS_MD));
     assert_eq!(px_of(style.text.font_size), Some(TYPE_SECONDARY));
