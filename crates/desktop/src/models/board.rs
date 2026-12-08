@@ -289,14 +289,10 @@ fn board_visible_labels(labels: &[String]) -> Vec<&str> {
 
 /// Display name for an assignee or author: Dino, You (the operator), a bot's name, else the id.
 pub fn board_agent_name(id: &str, agents: &[AgentSummary]) -> String {
-    match id {
-        "main" => "Dino".to_owned(),
-        "operator" => "You".to_owned(),
-        _ => agents
-            .iter()
-            .find(|a| a.id == id)
-            .map(|a| a.name.clone())
-            .unwrap_or_else(|| id.to_owned()),
+    if id == "operator" {
+        "You".to_owned()
+    } else {
+        super::agent_display_name(id, agents).to_owned()
     }
 }
 
@@ -749,6 +745,8 @@ mod tests {
     fn display_names_cover_dino_you_peers_and_unknown_ids() {
         let agents = vec![agent("builder", "Builder")];
         assert_eq!(board_agent_name("main", &agents), "Dino");
+        let renamed = vec![agent("main", "Rex")];
+        assert_eq!(board_agent_name("main", &renamed), "Rex");
         assert_eq!(board_agent_name("operator", &agents), "You");
         assert_eq!(board_agent_name("builder", &agents), "Builder");
         assert_eq!(board_agent_name("ghost", &agents), "ghost");

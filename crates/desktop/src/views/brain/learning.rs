@@ -39,9 +39,9 @@ pub(super) fn render(
 
     let header = render_header(view, context, rush, window, cx);
     let body = match view.learning_section {
-        LearningSection::Health => render_health(view, data, &now, rush, cx),
-        LearningSection::Agenda => render_agenda(view, data, &now, rush, cx),
-        LearningSection::Research => render_research(view, data, &now, rush, cx),
+        LearningSection::Health => render_health(view, data, &now, &context.main_name, rush, cx),
+        LearningSection::Agenda => render_agenda(view, data, &now, &context.main_name, rush, cx),
+        LearningSection::Research => render_research(view, data, &now, &context.main_name, rush, cx),
     };
     let main = v_flex()
         .flex_1()
@@ -55,17 +55,17 @@ pub(super) fn render(
             .sim
             .ready()
             .and_then(|list| list.iter().find(|e| &e.id == id))
-            .map(|entry| render_sim_inspector(entry, &now, floating, rush, window, cx)),
+            .map(|entry| render_sim_inspector(entry, &now, &context.main_name, floating, rush, window, cx)),
         Some(Selected::Agenda(id)) => data
             .agenda
             .ready()
             .and_then(|list| list.iter().find(|a| &a.id == id))
-            .map(|item| render_agenda_inspector(view, data, item, &now, floating, rush, cx)),
+            .map(|item| render_agenda_inspector(view, data, item, &now, &context.main_name, floating, rush, cx)),
         Some(Selected::Brief(id)) => data
             .briefs
             .ready()
             .and_then(|list| list.iter().find(|b| &b.id == id))
-            .map(|brief| render_brief_inspector(brief, &now, floating, rush, cx)),
+            .map(|brief| render_brief_inspector(brief, &now, &context.main_name, floating, rush, cx)),
         _ => None,
     };
 
@@ -142,6 +142,7 @@ fn render_health(
     view: &BrainView,
     data: &BrainData,
     now: &chrono::DateTime<chrono::Local>,
+    main_name: &str,
     rush: RushTheme,
     cx: &mut Context<BrainView>,
 ) -> AnyElement {
@@ -224,7 +225,7 @@ fn render_health(
             let count = shown.len();
             let rows: Vec<AnyElement> = shown
                 .into_iter()
-                .map(|entry| sim_row(entry, selected_id == Some(entry.id.as_str()), now, rush, cx))
+                .map(|entry| sim_row(entry, selected_id == Some(entry.id.as_str()), now, main_name, rush, cx))
                 .collect();
             sections.push(parts::group("Improvement ledger", Some(count), rows, rush));
         }
@@ -282,11 +283,12 @@ fn sim_row(
     entry: &SimEntry,
     selected: bool,
     now: &chrono::DateTime<chrono::Local>,
+    main_name: &str,
     rush: RushTheme,
     cx: &mut Context<BrainView>,
 ) -> AnyElement {
     let mut meta = vec![
-        scope_display(&entry.target_scope),
+        scope_display(&entry.target_scope, main_name),
         sim_status_label(&entry.status).to_owned(),
     ];
     if !entry.target_model.trim().is_empty() {
@@ -316,13 +318,14 @@ fn sim_row(
 fn render_sim_inspector(
     entry: &SimEntry,
     now: &chrono::DateTime<chrono::Local>,
+    main_name: &str,
     floating: bool,
     rush: RushTheme,
     _window: &mut Window,
     cx: &mut Context<BrainView>,
 ) -> AnyElement {
     let mut rows = vec![
-        parts::kv_row("Target", scope_display(&entry.target_scope), rush),
+        parts::kv_row("Target", scope_display(&entry.target_scope, main_name), rush),
         parts::kv_row("Status", sim_status_label(&entry.status).to_owned(), rush),
         parts::kv_row("Updated", format_day(&entry.updated_at, now), rush),
     ];
@@ -389,6 +392,7 @@ fn render_agenda(
     view: &BrainView,
     data: &BrainData,
     now: &chrono::DateTime<chrono::Local>,
+    main_name: &str,
     rush: RushTheme,
     cx: &mut Context<BrainView>,
 ) -> AnyElement {
@@ -516,7 +520,7 @@ fn render_agenda(
         let count = group.len();
         let rows: Vec<AnyElement> = group
             .into_iter()
-            .map(|item| agenda_row(item, selected_id == Some(item.id.as_str()), now, rush, cx))
+            .map(|item| agenda_row(item, selected_id == Some(item.id.as_str()), now, main_name, rush, cx))
             .collect();
         sections.push(parts::group(title, Some(count), rows, rush));
     }
@@ -541,12 +545,13 @@ fn agenda_row(
     item: &LearningAgendaItem,
     selected: bool,
     now: &chrono::DateTime<chrono::Local>,
+    main_name: &str,
     rush: RushTheme,
     cx: &mut Context<BrainView>,
 ) -> AnyElement {
     let meta = format!(
         "{} · Seen {} · {} · {}",
-        scope_display(&item.target_scope),
+        scope_display(&item.target_scope, main_name),
         plural(item.occurrence_count.max(0) as usize, "time", "times"),
         agenda_status_label(&item.status),
         format_day(&item.updated_at, now),
@@ -570,11 +575,13 @@ fn agenda_row(
     .into_any_element()
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_agenda_inspector(
     view: &BrainView,
     data: &BrainData,
     item: &LearningAgendaItem,
     now: &chrono::DateTime<chrono::Local>,
+    main_name: &str,
     floating: bool,
     rush: RushTheme,
     cx: &mut Context<BrainView>,
@@ -582,7 +589,7 @@ fn render_agenda_inspector(
     let action_state = data.agenda_action.get(&item.id);
     let busy = matches!(action_state, Some(UndoState::Pending));
     let rows = vec![
-        parts::kv_row("Scope", scope_display(&item.target_scope), rush),
+        parts::kv_row("Scope", scope_display(&item.target_scope, main_name), rush),
         parts::kv_row("Status", agenda_status_label(&item.status).to_owned(), rush),
         parts::kv_row("Seen", plural(item.occurrence_count.max(0) as usize, "time", "times"), rush),
         parts::kv_row("Updated", format_day(&item.updated_at, now), rush),
@@ -647,6 +654,7 @@ fn render_research(
     view: &BrainView,
     data: &BrainData,
     now: &chrono::DateTime<chrono::Local>,
+    main_name: &str,
     rush: RushTheme,
     cx: &mut Context<BrainView>,
 ) -> AnyElement {
@@ -690,7 +698,7 @@ fn render_research(
     let count = shown.len();
     let rows: Vec<AnyElement> = shown
         .into_iter()
-        .map(|brief| brief_row(brief, selected_id == Some(brief.id.as_str()), now, rush, cx))
+        .map(|brief| brief_row(brief, selected_id == Some(brief.id.as_str()), now, main_name, rush, cx))
         .collect();
 
     div()
@@ -723,6 +731,7 @@ fn brief_row(
     brief: &ResearchBrief,
     selected: bool,
     now: &chrono::DateTime<chrono::Local>,
+    main_name: &str,
     rush: RushTheme,
     cx: &mut Context<BrainView>,
 ) -> AnyElement {
@@ -730,7 +739,7 @@ fn brief_row(
     let lint_label = if flagged { "Flagged" } else { "Passed lint" };
     let meta = format!(
         "{} · {} · {} · {}",
-        scope_display(&brief.target_scope),
+        scope_display(&brief.target_scope, main_name),
         plural(brief.sources.len(), "source", "sources"),
         lint_label,
         format_day(&brief.freshness_at, now),
@@ -765,6 +774,7 @@ fn brief_row(
 fn render_brief_inspector(
     brief: &ResearchBrief,
     now: &chrono::DateTime<chrono::Local>,
+    main_name: &str,
     floating: bool,
     rush: RushTheme,
     cx: &mut Context<BrainView>,
@@ -781,7 +791,7 @@ fn render_brief_inspector(
             },
             rush,
         ),
-        parts::kv_row("Scope", scope_display(&brief.target_scope), rush),
+        parts::kv_row("Scope", scope_display(&brief.target_scope, main_name), rush),
         parts::kv_row("Freshness", format_day(&brief.freshness_at, now), rush),
         parts::kv_row(
             "Skill proposal",

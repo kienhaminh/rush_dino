@@ -579,7 +579,8 @@ impl FileWindow {
             requests,
             working: self.working(),
             loaded: self.detail.is_some(),
-            empty: "Ask the team to change this file. Dino brings in the bots it needs.",
+            empty: format!("Ask the team to change this file. {} brings in the bots it needs.",
+                crate::models::agent_display_name("main", &agents)),
         };
         let feed = render_feed(self, data, rush, window, cx);
         let avatars = team.iter().take(4).map(|id| {

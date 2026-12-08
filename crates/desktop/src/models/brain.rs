@@ -1284,9 +1284,9 @@ pub fn proposal_error(status: Option<u16>, message: &str) -> String {
     }
 }
 
-pub fn scope_display(scope: &str) -> String {
+pub fn scope_display(scope: &str, main_name: &str) -> String {
     if scope == "main" {
-        return "Dino".to_owned();
+        return main_name.to_owned();
     }
     if let Some(bot) = scope.strip_prefix("agent:") {
         return format!("Bot: {bot}");

@@ -244,17 +244,13 @@ pub fn render_sidebar(
                             main_tool.as_deref(),
                             hovered.as_deref() == Some("main"),
                         ))
-                        .child(
-                            div()
-                                .w_full()
-                                .text_center()
-                                .truncate()
-                                .text_size(TYPE_MICRO)
-                                .line_height(px(16.0))
-                                .font_weight(gpui::FontWeight::MEDIUM)
-                                .text_color(rush.text)
-                                .child(main_name),
-                        ),
+                        .child(super::main_name::editable_name(
+                            "roster-rename-main",
+                            div().min_w_0().truncate().text_size(TYPE_MICRO)
+                                .line_height(px(16.0)).font_weight(gpui::FontWeight::MEDIUM)
+                                .text_color(rush.text).child(main_name),
+                            view.app_state().clone(),
+                        )),
                 )
         })
         .child(

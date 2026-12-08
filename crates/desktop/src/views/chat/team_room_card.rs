@@ -64,19 +64,11 @@ fn parse_time(raw: &str) -> Option<DateTime<Utc>> {
 }
 
 fn bot_name(id: &str, agents: &[AgentSummary]) -> String {
-    if id == "main" {
-        return "Dino".to_owned();
-    }
     if id == ROOM_AUTHOR {
-        return "Room".to_owned();
+        "Room".to_owned()
+    } else {
+        crate::models::agent_display_name(id, agents).to_owned()
     }
-    agents
-        .iter()
-        .find(|a| a.id == id)
-        .map(|a| a.name.trim())
-        .filter(|n| !n.is_empty())
-        .unwrap_or(id)
-        .to_owned()
 }
 
 pub(crate) fn render_team_room_card(
