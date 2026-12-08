@@ -1,0 +1,6 @@
+# The toolchain scripts/check.sh and every build use, so rustfmt and clippy give the same
+# answer on every machine. Keep it in step with crates/desktop/rust-toolchain.toml and the
+# pinned toolchain in .github/workflows/release.yml.
+[toolchain]
+channel = "1.100.1"
+components = ["clippy", "rustfmt"]
