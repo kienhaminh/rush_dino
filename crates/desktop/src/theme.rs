@@ -2,17 +2,17 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, App, BoxShadow, Div, ElementId, Global, Hsla, InteractiveElement, IntoElement,
+    AnyElement, App, BoxShadow, Div, ElementId, Entity, Global, Hsla, InteractiveElement, IntoElement,
     ParentElement, Pixels, SharedString, StatefulInteractiveElement, Styled, Window,
     WindowAppearance, div, prelude::FluentBuilder as _, px, rgb,
 };
 use gpui_base::{Easing, Spring};
 use gpui_component::{
-    Colorize as _, MotionTokens, Sizable, Theme as ComponentTheme, ThemeColor, ThemeMode,
+    Colorize as _, Icon, IconName, MotionTokens, Sizable, Size, Theme as ComponentTheme, ThemeColor, ThemeMode,
     button::{Button, ButtonVariants},
     dialog::DialogEntrance,
     h_flex,
-    input::{Input, Textarea},
+    input::{AnyInputState, Input, InputState, Textarea, TextareaState},
     select::{Select, SelectDelegate, SelectItem},
     v_flex,
 };
@@ -56,6 +56,7 @@ pub const RADIUS_PILL: Pixels = px(999.0);
 /// Control heights `sm / default` (`CONTROL_HEIGHT_SM` / `CONTROL_HEIGHT`).
 pub const CONTROL_HEIGHT_SM: Pixels = px(24.0);
 pub const CONTROL_HEIGHT: Pixels = px(28.0);
+const FIELD_INSET: Pixels = px(8.0);
 
 /// Ease-out transition ladder: hover, press, switch, tick · panels · sheets.
 pub const MOTION_FAST: Duration = Duration::from_millis(150);
@@ -473,7 +474,7 @@ impl RushTheme {
     ///
     /// Note: in `gpui_component`, `ThemeColor::accent` is used for neutral hover fills
     /// (MenuItem, ListItem, Ghost buttons), whereas RushDino's blue signal maps to
-    /// `ring`, `info`, `progress_bar`, and `link`.
+    /// `info`, `progress_bar`, and `link`.
     pub fn apply_to_component_colors(&self, c: &mut ThemeColor) {
         c.background = self.canvas;
         c.foreground = self.text;
@@ -482,7 +483,7 @@ impl RushTheme {
         c.border = self.border;
         // Field and Secondary-button ring is `hairStrong` (web `border-hair-strong`).
         c.input = self.hair2;
-        c.ring = self.accent;
+        c.ring = self.border_strong;
         c.caret = self.primary;
         c.selection = self.accent.alpha(0.25);
 
@@ -717,6 +718,8 @@ pub fn apply_appearance(
         theme.radius_lg = RADIUS_LG;
         theme.window_radius = px(16.0);
         theme.shadow = false;
+        // Keep the thin focus outline without painting a bright band outside the control.
+        theme.focus_ring = false;
         theme.motion = motion_tokens();
     });
 }
@@ -874,9 +877,49 @@ pub fn section_heading<T: Styled>(element: T) -> T {
     element.text_size(TYPE_SECONDARY).line_height(px(18.0)).font_weight(gpui::FontWeight::MEDIUM)
 }
 
-/// Single-line field or select (`Input`, `Select`): default 28px height, `md` corners, 13px text.
+/// A custom input frame. Reserve its edge at rest and paint it when the editor has focus.
+#[derive(IntoElement)]
+pub struct EmbeddedField<T: Styled + IntoElement + 'static> {
+    frame: T,
+    editor: AnyInputState,
+}
+
+impl<T: Styled + IntoElement + 'static> EmbeddedField<T> {
+    pub fn new(frame: T, editor: impl Into<AnyInputState>) -> Self {
+        Self {
+            frame,
+            editor: editor.into(),
+        }
+    }
+}
+
+impl<T: Styled + IntoElement + 'static> gpui::RenderOnce for EmbeddedField<T> {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let focused = self.editor.focus_handle(cx).is_focused(window);
+        self.frame
+            .border_1()
+            .when(focused, |frame| frame.border_color(cx.rush_theme().border_strong))
+    }
+}
+
+/// Standard single-line field, including space for leading and trailing controls.
 pub fn field_control<T: Styled + Sizable>(control: T) -> T {
-    field_area(control.small()).h(CONTROL_HEIGHT)
+    control
+        .small()
+        .h(CONTROL_HEIGHT)
+        .px(FIELD_INSET)
+        .gap_1p5()
+        .rounded(RADIUS_MD)
+        .text_size(TYPE_SECONDARY)
+}
+
+/// The input owns the spacing on both sides of its search icon and clear button.
+pub fn embedded_search(editor: &Entity<InputState>, rush: &RushTheme) -> Input {
+    field_control(Input::new(editor))
+        .appearance(false)
+        .cleanable(true)
+        .rounded(RADIUS_SM)
+        .prefix(Icon::new(IconName::Search).size(px(14.0)).text_color(rush.icon))
 }
 
 /// Single-line field or select in the `sm` tier (24px, 5px corners, 12px text), for rows of
@@ -885,7 +928,7 @@ pub fn field_control_sm<T: Styled + Sizable>(control: T) -> T {
     control
         .xsmall()
         .h(CONTROL_HEIGHT_SM)
-        .px_2()
+        .px(FIELD_INSET)
         .rounded(RADIUS_CONTROL_SM)
         .text_size(TYPE_MICRO)
 }
@@ -938,9 +981,29 @@ pub fn dialog_surface<T: Styled>(dialog: T, rush: &RushTheme) -> T {
     dialog.bg(rush.raised)
 }
 
-/// Multi-line field (`Textarea`): `md` corners and 13px text; it keeps its own height.
-pub fn field_area<T: Styled>(control: T) -> T {
-    control.rounded(RADIUS_MD).text_size(TYPE_SECONDARY)
+/// A form textarea shares the single-line text inset and grows to fit its rows.
+pub fn field_area(editor: &Entity<TextareaState>) -> Div {
+    let field = style_field_area(Textarea::new(editor));
+    let editor = editor.clone();
+    div()
+        .w_full()
+        .child(field)
+        .on_mouse_down(gpui::MouseButton::Left, move |_, window, cx| {
+            // The editor places the caret. Its surrounding padding should also take focus.
+            let input = editor.read(cx).presentation();
+            if !input.is_disabled() {
+                input.focus_handle().focus(window, cx);
+            }
+        })
+}
+
+fn style_field_area<T: Styled + Sizable>(control: T) -> T {
+    // The small editor already insets its text horizontally and adds part of the vertical padding.
+    control
+        .small()
+        .py(FIELD_INSET - Size::Small.input_py())
+        .rounded(RADIUS_MD)
+        .text_size(TYPE_SECONDARY)
 }
 
 /// Floating layer (popover, menu): `lg` corners on `surfaceRaised` with `shadowFloat`.

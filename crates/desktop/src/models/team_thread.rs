@@ -39,9 +39,9 @@ pub fn operator_text(content: &str) -> &str {
 /// Display name for a bot id, Dino and the operator included.
 pub fn bot_name(id: &str, names: &HashMap<String, String>) -> String {
     match id {
-        "main" => "Dino".to_owned(),
         "operator" | "user" => "You".to_owned(),
-        _ => names.get(id).cloned().unwrap_or_else(|| id.to_owned()),
+        _ => names.get(id).filter(|name| !name.trim().is_empty()).cloned()
+            .unwrap_or_else(|| if id == "main" { "Dino" } else { id }.to_owned()),
     }
 }
 

@@ -9,7 +9,6 @@ pub struct TelegramConnection {
     pub state: String,
     pub bot_username: Option<String>,
     pub paired: bool,
-    pub allowed_chat_id: Option<i64>,
     pub allowed_username: Option<String>,
     /// One-time code; only shown in the dialog, never logged.
     pub pairing_code: Option<String>,
@@ -47,7 +46,7 @@ pub fn may_close(busy: bool) -> bool {
     !busy
 }
 
-/// Enter connects with the typed token only while the form is shown (status known) and no
+/// Enter connects with the typed token only while the form is shown and no
 /// request runs; it never closes the dialog.
 pub fn enter_submits(form_shown: bool, busy: bool) -> bool {
     form_shown && !busy
@@ -69,10 +68,8 @@ pub fn pair_command(status: &TelegramConnection) -> Option<String> {
 pub fn paired_line(status: &TelegramConnection) -> String {
     if let Some(user) = status.allowed_username.as_deref().filter(|u| !u.is_empty()) {
         format!("Paired with @{user}")
-    } else if let Some(chat) = status.allowed_chat_id {
-        format!("Chat ID {chat}")
     } else {
-        "Private DM paired".to_owned()
+        "Private chat paired".to_owned()
     }
 }
 
@@ -88,7 +85,7 @@ pub fn pair_label(paired: bool, pending: bool) -> &'static str {
     match (pending, paired) {
         (true, _) => "Generating…",
         (false, true) => "Pair another chat",
-        (false, false) => "New code",
+        (false, false) => "Generate new code",
     }
 }
 

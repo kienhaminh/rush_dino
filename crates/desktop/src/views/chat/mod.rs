@@ -6,6 +6,7 @@ mod form_card;
 mod helpers;
 mod input_requests;
 mod inspector;
+mod main_name;
 mod model_picker;
 mod motion;
 pub(crate) mod presence;

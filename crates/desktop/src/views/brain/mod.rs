@@ -16,8 +16,8 @@ use gpui::{
     prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
-    Icon, IconName, Sizable as _, h_flex,
-    input::{Input, InputEvent, InputState},
+    h_flex,
+    input::{InputEvent, InputState},
     v_flex,
 };
 use gpui_kit_assets::IconName as KitIcon;
@@ -34,8 +34,8 @@ use crate::shell::page_sidebar::{
 use crate::shell::{WINDOW_HEADER_HEIGHT, window_drag};
 use crate::state::{AppState, NavSection};
 use crate::theme::{
-    ActiveRushTheme as _, PAGE_SIDEBAR_WIDTH, RADIUS_SM, RushTheme, TYPE_BODY, TYPE_MICRO,
-    TYPE_SECONDARY,
+    ActiveRushTheme as _, EmbeddedField, PAGE_SIDEBAR_WIDTH, RADIUS_SM, RushTheme, TYPE_BODY, TYPE_MICRO,
+    TYPE_SECONDARY, embedded_search,
 };
 
 /// Inspector width (mock `.br-ins`).
@@ -283,29 +283,16 @@ impl BrainView {
         }
     }
 
-    /// The search field (mock `.br-search`): a filled `item` field, 30px, no ring.
+    /// The search field shared by the sidebar and compact header.
     fn search_field(&self, rush: RushTheme) -> AnyElement {
-        h_flex()
-            .h(px(30.0))
-            .px_1()
-            .items_center()
-            .rounded(RADIUS_SM)
-            .bg(rush.item)
-            .child(
-                Input::new(&self.search)
-                    .small()
-                    .appearance(false)
-                    .cleanable(true)
-                    .prefix(Icon::new(IconName::Search).small().text_color(rush.icon))
-                    .suffix(
-                        div()
-                            .font_family(MONO_FONT_FAMILY)
-                            .text_size(TYPE_MICRO)
-                            .text_color(rush.text_subtle)
-                            .child("/"),
-                    ),
-            )
-            .into_any_element()
+        let field = embedded_search(&self.search, &rush).bg(rush.item).suffix(
+            div()
+                .font_family(MONO_FONT_FAMILY)
+                .text_size(TYPE_MICRO)
+                .text_color(rush.text_subtle)
+                .child("/"),
+        );
+        EmbeddedField::new(field, self.search.clone()).into_any_element()
     }
 
     /// The Search button of the sidebar's top band and of the notch.

@@ -13,7 +13,7 @@ use gpui::{
 };
 use gpui_component::{
     Icon, IconName, h_flex,
-    input::{Input, InputEvent, InputState},
+    input::{InputEvent, InputState},
     scroll::ScrollableElement as _,
     tooltip::Tooltip,
     v_flex,
@@ -26,8 +26,8 @@ use crate::models::{
 };
 use crate::state::{AppState, SettingsSectionKind};
 use crate::theme::{
-    ActiveRushTheme as _, RADIUS_CONTROL_SM, RADIUS_LG, RADIUS_MD, RushTheme, TYPE_EYEBROW,
-    TYPE_MICRO, TYPE_SECONDARY, segmented,
+    ActiveRushTheme as _, EmbeddedField, RADIUS_CONTROL_SM, RADIUS_LG, RADIUS_MD, RushTheme,
+    TYPE_EYEBROW, TYPE_MICRO, TYPE_SECONDARY, embedded_search, segmented,
 };
 
 /// Compact width: the 48px rail plus the list column.
@@ -343,26 +343,12 @@ impl Render for ModelPicker {
             };
             v_flex()
                 .w_full()
-                // Search field (mock `.mp-q`): a `canvas` well with a `hair` edge and no
-                // hover or focus outline.
-                .child(
-                    h_flex()
-                        .w_full()
-                        .h(px(32.0))
-                        .pl(px(10.0))
-                        .gap_1p5()
-                        .items_center()
-                        .rounded(px(10.0))
+                .child(EmbeddedField::new(
+                    embedded_search(&self.search, &rush)
                         .bg(rush.canvas)
-                        .border_1()
-                        .border_color(rush.hair)
-                        .child(Icon::new(IconName::Search).size(px(14.0)).text_color(rush.icon))
-                        .child(
-                            div().flex_1().min_w_0().child(
-                                Input::new(&self.search).appearance(false).cleanable(true),
-                            ),
-                        ),
-                )
+                        .border_color(rush.hair),
+                    self.search.clone(),
+                ))
                 .child(
                     div()
                         .flex_shrink_0()

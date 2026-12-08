@@ -173,15 +173,7 @@ fn note_bot_identity<'a>(
     agents: &'a [crate::models::AgentSummary],
 ) -> (Option<&'a crate::models::AgentSummary>, String, Option<&'a str>) {
     let agent = agents.iter().find(|a| a.id == id);
-    let name = if id == "main" {
-        "Dino".to_owned()
-    } else {
-        agent
-            .map(|a| a.name.trim())
-            .filter(|n| !n.is_empty())
-            .unwrap_or(id)
-            .to_owned()
-    };
+    let name = crate::models::agent_display_name(id, agents).to_owned();
     let role = if id == "main" {
         Some("Main")
     } else {
