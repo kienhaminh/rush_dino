@@ -66,12 +66,21 @@ pub async fn cli(home: &Path, args: &[&str]) -> Cli {
     cli_env(home, &[], args).await
 }
 
+/// A port nothing listens on yet. Tests run in parallel and the OS can hand a just-released
+/// port out again, so a port is never returned twice in one test process.
 pub fn free_port() -> u16 {
-    std::net::TcpListener::bind("127.0.0.1:0")
-        .expect("free port")
-        .local_addr()
-        .expect("addr")
-        .port()
+    static HANDED_OUT: std::sync::Mutex<std::collections::BTreeSet<u16>> =
+        std::sync::Mutex::new(std::collections::BTreeSet::new());
+    loop {
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .expect("free port")
+            .local_addr()
+            .expect("addr")
+            .port();
+        if HANDED_OUT.lock().expect("ports").insert(port) {
+            return port;
+        }
+    }
 }
 
 pub fn write_home(home: &Path, port: u16, secret: &str, llm: Option<&str>) -> AppConfig {
@@ -80,6 +89,8 @@ pub fn write_home(home: &Path, port: u16, secret: &str, llm: Option<&str>) -> Ap
     config.host = "127.0.0.1".to_owned();
     config.port = port;
     config.data_dir = home.to_path_buf();
+    // Never pick up codex or claude signed in on this machine: tests must not reach a real model.
+    config.local_clis.discover_system_paths = false;
     config.db_path = home.join("data.db");
     if let Some(base) = llm {
         config.profiles = vec![ProviderProfile {
