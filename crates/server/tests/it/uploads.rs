@@ -99,7 +99,9 @@ async fn chat_attachments_arrive_in_pieces_in_the_work_folder() {
     let finished = api
         .post(&format!("/api/uploads/{id}/finish"), json!(null))
         .await;
-    let work = home.path().canonicalize().unwrap().join("work/uploads");
+    // The server answers under its runtime home as configured; on macOS that is the `/var/…`
+    // temp path, not its `/private/var/…` target.
+    let work = home.path().join("work/uploads");
     let paths: Vec<String> = serde_json::from_value(finished["paths"].clone()).unwrap();
     assert_eq!(
         paths,
