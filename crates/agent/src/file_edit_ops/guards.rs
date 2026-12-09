@@ -6,10 +6,23 @@ use rushdino_common::{AppError, Result};
 const PROTECTED_READ_STATE: [&str; 7] = rushdino_security::shell_guard::RUNTIME_PRIVATE;
 
 /// Files holding private credentials: `read` refuses them, so `edit` and
-/// `write` need no prior read and never echo their content.
+/// `write` need no prior read and never echo their content. An env template a
+/// repository commits for others to copy (`.env.example`) holds no secret.
 pub fn is_credentials_file(path: &Path) -> bool {
     let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-    name == "credentials.toml" || name == ".env" || name.starts_with(".env.")
+    name == "credentials.toml"
+        || name == ".env"
+        || name
+            .strip_prefix(".env.")
+            .is_some_and(|suffix| !is_env_template_suffix(suffix))
+}
+
+/// The ends of env template names, as in `.env.example`, `.env.sample` and `.env.template`.
+const ENV_TEMPLATE_SUFFIXES: [&str; 3] = ["example", "sample", "template"];
+
+/// Whether `suffix`, what follows `.env.` in a name, makes it an env template.
+pub fn is_env_template_suffix(suffix: &str) -> bool {
+    ENV_TEMPLATE_SUFFIXES.contains(&suffix)
 }
 
 /// Resolves `path` through symlinks using its nearest existing ancestor when the leaf does not exist yet.

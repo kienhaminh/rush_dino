@@ -32,6 +32,10 @@ pub(crate) mod turn_runner;
 
 use deps::build_engine_deps;
 
+/// Tool rounds a turn may take when `agent.max_iterations` is unset. A coding task reads, edits
+/// and re-runs checks for many rounds; 25 cut ordinary repository work off midway.
+pub const DEFAULT_MAX_ITERATIONS: usize = 100;
+
 #[derive(Debug, Clone)]
 pub struct AgentConfig {
     pub tool_evaluation: bool,
@@ -63,7 +67,7 @@ impl Default for AgentConfig {
     fn default() -> Self {
         Self {
             tool_evaluation: false,
-            max_iterations: 25,
+            max_iterations: DEFAULT_MAX_ITERATIONS,
             max_context_tokens: rushdino_providers::catalog::DEFAULT_CONTEXT_CAP,
             tool_timeout_secs: 30,
             model_override: None,

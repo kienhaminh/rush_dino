@@ -104,6 +104,9 @@ fn build_tooling_section(tools: &[ToolDefinition]) -> Vec<String> {
     if tools.iter().any(|tool| tool.name == "background_process") {
         lines.push(BACKGROUND_PROCESSES.to_owned());
     }
+    if tools.iter().any(|tool| tool.name == "bash") {
+        lines.push(GIT_SAFETY.to_owned());
+    }
     if tools.iter().any(|tool| tool.name == "capabilities") {
         lines.push(
             "Inspect installed local CLIs and provider readiness with `capabilities`.".to_owned(),
@@ -131,6 +134,8 @@ const TEAM_TASKS_GUIDE: &str = "Each bot has its own task board; a bot manages t
 const TEAM_ROOM_GUIDE: &str = "When a request needs several bots to think it through together (unclear scope, real trade-offs, or work that splits across areas), open a team room with `team_room` `open` instead of messaging bots one by one: you lead it, write the brief and the done criteria, and invite 2 to 5 bots whose skills fit. Each writes its own analysis, they critique each other, the room wakes you to `decide` the plan and split it into tasks with `depends_on`, the room starts the tasks, gets each one reviewed, and wakes you for blocked tasks and for the one final answer. A clear, small request needs no room. When a room wakes you, its input says what that step needs; follow it.";
 
 const UPDATE_PLAN_GUIDE: &str = "When a request takes more than one action, first work out what it needs and call `update_plan` with 2 to 6 short action titles in the user's language (such as `Read the chat code`), the first one `in_progress`. As you work, call it again with the whole plan: mark a step `done` when it is finished and the next one `in_progress` before you start it, and add, drop or rename steps when the work changes. The user sees only the title of the step in progress as your status, so keep titles short and concrete. Skip the plan for a quick answer or a single step.";
+
+const GIT_SAFETY: &str = "In a git repository, the first tool result there shows its status and its own instructions for coding agents; follow those instructions. Leave changes you did not make as they are: never run `git reset --hard`, `git clean`, `git checkout -- <path>` or `git stash` over them, never force-push a shared or default branch or rewrite pushed history, and commit or push only when the request calls for it.";
 
 const BACKGROUND_PROCESSES: &str = "Run long-lived servers or watchers with `background_process` (`start`, `list`, `status`, `logs`, `wait`, `stop`), never `&` or `nohup`, and stop them when done.";
 

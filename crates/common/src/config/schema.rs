@@ -58,7 +58,7 @@ pub struct AgentSection {
     pub thinking_level: Option<String>,
     /// Upper bound on the context budget. A model whose catalog window is smaller uses its window. Defaults to 272,000.
     pub max_context_tokens: Option<usize>,
-    /// Maximum number of react-loop iterations per run. Defaults to 25.
+    /// Maximum number of react-loop iterations per run. Defaults to 100.
     /// Increase this for long-running tasks that require many tool calls.
     pub max_iterations: Option<usize>,
     /// When Dino starts tool work without saying so, write a one-line reply
