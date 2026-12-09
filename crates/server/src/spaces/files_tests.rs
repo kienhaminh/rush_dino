@@ -362,6 +362,92 @@ async fn a_bot_replaces_a_file_only_after_reading_it_whole() {
 }
 
 #[tokio::test]
+async fn canvas_frame_creation_is_exclusive_and_uses_readable_revision() {
+    let root = tempfile::tempdir().unwrap();
+    fs::create_dir_all(root.path().join("App.canvas/Home")).unwrap();
+    let (first, second) = tokio::join!(
+        create_file(
+            root.path(),
+            "App.canvas/Home",
+            "Hero",
+            NewFileKind::SvgFrame
+        ),
+        create_file(
+            root.path(),
+            "App.canvas/Home",
+            "Hero.svg",
+            NewFileKind::SvgFrame
+        ),
+    );
+    assert!(matches!(
+        (&first, &second),
+        (Ok(_), Err(AppError::Conflict(_))) | (Err(AppError::Conflict(_)), Ok(_))
+    ));
+    let created = first.or(second).unwrap();
+    let read = read_file(root.path(), &created.path).await.unwrap();
+    assert_eq!(created.modified_at, read.modified_at);
+    let text = read.content.unwrap();
+    assert!(text.contains("viewBox=\"0 0 960 640\""));
+    let pages = super::kinds::canvas_pages(&root.path().join("App.canvas"), "App.canvas");
+    assert_eq!(pages[0].frames[0].modified_at, read.modified_at);
+    assert!(matches!(
+        create_file(root.path(), "", "Hero", NewFileKind::SvgFrame).await,
+        Err(AppError::Validation(_))
+    ));
+    assert_eq!(
+        fs::read_to_string(root.path().join(&created.path)).unwrap(),
+        text
+    );
+}
+
+#[tokio::test]
+async fn canvas_frame_concurrent_edits_and_deletion_detect_conflicts() {
+    let root = tempfile::tempdir().unwrap();
+    fs::create_dir(root.path().join("App.canvas")).unwrap();
+    let created = create_file(root.path(), "App.canvas", "Hero", NewFileKind::SvgFrame)
+        .await
+        .unwrap();
+    let (operator, bot) = tokio::join!(
+        write_file(
+            root.path(),
+            &created.path,
+            "operator".into(),
+            created.modified_at.clone(),
+            Writer::Operator
+        ),
+        write_file(
+            root.path(),
+            &created.path,
+            "bot".into(),
+            created.modified_at,
+            Writer::Bot
+        ),
+    );
+    assert!(matches!(
+        (&operator, &bot),
+        (Ok(_), Err(AppError::Conflict(_))) | (Err(AppError::Conflict(_)), Ok(_))
+    ));
+    let read = read_file(root.path(), &created.path).await.unwrap();
+    assert_eq!(
+        read.content.as_deref(),
+        Some(if operator.is_ok() { "operator" } else { "bot" })
+    );
+    fs::remove_file(root.path().join(&created.path)).unwrap();
+    assert!(matches!(
+        write_file(
+            root.path(),
+            &created.path,
+            "stale".into(),
+            read.modified_at,
+            Writer::Bot
+        )
+        .await,
+        Err(AppError::Conflict(_))
+    ));
+    assert!(!root.path().join(&created.path).exists());
+}
+
+#[tokio::test]
 async fn moves_never_replace_and_trash_stays_inside_and_out_of_git() {
     let root = tempfile::tempdir().unwrap();
     let base = root.path();

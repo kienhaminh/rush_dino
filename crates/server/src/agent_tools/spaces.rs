@@ -34,7 +34,7 @@ pub enum SpaceAction {
     CreateFolder,
     /// Copy an existing generated artifact (including a binary) into the Space, keeping its filename.
     ImportArtifact,
-    /// Make an empty named file or initialize a canvas, song or doc from its template.
+    /// Make an empty named file or initialize a canvas, svg_frame, song or doc from its template.
     CreateFile,
     /// List a file of the Space (or a link) in its Results, so the operator finds what you made.
     SaveResult,
@@ -60,7 +60,7 @@ pub struct SpaceArgs {
     pub parent: Option<String>,
     /// New folder or file name (create_folder, create_file); the kind's extension is added
     pub name: Option<String>,
-    /// file (exact filename), canvas, song or doc (create_file)
+    /// file (exact filename), canvas, svg_frame (inside a canvas or page), song or doc (create_file)
     pub kind: Option<NewFileKind>,
     /// Result title (save_result)
     pub title: Option<String>,
@@ -119,7 +119,11 @@ impl TypedTool for SpaceTool {
 
     fn description(&self) -> &str {
         "Spaces are named places for the operator's files and bot deliverables. Kinds: canvas (a `*.canvas` folder of pages \
-         (subfolders) holding .svg/.html frames), song (`*.song` JSON: format rushdino.song v1 with \
+         (subfolders) holding .svg/.html frames). For a canvas, read_canvas then read the selected \
+         frame; preserve unrelated markup and metadata when editing selected layers, and write the \
+         complete frame with expected_modified_at from the read. On conflict, read again and merge. \
+         Create a blank SVG frame with create_file kind svg_frame inside the canvas or a page. \
+         Other kinds include song (`*.song` JSON: format rushdino.song v1 with \
          title, language, key, meter, tempo, sections, notes {bar, beat, pitch, duration, syllable}, \
          chords {bar, beat, symbol}, style, tracks {part, instrument, volume, mute, solo}; keep keys \
          you do not change), doc (`*.md`), code, text, image, pdf, audio. List Spaces, list and read \

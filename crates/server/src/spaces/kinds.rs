@@ -49,6 +49,8 @@ pub enum NewFileKind {
     /// An empty file with the operator's exact filename.
     File,
     Canvas,
+    #[serde(rename = "svg_frame")]
+    SvgFrame,
     Song,
     Doc,
 }
@@ -58,6 +60,7 @@ impl NewFileKind {
         match self {
             Self::File => None,
             Self::Canvas => Some("canvas"),
+            Self::SvgFrame => Some("svg"),
             Self::Song => Some("song"),
             Self::Doc => Some("md"),
         }
@@ -169,6 +172,9 @@ pub fn empty_doc(title: &str) -> String {
     format!("# {title}\n")
 }
 
+/// A blank, editable canvas frame.
+pub const EMPTY_SVG_FRAME: &str = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"960\" height=\"640\" viewBox=\"0 0 960 640\">\n</svg>\n";
+
 /// Frames directly in the canvas folder form this first page.
 pub const ROOT_PAGE: &str = "Frames";
 
@@ -239,7 +245,7 @@ fn frames_in(dir: &Path, page: &str, prefix: &str) -> Vec<CanvasFrame> {
         .filter_map(|(file_name, meta)| {
             let (kind, stem) = frame_kind(&file_name)?;
             let modified_at = meta.modified().ok().map(|time| {
-                DateTime::<Utc>::from(time).to_rfc3339_opts(SecondsFormat::Millis, true)
+                DateTime::<Utc>::from(time).to_rfc3339_opts(SecondsFormat::Nanos, true)
             });
             Some(CanvasFrame {
                 path: format!("{prefix}/{file_name}"),

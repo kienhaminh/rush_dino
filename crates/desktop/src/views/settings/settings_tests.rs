@@ -15,7 +15,7 @@ use super::should_reload_on_settings_observe;
 use super::usage::{
     QuotaTone, format_credits_summary, format_remaining_percent, format_remaining_whole,
     format_reset_relative, format_reset_timestamp, group_quota_windows, is_using_credits_active,
-    quota_bar_tone, quota_window_label,
+    quota_bar_tone, quota_window_label, remaining_credit_label,
 };
 
 fn make_window(
@@ -124,6 +124,41 @@ fn credits_label_formats_unlimited_usd_credit_count_and_unavailable() {
     assert_eq!(generic_credits.label, "Credits");
     assert_eq!(generic_credits.value, "150 credits");
     assert!(generic_credits.available);
+}
+
+#[test]
+fn rail_credit_label_shows_reported_balance_independently_of_usage() {
+    let mut credits = QuotaCredits {
+        has_credits: true,
+        unlimited: false,
+        balance: Some(52_851.69),
+        used: None,
+        limit: None,
+        unit: Some("credits".to_owned()),
+    };
+    assert_eq!(
+        remaining_credit_label(&credits).as_deref(),
+        Some("52,851.69 left")
+    );
+    credits.balance = Some(0.0);
+    assert_eq!(remaining_credit_label(&credits).as_deref(), Some("0 left"));
+    credits.unit = Some("usd".to_owned());
+    credits.used = Some(7.75);
+    credits.limit = Some(20.0);
+    credits.balance = Some(12.25);
+    assert_eq!(
+        remaining_credit_label(&credits).as_deref(),
+        Some("$12.25 left")
+    );
+    credits.balance = Some(f64::NAN);
+    assert_eq!(remaining_credit_label(&credits), None);
+    credits.balance = None;
+    assert_eq!(remaining_credit_label(&credits), None);
+    credits.unlimited = true;
+    assert_eq!(
+        remaining_credit_label(&credits).as_deref(),
+        Some("Unlimited")
+    );
 }
 
 #[test]

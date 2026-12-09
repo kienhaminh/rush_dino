@@ -4,6 +4,9 @@
 //! Frame markup is written by bots, so it is read by a small tokenizer that never runs it, never
 //! recurses on the input, and stops at fixed bounds.
 
+pub mod edit;
+pub mod vector;
+
 use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
@@ -16,10 +19,10 @@ pub const DEFAULT_FRAME_SIZE: FrameSize = FrameSize {
 /// Canvas units between two frames stacked on a page.
 pub const FRAME_GAP: f64 = 120.0;
 /// The zoom levels the zoom chip steps through.
-pub const ZOOM_LEVELS: [f64; 6] = [0.1, 0.25, 0.4, 0.5, 0.75, 1.0];
+pub const ZOOM_LEVELS: [f64; 10] = [0.1, 0.25, 0.4, 0.5, 0.75, 1.0, 1.5, 2.0, 4.0, 8.0];
 pub const DEFAULT_ZOOM: f64 = 0.4;
 /// Frames over this size are listed but never drawn.
-pub const MAX_FRAME_BYTES: u64 = 2 * 1024 * 1024;
+pub const MAX_FRAME_BYTES: u64 = 1024 * 1024;
 /// Layers below this depth are not listed.
 pub const MAX_DEPTH: usize = 6;
 /// At most this many layers are listed per frame.
@@ -103,6 +106,8 @@ pub struct Layer {
     pub id: String,
     pub name: String,
     pub tag: String,
+    /// The literal markup ID, when present, independent of the layer display name.
+    pub element_id: Option<String>,
     pub kind: LayerKind,
     pub children: Vec<Layer>,
     pub props: LayerProps,
@@ -664,11 +669,26 @@ fn svg_props(doc: &Doc, ix: usize) -> LayerProps {
     }
     let attr = |name: &str| doc.attr(ix, name);
     let r = num(attr("r"));
+    let rect = doc.elements[ix].tag == "rect";
+    let rx = if doc.elements[ix].tag == "ellipse" {
+        num(attr("rx"))
+    } else {
+        r
+    };
+    let ry = if doc.elements[ix].tag == "ellipse" {
+        num(attr("ry"))
+    } else {
+        r
+    };
     LayerProps {
-        x: num(attr("x")).or_else(|| r.map(|r| num(attr("cx")).unwrap_or(0.0) - r)),
-        y: num(attr("y")).or_else(|| r.map(|r| num(attr("cy")).unwrap_or(0.0) - r)),
-        width: num(attr("width")).or(r.map(|r| r * 2.0)),
-        height: num(attr("height")).or(r.map(|r| r * 2.0)),
+        x: num(attr("x"))
+            .or_else(|| rx.map(|r| num(attr("cx")).unwrap_or(0.0) - r))
+            .or_else(|| (rect && attr("x").is_none()).then_some(0.0)),
+        y: num(attr("y"))
+            .or_else(|| ry.map(|r| num(attr("cy")).unwrap_or(0.0) - r))
+            .or_else(|| (rect && attr("y").is_none()).then_some(0.0)),
+        width: num(attr("width")).or(rx.map(|r| r * 2.0)),
+        height: num(attr("height")).or(ry.map(|r| r * 2.0)),
     }
 }
 
@@ -704,6 +724,10 @@ fn walk(
         };
         layers.push(Layer {
             name: layer_name(doc, ix),
+            element_id: doc
+                .attr(ix, "id")
+                .filter(|id| !id.is_empty())
+                .map(str::to_owned),
             tag: tag.clone(),
             kind: layer_kind(tag, !children.is_empty()),
             props: svg_props(doc, ix),
@@ -760,6 +784,16 @@ pub fn find_layer<'a>(layers: &'a [Layer], id: &str) -> Option<&'a Layer> {
     None
 }
 
+fn layer_with_element_id<'a>(layers: &'a [Layer], element_id: &str) -> Option<&'a Layer> {
+    layers.iter().find_map(|layer| {
+        if layer.element_id.as_deref() == Some(element_id) {
+            Some(layer)
+        } else {
+            layer_with_element_id(&layer.children, element_id)
+        }
+    })
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct PlacedFrame {
     pub frame: CanvasFrame,
@@ -807,11 +841,19 @@ pub enum FrameContent {
     Failed,
 }
 
-/// A frame's drawing (docs: frames never run code in the app; see `frame_render`).
-#[derive(Debug, Clone, PartialEq)]
+/// A prepared frame. Vector geometry can be painted at any zoom.
+#[derive(Debug, Clone)]
+pub enum FrameDrawing {
+    Vector(std::sync::Arc<vector::VectorScene>),
+    Bitmap(std::sync::Arc<gpui::Image>),
+}
+
+#[derive(Debug, Clone)]
 pub enum FrameImage {
+    PreparingVector,
+    NeedsBitmap,
     Drawing,
-    Ready(std::sync::Arc<gpui::Image>),
+    Ready(FrameDrawing),
     Failed(String),
 }
 
@@ -836,7 +878,7 @@ pub struct CanvasState {
     /// Frames whose file changed, by path: the text read before the change (until the new text
     /// is read, to see what changed) and the drawing shown until the new one is drawn.
     pub previous: HashMap<String, String>,
-    pub stale_images: HashMap<String, std::sync::Arc<gpui::Image>>,
+    pub stale_images: HashMap<String, FrameDrawing>,
     /// A frame is being drawn; frames are drawn one at a time.
     pub drawing: bool,
     pub selected_page: Option<String>,
@@ -929,6 +971,48 @@ impl CanvasState {
             Some(FrameContent::Ready { parsed, .. }) => Some(parsed),
             _ => None,
         }
+    }
+
+    /// Resolve painted SVG geometry back to the editor outline in the frame's coordinate system.
+    pub(crate) fn pick_layer(&self, key: &str, x: f64, y: f64) -> Option<String> {
+        let FrameContent::Ready { content, parsed } = self.frames.get(key)? else {
+            return None;
+        };
+        if let Some(FrameImage::Ready(FrameDrawing::Vector(scene))) = self.images.get(key) {
+            let point = [
+                (x / parsed.size.width) as f32 * scene.size[0],
+                (y / parsed.size.height) as f32 * scene.size[1],
+            ];
+            match scene.hit(point) {
+                vector::VectorHit::Named(id) => {
+                    return layer_with_element_id(&parsed.layers, id).map(|layer| layer.id.clone());
+                }
+                vector::VectorHit::Miss => return None,
+                vector::VectorHit::Unnamed => {}
+            }
+        }
+        edit::hit_test(content, x, y)
+    }
+
+    pub(crate) fn selection_bounds(&self, frame: &CanvasFrame) -> Option<(f64, f64, f64, f64)> {
+        let parsed = self.parsed(frame)?;
+        let layer = find_layer(&parsed.layers, self.selected_layer.as_deref()?)?;
+        if let Some(FrameImage::Ready(FrameDrawing::Vector(scene))) =
+            self.images.get(&frame_key(frame))
+            && let Some(id) = layer.element_id.as_deref()
+            && let Some([x, y, width, height]) = scene.bounds_for_id(id)
+        {
+            let sx = parsed.size.width / f64::from(scene.size[0]);
+            let sy = parsed.size.height / f64::from(scene.size[1]);
+            return Some((
+                f64::from(x) * sx,
+                f64::from(y) * sy,
+                f64::from(width) * sx,
+                f64::from(height) * sy,
+            ));
+        }
+        let b = &layer.props;
+        Some((b.x?, b.y?, b.width?, b.height?))
     }
 
     /// The page's frames placed on the canvas.

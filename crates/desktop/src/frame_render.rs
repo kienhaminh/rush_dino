@@ -1,5 +1,5 @@
-//! Draws an HTML canvas frame to a PNG without running its code (docs/features/space-design.md,
-//! "Frames never run code in the app").
+//! Draws an HTML canvas frame to a PNG without running its code (docs/features/desktop-app.md,
+//! canvas frames).
 //!
 //! On macOS a hidden WebKit view loads the frame's text (already read and checked by the server's
 //! frame route) with no base URL, JavaScript off, a throwaway data store, every load other than
@@ -24,9 +24,13 @@ pub const MAX_SNAPSHOT_PIXELS: f64 = 16_000_000.0;
 /// How many pixels wide a frame of `width` × `height` points is drawn: twice its width, less when
 /// that would pass the width or pixel-count caps.
 pub fn snapshot_width(width: f64, height: f64) -> f64 {
+    snapshot_width_at_scale(width, height, SNAPSHOT_SCALE)
+}
+
+fn snapshot_width_at_scale(width: f64, height: f64, scale: f64) -> f64 {
     let by_area = (MAX_SNAPSHOT_PIXELS / (width * height).max(1.0)).sqrt();
     let by_width = MAX_SNAPSHOT_PIXELS_WIDE / width.max(1.0);
-    (width * SNAPSHOT_SCALE.min(by_area).min(by_width))
+    (width * scale.clamp(0.01, SNAPSHOT_SCALE).min(by_area).min(by_width))
         .max(1.0)
         .floor()
 }
@@ -37,11 +41,62 @@ pub fn render_html(
     width: f64,
     height: f64,
 ) -> oneshot::Receiver<Result<Vec<u8>, String>> {
+    render_html_at_scale(html, width, height, SNAPSHOT_SCALE)
+}
+
+/// Draw for the displayed pixel density, avoiding GPU minification without mipmaps.
+pub fn render_html_at_scale(
+    html: &str,
+    width: f64,
+    height: f64,
+    scale: f64,
+) -> oneshot::Receiver<Result<Vec<u8>, String>> {
     let (tx, rx) = oneshot::channel();
     let width = width.clamp(1.0, MAX_SNAPSHOT_SIDE);
     let height = height.clamp(1.0, MAX_SNAPSHOT_SIDE);
-    imp::render(html, width, height, tx);
+    imp::render(
+        html,
+        width,
+        height,
+        snapshot_width_at_scale(width, height, scale),
+        tx,
+    );
     rx
+}
+
+/// Render SVG curves and thin strokes with two samples per axis where the bitmap budget allows.
+/// At display size GPUI's linear sampler averages the four neighboring texels.
+pub fn render_svg_at_scale(
+    svg: &str,
+    width: f64,
+    height: f64,
+    display_scale: f64,
+) -> oneshot::Receiver<Result<Vec<u8>, String>> {
+    let page = svg_page(svg, width, height);
+    let width = width.clamp(1.0, MAX_SNAPSHOT_SIDE);
+    let height = height.clamp(1.0, MAX_SNAPSHOT_SIDE);
+    let (tx, rx) = oneshot::channel();
+    imp::render(
+        &page,
+        width,
+        height,
+        svg_sample_width(width, height, display_scale),
+        tx,
+    );
+    rx
+}
+
+fn svg_sample_width(width: f64, height: f64, scale: f64) -> f64 {
+    // Snap to physical pixels first so the compositor sees a 2:1 texture, even at a fractional zoom.
+    // GPUI's Metal atlas accepts textures up to 16,384 pixels tall.
+    let aspect = height / width;
+    let limit = MAX_SNAPSHOT_PIXELS_WIDE
+        .min((MAX_SNAPSHOT_PIXELS / aspect).sqrt())
+        .min(16_384.0 / aspect)
+        .floor();
+    let displayed = (width * scale).round().clamp(1.0, limit);
+    let doubled = displayed * 2.0;
+    if doubled <= limit { doubled } else { displayed }
 }
 
 /// An SVG frame as the page `render_html` draws: the SVG as a `data:` image, the way the web draws
@@ -69,6 +124,7 @@ mod imp {
         _html: &str,
         _width: f64,
         _height: f64,
+        _pixels_wide: f64,
         tx: oneshot::Sender<Result<Vec<u8>, String>>,
     ) {
         let _ = tx.send(Err(
@@ -110,6 +166,7 @@ mod imp {
         html: String,
         width: f64,
         height: f64,
+        pixels_wide: f64,
         reply: Reply,
     }
 
@@ -135,6 +192,7 @@ mod imp {
         key: usize,
         width: f64,
         height: f64,
+        pixels_wide: f64,
         /// Only the first navigation (the frame's own text) is allowed.
         first: Cell<bool>,
         reply: RefCell<Option<Reply>>,
@@ -204,12 +262,14 @@ mod imp {
             key: usize,
             width: f64,
             height: f64,
+            pixels_wide: f64,
             reply: Reply,
         ) -> Retained<Self> {
             let this = Self::alloc(mtm).set_ivars(Ivars {
                 key,
                 width,
                 height,
+                pixels_wide,
                 first: Cell::new(true),
                 reply: RefCell::new(Some(reply)),
             });
@@ -228,10 +288,7 @@ mod imp {
                     NSPoint::new(0.0, 0.0),
                     NSSize::new(ivars.width, ivars.height),
                 ));
-                config.setSnapshotWidth(Some(&NSNumber::new_f64(super::snapshot_width(
-                    ivars.width,
-                    ivars.height,
-                ))));
+                config.setSnapshotWidth(Some(&NSNumber::new_f64(ivars.pixels_wide)));
             }
             let done = RcBlock::new(move |image: *mut NSImage, error: *mut NSError| {
                 let result = match unsafe { image.as_ref() } {
@@ -276,7 +333,7 @@ mod imp {
         Ok(data.to_vec())
     }
 
-    pub fn render(html: &str, width: f64, height: f64, reply: Reply) {
+    pub fn render(html: &str, width: f64, height: f64, pixels_wide: f64, reply: Reply) {
         let Some(mtm) = MainThreadMarker::new() else {
             let _ = reply.send(Err("Frames are drawn on the main thread.".to_owned()));
             return;
@@ -285,6 +342,7 @@ mod imp {
             html: html.to_owned(),
             width,
             height,
+            pixels_wide,
             reply,
         };
         // The rule list compiles once; jobs wait for it, and none starts without it.
@@ -387,7 +445,8 @@ mod imp {
         let view = unsafe {
             WKWebView::initWithFrame_configuration(WKWebView::alloc(mtm), frame, &config)
         };
-        let delegate = FrameDelegate::new(mtm, key, job.width, job.height, job.reply);
+        let delegate =
+            FrameDelegate::new(mtm, key, job.width, job.height, job.pixels_wide, job.reply);
         unsafe { view.setNavigationDelegate(Some(ProtocolObject::from_ref(&*delegate))) };
         // Frames draw in the light appearance whatever the app's or the Mac's theme, so a frame's
         // picture is the same for everyone (its `prefers-color-scheme` reads light).
@@ -413,6 +472,24 @@ mod imp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn raster_width_tracks_zoom_and_display_density() {
+        assert_eq!(snapshot_width_at_scale(400.0, 300.0, 0.25), 100.0);
+        assert_eq!(snapshot_width_at_scale(400.0, 300.0, 0.5), 200.0);
+        assert_eq!(snapshot_width_at_scale(1.0, 1.0, 0.1), 1.0);
+    }
+
+    #[test]
+    fn svg_supersampling_matches_the_display_or_falls_back_within_bitmap_limits() {
+        assert_eq!(svg_sample_width(1280.0, 800.0, 0.4), 1024.0);
+        assert_eq!(svg_sample_width(1280.0, 800.0, 0.8), 2048.0);
+        assert_eq!(svg_sample_width(101.0, 100.0, 0.5), 102.0);
+        // Keep the native display resolution if doubling would exceed width, area or atlas height.
+        assert_eq!(svg_sample_width(3000.0, 1000.0, 1.0), 3000.0);
+        assert_eq!(svg_sample_width(2000.0, 3000.0, 1.0), 2000.0);
+        assert_eq!(svg_sample_width(200.0, 6000.0, 2.0), 400.0);
+    }
 
     #[test]
     fn a_drawing_is_twice_the_frame_and_never_past_the_pixel_caps() {

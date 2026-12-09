@@ -103,6 +103,8 @@ impl FileKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum NewFileKind {
+    #[serde(rename = "svg_frame")]
+    SvgFrame,
     File,
     Canvas,
     Song,
@@ -112,6 +114,7 @@ pub enum NewFileKind {
 impl NewFileKind {
     pub fn label(self) -> &'static str {
         match self {
+            Self::SvgFrame => "Frame",
             Self::File => "File",
             Self::Canvas => "Canvas",
             Self::Song => "Song",
@@ -122,6 +125,7 @@ impl NewFileKind {
     /// The name a new file starts with, before the user renames it.
     pub fn default_name(self) -> &'static str {
         match self {
+            Self::SvgFrame => "Frame.svg",
             Self::File => "Untitled.txt",
             Self::Canvas => "Untitled.canvas",
             Self::Song => "Untitled.song",

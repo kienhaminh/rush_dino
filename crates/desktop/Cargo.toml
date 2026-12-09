@@ -13,6 +13,8 @@ name = "RushDino"
 path = "src/main.rs"
 
 [dependencies]
+usvg = "=0.46.0"
+kurbo = "=0.13.1"
 gpui = { package = "gpui-pre", version = "=0.3.14" }
 gpui-platform = { package = "gpui-pre-platform", version = "=0.3.14", features = ["font-kit", "wayland", "x11"] }
 gpui-component = { version = "0.11.0", features = ["syntect"] }

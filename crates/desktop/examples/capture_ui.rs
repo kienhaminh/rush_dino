@@ -44,6 +44,9 @@ use rushdino_desktop::views::{
 };
 use rushdino_desktop::{dev_state, fonts, fonts::UI_FONT_FAMILY};
 
+#[path = "capture_ui/design.rs"]
+mod design;
+
 const LARGE: (f32, f32) = (1240.0, 820.0);
 const TALL: (f32, f32) = (1240.0, 1200.0);
 const SMALL: (f32, f32) = (960.0, 680.0);
@@ -133,6 +136,17 @@ fn scenes() -> Vec<Scene> {
     vec![
         // Home (chat): bot list, transcript, inspector, composer.
         scene("home", setup_home, true),
+        Scene {
+            final_hover: Some(|_, h| (24.0, h - 98.0)),
+            ..scene(
+                "rail_codex_credits",
+                |state| {
+                    setup_home(state);
+                    state.subscriptions[0].windows[0].used_percent = 100.0;
+                },
+                false,
+            )
+        },
         scene("home_empty", setup_home_empty, false),
         scene("home_tools", setup_home_tools, false),
         scene("home_team_replies", setup_home_team_replies, false),
@@ -825,6 +839,14 @@ fn main() {
             capture_canvas_cursors(&mut cx, &app_state, pref, &out_dir.join(&file));
             saved.push(file);
         }
+        // The Design scene captures the same native WebKit renderer used by the editor.
+        if cfg!(target_os = "macos")
+            && only
+                .as_deref()
+                .is_none_or(|prefix| design::SCENE.starts_with(prefix))
+        {
+            saved.extend(design::capture(&mut cx, &app_state, pref, mode, &out_dir));
+        }
     }
 
     println!(
@@ -950,8 +972,8 @@ fn capture_canvas_cursors(
     path: &Path,
 ) {
     use rushdino_desktop::models::canvas::{
-        CanvasDetail, CanvasFrame, CanvasPage, CanvasState, FrameContent, FrameImage, FrameKind,
-        Layer, frame_key, parse_frame,
+        CanvasDetail, CanvasFrame, CanvasPage, CanvasState, FrameContent, FrameDrawing, FrameImage,
+        FrameKind, Layer, frame_key, parse_frame,
     };
     use rushdino_desktop::models::canvas_cursors::{
         ChangeVerb, CursorAction, CursorBoard, CursorStep, FileCursor, FrameChange,
@@ -1035,10 +1057,10 @@ fn capture_canvas_cursors(
             .insert(key.clone(), FrameContent::Ready { content, parsed });
         canvas.images.insert(
             key,
-            FrameImage::Ready(Arc::new(gpui::Image::from_bytes(
+            FrameImage::Ready(FrameDrawing::Bitmap(Arc::new(gpui::Image::from_bytes(
                 gpui::ImageFormat::Png,
                 png,
-            ))),
+            )))),
         );
     }
     let step = |seq: u64,
