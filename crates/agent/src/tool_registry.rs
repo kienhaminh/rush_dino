@@ -389,7 +389,9 @@ impl SessionToolContext {
             .collect()
     }
 
-    pub fn for_teammate(&self, allowed: &[&str]) -> Self {
+    /// Teammate `bot`'s tools: those its tool list `allowed` names (all when empty) that are
+    /// open to it.
+    pub fn for_teammate(&self, bot: &str, allowed: &[&str]) -> Self {
         let no_tools = !allowed.is_empty() && allowed.iter().all(|name| name.starts_with("__"));
         let unrestricted = allowed.is_empty();
         let mut tools: Vec<Arc<dyn Tool>> = self
@@ -412,7 +414,7 @@ impl SessionToolContext {
         if let Some(external) = &self.external {
             if !no_tools {
                 for tool in external.enabled_external_tools() {
-                    if unrestricted || allowed.contains(&tool.name()) {
+                    if (unrestricted || allowed.contains(&tool.name())) && tool.open_to(bot) {
                         tools.push(tool);
                     }
                 }

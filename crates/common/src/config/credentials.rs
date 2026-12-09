@@ -7,7 +7,7 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
-use super::{AuthMethod, ProfileSecrets, Provider, ProviderProfile};
+use super::{AuthMethod, McpOAuthClient, McpOAuthGrant, ProfileSecrets, Provider, ProviderProfile};
 use crate::{error::Result, init, AppError};
 
 static CREDENTIALS_WRITE_GEN: AtomicU64 = AtomicU64::new(0);
@@ -34,6 +34,12 @@ pub struct CredentialsConfig {
     /// The operator's HMAC-SHA256 API secret (hex-encoded 256-bit key). `rushdino init` or the
     /// server's first start writes it when it is missing (ADR 0063).
     pub api_secret: Option<String>,
+    /// OAuth clients the operator registered themselves, by authorization server issuer.
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub mcp_oauth_clients: HashMap<String, McpOAuthClient>,
+    /// MCP connector sign-ins, by connector name. Only the connector routes write them.
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub mcp_oauth: HashMap<String, McpOAuthGrant>,
 }
 
 impl CredentialsConfig {
@@ -258,6 +264,14 @@ impl CredentialsConfig {
                 secrets.push(trimmed.to_owned());
             }
         }
+        for client in self.mcp_oauth_clients.values() {
+            if let Some(secret) = non_empty(client.client_secret.as_ref()) {
+                secrets.push(secret.to_owned());
+            }
+        }
+        for grant in self.mcp_oauth.values() {
+            secrets.extend(grant.secrets().map(str::to_owned));
+        }
         secrets
     }
 
@@ -301,6 +315,29 @@ impl CredentialsConfig {
                 for entry in tokens_map.values_mut() {
                     if !entry.is_null() {
                         *entry = serde_json::Value::String(REDACTED_SECRET.to_owned());
+                    }
+                }
+            }
+            for (section, fields) in [
+                ("mcp_oauth_clients", &["client_secret"][..]),
+                (
+                    "mcp_oauth",
+                    &["access_token", "refresh_token", "client_secret"][..],
+                ),
+            ] {
+                let Some(serde_json::Value::Object(entries)) = map.get_mut(section) else {
+                    continue;
+                };
+                for entry in entries.values_mut() {
+                    let serde_json::Value::Object(entry) = entry else {
+                        continue;
+                    };
+                    for field in fields {
+                        if let Some(value) = entry.get_mut(*field) {
+                            if !value.is_null() {
+                                *value = serde_json::Value::String(REDACTED_SECRET.to_owned());
+                            }
+                        }
                     }
                 }
             }

@@ -25,7 +25,7 @@ use serde_json::{json, Value};
 use tokio::sync::mpsc;
 
 use super::{call_once, connect, relist_after, tool_call_text, ChangeWatch, Era, McpClient};
-use crate::mcp_manager::{legacy_sse::SessionCallError, streamable::RpcError};
+use crate::mcp_manager::{auth::McpAuth, legacy_sse::SessionCallError, streamable::RpcError};
 
 async fn serve(router: Router) -> String {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -34,11 +34,16 @@ async fn serve(router: Router) -> String {
     format!("http://{addr}/mcp")
 }
 
+fn auth() -> McpAuth {
+    McpAuth::Header("Bearer test-token".into())
+}
+
 fn config(url: &str) -> McpServerConfig {
     McpServerConfig {
         name: "probe".into(),
         url: url.into(),
         auth_header: Some("Bearer test-token".into()),
+        ..Default::default()
     }
 }
 
@@ -176,7 +181,7 @@ async fn speaks_2026_07_28_to_a_stateless_server() {
     )
     .await;
     let http = reqwest::Client::new();
-    let mut connected = connect(&http, &config(&url), None).await.unwrap();
+    let mut connected = connect(&http, &config(&url), &auth(), None).await.unwrap();
 
     assert_eq!(connected.era, Era::Modern);
     assert_eq!(connected.client.protocol_version(), "2026-07-28");
@@ -349,7 +354,7 @@ async fn falls_back_to_a_session_on_a_2025_server() {
     )
     .await;
     let http = reqwest::Client::new();
-    let mut connected = connect(&http, &config(&url), None).await.unwrap();
+    let mut connected = connect(&http, &config(&url), &auth(), None).await.unwrap();
 
     assert_eq!(connected.era, Era::LegacyHttp);
     assert_eq!(connected.client.protocol_version(), "2025-06-18");
@@ -405,6 +410,7 @@ async fn falls_back_to_a_session_on_a_2025_server() {
     let text = call_once(
         &http,
         &config(&url),
+        &auth(),
         Some(Era::LegacyHttp),
         "lookup",
         &[],
@@ -483,10 +489,11 @@ async fn live_server_lists_its_tools() {
         name: "live".into(),
         url,
         auth_header: std::env::var("RUSHDINO_TEST_MCP_AUTH").ok(),
+        ..Default::default()
     };
-    let connected = connect(&reqwest::Client::new(), &config, None)
-        .await
-        .unwrap();
+    let http = reqwest::Client::new();
+    let auth = McpAuth::for_server(&config, None, &http, None);
+    let connected = connect(&http, &config, &auth, None).await.unwrap();
     let names: Vec<_> = connected.tools.iter().map(|t| t.name.as_str()).collect();
     println!(
         "era {:?}, protocol {}, {} tools: {names:?}",

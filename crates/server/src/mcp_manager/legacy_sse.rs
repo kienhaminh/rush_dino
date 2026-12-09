@@ -262,9 +262,10 @@ async fn connect_and_initialize(
 pub(super) async fn discover_tools(
     client: &reqwest::Client,
     config: &McpServerConfig,
+    auth_header: Option<String>,
 ) -> anyhow::Result<(Vec<McpDiscoveredTool>, SseReader, Arc<McpSession>)> {
     let (mut sse, message_endpoint) =
-        connect_and_initialize(client, &config.url, config.auth_header.as_deref()).await?;
+        connect_and_initialize(client, &config.url, auth_header.as_deref()).await?;
 
     let mut listed = Vec::new();
     let mut cursor: Option<String> = None;
@@ -274,7 +275,7 @@ pub(super) async fn discover_tools(
         post_jsonrpc(
             client,
             &message_endpoint,
-            config.auth_header.as_deref(),
+            auth_header.as_deref(),
             Some(id),
             "tools/list",
             params,
@@ -300,12 +301,7 @@ pub(super) async fn discover_tools(
         }
     }
 
-    let session = McpSession::new(
-        client.clone(),
-        message_endpoint,
-        config.auth_header.clone(),
-        id,
-    );
+    let session = McpSession::new(client.clone(), message_endpoint, auth_header, id);
     Ok((parse_tools(&config.name, &listed, false), sse, session))
 }
 

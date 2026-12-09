@@ -38,6 +38,7 @@ mod host_metrics;
 mod jev_memory;
 mod loop_stall;
 mod manual_compaction;
+mod mcp_connectors;
 mod mcp_rediscovery;
 mod mcp_tool_failures;
 mod memory_observations;

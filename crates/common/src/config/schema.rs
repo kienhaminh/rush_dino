@@ -98,6 +98,41 @@ pub struct McpServerConfig {
     pub name: String,
     pub url: String,
     pub auth_header: Option<String>,
+    /// The operator signs in to this server with OAuth; the grant lives in `credentials.toml`
+    /// under `mcp_oauth.<name>`, never here.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub oauth: bool,
+    /// Scopes asked for at sign-in; empty asks for what the server advertises.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub scopes: Vec<String>,
+    /// The bots besides Main that may use this server's tools. Absent: every bot whose tool
+    /// list allows them, as before connectors could be scoped.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bots: Option<Vec<String>>,
+}
+
+impl McpServerConfig {
+    /// Whether bot `bot` may see and call this server's tools. Main always may.
+    pub fn open_to(&self, bot: &str) -> bool {
+        bot == "main"
+            || self
+                .bots
+                .as_ref()
+                .is_none_or(|bots| bots.iter().any(|allowed| allowed == bot))
+    }
+
+    /// The same server reached the same way: only who may use it differs.
+    pub fn same_connection(&self, other: &Self) -> bool {
+        self.name == other.name
+            && self.url == other.url
+            && self.auth_header == other.auth_header
+            && self.oauth == other.oauth
+            && self.scopes == other.scopes
+    }
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 /// Local span store and trace API settings (P1-A1).

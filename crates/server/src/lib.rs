@@ -35,6 +35,7 @@ pub mod input_request_gate;
 #[cfg(not(feature = "test-support"))]
 mod input_request_gate;
 mod local_cli;
+mod mcp_connectors;
 mod mcp_manager;
 mod metrics_service;
 mod middleware;

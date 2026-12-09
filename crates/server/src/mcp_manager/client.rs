@@ -10,6 +10,7 @@ use tracing::{debug, warn};
 use rushdino_common::{AppError, McpServerConfig, ProviderFailure};
 
 use super::{
+    auth::{AuthError, McpAuth},
     legacy_sse::{self, McpSession, SessionCallError},
     sse::SseReader,
     streamable::{best_legacy_version, ChangeStream, RpcError, StreamableClient, MODERN_VERSION},
@@ -176,10 +177,10 @@ enum Opened {
 async fn open(
     http: &reqwest::Client,
     config: &McpServerConfig,
+    auth: &McpAuth,
     hint: Option<Era>,
 ) -> anyhow::Result<Opened> {
     let url = config.url.as_str();
-    let auth = config.auth_header.as_deref();
     let mut legacy_version = None;
     if matches!(hint, None | Some(Era::Modern)) {
         match StreamableClient::discover(http, url, auth).await {
@@ -234,11 +235,13 @@ async fn open(
 pub(super) async fn connect(
     http: &reqwest::Client,
     config: &McpServerConfig,
+    auth: &McpAuth,
     hint: Option<Era>,
 ) -> anyhow::Result<Connected> {
-    let (client, era, handshake) = match open(http, config, hint).await? {
+    let (client, era, handshake) = match open(http, config, auth, hint).await? {
         Opened::LegacySse => {
-            let (tools, sse, session) = legacy_sse::discover_tools(http, config).await?;
+            let header = legacy_header(auth).await?;
+            let (tools, sse, session) = legacy_sse::discover_tools(http, config, header).await?;
             return Ok(Connected {
                 client: McpClient::LegacySse(Arc::clone(&session)),
                 era: Era::LegacySse,
@@ -283,12 +286,13 @@ pub(super) async fn connect(
 pub(super) async fn call_once(
     http: &reqwest::Client,
     config: &McpServerConfig,
+    auth: &McpAuth,
     hint: Option<Era>,
     tool_name: &str,
     headers: &[HeaderParam],
     arguments: Value,
 ) -> anyhow::Result<String> {
-    match open(http, config, hint).await? {
+    match open(http, config, auth, hint).await? {
         Opened::Streamable { client, .. } => {
             let result = client
                 .call_tool(tool_name, headers, arguments, MCP_CALL_TIMEOUT)
@@ -297,16 +301,20 @@ pub(super) async fn call_once(
             tool_call_text(&result)
         }
         Opened::LegacySse => {
-            legacy_sse::call_mcp_tool(
-                http,
-                &config.url,
-                config.auth_header.as_deref(),
-                tool_name,
-                arguments,
-            )
-            .await
+            let header = legacy_header(auth).await?;
+            legacy_sse::call_mcp_tool(http, &config.url, header.as_deref(), tool_name, arguments)
+                .await
         }
     }
+}
+
+/// The header of an HTTP+SSE session, fixed for its life: an expired token fails the session
+/// and the reconnect brings a fresh one.
+async fn legacy_header(auth: &McpAuth) -> anyhow::Result<Option<String>> {
+    auth.header().await.map_err(|err| match err {
+        AuthError::SignInRequired(reason) => anyhow::Error::new(reason),
+        AuthError::Other(err) => err,
+    })
 }
 
 fn relist_after(ttl_ms: Option<u64>) -> Duration {
@@ -429,6 +437,7 @@ pub(super) fn into_anyhow(err: RpcError) -> anyhow::Error {
             ProviderFailure::http(status, &body),
         )),
         RpcError::SessionExpired => anyhow::anyhow!("the MCP server ended the session"),
+        RpcError::SignInRequired(reason) => anyhow::Error::new(reason),
         RpcError::Other(err) => err,
     }
 }

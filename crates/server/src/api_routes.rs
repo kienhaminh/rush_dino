@@ -394,6 +394,28 @@ api_routes! {
     "/api/mcp/status" {
         GET routes::system::get_mcp_status => "MCP server status",
     }
+    "/api/mcp/presets" {
+        GET routes::connectors::presets => "Ready-made connectors (Gmail, Google Drive)",
+    }
+    "/api/mcp/servers" {
+        POST routes::connectors::add [body crate::mcp_connectors::NewConnector] => "Add a connector (an MCP server)",
+    }
+    "/api/mcp/servers/:name" {
+        PATCH routes::connectors::update [body crate::mcp_connectors::ConnectorPatch] => "Change a connector's address, scopes or bots",
+        DELETE routes::connectors::remove => "Remove a connector and revoke its sign-in",
+    }
+    "/api/mcp/servers/:name/oauth-client" {
+        PUT routes::connectors::set_client [body crate::mcp_connectors::ClientInput] => "Save the OAuth client for a connector's authorization server",
+    }
+    "/api/mcp/servers/:name/sign-in" {
+        POST routes::connectors::sign_in [body crate::routes::connectors::SignInRequest] => "Start signing in to a connector",
+    }
+    "/api/mcp/servers/:name/sign-in/complete" {
+        POST routes::connectors::complete_sign_in [body crate::routes::connectors::CompleteSignInRequest] => "Finish a connector sign-in with the browser's redirect URL",
+    }
+    "/api/mcp/servers/:name/sign-out" {
+        POST routes::connectors::sign_out [body crate::routes::common::EmptyBody] => "Sign out of a connector and revoke its sign-in",
+    }
     "/api/spaces" {
         GET routes::spaces::list_spaces => "List Spaces",
         POST routes::spaces::add_space [body crate::routes::spaces::AddSpaceRequest] => "Add a local folder as a Space",
