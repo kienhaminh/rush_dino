@@ -4,7 +4,7 @@ use rushdino_common::{provider_failure::ProviderFailure, Result};
 use serde_json::{json, Value};
 use tokio::sync::mpsc;
 
-use crate::types::{ChatChunk, ChatRequest, ThinkingLevel, Usage};
+use crate::types::{ChatChunk, ChatRequest, CliSandbox, ThinkingLevel, Usage};
 
 use super::{
     build_cli_command, done_chunk, extract_system_prompt, first_non_empty_stderr,
@@ -33,8 +33,20 @@ pub(super) async fn stream(
         }
     }
 
+    // A turn that may use no tool of the CLI's own: agy keeps `call_mcp_tool` and the
+    // account's global MCP servers (a browser, observability tools) even with `tools: []`, and
+    // no per-run setting can drop a server, so every MCP call, file read or write and command
+    // is denied for this run (checked with agy 1.5.27), and RushDino's own tools stay off the
+    // bridge too: the bot answers in text.
+    let no_own_tools = request.cli_sandbox == CliSandbox::NoOwnTools;
+    let bridge = request.mcp_bridge.as_ref().filter(|_| !no_own_tools);
+    if no_own_tools {
+        cmd.arg("--settings")
+            .arg(no_own_tools_settings().to_string());
+    }
+
     if let Some(system_prompt) = extract_system_prompt(&request) {
-        let agent_md = if request.mcp_bridge.is_some() {
+        let agent_md = if bridge.is_some() {
             format!(
                 "---\nname: rushdino-turn\ndescription: Execute one RushDino turn.\nmainAgent: true\nsubagent: false\ncommandExecutionPolicy: off\n---\n{system_prompt}\n"
             )
@@ -47,7 +59,7 @@ pub(super) async fn stream(
         cmd.args(["--agent", "rushdino-turn"]);
     }
 
-    if let Some(bridge) = &request.mcp_bridge {
+    if let Some(bridge) = bridge {
         let plugin_json = json!({ "name": "rushdino-mcp" });
         let mcp_config = json!({
             "mcpServers": {
@@ -73,6 +85,16 @@ pub(super) async fn stream(
     cmd.arg("-p").arg(prompt);
 
     run_ndjson_cli(cmd, None, Some(temp), AntigravityState::default())
+}
+
+/// Per-run agy settings for [`CliSandbox::NoOwnTools`]: deny rules win over any allow rule in the
+/// operator's own agy settings.
+fn no_own_tools_settings() -> Value {
+    json!({
+        "permissions": {
+            "deny": ["mcp(*)", "read_file(*)", "write_file(*)", "command(*)", "read_url(*)"]
+        }
+    })
 }
 
 fn model_has_effort_suffix(model: &str) -> bool {
