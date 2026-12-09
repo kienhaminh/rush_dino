@@ -38,6 +38,10 @@ enum Command {
     Status,
     /// Approve or manage RushDino Desktop pairing requests
     Pair(commands::pair::PairArgs),
+    /// Make a one-time code that connects one more RushDino Desktop to this server
+    ConnectCode(commands::devices::ConnectCodeArgs),
+    /// List, rename or revoke the desktops connected to this server
+    Devices(commands::devices::DevicesArgs),
     /// Install a newer release
     Upgrade {
         /// Take the newest beta release
@@ -174,6 +178,8 @@ async fn run(api_secret: Option<String>, parent_lifeline: bool) -> Result<()> {
         }
         Command::Status => commands::status::run().await,
         Command::Pair(args) => commands::pair::run(args).await,
+        Command::ConnectCode(args) => commands::devices::connect_code(args).await,
+        Command::Devices(args) => commands::devices::run(args).await,
         Command::Updates(args) => commands::updates::run(args).await,
         Command::Upgrade { beta, version } => commands::upgrade::run(beta, version).await,
         Command::Downgrade { version } => commands::downgrade::run(version).await,

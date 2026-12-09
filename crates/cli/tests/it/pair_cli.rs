@@ -3,7 +3,8 @@
 //! Failure modes this guards:
 //! - `rushdino pair list` omits pending desktop requests or leaks `challengeHash`;
 //! - `rushdino pair approve` fails to approve a pending code or prints `api_secret` to stdout;
-//! - Desktop `POST /api/pair/complete` cannot finish after CLI approval.
+//! - Desktop `POST /api/pair/complete` cannot finish after CLI approval, or hands out the
+//!   operator secret instead of registering the desktop's own key.
 use std::sync::Arc;
 
 use rushdino_common::{db, init, AppConfig, CredentialsConfig};
@@ -61,6 +62,8 @@ async fn cli_lists_and_approves_desktop_pairing_without_printing_secrets() {
         .json(&json!({
             "deviceName": "Remote MacBook",
             "challengeHash": challenge_hash,
+            // The Ed25519 public key of the seed [3; 32].
+            "publicKey": "7UkoxijRwsbq6QM4kFmVYSlZJzpcY_k2NsFGFKyHN9E",
         }))
         .send()
         .await
@@ -103,5 +106,8 @@ async fn cli_lists_and_approves_desktop_pairing_without_printing_secrets() {
         .await
         .expect("pair complete json");
     assert_eq!(completed["status"], "approved");
-    assert_eq!(completed["apiSecret"], server_secret);
+    assert!(completed.get("apiSecret").is_none(), "{completed}");
+    assert!(completed["deviceId"]
+        .as_str()
+        .is_some_and(|id| id.starts_with("dev_")));
 }

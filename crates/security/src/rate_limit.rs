@@ -87,6 +87,8 @@ pub struct EndpointLimiters {
     pub pair_start: IpRateLimiter,
     /// POST /api/pair/complete — 60 req/min, burst 10
     pub pair_complete: IpRateLimiter,
+    /// POST /api/devices/register — 5 req/min, burst 5
+    pub device_register: IpRateLimiter,
 }
 
 impl EndpointLimiters {
@@ -96,6 +98,7 @@ impl EndpointLimiters {
             conversations: IpRateLimiter::new(60, 60),
             pair_start: IpRateLimiter::per_minute(5, 5),
             pair_complete: IpRateLimiter::per_minute(60, 10),
+            device_register: IpRateLimiter::per_minute(5, 5),
         }
     }
 }

@@ -1,6 +1,7 @@
-//! Who a request comes from (ADR 0053, 0061, 0063, 0064). Every admission decision lives here:
-//! routes admit only authenticated operators (`AuthenticatedOperator`) via HMAC signature and
-//! refuse `tailscale-funnel-request` headers on every route.
+//! Who a request comes from. Every admission decision lives here: routes admit only the
+//! authenticated operator (`AuthenticatedOperator`), signed either with the operator HMAC secret
+//! or with a registered desktop's own Ed25519 key (`AuthenticatedDevice` says which), and refuse
+//! `tailscale-funnel-request` headers on every route.
 
 use std::{path::Path, sync::Arc};
 
@@ -11,7 +12,10 @@ use axum::{
     response::Response,
 };
 use rushdino_common::{error::ApiErrorEnvelope, CredentialsConfig, Result};
-use rushdino_security::auth_hmac::{verify_request, AuthError, NonceCache};
+use rushdino_security::{
+    auth_hmac::{verify_request, AuthError, NonceCache},
+    device_auth::{is_device_header, verify_device_request, DeviceAuthError},
+};
 
 use crate::{middleware::read_bounded_body, state::AppState};
 
@@ -57,11 +61,26 @@ pub(crate) fn secret_bytes(secret: &str) -> Vec<u8> {
 
 pub const TAILSCALE_FUNNEL_HEADER: &str = "tailscale-funnel-request";
 
+/// The registered desktop a request was signed by; absent for operator-HMAC requests.
+#[derive(Clone, Debug)]
+pub struct AuthenticatedDevice(pub String);
+
+/// Routes reachable without a signature: liveness, the desktop pairing handshake and trading a
+/// one-time connect code for registering a device key.
+fn is_open_route(method: &Method, path: &str) -> bool {
+    path == "/healthz"
+        || (*method == Method::POST
+            && matches!(
+                path,
+                "/api/pair/start" | "/api/pair/complete" | "/api/devices/register"
+            ))
+}
+
 /// Authenticates every request to the API router.
 ///
-/// `/healthz` and the desktop challenge-bound pairing handshake endpoints (`POST /api/pair/start`
-/// and `POST /api/pair/complete`) are unauthenticated; `tailscale-funnel-request` is refused on
-/// every route. Every other route is Operator-only and requires a valid Operator HMAC signature.
+/// The routes of `is_open_route` are unauthenticated; `tailscale-funnel-request` is refused on
+/// every route. Every other route is Operator-only and requires a valid operator HMAC signature
+/// or the signature of a registered, unrevoked device.
 pub async fn auth_middleware(
     State(state): State<AppState>,
     request: Request,
@@ -77,10 +96,7 @@ pub async fn auth_middleware(
     }
 
     let path = request.uri().path().to_owned();
-    if path == "/healthz"
-        || (*request.method() == Method::POST
-            && matches!(path.as_str(), "/api/pair/start" | "/api/pair/complete"))
-    {
+    if is_open_route(request.method(), &path) {
         let (parts, body) = request.into_parts();
         let body_bytes = match read_bounded_body(body).await {
             Ok(bytes) => bytes,
@@ -109,6 +125,46 @@ pub async fn auth_middleware(
         Ok(bytes) => bytes,
         Err(response) => return *response,
     };
+    if is_device_header(&auth_value) {
+        let devices = &state.devices;
+        let result = verify_device_request(
+            &auth_value,
+            rushdino_common::time::unix_secs(),
+            &method,
+            &path,
+            &body_bytes,
+            |device_id| devices.key_of(device_id),
+            &state.hmac_auth.nonce_cache,
+        );
+        return match result {
+            Ok(device_id) => {
+                devices.touch(&device_id);
+                parts.extensions.insert(state.operator.principal());
+                parts.extensions.insert(AuthenticatedDevice(device_id));
+                next.run(Request::from_parts(
+                    parts,
+                    axum::body::Body::from(body_bytes),
+                ))
+                .await
+            }
+            Err(error) => {
+                tracing::warn!("device auth rejected: {error}");
+                let (code, message) = match error {
+                    DeviceAuthError::TimestampExpired => {
+                        ("unauthenticated", "timestamp out of window")
+                    }
+                    DeviceAuthError::ReplayedNonce => ("unauthenticated", "replayed nonce"),
+                    DeviceAuthError::UnknownDevice => (
+                        "device_unknown",
+                        "this device is not registered with the server or was revoked",
+                    ),
+                    DeviceAuthError::InvalidSignature => ("unauthenticated", "invalid signature"),
+                    _ => ("unauthenticated", "unauthorized"),
+                };
+                ApiErrorEnvelope::new(code, message, false).into_response(StatusCode::UNAUTHORIZED)
+            }
+        };
+    }
     let result = verify_request(
         &auth_value,
         rushdino_common::time::unix_secs(),

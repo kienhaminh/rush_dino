@@ -19,6 +19,7 @@ mod cli_providers;
 mod codex_images;
 mod config_concurrency;
 mod conversation_updates;
+mod devices;
 #[cfg(target_os = "macos")]
 mod dictation;
 mod dreaming_comprehension;

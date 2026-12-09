@@ -7,6 +7,7 @@ mod support;
 mod automatic_updates;
 mod background_processes;
 mod cli_routes;
+mod devices_cli;
 mod domain_cli;
 mod headless_setup;
 mod legacy_config;

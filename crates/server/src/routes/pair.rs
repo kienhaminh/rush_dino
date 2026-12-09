@@ -1,4 +1,5 @@
-//! Desktop-only, challenge-bound pairing routes.
+//! Desktop-only, challenge-bound pairing routes. Approving a pairing registers the desktop's own
+//! device key (`operator_devices`); the operator HMAC secret never leaves the server.
 use axum::{
     extract::State,
     http::StatusCode,
@@ -6,7 +7,10 @@ use axum::{
     Json,
 };
 use rushdino_common::{AppError, RefusalKind};
-use rushdino_security::pairing::{CompleteOutcome, PairingError};
+use rushdino_security::{
+    device_auth::decode_public_key,
+    pairing::{CompleteOutcome, PairingError},
+};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -55,6 +59,9 @@ impl IntoResponse for PairingApiError {
 pub struct StartPairRequest {
     device_name: String,
     challenge_hash: String,
+    /// The desktop's Ed25519 device key (base64url). Desktops from before device keys send none.
+    #[serde(default)]
+    public_key: Option<String>,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -75,9 +82,27 @@ pub async fn start(
     State(state): State<AppState>,
     Json(request): Json<StartPairRequest>,
 ) -> Result<Json<Value>, PairingApiError> {
+    let public_key = request
+        .public_key
+        .as_deref()
+        .ok_or_else(|| AppError::Refused {
+            kind: RefusalKind::Invalid,
+            code: "desktop_update_required",
+            message: "This server registers a key for each desktop. Update RushDino Desktop, then \
+                  connect again."
+                .to_owned(),
+        })?;
+    if decode_public_key(public_key).is_none() {
+        return Err(AppError::Refused {
+            kind: RefusalKind::Invalid,
+            code: "invalid_public_key",
+            message: "publicKey must be a base64url Ed25519 public key.".to_owned(),
+        }
+        .into());
+    }
     let started = state
         .pairing
-        .start(&request.device_name, &request.challenge_hash)
+        .start(&request.device_name, &request.challenge_hash, public_key)
         .map_err(map_pairing_error)?;
     tracing::info!(request_id = %started.request_id, "desktop pairing request started");
     Ok(Json(json!({
@@ -87,7 +112,7 @@ pub async fn start(
     })))
 }
 
-/// `POST /api/pair/complete`: exchanges `request_secret` for the operator HMAC secret once approved.
+/// `POST /api/pair/complete`: once the operator approved, registers the desktop's device key.
 pub async fn complete(
     State(state): State<AppState>,
     Json(request): Json<CompletePairRequest>,
@@ -109,13 +134,20 @@ pub async fn complete(
             message: "Pairing request was denied.".to_owned(),
         }
         .into()),
-        CompleteOutcome::Approved { device_name } => {
-            tracing::info!(device_name = %device_name, "desktop pairing completed");
+        CompleteOutcome::Approved {
+            device_name,
+            public_key,
+        } => {
+            let key = decode_public_key(&public_key).ok_or_else(|| {
+                AppError::Validation("a pairing kept a key that does not decode".to_owned())
+            })?;
+            let device = state.devices.register(&device_name, &key).await?;
+            tracing::info!(device_id = %device.id, device_name = %device.name, "desktop pairing completed");
             Ok((
                 StatusCode::OK,
                 Json(json!({
                     "status": "approved",
-                    "apiSecret": hex::encode(state.hmac_auth.secret()),
+                    "deviceId": device.id,
                     "serverName": server_display_name(),
                     "version": env!("CARGO_PKG_VERSION"),
                 })),
@@ -220,7 +252,7 @@ fn map_pairing_error(error: PairingError) -> PairingApiError {
     }
 }
 
-fn server_display_name() -> String {
+pub(crate) fn server_display_name() -> String {
     ["RUSHDINO_SERVER_NAME", "TS_HOSTNAME", "HOSTNAME"]
         .into_iter()
         .find_map(|key| {
