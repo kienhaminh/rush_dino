@@ -7,8 +7,8 @@ use gpui_component::Root;
 use rushdino_desktop::{
     models::{
         canvas::{
-            CanvasDetail, CanvasFrame, CanvasPage, CanvasState, FrameContent, FrameImage,
-            FrameKind, frame_key, parse_frame,
+            CanvasDetail, CanvasFrame, CanvasPage, CanvasState, FrameContent, FrameDrawing,
+            FrameImage, FrameKind, frame_key, parse_frame,
         },
         canvas_cursors::CursorBoard,
         spaces::{FileDetail, FolderSpace},
@@ -24,7 +24,7 @@ pub const SCENE: &str = "file_design_workspace";
 const SPACE: &str = "space-design";
 const PATH: &str = "Launch.canvas";
 
-// Real renderer output keeps this capture faithful to the application's SVG boundary.
+// This SVG is loaded through the same renderer as a real canvas frame.
 const SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="800" viewBox="0 0 1280 800">
 <defs><clipPath id="artwork-bounds"><rect x="760" y="180" width="452" height="492"/></clipPath></defs>
 <rect id="background" data-name="Background" x="0" y="0" width="1280" height="800" fill="#f6f3eb"/>
@@ -43,40 +43,9 @@ const SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="1280" heigh
 <rect id="horizon" data-name="Horizon" x="760" y="470" width="452" height="202" fill="#466f5a"/>
 <ellipse id="hill" data-name="Hill" clip-path="url(#artwork-bounds)" cx="969" cy="674" rx="210" ry="155" fill="#263f33"/>
 <text id="caption" x="762" y="720" font-family="Arial,sans-serif" font-size="16" fill="#52665a">A QUIETER WAY TO STAND OUT  /  01</text>
+<path id="detail-curve" d="M 944 340 C 959 315, 1007 315, 1022 340 L 1008 347" fill="none" stroke="#172923" stroke-width="2"/>
+<text id="detail-text" x="972" y="348" font-family="Arial,sans-serif" font-size="9" fill="#172923">studio</text>
 </svg>"##;
-
-pub fn render_asset(path: std::path::PathBuf, scale: f64) {
-    gpui_platform::application().run(move |cx| {
-        cx.spawn(async move |cx| {
-            let result =
-                rushdino_desktop::frame_render::render_svg_at_scale(SVG, 1280.0, 800.0, scale)
-                    .await;
-            match result {
-                Ok(Ok(png)) => std::fs::write(path, png).expect("write rendered design"),
-                other => panic!("render design SVG: {other:?}"),
-            }
-            cx.update(|cx| cx.quit());
-        })
-        .detach();
-    });
-}
-
-pub fn artwork(scale: f64) -> Vec<u8> {
-    let path = std::env::temp_dir().join(format!(
-        "rushdino-design-fixture-{}.png",
-        std::process::id()
-    ));
-    let status = std::process::Command::new(std::env::current_exe().expect("capture executable"))
-        .arg("--render-design-asset")
-        .arg(&path)
-        .arg(scale.to_string())
-        .status()
-        .expect("launch SVG renderer");
-    assert!(status.success(), "SVG renderer failed: {status}");
-    let png = std::fs::read(&path).expect("read rendered design");
-    std::fs::remove_file(path).expect("remove temporary design image");
-    png
-}
 
 pub fn capture(
     cx: &mut VisualTestAppContext,
@@ -86,7 +55,6 @@ pub fn capture(
     dir: &Path,
 ) -> Vec<String> {
     let mut files = Vec::new();
-    let mut artwork: Option<(f64, Vec<u8>)> = None;
     for (width, height, suffix, save) in [
         (860.0, 520.0, "_small", true),
         (1039.0, 620.0, "_1039", false),
@@ -156,20 +124,6 @@ pub fn capture(
         let handle = saved_view.clone();
         let window: AnyWindowHandle = cx
             .open_offscreen_window(size(px(width), px(height)), |window, app| {
-                let scale = f64::from(window.scale_factor()).max(1.0) * canvas.zoom();
-                if artwork
-                    .as_ref()
-                    .is_none_or(|(cached_scale, _)| *cached_scale != scale)
-                {
-                    artwork = Some((scale, self::artwork(scale)));
-                }
-                canvas.images.insert(
-                    key,
-                    FrameImage::Ready(Arc::new(gpui::Image::from_bytes(
-                        gpui::ImageFormat::Png,
-                        artwork.as_ref().expect("rasterized fixture").1.clone(),
-                    ))),
-                );
                 let view = file_window_snapshot::canvas_window(
                     app_state.clone(),
                     (SPACE, path),
@@ -194,6 +148,13 @@ pub fn capture(
         let panel = |cx: &mut VisualTestAppContext| {
             cx.update(|app| file_window_snapshot::canvas_panel(&view, app))
         };
+        assert!(
+            matches!(
+                state(cx).images.get(&key),
+                Some(FrameImage::Ready(FrameDrawing::Vector(_)))
+            ),
+            "SVG must load as native vector drawing, not a bitmap"
+        );
         if save {
             let file = format!("{SCENE}_{mode}{suffix}.png");
             cx.capture_screenshot(window)
@@ -259,6 +220,72 @@ pub fn capture(
             files.push(selected);
         }
         if suffix.is_empty() {
+            // Exercise the toolbar and the viewport together: zoom anchors the selected sun,
+            // while the small curve and text near its center remain visible at 800%.
+            let bounds = cx.update(|app| file_window_snapshot::canvas_board_bounds(&view, app));
+            let zoom_in = f32::from(bounds.origin.x + bounds.size.width) - 20.0;
+            let zoom_out = zoom_in - 64.0;
+            let scene = match state(cx).images.get(&key) {
+                Some(FrameImage::Ready(FrameDrawing::Vector(scene))) => scene.clone(),
+                _ => panic!("native vector scene is missing"),
+            };
+            for target in [2.0, 8.0] {
+                while state(cx).zoom() < target {
+                    let before = state(cx).zoom();
+                    click(cx, window, zoom_in, 65.0);
+                    assert!(
+                        state(cx).zoom() > before,
+                        "zoom-in must advance to {target}"
+                    );
+                }
+                assert_eq!(state(cx).zoom(), target);
+                assert_eq!(state(cx).selected_layer.as_deref(), Some("12"));
+                assert_eq!(svg_source(&state(cx)), SVG, "zoom does not edit the frame");
+                assert!(
+                    matches!(state(cx).images.get(&key),
+                        Some(FrameImage::Ready(FrameDrawing::Vector(current))) if Arc::ptr_eq(&scene, current)),
+                    "zoom must reuse the same compiled vector scene"
+                );
+                let name = format!("{SCENE}_zoom{}_{mode}.png", (target * 100.0) as u32);
+                let screenshot = cx
+                    .capture_screenshot(window)
+                    .expect("capture zoomed design");
+                if target == 8.0 {
+                    // Each region is entirely inside the sun. Dark pixels in the first
+                    // region come from the curved path, and in the second from the text.
+                    // Scale coordinates to the screenshot's device-pixel dimensions.
+                    for (label, (x0, y0, x1, y1)) in [
+                        ("curve", (600, 100, 850, 160)),
+                        ("text", (650, 275, 840, 335)),
+                    ] {
+                        let (width, height) = screenshot.dimensions();
+                        let mut dark = 0;
+                        for y in y0 * height / 820..y1 * height / 820 {
+                            for x in x0 * width / 1240..x1 * width / 1240 {
+                                let pixel = screenshot.get_pixel(x, y).0;
+                                if pixel[0] < 50 && pixel[1] < 70 && pixel[2] < 60 {
+                                    dark += 1;
+                                }
+                            }
+                        }
+                        assert!(
+                            dark > 100,
+                            "zoomed {label} must be visible in the native viewport; found {dark} dark pixels"
+                        );
+                    }
+                }
+                screenshot
+                    .save(dir.join(&name))
+                    .expect("save zoomed design");
+                files.push(name);
+            }
+            while state(cx).zoom() > 0.4 {
+                let before = state(cx).zoom();
+                click(cx, window, zoom_out, 65.0);
+                assert!(state(cx).zoom() < before, "zoom-out must advance");
+            }
+            assert_eq!(state(cx).zoom(), 0.4);
+            assert_eq!(state(cx).selected_layer.as_deref(), Some("12"));
             let source = |cx: &mut VisualTestAppContext| {
                 let canvas = state(cx);
                 let frame = &canvas.page().expect("page").frames[0];

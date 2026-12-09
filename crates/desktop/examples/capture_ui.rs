@@ -760,17 +760,6 @@ fn scenes() -> Vec<Scene> {
 }
 
 fn main() {
-    if std::env::args().nth(1).as_deref() == Some("--render-design-asset") {
-        design::render_asset(
-            PathBuf::from(std::env::args().nth(2).expect("asset path")),
-            std::env::args()
-                .nth(3)
-                .expect("raster scale")
-                .parse()
-                .expect("valid raster scale"),
-        );
-        return;
-    }
     // Never write the operator's dev session state from a snapshot run.
     // SAFETY: single-threaded at this point; no other thread reads the environment yet.
     unsafe { std::env::remove_var(dev_state::DEV_STATE_ENV) };
@@ -981,8 +970,8 @@ fn capture_canvas_cursors(
     path: &Path,
 ) {
     use rushdino_desktop::models::canvas::{
-        CanvasDetail, CanvasFrame, CanvasPage, CanvasState, FrameContent, FrameImage, FrameKind,
-        Layer, frame_key, parse_frame,
+        CanvasDetail, CanvasFrame, CanvasPage, CanvasState, FrameContent, FrameDrawing, FrameImage,
+        FrameKind, Layer, frame_key, parse_frame,
     };
     use rushdino_desktop::models::canvas_cursors::{
         ChangeVerb, CursorAction, CursorBoard, CursorStep, FileCursor, FrameChange,
@@ -1066,10 +1055,10 @@ fn capture_canvas_cursors(
             .insert(key.clone(), FrameContent::Ready { content, parsed });
         canvas.images.insert(
             key,
-            FrameImage::Ready(Arc::new(gpui::Image::from_bytes(
+            FrameImage::Ready(FrameDrawing::Bitmap(Arc::new(gpui::Image::from_bytes(
                 gpui::ImageFormat::Png,
                 png,
-            ))),
+            )))),
         );
     }
     let step = |seq: u64,

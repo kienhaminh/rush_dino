@@ -512,7 +512,7 @@ impl FileWindow {
             self.canvas.frames.insert(new.clone(), content);
         }
         if let Some(image) = self.canvas.images.remove(&old)
-            && !matches!(image, FrameImage::Drawing)
+            && !matches!(image, FrameImage::Drawing | FrameImage::PreparingVector)
         {
             self.canvas.images.insert(new, image);
         }

@@ -16,8 +16,8 @@ use super::{FileWindow, piece_id, spawn_api};
 use crate::client::ApiError;
 use crate::models::canvas::edit::{self, Property, ShapeKind};
 use crate::models::canvas::{
-    CanvasFrame, FrameContent, FrameImage, FrameKind, Layer, LayerKind, MAX_FRAME_BYTES,
-    ZOOM_LEVELS, find_layer, frame_key, key_path, parse_frame,
+    CanvasFrame, FrameContent, FrameDrawing, FrameImage, FrameKind, Layer, LayerKind,
+    MAX_FRAME_BYTES, ZOOM_LEVELS, find_layer, frame_key, key_path, parse_frame,
 };
 use crate::theme::{
     RADIUS_SM, RADIUS_XS, RushTheme, TYPE_BODY, TYPE_EYEBROW, TYPE_MICRO, TYPE_SECONDARY,
@@ -86,6 +86,10 @@ fn pointer_delta(
 
 fn editable_bounds(source: &str, id: &str) -> Option<(f64, f64, f64, f64)> {
     let inspected = edit::inspect(source, id).ok()?;
+    resize_bounds(&inspected)
+}
+
+fn resize_bounds(inspected: &edit::EditableLayer) -> Option<(f64, f64, f64, f64)> {
     if !inspected.geometry_editable
         || !matches!(inspected.kind, ShapeKind::Rect | ShapeKind::Ellipse)
     {
@@ -274,7 +278,10 @@ impl FileWindow {
         }
         let next = canvas.placed().into_iter().find_map(|placed| {
             let key = frame_key(&placed.frame);
-            if canvas.images.contains_key(&key) {
+            if !matches!(
+                canvas.images.get(&key),
+                None | Some(FrameImage::NeedsBitmap)
+            ) {
                 return None;
             }
             match canvas.frames.get(&key) {
@@ -288,6 +295,35 @@ impl FileWindow {
             return;
         };
         canvas.drawing = true;
+        if kind == FrameKind::Svg && !canvas.images.contains_key(&key) {
+            canvas
+                .images
+                .insert(key.clone(), FrameImage::PreparingVector);
+            let scene = cx.background_executor().spawn(async move {
+                crate::models::canvas::vector::VectorScene::from_svg(&content).map(Arc::new)
+            });
+            cx.spawn(async move |this, cx| {
+                let scene = scene.await;
+                let _ = this.update(cx, |this, cx| {
+                    let canvas = &mut this.canvas;
+                    canvas.drawing = false;
+                    if matches!(canvas.images.get(&key), Some(FrameImage::PreparingVector)) {
+                        let image = match scene {
+                            Some(scene) => {
+                                canvas.stale_images.remove(key_path(&key));
+                                FrameImage::Ready(FrameDrawing::Vector(scene))
+                            }
+                            None => FrameImage::NeedsBitmap,
+                        };
+                        canvas.images.insert(key, image);
+                    }
+                    this.draw_next(cx);
+                    cx.notify();
+                });
+            })
+            .detach();
+            return;
+        }
         canvas.images.insert(key.clone(), FrameImage::Drawing);
         let generation = self.board.raster_generation;
         let scale = canvas.zoom() * self.board.raster_density.max(1.0);
@@ -319,9 +355,8 @@ impl FileWindow {
                 {
                     canvas.stale_images.remove(key_path(&key));
                     let image = match result {
-                        Ok(png) => FrameImage::Ready(Arc::new(gpui::Image::from_bytes(
-                            gpui::ImageFormat::Png,
-                            png,
+                        Ok(png) => FrameImage::Ready(FrameDrawing::Bitmap(Arc::new(
+                            gpui::Image::from_bytes(gpui::ImageFormat::Png, png),
                         ))),
                         Err(err) => FrameImage::Failed(err),
                     };
@@ -370,19 +405,70 @@ impl FileWindow {
                 .unwrap_or(ZOOM_LEVELS[0])
         };
         if self.canvas.zoom() != zoom {
+            self.anchor_canvas_zoom(zoom);
             self.redraw_for_zoom(cx);
         }
         cx.notify();
     }
 
+    fn anchor_canvas_zoom(&self, old_zoom: f64) {
+        let viewport = self.board.scroll.bounds().size;
+        let offset = self.board.scroll.offset();
+        let selected_center = self.canvas.selected_layer.as_ref().and_then(|_| {
+            let path = self.canvas.selected_frame.as_ref()?;
+            let placed = self
+                .canvas
+                .placed()
+                .into_iter()
+                .find(|placed| &placed.frame.path == path)?;
+            let (x, y, w, h) = self.canvas.selection_bounds(&placed.frame)?;
+            Some((placed.x + x + w / 2.0, placed.y + y + h / 2.0))
+        });
+        let axis =
+            |current: gpui::Pixels, extent: gpui::Pixels, margin: f32, selected: Option<f64>| {
+                let extent = f64::from(f32::from(extent));
+                let origin = f64::from(f32::from(current) + margin);
+                let position = selected.unwrap_or_else(|| (extent / 2.0 - origin) / old_zoom);
+                let screen = origin + position * old_zoom;
+                let anchor = if (0.0..=extent).contains(&screen) {
+                    screen
+                } else {
+                    extent / 2.0
+                };
+                px((anchor - f64::from(margin) - position * self.canvas.zoom()).min(0.0) as f32)
+            };
+        self.board.scroll.set_offset(gpui::point(
+            axis(
+                offset.x,
+                viewport.width,
+                MARGIN,
+                selected_center.map(|p| p.0),
+            ),
+            axis(
+                offset.y,
+                viewport.height,
+                MARGIN + LABEL_SPACE,
+                selected_center.map(|p| p.1),
+            ),
+        ));
+    }
+
     fn redraw_for_zoom(&mut self, cx: &mut Context<Self>) {
         self.board.raster_generation = self.board.raster_generation.wrapping_add(1);
-        for (key, image) in self.canvas.images.drain() {
-            if let FrameImage::Ready(image) = image {
-                self.canvas
-                    .stale_images
-                    .insert(key_path(&key).to_owned(), image);
+        for (key, image) in &mut self.canvas.images {
+            match image {
+                // Compiling and painting geometry do not depend on zoom or display density.
+                FrameImage::PreparingVector | FrameImage::Ready(FrameDrawing::Vector(_)) => {
+                    continue;
+                }
+                FrameImage::Ready(bitmap) => {
+                    self.canvas
+                        .stale_images
+                        .insert(key_path(key).to_owned(), bitmap.clone());
+                }
+                _ => {}
             }
+            *image = FrameImage::NeedsBitmap;
         }
         self.draw_next(cx);
     }
@@ -640,12 +726,7 @@ impl FileWindow {
         let selected = canvas.selected_frame.clone();
         let layer_box = selected.as_ref().and_then(|path| {
             let frame = placed.iter().find(|p| &p.frame.path == path)?;
-            let id = canvas.selected_layer.as_ref()?;
-            Some(
-                find_layer(&canvas.parsed(&frame.frame)?.layers, id)?
-                    .props
-                    .clone(),
-            )
+            canvas.selection_bounds(&frame.frame)
         });
         let mut cursors = Some(cursors);
         let body = if placed.is_empty() {
@@ -744,7 +825,10 @@ impl FileWindow {
                         .into_any_element(),
                 );
                 let content = match shown {
-                    Ok(image) => img(image)
+                    Ok(FrameDrawing::Vector(scene)) => {
+                        super::vector_paint::render(scene).into_any_element()
+                    }
+                    Ok(FrameDrawing::Bitmap(image)) => img(image)
                         .size_full()
                         .object_fit(ObjectFit::Fill)
                         .into_any_element(),
@@ -793,13 +877,10 @@ impl FileWindow {
                                     f32::from(event.position.x - origin.x) as f64 / f64::from(zoom);
                                 let y =
                                     f32::from(event.position.y - origin.y) as f64 / f64::from(zoom);
-                                let hit = match this.canvas.frames.get(&key) {
-                                    Some(FrameContent::Ready { content, .. })
-                                        if editable_svg || (pending_image && is_selected) =>
-                                    {
-                                        edit::hit_test(content, x, y)
-                                    }
-                                    _ => None,
+                                let hit = if editable_svg || (pending_image && is_selected) {
+                                    this.canvas.pick_layer(&key, x, y)
+                                } else {
+                                    None
                                 };
                                 // During redraw, only the selected shape has a current outline to grab.
                                 if pending_image
@@ -812,8 +893,11 @@ impl FileWindow {
                                 if let Some(layer) = hit {
                                     this.select_layer(path.clone(), layer.clone(), cx);
                                     this.show_design_properties(cx);
-                                    if let Ok(source) = this.design_source(&path) {
-                                        let resizable = editable_bounds(source, &layer);
+                                    if let Ok(source) = this.design_source(&path)
+                                        && let Ok(inspected) = edit::inspect(source, &layer)
+                                        && inspected.geometry_editable
+                                    {
+                                        let resizable = resize_bounds(&inspected);
                                         let source = source.to_owned();
                                         this.board.drag = Some(BoardDrag {
                                             path: path.clone(),
@@ -836,7 +920,7 @@ impl FileWindow {
                         .into_any_element(),
                 );
                 // Handles follow the selected layer's current model bounds even while its new
-                // image is drawing. Picking a different shape still requires the current raster.
+                // image is drawing. Picking a different shape still requires the current drawing.
                 let editable = if is_selected
                     && p.frame.kind == FrameKind::Svg
                     && (editable_svg || canvas.stale_images.contains_key(&p.frame.path))
@@ -857,24 +941,21 @@ impl FileWindow {
                 } else {
                     None
                 };
-                let boxed = layer_box.as_ref().filter(|_| is_selected).and_then(|b| {
-                    let bounds = editable
-                        .as_ref()
-                        .map(|(_, bounds)| *bounds)
-                        .or_else(|| Some((b.x?, b.y?, b.width?, b.height?)))?;
+                let boxed = layer_box.as_ref().filter(|_| is_selected).map(|b| {
+                    let bounds = editable.as_ref().map(|(_, bounds)| *bounds).unwrap_or(*b);
                     match self.board.drag.as_ref().filter(|d| d.path == p.frame.path) {
                         Some(BoardDrag {
                             operation: DragOperation::Resize { corner, bounds, .. },
                             delta,
                             ..
-                        }) => Some(resized_bounds(*bounds, *corner, *delta)),
-                        Some(drag) => Some((
+                        }) => resized_bounds(*bounds, *corner, *delta),
+                        Some(drag) => (
                             bounds.0 + drag.delta.0,
                             bounds.1 + drag.delta.1,
                             bounds.2,
                             bounds.3,
-                        )),
-                        None => Some(bounds),
+                        ),
+                        None => bounds,
                     }
                 });
                 let outline =

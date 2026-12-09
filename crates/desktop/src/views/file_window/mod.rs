@@ -9,6 +9,7 @@ mod design_inspector;
 use design::Panel;
 mod song;
 mod text;
+mod vector_paint;
 
 use std::future::Future;
 use std::time::Duration;
@@ -133,6 +134,7 @@ pub mod snapshot {
             }
             view.canvas = canvas;
             view.cursors = cursors;
+            view.draw_next(cx);
             view
         })
     }

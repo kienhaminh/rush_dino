@@ -5816,6 +5816,7 @@ dependencies = [
  "hmac",
  "image",
  "keyring",
+ "kurbo 0.13.1",
  "log",
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",
@@ -5830,6 +5831,7 @@ dependencies = [
  "thiserror 1.0.69",
  "tokio",
  "tokio-tungstenite",
+ "usvg 0.46.0",
  "uuid",
 ]
 
