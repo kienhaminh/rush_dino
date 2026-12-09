@@ -197,7 +197,8 @@ async fn message_agent_links_main_turn_and_inbox_trace() {
             "name": "scout",
             "description": "Finds facts",
             "systemPrompt": "You scout facts for the team.",
-            "inboxEnabled": true
+            "inboxEnabled": true,
+            "greet": false
         }),
     )
     .await;
