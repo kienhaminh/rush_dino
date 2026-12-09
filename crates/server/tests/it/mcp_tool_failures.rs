@@ -80,6 +80,7 @@ async fn mcp_message(
             "description": "Look up a probe record.",
             "inputSchema": {"type": "object", "properties": {"query": {"type": "string"}}},
         }]}),
+        Some("notifications/initialized") => return StatusCode::ACCEPTED,
         _ => {
             let asked = request["params"]["arguments"]["query"]
                 .as_str()

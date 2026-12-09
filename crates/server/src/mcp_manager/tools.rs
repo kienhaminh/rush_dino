@@ -12,7 +12,9 @@ use rushdino_agent::tool_registry::Tool;
 use rushdino_common::{AppError, ProviderFailure, Result};
 
 use super::{
-    protocol::{call_mcp_tool, McpDiscoveredTool, SessionCallError},
+    client::{call_once, McpDiscoveredTool},
+    legacy_sse::SessionCallError,
+    tool_headers::HeaderParam,
     McpServerState,
 };
 
@@ -33,6 +35,7 @@ pub(super) fn mcp_tools(
                 tool_name: tool.name.clone(),
                 description: tool.description.clone(),
                 parameters: tool.parameters.clone(),
+                headers: tool.headers.clone(),
                 http: http.clone(),
                 state: Arc::clone(state),
             }) as Arc<dyn Tool>
@@ -50,6 +53,8 @@ struct McpTool {
     tool_name: String,
     description: String,
     parameters: Value,
+    /// Arguments the server wants mirrored into `Mcp-Param-*` headers.
+    headers: Vec<HeaderParam>,
     http: reqwest::Client,
     state: Arc<RwLock<HashMap<String, McpServerState>>>,
 }
@@ -89,7 +94,7 @@ impl Tool for McpTool {
         _ctx: &rushdino_agent::ToolContext,
         args: Value,
     ) -> Result<String> {
-        let (session, sse_url, auth_header) = {
+        let (client, config, era) = {
             let guard = self.state.read().unwrap_or_else(|e| e.into_inner());
             let Some(entry) = guard.get(&self.server_name) else {
                 return Err(AppError::Agent(format!(
@@ -97,14 +102,13 @@ impl Tool for McpTool {
                     self.server_name
                 )));
             };
-            (
-                entry.session.clone(),
-                entry.config.url.clone(),
-                entry.config.auth_header.clone(),
-            )
+            (entry.client.clone(), entry.config.clone(), entry.era)
         };
-        if let Some(session) = session {
-            match session.call_tool(&self.tool_name, args.clone()).await {
+        if let Some(client) = client {
+            match client
+                .call_tool(&self.tool_name, &self.headers, args.clone())
+                .await
+            {
                 Ok(text) => return Ok(text),
                 Err(SessionCallError::Other(err)) => {
                     return Err(map_mcp_error(&self.full_name, err));
@@ -112,11 +116,12 @@ impl Tool for McpTool {
                 Err(SessionCallError::SessionClosed) => {}
             }
         }
-        call_mcp_tool(
+        call_once(
             &self.http,
-            &sse_url,
-            auth_header.as_deref(),
+            &config,
+            era,
             &self.tool_name,
+            &self.headers,
             args,
         )
         .await
