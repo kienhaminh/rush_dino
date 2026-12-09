@@ -14,6 +14,12 @@ mkdir -p "${RUSHDINO_HOME}" "${HOME}"
 # Idempotent home & api_secret bootstrap (never prints credentials).
 /usr/local/bin/rushdino init >/dev/null
 
+ts_backend_state() {
+  /usr/local/bin/tailscale --socket="${TAILSCALE_SOCKET}" status --json 2>/dev/null \
+    | sed -n 's/.*"BackendState"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' \
+    | head -n 1
+}
+
 TAILSCALED_PID=""
 cleanup() {
   if [ -n "${TAILSCALED_PID}" ] && kill -0 "${TAILSCALED_PID}" 2>/dev/null; then
@@ -55,11 +61,7 @@ case "${TAILSCALE_ENABLED}" in
     # node still has to log in comes from its backend state, not from that file.
     TS_BACKEND_STATE=""
     for _ in $(seq 1 60); do
-      TS_BACKEND_STATE="$(
-        /usr/local/bin/tailscale --socket="${TAILSCALE_SOCKET}" status --json 2>/dev/null \
-          | sed -n 's/.*"BackendState"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' \
-          | head -n 1
-      )"
+      TS_BACKEND_STATE="$(ts_backend_state)"
       case "${TS_BACKEND_STATE}" in
         ""|NoState) sleep 0.25 ;;
         *) break ;;
@@ -84,8 +86,29 @@ case "${TAILSCALE_ENABLED}" in
         --timeout=120s
     fi
 
+    # On a boot with saved state, `up` can return before the node has reached the coordination
+    # server, and Serve then fails with "zero serverNoiseKey". Wait until the node is running.
+    for _ in $(seq 1 240); do
+      [ "$(ts_backend_state)" = "Running" ] && break
+      sleep 0.5
+    done
+
     # Publish only the HMAC-authenticated API listener over Tailscale Serve on HTTPS 443.
-    /usr/local/bin/tailscale --socket="${TAILSCALE_SOCKET}" serve --bg --https=443 "http://127.0.0.1:${RUSHDINO_PORT}"
+    # Retried a few times for the same race; a tailnet without Serve makes it wait for the owner.
+    TS_SERVE_OK=false
+    for attempt in 1 2 3 4 5 6; do
+      if /usr/local/bin/tailscale --socket="${TAILSCALE_SOCKET}" serve --bg --https=443 "http://127.0.0.1:${RUSHDINO_PORT}"; then
+        TS_SERVE_OK=true
+        break
+      fi
+      echo "tailscale serve failed (attempt ${attempt} of 6); retrying in 5s" >&2
+      sleep 5
+    done
+    if [ "${TS_SERVE_OK}" != "true" ]; then
+      echo "Tailscale Serve could not be set up; tailscaled log:" >&2
+      tail -n 40 /tmp/tailscaled.log >&2 || true
+      exit 1
+    fi
 
     TS_DNS_NAME="$(
       /usr/local/bin/tailscale --socket="${TAILSCALE_SOCKET}" status --json 2>/dev/null \
