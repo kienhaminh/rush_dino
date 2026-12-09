@@ -26,7 +26,9 @@ use crate::theme::{
 };
 
 use super::SettingsView;
-use super::components::{inline_feedback, page_header, settings_group, settings_row, soft_button};
+use super::components::{
+    DotTone, inline_feedback, page_header, settings_group, settings_row, soft_button, status_line,
+};
 
 pub const DEVICES_REFRESH: Duration = Duration::from_secs(5);
 
@@ -538,12 +540,16 @@ fn render_device_row(
             );
         }
     }
+    // A revoked device says so with a status line, like other states in Settings.
+    let status = revoked.then(|| status_line(DotTone::Idle, "Revoked", None, false, rush));
     let detail = if confirming {
-        "Revoke? This computer can't reach the server until it connects again.".to_owned()
+        Some("Revoke? This computer can't reach the server until it connects again.".to_owned())
+    } else if revoked {
+        None
     } else {
-        device_detail(device, now)
+        Some(device_detail(device, now))
     };
-    settings_row(label, None, Some(detail), trailing, rush).into_any_element()
+    settings_row(label, status, detail, trailing, rush).into_any_element()
 }
 
 fn render_add_device(
@@ -630,9 +636,9 @@ mod tests {
         assert!(parse_devices(&json!({})).is_err());
 
         let requests = parse_pair_requests(&json!({ "requests": [
-            { "requestId": "r1", "code": "ABC234", "deviceName": "New Mac", "expiresInSecs": 290 }
+            { "requestId": "r1", "code": "ABC-234", "deviceName": "New Mac", "expiresInSecs": 290 }
         ]}));
-        assert_eq!(requests[0].code, "ABC234");
+        assert_eq!(requests[0].code, "ABC-234");
         assert_eq!(requests[0].expires_in_secs.div_ceil(60), 5);
         assert!(parse_pair_requests(&json!({})).is_empty());
     }

@@ -2533,7 +2533,7 @@ fn setup_settings_devices(state: &mut AppState) {
             { "id": "dev_3", "name": "Old ThinkPad", "publicKey": "k3", "createdAt": now - 86_400 * 30, "lastSeenAt": now - 86_400 * 12, "revokedAt": now - 86_400 * 2, "current": false }
         ]})),
         pair_requests: Some(serde_json::json!({ "requests": [
-            { "requestId": "r1", "code": "K7M9P2", "deviceName": "Windows desktop", "expiresInSecs": 270 }
+            { "requestId": "r1", "code": "K7M-9P2", "deviceName": "Windows desktop", "expiresInSecs": 270 }
         ]})),
         ..Default::default()
     }));
