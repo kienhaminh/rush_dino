@@ -86,15 +86,17 @@ case "${TAILSCALE_ENABLED}" in
         --timeout=120s
     fi
 
-    # On a boot with saved state, `up` can return before the node has reached the coordination
-    # server, and Serve then fails with "zero serverNoiseKey". Wait until the node is running.
+    # On a boot with saved state, `up` returns before the node has reached the coordination
+    # server, and Serve then fails with "zero serverNoiseKey". Wait until the node runs; on
+    # Railway (2026-12-09) the state already read Running while that first Serve call still
+    # failed, so the call below is retried as well.
     for _ in $(seq 1 240); do
       [ "$(ts_backend_state)" = "Running" ] && break
       sleep 0.5
     done
 
     # Publish only the HMAC-authenticated API listener over Tailscale Serve on HTTPS 443.
-    # Retried a few times for the same race; a tailnet without Serve makes it wait for the owner.
+    # A tailnet where Serve is not enabled yet makes this call wait until the owner enables it.
     TS_SERVE_OK=false
     for attempt in 1 2 3 4 5 6; do
       if /usr/local/bin/tailscale --socket="${TAILSCALE_SOCKET}" serve --bg --https=443 "http://127.0.0.1:${RUSHDINO_PORT}"; then
