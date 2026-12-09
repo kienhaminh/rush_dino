@@ -411,7 +411,7 @@ impl TelegramManager {
 
 // A connect failure guarantees the request never reached Telegram. Other transport failures
 // can happen after delivery. Keep token-bearing request URLs out of both errors.
-fn delivery_request_error(err: reqwest::Error) -> DeliveryError {
+pub(super) fn delivery_request_error(err: reqwest::Error) -> DeliveryError {
     if err.is_connect() {
         DeliveryError::Transient {
             message: "Telegram API connection failed. Check network access and try again."
@@ -512,7 +512,7 @@ async fn parse_telegram_response<T: serde::de::DeserializeOwned>(
         })
 }
 
-async fn parse_delivery_response<T: serde::de::DeserializeOwned>(
+pub(super) async fn parse_delivery_response<T: serde::de::DeserializeOwned>(
     response: reqwest::Response,
 ) -> std::result::Result<T, DeliveryError> {
     parse_telegram_api_body(response)

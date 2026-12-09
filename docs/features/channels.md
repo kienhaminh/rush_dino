@@ -68,6 +68,10 @@ Why: the same bot talks to the operator in the office and to customers outside, 
 
 ### Speaking out
 
+- **Telegram media.** Bots use `channel_send` for photos, videos, animations, documents, audio, voice messages, stickers and round video messages. Each call sends one attachment. The bot can use a public URL, a Telegram file ID belonging to its account or a file from its permitted workspace or generated documents. Restricted channel turns can use URLs and file IDs. The optional `text` becomes the native caption on media that supports captions.
+- **The destination follows the conversation.** During a Telegram turn, omitting `channel_id` sends into the current DM, group or forum topic. From the office a bot can target its operator's paired DM with `paired_dm`. When the attachment is the entire answer, the bot can finish with `[NO_REPLY]` to send just the attachment.
+- **Typing is per bot and conversation.** While a bot works on a paired DM or processes a channel turn, RushDino refreshes Telegram's typing indicator in that chat or topic. Updates stop when the turn ends. Telegram expires the status automatically. A typing request failure leaves the answer delivery independent.
+
 - **The answering bot posts with its own account.** A teammate's final answer, or Main's `send_user` messages and final answer, are posted into the channel by the bot that handled the turn, split to the platform's limit. In Telegram groups the bot normally posts into the same chat or forum topic. It can choose Telegram Reply for a specific visible message with `channel_delivery`, independently of whom it invites to speak next. RushDino tracks the triggering post separately.
 - **`channel_send` from the office.** A bot can post into any channel where it holds a `lead` or `member` seat, from any of its turns: the operator says "tell the VIP group the new delivery date" in RushDino and the bot posts it there. A turn that came from a channel can post only into that same channel.
 - **Every message is recorded once.** Incoming and outgoing messages are kept per channel; an outgoing message is sent at most once, with bounded persisted retries only when a pre-delivery transient failure (such as a rate limit) guarantees it was not sent (scheduled without starving newer pending messages), and otherwise records its error as failed.
@@ -118,5 +122,5 @@ Why: the operator manages the team, not the conversation. What a chat is about, 
 | `crates/server/src/agent_tools/channels.rs` | The `channel_summary` and `channel_roles` tools |
 | `crates/agent/src/channel_turn.rs` | What a channel turn is and may do, and the restricted tool list |
 | `crates/agent/src/channel_discussion.rs`, `crates/server/src/agent_tools/channel_history.rs` | Bounded discussion excerpts and on-demand access to the public group archive |
-| `crates/agent/src/tools/channel_send.rs` | The `channel_send` tool |
+| `crates/server/src/agent_tools/channel_send.rs` | The `channel_send` tool |
 | `crates/desktop/src/views/channels` | Channel review in the desktop app |

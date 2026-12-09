@@ -32,6 +32,9 @@ struct MockTelegramState {
     sent_accounts: Mutex<Vec<String>>,
     sent_deliveries: Mutex<Vec<(String, Value)>>,
     reactions: Mutex<Vec<(String, Value)>>,
+    sent_photos: Mutex<Vec<(String, Value)>>,
+    chat_actions: Mutex<Vec<(String, Value)>>,
+    llm: support::tool_llm::Llm,
     membership_requests: Mutex<Vec<Value>>,
     membership_responses: Mutex<HashMap<i64, VecDeque<(StatusCode, Value)>>>,
     deleted_groups: Mutex<HashSet<i64>>,
@@ -177,6 +180,27 @@ async fn mock_send_message(
     )
 }
 
+async fn mock_send_photo(
+    AxumPath(bot_seg): AxumPath<String>,
+    State(tg): State<Arc<MockTelegramState>>,
+    Json(body): Json<Value>,
+) -> (StatusCode, Json<Value>) {
+    tg.sent_photos.lock().unwrap().push((bot_seg, body));
+    (
+        StatusCode::OK,
+        Json(json!({"ok": true, "result": {"message_id": 2001}})),
+    )
+}
+
+async fn mock_send_chat_action(
+    AxumPath(bot_seg): AxumPath<String>,
+    State(tg): State<Arc<MockTelegramState>>,
+    Json(body): Json<Value>,
+) -> (StatusCode, Json<Value>) {
+    tg.chat_actions.lock().unwrap().push((bot_seg, body));
+    (StatusCode::OK, Json(json!({"ok": true, "result": true})))
+}
+
 async fn mock_set_message_reaction(
     AxumPath(bot_seg): AxumPath<String>,
     State(tg): State<Arc<MockTelegramState>>,
@@ -308,6 +332,7 @@ async fn start_env(
 
     let (app, state) = support::build_test_app_with_state(home, config, credentials).await;
     let tg_state = Arc::new(MockTelegramState {
+        llm: llm_handle.clone(),
         requests: llm_handle.requests.clone(),
         responder: llm_handle.responder.clone(),
         tool_responder: llm_handle.tool_responder.clone(),
@@ -319,6 +344,8 @@ async fn start_env(
         .route("/:bot/getChatMember", post(mock_get_chat_member))
         .route("/:bot/getChatMemberCount", post(mock_get_chat_member_count))
         .route("/:bot/sendMessage", post(mock_send_message))
+        .route("/:bot/sendPhoto", post(mock_send_photo))
+        .route("/:bot/sendChatAction", post(mock_send_chat_action))
         .route("/:bot/setMessageReaction", post(mock_set_message_reaction))
         .with_state(tg_state.clone());
     let tg_server = support::signed::OwnedServer::start(tg_app).await;
@@ -2645,4 +2672,140 @@ async fn operator_group_greeting_reaches_each_speaking_seat_once() {
     assert_eq!(body["chat_id"], -500);
     assert_eq!(body["message_thread_id"], 37);
     assert!(body.get("reply_parameters").is_none(), "{body}");
+}
+
+#[tokio::test]
+async fn channel_send_photo_from_topic_and_paired_dm_uses_current_destination() {
+    const TOPIC: &str = "send the topic photo";
+    const DM: &str = "send the private photo";
+    let home = tempfile::tempdir().expect("home");
+    let (api, state, tg, _server, _llm, _tg_server) = start_env(home.path()).await;
+    pair_dm(&api, &tg, "main", 1, 777).await;
+    wait_for_telegram_cursor(&state, "main", 1).await;
+    tg.sent_messages.lock().unwrap().clear();
+    tg.sent_deliveries.lock().unwrap().clear();
+    tg.updates.lock().unwrap().push(group_membership_update(
+        2,
+        json!({"status": "left"}),
+        json!({"status": "member"}),
+    ));
+    wait_for_telegram_cursor(&state, "main", 2).await;
+
+    *tg.tool_responder.lock().unwrap() = Some(Arc::new(|body| {
+        let messages = body["messages"].as_array()?;
+        let last = messages.last()?;
+        if last["role"] == "tool" {
+            return None;
+        }
+        let input = support::text_of(last);
+        let file_id = if input.contains(TOPIC) {
+            "topic-photo-id"
+        } else if input.contains(DM) {
+            "dm-photo-id"
+        } else {
+            return None;
+        };
+        Some(json!({"tool": "channel_send", "args": {
+            "media": {"kind": "photo", "file_id": file_id}, "text": "caption"
+        }}))
+    }));
+    *tg.responder.lock().unwrap() = Some(Arc::new(|_| Some("[NO_REPLY]".to_owned())));
+
+    let mut topic = group_update(
+        3,
+        100,
+        json!({"id": 777, "is_bot": false, "first_name": "Operator"}),
+        TOPIC,
+    );
+    topic["message"]["chat"]["type"] = json!("supergroup");
+    topic["message"]["is_topic_message"] = json!(true);
+    topic["message"]["message_thread_id"] = json!(37);
+    let topic_barrier = tg.llm.pause_request_containing(TOPIC);
+    tg.updates.lock().unwrap().push(topic);
+    topic_barrier.wait_for_request().await;
+    let topic_action = (
+        format!("bot{VALID_TOKEN}"),
+        json!({
+            "chat_id": -500, "message_thread_id": 37, "action": "typing"
+        }),
+    );
+    let actions = support::eventually(
+        || async { tg.chat_actions.lock().unwrap().clone() },
+        |actions| actions.contains(&topic_action),
+    )
+    .await;
+    assert!(
+        actions.contains(&topic_action),
+        "missing topic typing: {actions:?}"
+    );
+    topic_barrier.release();
+    let topic_done = support::eventually(|| async {
+        sqlx::query_scalar::<_, bool>("SELECT EXISTS(SELECT 1 FROM channel_message_turns t JOIN channel_messages m ON m.id=t.inbound_id JOIN agent_messages a ON a.id=t.agent_message_id WHERE m.platform_message_id='100' AND a.state='processed')")
+            .fetch_one(state.pool().as_ref()).await.unwrap()
+    }, |done| *done).await;
+    assert!(topic_done);
+    let photos = support::eventually(
+        || async { tg.sent_photos.lock().unwrap().clone() },
+        |p| !p.is_empty(),
+    )
+    .await;
+    assert_eq!(
+        photos,
+        vec![(
+            format!("bot{VALID_TOKEN}"),
+            json!({
+                "chat_id": -500, "message_thread_id": 37, "photo": "topic-photo-id", "caption": "caption"
+            })
+        )]
+    );
+
+    let dm_barrier = tg.llm.pause_request_containing(DM);
+    push_dm(&tg, 4, 777, DM);
+    dm_barrier.wait_for_request().await;
+    let dm_action = (
+        format!("bot{VALID_TOKEN}"),
+        json!({"chat_id": 777, "action": "typing"}),
+    );
+    let actions = support::eventually(
+        || async { tg.chat_actions.lock().unwrap().clone() },
+        |actions| actions.contains(&dm_action),
+    )
+    .await;
+    assert!(
+        actions.contains(&dm_action),
+        "missing DM typing: {actions:?}"
+    );
+    dm_barrier.release();
+    let photos = support::eventually(
+        || async { tg.sent_photos.lock().unwrap().clone() },
+        |p| p.len() >= 2,
+    )
+    .await;
+    provider_request(&tg, DM, true).await;
+    let dm_completed = support::eventually(
+        || async {
+            sqlx::query_scalar::<_, bool>("SELECT EXISTS(SELECT 1 FROM runtime_runs WHERE conversation_id='telegram-dm:main:987654:777' AND state='completed')")
+                .fetch_one(state.pool().as_ref()).await.unwrap()
+        },
+        |done| *done,
+    ).await;
+    assert!(dm_completed, "the paired DM run did not complete");
+    assert_eq!(
+        photos,
+        vec![
+            (
+                format!("bot{VALID_TOKEN}"),
+                json!({"chat_id": -500, "message_thread_id": 37, "photo": "topic-photo-id", "caption": "caption"})
+            ),
+            (
+                format!("bot{VALID_TOKEN}"),
+                json!({"chat_id": 777, "photo": "dm-photo-id", "caption": "caption"})
+            ),
+        ]
+    );
+    let text_messages = tg.sent_messages.lock().unwrap().clone();
+    assert!(
+        text_messages.is_empty(),
+        "unexpected text: {text_messages:?}"
+    );
 }

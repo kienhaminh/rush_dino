@@ -1,5 +1,5 @@
 use super::*;
-use crate::{
+use rushdino_agent::{
     runtime_context::{RootChat, ToolExecutionContext},
     tool_contract::Tool,
 };
@@ -64,8 +64,13 @@ async fn queued(pool: &SqlitePool, channel: &str) -> Vec<(String, String)> {
 
 #[tokio::test]
 async fn an_office_turn_posts_into_a_seated_channel() {
-    let (_dir, pool) = pool_with_channels().await;
-    let tool = ChannelSendTool::new(pool.clone());
+    let (dir, pool) = pool_with_channels().await;
+    let tool = ChannelSendTool::new(
+        pool.clone(),
+        dir.path().into(),
+        Default::default(),
+        Default::default(),
+    );
     let out = tool
         .execute_with_context(
             &office_turn("sales"),
@@ -82,8 +87,13 @@ async fn an_office_turn_posts_into_a_seated_channel() {
 
 #[tokio::test]
 async fn listing_shows_only_the_callers_seats() {
-    let (_dir, pool) = pool_with_channels().await;
-    let tool = ChannelSendTool::new(pool);
+    let (dir, pool) = pool_with_channels().await;
+    let tool = ChannelSendTool::new(
+        pool,
+        dir.path().into(),
+        Default::default(),
+        Default::default(),
+    );
     let out = tool
         .execute_with_context(&office_turn("sales"), json!({}))
         .await
@@ -104,23 +114,35 @@ async fn listing_shows_only_the_callers_seats() {
 
 #[tokio::test]
 async fn a_channel_turn_cannot_post_into_another_channel() {
-    let (_dir, pool) = pool_with_channels().await;
-    let tool = ChannelSendTool::new(pool.clone());
-    let err = tool
-        .execute_with_context(
-            &channel_turn("sales", "vip"),
-            json!({ "channel_id": "other", "text": "leak" }),
-        )
-        .await
-        .unwrap_err();
-    assert!(err.to_string().contains("same channel"), "{err}");
+    let (dir, pool) = pool_with_channels().await;
+    let tool = ChannelSendTool::new(
+        pool.clone(),
+        dir.path().into(),
+        Default::default(),
+        Default::default(),
+    );
+    for args in [
+        json!({ "channel_id": "other", "text": "leak" }),
+        json!({ "channel_id": "paired_dm", "media": { "kind": "photo", "file_id": "id" } }),
+    ] {
+        let err = tool
+            .execute_with_context(&channel_turn("sales", "vip"), args)
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("same channel"), "{err}");
+    }
     assert!(queued(&pool, "other").await.is_empty());
 }
 
 #[tokio::test]
 async fn observers_unseated_bots_and_inactive_channels_are_refused() {
-    let (_dir, pool) = pool_with_channels().await;
-    let tool = ChannelSendTool::new(pool.clone());
+    let (dir, pool) = pool_with_channels().await;
+    let tool = ChannelSendTool::new(
+        pool.clone(),
+        dir.path().into(),
+        Default::default(),
+        Default::default(),
+    );
     for (actor, channel, expected) in [
         ("watcher", "vip", "observer"),
         ("watcher", "other", "no seat"),
