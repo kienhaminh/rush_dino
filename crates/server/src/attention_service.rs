@@ -199,7 +199,7 @@ pub(crate) async fn collect_attention(state: &AppState) -> Result<AttentionRespo
 
     // 5. Outside chats waiting for review (docs/features/channels.md#channels).
     let pending = sqlx::query(
-        "SELECT id, platform, kind, title, created_at FROM channels WHERE state = 'pending' \
+        "SELECT id, platform, kind, title, created_at FROM current_channels WHERE state = 'pending' \
          ORDER BY created_at DESC LIMIT 50",
     )
     .fetch_all(pool.as_ref())

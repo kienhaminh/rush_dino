@@ -27,9 +27,20 @@ impl super::AgentEngine {
         until: Option<&str>,
         kind: Option<&str>,
         mission_id: Option<&str>,
+        exclude_root_source: Option<&str>,
     ) -> Result<Vec<crate::agent_message_store::AgentMessage>> {
         self.message_store
-            .list_page_filtered(limit, before, agent, state, since, until, kind, mission_id)
+            .list_page_filtered(
+                limit,
+                before,
+                agent,
+                state,
+                since,
+                until,
+                kind,
+                mission_id,
+                exclude_root_source,
+            )
             .await
     }
 
@@ -153,6 +164,39 @@ impl super::AgentEngine {
             &profile_id,
             &model,
             context,
+        )
+        .await
+    }
+
+    /// Queue a paired Telegram operator's direct message on its own peer inbox lane.
+    pub async fn assign_telegram_dm_to_agent(
+        &self,
+        input: crate::team_ops::AssignWorkInput,
+        root_conversation_id: &str,
+    ) -> Result<crate::team_ops::AssignmentRecord> {
+        let valid: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM conversations WHERE id=? AND owner_id='local' \
+             AND source=? AND kind='user' AND parent_id IS NULL AND archived_at IS NULL)",
+        )
+        .bind(root_conversation_id)
+        .bind(rushdino_common::models::TELEGRAM_DM_SOURCE)
+        .fetch_one(self.pool.as_ref())
+        .await?;
+        if !valid {
+            return Err(rushdino_common::AppError::Validation(
+                "direct peer turn requires an active Telegram DM conversation".into(),
+            ));
+        }
+        let selected = self.background.selected_profile().await?;
+        crate::team_ops::assign_work_with_root(
+            &self.agent_manager,
+            &self.message_store,
+            &self.conversation,
+            input,
+            &selected.profile_id,
+            selected.provider.model(),
+            None,
+            Some(root_conversation_id),
         )
         .await
     }

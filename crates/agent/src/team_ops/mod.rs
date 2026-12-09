@@ -8,6 +8,7 @@ mod teammates;
 mod validation;
 
 pub use assign::assign_work;
+pub(crate) use assign::assign_work_with_root;
 pub use teammates::{
     create_agent, create_agent_for_caller, ensure_main_operator_turn, ensure_main_operator_turn_to,
     list_teammates, persist_teammate, persist_teammate_async, update_agent_for_caller,

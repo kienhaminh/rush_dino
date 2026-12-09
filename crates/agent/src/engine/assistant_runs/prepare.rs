@@ -1,4 +1,4 @@
-use rushdino_common::{AppError, Result};
+use rushdino_common::{models::TELEGRAM_DM_SOURCE, AppError, Result};
 
 use super::{AdmissionOrigin, PreparedTurn};
 use crate::{
@@ -7,7 +7,7 @@ use crate::{
     engine::{bootstrap::user_message, AgentEngine},
 };
 
-/// Only direct operator turns on operator conversations (`desktop` or `session`) run as `Turn::Main`.
+/// Direct operator turns on Home, general sessions and paired Telegram DMs run as `Turn::Main`.
 /// Background sessions always get `Turn::Background`, and untrusted admissions or external
 /// channels (`source == "channel"`) never receive `Turn::Main` authority (ADR 0064, 0013).
 pub(super) fn resolve_turn(
@@ -22,9 +22,11 @@ pub(super) fn resolve_turn(
         return Turn::Background;
     }
     match (origin, conversation_source) {
-        (AdmissionOrigin::DirectOperator, Some("desktop" | "session")) => Turn::Main,
+        (AdmissionOrigin::DirectOperator, Some("desktop" | "session" | TELEGRAM_DM_SOURCE)) => {
+            Turn::Main
+        }
         (AdmissionOrigin::DirectOperator, _) => Turn::Agent,
-        (AdmissionOrigin::Untrusted, _) => Turn::Agent,
+        (AdmissionOrigin::Untrusted | AdmissionOrigin::ChannelMessage(_), _) => Turn::Agent,
         (AdmissionOrigin::Background, _) => Turn::Background,
     }
 }
@@ -67,7 +69,14 @@ impl AgentEngine {
             self.runtime.get_run(run_id),
         )?;
         let model_key = format!("{provider_name}/{model}");
-        let (prior_res, system_res, recall_hint) = tokio::join!(
+        let turn = resolve_turn(origin, background, source.as_deref());
+        let speaks_for_user = caller::agent_turn(user_input).is_none();
+        let operator_chat_id = (turn == Turn::Main
+            && speaks_for_user
+            && (conversation_id == rushdino_common::models::DESKTOP_CONVERSATION_ID
+                || crate::operator_chat::is_dm("main", conversation_id)))
+        .then_some(conversation_id);
+        let (prior_res, system_res, recall_hint, other_channel) = tokio::join!(
             crate::engine::turn_pipeline::prepare_prior_history(
                 &self.conversation,
                 conversation_id,
@@ -86,12 +95,28 @@ impl AgentEngine {
                 mission_id,
                 user_input,
             ),
+            crate::operator_chat::recent_context(self.pool.as_ref(), "main", operator_chat_id),
         );
-        let prior_history = prior_res?;
-        let system_message = system_res?;
-        let turn = resolve_turn(origin, background, source.as_deref());
-
-        let speaks_for_user = caller::agent_turn(user_input).is_none();
+        let mut prior_history = prior_res?;
+        prior_history.extend(other_channel?);
+        let mut system_message = system_res?;
+        if let (AdmissionOrigin::ChannelMessage(receipt), Some(channel_id)) = (
+            origin,
+            crate::channel_turn::channel_of_conversation(conversation_id),
+        ) {
+            if let Some(discussion) = crate::channel_discussion::recent_discussion(
+                &self.pool,
+                channel_id,
+                &receipt.to_string(),
+            )
+            .await?
+            {
+                system_message
+                    .content
+                    .push_str(crate::channel_turn::GROUP_PARTICIPATION);
+                prior_history.push(discussion);
+            }
+        }
         let mut user_msg = user_message(user_input);
         user_msg.created_at = chrono::DateTime::parse_from_rfc3339(&run_snapshot.created_at)
             .map_err(|error| AppError::Agent(format!("invalid run admission time: {error}")))?
@@ -121,6 +146,7 @@ impl AgentEngine {
             user_msg_id,
             background,
             turn,
+            operator_chat_id: operator_chat_id.map(str::to_owned),
         })
     }
 }

@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use rushdino_common::{provider_failure::ProviderErrorKind, AppError};
+use rushdino_common::{models::TELEGRAM_DM_SOURCE, provider_failure::ProviderErrorKind, AppError};
 
 pub const MAX_RECOVERY_ATTEMPTS: u8 = 1;
 
@@ -116,7 +116,10 @@ pub fn classify_main_failure(
     if !auto_recovery || aborted || attempt >= MAX_RECOVERY_ATTEMPTS || is_background {
         return RecoveryDecision::Skip;
     }
-    if !(conversation_source == "desktop" || conversation_source == "session") {
+    if !matches!(
+        conversation_source,
+        "desktop" | "session" | TELEGRAM_DM_SOURCE
+    ) {
         return RecoveryDecision::Skip;
     }
     if matches!(

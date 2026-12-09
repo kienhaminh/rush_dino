@@ -297,7 +297,8 @@ fn embedded_json(content: &str) -> Option<&str> {
 
 /// Main's operator conversations, which the dream reads; never outside channels or event triggers.
 pub(crate) const CONVERSATIONS: &str =
-    "SELECT id FROM conversations WHERE (kind='user' AND source IN ('desktop','session')) \
+    "SELECT id FROM conversations WHERE (kind='user' AND (source IN ('desktop','session') \
+      OR (source='telegram_dm' AND id GLOB 'telegram-dm:main:*'))) \
      OR (kind='agent' AND id NOT LIKE 'inbox-%@channel-%' AND id NOT LIKE 'inbox-%@trigger-%')";
 
 /// Messages in Main's operator conversations.

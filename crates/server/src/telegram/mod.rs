@@ -3,6 +3,7 @@
 mod client;
 mod pairing;
 mod polling;
+mod reconcile;
 
 use std::{
     collections::{HashMap, HashSet},
@@ -402,6 +403,34 @@ impl ChannelPlatform for TelegramManager {
         self.send_to_classified(&token, target, text)
             .await
             .map(|id| id.map(|value| value.to_string()))
+    }
+
+    async fn set_message_reaction(
+        &self,
+        bot_id: &str,
+        chat_id: &str,
+        message_id: &str,
+        emoji: &str,
+    ) -> std::result::Result<(), DeliveryError> {
+        let chat_id = chat_id
+            .parse::<i64>()
+            .ok()
+            .filter(|id| *id != 0)
+            .ok_or_else(|| DeliveryError::Permanent("invalid Telegram chat id".to_owned()))?;
+        let message_id = message_id
+            .parse::<i64>()
+            .ok()
+            .filter(|id| *id > 0)
+            .ok_or_else(|| DeliveryError::Permanent("invalid Telegram message id".to_owned()))?;
+        let token = self
+            .get_bot_token(bot_id)
+            .map_err(|_| {
+                DeliveryError::Permanent("could not load Telegram credentials".to_owned())
+            })?
+            .ok_or_else(|| {
+                DeliveryError::Permanent(format!("bot '{bot_id}' has no Telegram account"))
+            })?;
+        self.set_reaction(&token, chat_id, message_id, emoji).await
     }
 
     async fn resolve_bot_usernames(

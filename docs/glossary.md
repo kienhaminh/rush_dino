@@ -23,7 +23,7 @@ A bot's own identity on one outside platform, such as its Telegram BotFather tok
 _Avoid_: Integration, connector
 
 **Seat**:
-A bot's place in a channel: `lead` (answers by default), `member` (answers when addressed) or `observer` (reads only).
+A bot's role in an outside chat. The `lead` maintains the summary, a `member` can participate in the discussion, and an `observer` listens. Both speaking roles can answer a Telegram group greeting or an addressed message.
 
 **Channel summary**:
 The lead bot's one-line headline and short paragraph about what a channel is about, written in that channel's own turns. Untrusted outside text shown on the operator's Channels page.

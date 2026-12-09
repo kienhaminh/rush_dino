@@ -59,7 +59,7 @@ impl AgentMessageStore {
         state: Option<AgentMessageState>,
         since: Option<&str>,
     ) -> Result<Vec<AgentMessage>> {
-        self.list_page_filtered(limit, before, agent, state, since, None, None, None)
+        self.list_page_filtered(limit, before, agent, state, since, None, None, None, None)
             .await
     }
 
@@ -74,6 +74,7 @@ impl AgentMessageStore {
         until: Option<&str>,
         kind: Option<&str>,
         mission_id: Option<&str>,
+        exclude_root_source: Option<&str>,
     ) -> Result<Vec<AgentMessage>> {
         let mut qb = sqlx::QueryBuilder::<sqlx::Sqlite>::new(format!(
             "SELECT {SELECT_COLUMNS} FROM agent_messages WHERE 1=1"
@@ -108,6 +109,11 @@ impl AgentMessageStore {
         }
         if let Some(mission_id) = mission_id {
             qb.push(" AND mission_id = ").push_bind(mission_id);
+        }
+        if let Some(source) = exclude_root_source {
+            qb.push(" AND NOT EXISTS (SELECT 1 FROM conversations c WHERE c.id = agent_messages.root_chat_conversation_id AND c.source = ")
+                .push_bind(source)
+                .push(")");
         }
         qb.push(" ORDER BY created_at DESC, id DESC LIMIT ")
             .push_bind(limit);

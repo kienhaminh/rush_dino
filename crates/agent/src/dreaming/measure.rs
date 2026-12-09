@@ -369,46 +369,54 @@ impl Measurer<'_> {
     pub async fn run(&self) -> Result<Measured> {
         let items = self.items().await?;
         let through = runs::checkpoint(self.pool).await?.message_rowid;
-        let from = runs::measured_rowid(self.pool).await?;
+        let mut after = runs::measured_rowid(self.pool).await?;
         if items.is_empty() {
             self.advance(through).await?;
             return Ok(Measured::Done);
         }
-        let rows = sqlx::query(&format!(
-            "SELECT rowid, id, conversation_id, content, tool_calls, created_at FROM messages \
+        let page = format!(
+            "SELECT rowid, id, conversation_id, content, tool_calls, created_at FROM messages NOT INDEXED \
              WHERE role='assistant' AND rowid > ?1 AND rowid <= ?2 \
-             AND {} ORDER BY rowid",
+             AND {} ORDER BY rowid LIMIT ?3",
             messages_of()
-        ))
-        .bind(from)
-        .bind(through)
-        .fetch_all(self.pool)
-        .await?;
+        );
         // The oldest reply still waiting for the user; the checkpoint stays before it.
         let mut held: Option<i64> = None;
-        for row in rows {
-            let tool_calls: Option<String> = row.try_get("tool_calls")?;
-            let reply = Reply {
-                rowid: row.try_get("rowid")?,
-                id: row.try_get("id")?,
-                conversation_id: row.try_get("conversation_id")?,
-                content: row.try_get("content")?,
-                created_at: row.try_get("created_at")?,
-            };
-            let settled = held.map_or(reply.rowid, |held| reply.rowid.min(held - 1));
-            if !ends_turn(&reply.content, tool_calls.as_deref())
-                || self.judged(&reply, &items).await?
-            {
-                self.advance(settled).await?;
-                continue;
+        while after < through {
+            let rows = sqlx::query(&page)
+                .bind(after)
+                .bind(through)
+                .bind(super::gather::HISTORY_PAGE_ROWS)
+                .fetch_all(self.pool)
+                .await?;
+            if rows.is_empty() {
+                break;
             }
-            // A correction can only be found once the user's next message was read.
-            if !self.followed(&reply, through).await? {
-                held.get_or_insert(reply.rowid);
-                continue;
-            }
-            if let Some(reason) = self.measure(&reply, &items, settled).await? {
-                return Ok(Measured::Deferred(reason));
+            for row in rows {
+                let tool_calls: Option<String> = row.try_get("tool_calls")?;
+                let reply = Reply {
+                    rowid: row.try_get("rowid")?,
+                    id: row.try_get("id")?,
+                    conversation_id: row.try_get("conversation_id")?,
+                    content: row.try_get("content")?,
+                    created_at: row.try_get("created_at")?,
+                };
+                after = reply.rowid;
+                let settled = held.map_or(reply.rowid, |held| held - 1);
+                if !ends_turn(&reply.content, tool_calls.as_deref())
+                    || self.judged(&reply, &items).await?
+                {
+                    self.advance(settled).await?;
+                    continue;
+                }
+                // A correction can only be found once the user's next message was read.
+                if !self.followed(&reply, through).await? {
+                    held.get_or_insert(reply.rowid);
+                    continue;
+                }
+                if let Some(reason) = self.measure(&reply, &items, settled).await? {
+                    return Ok(Measured::Deferred(reason));
+                }
             }
         }
         self.verdicts().await?;

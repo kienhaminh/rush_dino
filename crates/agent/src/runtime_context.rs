@@ -16,6 +16,8 @@ pub struct RootChat {
 #[derive(Clone, Default)]
 pub struct ToolExecutionContext {
     pub actor_id: String,
+    /// Exact inbox receipt for this channel turn, never inherited by delegates.
+    pub channel_receipt_id: Option<String>,
     pub session_id: Option<String>,
     pub conversation_id: Option<String>,
     pub run_id: Option<String>,
@@ -31,6 +33,8 @@ pub struct ToolExecutionContext {
     /// teammate turns too.
     pub root_run_id: Option<String>,
     pub root_chat: Option<RootChat>,
+    /// The visible chat of a direct operator exchange. Delegated work has no such binding.
+    pub operator_chat_id: Option<String>,
     /// Brief summary of the parent/requesting agent's context, passed down so
     /// child agents understand the broader task chain they belong to.
     pub parent_context: Option<String>,
@@ -53,6 +57,7 @@ impl std::fmt::Debug for ToolExecutionContext {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("ToolExecutionContext")
             .field("actor_id", &self.actor_id)
+            .field("channel_receipt_id", &self.channel_receipt_id)
             .field("session_id", &self.session_id)
             .field("conversation_id", &self.conversation_id)
             .field("run_id", &self.run_id)

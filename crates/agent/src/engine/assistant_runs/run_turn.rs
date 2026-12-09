@@ -89,6 +89,7 @@ impl AgentEngine {
             user_msg_id,
             background,
             turn,
+            operator_chat_id,
         } = match prepared {
             Ok(prepared) => prepared,
             Err(err) => {
@@ -131,6 +132,10 @@ impl AgentEngine {
         let cancellation_token = self.runtime.cancellation_token(&run_id).await;
         let tool_context = ToolExecutionContext {
             actor_id: "main".to_owned(),
+            channel_receipt_id: match origin {
+                AdmissionOrigin::ChannelMessage(receipt) => Some(receipt.to_string()),
+                _ => None,
+            },
             session_id: Some(session_id.to_owned()),
             conversation_id: Some(conversation_id.to_owned()),
             run_id: Some(run_id.clone()),
@@ -140,6 +145,7 @@ impl AgentEngine {
             workspace_override: project_folder,
             root_run_id: None,
             root_chat: None,
+            operator_chat_id,
             parent_context: None,
             mission_id: mission_id.or_else(|| Some(run_id.clone())),
             hop_count: 0,

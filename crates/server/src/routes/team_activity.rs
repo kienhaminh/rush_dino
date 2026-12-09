@@ -23,6 +23,7 @@ pub(crate) struct TeamActivityQuery {
     tz_offset_mins: Option<i64>,
     kind: Option<String>,
     mission_id: Option<String>,
+    exclude_root_source: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -136,6 +137,7 @@ pub(crate) async fn list_team_activity(
         until.as_deref(),
         kind_filter,
         mission_filter,
+        query.exclude_root_source.as_deref(),
     )
     .await?;
 

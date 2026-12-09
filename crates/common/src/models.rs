@@ -74,6 +74,9 @@ impl Message {
 /// The operator's conversation in the macOS app. The schema seeds it.
 pub const DESKTOP_CONVERSATION_ID: &str = "desktop";
 
+/// Source for a private Telegram conversation paired by the operator.
+pub const TELEGRAM_DM_SOURCE: &str = "telegram_dm";
+
 pub const LOCAL_CONVERSATION_OWNER_ID: &str = "local";
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

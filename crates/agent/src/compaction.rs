@@ -316,6 +316,15 @@ pub fn summary_of(message: &Message) -> Option<&str> {
 }
 
 fn format_history_entry(msg: &Message) -> Option<String> {
+    // Excerpts are rebuilt from their source records. Summarizing them here would duplicate them.
+    if msg.is_ephemeral == Some(true)
+        && matches!(
+            msg.id.as_str(),
+            crate::operator_chat::EXCERPTS_ID | crate::channel_discussion::EXCERPTS_ID
+        )
+    {
+        return None;
+    }
     let label = match msg.role {
         Role::System => return None,
         Role::User => "User".to_owned(),

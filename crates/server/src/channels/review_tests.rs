@@ -17,7 +17,7 @@ async fn pool() -> (tempfile::TempDir, SqlitePool) {
          VALUES ('vip', 'telegram', '-100', 'group', 'VIP', 'active', 'channel-vip'), \
                 ('other', 'telegram', '-200', 'group', 'Other', 'active', 'channel-other'), \
                 ('new', 'telegram', '-300', 'group', 'New', 'pending', 'channel-new')",
-        "INSERT INTO channel_seats (channel_id, bot_id, role) VALUES ('vip', 'sales', 'lead'), ('vip', 'research', 'member')",
+        "INSERT INTO channel_seats (channel_id, bot_id, role) VALUES ('vip', 'sales', 'lead'), ('vip', 'research', 'member'), ('new', 'sales', 'observer')",
     ] {
         sqlx::query(sql).execute(&pool).await.unwrap();
     }
@@ -537,6 +537,7 @@ async fn the_channel_view_carries_the_summary_and_held_count() {
     let views = list_channels(&pool, &ChannelPlatformRegistry::new())
         .await
         .unwrap();
+    assert!(views.iter().all(|view| view.id != "other"));
     let new = views.iter().find(|view| view.id == "new").unwrap();
     assert_eq!(new.held_count, 2);
     assert_eq!(new.headline, "");

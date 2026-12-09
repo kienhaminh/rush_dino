@@ -93,8 +93,8 @@ Why: an operator can dictate into the same draft they review and send, without e
 - **Secrets stay in `credentials.toml`.** Bot tokens live in owner-only `credentials.toml`, never in `config.toml` or SQLite, are masked on the credentials route, and are registered for trace/log redaction. Deleting a peer bot stops its poller and removes its token.
 - **The operator's DM is paired once.** Connecting validates the token with Telegram and issues a one-time 6-character pairing code valid for 10 minutes. Only a private DM from a non-bot sender sending `/pair <CODE>` or `/start <CODE>` binds the allowed chat.
 - **An upgrade keeps the old Telegram setup.** A v0.1.3 install, which had one Telegram bot for Main, keeps its token and its paired private chat as Main's connection, and its old private Telegram chats as archived history; old group chats are removed.
-- **Two-way routing in the DM.** Messages from the paired private chat run through the bot's normal execution path (Main on `desktop`, peer bots through inbox assignment) with safety filtering and return replies to Telegram chunked at 4000 characters.
-- **Every other chat is a channel.** Groups, topics and other people's DMs become [Channels](channels.md), held as `pending` until reviewed.
+- **Two-way routing in the DM.** The paired private chat keeps a transcript separate from Home. Main answers in that conversation, and a peer answers on its own inbox lane for the DM. Both return replies to Telegram in chunks of up to 4000 characters. When the operator switches between Home and Telegram, the bot sees recent exchanges from the other channel and can search older messages.
+- **Every other chat is a channel.** When the paired operator adds a bot to a Telegram group, it appears as `active` in [Channels](channels.md). New topics inherit the group state. Groups discovered without an operator invitation and other people's DMs start `pending`.
 
 Why: per-bot tokens and one-time DM pairing let the operator talk to Dino or any teammate from Telegram without exposing local authority to strangers or leaking tokens into SQLite or logs.
 

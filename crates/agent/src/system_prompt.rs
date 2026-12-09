@@ -132,7 +132,10 @@ fn build_agents_section(agents: &[AgentEntry]) -> Vec<String> {
     if agents.is_empty() {
         return vec![];
     }
-    let mut lines = vec!["## Peer Bots".to_owned()];
+    let mut lines = vec![
+        "## Peer Bots".to_owned(),
+        "These are your teammates in this RushDino workspace. You know who they are even before your first conversation together.".to_owned(),
+    ];
     for agent in agents {
         let icon = agent.icon.as_deref().unwrap_or("🤖");
         let id_hint = agent

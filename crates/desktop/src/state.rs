@@ -1221,7 +1221,10 @@ impl AppState {
             cx,
             async move { api.list_conversations().await },
             |state, result, cx| match result {
-                Ok(resp) => {
+                Ok(mut resp) => {
+                    // Paired DMs are answered on Telegram. Home owns its own composer and feed.
+                    resp.items
+                        .retain(|c| !matches!(c.source.as_str(), "telegram_dm" | "desktop_peer"));
                     let resolved = ConversationSelection::resolve(
                         Some(&state.active_conversation_id),
                         &resp.items,

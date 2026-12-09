@@ -24,6 +24,31 @@ pub async fn assign_work(
     model: &str,
     context: Option<&crate::runtime_context::ToolExecutionContext>,
 ) -> Result<AssignmentRecord> {
+    assign_work_with_root(
+        manager,
+        messages,
+        conversations,
+        input,
+        profile_id,
+        model,
+        context,
+        None,
+    )
+    .await
+}
+
+/// A paired operator message already has a root for its inbox and transcript.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn assign_work_with_root(
+    manager: &AgentManager,
+    messages: &AgentMessageStore,
+    conversations: &ConversationManager,
+    input: AssignWorkInput,
+    profile_id: &str,
+    model: &str,
+    context: Option<&crate::runtime_context::ToolExecutionContext>,
+    direct_root: Option<&str>,
+) -> Result<AssignmentRecord> {
     let agent_id = normalize_agent_name(&input.agent_id);
     let message = input.message.trim();
     if message.is_empty() {
@@ -40,6 +65,13 @@ pub async fn assign_work(
     let teammate = manager
         .get(&agent_id)
         .ok_or_else(|| AppError::Validation(format!("unknown agent: {agent_id}")))?;
+    if direct_root.is_some()
+        && (agent_id == crate::agent_manager::MAIN_BOT_ID || !teammate.inbox_enabled)
+    {
+        return Err(AppError::Validation(
+            "direct peer turn requires a peer with its inbox enabled".into(),
+        ));
+    }
     // The tier is the teammate's setting; a teammate pinned to a profile and model runs on the
     // pin, and one with no tier runs in normal mode (docs/features/models.md).
     let assignment_tier = if crate::model_choice::has_pinned_model(&teammate) {
@@ -112,7 +144,13 @@ pub async fn assign_work(
             Some(next_hop),
         )
     } else {
-        (OPERATOR_ID.to_owned(), None, None, None, None)
+        (
+            OPERATOR_ID.to_owned(),
+            None,
+            direct_root.map(str::to_owned),
+            None,
+            None,
+        )
     };
 
     let state = if teammate.inbox_enabled {
@@ -146,17 +184,25 @@ pub async fn assign_work(
         })
         .await?;
 
-    let conversation_id = agent_id.clone();
-    let title = format!("{agent_id}: {}", title_from(message));
-    conversations
-        .create_agent_conversation_with_id(&conversation_id, &title)
-        .await?;
-    conversations
-        .save_message(
-            &conversation_id,
-            &rushdino_common::models::Message::new(Uuid::new_v4().to_string(), Role::User, message),
-        )
-        .await?;
+    let conversation_id = direct_root
+        .map(str::to_owned)
+        .unwrap_or_else(|| agent_id.clone());
+    if direct_root.is_none() {
+        let title = format!("{agent_id}: {}", title_from(message));
+        conversations
+            .create_agent_conversation_with_id(&conversation_id, &title)
+            .await?;
+        conversations
+            .save_message(
+                &conversation_id,
+                &rushdino_common::models::Message::new(
+                    Uuid::new_v4().to_string(),
+                    Role::User,
+                    message,
+                ),
+            )
+            .await?;
+    }
 
     Ok(AssignmentRecord {
         assignment_id: delivered.id,
