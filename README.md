@@ -26,16 +26,19 @@ RushDino is a private, single-operator AI agent workspace. You run one `rushdino
     -v rushdino-dev-data:/data rushdino-server:dev
   ```
 
-## Connect RushDino Desktop (zero-secret pairing)
+## Connect RushDino Desktop (one code)
 
 Download the standalone `rushdino-desktop-*` archive (+ `.sha256`) from GitHub Releases, or run from source (`cd crates/desktop && cargo run`).
 
-1. Enter your server URL (`https://<host>.<tailnet>.ts.net` or `http://127.0.0.1:28847`). Desktop displays a short 6-character code (`XXX-XXX`).
-2. Approve the request on the server (no API secret is ever printed):
-   - **VPS:** `rushdino pair approve <CODE>`
-   - **Railway:** `railway ssh -- rushdino pair approve <CODE>`
-   - **Local Docker:** `docker exec rushdino-dev rushdino pair approve <CODE>`
-3. Desktop receives the operator HMAC secret over the challenge-bound handshake and stores it directly in your OS Keychain (macOS Keychain, Windows Credential Manager, Linux Secret Service). Use saved server profiles in Desktop to switch between local and remote servers.
+1. Get a one-time connect code (`rdc1-…`, valid 15 minutes):
+   - **VPS:** `install.sh --server` prints one at the end; later, `rushdino connect-code`
+   - **Railway:** the `RUSHDINO_SETUP_CODE` variable, or `railway ssh -- rushdino connect-code`
+   - **Local Docker:** `docker exec rushdino-dev rushdino connect-code --url http://127.0.0.1:28847`
+   - **Another computer:** Settings › Devices › Make code on a desktop that is already connected
+2. Paste it into Desktop's connect screen and press **Connect**. Desktop makes its own Ed25519 key, registers it with the code, and keeps it in your OS keychain (macOS Keychain, Windows Credential Manager, Linux Secret Service); the server's API secret never leaves the server.
+3. No code at hand? Enter the server URL (or press **Find on tailnet**) and **Pair server**, then approve the 6-character code with `rushdino pair approve <CODE>` or in Settings › Devices on a connected desktop.
+
+Settings › Devices lists every connected desktop; revoke one to stop its key at once. Use saved server profiles in Desktop to switch between local and remote servers.
 
 ## Local development (Backend + Desktop)
 

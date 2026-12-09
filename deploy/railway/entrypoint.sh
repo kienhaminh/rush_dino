@@ -124,7 +124,7 @@ case "${TAILSCALE_ENABLED}" in
       echo "RushDino private API ready on Tailscale host '${TS_HOSTNAME}'"
     fi
     if [ -n "${RUSHDINO_SETUP_CODE:-}" ]; then
-      echo "Connect RushDino Desktop: Add server, enter this address and the RUSHDINO_SETUP_CODE value from your service's Variables (it works once)."
+      echo "Connect RushDino Desktop: paste the RUSHDINO_SETUP_CODE value from your service's Variables as the connect code and enter this address (the code works once; later ones: rushdino connect-code)."
     else
       echo "Connect RushDino Desktop with a one-time code: railway ssh -- rushdino connect-code (or docker exec <container> rushdino connect-code)"
     fi

@@ -20,6 +20,24 @@ use sqlx::SqlitePool;
 const LAST_SEEN_EVERY_SECS: u64 = 60;
 /// The environment variable a container's template fills with a random setup token.
 pub const SETUP_CODE_ENV: &str = "RUSHDINO_SETUP_CODE";
+/// The API generation this server speaks (`/healthz`). 2: desktops sign with their own device
+/// key and pairing registers that key instead of handing out the operator secret.
+pub const API_VERSION: u32 = 2;
+/// The oldest desktop API generation this server still serves.
+pub const MIN_CLIENT_API_VERSION: u32 = 2;
+
+/// The name desktops show for this server.
+pub fn server_display_name() -> String {
+    ["RUSHDINO_SERVER_NAME", "TS_HOSTNAME", "HOSTNAME"]
+        .into_iter()
+        .find_map(|key| {
+            std::env::var(key)
+                .ok()
+                .map(|val| val.trim().to_owned())
+                .filter(|val| !val.is_empty())
+        })
+        .unwrap_or_else(|| "RushDino Server".to_owned())
+}
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]

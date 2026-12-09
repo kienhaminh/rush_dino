@@ -8,8 +8,8 @@ use serde_json::Value;
 
 use crate::client::profiles::{is_loopback_url, load_saved_servers, save_saved_servers};
 use crate::client::{
-    ApiClient, BackendProcess, ConversationFeed, FeedSnapshot, LiveStreamDraft, SavedServers,
-    SecretStore, ServerKind, default_secret_store,
+    ApiClient, BackendProcess, ConversationFeed, Credential, FeedSnapshot, LiveStreamDraft,
+    SavedServers, SecretStore, ServerKind, default_secret_store, pairing,
 };
 use crate::dev_state;
 use crate::models::{
@@ -28,6 +28,8 @@ pub enum SettingsSectionKind {
     General,
     Providers,
     Metrics,
+    /// Desktops with keys of their own on a remote server.
+    Devices,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -364,7 +366,9 @@ impl AppState {
         enum BootTarget {
             Remote {
                 base_url: String,
-                secret_hex: String,
+                credential: Credential,
+                /// The saved profile, which may still hold the operator secret to move off.
+                profile_id: Option<String>,
             },
             Local,
         }
@@ -386,9 +390,18 @@ impl AppState {
                 api_url: Some(base_url.clone()),
                 from_env: true,
             });
-            BootTarget::Remote {
-                base_url,
-                secret_hex,
+            match Credential::operator_hex(&secret_hex) {
+                Ok(credential) => BootTarget::Remote {
+                    base_url,
+                    credential,
+                    profile_id: None,
+                },
+                Err(err) => {
+                    let msg = format!("RUSH_DINO_API_SECRET is not usable: {err}");
+                    self.server_status = ServerStatus::Error(msg.clone());
+                    self.last_error = Some(msg);
+                    return;
+                }
             }
         } else if let Some(profile) = self.saved_servers.active_profile().cloned() {
             self.active_server = Some(ActiveServerInfo {
@@ -408,12 +421,20 @@ impl AppState {
                         self.last_error = Some(msg);
                         return;
                     };
-                    match self.secret_store.load_secret(&profile.id) {
-                        Ok(Some(secret_hex)) if !secret_hex.trim().is_empty() => {
-                            BootTarget::Remote {
-                                base_url: api_url,
-                                secret_hex,
-                            }
+                    let stored = self
+                        .secret_store
+                        .load_secret(&profile.id)
+                        .map(|text| text.map(|text| Credential::from_stored(&text)));
+                    match stored {
+                        Ok(Some(Ok(credential))) => BootTarget::Remote {
+                            base_url: api_url,
+                            credential,
+                            profile_id: Some(profile.id.clone()),
+                        },
+                        Ok(Some(Err(msg))) => {
+                            self.server_status = ServerStatus::Error(msg.clone());
+                            self.last_error = Some(msg);
+                            return;
                         }
                         Ok(_) => {
                             let msg = "Saved credential is missing from your OS keychain. Switch server or pair again."
@@ -443,6 +464,7 @@ impl AppState {
         self.server_status = ServerStatus::Starting;
         self.last_error = None;
         let backend_slot = Arc::clone(&self.backend);
+        let secret_store = Arc::clone(&self.secret_store);
 
         self.spawn_tokio(
             cx,
@@ -450,14 +472,37 @@ impl AppState {
                 let (process, health) = match target {
                     BootTarget::Remote {
                         base_url,
-                        secret_hex,
-                    } => BackendProcess::connect_remote(&base_url, &secret_hex).await?,
+                        credential,
+                        profile_id,
+                    } => {
+                        let (mut process, health) =
+                            BackendProcess::connect_remote(&base_url, credential).await?;
+                        if let Some(profile_id) = profile_id
+                            && !process.credential.is_device()
+                            && health.api_version.unwrap_or(1) >= 2
+                        {
+                            match move_to_device_key(
+                                &process.base_url,
+                                &process.credential,
+                                profile_id,
+                                secret_store,
+                            )
+                            .await
+                            {
+                                Ok(device) => process.credential = device,
+                                Err(err) => log::warn!(
+                                    "this desktop keeps signing with the operator secret for {base_url}: {err}"
+                                ),
+                            }
+                        }
+                        (process, health)
+                    }
                     BootTarget::Local => BackendProcess::start().await?,
                 };
-                let api = Arc::new(
-                    ApiClient::new(process.base_url.clone(), &process.secret_hex)
-                        .map_err(|err| anyhow::anyhow!(err.message))?,
-                );
+                let api = Arc::new(ApiClient::with_credential(
+                    process.base_url.clone(),
+                    process.credential.clone(),
+                ));
                 let old = backend_slot.lock().ok().and_then(|mut guard| {
                     let prev = guard.take();
                     *guard = Some(process);
@@ -538,17 +583,18 @@ impl AppState {
         cx.notify();
     }
 
+    /// Saves a server that just accepted this desktop (connect code or pairing) and connects.
     pub fn complete_remote_pairing(
         &mut self,
         server_name: String,
         api_url: String,
-        api_secret: String,
+        credential: &Credential,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
         let mut next = self.saved_servers.clone();
         let profile = next.upsert_remote(server_name, api_url);
         self.secret_store
-            .save_secret(&profile.id, &api_secret)
+            .save_secret(&profile.id, &credential.to_stored())
             .map_err(|err| format!("Failed to store credential in OS keychain: {err}"))?;
         save_saved_servers(&next).map_err(|err| format!("Failed to save server profile: {err}"))?;
 
@@ -1548,6 +1594,36 @@ impl AppState {
 struct FeedApplyOutcome {
     refresh: SnapshotMetadataRefresh,
     notify: bool,
+}
+
+/// A remote profile saved before device keys still holds the operator secret. One request signed
+/// with it registers a key of this desktop's own, and the OS keychain then keeps only that key.
+/// If the keychain refuses it, the new key is revoked again so no unused device stays listed.
+async fn move_to_device_key(
+    base_url: &str,
+    operator: &Credential,
+    profile_id: String,
+    store: Arc<dyn SecretStore>,
+) -> Result<Credential, String> {
+    let device_name = tokio::task::spawn_blocking(pairing::default_device_name)
+        .await
+        .map_err(|err| err.to_string())?;
+    let device = pairing::register_device_key(base_url, operator, &device_name).await?;
+    let stored = device.to_stored();
+    let saved = tokio::task::spawn_blocking(move || store.save_secret(&profile_id, &stored))
+        .await
+        .map_err(|err| err.to_string())?;
+    if let Err(err) = saved {
+        if let Credential::Device { device_id, .. } = &device {
+            let api = ApiClient::with_credential(base_url, operator.clone());
+            let path = format!("/api/devices/{}/revoke", ApiClient::path_segment(device_id));
+            let _ = api
+                .post_json::<serde_json::Value>(&path, Some(&serde_json::json!({})))
+                .await;
+        }
+        return Err(format!("the OS keychain did not take the new key: {err:#}"));
+    }
+    Ok(device)
 }
 
 #[cfg(test)]

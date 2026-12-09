@@ -143,20 +143,14 @@ pub async fn get_capabilities(
     ))
 }
 
-/// The API generation this server speaks. 2: desktops sign with their own device key and
-/// pairing registers that key instead of handing out the operator secret.
-pub const API_VERSION: u32 = 2;
-/// The oldest desktop API generation this server still serves.
-pub const MIN_CLIENT_API_VERSION: u32 = 2;
-
 pub async fn healthz(State(state): State<AppState>) -> Json<serde_json::Value> {
     let runtime = state.runtime_status();
     Json(serde_json::json!({
         "status": "ok",
         "service": "rushdino",
-        "server_name": crate::routes::pair::server_display_name(),
-        "api_version": API_VERSION,
-        "min_client_api_version": MIN_CLIENT_API_VERSION,
+        "server_name": crate::devices::server_display_name(),
+        "api_version": crate::devices::API_VERSION,
+        "min_client_api_version": crate::devices::MIN_CLIENT_API_VERSION,
         "automatic_updates_supported": std::env::var("RUSHDINO_UPDATES_INSTALLABLE").is_ok_and(|v| v=="1"),
         "managed_service": std::env::var("RUSHDINO_MANAGED_SERVICE").is_ok_and(|v| v=="1"),
         "version": env!("CARGO_PKG_VERSION"),

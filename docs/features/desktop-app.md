@@ -22,7 +22,10 @@ Why: self-improvement needs the parent/child structure across Main and teammates
 ### Launch
 
 - **The app starts its own server.** It runs the `rushdino` binary bundled in the app (or the one `RUSHDINO_SERVER_BIN` names, else one beside the app or on `PATH`) on a free loopback port, waits for it to be healthy, and stops it when the app exits. A server it did not start can be named instead, for development.
-- **Every request is signed.** The app signs each API request with the server's API secret (Operator HMAC). There is no other operator credential and no second browser listener; remote servers are reached only over private Tailscale Serve using saved server profiles and OS keychain credentials.
+- **Every request is signed.** The app signs each request to the server it starts with that server's API secret (Operator HMAC). A remote server knows each desktop by a key of its own: the app makes an Ed25519 device key when it connects, keeps it in the OS keychain under the saved server profile, and signs every request with it. There is no second browser listener; remote servers are reached only over private Tailscale Serve.
+- **Connecting to a remote server takes one code.** The connect screen takes a one-time connect code (`rdc1-…`, made by `rushdino connect-code`, by Settings › Devices on a desktop already connected, or set as `RUSHDINO_SETUP_CODE` on a container); the code carries the server address, so pasting it fills the address in. Without a code the app shows a 6-character pairing code to approve on the server or on another connected desktop. **Find on tailnet** asks the local Tailscale for this computer and its online peers and lists those whose `/healthz` answers as RushDino.
+- **Old profiles move to a device key on their own.** A remote profile saved before device keys still holds the operator secret; on the next connection to a server that knows device keys, the app registers a key of its own with it and keeps only the key in the keychain. If the keychain refuses the key, the new device is revoked again and the app keeps the secret for now.
+- **Versions are checked before anything is signed.** The app reads `/healthz` and refuses a server whose `min_client_api_version` is newer than the app's, asking to update the app; a server too old for device keys is asked to update instead of failing on a signature.
 - **Provider sign-in leaves the app only for the provider's page.** OpenAI sign-in returns to a local callback the server listens on while a sign-in waits, else the operator pastes the redirect; Anthropic shows a code to paste; OpenRouter's callback is caught by the app's own local listener. See [Models](models.md).
 - **Standard menus.** On macOS the app, File, Edit, View and Window menus carry the standard shortcuts (⌘, Settings, ⌘N new conversation, ⌘\ toggle sidebar, ⌘W, ⌘M, ⌘H, ⌘Q); every shortcut is reachable from a menu item.
 
@@ -45,7 +48,7 @@ Why: one native app that owns its server is the simplest way in for a single ope
   - **Song** (`.song`, RushDino's own JSON format): duration, tempo, key and meter, the sections over the tracks, and Lyrics (with chords), Piano roll and Mixer tabs. Muting a track writes the file back; keys the app does not know are kept.
   - **Doc, code and text**: the text in an editor, saved with ⌘S or Save; a save that finds the file changed on disk asks before overwriting.
 - **Outside links are http and https only.** A link in a reply or a paper opens outside the app only for `http` and `https`; a page link opens the page in the app.
-- **Settings.** **General** (Local server, the read-only Connectors list, Coding agent CLIs, Appearance and the Developer mode switch), **Providers**, and **Metrics**. Settings shows only what the server returned and keeps the previous value when a save fails. Optional daily and weekly spend caps and the over-budget switch live in General › Limits too.
+- **Settings.** **General** (Local server, the read-only Connectors list, Coding agent CLIs, Appearance and the Developer mode switch), **Providers**, **Metrics**, and, while connected to a remote server, **Devices**: the desktops with keys of their own (rename; revoke any but this one, which stops its key at once), pairing codes waiting for approval (approve or deny; refreshed every 5 seconds while open), and **Make code** for a connect code that works once within 15 minutes. Settings shows only what the server returned and keeps the previous value when a save fails. Optional daily and weekly spend caps and the over-budget switch live in General › Limits too.
 - **Metrics.** The Overview (range 24h, 7d or 30d, and Refresh; summary figures, token and latency charts, tokens by model, run and log counts) and, with Developer mode on, **Tools**, **Cache**, **Breakdown**, **Compare** and **Bottlenecks**, each loaded only when shown. A new range or refresh keeps the shown figures until its answer lands, and only the latest read is applied.
 - **Usable before a provider is connected.** Read-only screens stay browsable before an LLM provider is connected.
 - **A reply is Markdown.**
@@ -131,6 +134,9 @@ Related: [Display feed](chat.md#display-feed).
 | `crates/desktop/src/views` | One folder per screen, plus shared views |
 | `crates/desktop/src/client` | The signed API client, the server launcher and the live feed |
 | `crates/desktop/src/client/dictation/` | Dictation session client and macOS microphone bridge |
+| `crates/desktop/src/client/credential.rs` | Operator secret and device-key signing, and their keychain form |
+| `crates/desktop/src/client/pairing.rs` | Connect codes, pairing and moving old profiles to a device key |
+| `crates/desktop/src/client/discovery.rs` | Finding RushDino servers on the tailnet |
 | `crates/desktop/src/models` | Client-side models and rules for each screen |
 | `crates/desktop/src/theme.rs` | Design tokens |
 | `crates/desktop/src/app_menu.rs` | The macOS menus and shortcuts |

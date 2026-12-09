@@ -148,7 +148,7 @@ pub async fn complete(
                 Json(json!({
                     "status": "approved",
                     "deviceId": device.id,
-                    "serverName": server_display_name(),
+                    "serverName": crate::devices::server_display_name(),
                     "version": env!("CARGO_PKG_VERSION"),
                 })),
             ))
@@ -250,16 +250,4 @@ fn map_pairing_error(error: PairingError) -> PairingApiError {
             message: error.to_string(),
         },
     }
-}
-
-pub(crate) fn server_display_name() -> String {
-    ["RUSHDINO_SERVER_NAME", "TS_HOSTNAME", "HOSTNAME"]
-        .into_iter()
-        .find_map(|key| {
-            std::env::var(key)
-                .ok()
-                .map(|val| val.trim().to_owned())
-                .filter(|val| !val.is_empty())
-        })
-        .unwrap_or_else(|| "RushDino Server".to_owned())
 }

@@ -53,9 +53,9 @@ fn invalid_key() -> AppError {
 fn registered(device: &Device) -> Value {
     json!({
         "deviceId": device.id,
-        "serverName": crate::routes::pair::server_display_name(),
+        "serverName": crate::devices::server_display_name(),
         "version": env!("CARGO_PKG_VERSION"),
-        "apiVersion": crate::routes::system::API_VERSION,
+        "apiVersion": crate::devices::API_VERSION,
     })
 }
 

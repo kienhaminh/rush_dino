@@ -3,7 +3,7 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 
 use rushdino_desktop::client::backend::SERVER_BINARY_NAME;
-use rushdino_desktop::client::{ApiClient, BackendProcess, Signer};
+use rushdino_desktop::client::{ApiClient, BackendProcess, Credential, Signer};
 use rushdino_desktop::models::{
     ConversationSelection, ConversationSummary, ConversationUpdates, InputRequest, QuotaCredits,
     QuotaWindow, SubscriptionMetrics,
@@ -487,8 +487,7 @@ fn backend_starts_and_fetches_live_endpoints_with_a_retired_web_section() {
         };
         assert_eq!(health.status, "ok");
 
-        let api = ApiClient::new(backend.base_url.clone(), &backend.secret_hex)
-            .expect("valid backend secret");
+        let api = ApiClient::with_credential(backend.base_url.clone(), backend.credential.clone());
         let _agents = api.list_agents().await.expect("GET /api/agents");
         let face =
             serde_json::json!({ "shape": "triangle", "expression": "happy", "color": "red" });
@@ -504,6 +503,7 @@ fn backend_starts_and_fetches_live_endpoints_with_a_retired_web_section() {
         assert_eq!(missing.status_code, Some(404));
         let _spaces = api.list_spaces().await.expect("GET /api/spaces");
         space_round_trip(&api).await;
+        device_round_trip(&backend.base_url, &api, &backend.credential).await;
         let _profiles = api.list_profiles().await.expect("GET /api/profiles");
         let _config = api.get_config().await.expect("GET /api/config");
         let _creds = api.get_credentials().await.expect("GET /api/credentials");
@@ -536,6 +536,70 @@ fn backend_starts_and_fetches_live_endpoints_with_a_retired_web_section() {
         backend.stop();
     });
     drop(occupied_web);
+}
+
+/// Device keys against the real server: a connect code registers a new desktop once, the
+/// operator secret moves an old desktop to a key of its own, and revoking stops a key at once.
+async fn device_round_trip(base_url: &str, operator: &ApiClient, operator_credential: &Credential) {
+    use rushdino_desktop::client::pairing::{connect_with_code, register_device_key};
+
+    let made: serde_json::Value = operator
+        .post_json("/api/devices/connect-codes", Some(&serde_json::json!({})))
+        .await
+        .expect("POST /api/devices/connect-codes");
+    let token = made["token"].as_str().expect("a token").to_owned();
+
+    let connected = connect_with_code(base_url, &token, "Live laptop")
+        .await
+        .expect("a connect code registers this desktop");
+    assert!(connected.credential.is_device());
+    let laptop = ApiClient::with_credential(base_url, connected.credential.clone());
+    assert!(laptop.uses_device_key());
+    laptop
+        .get_config()
+        .await
+        .expect("the device key signs requests");
+    let reused = connect_with_code(base_url, &token, "Second laptop")
+        .await
+        .expect_err("a connect code works once");
+    assert!(reused.contains("connect code"), "{reused}");
+
+    let upgraded = register_device_key(base_url, operator_credential, "Old desktop")
+        .await
+        .expect("the operator secret registers a key");
+    let old_desktop = ApiClient::with_credential(base_url, upgraded);
+    old_desktop.get_config().await.expect("the new key works");
+
+    let listed = laptop
+        .get_json("/api/devices")
+        .await
+        .expect("GET /api/devices");
+    let devices = listed["devices"].as_array().expect("a device list");
+    assert_eq!(devices.len(), 2);
+    let laptop_id = devices
+        .iter()
+        .find(|d| d["current"] == serde_json::Value::Bool(true))
+        .and_then(|d| d["id"].as_str())
+        .expect("the caller is marked current")
+        .to_owned();
+
+    let _: serde_json::Value = operator
+        .post_json(
+            &format!("/api/devices/{laptop_id}/revoke"),
+            Some(&serde_json::json!({})),
+        )
+        .await
+        .expect("revoke the laptop");
+    let refused = laptop
+        .get_config()
+        .await
+        .expect_err("a revoked key stops working");
+    assert_eq!(refused.status_code, Some(401));
+    assert_eq!(refused.code.as_deref(), Some("device_unknown"));
+    old_desktop
+        .get_config()
+        .await
+        .expect("other devices keep working");
 }
 
 /// The folder Space routes as the Space screen and file windows call them, against the real

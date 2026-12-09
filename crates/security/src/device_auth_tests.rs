@@ -190,3 +190,15 @@ fn signature_vector_shared_with_the_desktop_signer() {
         "RD-ED25519 dev_00112233445566778899.1700000000.nonce.gVoe9EmcsH64gPkhNFR-utpoKbK6RcgnQkfPSSEYFawJZIWFTzeD4ByQ_EN_i12U0QHYowhkocHj8H4DrNNcAA"
     );
 }
+
+/// The registration proof the desktop sends with a connect code; the desktop pins it too.
+#[test]
+fn registration_vector_shared_with_the_desktop() {
+    let proof = sign_registration(&key(42), "abcdefghijklmnopqrstuvwxyz");
+    assert_eq!(
+        proof,
+        "PyaemoLcWKCO7A1ab9xLcf_QRTmPQMGaTqMmPvloDPVLqJETSU8XONf4IBgUbOaYTML8zI5jUhDlkCWbxW0xCQ"
+    );
+    let public_key = encode_public_key(&key(42).verifying_key());
+    assert!(verify_registration("abcdefghijklmnopqrstuvwxyz", &public_key, &proof).is_ok());
+}

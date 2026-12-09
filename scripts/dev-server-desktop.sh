@@ -220,6 +220,7 @@ if [[ "$PAIR_MODE" == "1" ]]; then
   unset RUSHDINO_URL RUSH_DINO_API_SECRET
   echo "[dev-server-desktop] Pair mode: enter $PAIR_TARGET_URL in RushDino Desktop"
   echo "[dev-server-desktop] Approve:   RUSHDINO_HOME=\"$PAIR_HOME\" \"$ROOT/target/debug/rushdino\" pair approve <CODE>"
+  echo "[dev-server-desktop] Or paste:  RUSHDINO_HOME=\"$PAIR_HOME\" \"$ROOT/target/debug/rushdino\" connect-code --url $PAIR_TARGET_URL"
   echo "[dev-server-desktop] Servers:   $RUSHDINO_DESKTOP_SERVERS_PATH"
 else
   echo "[dev-server-desktop] API:       $RUSHDINO_URL"

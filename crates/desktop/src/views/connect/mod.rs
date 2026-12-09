@@ -16,7 +16,9 @@ use gpui_component::{
 
 use gpui_kit_assets::IconName as KitIcon;
 
-use crate::client::pairing::{self, ActivePairing, PairingPollResult};
+use crate::client::connect_code::ConnectCode;
+use crate::client::discovery::{self, FoundServer};
+use crate::client::pairing::{self, ActivePairing, ConnectedServer, PairingPollResult};
 use crate::client::profiles::{ServerKind, ServerProfile, normalize_server_url};
 use crate::fonts::MONO_FONT_FAMILY;
 use crate::state::{AppState, ServerStatus};
@@ -55,19 +57,32 @@ enum PairPhase {
     Error(String),
 }
 
+/// Looking for RushDino servers on the tailnet.
+enum Discovery {
+    Idle,
+    Searching,
+    Found(Vec<FoundServer>),
+    Error(String),
+}
+
 pub struct ServerConnectView {
     app_state: Entity<AppState>,
     focus_handle: FocusHandle,
     page_scroll: ScrollHandle,
+    code_input: Entity<InputState>,
     url_input: Entity<InputState>,
     device_name_input: Entity<InputState>,
     phase: PairPhase,
+    discovery: Discovery,
+    /// A used connect code is cleared at the next render (clearing needs the window).
+    clear_code: bool,
     poll_task: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
 
 impl ServerConnectView {
     pub fn new(app_state: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let code_input = cx.new(|cx| InputState::new(window, cx).placeholder("rdc1-…"));
         let url_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("rushdino.tailnet.ts.net"));
         let env_device_name = pairing::default_device_name_from_env();
@@ -105,6 +120,29 @@ impl ServerConnectView {
             .detach();
         }
 
+        // A pasted code carries the server address: fill it in.
+        let code_sub = cx.subscribe_in(
+            &code_input,
+            window,
+            |this, input, event: &InputEvent, window, cx| match event {
+                InputEvent::PressEnter { .. } => this.start_pair(cx),
+                InputEvent::Change => {
+                    if matches!(this.phase, PairPhase::Error(_)) {
+                        this.phase = PairPhase::Idle;
+                    }
+                    let pasted = ConnectCode::parse(&input.read(cx).value());
+                    if let Some(url) = pasted.and_then(|code| code.url) {
+                        this.url_input.update(cx, |field, cx| {
+                            if field.value() != url {
+                                field.set_value(url, window, cx);
+                            }
+                        });
+                    }
+                    cx.notify();
+                }
+                _ => {}
+            },
+        );
         let url_sub = cx.subscribe(&url_input, |this, _, event: &InputEvent, cx| match event {
             InputEvent::PressEnter { .. } => this.start_pair(cx),
             InputEvent::Change if matches!(this.phase, PairPhase::Error(_)) => {
@@ -144,19 +182,47 @@ impl ServerConnectView {
             app_state,
             focus_handle: cx.focus_handle(),
             page_scroll: ScrollHandle::new(),
+            code_input,
             url_input,
             device_name_input,
             phase: PairPhase::Idle,
+            discovery: Discovery::Idle,
+            clear_code: false,
             poll_task: None,
-            _subscriptions: vec![url_sub, device_sub, state_sub],
+            _subscriptions: vec![code_sub, url_sub, device_sub, state_sub],
         }
     }
 
+    fn has_code(&self, cx: &Context<Self>) -> bool {
+        !self.code_input.read(cx).value().trim().is_empty()
+    }
+
+    /// With a connect code: registers this desktop's key at once. Without one: starts a
+    /// 6-character pairing that someone approves on the server.
     fn start_pair(&mut self, cx: &mut Context<Self>) {
         if matches!(self.phase, PairPhase::Starting | PairPhase::Waiting { .. }) {
             return;
         }
-        let raw_url = self.url_input.read(cx).value().to_string();
+        let raw_code = self.code_input.read(cx).value().to_string();
+        let code = if raw_code.trim().is_empty() {
+            None
+        } else {
+            match ConnectCode::parse(&raw_code) {
+                Some(code) => Some(code),
+                None => {
+                    self.phase = PairPhase::Error(
+                        "This connect code is incomplete. Copy the whole code from your server."
+                            .to_owned(),
+                    );
+                    cx.notify();
+                    return;
+                }
+            }
+        };
+        let raw_url = code
+            .as_ref()
+            .and_then(|code| code.url.clone())
+            .unwrap_or_else(|| self.url_input.read(cx).value().to_string());
         let base_url = match normalize_server_url(&raw_url) {
             Ok(url) => url,
             Err(message) => {
@@ -172,6 +238,34 @@ impl ServerConnectView {
         cx.notify();
 
         let runtime = self.app_state.read(cx).runtime().clone();
+        if let Some(code) = code {
+            cx.spawn(async move |this, cx| {
+                let (tx, rx) = tokio::sync::oneshot::channel();
+                let url = base_url.clone();
+                runtime.spawn(async move {
+                    let res = pairing::connect_with_code(&url, &code.token, &device_name).await;
+                    let _ = tx.send(res);
+                });
+                let Ok(result) = rx.await else {
+                    return;
+                };
+                let _ = this.update(cx, |view, cx| {
+                    view.phase = match result {
+                        Ok(connected) => match view.save_server(connected, base_url, cx) {
+                            Ok(()) => {
+                                view.clear_code = true;
+                                PairPhase::Idle
+                            }
+                            Err(err) => PairPhase::Error(err),
+                        },
+                        Err(message) => PairPhase::Error(message),
+                    };
+                    cx.notify();
+                });
+            })
+            .detach();
+            return;
+        }
         cx.spawn(async move |this, cx| {
             let (tx, rx) = tokio::sync::oneshot::channel();
             runtime.spawn(async move {
@@ -243,21 +337,10 @@ impl ServerConnectView {
                                 "Pairing code expired. Start a new pairing request.".to_owned(),
                             );
                         }
-                        Ok(PairingPollResult::Approved {
-                            api_secret,
-                            server_name,
-                            ..
-                        }) => {
+                        Ok(PairingPollResult::Approved(connected)) => {
                             done = true;
                             view.poll_task = None;
-                            let saved = view.app_state.update(cx, |state, cx| {
-                                state.complete_remote_pairing(
-                                    server_name,
-                                    active.base_url.clone(),
-                                    api_secret,
-                                    cx,
-                                )
-                            });
+                            let saved = view.save_server(connected, active.base_url.clone(), cx);
                             view.phase = match saved {
                                 Ok(()) => PairPhase::Idle,
                                 Err(err) => PairPhase::Error(err),
@@ -279,6 +362,48 @@ impl ServerConnectView {
         })
     }
 
+    fn save_server(
+        &self,
+        connected: ConnectedServer,
+        base_url: String,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        self.app_state.update(cx, |state, cx| {
+            state.complete_remote_pairing(
+                connected.server_name,
+                base_url,
+                &connected.credential,
+                cx,
+            )
+        })
+    }
+
+    fn find_servers(&mut self, cx: &mut Context<Self>) {
+        if matches!(self.discovery, Discovery::Searching) {
+            return;
+        }
+        self.discovery = Discovery::Searching;
+        cx.notify();
+        let runtime = self.app_state.read(cx).runtime().clone();
+        cx.spawn(async move |this, cx| {
+            let (tx, rx) = tokio::sync::oneshot::channel();
+            runtime.spawn(async move {
+                let _ = tx.send(discovery::find_tailnet_servers().await);
+            });
+            let Ok(result) = rx.await else {
+                return;
+            };
+            let _ = this.update(cx, |view, cx| {
+                view.discovery = match result {
+                    Ok(found) => Discovery::Found(found),
+                    Err(message) => Discovery::Error(message),
+                };
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     fn cancel_pair(&mut self, cx: &mut Context<Self>) {
         self.poll_task = None;
         self.phase = PairPhase::Idle;
@@ -296,7 +421,11 @@ impl ServerConnectView {
 }
 
 impl Render for ServerConnectView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if std::mem::take(&mut self.clear_code) {
+            self.code_input
+                .update(cx, |input, cx| input.set_value("", window, cx));
+        }
         let rush = *cx.rush_theme();
         let state = self.app_state.read(cx);
         let can_close = !matches!(state.server_status, ServerStatus::Unconfigured);
@@ -385,7 +514,7 @@ impl Render for ServerConnectView {
                                     .line_height(px(18.0))
                                     .text_color(rush.text_subtle)
                                     .child(
-                                        "Pair with your private server over Tailscale, or run RushDino locally on this computer.",
+                                        "Paste a connect code from your server, or run RushDino locally on this computer.",
                                     ),
                             ),
                     )
@@ -460,64 +589,156 @@ fn render_form_panel(
     rush: &RushTheme,
     cx: &mut Context<ServerConnectView>,
 ) -> gpui::AnyElement {
+    let with_code = view.has_code(cx);
     let pair_btn = primary_button("server-pair-start")
-        .label(if starting {
-            "Connecting…"
-        } else {
-            "Pair server"
+        .label(match (starting, with_code) {
+            (true, _) => "Connecting…",
+            (false, true) => "Connect",
+            (false, false) => "Pair server",
         })
         .disabled(starting)
         .on_click(cx.listener(|this, _, _, cx| this.start_pair(cx)));
+
+    let searching = matches!(view.discovery, Discovery::Searching);
+    let find_btn = ghost_button("server-find")
+        .label(if searching {
+            "Looking…"
+        } else {
+            "Find on tailnet"
+        })
+        .disabled(searching)
+        .on_click(cx.listener(|this, _, _, cx| this.find_servers(cx)));
 
     v_flex()
         .w_full()
         .p_4()
         .gap_3()
         .child(field_row(
-            "Server address",
-            field_control(Input::new(&view.url_input)),
+            "Connect code",
+            None,
+            field_control(Input::new(&view.code_input)),
             rush,
         ))
         .child(field_row(
+            "Server address",
+            Some(find_btn.into_any_element()),
+            field_control(Input::new(&view.url_input)),
+            rush,
+        ))
+        .children(render_discovery(view, rush, cx))
+        .child(field_row(
             "Device name",
+            None,
             field_control(Input::new(&view.device_name_input)),
             rush,
         ))
-        .when_some(error, |this, msg| {
-            this.child(
-                h_flex()
-                    .items_center()
-                    .gap_1p5()
-                    .child(
-                        Icon::new(IconName::CircleAlert)
-                            .small()
-                            .text_color(rush.danger),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .text_size(TYPE_MICRO)
-                            .text_color(rush.danger)
-                            .child(msg.to_owned()),
-                    ),
-            )
-        })
+        .when_some(error, |this, msg| this.child(error_line(msg, rush)))
         .child(
             h_flex()
                 .w_full()
                 .items_center()
                 .justify_between()
+                .gap_3()
                 .pt_1()
                 .child(
                     div()
+                        .flex_1()
+                        .min_w_0()
                         .text_size(TYPE_MICRO)
                         .text_color(rush.text_subtle)
-                        .child("Credentials are saved in your OS keychain."),
+                        .child(if with_code {
+                            "This computer gets its own key, kept in your OS keychain."
+                        } else {
+                            "No code? Pair, then approve the 6-character code on the server."
+                        }),
                 )
                 .child(pair_btn),
         )
         .into_any_element()
+}
+
+fn error_line(msg: &str, rush: &RushTheme) -> gpui::Div {
+    h_flex()
+        .items_center()
+        .gap_1p5()
+        .child(
+            Icon::new(IconName::CircleAlert)
+                .small()
+                .text_color(rush.danger),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .text_size(TYPE_MICRO)
+                .text_color(rush.danger)
+                .child(msg.to_owned()),
+        )
+}
+
+/// What looking on the tailnet found: each server fills in the address when picked.
+fn render_discovery(
+    view: &ServerConnectView,
+    rush: &RushTheme,
+    cx: &mut Context<ServerConnectView>,
+) -> Option<gpui::AnyElement> {
+    let note = |text: String, color| {
+        div()
+            .text_size(TYPE_MICRO)
+            .text_color(color)
+            .child(text)
+            .into_any_element()
+    };
+    match &view.discovery {
+        Discovery::Idle | Discovery::Searching => None,
+        Discovery::Error(message) => Some(error_line(message, rush).into_any_element()),
+        Discovery::Found(found) if found.is_empty() => Some(note(
+            "No RushDino server answered on your tailnet.".to_owned(),
+            rush.text_subtle,
+        )),
+        Discovery::Found(found) => Some(
+            v_flex()
+                .w_full()
+                .gap_0p5()
+                .children(found.iter().enumerate().map(|(idx, server)| {
+                    let url = server.url.clone();
+                    h_flex()
+                        .id(("server-found", idx))
+                        .w_full()
+                        .px_2()
+                        .py_1p5()
+                        .gap_2()
+                        .items_center()
+                        .rounded(crate::theme::RADIUS_MD)
+                        .cursor_pointer()
+                        .hover(|s| s.bg(rush.fill))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.url_input
+                                .update(cx, |input, cx| input.set_value(url.clone(), window, cx));
+                            this.discovery = Discovery::Idle;
+                            cx.notify();
+                        }))
+                        .child(
+                            div()
+                                .text_size(TYPE_SECONDARY)
+                                .text_color(rush.text)
+                                .child(server.name.clone()),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .font_family(MONO_FONT_FAMILY)
+                                .text_size(TYPE_MICRO)
+                                .text_color(rush.text_subtle)
+                                .child(server.url.clone()),
+                        )
+                        .into_any_element()
+                }))
+                .into_any_element(),
+        ),
+    }
 }
 
 fn render_waiting_panel(
@@ -602,6 +823,12 @@ fn render_waiting_panel(
                         .text_size(TYPE_MICRO)
                         .text_color(rush.text)
                         .child(approve_cmd),
+                )
+                .child(
+                    div()
+                        .text_size(TYPE_MICRO)
+                        .text_color(rush.text_subtle)
+                        .child("Or approve it in Settings › Devices on a desktop that is already connected."),
                 ),
         )
         .child(
@@ -798,15 +1025,27 @@ fn render_local_group(
         .child(grouped_list([row], rush))
 }
 
-fn field_row(label: &'static str, input: impl IntoElement, rush: &RushTheme) -> gpui::Div {
+fn field_row(
+    label: &'static str,
+    trailing: Option<gpui::AnyElement>,
+    input: impl IntoElement,
+    rush: &RushTheme,
+) -> gpui::Div {
     v_flex()
         .w_full()
         .gap_1()
         .child(
-            div()
-                .text_size(TYPE_MICRO)
-                .text_color(rush.text_muted)
-                .child(label),
+            h_flex()
+                .w_full()
+                .items_center()
+                .justify_between()
+                .child(
+                    div()
+                        .text_size(TYPE_MICRO)
+                        .text_color(rush.text_muted)
+                        .child(label),
+                )
+                .children(trailing),
         )
         .child(input)
 }

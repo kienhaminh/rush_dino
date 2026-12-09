@@ -30,18 +30,25 @@ Then in the service settings:
 | `TS_AUTHKEY` | First boot | Tailscale auth key; ignored once the node is logged in |
 | `TS_HOSTNAME` | Recommended | Tailnet name, e.g. `rushdino-cloud` → `https://rushdino-cloud.<tailnet>.ts.net` (default `rushdino`) |
 | `TAILSCALE_ENABLED` | Default `true` | `false` serves only `127.0.0.1` inside the container (local testing) |
+| `RUSHDINO_SETUP_CODE` | Recommended | A one-time connect token for the first desktop; a template fills it with `${{secret()}}`. Accepted once at start; stays used after restarts |
 | `LITESTREAM_REPLICA_URL` | Optional | S3 / Railway Bucket URL (e.g. `s3://my-bucket/rushdino/data.db`) for continuous SQLite backup |
 | `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` / `AWS_ENDPOINT_URL_S3` | With Litestream | Credentials for the bucket |
 
 The image already sets `RUSHDINO_HOME=/data/rushdino`, `HOME=/data/home` and `RUSHDINO_BACKUP_BEFORE_MIGRATIONS=1`: before a new version migrates the database, the server copies it to `/data/rushdino/data.db.pre-migrate-<time>` and keeps the newest three copies.
 
-## 3. Pair RushDino Desktop
+## 3. Connect RushDino Desktop
 
-1. On a computer in the same tailnet, open **RushDino Desktop** and add `https://<TS_HOSTNAME>.<tailnet>.ts.net`. The app shows a short code (for example `K7M-9P2`).
-2. Approve it on the server:
-   ```bash
-   railway ssh -- rushdino pair approve K7M-9P2
-   ```
+On a computer in the same tailnet, open **RushDino Desktop**:
+
+- **With `RUSHDINO_SETUP_CODE`:** paste its value as the connect code, enter `https://<TS_HOSTNAME>.<tailnet>.ts.net` (or press **Find on tailnet**) and press **Connect**.
+- **Any later computer:** make a code that carries the address and paste only that:
+  ```bash
+  railway ssh -- rushdino connect-code
+  ```
+  or use Settings › Devices › Make code on a desktop that is already connected.
+- **Without a code:** enter the address and press **Pair server**, then approve the short code it shows (for example `K7M-9P2`) with `railway ssh -- rushdino pair approve K7M-9P2` or in Settings › Devices on a connected desktop.
+
+Each desktop gets its own key; `railway ssh -- rushdino devices list` shows them and `rushdino devices revoke <id>` stops one at once.
 
 To check the setup from inside the service: `railway ssh -- rushdino doctor --remote`.
 
@@ -51,7 +58,7 @@ Bot shells run under Linux Landlock, which keeps the runtime home's credentials,
 
 ## 5. Railway template
 
-To publish a one-click template from the dashboard, use the settings above: source image `ghcr.io/kienhaminh/rushdino-server:dev`, a volume at `/data`, public networking off, and the variables `TS_AUTHKEY` (asked from the person deploying) and `TS_HOSTNAME` (default `rushdino`).
+To publish a one-click template from the dashboard, use the settings above: source image `ghcr.io/kienhaminh/rushdino-server:dev`, a volume at `/data`, public networking off, and the variables `TS_AUTHKEY` (asked from the person deploying), `TS_HOSTNAME` (default `rushdino`) and `RUSHDINO_SETUP_CODE` = `${{secret(32, "abcdefghijklmnopqrstuvwxyz234567")}}` (a random one-time connect token).
 
 ## 6. Local Docker
 
@@ -64,5 +71,5 @@ docker run --rm --name rushdino-dev \
   -e RUSHDINO_HOST=0.0.0.0 \
   -v rushdino-dev-data:/data \
   ghcr.io/kienhaminh/rushdino-server:dev
-docker exec rushdino-dev rushdino pair approve <CODE>
+docker exec rushdino-dev rushdino connect-code --url http://127.0.0.1:28847
 ```

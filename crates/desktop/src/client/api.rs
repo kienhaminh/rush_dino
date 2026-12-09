@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use thiserror::Error;
 use tokio::sync::mpsc;
 
-use crate::client::signer::Signer;
+use crate::client::credential::Credential;
 use crate::models::{
     AgentListResponse, AgentSetupPatch, AgentSummary, AttentionResponse, AvailableModel,
     BotTaskListResponse, BotTelegramStatus, ChatSteering, CliProviderStatus,
@@ -124,14 +124,20 @@ impl ApiError {
 #[derive(Debug, Clone)]
 pub struct ApiClient {
     pub base_url: String,
-    secret: Vec<u8>,
+    credential: Credential,
     client: Client,
     sse_client: Client,
 }
 
 impl ApiClient {
+    /// A client signing with the operator HMAC secret in hex.
     pub fn new(base_url: impl Into<String>, secret_hex: &str) -> Result<Self, ApiError> {
-        let secret = Signer::decode_hex(secret_hex).map_err(|e| ApiError::new(e, None, None))?;
+        let credential =
+            Credential::operator_hex(secret_hex).map_err(|e| ApiError::new(e, None, None))?;
+        Ok(Self::with_credential(base_url, credential))
+    }
+
+    pub fn with_credential(base_url: impl Into<String>, credential: Credential) -> Self {
         let client = Client::builder()
             .timeout(Duration::from_secs(30))
             .build()
@@ -140,16 +146,21 @@ impl ApiClient {
             .connect_timeout(Duration::from_secs(10))
             .build()
             .expect("reqwest sse client construction failed");
-        Ok(Self {
+        Self {
             base_url: base_url.into().trim_end_matches('/').to_owned(),
-            secret,
+            credential,
             client,
             sse_client,
-        })
+        }
+    }
+
+    /// Whether requests carry this desktop's own device key (not the operator secret).
+    pub fn uses_device_key(&self) -> bool {
+        self.credential.is_device()
     }
 
     pub fn authorization(&self, method: &str, path: &str, body: &[u8]) -> String {
-        Signer::authorization(&self.secret, method, path, body)
+        self.credential.authorization(method, path, body)
     }
 
     pub fn path_segment(value: &str) -> String {

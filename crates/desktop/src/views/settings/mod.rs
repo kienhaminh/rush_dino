@@ -1,5 +1,6 @@
 mod components;
 mod connectors;
+mod devices;
 mod general;
 mod providers;
 #[cfg(feature = "visual-snapshot")]
@@ -89,6 +90,9 @@ pub struct SettingsView {
     // General -> Connectors (`None` until the first load)
     pub(crate) connectors: Option<Result<Vec<connectors::Connector>, String>>,
     pub(crate) connectors_loading: bool,
+
+    // Devices (remote servers only)
+    pub(crate) devices: devices::DevicesState,
 
     // General -> Updates
     pub(crate) update_status: Option<UpdateStatusSnapshot>,
@@ -193,6 +197,7 @@ impl SettingsView {
             config_error: None,
             connectors: None,
             connectors_loading: false,
+            devices: Default::default(),
             update_status: None,
             update_busy: false,
             update_feedback: None,
@@ -222,6 +227,7 @@ impl SettingsView {
             view.reload_all(cx);
         }
         view.start_connectors_refresh(cx);
+        view.start_devices_refresh(cx);
 
         #[cfg(feature = "visual-snapshot")]
         if let Some(fixture) = snapshot::current() {
@@ -239,6 +245,18 @@ impl SettingsView {
             if let Some(update_status) = fixture.update_status {
                 view.update_status = Some(update_status);
             }
+            if let Some(devices) = fixture.devices {
+                view.devices.list = Some(devices::parse_devices(&devices));
+            }
+            if let Some(requests) = fixture.pair_requests {
+                view.devices.requests = devices::parse_pair_requests(&requests);
+            }
+            view.devices.new_code = fixture.connect_code.map(|code| devices::NewConnectCode {
+                code,
+                made_at: std::time::Instant::now(),
+                expires_in_secs: 900,
+                copied: false,
+            });
         }
 
         view
@@ -289,6 +307,7 @@ impl SettingsView {
         self.config_error = None;
         self.connectors = None;
         self.connectors_loading = false;
+        self.devices = Default::default();
         self.update_status = None;
         self.update_busy = false;
         self.update_feedback = None;
@@ -309,6 +328,9 @@ impl SettingsView {
         self.loading_data = true;
         self.cli_providers_loading = true;
         self.refresh_connectors(cx);
+        if devices::devices_visible(self.app_state.read(cx)) {
+            self.refresh_devices(cx);
+        }
 
         let fast_api = api.clone();
         self.spawn_api(
@@ -760,15 +782,17 @@ impl Render for SettingsView {
                 .when(selected, |this| this.bg(rush.selection))
                 .when(!selected, |this| this.hover(|s| s.bg(rush.fill)))
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    if kind == SettingsSectionKind::General {
-                        this.refresh_connectors(cx);
+                    match kind {
+                        SettingsSectionKind::General => this.refresh_connectors(cx),
+                        SettingsSectionKind::Devices => this.refresh_devices(cx),
+                        _ => {}
                     }
                     this.app_state.update(cx, |s, cx| {
                         s.navigate_settings(kind, cx);
                         match kind {
                             SettingsSectionKind::General => s.refresh_capabilities(cx),
                             SettingsSectionKind::Providers => s.refresh_usage(cx),
-                            SettingsSectionKind::Metrics => {}
+                            SettingsSectionKind::Metrics | SettingsSectionKind::Devices => {}
                         }
                     });
                     cx.notify();
@@ -794,6 +818,8 @@ impl Render for SettingsView {
         let general_selected = active_section == SettingsSectionKind::General;
         let providers_selected = active_section == SettingsSectionKind::Providers;
         let metrics_selected = active_section == SettingsSectionKind::Metrics;
+        let devices_selected = active_section == SettingsSectionKind::Devices;
+        let show_devices = devices::devices_visible(self.app_state.read(cx));
 
         // Header row, "Settings" title (36px), then a flat list of 34px nav rows.
         let nav_list = v_flex()
@@ -843,7 +869,23 @@ impl Render for SettingsView {
                     })
                     .into_any_element(),
                 false,
-            ));
+            ))
+            .when(show_devices, |list| {
+                list.child(nav_row(
+                    "settings-nav-devices",
+                    SettingsSectionKind::Devices,
+                    "Devices",
+                    Icon::new(KitIcon::MonitorSmartphone)
+                        .size(px(16.0))
+                        .text_color(if devices_selected {
+                            rush.text
+                        } else {
+                            rush.icon
+                        })
+                        .into_any_element(),
+                    false,
+                ))
+            });
 
         let sidebar = v_flex()
             .id("settings-subnav")
@@ -869,6 +911,7 @@ impl Render for SettingsView {
             SettingsSectionKind::General => general::render_general_section(self, &rush, cx),
             SettingsSectionKind::Providers => providers::render_providers_section(self, &rush, cx),
             SettingsSectionKind::Metrics => self.metrics.clone().into_any_element(),
+            SettingsSectionKind::Devices => devices::render_devices_section(self, &rush, cx),
         };
 
         #[cfg(feature = "visual-snapshot")]
