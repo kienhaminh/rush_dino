@@ -242,11 +242,20 @@ fn generated_secrets() -> std::sync::MutexGuard<'static, std::collections::HashS
 }
 
 /// A localhost port nothing listens on right now.
+/// A port nothing listens on yet. Tests run in parallel and the OS can hand a just-released
+/// port out again, so a port is never returned twice in one test process.
 pub fn free_port() -> u16 {
-    std::net::TcpListener::bind("127.0.0.1:0")
-        .and_then(|listener| listener.local_addr())
-        .expect("find a free port")
-        .port()
+    static HANDED_OUT: std::sync::Mutex<std::collections::BTreeSet<u16>> =
+        std::sync::Mutex::new(std::collections::BTreeSet::new());
+    loop {
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .and_then(|listener| listener.local_addr())
+            .expect("find a free port")
+            .port();
+        if HANDED_OUT.lock().expect("ports").insert(port) {
+            return port;
+        }
+    }
 }
 
 pub async fn build_test_app_with_openrouter_oauth_endpoint(

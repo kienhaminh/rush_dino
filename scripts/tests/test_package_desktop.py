@@ -224,7 +224,11 @@ class WorkflowSecurityAndStructureTests(unittest.TestCase):
                 set(jobs["publish"]["needs"]),
                 {"build", "build-desktop", "verify", "verify-desktop"},
             )
-            self.assertEqual(set(jobs["publish-docker"]["needs"]), {"build", "verify"})
+            # Docker images publish only after the draft release is verified and promoted.
+            self.assertEqual(
+                set(jobs["publish-docker"]["needs"]),
+                {"build", "verify", "promote-release"},
+            )
 
             self.assertIn("desktop", ci["jobs"])
             self.assertEqual(

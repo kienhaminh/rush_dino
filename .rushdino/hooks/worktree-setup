@@ -1,10 +1,12 @@
 #!/bin/sh
 # Prepares a RushDino worktree (scripts/worktree/setup.sh): reuses the main checkout's build
-# output through APFS copy-on-write.
+# output (workspace and desktop) through APFS copy-on-write.
 set -eu
 source_root="${RUSHDINO_WORKTREE_SOURCE:?run by scripts/worktree/setup.sh}"
 
-if [ -d "$source_root/target" ] && [ ! -e target ]; then
-  cp -c -R "$source_root/target" target \
-    || echo "worktree-setup: no copy-on-write here; target/ builds from scratch" >&2
-fi
+for dir in target crates/desktop/target; do
+  if [ -d "$source_root/$dir" ] && [ ! -e "$dir" ]; then
+    cp -c -R "$source_root/$dir" "$dir" \
+      || echo "worktree-setup: no copy-on-write here; $dir builds from scratch" >&2
+  fi
+done

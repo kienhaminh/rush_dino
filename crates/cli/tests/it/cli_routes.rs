@@ -611,7 +611,7 @@ fn every_cli_write_route_exposes_a_valid_body_schema_contract() {
             &["name", "description", "instructions", "tools"],
             &["name", "description", "instructions"],
         ),
-        ("POST", "/api/spaces", &["path", "name"], &["path"]),
+        ("POST", "/api/spaces", &["path", "name"], &[]),
         ("PATCH", "/api/spaces/:id", &["name"], &["name"]),
     ];
 

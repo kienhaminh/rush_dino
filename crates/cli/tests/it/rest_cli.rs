@@ -308,7 +308,8 @@ async fn unified_run_cli_supports_start_idempotency_get_wait_list_and_abort() {
 async fn routine_channel_profile_space_and_session_reset_cli_work() {
     let home = tempfile::tempdir().expect("home");
     let port = free_port();
-    let config = write_home(home.path(), port, SECRET, None);
+    // `routine run` admits a turn, which needs a chat model; port 9 refuses, so no model runs.
+    let config = write_home(home.path(), port, SECRET, Some("http://127.0.0.1:9"));
     let server = start_server(home.path(), config).await;
 
     // `routine` CRUD + run + runs
