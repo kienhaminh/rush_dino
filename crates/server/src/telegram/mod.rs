@@ -1,9 +1,13 @@
 //! Per-bot Telegram Bot API connection, one-time DM pairing, and background long-polling.
 
 mod client;
+mod media;
+mod media_types;
+pub(crate) use media_types::{TelegramMedia, TelegramMediaKind, TelegramMediaSource};
 mod pairing;
 mod polling;
 mod reconcile;
+mod typing;
 
 use std::{
     collections::{HashMap, HashSet},
@@ -373,7 +377,7 @@ impl ChannelPlatform for TelegramManager {
 
     fn format_hint(&self) -> String {
         format!(
-            "Telegram. Plain text, no Markdown rendering; at most {} characters per message, longer answers are split.",
+            "Telegram. Text is plain and longer answers split at {} characters. Use channel_send to send native media.",
             self.max_message_len()
         )
     }
@@ -403,6 +407,48 @@ impl ChannelPlatform for TelegramManager {
         self.send_to_classified(&token, target, text)
             .await
             .map(|id| id.map(|value| value.to_string()))
+    }
+
+    async fn deliver_media(
+        &self,
+        bot_id: &str,
+        chat_id: &str,
+        thread_id: &str,
+        reply_to: Option<&str>,
+        media: TelegramMedia,
+        caption: &str,
+    ) -> std::result::Result<Option<String>, DeliveryError> {
+        let token = self
+            .get_bot_token(bot_id)
+            .map_err(|_| {
+                DeliveryError::Permanent("could not load Telegram credentials".to_owned())
+            })?
+            .ok_or_else(|| {
+                DeliveryError::Permanent(format!("bot '{bot_id}' has no Telegram account"))
+            })?;
+        let chat_id = chat_id
+            .parse::<i64>()
+            .ok()
+            .filter(|id| *id != 0)
+            .ok_or_else(|| DeliveryError::Permanent("invalid Telegram chat id".to_owned()))?;
+        let target = client::TelegramTarget {
+            chat_id,
+            thread_id: thread_id.parse::<i64>().ok(),
+            reply_to: reply_to.and_then(|id| id.parse::<i64>().ok()),
+        };
+        self.send_media(&token, target, media, caption)
+            .await
+            .map(|id| Some(id.to_string()))
+    }
+
+    fn telegram_account_id(&self, bot_id: &str) -> Option<u64> {
+        let token = self.get_bot_token(bot_id).ok()??;
+        token
+            .split_once(':')?
+            .0
+            .parse::<u64>()
+            .ok()
+            .filter(|id| *id > 0)
     }
 
     async fn set_message_reaction(

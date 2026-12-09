@@ -1,22 +1,30 @@
+//! The deprecated HTTP+SSE transport (MCP 2024-11-05): a GET stream that names a message
+//! endpoint, JSON-RPC requests POSTed there, and every response delivered on the stream.
+
 use std::{
     collections::HashMap,
     sync::{
         atomic::{AtomicU64, Ordering},
         Arc, Mutex,
     },
-    time::Duration,
 };
 
 use serde_json::{json, Value};
 use tokio::sync::oneshot;
 use tracing::debug;
 
-use rushdino_common::{AppError, McpServerConfig, ProviderFailure};
+use rushdino_common::{AppError, McpServerConfig};
 
-use super::sse::SseReader;
+use super::{
+    client::{
+        http_failure, parse_tools, tool_call_text, McpDiscoveredTool, CLIENT_NAME, MAX_LIST_PAGES,
+        MCP_CALL_TIMEOUT, MCP_POST_TIMEOUT,
+    },
+    sse::SseReader,
+};
 
-const MCP_CALL_TIMEOUT: Duration = Duration::from_secs(60);
-const MCP_POST_TIMEOUT: Duration = Duration::from_secs(30);
+/// The only version this transport was ever defined for.
+const PROTOCOL_VERSION: &str = "2024-11-05";
 
 pub(super) enum SessionCallError {
     SessionClosed,
@@ -87,7 +95,7 @@ impl McpSession {
             &self.client,
             &self.message_endpoint,
             self.auth_header.as_deref(),
-            id,
+            Some(id),
             "tools/call",
             json!({ "name": tool_name, "arguments": arguments }),
         )
@@ -138,15 +146,6 @@ impl McpSession {
     }
 }
 
-/// A single tool discovered from a remote MCP server.
-#[derive(Clone)]
-pub(super) struct McpDiscoveredTool {
-    pub(super) name: String,
-    pub(super) description: String,
-    /// JSON Schema for the tool parameters.
-    pub(super) parameters: Value,
-}
-
 /// Given the SSE URL and the endpoint path/URL returned in the `endpoint` event,
 /// resolve the full message endpoint URL via [`url::Url::join`].
 fn resolve_message_endpoint(sse_url: &str, path: &str) -> String {
@@ -158,21 +157,23 @@ fn resolve_message_endpoint(sse_url: &str, path: &str) -> String {
     format!("{}{}", sse_url.trim_end_matches("/sse"), path)
 }
 
-/// POST a JSON-RPC request to `endpoint`.
+/// POST a JSON-RPC message to `endpoint`; `id: None` sends a notification.
 async fn post_jsonrpc(
     client: &reqwest::Client,
     endpoint: &str,
     auth_header: Option<&str>,
-    id: u64,
+    id: Option<u64>,
     method: &str,
     params: Value,
 ) -> anyhow::Result<()> {
-    let body = json!({
+    let mut body = json!({
         "jsonrpc": "2.0",
-        "id": id,
         "method": method,
         "params": params,
     });
+    if let Some(id) = id {
+        body["id"] = json!(id);
+    }
 
     let mut req = client.post(endpoint).timeout(MCP_POST_TIMEOUT).json(&body);
     if let Some(auth) = auth_header {
@@ -184,22 +185,6 @@ async fn post_jsonrpc(
         return Err(http_failure(resp).await);
     }
     Ok(())
-}
-
-/// A non-success MCP response as a typed failure, so tool errors carry its kind.
-async fn http_failure(resp: reqwest::Response) -> anyhow::Error {
-    let status = resp.status();
-    let body: String = tokio::time::timeout(Duration::from_secs(10), resp.text())
-        .await
-        .ok()
-        .and_then(|res| res.ok())
-        .unwrap_or_default()
-        .chars()
-        .take(300)
-        .collect();
-    anyhow::Error::new(AppError::ProviderFailed(ProviderFailure::http(
-        status, &body,
-    )))
 }
 
 /// Opens an SSE stream, resolves its message endpoint, and completes the JSON-RPC `initialize`
@@ -248,16 +233,25 @@ async fn connect_and_initialize(
         client,
         &message_endpoint,
         auth_header,
-        1,
+        Some(1),
         "initialize",
         json!({
-            "protocolVersion": "2024-11-05",
+            "protocolVersion": PROTOCOL_VERSION,
             "capabilities": {},
-            "clientInfo": { "name": "rushdino", "version": "0.1" }
+            "clientInfo": { "name": CLIENT_NAME, "version": env!("CARGO_PKG_VERSION") }
         }),
     )
     .await?;
     sse.wait_for_id(1).await?;
+    post_jsonrpc(
+        client,
+        &message_endpoint,
+        auth_header,
+        None,
+        "notifications/initialized",
+        json!({}),
+    )
+    .await?;
 
     Ok((sse, message_endpoint))
 }
@@ -268,85 +262,57 @@ async fn connect_and_initialize(
 pub(super) async fn discover_tools(
     client: &reqwest::Client,
     config: &McpServerConfig,
+    auth_header: Option<String>,
 ) -> anyhow::Result<(Vec<McpDiscoveredTool>, SseReader, Arc<McpSession>)> {
     let (mut sse, message_endpoint) =
-        connect_and_initialize(client, &config.url, config.auth_header.as_deref()).await?;
+        connect_and_initialize(client, &config.url, auth_header.as_deref()).await?;
 
-    // Send tools/list
-    post_jsonrpc(
-        client,
-        &message_endpoint,
-        config.auth_header.as_deref(),
-        2,
-        "tools/list",
-        json!({}),
-    )
-    .await?;
+    let mut listed = Vec::new();
+    let mut cursor: Option<String> = None;
+    let mut id = 2;
+    for _ in 0..MAX_LIST_PAGES {
+        let params = cursor.map_or_else(|| json!({}), |cursor| json!({ "cursor": cursor }));
+        post_jsonrpc(
+            client,
+            &message_endpoint,
+            auth_header.as_deref(),
+            Some(id),
+            "tools/list",
+            params,
+        )
+        .await?;
+        let page = sse.wait_for_id(id).await?;
+        id += 1;
+        if let Some(error) = page.get("error") {
+            return Err(anyhow::anyhow!("MCP JSON-RPC error: {error}"));
+        }
+        let result = page.get("result").cloned().unwrap_or(Value::Null);
+        let tools = result
+            .get("tools")
+            .and_then(Value::as_array)
+            .ok_or_else(|| anyhow::anyhow!("Unexpected tools/list response shape: {page}"))?;
+        listed.extend(tools.iter().cloned());
+        cursor = result
+            .get("nextCursor")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        if cursor.is_none() {
+            break;
+        }
+    }
 
-    // Wait for tools/list response (id=2)
-    let tools_resp = sse.wait_for_id(2).await?;
-
-    // Parse: {"result": {"tools": [{"name": "...", "description": "...", "inputSchema": {...}}]}}
-    let tools_arr = tools_resp
-        .get("result")
-        .and_then(|r| r.get("tools"))
-        .and_then(|t| t.as_array())
-        .ok_or_else(|| anyhow::anyhow!("Unexpected tools/list response shape: {tools_resp}"))?;
-
-    let tools = tools_arr
-        .iter()
-        .filter_map(|tool| {
-            let name = tool.get("name")?.as_str()?.to_owned();
-            let description = tool
-                .get("description")
-                .and_then(|d| d.as_str())
-                .unwrap_or("")
-                .to_owned();
-            // MCP uses `inputSchema` for the JSON Schema
-            let parameters = tool
-                .get("inputSchema")
-                .cloned()
-                .unwrap_or_else(|| json!({"type": "object", "properties": {}}));
-            Some(McpDiscoveredTool {
-                name,
-                description,
-                parameters,
-            })
-        })
-        .collect();
-
-    let session = McpSession::new(
-        client.clone(),
-        message_endpoint,
-        config.auth_header.clone(),
-        3,
-    );
-    Ok((tools, sse, session))
+    let session = McpSession::new(client.clone(), message_endpoint, auth_header, id);
+    Ok((parse_tools(&config.name, &listed, false), sse, session))
 }
 
 fn parse_tool_call_response(call_resp: Value) -> anyhow::Result<String> {
     if let Some(error) = call_resp.get("error") {
         return Err(anyhow::anyhow!("MCP JSON-RPC error: {error}"));
     }
-
-    // Parse result: {"result": {"content": [{"type": "text", "text": "..."}]}}
-    let content = call_resp
+    let result = call_resp
         .get("result")
-        .and_then(|r| r.get("content"))
-        .and_then(|c| c.as_array())
         .ok_or_else(|| anyhow::anyhow!("Unexpected tools/call response: {call_resp}"))?;
-
-    let text = content
-        .iter()
-        .filter(|item| item.get("type").and_then(|t| t.as_str()) == Some("text"))
-        .filter_map(|item| item.get("text").and_then(|t| t.as_str()))
-        .collect::<Vec<_>>()
-        .join("\n");
-
-    if call_resp.pointer("/result/isError") == Some(&Value::Bool(true)) {
-        return Err(anyhow::anyhow!("the MCP server reported an error: {text}"));
-    }
-    Ok(text)
+    tool_call_text(result)
 }
 
 /// Fallback: execute a single MCP tool call on a fresh SSE connection.
@@ -364,7 +330,7 @@ pub(super) async fn call_mcp_tool(
         client,
         &message_endpoint,
         auth_header,
-        2,
+        Some(2),
         "tools/call",
         json!({ "name": tool_name, "arguments": arguments }),
     )

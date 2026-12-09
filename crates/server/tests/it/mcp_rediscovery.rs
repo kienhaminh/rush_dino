@@ -276,6 +276,7 @@ async fn mcp_tool_set_changes_are_picked_up_live() {
         name: "probe".to_owned(),
         url: format!("{mcp_base}/sse"),
         auth_header: None,
+        ..Default::default()
     }];
     let mut credentials = CredentialsConfig {
         api_secret: Some(SECRET.to_owned()),

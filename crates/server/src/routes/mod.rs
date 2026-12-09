@@ -6,6 +6,7 @@ pub mod channels;
 pub mod chat;
 pub(crate) mod common;
 pub mod config;
+pub mod connectors;
 pub mod conversations;
 pub mod devices;
 pub mod dictation;

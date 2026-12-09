@@ -17,7 +17,6 @@ use super::components::{
     DotTone, inline_feedback, neutral_chip, page_header, segmented_control, settings_group,
     settings_row, settings_row_with_leading, soft_button, status_line,
 };
-use super::connectors::render_connectors_group;
 
 pub fn extract_port_from_url(url: &str) -> Option<u16> {
     let after_scheme = url.split("://").nth(1).unwrap_or(url);
@@ -398,7 +397,6 @@ pub fn render_general_section(
         .child(page_header("General", rush))
         .child(server_group)
         .child(updates_group)
-        .child(render_connectors_group(view, rush))
         .child(clis_group)
         .child(appearance_group)
         .child(developer_group)

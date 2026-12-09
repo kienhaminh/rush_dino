@@ -1,7 +1,6 @@
 pub mod background_process;
 pub mod bash;
 pub mod channel_delivery;
-pub mod channel_send;
 pub mod file_edit;
 pub mod file_read;
 pub mod file_write;
@@ -44,7 +43,6 @@ use crate::{
 use background_process::BackgroundProcessTool;
 use bash::ShellExecTool;
 use channel_delivery::ChannelDeliveryTool;
-use channel_send::ChannelSendTool;
 use file_edit::FileEditTool;
 use file_read::FileReadTool;
 use file_write::FileWriteTool;
@@ -138,7 +136,6 @@ impl ToolContributor for BuiltinToolContributor {
                 UpdatePlanTool::new(self.pool.clone())
                     .with_commit_notifier(self.commit_notifier.clone()),
             ),
-            Arc::new(ChannelSendTool::new(self.pool.clone())),
             Arc::new(ChannelDeliveryTool::new(self.pool.clone())),
             Arc::new(MessageAgentTool::new(
                 self.message_store.clone(),
@@ -210,9 +207,8 @@ mod tests {
 
     use super::{
         background_process::BackgroundProcessArgs, bash::ShellExecArgs,
-        channel_delivery::ChannelDeliveryArgs, channel_send::ChannelSendArgs,
-        file_edit::FileEditArgs, file_read::FileReadArgs, file_write::FileWriteArgs,
-        generate_image::GenerateImageArgs, glob_search::GlobSearchArgs,
+        channel_delivery::ChannelDeliveryArgs, file_edit::FileEditArgs, file_read::FileReadArgs,
+        file_write::FileWriteArgs, generate_image::GenerateImageArgs, glob_search::GlobSearchArgs,
         grep_search::GrepSearchArgs, memory::MemoryArgs, message_agent::MessageAgentArgs,
         request_user_input::RequestUserInputArgs, routines::RoutinesArgs,
         send_message::SendUserArgs, skill_load::SkillLoadArgs, skill_search::SkillSearchArgs,
@@ -233,7 +229,7 @@ mod tests {
 
     #[test]
     fn builtin_tool_schemas_are_normalized() {
-        let schemas: [(&str, Value); 22] = [
+        let schemas = [
             ("read", schema_for_type::<FileReadArgs>()),
             ("write", schema_for_type::<FileWriteArgs>()),
             ("edit", schema_for_type::<FileEditArgs>()),
@@ -250,7 +246,6 @@ mod tests {
             ("skill_load", schema_for_type::<SkillLoadArgs>()),
             ("skill_search", schema_for_type::<SkillSearchArgs>()),
             ("send_user", schema_for_type::<SendUserArgs>()),
-            ("channel_send", schema_for_type::<ChannelSendArgs>()),
             ("channel_delivery", schema_for_type::<ChannelDeliveryArgs>()),
             (
                 "request_user_input",
@@ -269,7 +264,7 @@ mod tests {
         }
 
         // Regression check: `request_user_input` must never expose `secret` in its schema.
-        let rui_json = serde_json::to_string(&schemas[14].1).unwrap();
+        let rui_json = schema_for_type::<RequestUserInputArgs>().to_string();
         assert!(!rui_json.contains("\"secret\""), "{rui_json}");
     }
 }

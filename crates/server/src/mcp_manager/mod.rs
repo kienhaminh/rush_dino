@@ -1,19 +1,27 @@
-//! McpManager: connects to external MCP servers via HTTP/SSE, discovers their tools,
-//! and registers them into the agent ToolRegistry as callable tools.
+//! McpManager: connects to external MCP servers, discovers their tools, and registers them
+//! into the agent ToolRegistry as callable tools.
 //!
-//! Protocol flow per server:
-//!   1. GET <sse_url>  (Accept: text/event-stream)
-//!   2. Wait for SSE event `event: endpoint` -> `data: /messages?sessionId=xxx`
-//!   3. Build full message endpoint URL
-//!   4. POST JSON-RPC initialize (id=1)
-//!   5. Wait for SSE response with id=1
-//!   6. POST JSON-RPC tools/list (id=2)
-//!   7. Wait for SSE response with id=2, parse tool list
-//!   8. Keep the stream open; `notifications/tools/list_changed` restarts at 1,
-//!      and a closed stream is retried with backoff
+//! A server URL may speak any MCP revision (see [`client`]): stateless Streamable HTTP
+//! (2026-07-28), Streamable HTTP with sessions (2025-03-26 to 2025-11-25), or the deprecated
+//! HTTP+SSE transport (2024-11-05). Per server, a watcher:
+//!   1. finds the transport, starting from the one that answered last time;
+//!   2. lists the tools (every page) and publishes them as `{server}__{tool}`;
+//!   3. waits for `notifications/tools/list_changed` on `subscriptions/listen`, the legacy
+//!      GET stream or the HTTP+SSE stream, or for the server's `ttlMs` when it sends none,
+//!      then lists again; a lost or failed server keeps its last tool set and is retried
+//!      with backoff.
+//!
+//! A server with `oauth = true` is reached with the operator's sign-in ([`oauth`], kept in
+//! `credentials.toml`); until they sign in it waits with status `sign_in_required`. A
+//! server's `bots` list keeps its tools from every other bot but Main.
 
-mod protocol;
+mod auth;
+mod client;
+mod legacy_sse;
+pub(crate) mod oauth;
 mod sse;
+mod streamable;
+mod tool_headers;
 mod tools;
 
 use std::{
@@ -23,15 +31,21 @@ use std::{
 };
 
 use serde::Serialize;
-use serde_json::Value;
 use tracing::{error, info};
 
 use rushdino_agent::tool_registry::{ToolRegistry, ToolSource};
 use rushdino_common::McpServerConfig;
 
-use protocol::{discover_tools, McpDiscoveredTool, McpSession};
-use sse::SseReader;
+use auth::McpAuth;
+pub(crate) use auth::{CredentialsSaved, SignInRequired};
+use client::{connect, Era, McpClient, McpDiscoveredTool};
 use tools::mcp_tools;
+
+use crate::{config_store::ConfigStore, pending_map::PendingExpiringMap};
+
+/// How long the operator has to finish a sign-in in the browser.
+pub(crate) const SIGN_IN_TTL: Duration = Duration::from_secs(10 * 60);
+const SIGN_IN_LIMIT: usize = 16;
 
 /// Connection status for a single MCP server.
 #[derive(Debug, Clone, Serialize)]
@@ -39,7 +53,13 @@ use tools::mcp_tools;
 pub enum McpConnectionStatus {
     Connecting,
     Connected,
-    Error { message: String },
+    Error {
+        message: String,
+    },
+    /// Waits for the operator to sign in (again).
+    SignInRequired {
+        message: String,
+    },
 }
 
 /// Public snapshot of one server's state.
@@ -50,6 +70,16 @@ pub struct McpServerStatus {
     pub tool_count: usize,
     /// Seconds since the last successful contact with this server, if any.
     pub last_seen_secs: Option<u64>,
+    /// The MCP revision the server answered with, once connected.
+    pub protocol_version: Option<String>,
+    pub url: String,
+    /// Reached with the operator's OAuth sign-in.
+    pub oauth: bool,
+    /// Whether a sign-in is saved for it (OAuth servers only).
+    pub signed_in: bool,
+    pub scopes: Vec<String>,
+    /// The bots besides Main that may use it; absent: every bot.
+    pub bots: Option<Vec<String>>,
 }
 
 /// Runtime state for one configured MCP server.
@@ -58,7 +88,11 @@ struct McpServerState {
     status: McpConnectionStatus,
     tools: Vec<McpDiscoveredTool>,
     last_seen_at: Option<Instant>,
-    session: Option<Arc<McpSession>>,
+    client: Option<McpClient>,
+    /// The transport that answered last, so reconnects and one-off calls start there.
+    era: Option<Era>,
+    protocol_version: Option<String>,
+    auth: McpAuth,
 }
 
 /// Manages connections to all configured external MCP servers.
@@ -70,6 +104,10 @@ pub struct McpManager {
     /// Registry of the current engine; watchers publish discovered tools here.
     registry: Arc<RwLock<Weak<ToolRegistry>>>,
     watchers: Mutex<HashMap<String, tokio::task::JoinHandle<()>>>,
+    /// Where OAuth sign-ins are kept; without it OAuth servers cannot be reached.
+    store: Option<Arc<ConfigStore>>,
+    credentials_saved: Option<CredentialsSaved>,
+    sign_ins: PendingExpiringMap<oauth::PendingSignIn>,
 }
 
 impl McpManager {
@@ -77,13 +115,97 @@ impl McpManager {
     ///
     /// This is intentionally cheap — no network client is allocated until
     /// [`reconcile`](Self::reconcile) is first called.
-    pub fn new() -> Arc<Self> {
+    pub fn new(
+        store: Option<Arc<ConfigStore>>,
+        credentials_saved: Option<CredentialsSaved>,
+    ) -> Arc<Self> {
         Arc::new(Self {
             state: Arc::new(RwLock::new(HashMap::new())),
             http: std::sync::OnceLock::new(),
             registry: Arc::new(RwLock::new(Weak::new())),
             watchers: Mutex::new(HashMap::new()),
+            store,
+            credentials_saved,
+            sign_ins: PendingExpiringMap::new(SIGN_IN_TTL, SIGN_IN_LIMIT),
         })
+    }
+
+    pub(crate) fn http(&self) -> &reqwest::Client {
+        self.http_client()
+    }
+
+    /// Sign-ins waiting for the browser, by sign-in id.
+    pub(crate) fn sign_ins(&self) -> &PendingExpiringMap<oauth::PendingSignIn> {
+        &self.sign_ins
+    }
+
+    fn auth_for(&self, config: &McpServerConfig) -> McpAuth {
+        McpAuth::for_server(
+            config,
+            self.store.as_ref(),
+            self.http_client(),
+            self.credentials_saved.clone(),
+        )
+    }
+
+    /// Connects to `name` again from scratch, such as after the operator signed in.
+    pub(crate) fn restart(&self, name: &str) {
+        let config = {
+            let mut map = self.state.write().unwrap_or_else(|e| e.into_inner());
+            let Some(entry) = map.get_mut(name) else {
+                return;
+            };
+            entry.status = McpConnectionStatus::Connecting;
+            entry.client = None;
+            entry.era = None;
+            entry.auth = self.auth_for(&entry.config);
+            entry.config.clone()
+        };
+        let mut watchers = self.watchers.lock().unwrap_or_else(|e| e.into_inner());
+        self.spawn_watcher(&mut watchers, &config);
+    }
+
+    /// Forgets the tools of `name` until it connects again, such as after a sign-out.
+    pub(crate) fn sign_out(&self, name: &str, message: String) {
+        if let Some(watcher) = self
+            .watchers
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(name)
+        {
+            watcher.abort();
+        }
+        if let Some(entry) = self
+            .state
+            .write()
+            .unwrap_or_else(|e| e.into_inner())
+            .get_mut(name)
+        {
+            entry.status = McpConnectionStatus::SignInRequired { message };
+            entry.tools.clear();
+            entry.client = None;
+            entry.era = None;
+            entry.protocol_version = None;
+        }
+        if let Some(registry) = self.current_registry() {
+            registry.replace_source(ToolSource::Mcp(name.to_owned()), Vec::new());
+        }
+    }
+
+    fn spawn_watcher(
+        &self,
+        watchers: &mut HashMap<String, tokio::task::JoinHandle<()>>,
+        cfg: &McpServerConfig,
+    ) {
+        let watcher = tokio::spawn(watch_server(
+            cfg.clone(),
+            self.http_client().clone(),
+            self.state.clone(),
+            self.registry.clone(),
+        ));
+        if let Some(previous) = watchers.insert(cfg.name.clone(), watcher) {
+            previous.abort();
+        }
     }
 
     fn http_client(&self) -> &reqwest::Client {
@@ -134,7 +256,9 @@ impl McpManager {
             let needs_spawn = {
                 let mut map = self.state.write().unwrap_or_else(|e| e.into_inner());
                 match map.get_mut(&cfg.name) {
-                    Some(entry) if entry.config == *cfg => {
+                    Some(entry) if entry.config.same_connection(cfg) => {
+                        // Who may use it is read from here at each turn.
+                        entry.config = cfg.clone();
                         if let Some(reg) = &registry {
                             if !entry.tools.is_empty() {
                                 reg.replace_source(
@@ -155,7 +279,10 @@ impl McpManager {
                     Some(entry) => {
                         entry.status = McpConnectionStatus::Connecting;
                         entry.config = cfg.clone();
-                        entry.session = None;
+                        entry.client = None;
+                        entry.era = None;
+                        entry.protocol_version = None;
+                        entry.auth = self.auth_for(cfg);
                         true
                     }
                     None => {
@@ -166,7 +293,10 @@ impl McpManager {
                                 status: McpConnectionStatus::Connecting,
                                 tools: vec![],
                                 last_seen_at: None,
-                                session: None,
+                                client: None,
+                                era: None,
+                                protocol_version: None,
+                                auth: self.auth_for(cfg),
                             },
                         );
                         true
@@ -174,15 +304,7 @@ impl McpManager {
                 }
             };
             if needs_spawn {
-                let watcher = tokio::spawn(watch_server(
-                    cfg.clone(),
-                    self.http_client().clone(),
-                    self.state.clone(),
-                    self.registry.clone(),
-                ));
-                if let Some(previous) = watchers.insert(cfg.name.clone(), watcher) {
-                    previous.abort();
-                }
+                self.spawn_watcher(&mut watchers, cfg);
             }
         }
     }
@@ -209,6 +331,10 @@ impl McpManager {
 
     /// Return a snapshot of all server statuses, sorted by name for stable UI ordering.
     pub fn status_snapshot(&self) -> Vec<McpServerStatus> {
+        let grants = self
+            .store
+            .as_ref()
+            .and_then(|store| store.load_credentials_cached().ok());
         let map = self.state.read().unwrap_or_else(|e| e.into_inner());
         let mut result: Vec<McpServerStatus> = map
             .values()
@@ -217,6 +343,18 @@ impl McpManager {
                 status: s.status.clone(),
                 tool_count: s.tools.len(),
                 last_seen_secs: s.last_seen_at.map(|t| t.elapsed().as_secs()),
+                protocol_version: s.protocol_version.clone(),
+                url: s.config.url.clone(),
+                oauth: s.config.oauth,
+                signed_in: s.config.oauth
+                    && grants.as_ref().is_some_and(|credentials| {
+                        credentials
+                            .mcp_oauth
+                            .get(&s.config.name)
+                            .is_some_and(|grant| grant.url == s.config.url)
+                    }),
+                scopes: s.config.scopes.clone(),
+                bots: s.config.bots.clone(),
             })
             .collect();
         result.sort_by(|a, b| a.name.cmp(&b.name));
@@ -258,9 +396,8 @@ impl Drop for McpManager {
 const MIN_RETRY: Duration = Duration::from_secs(1);
 const MAX_RETRY: Duration = Duration::from_secs(30);
 
-/// Keeps one server's tool set current: discovers, then holds the session
-/// open and rediscovers on `notifications/tools/list_changed`. A lost or
-/// failed server keeps its last tool set and is retried with backoff.
+/// Keeps one server's tool set current: discovers, then waits for a change and
+/// rediscovers. A lost or failed server keeps its last tool set and is retried with backoff.
 async fn watch_server(
     cfg: McpServerConfig,
     http: reqwest::Client,
@@ -269,41 +406,74 @@ async fn watch_server(
 ) {
     let name = cfg.name.clone();
     let mut retry = MIN_RETRY;
+    let mut hint: Option<Era> = None;
     loop {
         info!(server = %name, "mcp: discovering tools");
-        let outcome = match discover_tools(&http, &cfg).await {
-            Ok((tools, mut sse, session)) => {
+        let Some(auth) = state
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&name)
+            .map(|entry| entry.auth.clone())
+        else {
+            return;
+        };
+        let outcome = match connect(&http, &cfg, &auth, hint).await {
+            Ok(mut connected) => {
                 retry = MIN_RETRY;
-                info!(server = %name, tools = tools.len(), "mcp: tools discovered");
+                hint = Some(connected.era);
+                let protocol_version = connected.client.protocol_version();
+                info!(
+                    server = %name,
+                    tools = connected.tools.len(),
+                    protocol = %protocol_version,
+                    "mcp: tools discovered"
+                );
                 if let Some(entry) = state
                     .write()
                     .unwrap_or_else(|e| e.into_inner())
                     .get_mut(&name)
                 {
                     entry.status = McpConnectionStatus::Connected;
-                    entry.tools = tools.clone();
+                    entry.tools = connected.tools.clone();
                     entry.last_seen_at = Some(Instant::now());
-                    entry.session = Some(Arc::clone(&session));
+                    entry.client = Some(connected.client.clone());
+                    entry.era = Some(connected.era);
+                    entry.protocol_version = Some(protocol_version);
                 }
-                let _session_guard = SessionGuard {
+                let _client_guard = ClientGuard {
                     state: Arc::clone(&state),
                     name: name.clone(),
-                    session: Arc::clone(&session),
+                    client: connected.client.clone(),
                 };
                 if let Some(reg) = registry.read().unwrap_or_else(|e| e.into_inner()).upgrade() {
                     reg.replace_source(
                         ToolSource::Mcp(name.clone()),
-                        mcp_tools(&name, &tools, &http, &state),
+                        mcp_tools(&name, &connected.tools, &http, &state),
                     );
                 }
-                drive_session(&session, &mut sse).await
+                connected.watch.changed().await
             }
             Err(err) => Err(err),
         };
         match outcome {
             Ok(()) => continue,
+            Err(err) if err.downcast_ref::<SignInRequired>().is_some() => {
+                // Only the operator can fix this; signing in restarts the watcher.
+                info!(server = %name, reason = %err, "mcp: waiting for the operator to sign in");
+                if let Some(entry) = state
+                    .write()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .get_mut(&name)
+                {
+                    entry.status = McpConnectionStatus::SignInRequired {
+                        message: err.to_string(),
+                    };
+                }
+                return;
+            }
             Err(err) => {
                 error!(server = %name, error = %err, "mcp: server unavailable");
+                hint = None;
                 if let Some(entry) = state
                     .write()
                     .unwrap_or_else(|e| e.into_inner())
@@ -320,45 +490,27 @@ async fn watch_server(
     }
 }
 
-struct SessionGuard {
+/// Takes a connection out of the server's state when its watcher moves on, and fails the
+/// calls still waiting on it.
+struct ClientGuard {
     state: Arc<RwLock<HashMap<String, McpServerState>>>,
     name: String,
-    session: Arc<McpSession>,
+    client: McpClient,
 }
 
-impl Drop for SessionGuard {
+impl Drop for ClientGuard {
     fn drop(&mut self) {
         if let Ok(mut map) = self.state.write() {
             if let Some(entry) = map.get_mut(&self.name) {
                 if entry
-                    .session
+                    .client
                     .as_ref()
-                    .is_some_and(|current| Arc::ptr_eq(current, &self.session))
+                    .is_some_and(|current| current.same_as(&self.client))
                 {
-                    entry.session = None;
+                    entry.client = None;
                 }
             }
         }
-        self.session.fail_all_pending("MCP session closed");
-    }
-}
-
-/// Dispatches JSON-RPC responses on the persistent session and returns when the server
-/// reports a tool-set change; errors when the stream ends.
-async fn drive_session(session: &McpSession, sse: &mut SseReader) -> anyhow::Result<()> {
-    loop {
-        let Some((_, data)) = sse.next_event().await? else {
-            return Err(anyhow::anyhow!("MCP session closed"));
-        };
-        let Ok(message) = serde_json::from_str::<Value>(&data) else {
-            continue;
-        };
-        if let Some(id) = message.get("id").and_then(Value::as_u64) {
-            session.resolve_pending(id, message);
-            continue;
-        }
-        if message["method"] == "notifications/tools/list_changed" {
-            return Ok(());
-        }
+        self.client.close();
     }
 }

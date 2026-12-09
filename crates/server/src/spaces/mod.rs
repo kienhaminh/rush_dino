@@ -7,7 +7,7 @@ mod folders;
 mod git;
 pub(crate) mod kinds;
 mod legacy;
-mod safe_fs;
+pub(crate) mod safe_fs;
 mod store;
 mod turns;
 

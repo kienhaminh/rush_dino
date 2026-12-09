@@ -141,9 +141,12 @@ pub(crate) async fn patch_credentials(state: &AppState, patch: Value) -> Result<
         .map_err(|e| AppError::Validation(format!("serialization error: {e}")))?;
 
     let mut patch = strip_redacted(patch);
-    // The operator's API secret is not the API's to change (ADR 0063).
+    // The operator's API secret is not the API's to change (ADR 0063), and connector
+    // sign-ins change only through the connector routes.
     if let Value::Object(fields) = &mut patch {
         fields.remove("api_secret");
+        fields.remove("mcp_oauth");
+        fields.remove("mcp_oauth_clients");
     }
     json_merge(&mut current_value, patch);
 

@@ -185,6 +185,53 @@ fn secret_values_and_masked_json_cover_every_secret_and_keep_expiry() {
 }
 
 #[test]
+fn connector_sign_ins_are_secret_but_keep_what_is_not() {
+    let mut creds = CredentialsConfig::default();
+    creds.mcp_oauth_clients.insert(
+        "https://accounts.google.com".into(),
+        McpOAuthClient {
+            client_id: "client.apps.example".into(),
+            client_secret: Some("client-secret".into()),
+        },
+    );
+    creds.mcp_oauth.insert(
+        "gmail".into(),
+        McpOAuthGrant {
+            url: "https://gmailmcp.googleapis.com/mcp/v1".into(),
+            issuer: "https://accounts.google.com".into(),
+            client_id: "client.apps.example".into(),
+            client_secret: Some("client-secret".into()),
+            access_token: "grant-access".into(),
+            refresh_token: Some("grant-refresh".into()),
+            expires_at: Some(1_800_000_000),
+            ..Default::default()
+        },
+    );
+
+    let secrets = creds.secret_values();
+    for expected in ["client-secret", "grant-access", "grant-refresh"] {
+        assert!(secrets.contains(&expected.to_owned()), "missing {expected}");
+    }
+    let masked = creds.masked_json();
+    let client = &masked["mcp_oauth_clients"]["https://accounts.google.com"];
+    assert_eq!(client["client_secret"], REDACTED_SECRET);
+    assert_eq!(client["client_id"], "client.apps.example");
+    let grant = &masked["mcp_oauth"]["gmail"];
+    for field in ["access_token", "refresh_token", "client_secret"] {
+        assert_eq!(grant[field], REDACTED_SECRET, "{field}");
+    }
+    assert_eq!(grant["expires_at"], 1_800_000_000);
+    assert_eq!(grant["issuer"], "https://accounts.google.com");
+
+    let home = tempfile::tempdir().expect("home");
+    let path = home.path().join("credentials.toml");
+    creds.save_to_path(&path).unwrap();
+    let reloaded = CredentialsConfig::load_from_path(&path).unwrap();
+    assert_eq!(reloaded.mcp_oauth, creds.mcp_oauth);
+    assert_eq!(reloaded.mcp_oauth_clients, creds.mcp_oauth_clients);
+}
+
+#[test]
 fn save_to_path_uses_unique_temp_files_without_leaving_fixed_credentials_tmp() {
     let home = tempfile::tempdir().expect("home");
     let path = home.path().join("credentials.toml");

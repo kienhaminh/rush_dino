@@ -87,7 +87,15 @@ impl ServerServices {
         runtime_state.update_redactor(&credentials);
 
         let pending_oauth = PendingOAuthStore::new();
-        let mcp_manager = McpManager::new();
+        let redacting = Arc::downgrade(&runtime_state);
+        let mcp_manager = McpManager::new(
+            Some(runtime_state.config_store().clone()),
+            Some(Arc::new(move |credentials| {
+                if let Some(runtime) = redacting.upgrade() {
+                    runtime.update_redactor(credentials);
+                }
+            })),
+        );
         Ok(Self {
             operator,
             config,

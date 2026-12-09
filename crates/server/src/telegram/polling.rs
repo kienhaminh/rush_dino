@@ -186,7 +186,13 @@ impl TelegramManager {
                     }
                 }
             };
-            tokio::join!(polling, reconciliation);
+            let typing = super::typing::monitor_channels(
+                ctx.telegram.clone(),
+                ctx.runtime.clone(),
+                worker_agent_id.clone(),
+                cancel.clone(),
+            );
+            tokio::join!(polling, reconciliation, typing);
         });
         workers.insert(agent_id, handle);
     }
@@ -445,16 +451,27 @@ impl TelegramManager {
                         return;
                     };
                     let reply_text = if bot_id == MAIN_BOT_ID {
-                        match run_main_turn(&engine, &conversation_id, &text).await {
-                            Ok(content) => content,
-                            Err(error) => format!("Failed to reach Dino: {error}"),
-                        }
+                        let turn = async {
+                            match run_main_turn(&engine, &conversation_id, &text).await {
+                                Ok(content) => content,
+                                Err(error) => format!("Failed to reach Dino: {error}"),
+                            }
+                        };
+                        super::typing::while_processing(
+                            telegram_weak.clone(), token.clone(), chat_id, None, turn,
+                        ).await
                     } else {
-                        match run_peer_turn(&rt, &engine, &bot_id, &conversation_id, &text).await {
+                        match run_peer_turn(
+                            &rt, &engine, &bot_id, &conversation_id, &text,
+                            (telegram_weak.clone(), token.clone(), chat_id),
+                        ).await {
                             Ok(content) => content,
                             Err(error) => format!("Failed to reach {bot_id}: {error}"),
                         }
                     };
+                    if reply_text.trim().eq_ignore_ascii_case(rushdino_agent::channel_turn::NO_REPLY) {
+                        return;
+                    }
                     let final_reply = if reply_text.trim().is_empty() {
                         "Done (no text reply produced).".to_owned()
                     } else {
@@ -575,6 +592,7 @@ async fn run_peer_turn(
     agent_id: &str,
     conversation_id: &str,
     text: &str,
+    typing: (Weak<TelegramManager>, String, i64),
 ) -> Result<String> {
     let record = engine
         .assign_telegram_dm_to_agent(
@@ -587,7 +605,10 @@ async fn run_peer_turn(
         .await?;
     let notify = runtime.agent_runtime().inbox_notify();
     let deadline = tokio::time::Instant::now() + Duration::from_secs(120);
+    let mut last_action = None::<tokio::time::Instant>;
+    let mut requests = tokio::task::JoinSet::new();
     loop {
+        while requests.try_join_next().is_some() {}
         let notified = notify.notified();
         tokio::pin!(notified);
         if let Some(content) = sqlx::query_scalar::<_, String>(
@@ -609,6 +630,19 @@ async fn run_peer_turn(
         .fetch_optional(runtime.pool().as_ref())
         .await?
         {
+            if msg_state == "processing" {
+                if last_action.is_none_or(|sent| sent.elapsed() >= Duration::from_secs(4)) {
+                    last_action = Some(tokio::time::Instant::now());
+                    requests.spawn(super::typing::send_action(
+                        typing.0.clone(),
+                        typing.1.clone(),
+                        typing.2,
+                        None,
+                    ));
+                }
+            } else {
+                last_action = None;
+            }
             if msg_state == "failed" {
                 let reason = failure_reason.unwrap_or_else(|| "task failed".to_owned());
                 return Err(AppError::Agent(reason));
@@ -622,7 +656,7 @@ async fn run_peer_turn(
         }
         tokio::select! {
             _ = notified.as_mut() => {}
-            _ = tokio::time::sleep(Duration::from_secs(5)) => {}
+            _ = tokio::time::sleep(Duration::from_secs(1)) => {}
             _ = tokio::time::sleep_until(deadline) => {
                 return Ok(format!(
                     "Assigned to {agent_id} (still running in RushDino)."

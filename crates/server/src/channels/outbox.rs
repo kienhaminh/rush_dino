@@ -12,6 +12,7 @@ use rushdino_common::Result;
 use crate::runtime_state::RuntimeState;
 
 use super::{
+    media,
     platform::{ChannelPlatformRegistry, DeliveryError},
     records,
 };
@@ -262,11 +263,12 @@ pub(super) async fn send_pending(
     let now_unix = Utc::now().timestamp();
     // Telegram group posts only quote a message when the speaking bot chose a target.
     let rows = sqlx::query(
-        "SELECT m.id, m.bot_id, m.text, m.attempts, \
+        "SELECT m.id, m.bot_id, m.text, m.attempts, media.message_id IS NOT NULL AS has_media, \
                 CASE WHEN c.platform = 'telegram' AND c.kind IN ('group', 'topic') THEN m.telegram_reply_to \
                      ELSE m.reply_to_platform_message_id END AS delivery_reply_to, \
                 c.platform, c.external_chat_id, c.external_thread_id \
          FROM channel_messages m JOIN channels c ON c.id = m.channel_id \
+         LEFT JOIN telegram_message_media media ON media.message_id=m.id \
          WHERE m.direction = 'out' AND m.state = 'pending' \
            AND (m.next_attempt_at IS NULL OR m.next_attempt_at <= ?1) \
          ORDER BY m.created_at LIMIT ?2",
@@ -305,15 +307,39 @@ pub(super) async fn send_pending(
             let platform: String = row.get("platform");
             match (bot_id, platforms.get(platform.as_str())) {
                 (Some(bot_id), Some(adapter)) => {
-                    adapter
-                        .deliver(
-                            &bot_id,
-                            &row.get::<String, _>("external_chat_id"),
-                            &row.get::<String, _>("external_thread_id"),
-                            row.get::<Option<String>, _>("delivery_reply_to").as_deref(),
-                            &row.get::<String, _>("text"),
-                        )
-                        .await
+                    let chat_id: String = row.get("external_chat_id");
+                    let thread_id: String = row.get("external_thread_id");
+                    let reply_to: Option<String> = row.get("delivery_reply_to");
+                    if row.get::<bool, _>("has_media") {
+                        match media::load(pool, &id).await {
+                            Ok((attachment, caption)) => {
+                                adapter
+                                    .deliver_media(
+                                        &bot_id,
+                                        &chat_id,
+                                        &thread_id,
+                                        reply_to.as_deref(),
+                                        attachment,
+                                        &caption,
+                                    )
+                                    .await
+                            }
+                            Err(error) => Err(DeliveryError::Transient {
+                                message: format!("could not read queued attachment: {error}"),
+                                retry_after: None,
+                            }),
+                        }
+                    } else {
+                        adapter
+                            .deliver(
+                                &bot_id,
+                                &chat_id,
+                                &thread_id,
+                                reply_to.as_deref(),
+                                &row.get::<String, _>("text"),
+                            )
+                            .await
+                    }
                 }
                 (None, _) => Err(DeliveryError::Permanent(
                     "the sending bot no longer exists".to_owned(),

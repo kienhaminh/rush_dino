@@ -3,6 +3,7 @@
 
 mod card;
 mod managed;
+pub(crate) mod media;
 mod membership;
 mod outbox;
 mod peer_discussion;

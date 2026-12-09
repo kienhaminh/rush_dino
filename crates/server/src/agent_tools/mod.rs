@@ -10,13 +10,16 @@ pub mod browser;
 pub mod capabilities;
 pub mod channel_history;
 mod channel_react;
+mod channel_send;
 pub mod channels;
 pub mod spaces;
+mod telegram_attachment;
 
 /// Server-owned core tools exposed to Main and teammates.
 pub struct ServerCoreToolContributor {
     pub pool: Arc<sqlx::SqlitePool>,
     pub channel_platforms: crate::channels::ChannelPlatformSlot,
+    pub channel_outbox: Arc<tokio::sync::Notify>,
     pub config_path: PathBuf,
     pub credentials_path: PathBuf,
     /// Runtime home containing managed Space storage and bot-generated documents.
@@ -46,6 +49,12 @@ impl ToolContributor for ServerCoreToolContributor {
             )),
             Arc::new(channels::ChannelSummaryTool::new(self.pool.clone())),
             Arc::new(channel_history::ChannelHistoryTool::new(self.pool.clone())),
+            Arc::new(channel_send::ChannelSendTool::new(
+                self.pool.clone(),
+                self.data_dir.clone(),
+                self.channel_platforms.clone(),
+                self.channel_outbox.clone(),
+            )),
             Arc::new(channel_react::ChannelReactTool::new(
                 self.pool.clone(),
                 self.channel_platforms.clone(),

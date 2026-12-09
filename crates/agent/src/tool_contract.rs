@@ -216,6 +216,12 @@ pub trait Tool: Send + Sync {
         None
     }
 
+    /// Whether bot `bot` may have this tool at all, whatever its tool list says. Main always
+    /// may; an operator's connector can leave other bots out.
+    fn open_to(&self, _bot: &str) -> bool {
+        true
+    }
+
     /// Only reads, so it may run alongside other such calls from the same
     /// response; any other call runs alone, in the order the model made it.
     fn concurrency_safe(&self) -> bool {

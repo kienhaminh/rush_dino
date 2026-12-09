@@ -51,6 +51,24 @@ pub(crate) trait ChannelPlatform: Send + Sync {
         text: &str,
     ) -> std::result::Result<Option<String>, DeliveryError>;
 
+    async fn deliver_media(
+        &self,
+        _bot_id: &str,
+        _chat_id: &str,
+        _thread_id: &str,
+        _reply_to: Option<&str>,
+        _media: crate::telegram::TelegramMedia,
+        _caption: &str,
+    ) -> std::result::Result<Option<String>, DeliveryError> {
+        Err(DeliveryError::Permanent(
+            "media delivery is not supported by this platform".to_owned(),
+        ))
+    }
+
+    fn telegram_account_id(&self, _bot_id: &str) -> Option<u64> {
+        None
+    }
+
     async fn set_message_reaction(
         &self,
         _bot_id: &str,

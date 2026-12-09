@@ -45,7 +45,9 @@ pub(crate) async fn tool_sections(
         .iter()
         .map(String::as_str)
         .collect::<Vec<_>>();
-    let context = engine.session_ctx().for_teammate(&allowed_tool_refs);
+    let context = engine
+        .session_ctx()
+        .for_teammate(&agent.name, &allowed_tool_refs);
     let active_tool_ids = context
         .active_definitions()
         .into_iter()

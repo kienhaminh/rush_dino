@@ -706,9 +706,10 @@ fn scenes() -> Vec<Scene> {
             setup_settings_general_devmode_end,
             true,
         ),
+        scene("settings_connectors", setup_settings_connectors, true),
         scene(
-            "settings_general_connectors_error",
-            setup_settings_general_connectors_error,
+            "settings_connectors_error",
+            setup_settings_connectors_error,
             false,
         ),
         scene("settings_devices", setup_settings_devices, true),
@@ -2523,11 +2524,43 @@ fn settings_config_fixture() -> serde_json::Value {
     })
 }
 
+const GMAIL_SCOPES: [&str; 4] = [
+    "https://www.googleapis.com/auth/gmail.readonly",
+    "https://www.googleapis.com/auth/gmail.compose",
+    "https://www.googleapis.com/auth/gmail.modify",
+    "https://www.googleapis.com/auth/gmail.settings.basic",
+];
+const DRIVE_SCOPES: [&str; 2] = [
+    "https://www.googleapis.com/auth/drive.readonly",
+    "https://www.googleapis.com/auth/drive.file",
+];
+
 fn connectors_fixture() -> serde_json::Value {
     json!([
-        { "name": "github", "status": { "kind": "connected" }, "tool_count": 12 },
-        { "name": "linear", "status": { "kind": "connecting" }, "tool_count": 0 },
-        { "name": "postgres", "status": { "kind": "error", "message": "Server exited during start-up" }, "tool_count": 0 },
+        { "name": "gmail", "url": "https://gmailmcp.googleapis.com/mcp/v1", "oauth": true, "signed_in": true,
+          "scopes": GMAIL_SCOPES, "bots": ["writer"], "status": { "kind": "connected" }, "tool_count": 30 },
+        { "name": "drive", "url": "https://drivemcp.googleapis.com/mcp/v1", "oauth": true, "signed_in": false,
+          "scopes": DRIVE_SCOPES, "bots": [],
+          "status": { "kind": "sign_in_required", "message": "Sign in to drive in Settings › Connectors." }, "tool_count": 0 },
+        { "name": "github", "url": "https://api.githubcopilot.com/mcp/", "status": { "kind": "connected" }, "tool_count": 12 },
+        { "name": "postgres", "url": "http://127.0.0.1:8931/mcp", "status": { "kind": "error", "message": "Server exited during start-up" }, "tool_count": 0 },
+    ])
+}
+
+fn connector_presets_fixture() -> serde_json::Value {
+    let setup = json!({
+        "issuer": "https://accounts.google.com",
+        "url": "https://console.cloud.google.com/auth/overview/personal?apis=ws,wsmcp,tasksmcp&clientType=desktop&isAgent=true",
+        "client_saved": true,
+    });
+    json!([
+        { "id": "gmail", "label": "Gmail", "description": "Read, search, draft and label mail.", "name": "gmail",
+          "url": "https://gmailmcp.googleapis.com/mcp/v1", "scopes": GMAIL_SCOPES, "client_setup": setup },
+        { "id": "gmail_readonly", "label": "Gmail (read only)", "description": "Read and search mail, nothing else.",
+          "name": "gmail", "url": "https://gmailmcp.googleapis.com/mcp/v1",
+          "scopes": ["https://www.googleapis.com/auth/gmail.readonly"], "client_setup": setup },
+        { "id": "drive", "label": "Google Drive", "description": "Find and read files, and make new ones.", "name": "drive",
+          "url": "https://drivemcp.googleapis.com/mcp/v1", "scopes": DRIVE_SCOPES, "client_setup": setup },
     ])
 }
 
@@ -2615,8 +2648,22 @@ fn setup_settings_devices_code(state: &mut AppState) {
     }));
 }
 
-fn setup_settings_general_connectors_error(state: &mut AppState) {
+/// Settings › Connectors: Gmail signed in for Main and Writer, Drive waiting for a sign-in, a
+/// hand-written server open to every bot and one that failed.
+fn setup_settings_connectors(state: &mut AppState) {
     setup_settings_general(state);
+    state.active_settings_section = SettingsSectionKind::Connectors;
+    settings_snapshot::set(Some(SettingsFixture {
+        config: Some(settings_config_fixture()),
+        connectors: Some(Ok(connectors_fixture())),
+        connector_presets: Some(connector_presets_fixture()),
+        ..Default::default()
+    }));
+}
+
+fn setup_settings_connectors_error(state: &mut AppState) {
+    setup_settings_general(state);
+    state.active_settings_section = SettingsSectionKind::Connectors;
     settings_snapshot::set(Some(SettingsFixture {
         config: Some(settings_config_fixture()),
         connectors: Some(Err("Server returned HTTP 502".to_owned())),

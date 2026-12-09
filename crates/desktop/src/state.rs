@@ -27,6 +27,8 @@ pub enum SettingsSectionKind {
     #[serde(alias = "security")]
     General,
     Providers,
+    /// MCP servers the bots can use, and signing in to them.
+    Connectors,
     Metrics,
     /// Desktops with keys of their own on a remote server.
     Devices,
