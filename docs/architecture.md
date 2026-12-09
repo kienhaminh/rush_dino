@@ -98,7 +98,7 @@ Rules: [Live deterministic system prompt](features/context.md#live-deterministic
 
 ### Runtime guardrails
 
-Bots run autonomously without per-command confirmation prompts, shell danger scoring, or OS shell sandboxes; on macOS a deny-only Seatbelt profile only keeps bot shells out of the runtime home's secrets and database. Instead, the Runtime Server acts as the verification and containment fence at execution boundaries:
+Bots run autonomously without per-command confirmation prompts, shell danger scoring, or OS shell sandboxes; on macOS a deny-only Seatbelt profile, and on Linux a Landlock ruleset, only keep bot shells out of the runtime home's secrets and database. Instead, the Runtime Server acts as the verification and containment fence at execution boundaries:
 
 - **Execution boundaries**: In-process domain tools enforce their domain and path rules directly in Rust (`ToolExecutionContext`, Space safe file readers). When a mission is workspace-fenced, shell execution binds `cwd` inside the mission workspace and `mission_folders::until_retired` cancels active runs and stops registered background processes when a mission is deleted.
 - **Data & secret hygiene**: Prompt-injection scanning and request size/rate/HMAC limits guard inbound entrypoints; `SecretRedactor` and `PatternRegistry` scrub credentials from trace excerpts and command outputs before persistence or display.
