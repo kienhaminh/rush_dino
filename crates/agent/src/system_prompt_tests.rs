@@ -39,6 +39,31 @@ fn a_session_that_loads_skills_gets_pointers_not_the_guidance() {
 }
 
 #[test]
+fn workspace_script_guidance_requires_both_tools() {
+    for (names, expected) in [
+        (vec!["write", "bash"], true),
+        (vec!["read", "bash"], false),
+        (vec!["write"], false),
+        (vec!["channel_send", "web_fetch"], false),
+    ] {
+        let tools = names
+            .iter()
+            .map(|name| ToolDefinition {
+                name: (*name).into(),
+                description: String::new(),
+                parameters: serde_json::Value::Null,
+            })
+            .collect::<Vec<_>>();
+        let section = build_tooling_section(&tools).join("\n");
+        assert_eq!(
+            section.contains("run it with `bash`"),
+            expected,
+            "{names:?}"
+        );
+    }
+}
+
+#[test]
 fn workspace_dir_is_named_in_the_prompt() {
     let mut params = make_params();
     params.workspace_dir = Some("/rd/home".to_owned());

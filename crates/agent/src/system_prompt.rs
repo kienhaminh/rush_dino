@@ -84,6 +84,14 @@ fn build_tooling_section(tools: &[ToolDefinition]) -> Vec<String> {
     }) {
         lines.push(format!("- {}: {}", tool.name, tool.description));
     }
+    if tools.iter().any(|tool| tool.name == "write") && tools.iter().any(|tool| tool.name == "bash")
+    {
+        lines.push(
+            "When no dedicated tool covers an authorized step, use `write` to create a small script \
+             in the current workspace and run it with `bash`. Pass URLs and other external inputs \
+             as data. Check the exit status and verify the output before using it.".to_owned(),
+        );
+    }
     if tools.iter().any(|tool| tool.name == "update_plan") {
         lines.push(UPDATE_PLAN_GUIDE.to_owned());
     }

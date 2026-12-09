@@ -68,7 +68,7 @@ Why: the same bot talks to the operator in the office and to customers outside, 
 
 ### Speaking out
 
-- **Telegram media.** Bots use `channel_send` for photos, videos, animations, documents, audio, voice messages, stickers and round video messages. Each call sends one attachment. The bot can use a public URL, a Telegram file ID belonging to its account or a file from its permitted workspace or generated documents. Restricted channel turns can use URLs and file IDs. The optional `text` becomes the native caption on media that supports captions.
+- **Telegram media.** Bots use `channel_send` for photos, videos, animations, documents, audio, voice messages, stickers and round video messages. Each call sends one attachment. In a group, send `media` alone for a standalone post, or add `caption` for text under the photo or video in that same post. Existing calls that use `text` for the caption also work. The bot can use a direct public media URL, a Telegram file ID belonging to its account or a file from its permitted workspace or generated documents. Restricted channel turns can use URLs and file IDs.
 - **The destination follows the conversation.** During a Telegram turn, omitting `channel_id` sends into the current DM, group or forum topic. From the office a bot can target its operator's paired DM with `paired_dm`. When the attachment is the entire answer, the bot can finish with `[NO_REPLY]` to send just the attachment.
 - **Typing is per bot and conversation.** While a bot works on a paired DM or processes a channel turn, RushDino refreshes Telegram's typing indicator in that chat or topic. Updates stop when the turn ends. Telegram expires the status automatically. A typing request failure leaves the answer delivery independent.
 

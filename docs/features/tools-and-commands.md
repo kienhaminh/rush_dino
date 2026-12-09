@@ -11,6 +11,8 @@ Agents execute RushDino backend operations directly through typed in-process too
 
 ### In-process agent tools
 
+- When a task has a step that no available tool covers, a bot with `write` and `bash` can write a script in its workspace, run it with an installed interpreter and verify its output. For example, it can download a video, check the file, and pass the workspace path to `channel_send` for upload.
+
 - **No CLI-over-HTTP loop for agents.** Agents never receive caller tokens or server addresses in `bash` and never drive RushDino over localhost HTTP. All agent backend operations run inside the backend through typed in-process tools receiving explicit `ToolExecutionContext` via `ToolContext`.
 - **Core domain and discovery tools** sit beside the core file, shell, web, skill, user, and messaging tools for Main and teammates:
   - `team_tasks`: list, get, create, update, and delete/dispatch shared `/board` Kanban tasks (`bot_tasks`), inspect bot roster entries (`list_agents`, `get_agent`), and (Main in operator chats only) create or update peer bots (`create_agent`, `update_agent`). `created_by`, a task's origin channel, caller identity, and inbox dispatch provenance derive strictly from `ToolExecutionContext`. Dispatching a task its bot is still working on returns `already_dispatched` with the existing message instead of a second brief, and a blocked delivery leaves the task undispatched. When a bot finishes a task, its next backlog task is handed over on the same operator chat and root run.

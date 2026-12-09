@@ -65,7 +65,7 @@ impl TypedTool for SendUserTool {
     }
 
     fn description(&self) -> &str {
-        "Send a message directly to the user in the active conversation, at any time and as often as useful: a brief acknowledgement when starting multi-step work, a meaningful progress update or blocker, or your answer. Set `final: true` on your answer to end your turn right after it is sent; without it you keep working."
+        "Send text directly to the user in the active conversation: a brief acknowledgement, a meaningful progress update or blocker, or your answer. For Telegram photos and videos, use channel_send with media and an optional caption. Set `final: true` on a text answer to end your turn after it is sent."
     }
 
     async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Self::Output> {

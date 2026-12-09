@@ -199,10 +199,13 @@ pub struct ChannelSendArgs {
     /// Channel ID, or paired_dm for your operator's linked Telegram DM. Defaults to the current Telegram chat.
     #[serde(default)]
     pub channel_id: Option<String>,
-    /// Message text, or the optional native caption for media (up to 1024 characters).
+    /// Plain message text. When sent with media, this also works as its caption.
     #[serde(default)]
     #[schemars(length(max = 20000))]
     pub text: Option<String>,
+    /// Text attached to the media in the same Telegram post (up to 1024 characters). Omit for media alone.
+    #[schemars(length(max = 1024))]
+    caption: Option<String>,
     /// Send one native Telegram attachment using exactly one of path, url, or file_id.
     media: Option<AttachmentArgs>,
 }
@@ -221,7 +224,16 @@ impl TypedTool for ChannelSendTool {
     }
 
     fn description(&self) -> &str {
-        "Send text or native media from your own Telegram account. Use the path from generate_image, a workspace file, a public URL or this bot's Telegram file_id. Restricted channels allow URL or file_id only. Omit channel_id to send in this Telegram conversation, or call with no arguments to list channels. Use paired_dm for your operator's linked DM. Outside channel turns can post only in their own channel. If the attachment is your entire Telegram response, finish with [NO_REPLY] to avoid an extra text message."
+        "Send text or native media from your own Telegram account. For media.url, supply a public \
+         link to the media file itself. If a link opens a web page, find the media source first. \
+         Use media.path for a file downloaded or created in your workspace or the path returned by \
+         generate_image. Set media.kind to photo or video, and add caption for text in the same \
+         post or omit it to send the attachment on its own. You can also reuse this bot's Telegram \
+         file_id. Restricted channels allow \
+         URL or file_id only. Omit channel_id to send in this Telegram conversation, or call with \
+         no arguments to list channels. Use paired_dm for your operator's linked DM. Outside channel \
+         turns can post only in their own channel. If the attachment is your entire Telegram response, \
+         finish with [NO_REPLY] to avoid an extra text message."
     }
 
     async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Self::Output> {
@@ -241,7 +253,23 @@ impl TypedTool for ChannelSendTool {
             .operator_chat_id
             .as_deref()
             .filter(|id| id.starts_with("telegram-dm:"));
-        if args.channel_id.is_none() && args.text.is_none() && args.media.is_none() {
+        let text = args.text.as_deref().unwrap_or_default().trim();
+        let caption = args.caption.as_deref().unwrap_or_default().trim();
+        if !caption.is_empty() {
+            if args.media.is_none() {
+                return Err(AppError::Validation(
+                    "caption requires a media attachment; use text for a plain message".into(),
+                ));
+            }
+            if !text.is_empty() && text != caption {
+                return Err(AppError::Validation("use one caption for this attachment; text and caption contain different messages".into()));
+            }
+        }
+        if args.channel_id.is_none()
+            && args.text.is_none()
+            && args.caption.is_none()
+            && args.media.is_none()
+        {
             return self.list(bot_id, from_channel.as_deref()).await;
         }
         let Some(channel_id) = args
@@ -261,7 +289,7 @@ impl TypedTool for ChannelSendTool {
                 "a turn from an outside channel can post only into that same channel".into(),
             ));
         }
-        let text = args.text.as_deref().map(str::trim).unwrap_or_default();
+        let text = if caption.is_empty() { text } else { caption };
         if args.media.is_none() && (text.is_empty() || text.chars().count() > MAX_TEXT_CHARS) {
             return Err(AppError::Validation(format!(
                 "text must contain 1 to {MAX_TEXT_CHARS} characters"

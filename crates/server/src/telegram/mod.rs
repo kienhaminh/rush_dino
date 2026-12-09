@@ -377,7 +377,9 @@ impl ChannelPlatform for TelegramManager {
 
     fn format_hint(&self) -> String {
         format!(
-            "Telegram. Text is plain and longer answers split at {} characters. Use channel_send to send native media.",
+            "Telegram. Text is plain and longer answers split at {} characters. To post a photo or video here, \
+             call channel_send with media.kind set to photo or video. Include caption in the same call for \
+             accompanying text, or send media alone. Once that post covers the request, finish with [NO_REPLY].",
             self.max_message_len()
         )
     }
