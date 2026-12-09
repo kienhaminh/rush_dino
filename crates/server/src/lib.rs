@@ -28,7 +28,6 @@ mod dream_schedule;
 mod gateway_catalog;
 mod host_metrics;
 mod idle_compaction;
-#[cfg(target_os = "macos")]
 mod image_artifacts;
 mod input_guard;
 #[cfg(feature = "test-support")]
