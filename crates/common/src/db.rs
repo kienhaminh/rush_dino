@@ -395,12 +395,26 @@ async fn historical_migrator(pool: &SqlitePool) -> Result<Option<sqlx::migrate::
     }))
 }
 
+/// Set to `1` in the server container image. A container has no launcher to copy the database
+/// aside before a new version migrates it, so the server keeps that copy itself.
+pub const BACKUP_BEFORE_MIGRATIONS_ENV: &str = "RUSHDINO_BACKUP_BEFORE_MIGRATIONS";
+
+/// Copies taken before migrations that are kept; older ones are deleted.
+const MIGRATION_BACKUPS_KEPT: usize = 3;
+
 /// Open the application database and bring it to the current schema.
 ///
 /// A database on the legacy history is upgraded in place with its data. Only one older than the
 /// legacy history itself (or untracked) is copied to `<db>.pre-baseline-<timestamp>` and replaced
-/// by a fresh one.
+/// by a fresh one. With [`BACKUP_BEFORE_MIGRATIONS_ENV`] set, a database with pending migrations
+/// is first copied to `<db>.pre-migrate-<timestamp>`.
 pub async fn open_and_migrate(db_path: &Path) -> Result<SqlitePool> {
+    let backup = std::env::var(BACKUP_BEFORE_MIGRATIONS_ENV)
+        .is_ok_and(|value| matches!(value.trim(), "1" | "true"));
+    open_and_migrate_with(db_path, backup).await
+}
+
+async fn open_and_migrate_with(db_path: &Path, backup_pending: bool) -> Result<SqlitePool> {
     let mut pool = init_pool(db_path).await?;
     if predates_baseline(&pool).await? {
         let backup = backup_path(db_path);
@@ -420,8 +434,77 @@ pub async fn open_and_migrate(db_path: &Path) -> Result<SqlitePool> {
         );
         pool = init_pool(db_path).await?;
     }
+    if backup_pending {
+        backup_before_pending_migrations(&pool, db_path).await?;
+    }
     run_migrations(&pool).await?;
     Ok(pool)
+}
+
+/// Copies the database to `<db>.pre-migrate-<timestamp>` when a migration is about to run on it,
+/// and keeps only the newest [`MIGRATION_BACKUPS_KEPT`] such copies. A new database has nothing
+/// to keep.
+async fn backup_before_pending_migrations(
+    pool: &SqlitePool,
+    db_path: &Path,
+) -> Result<Option<PathBuf>> {
+    if !migrations_tracked(pool).await? {
+        return Ok(None);
+    }
+    let applied: Vec<i64> =
+        sqlx::query_scalar("SELECT version FROM _sqlx_migrations WHERE success = 1")
+            .fetch_all(pool)
+            .await?;
+    let pending = MIGRATOR
+        .iter()
+        .filter(|migration| !migration.migration_type.is_down_migration())
+        .any(|migration| !applied.contains(&migration.version));
+    if !pending {
+        return Ok(None);
+    }
+    let stamp = chrono::Utc::now().format("%Y%m%d%H%M%S");
+    let backup = suffixed(db_path, &format!(".pre-migrate-{stamp}"));
+    if !backup.exists() {
+        sqlx::query("VACUUM INTO ?1")
+            .bind(backup.to_string_lossy().into_owned())
+            .execute(pool)
+            .await?;
+    }
+    tracing::info!(backup = %backup.display(), "copied the database before migrating it");
+    prune_migration_backups(db_path)?;
+    Ok(Some(backup))
+}
+
+fn prune_migration_backups(db_path: &Path) -> Result<()> {
+    let (Some(folder), Some(name)) = (db_path.parent(), db_path.file_name()) else {
+        return Ok(());
+    };
+    let prefix = format!("{}.pre-migrate-", name.to_string_lossy());
+    let mut backups: Vec<PathBuf> = std::fs::read_dir(folder)?
+        .flatten()
+        .filter(|entry| {
+            // Only the copies themselves, not a `-wal` or `-shm` left by someone opening one.
+            entry
+                .file_name()
+                .to_string_lossy()
+                .strip_prefix(&prefix)
+                .is_some_and(|stamp| !stamp.is_empty() && stamp.bytes().all(|b| b.is_ascii_digit()))
+        })
+        .map(|entry| entry.path())
+        .collect();
+    // The timestamp in the name sorts oldest first.
+    backups.sort();
+    let excess = backups.len().saturating_sub(MIGRATION_BACKUPS_KEPT);
+    for old in &backups[..excess] {
+        std::fs::remove_file(old)?;
+    }
+    Ok(())
+}
+
+fn suffixed(db_path: &Path, suffix: &str) -> PathBuf {
+    let mut name = db_path.as_os_str().to_os_string();
+    name.push(suffix);
+    PathBuf::from(name)
 }
 
 /// True when an untracked database has tables or tracked versions predate the baseline.
