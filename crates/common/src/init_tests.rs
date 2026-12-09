@@ -10,3 +10,19 @@ fn config_template_preserves_backslashes_and_quotes_in_paths() {
         path.join("data.db").to_str().unwrap()
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn runtime_home_is_private_whatever_the_umask() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let root = tempfile::tempdir().unwrap();
+    let home = root.path().join("home");
+    fs::create_dir(&home).unwrap();
+    fs::set_permissions(&home, fs::Permissions::from_mode(0o777)).unwrap();
+    secure_directory_if_unix(&home).unwrap();
+    assert_eq!(
+        fs::metadata(&home).unwrap().permissions().mode() & 0o777,
+        0o700
+    );
+}

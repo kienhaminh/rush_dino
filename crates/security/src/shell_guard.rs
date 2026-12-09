@@ -25,11 +25,11 @@ pub const RUNTIME_PRIVATE: [&str; 7] = [
 
 /// Runtime-home entries a bot's shell must not reach at all beyond [`RUNTIME_PRIVATE`]: the
 /// bots' browser state, which drives the operator's signed-in Chrome.
-const SHELL_PRIVATE: [&str; 1] = ["browser"];
+pub(crate) const SHELL_PRIVATE: [&str; 1] = ["browser"];
 
 /// Runtime-home entries a bot's shell may read but never change: configuration, the tools the
 /// server runs outside the guard, and the records it acts on at its next start.
-const SHELL_READ_ONLY: [&str; 5] = [
+pub(crate) const SHELL_READ_ONLY: [&str; 5] = [
     "config.toml",
     "config.tmp",
     "config.lock",

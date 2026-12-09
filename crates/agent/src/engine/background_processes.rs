@@ -85,10 +85,10 @@ impl ProcessLauncher {
                 })
                 .await;
         };
-        let workspace = caller
-            .workspace
-            .as_deref()
-            .map_or_else(|| self.home.clone(), PathBuf::from);
+        let workspace = caller.workspace.as_deref().map_or_else(
+            || rushdino_common::init::work_dir(&self.home),
+            PathBuf::from,
+        );
         let shell = ShellExecRequest {
             command: command.clone(),
             workspace: workspace.clone(),

@@ -50,11 +50,24 @@ pub struct GrepSearchArgs {
 
 pub struct GrepSearchTool {
     workspace: PathBuf,
+    /// A search without a path, or with a relative one, of a bot without a workspace of its
+    /// own starts in the `work` folder.
+    start_in_work: bool,
 }
 
 impl GrepSearchTool {
     pub fn new(workspace: PathBuf) -> Self {
-        Self { workspace }
+        Self {
+            workspace,
+            start_in_work: false,
+        }
+    }
+
+    /// Starts searches in the workspace's `work` folder when the turn has no workspace of its
+    /// own (`rushdino_common::init::WORK_DIR`).
+    pub fn starting_in_work(mut self) -> Self {
+        self.start_in_work = true;
+        self
     }
 }
 
@@ -158,10 +171,13 @@ impl TypedTool for GrepSearchTool {
         let max_results = args.max_results.unwrap_or(50) as usize;
         let file_glob = args.glob.as_deref();
 
-        let effective_workspace = ctx
-            .workspace_override
-            .clone()
-            .unwrap_or_else(|| self.workspace.clone());
+        let effective_workspace = ctx.workspace_override.clone().unwrap_or_else(|| {
+            if self.start_in_work {
+                rushdino_common::init::work_dir(&self.workspace)
+            } else {
+                self.workspace.clone()
+            }
+        });
 
         let search_root = match args.path.as_deref() {
             Some(p) if Path::new(p).is_absolute() => PathBuf::from(p),

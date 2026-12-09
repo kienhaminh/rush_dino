@@ -22,6 +22,21 @@ pub fn default_home_dir() -> PathBuf {
     canonical_home_dir()
 }
 
+/// The folder in the runtime home where a bot without a Space or folder of its own starts:
+/// its shell's working folder and the base of its relative file paths. It keeps bot files away
+/// from the configuration and the database, and it is where the Linux shell guard lets a
+/// command add files (it cannot below a folder that holds private files).
+pub const WORK_DIR: &str = "work";
+
+/// `home`'s [`WORK_DIR`], created when missing.
+pub fn work_dir(home: &Path) -> PathBuf {
+    let work = home.join(WORK_DIR);
+    if let Err(error) = fs::create_dir_all(&work) {
+        tracing::warn!(path = %work.display(), "cannot create the bots' work folder: {error}");
+    }
+    work
+}
+
 /// Prepares the home directory the app and the CLI use.
 pub fn ensure_rushdino_dir() -> Result<PathBuf> {
     let home = canonical_home_dir();
@@ -34,7 +49,9 @@ pub fn ensure_rushdino_dir_at(home: &Path) -> Result<()> {
     fs::create_dir_all(home)?;
     #[cfg(windows)]
     crate::windows_permissions::secure_directory(home)?;
-    for dir in ["documents", "logs", "skills", "agents"] {
+    #[cfg(unix)]
+    secure_directory_if_unix(home)?;
+    for dir in ["documents", "logs", "skills", "agents", WORK_DIR] {
         fs::create_dir_all(home.join(dir))?;
     }
     // Folders of removed features (ADR 0102); nothing reads them any more.
@@ -114,6 +131,26 @@ fn default_config_template(home: &Path) -> String {
 
 fn default_credentials_template() -> &'static str {
     templates::CREDENTIALS_TOML
+}
+
+/// Only the owner may enter the runtime home, whatever the umask: it holds the database, logs
+/// and configuration, and a server install may sit outside a private home folder.
+#[cfg(unix)]
+fn secure_directory_if_unix(path: &Path) -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+
+    let mode = fs::metadata(path)?.permissions().mode() & 0o777;
+    if mode & 0o077 == 0 {
+        return Ok(());
+    }
+    match fs::set_permissions(path, fs::Permissions::from_mode(mode & 0o700)) {
+        // Someone else's folder (a shared mount): leave it as its owner set it.
+        Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
+            tracing::warn!(path = %path.display(), "cannot make the runtime home private: {error}");
+            Ok(())
+        }
+        result => Ok(result?),
+    }
 }
 
 #[cfg(unix)]

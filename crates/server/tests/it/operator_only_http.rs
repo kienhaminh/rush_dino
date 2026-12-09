@@ -204,7 +204,8 @@ async fn http_api_rejects_caller_tokens_browser_sessions_and_removed_routes_whil
 async fn agent_bash_shell_receives_no_caller_token_or_endpoint_env() {
     let home = tempfile::tempdir().expect("home");
     let h = ToolHarness::start(home.path(), |_| {}).await;
-    let out_file = home.path().join("shell_env.txt");
+    // Bot shells may not add entries to the runtime home itself; they work in `work/`.
+    let out_file = rushdino_common::init::work_dir(home.path()).join("shell_env.txt");
     let cmd = format!(
         "printf '%s:%s:%s' \"${{RUSHDINO_CALLER_TOKEN:-none}}\" \"${{RUSHDINO_HOST:-none}}\" \"${{RUSHDINO_PORT:-none}}\" > {}",
         out_file.display()

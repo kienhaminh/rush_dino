@@ -77,10 +77,11 @@ pub(super) fn tool_dirs(home: Option<&Path>) -> Vec<PathBuf> {
     dirs
 }
 
-/// `sh -c command` for a shell a bot starts. With `runtime_home`, on macOS it runs under the OS
-/// guard that keeps the runtime home's private state out of reach
-/// (`rushdino_security::shell_guard`); a guard that cannot be built refuses the command. Other
-/// platforms have no such guard and run plain `sh`, as does a Mac without `sandbox-exec`.
+/// `sh -c command` for a shell a bot starts. With `runtime_home`, it runs under the OS guard that
+/// keeps the runtime home's private state out of reach: Seatbelt on macOS
+/// (`rushdino_security::shell_guard`), Landlock on Linux (`rushdino_security::landlock_guard`);
+/// a guard that cannot be built refuses the command. Windows has no such guard and runs plain
+/// `sh`, as does a Mac without `sandbox-exec` or a Linux kernel without Landlock.
 pub fn guarded_shell(command: &str, runtime_home: Option<&Path>) -> Result<Command> {
     #[cfg(target_os = "macos")]
     if let Some(home) = runtime_home {
@@ -103,7 +104,23 @@ pub fn guarded_shell(command: &str, runtime_home: Option<&Path>) -> Result<Comma
             tracing::warn!("{SANDBOX_EXEC} is missing; bot shells run without the OS guard");
         });
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "linux")]
+    if let Some(home) = runtime_home {
+        use rushdino_security::landlock_guard;
+        if landlock_guard::available() {
+            let ruleset = landlock_guard::ruleset(home).map_err(|error| {
+                AppError::Agent(format!("the shell guard could not be set up: {error}"))
+            })?;
+            let mut command_line = Command::new("/bin/sh");
+            command_line.args(["-c", command]);
+            // SAFETY: `restrict_self` makes only async-signal-safe system calls.
+            unsafe {
+                command_line.pre_exec(move || landlock_guard::restrict_self(&ruleset));
+            }
+            return Ok(command_line);
+        }
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     let _ = runtime_home;
     // Windows has no `/bin`; its `sh` comes from `PATH` (Git for Windows).
     let mut command_line = Command::new(if cfg!(windows) { "sh" } else { "/bin/sh" });

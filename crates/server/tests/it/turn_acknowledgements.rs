@@ -75,7 +75,8 @@ async fn main_keeps_tool_preambles_internal_and_uses_plain_text_as_fallback() {
 async fn sent_bubbles_keep_their_identity_when_the_run_completes() {
     let home = tempfile::tempdir().expect("home");
     let notes = home.path().join("notes.txt");
-    let effect = home.path().join("chat-effect.txt");
+    // Bot shells may not add entries to the runtime home itself; they work in `work/`.
+    let effect = rushdino_common::init::work_dir(home.path()).join("chat-effect.txt");
     std::fs::write(&notes, "Local reference: 37 blue widgets, 12 red widgets.").unwrap();
     let h = ToolHarness::start(home.path(), |config| {
         config.agent.max_iterations = Some(3);
