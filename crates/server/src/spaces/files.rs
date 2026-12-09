@@ -7,6 +7,7 @@
 
 use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
+use std::sync::RwLock;
 
 use chrono::{DateTime, SecondsFormat, Utc};
 use serde::Serialize;
@@ -30,6 +31,9 @@ const MAX_LIST_BYTES: usize = 16 * 1024 * 1024;
 const MAX_WALK_ENTRIES: usize = 200_000;
 /// Dependency and build folders skipped in a linked working directory without a Git listing.
 const LINKED_SKIPPED_DIRS: &[&str] = &["node_modules", "target", ".venv", "__pycache__"];
+
+// Serialize version checks, publication and renames in this server. Readers can run together.
+static FILE_IO: RwLock<()> = RwLock::new(());
 
 pub(crate) fn is_git_dir(name: &str) -> bool {
     name.eq_ignore_ascii_case(".git")
@@ -208,11 +212,87 @@ fn resolve_parent(root: &Path, rel: &str) -> Result<(PathBuf, String)> {
 }
 
 fn iso(time: std::time::SystemTime) -> String {
-    DateTime::<Utc>::from(time).to_rfc3339_opts(SecondsFormat::Millis, true)
+    DateTime::<Utc>::from(time).to_rfc3339_opts(SecondsFormat::Nanos, true)
 }
 
 fn modified_at(meta: &std::fs::Metadata) -> Option<String> {
     meta.modified().ok().map(iso)
+}
+
+fn same_file_revision(a: &std::fs::Metadata, b: &std::fs::Metadata) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if a.dev() != b.dev() || a.ino() != b.ino() {
+            return false;
+        }
+    }
+    a.len() == b.len() && modified_at(a) == modified_at(b)
+}
+
+/// Publish a staged file relative to the verified directory descriptor, so swapping a parent
+/// path for a symlink cannot redirect the final rename outside the Space.
+#[cfg(unix)]
+fn publish_staged(
+    staged: tempfile::NamedTempFile,
+    dir: &std::fs::File,
+    name: &str,
+    replace: bool,
+) -> Result<std::fs::File> {
+    use std::ffi::CString;
+    use std::os::fd::AsRawFd;
+    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::fs::MetadataExt;
+    let source =
+        CString::new(staged.path().file_name().unwrap().as_bytes()).map_err(|_| invalid(name))?;
+    let dest = CString::new(name).map_err(|_| invalid(name))?;
+    let fd = dir.as_raw_fd();
+    let meta = staged.as_file().metadata()?;
+    // SAFETY: stat is initialized by fstatat and the descriptor and name are live.
+    let mut stat: libc::stat = unsafe { std::mem::zeroed() };
+    if unsafe { libc::fstatat(fd, source.as_ptr(), &mut stat, libc::AT_SYMLINK_NOFOLLOW) } != 0
+        || i128::from(stat.st_dev) != i128::from(meta.dev())
+        || stat.st_ino != meta.ino()
+    {
+        return Err(AppError::Conflict(format!(
+            "the folder for `{name}` changed while saving"
+        )));
+    }
+    let (file, _) = staged.keep().map_err(|err| AppError::Io(err.error))?;
+    // SAFETY: both names are NUL-terminated and fd is a live directory descriptor.
+    let status = unsafe {
+        if replace {
+            libc::renameat(fd, source.as_ptr(), fd, dest.as_ptr())
+        } else {
+            libc::linkat(fd, source.as_ptr(), fd, dest.as_ptr(), 0)
+        }
+    };
+    let err = (status != 0).then(std::io::Error::last_os_error);
+    if status != 0 || !replace {
+        // SAFETY: fd and source remain valid; this removes only the staging name.
+        unsafe { libc::unlinkat(fd, source.as_ptr(), 0) };
+    }
+    if let Some(err) = err {
+        return Err(if err.kind() == std::io::ErrorKind::AlreadyExists {
+            AppError::Conflict(format!("`{name}` already exists"))
+        } else {
+            AppError::Io(err)
+        });
+    }
+    Ok(file)
+}
+
+#[cfg(not(unix))]
+fn publish_staged(
+    staged: tempfile::NamedTempFile,
+    dir: &std::fs::File,
+    name: &str,
+    replace: bool,
+) -> Result<std::fs::File> {
+    let _ = (staged, dir, replace);
+    Err(AppError::Validation(format!(
+        "atomic file saves are not supported for `{name}` on this platform"
+    )))
 }
 
 async fn blocking<T: Send + 'static>(
@@ -465,6 +545,7 @@ pub async fn read_file(root: &Path, raw: &str) -> Result<FileContent> {
     let root = canonical_root(root)?;
     let rel = clean_path(raw)?;
     blocking(move || {
+        let _guard = FILE_IO.read().unwrap_or_else(|err| err.into_inner());
         let target = resolve_inside(&root, &rel)?;
         let (file, size) = super::safe_fs::open_verified_file_inside(&root, &target, &rel, true)?;
         let modified = file.metadata().ok().as_ref().and_then(modified_at);
@@ -499,7 +580,7 @@ fn decode_text(bytes: &[u8], truncated: bool) -> Option<String> {
     }
 }
 
-/// Opens `dir/name` for writing without following a symlink there, emptied unless `create_new`.
+/// Opens `dir/name` for writing without following a symlink there.
 /// The opened file must be a single-named regular file whose real path is inside `root`, so a
 /// hard link to a file elsewhere, or a parent folder swapped for a symlink after the checks,
 /// never gets written.
@@ -508,8 +589,6 @@ fn open_for_write(root: &Path, dir: &Path, name: &str, create_new: bool) -> Resu
     options.write(true);
     if create_new {
         options.create_new(true);
-    } else {
-        options.create(true);
     }
     #[cfg(unix)]
     {
@@ -551,9 +630,6 @@ fn open_for_write(root: &Path, dir: &Path, name: &str, create_new: bool) -> Resu
     }
     #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     let _ = root;
-    if !create_new {
-        file.set_len(0)?;
-    }
     Ok(file)
 }
 
@@ -580,12 +656,26 @@ pub async fn write_file(
         return Err(AppError::Validation("the text is over 8 MB".into()));
     }
     let root_canonical = canonical_root(root)?;
-    let rel = clean_path(raw)?;
-    let rel_for_write = rel.clone();
+    let rel_for_write = clean_path(raw)?;
     blocking(move || {
+        let _guard = FILE_IO.write().unwrap_or_else(|err| err.into_inner());
         let (dir, name) = resolve_parent(&root_canonical, &rel_for_write)?;
         let target = dir.join(&name);
-        if let Ok(meta) = std::fs::symlink_metadata(&target) {
+        let existing = match std::fs::symlink_metadata(&target) {
+            Ok(meta) => Some(meta),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => None,
+            Err(err) => return Err(err.into()),
+        };
+        if existing.is_none()
+            && expected_modified_at.is_some()
+            && kinds::canvas_root(&rel_for_write).is_some()
+            && name.to_ascii_lowercase().ends_with(".svg")
+        {
+            return Err(AppError::Conflict(format!(
+                "`{rel_for_write}` was removed since it was read; read it again before writing"
+            )));
+        }
+        if let Some(meta) = existing.as_ref() {
             if !meta.is_file() {
                 return Err(AppError::Validation(format!(
                     "`{rel_for_write}` is not a regular file"
@@ -606,20 +696,69 @@ pub async fn write_file(
                 }
             }
             if let Some(expected) = expected_modified_at.as_deref() {
-                if modified_at(&meta).as_deref() != Some(expected) {
+                if modified_at(meta).as_deref() != Some(expected) {
                     return Err(AppError::Conflict(format!(
                         "`{rel_for_write}` changed since it was read; read it again before writing"
                     )));
                 }
             }
         }
-        let mut file = open_for_write(&root_canonical, &dir, &name, false)?;
-        file.write_all(content.as_bytes())?;
-        file.sync_all()?;
-        Ok(())
+        let canvas_svg = cfg!(any(target_os = "macos", target_os = "linux"))
+            && kinds::canvas_root(&rel_for_write).is_some()
+            && name.to_ascii_lowercase().ends_with(".svg");
+        let file = if canvas_svg {
+            // Stage canvas frames alongside the target, then publish the complete file in one rename.
+            // Verify existing targets with the same write permission, symlink and hard-link checks.
+            if existing.is_some() {
+                open_for_write(&root_canonical, &dir, &name, false)?;
+            }
+            let directory = std::fs::File::open(&dir)?;
+            if !super::safe_fs::opened_inside(&directory, &root_canonical, true) {
+                return Err(outside(&rel_for_write));
+            }
+            let mut staged = tempfile::NamedTempFile::new_in(&dir)?;
+            if !super::safe_fs::opened_inside(staged.as_file(), &root_canonical, true) {
+                return Err(outside(&rel_for_write));
+            }
+            if let Some(meta) = existing.as_ref() {
+                staged.as_file().set_permissions(meta.permissions())?;
+            }
+            staged.write_all(content.as_bytes())?;
+            staged.as_file().sync_all()?;
+            if let Some(original) = existing.as_ref() {
+                let current = std::fs::symlink_metadata(&target).map_err(|_| {
+                    AppError::Conflict(format!("`{rel_for_write}` changed while saving"))
+                })?;
+                if !current.is_file() || !same_file_revision(&current, original) {
+                    return Err(AppError::Conflict(format!(
+                        "`{rel_for_write}` changed while saving; read it again before writing"
+                    )));
+                }
+                open_for_write(&root_canonical, &dir, &name, false)?;
+                publish_staged(staged, &directory, &name, true)?
+            } else {
+                publish_staged(staged, &directory, &name, false)?
+            }
+        } else {
+            let mut file = open_for_write(&root_canonical, &dir, &name, existing.is_none())?;
+            if existing.is_some() {
+                file.set_len(0)?;
+            }
+            file.write_all(content.as_bytes())?;
+            file.sync_all()?;
+            file
+        };
+        let meta = file.metadata()?;
+        Ok(TreeEntry {
+            kind: kinds::kind_of_file(&rel_for_write),
+            path: rel_for_write,
+            size: Some(meta.len()),
+            modified_at: modified_at(&meta),
+            child_count: None,
+            last_editor: None,
+        })
     })
-    .await?;
-    entry(root, &rel).await
+    .await
 }
 
 /// Makes the folder `name` inside `parent` (empty: the Space folder).
@@ -659,7 +798,57 @@ pub async fn create_file(
         .unwrap_or(&title)
         .to_owned();
     let rel = join_rel(parent.as_deref(), &name);
+    if kind == NewFileKind::SvgFrame {
+        let canvas = parent.as_deref().and_then(kinds::canvas_root);
+        let valid = canvas
+            .as_deref()
+            .zip(parent.as_deref())
+            .is_some_and(|(canvas, parent)| {
+                parent == canvas
+                    || parent
+                        .strip_prefix(canvas)
+                        .is_some_and(|suffix| suffix.starts_with('/') && !suffix[1..].contains('/'))
+            });
+        if !valid {
+            return Err(AppError::Validation(
+                "SVG frames must be created in a canvas or one of its pages".into(),
+            ));
+        }
+        return blocking(move || {
+            let _guard = FILE_IO.write().unwrap_or_else(|err| err.into_inner());
+            let dir = resolve_dir(&root_canonical, parent.as_deref())?;
+            let file = if cfg!(any(target_os = "macos", target_os = "linux")) {
+                let directory = std::fs::File::open(&dir)?;
+                if !super::safe_fs::opened_inside(&directory, &root_canonical, true) {
+                    return Err(outside(&rel));
+                }
+                let mut staged = tempfile::NamedTempFile::new_in(&dir)?;
+                if !super::safe_fs::opened_inside(staged.as_file(), &root_canonical, true) {
+                    return Err(outside(&rel));
+                }
+                staged.write_all(kinds::EMPTY_SVG_FRAME.as_bytes())?;
+                staged.as_file().sync_all()?;
+                publish_staged(staged, &directory, &name, false)?
+            } else {
+                let mut file = open_for_write(&root_canonical, &dir, &name, true)?;
+                file.write_all(kinds::EMPTY_SVG_FRAME.as_bytes())?;
+                file.sync_all()?;
+                file
+            };
+            let meta = file.metadata()?;
+            Ok(TreeEntry {
+                kind: FileKind::Canvas,
+                path: rel,
+                size: Some(meta.len()),
+                modified_at: modified_at(&meta),
+                child_count: None,
+                last_editor: None,
+            })
+        })
+        .await;
+    }
     blocking(move || {
+        let _guard = FILE_IO.write().unwrap_or_else(|err| err.into_inner());
         let dir = resolve_dir(&root_canonical, parent.as_deref())?;
         match kind {
             NewFileKind::Canvas => {
@@ -670,6 +859,9 @@ pub async fn create_file(
                     _ => AppError::from(err),
                 })
             }
+            NewFileKind::SvgFrame => Err(AppError::Validation(
+                "SVG frame creation could not be initialized".into(),
+            )),
             NewFileKind::File | NewFileKind::Song | NewFileKind::Doc => {
                 let text = match kind {
                     NewFileKind::File => String::new(),
@@ -885,6 +1077,7 @@ pub async fn move_entry(root: &Path, from: &str, to: &str) -> Result<TreeEntry> 
     }
     let (from_rel, to_rel) = (from.clone(), to.clone());
     blocking(move || {
+        let _guard = FILE_IO.write().unwrap_or_else(|err| err.into_inner());
         let (from_dir, from_name) = resolve_parent(&root_canonical, &from_rel)?;
         let (to_dir, to_name) = resolve_parent(&root_canonical, &to_rel)?;
         let source = from_dir.join(&from_name);
@@ -965,6 +1158,7 @@ pub async fn trash_entry(root: &Path, raw: &str) -> Result<String> {
     let root = canonical_root(root)?;
     let rel = clean_path(raw)?;
     blocking(move || {
+        let _guard = FILE_IO.write().unwrap_or_else(|err| err.into_inner());
         let (dir, name) = resolve_parent(&root, &rel)?;
         let source = dir.join(&name);
         std::fs::symlink_metadata(&source)

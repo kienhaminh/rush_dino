@@ -23,7 +23,7 @@ Managed and linked Spaces expose the same file tree.
 ### Files and kinds
 
 - **A file's kind comes from its name.** `*.canvas` folders (and every file inside one) are a **canvas** (a file that is itself named `*.canvas`, like an Obsidian JSON Canvas, is not); `*.song` is a **song**; `.md`/`.markdown`/`.mdx` is a **doc**; source and config files are **code**; `.txt`, `.csv`, `.log` and the like are **text**; then **image**, **pdf** and **audio** (MIDI files included); anything else is **other**. The kind decides which viewer or editor the file opens in.
-- **A canvas** is a `*.canvas` folder of pages: frames directly inside it form the first page, `Frames`, and each direct subfolder holding a frame is a page, in name order. A frame is one `.svg` or `.html` file. Hidden entries and symlinks are ignored. A canvas is one entry of the tree and one file with one chat.
+- **A canvas** is a `*.canvas` folder of pages: frames directly inside it form the first page, `Frames`, and each direct subfolder holding a frame is a page, in name order. A frame is one `.svg` or `.html` file. Hidden entries and symlinks are ignored. A canvas is one entry of the tree and one file with one chat. In the editor, **New frame** creates a 960 × 640 SVG in the current page. Bots can create the same frame template with `create_file` and kind `svg_frame`.
 - **A song** is `*.song` JSON, RushDino's own format (`"format": "rushdino.song"`, `"version": 1`): title, language, key, meter, tempo, sections, notes (bar, beat, pitch, duration, syllable), chords (bar, beat, symbol), style, and tracks (part, instrument, volume, mute, solo). See [Music](music.md).
 - **New files** can be empty with any valid single filename, including its extension. The New menu and the `space` tool make a canvas (an empty `*.canvas` folder), a song (format v1 with no notes and one melody track), or a doc (its title as a heading); the kind's extension is added to the name.
 - **The tree** lists folders and files with kind, size, modified time and who last wrote each through RushDino (a bot id or `operator`). Managed Spaces show user-created folders, including build and output folders. Linked folders use `git ls-files` when inside a repository and otherwise skip common build and dependency folders. The tree skips Git internals and the Space’s trash and stops at 20 000 entries.
@@ -67,7 +67,7 @@ Every bot holds one in-process `space` tool. Its actions:
 | `read_canvas` | A canvas's pages and frames |
 | `write_file` | Write a text file (created if missing); pass `expected_modified_at` from the last read |
 | `create_folder` | Make a folder |
-| `create_file` | Make an empty file with its exact filename, or a canvas, song or doc from its template |
+| `create_file` | Make an empty file with its exact filename, a canvas, an SVG frame, a song or a doc |
 | `import_artifact` | Copy a bot-produced file, including images or PDFs, from the bot's work area or generated documents to a Space folder. Existing filenames are protected. |
 | `save_result` | List a file of the Space, or a link, in its Results |
 | `list_results` | The Space's Results, newest first |
@@ -86,7 +86,7 @@ All routes are Operator-only.
 | `GET /api/spaces/:id/tree` | Folders and files with kinds |
 | `GET`, `PUT /api/spaces/:id/file?path=` | Read one file; write one text file |
 | `POST /api/spaces/:id/folders` | Make a folder |
-| `POST /api/spaces/:id/files` | Create an empty named file or initialize a canvas, song or doc |
+| `POST /api/spaces/:id/files` | Create an empty named file or initialize a canvas, SVG frame, song or doc |
 | `POST /api/spaces/:id/import` | Copy local files or folders in |
 | `POST /api/spaces/:id/move` | Move or rename |
 | `DELETE /api/spaces/:id/entries?path=` | Move to the Space's trash |

@@ -730,31 +730,28 @@ impl SpaceStore {
     ) -> Result<Value> {
         let message = require_turn_message(&payload.message)?;
         let file = self.open_row(id, &payload.path).await?;
+        let (space, folder) = self.space_and_folder(id).await?;
+        // A follow-up can point at a different frame or layer while the team is still working.
+        let prompt = file_prompt(
+            &space,
+            &folder,
+            &file,
+            payload.selection.as_deref(),
+            message,
+        );
         let turn = match payload.steering {
             Some(steering) => FileTurn::Steer(steering),
-            None => {
-                // Every turn on this file's mission works in, and writes only to, the Space folder.
-                let (space, folder) = self.space_and_folder(id).await?;
-                let prompt = file_prompt(
-                    &space,
-                    &folder,
-                    &file,
-                    payload.selection.as_deref(),
-                    message,
-                );
-                FileTurn::Start {
-                    prompt,
-                    folder,
-                    space_id: file.space_id.clone(),
-                }
-            }
+            None => FileTurn::Start {
+                folder,
+                space_id: file.space_id.clone(),
+            },
         };
         let outcome = submit_or_steer_turn(
             runtime,
             operator_id,
             &file.conversation_id,
             &file.mission_id,
-            message,
+            prompt,
             turn,
         )
         .await?;

@@ -15,11 +15,7 @@ use crate::{
 /// A fresh turn (`prompt`, pinned to `folder`, recalling the Space `space_id`'s memory) or, with
 /// `steering`, a message for a running one.
 pub(crate) enum FileTurn {
-    Start {
-        prompt: String,
-        folder: PathBuf,
-        space_id: String,
-    },
+    Start { folder: PathBuf, space_id: String },
     Steer(SteeringInput),
 }
 
@@ -43,10 +39,10 @@ pub(crate) async fn submit_or_steer_turn(
     operator_id: &str,
     conversation_id: &str,
     mission_id: &str,
-    message: &str,
+    prompt: String,
     turn: FileTurn,
 ) -> Result<FileTurnOutcome> {
-    let (prompt, folder, space_id) = match turn {
+    let (folder, space_id) = match turn {
         FileTurn::Steer(steering) => {
             let target = runtime.agent_runtime().get_run(&steering.run_id).await?;
             if target.conversation_id.as_deref() != Some(conversation_id) {
@@ -57,7 +53,7 @@ pub(crate) async fn submit_or_steer_turn(
             let request_id = steering.request_id_or_new();
             let snapshot = runtime
                 .engine()?
-                .steer_run(&steering.run_id, &request_id, message)
+                .steer_run(&steering.run_id, &request_id, &prompt)
                 .await?;
             let run_id = snapshot.id.clone();
             return Ok(FileTurnOutcome {
@@ -65,11 +61,7 @@ pub(crate) async fn submit_or_steer_turn(
                 steered: true,
             });
         }
-        FileTurn::Start {
-            prompt,
-            folder,
-            space_id,
-        } => (prompt, folder, space_id),
+        FileTurn::Start { folder, space_id } => (folder, space_id),
     };
     let pool = runtime.pool();
     let pool = pool.as_ref();
