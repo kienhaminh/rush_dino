@@ -86,16 +86,26 @@ pub struct ComposerMessage {
 impl ComposerMessage {
     /// The message as one text: attachments listed after it by their local paths.
     pub fn into_text(self) -> String {
-        if self.attachments.is_empty() {
-            return self.text;
-        }
-        let list: Vec<String> = self
-            .attachments
-            .iter()
-            .map(|a| format!("- {}", a.path))
-            .collect();
-        format!("{}\n\nAttached:\n{}", self.text, list.join("\n"))
+        let paths: Vec<String> = self.attachments.into_iter().map(|a| a.path).collect();
+        attached_text(&self.text, &paths)
     }
+
+    /// The attached files' local paths, to send to a server on another machine.
+    pub fn attachment_paths(&self) -> Vec<std::path::PathBuf> {
+        self.attachments
+            .iter()
+            .map(|a| std::path::PathBuf::from(&a.path))
+            .collect()
+    }
+}
+
+/// `text` with the attached files listed after it by `paths`.
+pub fn attached_text(text: &str, paths: &[String]) -> String {
+    if paths.is_empty() {
+        return text.to_owned();
+    }
+    let list: Vec<String> = paths.iter().map(|path| format!("- {path}")).collect();
+    format!("{text}\n\nAttached:\n{}", list.join("\n"))
 }
 
 pub enum ComposerEvent {

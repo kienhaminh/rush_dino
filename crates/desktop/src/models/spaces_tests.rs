@@ -537,7 +537,8 @@ fn managed_spaces_and_create_requests_are_backward_compatible() {
     assert_eq!(
         serde_json::to_value(AddSpaceRequest {
             path: None,
-            name: Some("New".into())
+            name: Some("New".into()),
+            git_url: None,
         })
         .unwrap(),
         serde_json::json!({"name":"New"})
@@ -545,10 +546,20 @@ fn managed_spaces_and_create_requests_are_backward_compatible() {
     assert_eq!(
         serde_json::to_value(AddSpaceRequest {
             path: Some("/work/old".into()),
-            name: None
+            name: None,
+            git_url: None,
         })
         .unwrap(),
         serde_json::json!({"path":"/work/old"})
+    );
+    assert_eq!(
+        serde_json::to_value(AddSpaceRequest {
+            path: Some("/srv/code".into()),
+            name: None,
+            git_url: Some("git@github.com:acme/app.git".into()),
+        })
+        .unwrap(),
+        serde_json::json!({"path":"/srv/code", "gitUrl":"git@github.com:acme/app.git"})
     );
     assert_eq!(
         serde_json::to_value(NewFileRequest {

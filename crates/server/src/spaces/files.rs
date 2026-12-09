@@ -566,6 +566,19 @@ pub async fn read_file(root: &Path, raw: &str) -> Result<FileContent> {
     .await
 }
 
+/// One file of the Space opened for sending as it is, with its size; the same checks as
+/// [`read_file`], without its cut.
+pub async fn open_raw(root: &Path, raw: &str) -> Result<(std::fs::File, u64)> {
+    let root = canonical_root(root)?;
+    let rel = clean_path(raw)?;
+    blocking(move || {
+        let _guard = FILE_IO.read().unwrap_or_else(|err| err.into_inner());
+        let target = resolve_inside(&root, &rel)?;
+        super::safe_fs::open_verified_file_inside(&root, &target, &rel, true)
+    })
+    .await
+}
+
 /// Text when the bytes are UTF-8 without NUL bytes; a cut file may end inside a character.
 fn decode_text(bytes: &[u8], truncated: bool) -> Option<String> {
     if bytes[..bytes.len().min(8192)].contains(&0) {
@@ -879,7 +892,7 @@ pub async fn create_file(
 }
 
 /// `name` in `dir`, or `stem 2.ext`, `stem 3.ext`, … when that is taken.
-fn free_name(dir: &Path, name: &str) -> String {
+pub(crate) fn free_name(dir: &Path, name: &str) -> String {
     if std::fs::symlink_metadata(dir.join(name)).is_err() {
         return name.to_owned();
     }
@@ -1052,15 +1065,55 @@ pub async fn import(
                     "`{raw}` holds the Space folder itself"
                 )));
             }
-            let base = canonical
-                .file_name()
-                .and_then(|name| name.to_str())
-                .ok_or_else(|| AppError::Validation(format!("`{raw}` has no name")))?;
-            let name = free_name(&dir, &clean_name(base)?);
-            copy_into(&canonical, &dir, &name, 0, &mut budget)?;
-            made.push(join_rel(parent.as_deref(), &name));
+            made.push(copy_named(
+                &canonical,
+                &dir,
+                parent.as_deref(),
+                &mut budget,
+            )?);
         }
         Ok(made)
+    })
+    .await
+}
+
+/// Copies `source` into `dir` under its own name, renamed on a clash; returns its new path.
+fn copy_named(
+    source: &Path,
+    dir: &Path,
+    parent: Option<&str>,
+    budget: &mut ImportBudget<'_>,
+) -> Result<String> {
+    let base = source
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or_else(|| AppError::Validation(format!("`{}` has no name", source.display())))?;
+    let name = free_name(dir, &clean_name(base)?);
+    copy_into(source, dir, &name, 0, budget)?;
+    Ok(join_rel(parent, &name))
+}
+
+/// Copies files the desktop sent to the server (`staged`, each a file or folder the server
+/// wrote itself) into `parent`, renaming on a name clash, with the same caps as [`import`].
+/// Returns the new paths.
+pub async fn import_staged(root: &Path, parent: &str, staged: Vec<PathBuf>) -> Result<Vec<String>> {
+    let root_canonical = canonical_root(root)?;
+    let parent = clean_parent(parent)?;
+    if staged.is_empty() {
+        return Err(AppError::Validation("no files to import".into()));
+    }
+    blocking(move || {
+        let dir = resolve_dir(&root_canonical, parent.as_deref())?;
+        let mut budget = ImportBudget {
+            root: &root_canonical,
+            refused: Path::new(""),
+            entries: 0,
+            bytes: 0,
+        };
+        staged
+            .iter()
+            .map(|source| copy_named(source, &dir, parent.as_deref(), &mut budget))
+            .collect()
     })
     .await
 }

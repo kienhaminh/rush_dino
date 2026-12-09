@@ -613,7 +613,14 @@ impl DevPanel {
             .child(
                 h_flex()
                     .justify_between()
-                    .child(muted("Host uptime", rush))
+                    .child(muted(
+                        if self.app_state.read(cx).server_is_remote() {
+                            "Server uptime"
+                        } else {
+                            "Host uptime"
+                        },
+                        rush,
+                    ))
                     .child(muted(h.uptime(), rush)),
             )
             .into_any_element()
@@ -732,6 +739,12 @@ impl Render for DevPanel {
         let entity2 = entity.clone();
         let context_body = self.context_open.then(|| self.context_body(&f, &rush, cx));
         let activity_body = self.activity_open.then(|| self.activity_body(&rush, cx));
+        // The numbers are the server's machine, which may not be this computer.
+        let activity_title = if self.app_state.read(cx).server_is_remote() {
+            "Server activity"
+        } else {
+            "Activity Monitor"
+        };
         v_flex()
             .w_full()
             .p(px(3.0))
@@ -750,7 +763,7 @@ impl Render for DevPanel {
             ))
             .child(item(
                 "dev-activity",
-                "Activity Monitor",
+                activity_title,
                 activity_summary,
                 self.activity_open,
                 activity_body,

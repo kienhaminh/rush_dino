@@ -38,6 +38,19 @@ fn provider_display_name(raw: &str) -> String {
     }
 }
 
+/// How this desktop reaches a server elsewhere, read from its address.
+pub(crate) fn network_label(api_url: Option<&str>) -> &'static str {
+    let host = api_url
+        .and_then(|url| url.split("://").nth(1))
+        .and_then(|rest| rest.split(['/', ':']).next())
+        .unwrap_or_default();
+    if host.ends_with(".ts.net") {
+        "Tailscale"
+    } else {
+        "Private network"
+    }
+}
+
 pub fn render_general_section(
     view: &SettingsView,
     rush: &RushTheme,
@@ -90,7 +103,11 @@ pub fn render_general_section(
     let server_mode_label = match active_server.as_ref() {
         Some(info) => match (info.kind, info.from_env) {
             (ServerKind::Remote, true) => Some(format!("{} · Remote (env)", info.name)),
-            (ServerKind::Remote, false) => Some(format!("{} · Tailscale", info.name)),
+            (ServerKind::Remote, false) => Some(format!(
+                "{} · {}",
+                info.name,
+                network_label(info.api_url.as_deref())
+            )),
             (ServerKind::Local, true) => Some(format!("{} · Local (env)", info.name)),
             (ServerKind::Local, false) => Some(format!("{} · Local", info.name)),
         },
@@ -198,6 +215,23 @@ pub fn render_general_section(
                 .py_3()
                 .child(inline_feedback(err, true, rush))
                 .into_any_element(),
+        );
+    }
+
+    if let Some(host) = view.server_host.as_ref().filter(|_| {
+        active_server
+            .as_ref()
+            .is_some_and(|s| s.kind == ServerKind::Remote)
+    }) {
+        server_rows.push(
+            settings_row(
+                "Runs on",
+                None,
+                Some(format!("{} · Version {}", host.describe(), host.version)),
+                std::iter::empty::<AnyElement>(),
+                rush,
+            )
+            .into_any_element(),
         );
     }
 

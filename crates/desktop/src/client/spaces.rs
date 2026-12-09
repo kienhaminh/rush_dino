@@ -10,8 +10,8 @@ use crate::models::canvas::CanvasDetail;
 use crate::models::canvas_cursors::FileCursor;
 use crate::models::spaces::{
     AddSpaceRequest, FileContent, FileDetail, FileMessageRequest, FolderSpace, ImportFilesRequest,
-    NewFileKind, NewFileRequest, NewFolderRequest, SpacePresence, SpaceResult, SpaceTree,
-    WriteFileRequest,
+    NewFileKind, NewFileRequest, NewFolderRequest, ServerFolders, SpacePresence, SpaceResult,
+    SpaceTree, WriteFileRequest,
 };
 
 #[derive(Deserialize)]
@@ -55,6 +55,7 @@ impl ApiClient {
         let request = AddSpaceRequest {
             path: Some(path.to_owned()),
             name: name.map(str::to_owned),
+            git_url: None,
         };
         self.post_json("/api/spaces", Some(&body(&request)?)).await
     }
@@ -63,8 +64,37 @@ impl ApiClient {
         let request = AddSpaceRequest {
             path: None,
             name: Some(name.to_owned()),
+            git_url: None,
         };
         self.post_json("/api/spaces", Some(&body(&request)?)).await
+    }
+
+    /// The folders in `path` on the server's disk (its user's home when `None`).
+    pub async fn browse_server_folders(
+        &self,
+        path: Option<&str>,
+    ) -> Result<ServerFolders, ApiError> {
+        let route = match path {
+            Some(path) => format!("/api/spaces/browse?path={}", seg(path)),
+            None => "/api/spaces/browse".to_owned(),
+        };
+        self.get(&route).await
+    }
+
+    /// Has the server clone the git repository at `url` into a new folder of `parent` and add it
+    /// as a Space; a clone may take minutes.
+    pub async fn clone_space(&self, url: &str, parent: &str) -> Result<FolderSpace, ApiError> {
+        let request = AddSpaceRequest {
+            path: Some(parent.to_owned()),
+            name: None,
+            git_url: Some(url.to_owned()),
+        };
+        self.post_json_waiting(
+            "/api/spaces",
+            &body(&request)?,
+            std::time::Duration::from_secs(11 * 60),
+        )
+        .await
     }
 
     /// Removes the Space from RushDino; its folder stays on disk.

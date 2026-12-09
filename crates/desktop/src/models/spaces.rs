@@ -373,10 +373,38 @@ pub struct FileContent {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AddSpaceRequest {
+    /// The folder to link; with `git_url`, the folder the clone goes into.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub path: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub git_url: Option<String>,
+}
+
+/// One folder of the server's disk, in the picker that adds a Space on a server elsewhere.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ServerFolder {
+    pub name: String,
+    pub path: String,
+    #[serde(default)]
+    pub is_git_repo: bool,
+    #[serde(default)]
+    pub selectable: bool,
+}
+
+/// A folder of the server's disk and the folders in it.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ServerFolders {
+    pub current_path: String,
+    pub parent_path: Option<String>,
+    pub home_path: Option<String>,
+    #[serde(default)]
+    pub can_select_current: bool,
+    #[serde(default)]
+    pub entries: Vec<ServerFolder>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -692,6 +720,8 @@ pub struct SpacesData {
     pub presence: std::collections::HashMap<String, Vec<SpacePresence>>,
     /// The last failed action on the Space screen (create, import, move, delete).
     pub action_error: Option<String>,
+    /// Uploads of local files still going to a server on another machine.
+    pub sending: usize,
 }
 
 /// Search results borrow the registered Spaces and their cached tree entries.

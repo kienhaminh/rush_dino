@@ -31,6 +31,8 @@ pub fn render_status_banner(app_state: &Entity<AppState>, cx: &App) -> Option<An
         Stopped,
         FeedReconnecting(&'a str),
         ApiError(&'a str),
+        /// Chat attachments still going up to a server elsewhere.
+        Sending,
     }
 
     let kind = match &state.server_status {
@@ -41,8 +43,12 @@ pub fn render_status_banner(app_state: &Entity<AppState>, cx: &App) -> Option<An
         ServerStatus::Ready(_) => {
             if let Some(feed_err) = state.feed_error.as_deref() {
                 BannerKind::FeedReconnecting(feed_err)
+            } else if let Some(err) = state.last_error.as_deref() {
+                BannerKind::ApiError(err)
+            } else if state.sending_files > 0 {
+                BannerKind::Sending
             } else {
-                BannerKind::ApiError(state.last_error.as_deref()?)
+                return None;
             }
         }
     };
@@ -78,8 +84,15 @@ pub fn render_status_banner(app_state: &Entity<AppState>, cx: &App) -> Option<An
             Some("Refresh"),
             true,
         ),
+        BannerKind::Sending => (
+            rush.icon,
+            "Sending attachments to the server…",
+            None,
+            None,
+            false,
+        ),
     };
-    let is_starting = matches!(kind, BannerKind::Starting);
+    let is_starting = matches!(kind, BannerKind::Starting | BannerKind::Sending);
     let detail = raw.map(status_detail).filter(|d| !d.is_empty());
     let raw = raw.map(str::to_owned);
 

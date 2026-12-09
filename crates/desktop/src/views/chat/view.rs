@@ -26,7 +26,7 @@ use crate::views::chat::model_picker::ModelPicker;
 use crate::views::chat::sidebar::{render_bot_editor_overlay, render_sidebar};
 use crate::views::chat::transcript::{TranscriptCacheKey, TranscriptRow, render_transcript_area};
 use crate::views::chat::turn_cards::build_markdown_style;
-use crate::views::composer::{Composer, ComposerEvent};
+use crate::views::composer::{Composer, ComposerEvent, ComposerMessage};
 
 pub(crate) struct BotEditorState {
     pub name_input: Entity<InputState>,
@@ -123,7 +123,7 @@ impl ChatView {
 
         let composer_sub = cx.subscribe(&composer, |this, _, event: &ComposerEvent, cx| {
             if let ComposerEvent::Send(message) = event {
-                this.send_text(message.clone().into_text(), cx);
+                this.send_composed(message.clone(), cx);
             }
         });
 
@@ -462,6 +462,20 @@ impl ChatView {
             self.app_state.update(cx, |s, cx| s.load_older_messages(cx));
         }
         cx.notify();
+    }
+
+    /// A server on another machine gets the attached files first, then the message naming them.
+    fn send_composed(&mut self, message: ComposerMessage, cx: &mut Context<Self>) {
+        if message.attachments.is_empty() || !self.app_state.read(cx).server_is_remote() {
+            self.send_text(message.into_text(), cx);
+            return;
+        }
+        self.follow_tail = true;
+        let files = message.attachment_paths();
+        self.app_state.update(cx, |state, cx| {
+            state.send_message_with_files(message.text, files, cx)
+        });
+        self.scroll_to_bottom(cx);
     }
 
     pub(crate) fn send_text(&mut self, text: String, cx: &mut Context<Self>) {

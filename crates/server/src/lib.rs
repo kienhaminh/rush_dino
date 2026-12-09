@@ -62,6 +62,7 @@ mod system_diagnostics;
 mod telegram;
 mod trace_retention;
 mod update_maintenance;
+mod uploads;
 mod vercel_catalog;
 mod workers;
 

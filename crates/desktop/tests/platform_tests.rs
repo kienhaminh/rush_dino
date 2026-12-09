@@ -503,6 +503,7 @@ fn backend_starts_and_fetches_live_endpoints_with_a_retired_web_section() {
         assert_eq!(missing.status_code, Some(404));
         let _spaces = api.list_spaces().await.expect("GET /api/spaces");
         space_round_trip(&api).await;
+        upload_round_trip(&api).await;
         device_round_trip(&backend.base_url, &api, &backend.credential).await;
         let _profiles = api.list_profiles().await.expect("GET /api/profiles");
         let _config = api.get_config().await.expect("GET /api/config");
@@ -604,6 +605,51 @@ async fn device_round_trip(base_url: &str, operator: &ApiClient, operator_creden
 
 /// The folder Space routes as the Space screen and file windows call them, against the real
 /// server: every answer must parse into the desktop's models.
+/// Files sent the way a desktop on another machine sends them: a folder and a file in pieces to
+/// a chat's uploads folder, a file into a Space, and that Space file downloaded unchanged.
+async fn upload_round_trip(api: &ApiClient) {
+    use rushdino_desktop::client::uploads::UploadTarget;
+
+    let local = tempfile_dir("rushdino-desktop-live-upload");
+    let folder = local.join("Brief");
+    std::fs::create_dir_all(folder.join("refs")).unwrap();
+    std::fs::write(folder.join("refs/notes.md"), "# Notes").unwrap();
+    let big: Vec<u8> = (0..2_300_000u32).map(|n| (n % 253) as u8).collect();
+    let photo = local.join("photo.bin");
+    std::fs::write(&photo, &big).unwrap();
+
+    let paths = api
+        .upload(UploadTarget::Chat, vec![folder.clone(), photo.clone()])
+        .await
+        .expect("chat upload");
+    assert_eq!(paths.len(), 2, "{paths:?}");
+    assert!(paths[0].ends_with("/work/uploads/Brief"), "{paths:?}");
+    assert_eq!(
+        std::fs::read(std::path::Path::new(&paths[1])).unwrap(),
+        big,
+        "the server holds the same bytes"
+    );
+
+    let space = api.create_space("Uploads").await.expect("create Space");
+    let placed = api
+        .upload(
+            UploadTarget::Space {
+                id: space.id.clone(),
+                parent: String::new(),
+            },
+            vec![photo],
+        )
+        .await
+        .expect("Space upload");
+    assert_eq!(placed, vec!["photo.bin".to_owned()]);
+    let back = api
+        .download_space_file(&space.id, "photo.bin")
+        .await
+        .expect("download");
+    assert_eq!(back, big);
+    let _ = std::fs::remove_dir_all(&local);
+}
+
 async fn space_round_trip(api: &ApiClient) {
     use rushdino_desktop::models::song::Song;
     use rushdino_desktop::models::spaces::{FileKind, NewFileKind};

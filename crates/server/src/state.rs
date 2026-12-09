@@ -51,6 +51,7 @@ pub struct AppState {
     pub(crate) pairing: Arc<PairingStore>,
     /// Desktops that sign with their own key, and the connect codes that register them.
     pub(crate) devices: Arc<crate::devices::DeviceRegistry>,
+    pub(crate) uploads: Arc<crate::uploads::UploadRegistry>,
     /// Serializes operator-initiated release checks via `POST /api/version/check`.
     pub(crate) update_check_lock: Arc<tokio::sync::Mutex<()>>,
 }
@@ -104,6 +105,7 @@ impl AppState {
             channel_platforms,
             pairing: Arc::new(PairingStore::default()),
             devices: cfg.devices,
+            uploads: Arc::default(),
             update_check_lock: Arc::new(tokio::sync::Mutex::new(())),
         }
     }

@@ -398,6 +398,18 @@ api_routes! {
         GET routes::spaces::list_spaces => "List Spaces",
         POST routes::spaces::add_space [body crate::routes::spaces::AddSpaceRequest] => "Add a local folder as a Space",
     }
+    "/api/uploads" {
+        POST routes::uploads::start [body crate::uploads::StartUploadRequest] => "Start sending files from a desktop to a chat's uploads folder or a Space",
+    }
+    "/api/uploads/:id" {
+        DELETE routes::uploads::cancel => "Cancel an upload and drop what arrived",
+    }
+    "/api/uploads/:id/files/:index/:offset" {
+        PUT routes::uploads::write_piece => "Send one piece of an uploaded file",
+    }
+    "/api/uploads/:id/finish" {
+        POST routes::uploads::finish => "Put an upload's files in place once every piece arrived",
+    }
     "/api/spaces/browse" {
         GET routes::spaces::browse_folders => "Browse folders on the machine when adding a Space",
     }
@@ -412,6 +424,9 @@ api_routes! {
     "/api/spaces/:id/file" {
         GET routes::spaces::read_file => "Read one file of a Space",
         PUT routes::spaces::write_file [body crate::routes::spaces::WriteFileRequest] => "Write one text file of a Space",
+    }
+    "/api/spaces/:id/download" {
+        GET routes::spaces::download_file => "Download one file of a Space as it is",
     }
     "/api/spaces/:id/folders" {
         POST routes::spaces::create_folder [body crate::routes::spaces::CreateFolderRequest] => "Make a folder in a Space",

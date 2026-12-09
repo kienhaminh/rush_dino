@@ -264,6 +264,33 @@ pub struct HealthResponse {
     pub min_client_api_version: Option<u32>,
 }
 
+/// The machine a server runs on (`host` of `GET /api/system/summary`).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ServerHost {
+    pub name: String,
+    pub os: String,
+    pub arch: String,
+    pub version: String,
+    #[serde(default)]
+    pub platform: Option<String>,
+}
+
+impl ServerHost {
+    /// `vps-1 · Linux x86_64 · Railway`.
+    pub fn describe(&self) -> String {
+        let os = match self.os.as_str() {
+            "linux" => "Linux",
+            "macos" => "macOS",
+            "windows" => "Windows",
+            other => other,
+        };
+        let mut parts = vec![self.name.clone(), format!("{os} {}", self.arch)];
+        parts.extend(self.platform.clone());
+        parts.join(" · ")
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ConversationMetrics {

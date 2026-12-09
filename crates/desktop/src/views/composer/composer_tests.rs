@@ -28,3 +28,12 @@ fn tags_wear_their_kind_icon() {
     assert_eq!(token_icon("s1\u{1f}"), KitIcon::Folder);
     assert_eq!(token_icon("s1\u{1f}a/song.song"), KitIcon::Music);
 }
+
+#[test]
+fn attachments_are_listed_after_the_text_by_their_paths() {
+    assert_eq!(super::attached_text("hi", &[]), "hi");
+    assert_eq!(
+        super::attached_text("look", &["/data/home/work/uploads/a.png".to_owned()]),
+        "look\n\nAttached:\n- /data/home/work/uploads/a.png"
+    );
+}

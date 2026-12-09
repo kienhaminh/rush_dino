@@ -122,6 +122,8 @@ impl SpacesView {
         let (id, path) = (space.id.clone(), entry.path.clone());
         let absolute = std::path::Path::new(&space.path).join(&entry.path);
         let app_state = self.app_state.clone();
+        // On a server elsewhere the folder is not on this computer.
+        let local = !self.app_state.read(cx).server_is_remote();
         body.id(SharedString::from(format!("space-entry-{id}/{path}")))
             .tab_index(0)
             .border_1()
@@ -145,16 +147,18 @@ impl SpacesView {
             .context_menu(move |menu, _, _| {
                 let absolute = absolute.clone();
                 let (app_state, id, path) = (app_state.clone(), id.clone(), path.clone());
-                menu.item(
-                    PopupMenuItem::new("Show in Finder").on_click(move |_, _, _| {
-                        let _ = open::that(if folder {
-                            absolute.as_path()
-                        } else {
-                            absolute.parent().unwrap_or(&absolute)
-                        });
-                    }),
-                )
-                .separator()
+                menu.when(local, |menu| {
+                    menu.item(
+                        PopupMenuItem::new("Show in Finder").on_click(move |_, _, _| {
+                            let _ = open::that(if folder {
+                                absolute.as_path()
+                            } else {
+                                absolute.parent().unwrap_or(&absolute)
+                            });
+                        }),
+                    )
+                    .separator()
+                })
                 .item(
                     PopupMenuItem::new("Move to trash").on_click(move |_, _, cx| {
                         app_state.update(cx, |state, cx| {
@@ -451,6 +455,7 @@ impl SpacesView {
         let tree = spaces.trees.get(&space.id);
         let missing = spaces.tree_folder_missing(&space.id);
         let action_error = spaces.action_error.clone();
+        let sending = spaces.sending > 0;
         let mut parent = self.target(&space.id);
         if let Some(Load::Ready(tree)) = tree {
             // When a directory disappears between refreshes, return to its closest visible ancestor.
@@ -530,6 +535,16 @@ impl SpacesView {
         v_flex()
             .size_full()
             .child(header)
+            .when(sending && action_error.is_none(), |page| {
+                page.child(
+                    div()
+                        .px(padding)
+                        .pb_3()
+                        .text_size(TYPE_SECONDARY)
+                        .text_color(rush.text_subtle)
+                        .child("Sending files to the server…"),
+                )
+            })
             .when_some(action_error, |page, err| {
                 page.child(
                     div()

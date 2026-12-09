@@ -14,6 +14,7 @@ A Space is a named place to organize work and keep the files the team produces. 
 
 - **New Space** takes a name alone (`POST /api/spaces` with `{"name":"Research"}`, or `rushdino space create Research`). The server allocates an empty directory under `space-files/<space-id>` in its runtime home. Renaming a Space changes its label and preserves its ID, files, Results and chats.
 - **Link existing folder** keeps an existing directory in place (`POST /api/spaces`, `rushdino space add <path>`). Adding a folder grants the bots write access to it. The path must be absolute (or `~/…`), name an existing directory, and is stored canonical; one folder is one Space. It may be neither the runtime home, inside it or one of its parents, nor the user's home folder or one of its parents. The Add Space picker (`GET /api/spaces/browse`) lists subfolders, hides the runtime home and marks protected folders not selectable.
+- **Clone a repository** (`POST /api/spaces` with `{"gitUrl": …, "path": <folder to clone into>}`, the user's home when `path` is omitted) clones into a new folder named after the repository (renamed on a clash) and links it like any folder. Only `https://`, `ssh://` and `user@host:path` addresses are taken, never a local path, `file://` or a transport helper; git runs with the https and ssh transports alone, no prompts (ssh in batch mode), no hooks, no submodules, for at most 10 minutes, and a failed clone leaves no folder. It cannot clone into the runtime home.
 - **The folder is checked again on every use.** A folder moved or swapped since it was added serves no file and runs no turn. When the folder is missing, the desktop keeps its saved Results visible and offers **Retry** and **Remove from RushDino**. Restoring the folder at its saved path makes its files available again on the next read.
 - **Removing a Space never touches the folder.** It deletes the Space's rows (opened files, Results, edit marks), retires every file's mission so running turns and their background processes stop, and keeps the files' conversations as chat history.
 - **Files stay on disk; rows are only an index.** RushDino keeps its own state inside a Space only in `.rushdino/` (the trash), which is never listed and never named by a request.
@@ -88,6 +89,8 @@ All routes are Operator-only.
 | `POST /api/spaces/:id/folders` | Make a folder |
 | `POST /api/spaces/:id/files` | Create an empty named file or initialize a canvas, SVG frame, song or doc |
 | `POST /api/spaces/:id/import` | Copy local files or folders in |
+| `GET /api/spaces/:id/download?path=` | One file as it is, for a desktop on another machine to open in its own viewer |
+| `POST /api/uploads`, `PUT /api/uploads/:id/files/:index/:offset`, `POST /api/uploads/:id/finish`, `DELETE /api/uploads/:id` | A desktop on another machine sends files in signed pieces (at most 1 MB each, 10,000 files and 4 GB per upload, 8 uploads at once, dropped after an hour idle), staged in the runtime home's `upload-staging/` and put in a Space folder (import rules) or the bots' `work/uploads` when every piece arrived |
 | `POST /api/spaces/:id/move` | Move or rename |
 | `DELETE /api/spaces/:id/entries?path=` | Move to the Space's trash |
 | `GET /api/spaces/:id/canvas?path=` | A canvas's pages and frames |
@@ -119,7 +122,8 @@ CLI: `rushdino space list | create <name> | add <path> [--name] | rename <id> <n
 | `crates/agent/src/tool_activity.rs` | Recent tool calls of turns fenced to a Space folder, by mission and bot |
 | `crates/server/src/spaces/turns.rs` | Starting or steering a file's turn with its mission pinned to the Space folder |
 | `crates/server/src/spaces/safe_fs.rs` | Descriptor-verified file opening |
-| `crates/server/src/spaces/git.rs` | Hardened `git` runs for listing a repository |
+| `crates/server/src/spaces/git.rs` | Hardened `git` runs for listing a repository, and cloning one into a new Space |
+| `crates/server/src/uploads.rs` | Files a desktop sends in pieces: staging, checks, and where they land |
 | `crates/server/src/spaces/legacy.rs` | One-time import of the old Space packages' data |
 | `crates/server/src/routes/spaces.rs` | Operator-only Space routes |
 | `crates/server/src/agent_tools/spaces.rs` | The `space` tool |

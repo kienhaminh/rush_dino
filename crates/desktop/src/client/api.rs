@@ -182,6 +182,39 @@ impl ApiClient {
         body: Option<Vec<u8>>,
         timeout: Option<Duration>,
     ) -> Result<Vec<u8>, ApiError> {
+        self.request_with(method, path, body, "application/json", timeout)
+            .await
+    }
+
+    /// Sends `bytes` as they are (one piece of an upload) and reads the JSON answer.
+    pub async fn put_bytes(&self, path: &str, bytes: Vec<u8>) -> Result<Value, ApiError> {
+        let resp = self
+            .request_with(
+                Method::PUT,
+                path,
+                Some(bytes),
+                "application/octet-stream",
+                Some(Duration::from_secs(120)),
+            )
+            .await?;
+        serde_json::from_slice(&resp)
+            .map_err(|e| ApiError::new(format!("JSON decode error on PUT {path}: {e}"), None, None))
+    }
+
+    /// Reads a response as it is (a downloaded file), allowing `timeout` for it.
+    pub async fn get_bytes(&self, path: &str, timeout: Duration) -> Result<Vec<u8>, ApiError> {
+        self.request_with(Method::GET, path, None, "application/json", Some(timeout))
+            .await
+    }
+
+    async fn request_with(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<Vec<u8>>,
+        content_type: &'static str,
+        timeout: Option<Duration>,
+    ) -> Result<Vec<u8>, ApiError> {
         let url = format!("{}{}", self.base_url, path);
         let body_bytes = body.unwrap_or_default();
         let has_body =
@@ -196,9 +229,7 @@ impl ApiClient {
             req = req.timeout(t);
         }
         if has_body && !body_bytes.is_empty() {
-            req = req
-                .header("Content-Type", "application/json")
-                .body(body_bytes);
+            req = req.header("Content-Type", content_type).body(body_bytes);
         }
 
         let response = req.send().await.map_err(|e| {
@@ -243,6 +274,23 @@ impl ApiClient {
             .transpose()
             .map_err(|e| ApiError::new(format!("JSON encode error: {e}"), None, None))?;
         let resp = self.request_bytes(Method::POST, path, bytes, None).await?;
+        serde_json::from_slice(&resp).map_err(|e| {
+            ApiError::new(format!("JSON decode error on POST {path}: {e}"), None, None)
+        })
+    }
+
+    /// A POST whose answer may take up to `timeout`.
+    pub async fn post_json_waiting<T: DeserializeOwned>(
+        &self,
+        path: &str,
+        body: &Value,
+        timeout: Duration,
+    ) -> Result<T, ApiError> {
+        let bytes = serde_json::to_vec(body)
+            .map_err(|e| ApiError::new(format!("JSON encode error: {e}"), None, None))?;
+        let resp = self
+            .request_bytes(Method::POST, path, Some(bytes), Some(timeout))
+            .await?;
         serde_json::from_slice(&resp).map_err(|e| {
             ApiError::new(format!("JSON decode error on POST {path}: {e}"), None, None)
         })
@@ -677,6 +725,18 @@ impl ApiClient {
     }
 
     // --- Settings / Providers / Metrics / Usage ---
+
+    /// The machine the server runs on.
+    pub async fn get_server_host(&self) -> Result<crate::models::chat::ServerHost, ApiError> {
+        let summary: Value = self.get("/api/system/summary").await?;
+        serde_json::from_value(summary["host"].clone()).map_err(|e| {
+            ApiError::new(
+                format!("the server did not say where it runs: {e}"),
+                None,
+                None,
+            )
+        })
+    }
 
     pub async fn get_config(&self) -> Result<Value, ApiError> {
         self.get("/api/config").await

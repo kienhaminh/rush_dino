@@ -81,6 +81,8 @@ pub struct SettingsView {
     pub(crate) app_state: Entity<AppState>,
 
     pub(crate) config: Option<Value>,
+    /// Where a server on another machine runs.
+    pub(crate) server_host: Option<crate::models::chat::ServerHost>,
     pub(crate) credentials: Option<Value>,
     pub(crate) profiles: Vec<ProviderProfileSummary>,
     pub(crate) loading_data: bool,
@@ -191,6 +193,7 @@ impl SettingsView {
         let mut view = Self {
             app_state,
             config: None,
+            server_host: None,
             credentials: None,
             profiles: Vec::new(),
             loading_data: false,
@@ -301,6 +304,7 @@ impl SettingsView {
     fn reset_cached_server_data(&mut self) {
         self.cancel_oauth_background();
         self.config = None;
+        self.server_host = None;
         self.credentials = None;
         self.profiles.clear();
         self.loading_data = false;
@@ -341,9 +345,10 @@ impl SettingsView {
                     fast_api.get_credentials(),
                     fast_api.list_profiles(),
                     fast_api.get_version_status(),
+                    fast_api.get_server_host(),
                 )
             },
-            move |view, (config_res, creds_res, profiles_res, update_res), _| {
+            move |view, (config_res, creds_res, profiles_res, update_res, host_res), _| {
                 if view.last_connection_generation != conn_gen {
                     return;
                 }
@@ -364,6 +369,7 @@ impl SettingsView {
                 if let Ok(status) = update_res {
                     view.update_status = Some(status);
                 }
+                view.server_host = host_res.ok();
             },
         );
 

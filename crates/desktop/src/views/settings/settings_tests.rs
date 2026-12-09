@@ -6,7 +6,7 @@ use crate::models::{
 
 use super::components::DotTone;
 use super::count_noun;
-use super::general::extract_port_from_url;
+use super::general::{extract_port_from_url, network_label};
 use super::profile_key_provider;
 use super::providers::{
     cli_provider_status_copy, credential_is_set, oauth_status_label, profile_api_key_set,
@@ -455,4 +455,35 @@ fn settings_observe_reloads_on_entry_and_generation_change_without_spam() {
     assert!(!should_reload_on_settings_observe(
         true, false, false, None, 1, false,
     ));
+}
+
+#[test]
+fn a_remote_server_says_how_it_is_reached_and_where_it_runs() {
+    assert_eq!(
+        network_label(Some("https://rushdino.tail1234.ts.net")),
+        "Tailscale"
+    );
+    assert_eq!(
+        network_label(Some("https://rushdino.tail1234.ts.net:8443/")),
+        "Tailscale"
+    );
+    assert_eq!(
+        network_label(Some("https://192.168.1.20:7878")),
+        "Private network"
+    );
+    assert_eq!(
+        network_label(Some("https://evil.ts.net.example.com")),
+        "Private network"
+    );
+    assert_eq!(network_label(None), "Private network");
+
+    let host: crate::models::chat::ServerHost = serde_json::from_value(json!({
+        "name": "rushdino-test",
+        "os": "linux",
+        "arch": "x86_64",
+        "version": "0.2.0",
+        "platform": "Railway",
+    }))
+    .unwrap();
+    assert_eq!(host.describe(), "rushdino-test · Linux x86_64 · Railway");
 }
