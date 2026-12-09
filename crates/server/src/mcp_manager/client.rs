@@ -11,6 +11,7 @@ use rushdino_common::{AppError, McpServerConfig, ProviderFailure};
 
 use super::{
     auth::{AuthError, McpAuth},
+    elicitation::{InputRequired, Retry},
     legacy_sse::{self, McpSession, SessionCallError},
     sse::SseReader,
     streamable::{best_legacy_version, ChangeStream, RpcError, StreamableClient, MODERN_VERSION},
@@ -81,20 +82,25 @@ impl McpClient {
         }
     }
 
+    /// `tools/call`; `retry` answers what the server asked on the previous try.
     pub(super) async fn call_tool(
         &self,
         tool_name: &str,
         headers: &[HeaderParam],
         arguments: Value,
-    ) -> Result<String, SessionCallError> {
+        retry: Option<&Retry>,
+    ) -> Result<CallOutcome, SessionCallError> {
         match self {
-            Self::LegacySse(session) => session.call_tool(tool_name, arguments).await,
+            Self::LegacySse(session) => session
+                .call_tool(tool_name, arguments)
+                .await
+                .map(CallOutcome::Done),
             Self::Streamable(client) => {
                 match client
-                    .call_tool(tool_name, headers, arguments, MCP_CALL_TIMEOUT)
+                    .call_tool(tool_name, headers, arguments, retry, MCP_CALL_TIMEOUT)
                     .await
                 {
-                    Ok(result) => tool_call_text(&result).map_err(SessionCallError::Other),
+                    Ok(result) => call_outcome(&result).map_err(SessionCallError::Other),
                     Err(RpcError::SessionExpired) => Err(SessionCallError::SessionClosed),
                     Err(err) => Err(SessionCallError::Other(into_anyhow(err))),
                 }
@@ -283,6 +289,7 @@ pub(super) async fn connect(
 }
 
 /// One tool call on a fresh connection, for when the watcher holds none.
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn call_once(
     http: &reqwest::Client,
     config: &McpServerConfig,
@@ -291,20 +298,39 @@ pub(super) async fn call_once(
     tool_name: &str,
     headers: &[HeaderParam],
     arguments: Value,
-) -> anyhow::Result<String> {
+    retry: Option<&Retry>,
+) -> anyhow::Result<CallOutcome> {
     match open(http, config, auth, hint).await? {
         Opened::Streamable { client, .. } => {
             let result = client
-                .call_tool(tool_name, headers, arguments, MCP_CALL_TIMEOUT)
+                .call_tool(tool_name, headers, arguments, retry, MCP_CALL_TIMEOUT)
                 .await
                 .map_err(into_anyhow)?;
-            tool_call_text(&result)
+            call_outcome(&result)
         }
         Opened::LegacySse => {
             let header = legacy_header(auth).await?;
             legacy_sse::call_mcp_tool(http, &config.url, header.as_deref(), tool_name, arguments)
                 .await
+                .map(CallOutcome::Done)
         }
+    }
+}
+
+/// What a `tools/call` came back with.
+#[derive(Debug)]
+pub(super) enum CallOutcome {
+    /// The text the model gets.
+    Done(String),
+    /// The server asks for input (such as the operator's approval) and wants the call again.
+    NeedsInput(InputRequired),
+}
+
+/// A `tools/call` result as an outcome; `isError` is an error.
+pub(super) fn call_outcome(result: &Value) -> anyhow::Result<CallOutcome> {
+    match InputRequired::from_result(result) {
+        Some(needed) => needed.map(CallOutcome::NeedsInput),
+        None => tool_call_text(result).map(CallOutcome::Done),
     }
 }
 

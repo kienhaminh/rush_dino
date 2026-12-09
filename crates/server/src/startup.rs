@@ -95,6 +95,7 @@ impl ServerServices {
                     runtime.update_redactor(credentials);
                 }
             })),
+            Some(system_broker.clone()),
         );
         Ok(Self {
             operator,

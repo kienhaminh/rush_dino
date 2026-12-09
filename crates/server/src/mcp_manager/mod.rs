@@ -13,10 +13,13 @@
 //!
 //! A server with `oauth = true` is reached with the operator's sign-in ([`oauth`], kept in
 //! `credentials.toml`); until they sign in it waits with status `sign_in_required`. A
-//! server's `bots` list keeps its tools from every other bot but Main.
+//! server's `bots` list keeps its tools from every other bot but Main. A call the server
+//! answers with a question (such as Gmail's approval of a send) puts it to the operator as a
+//! card and calls again with the answer ([`elicitation`]).
 
 mod auth;
 mod client;
+mod elicitation;
 mod legacy_sse;
 pub(crate) mod oauth;
 mod sse;
@@ -33,13 +36,16 @@ use std::{
 use serde::Serialize;
 use tracing::{error, info};
 
-use rushdino_agent::tool_registry::{ToolRegistry, ToolSource};
+use rushdino_agent::{
+    tool_registry::{ToolRegistry, ToolSource},
+    SharedUserInputBroker,
+};
 use rushdino_common::McpServerConfig;
 
 use auth::McpAuth;
 pub(crate) use auth::{CredentialsSaved, SignInRequired};
 use client::{connect, Era, McpClient, McpDiscoveredTool};
-use tools::mcp_tools;
+use tools::{mcp_tools, ToolEnv};
 
 use crate::{config_store::ConfigStore, pending_map::PendingExpiringMap};
 
@@ -108,6 +114,8 @@ pub struct McpManager {
     store: Option<Arc<ConfigStore>>,
     credentials_saved: Option<CredentialsSaved>,
     sign_ins: PendingExpiringMap<oauth::PendingSignIn>,
+    /// Where a server's questions go; without it they are refused.
+    operator: Option<SharedUserInputBroker>,
 }
 
 impl McpManager {
@@ -118,6 +126,7 @@ impl McpManager {
     pub fn new(
         store: Option<Arc<ConfigStore>>,
         credentials_saved: Option<CredentialsSaved>,
+        operator: Option<SharedUserInputBroker>,
     ) -> Arc<Self> {
         Arc::new(Self {
             state: Arc::new(RwLock::new(HashMap::new())),
@@ -127,7 +136,17 @@ impl McpManager {
             store,
             credentials_saved,
             sign_ins: PendingExpiringMap::new(SIGN_IN_TTL, SIGN_IN_LIMIT),
+            operator,
         })
+    }
+
+    /// What the tools of every server share.
+    fn tool_env(&self) -> ToolEnv {
+        ToolEnv {
+            http: self.http_client().clone(),
+            state: Arc::clone(&self.state),
+            operator: self.operator.clone(),
+        }
     }
 
     pub(crate) fn http(&self) -> &reqwest::Client {
@@ -199,8 +218,7 @@ impl McpManager {
     ) {
         let watcher = tokio::spawn(watch_server(
             cfg.clone(),
-            self.http_client().clone(),
-            self.state.clone(),
+            self.tool_env(),
             self.registry.clone(),
         ));
         if let Some(previous) = watchers.insert(cfg.name.clone(), watcher) {
@@ -263,12 +281,7 @@ impl McpManager {
                             if !entry.tools.is_empty() {
                                 reg.replace_source(
                                     ToolSource::Mcp(cfg.name.clone()),
-                                    mcp_tools(
-                                        &cfg.name,
-                                        &entry.tools,
-                                        self.http_client(),
-                                        &self.state,
-                                    ),
+                                    mcp_tools(&cfg.name, &entry.tools, &self.tool_env()),
                                 );
                             }
                         }
@@ -320,11 +333,12 @@ impl McpManager {
     /// target for later discoveries. Each tool is named `{server_name}__{tool_name}`.
     pub fn register_into(&self, registry: &Arc<ToolRegistry>) {
         *self.registry.write().unwrap_or_else(|e| e.into_inner()) = Arc::downgrade(registry);
+        let env = self.tool_env();
         let map = self.state.read().unwrap_or_else(|e| e.into_inner());
         for (server_name, server) in map.iter() {
             registry.replace_source(
                 ToolSource::Mcp(server_name.clone()),
-                mcp_tools(server_name, &server.tools, self.http_client(), &self.state),
+                mcp_tools(server_name, &server.tools, &env),
             );
         }
     }
@@ -400,10 +414,10 @@ const MAX_RETRY: Duration = Duration::from_secs(30);
 /// rediscovers. A lost or failed server keeps its last tool set and is retried with backoff.
 async fn watch_server(
     cfg: McpServerConfig,
-    http: reqwest::Client,
-    state: Arc<RwLock<HashMap<String, McpServerState>>>,
+    env: ToolEnv,
     registry: Arc<RwLock<Weak<ToolRegistry>>>,
 ) {
+    let (http, state) = (env.http.clone(), Arc::clone(&env.state));
     let name = cfg.name.clone();
     let mut retry = MIN_RETRY;
     let mut hint: Option<Era> = None;
@@ -448,7 +462,7 @@ async fn watch_server(
                 if let Some(reg) = registry.read().unwrap_or_else(|e| e.into_inner()).upgrade() {
                     reg.replace_source(
                         ToolSource::Mcp(name.clone()),
-                        mcp_tools(&name, &connected.tools, &http, &state),
+                        mcp_tools(&name, &connected.tools, &env),
                     );
                 }
                 connected.watch.changed().await

@@ -708,6 +708,11 @@ fn scenes() -> Vec<Scene> {
         ),
         scene("settings_connectors", setup_settings_connectors, true),
         scene(
+            "settings_connectors_empty",
+            setup_settings_connectors_empty,
+            false,
+        ),
+        scene(
             "settings_connectors_error",
             setup_settings_connectors_error,
             false,
@@ -2656,6 +2661,18 @@ fn setup_settings_connectors(state: &mut AppState) {
     settings_snapshot::set(Some(SettingsFixture {
         config: Some(settings_config_fixture()),
         connectors: Some(Ok(connectors_fixture())),
+        connector_presets: Some(connector_presets_fixture()),
+        ..Default::default()
+    }));
+}
+
+/// No connector yet: Gmail, Gmail (read only) and Google Drive offered ready-made.
+fn setup_settings_connectors_empty(state: &mut AppState) {
+    setup_settings_general(state);
+    state.active_settings_section = SettingsSectionKind::Connectors;
+    settings_snapshot::set(Some(SettingsFixture {
+        config: Some(settings_config_fixture()),
+        connectors: Some(Ok(json!([]))),
         connector_presets: Some(connector_presets_fixture()),
         ..Default::default()
     }));

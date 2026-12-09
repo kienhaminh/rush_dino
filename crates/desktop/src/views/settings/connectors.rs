@@ -736,8 +736,9 @@ fn render_connector_list(
             rows
         }
     };
+    // The page header already says "Connectors".
     settings_group(
-        Some("Connectors"),
+        None,
         None,
         Some("A connector reaches Main and only the bots you turn on for it."),
         rows,
@@ -1021,7 +1022,7 @@ fn render_add(view: &SettingsView, rush: &RushTheme, cx: &mut Context<SettingsVi
                 "Other MCP server",
                 None,
                 Some("Any server that speaks MCP over HTTP.".to_owned()),
-                [ghost_button("connector-add-custom")
+                [soft_button("connector-add-custom", cx, rush)
                     .label("Add server")
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.connectors.custom_open = true;
