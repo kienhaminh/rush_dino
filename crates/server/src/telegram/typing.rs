@@ -93,7 +93,6 @@ pub(super) async fn monitor_channels(
     }
 }
 
-
 // The processing-state index and the receipt's unique agent_message_id index keep this
 // proportional to currently active work, even when channel history is large.
 async fn active_targets(
