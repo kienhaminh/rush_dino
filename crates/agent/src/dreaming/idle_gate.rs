@@ -167,7 +167,8 @@ async fn last_bot_activity(pool: &SqlitePool, bot_id: &str) -> Result<Option<Dat
             "SELECT MAX(m.created_at) \
              FROM messages m \
              JOIN conversations c ON c.id = m.conversation_id \
-             WHERE c.kind = 'user' AND c.source IN ('desktop', 'session')",
+             WHERE c.kind = 'user' AND (c.source IN ('desktop', 'session')
+               OR (c.source='telegram_dm' AND c.id GLOB 'telegram-dm:main:*'))",
         )
         .fetch_one(pool)
         .await?
@@ -212,6 +213,7 @@ fn run_matches_agent(
     if agent_id == crate::agent_manager::MAIN_BOT_ID {
         let is_main_conv = conversation_id.is_some_and(|val| {
             val == rushdino_common::models::DESKTOP_CONVERSATION_ID
+                || crate::operator_chat::is_dm(agent_id, val)
                 || matches_agent_key(val, agent_id)
         });
         let is_main_src = source.is_some_and(|val| {

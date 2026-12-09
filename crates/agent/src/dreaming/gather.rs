@@ -31,6 +31,8 @@ const FEEDBACK_THRESHOLD: f64 = 0.5;
 const ATTRIBUTION_THRESHOLD: f64 = 0.5;
 /// Messages read before a follow-up to find the turn it answers.
 const TURN_LIMIT: i64 = 40;
+/// Maximum number of source rows held while processing a dream.
+pub(super) const HISTORY_PAGE_ROWS: i64 = 128;
 /// Characters of one message shown to the model.
 const LINE_CHARS: usize = 2_000;
 /// Characters of one extracted Observation.
@@ -69,87 +71,110 @@ pub(crate) struct Gatherer<'a> {
 
 impl Gatherer<'_> {
     pub async fn run(&self, from: Checkpoint) -> Result<Gathered> {
-        self.tools(from.tool_rowid).await?;
-        self.messages(from.message_rowid).await
+        // Capture both boundaries together before processing so new traffic waits for the next dream.
+        let (message_through, tool_through): (i64, i64) = sqlx::query_as(
+            "SELECT COALESCE((SELECT MAX(rowid) FROM messages), 0), \
+             COALESCE((SELECT MAX(rowid) FROM tool_invocations), 0)",
+        )
+        .fetch_one(self.pool)
+        .await?;
+        self.tools(from.tool_rowid, tool_through).await?;
+        self.messages(from.message_rowid, message_through).await
     }
 
     /// Failed tools and rejected approvals, up to the first call still running in this
     /// process; a call left running by an earlier process never finishes and is passed over.
-    async fn tools(&self, after: i64) -> Result<()> {
+    async fn tools(&self, mut after: i64, through: i64) -> Result<()> {
         let booted = runs::booted_at();
-        let rows = sqlx::query(&format!(
-            "SELECT rowid, id, tool_call_id, conversation_id, tool_name, status, failure_kind, \
-             failure_code, created_at FROM tool_invocations \
-             WHERE rowid > ?1 AND conversation_id IN ({CONVERSATIONS}) ORDER BY rowid"
-        ))
-        .bind(after)
-        .fetch_all(self.pool)
-        .await?;
-        for row in rows {
-            let status: String = row.try_get("status")?;
-            if status == "running" {
-                let created: String = row.try_get("created_at")?;
-                let abandoned = booted.is_some_and(|booted| {
-                    chrono::DateTime::parse_from_rfc3339(&created)
-                        .is_ok_and(|created| created < booted)
-                });
-                if !abandoned {
-                    break;
-                }
-            }
-            let found = tool_observation(&row, &status)?;
-            let tool_rowid: i64 = row.try_get("rowid")?;
-            self.commit(
-                found.into_iter().collect(),
-                Checkpoint {
-                    tool_rowid,
-                    ..Checkpoint::default()
-                },
-                0,
-            )
+        loop {
+            let rows = sqlx::query(&format!(
+                "SELECT rowid, id, tool_call_id, conversation_id, tool_name, status, failure_kind, \
+                 failure_code, created_at FROM tool_invocations NOT INDEXED \
+                 WHERE rowid > ?1 AND rowid <= ?2 AND conversation_id IN ({CONVERSATIONS}) \
+                 ORDER BY rowid LIMIT ?3"
+            ))
+            .bind(after)
+            .bind(through)
+            .bind(HISTORY_PAGE_ROWS)
+            .fetch_all(self.pool)
             .await?;
+            if rows.is_empty() {
+                return Ok(());
+            }
+            for row in rows {
+                let status: String = row.try_get("status")?;
+                if status == "running" {
+                    let created: String = row.try_get("created_at")?;
+                    let abandoned = booted.is_some_and(|booted| {
+                        chrono::DateTime::parse_from_rfc3339(&created)
+                            .is_ok_and(|created| created < booted)
+                    });
+                    if !abandoned {
+                        return Ok(());
+                    }
+                }
+                let found = tool_observation(&row, &status)?;
+                let tool_rowid: i64 = row.try_get("rowid")?;
+                self.commit(
+                    found.into_iter().collect(),
+                    Checkpoint {
+                        tool_rowid,
+                        ..Checkpoint::default()
+                    },
+                    0,
+                )
+                .await?;
+                after = tool_rowid;
+            }
         }
-        Ok(())
     }
 
-    async fn messages(&self, after: i64) -> Result<Gathered> {
-        let rows = sqlx::query(&format!(
-            "SELECT {LOGGED_COLUMNS} FROM messages \
-             WHERE rowid > ?1 AND {} ORDER BY rowid",
-            messages_of()
-        ))
-        .bind(after)
-        .fetch_all(self.pool)
-        .await?;
+    async fn messages(&self, mut after: i64, through: i64) -> Result<Gathered> {
         let mut spent: u64 = 0;
-        for row in rows {
-            let message = Logged::from_row(&row)?;
-            let (found, tokens) = match self.feedback_turn(&message).await? {
-                Some(turn) => match self.judge(&turn).await {
-                    Err(reason) => return Ok(Gathered::Deferred(reason)),
-                    Ok(false) => (Vec::new(), 0),
-                    Ok(true) => match self.extract(&turn).await? {
-                        Ok(extracted) => extracted,
-                        Err(reason) => return Ok(Gathered::Deferred(reason)),
-                    },
-                },
-                None => (Vec::new(), 0),
-            };
-            self.commit(
-                found,
-                Checkpoint {
-                    message_rowid: message.rowid,
-                    ..Checkpoint::default()
-                },
-                tokens,
-            )
+        // Page in rowid order. The conversation/time index would re-sort the backlog for each page.
+        loop {
+            let rows = sqlx::query(&format!(
+                "SELECT {LOGGED_COLUMNS} FROM messages NOT INDEXED \
+                 WHERE rowid > ?1 AND rowid <= ?2 AND {} ORDER BY rowid LIMIT ?3",
+                messages_of()
+            ))
+            .bind(after)
+            .bind(through)
+            .bind(HISTORY_PAGE_ROWS)
+            .fetch_all(self.pool)
             .await?;
-            spent += tokens;
-            if spent >= self.token_budget {
-                return Ok(Gathered::OverBudget);
+            if rows.is_empty() {
+                return Ok(Gathered::Done);
+            }
+            for row in rows {
+                let message = Logged::from_row(&row)?;
+                let (found, tokens) = match self.feedback_turn(&message).await? {
+                    Some(turn) => match self.judge(&turn).await {
+                        Err(reason) => return Ok(Gathered::Deferred(reason)),
+                        Ok(false) => (Vec::new(), 0),
+                        Ok(true) => match self.extract(&turn).await? {
+                            Ok(extracted) => extracted,
+                            Err(reason) => return Ok(Gathered::Deferred(reason)),
+                        },
+                    },
+                    None => (Vec::new(), 0),
+                };
+                self.commit(
+                    found,
+                    Checkpoint {
+                        message_rowid: message.rowid,
+                        ..Checkpoint::default()
+                    },
+                    tokens,
+                )
+                .await?;
+                after = message.rowid;
+                spent += tokens;
+                if spent >= self.token_budget {
+                    return Ok(Gathered::OverBudget);
+                }
             }
         }
-        Ok(Gathered::Done)
     }
 
     /// Appends `found`, advances the checkpoint to `to` and counts both, in one transaction.
@@ -321,7 +346,23 @@ impl Gatherer<'_> {
 
 /// The columns `Logged::from_row` reads from `messages`.
 const LOGGED_COLUMNS: &str = "rowid, id, conversation_id, role, content, tool_calls, \
-     (SELECT kind FROM conversations c WHERE c.id=messages.conversation_id)='agent' AS from_agent";
+     (SELECT kind FROM conversations c WHERE c.id=messages.conversation_id)='agent' AS from_agent, \
+     (SELECT json_object('target', a.to_agent, 'queue', a.queue_key, 'root', a.root_chat_conversation_id, \
+         'content', a.content, 'root_valid', EXISTS(SELECT 1 FROM conversations c \
+         WHERE c.id=a.root_chat_conversation_id AND c.source='telegram_dm' AND c.kind='user' \
+         AND c.owner_id='local')) FROM agent_messages a \
+      WHERE messages.id GLOB 'inbox-user:*' AND a.id=substr(messages.id,12) \
+        AND a.from_agent='operator' \
+        AND a.kind='request' AND a.reply_to_message_id IS NULL) AS operator_receipt";
+
+#[derive(Deserialize)]
+struct OperatorReceipt {
+    target: String,
+    queue: String,
+    root: Option<String>,
+    content: String,
+    root_valid: i64,
+}
 
 /// A message of the log.
 #[derive(Clone)]
@@ -339,16 +380,44 @@ struct Logged {
 
 impl Logged {
     fn from_row(row: &SqliteRow) -> Result<Self> {
+        let conversation_id: String = row.try_get("conversation_id")?;
+        let mut content: String = row.try_get("content")?;
+        let mut from_agent = row
+            .try_get::<Option<bool>, _>("from_agent")?
+            .unwrap_or(false);
+        let receipt: Option<String> = row.try_get("operator_receipt")?;
+        if from_agent && row.try_get::<String, _>("role")? == "user" {
+            if let Some(receipt) =
+                receipt.and_then(|value| serde_json::from_str::<OperatorReceipt>(&value).ok())
+            {
+                let expected_queue = crate::agent_message_store::inbox_queue_key(
+                    &receipt.target,
+                    receipt.root.as_deref(),
+                );
+                let valid_root = receipt.root.as_deref().is_none_or(|root| {
+                    receipt.root_valid != 0 && crate::operator_chat::is_dm(&receipt.target, root)
+                });
+                if valid_root
+                    && receipt.queue == expected_queue
+                    && conversation_id
+                        == crate::agent_message_store::inbox_conversation_id(
+                            &receipt.target,
+                            &expected_queue,
+                        )
+                {
+                    content = receipt.content;
+                    from_agent = false;
+                }
+            }
+        }
         Ok(Self {
             rowid: row.try_get("rowid")?,
             id: row.try_get("id")?,
-            conversation_id: row.try_get("conversation_id")?,
+            conversation_id,
             role: row.try_get("role")?,
-            content: row.try_get("content")?,
+            content,
             tool_calls: row.try_get("tool_calls")?,
-            from_agent: row
-                .try_get::<Option<bool>, _>("from_agent")?
-                .unwrap_or(false),
+            from_agent,
         })
     }
 
