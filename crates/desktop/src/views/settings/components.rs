@@ -201,11 +201,7 @@ pub fn status_line(
 }
 
 /// Status text in `fg` with an optional leading dot.
-pub fn pill_badge(
-    text: impl Into<SharedString>,
-    fg: Hsla,
-    dot_color: Option<Hsla>,
-) -> AnyElement {
+pub fn pill_badge(text: impl Into<SharedString>, fg: Hsla, dot_color: Option<Hsla>) -> AnyElement {
     h_flex()
         .items_center()
         .gap_1p5()

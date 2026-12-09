@@ -191,7 +191,10 @@ pub async fn run(args: ProcessArgs) -> Result<()> {
             let page = match follow_for {
                 Some(secs) => {
                     client
-                        .get_with_timeout(&path, Duration::from_secs(secs.saturating_add(15).max(30)))
+                        .get_with_timeout(
+                            &path,
+                            Duration::from_secs(secs.saturating_add(15).max(30)),
+                        )
                         .await?
                 }
                 None => client.get(&path).await?,

@@ -128,7 +128,11 @@ fn task_by_key<'a>(view: &'a RoomView, key: &str) -> &'a RoomTask {
 #[tokio::test]
 async fn a_room_runs_from_brief_to_one_answer() {
     let f = fixture(&team()).await;
-    let view = f.rooms.open(open_req("main", &["dev", "qa"])).await.unwrap();
+    let view = f
+        .rooms
+        .open(open_req("main", &["dev", "qa"]))
+        .await
+        .unwrap();
     let room = view.room.id.clone();
     assert_eq!(view.room.phase, Phase::Analyze);
     assert_eq!(view.posts[0].kind, PostKind::Brief);
@@ -148,7 +152,10 @@ async fn a_room_runs_from_brief_to_one_answer() {
     assert_eq!((view.room.phase, view.room.round), (Phase::Debate, 1));
     let dev = f.only_wake("dev").await;
     let input = turn_input(&f.pool, &dev.id).await.unwrap().unwrap();
-    assert!(input.contains("DEV-ANALYSIS") && input.contains("QA-ANALYSIS"), "{input}");
+    assert!(
+        input.contains("DEV-ANALYSIS") && input.contains("QA-ANALYSIS"),
+        "{input}"
+    );
     f.turn(&dev, "Agree with QA.").await;
     f.turn(&f.only_wake("qa").await, "Data first.").await;
 
@@ -185,12 +192,21 @@ async fn a_room_runs_from_brief_to_one_answer() {
     // Done work goes to its reviewer before the next task starts.
     let work = f.only_wake("dev").await;
     let input = turn_input(&f.pool, &work.id).await.unwrap().unwrap();
-    assert!(input.contains("Price data") && input.contains("Data first"), "{input}");
+    assert!(
+        input.contains("Price data") && input.contains("Data first"),
+        "{input}"
+    );
     f.set_status(&data.task.id, "done").await;
     f.turn(&work, "Data ready in prices.json.").await;
     let view = f.room(&room).await;
-    assert_eq!(task_by_key(&view, "data").task.status, BotTaskStatus::Review);
-    assert_eq!(task_by_key(&view, "page").task.status, BotTaskStatus::Backlog);
+    assert_eq!(
+        task_by_key(&view, "data").task.status,
+        BotTaskStatus::Review
+    );
+    assert_eq!(
+        task_by_key(&view, "page").task.status,
+        BotTaskStatus::Backlog
+    );
     let review = f.only_wake("qa").await;
     f.rooms
         .review("qa", &data.task.id, true, "prices.json has three plans")
@@ -207,17 +223,26 @@ async fn a_room_runs_from_brief_to_one_answer() {
     f.set_status(&page.task.id, "done").await;
     f.turn(&work, "Page done.").await;
     let review = f.only_wake("dev").await;
-    f.rooms.review("dev", &page.task.id, true, "renders").await.unwrap();
+    f.rooms
+        .review("dev", &page.task.id, true, "renders")
+        .await
+        .unwrap();
     f.turn(&review, "ok").await;
 
     // The lead gives the one answer, which closes the room.
     assert_eq!(f.room(&room).await.room.phase, Phase::Deliver);
     let deliver = f.only_wake("main").await;
     let input = turn_input(&f.pool, &deliver.id).await.unwrap().unwrap();
-    assert!(input.contains("Page done.") && input.contains("done criteria"), "{input}");
+    assert!(
+        input.contains("Page done.") && input.contains("done criteria"),
+        "{input}"
+    );
     f.turn(&deliver, "The price page is live.").await;
     let view = f.room(&room).await;
-    assert_eq!((view.room.phase, view.room.outcome), (Phase::Closed, Outcome::Delivered));
+    assert_eq!(
+        (view.room.phase, view.room.outcome),
+        (Phase::Closed, Outcome::Delivered)
+    );
     assert_eq!(view.posts.last().unwrap().kind, PostKind::Answer);
 }
 
@@ -246,7 +271,10 @@ async fn a_failed_review_sends_the_task_back_then_asks_the_lead() {
         f.set_status(&id, "done").await;
         f.turn(&work, "built").await;
         let review = f.only_wake("qa").await;
-        f.rooms.review("qa", &id, false, "missing test").await.unwrap();
+        f.rooms
+            .review("qa", &id, false, "missing test")
+            .await
+            .unwrap();
         f.turn(&review, "failed").await;
     }
     let view = f.room(&room).await;
@@ -254,7 +282,10 @@ async fn a_failed_review_sends_the_task_back_then_asks_the_lead() {
     assert!(f.wakes("dev").await.is_empty());
     let replan = f.only_wake("main").await;
     let input = turn_input(&f.pool, &replan.id).await.unwrap().unwrap();
-    assert!(input.contains("unblock") && input.contains("missing test"), "{input}");
+    assert!(
+        input.contains("unblock") && input.contains("missing test"),
+        "{input}"
+    );
 }
 
 #[tokio::test]
@@ -289,7 +320,13 @@ async fn a_bad_plan_writes_nothing() {
 
 #[tokio::test]
 async fn only_the_lead_decides_and_a_peer_lead_stays_in_its_branch() {
-    let f = fixture(&[("lead", None), ("dev", Some("lead")), ("qa", None), ("pm", None)]).await;
+    let f = fixture(&[
+        ("lead", None),
+        ("dev", Some("lead")),
+        ("qa", None),
+        ("pm", None),
+    ])
+    .await;
     let view = f.rooms.open(open_req("lead", &["dev"])).await.unwrap();
     let room = view.room.id.clone();
     let plan = |assignee: &str| Plan {
@@ -302,20 +339,29 @@ async fn only_the_lead_decides_and_a_peer_lead_stays_in_its_branch() {
     let view = f.rooms.decide(&room, "lead", plan("dev")).await.unwrap();
     assert_eq!(view.room.phase, Phase::Work);
     // Deciding early stops the analyses still waiting.
-    assert!(f.wakes("dev").await.iter().all(|w| {
-        !w.content.contains("analysis")
-    }));
+    assert!(f
+        .wakes("dev")
+        .await
+        .iter()
+        .all(|w| { !w.content.contains("analysis") }));
 }
 
 #[tokio::test]
 async fn slow_members_are_left_behind_after_the_timeout() {
     let f = fixture(&team()).await;
-    let view = f.rooms.open(open_req("main", &["dev", "qa"])).await.unwrap();
+    let view = f
+        .rooms
+        .open(open_req("main", &["dev", "qa"]))
+        .await
+        .unwrap();
     let room = view.room.id.clone();
     f.turn(&f.only_wake("dev").await, "dev view").await;
     sqlx::query("UPDATE team_rooms SET phase_started_at = ?2 WHERE id = ?1")
         .bind(&room)
-        .bind((chrono::Utc::now() - chrono::Duration::minutes(BARRIER_TIMEOUT_MINUTES + 1)).to_rfc3339())
+        .bind(
+            (chrono::Utc::now() - chrono::Duration::minutes(BARRIER_TIMEOUT_MINUTES + 1))
+                .to_rfc3339(),
+        )
         .execute(f.pool.as_ref())
         .await
         .unwrap();
@@ -333,11 +379,18 @@ async fn slow_members_are_left_behind_after_the_timeout() {
 #[tokio::test]
 async fn a_failed_member_turn_is_noted_and_the_room_goes_on() {
     let f = fixture(&team()).await;
-    let view = f.rooms.open(open_req("main", &["dev", "qa"])).await.unwrap();
+    let view = f
+        .rooms
+        .open(open_req("main", &["dev", "qa"]))
+        .await
+        .unwrap();
     let room = view.room.id.clone();
     f.turn(&f.only_wake("dev").await, "dev view").await;
     let qa = f.only_wake("qa").await;
-    f.messages.mark_failed(&qa.id, "provider down").await.unwrap();
+    f.messages
+        .mark_failed(&qa.id, "provider down")
+        .await
+        .unwrap();
     f.rooms.tick().await.unwrap();
     let view = f.room(&room).await;
     assert_eq!(view.room.phase, Phase::Decide);
@@ -357,7 +410,10 @@ async fn a_lead_that_never_decides_gets_one_reminder_then_answers() {
     f.turn(&again, "No work needed: answer directly.").await;
     let view = f.room(&room).await;
     assert_eq!(view.room.phase, Phase::Deliver);
-    assert_eq!(view.room.decision.as_deref(), Some("No work needed: answer directly."));
+    assert_eq!(
+        view.room.decision.as_deref(),
+        Some("No work needed: answer directly.")
+    );
 }
 
 #[tokio::test]

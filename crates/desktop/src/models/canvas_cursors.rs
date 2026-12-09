@@ -10,7 +10,9 @@ use std::time::{Duration, Instant};
 
 use serde::Deserialize;
 
-use super::canvas::{CanvasPage, FrameSize, Layer, LayerKind, LayerProps, ParsedFrame, parse_attrs};
+use super::canvas::{
+    CanvasPage, FrameSize, Layer, LayerKind, LayerProps, ParsedFrame, parse_attrs,
+};
 
 /// How often an open canvas asks where the bots are.
 pub const CURSOR_POLL: Duration = Duration::from_millis(700);
@@ -26,7 +28,19 @@ pub const DONE_HOLD: Duration = Duration::from_secs(3);
 /// A frame change and a bot's edit seen this close together are the same edit.
 const SAME_EDIT: Duration = Duration::from_secs(12);
 /// Attributes that only move an element.
-const MOVE_ATTRS: [&str; 11] = ["x", "y", "cx", "cy", "x1", "y1", "x2", "y2", "dx", "dy", "transform"];
+const MOVE_ATTRS: [&str; 11] = [
+    "x",
+    "y",
+    "cx",
+    "cy",
+    "x1",
+    "y1",
+    "x2",
+    "y2",
+    "dx",
+    "dy",
+    "transform",
+];
 
 // ---- Server answer ---------------------------------------------------------------------------
 
@@ -124,36 +138,59 @@ pub fn describe_change(old: &str, new: &str, parsed: &ParsedFrame) -> Option<Fra
         start -= 1;
     }
     let room = ob.len().min(nb.len()) - start;
-    let mut same_tail = ob.iter().rev().zip(nb.iter().rev()).take(room).take_while(|(a, b)| a == b).count();
-    while !new.is_char_boundary(nb.len() - same_tail) || !old.is_char_boundary(ob.len() - same_tail) {
+    let mut same_tail = ob
+        .iter()
+        .rev()
+        .zip(nb.iter().rev())
+        .take(room)
+        .take_while(|(a, b)| a == b)
+        .count();
+    while !new.is_char_boundary(nb.len() - same_tail) || !old.is_char_boundary(ob.len() - same_tail)
+    {
         same_tail -= 1;
     }
     let (new_end, old_end) = (nb.len() - same_tail, ob.len() - same_tail);
     let (added, removed) = (&new[start..new_end], &old[start..old_end]);
     if removed.trim().is_empty() && added.contains('<') {
         // An inserted element can share its first bytes with the next one: start at its `<`.
-        let from = new[..start].rfind('<').filter(|lt| !new[*lt..start].contains('>')).unwrap_or(start);
+        let from = new[..start]
+            .rfind('<')
+            .filter(|lt| !new[*lt..start].contains('>'))
+            .unwrap_or(start);
         if let Some(layer) = first_starting_in(&parsed.layers, from, new_end) {
-            return Some(FrameChange { layer: Some(layer.id.clone()), verb: ChangeVerb::Adding });
+            return Some(FrameChange {
+                layer: Some(layer.id.clone()),
+                verb: ChangeVerb::Adding,
+            });
         }
     }
     let Some(layer) = innermost_holding(&parsed.layers, start, new_end) else {
-        return Some(FrameChange { layer: None, verb: ChangeVerb::Editing });
+        return Some(FrameChange {
+            layer: None,
+            verb: ChangeVerb::Editing,
+        });
     };
     let tags = |s: &str| s.contains(['<', '>']);
     let verb = if start >= layer.span.open_end && !tags(added) && !tags(removed) {
         ChangeVerb::Typing
-    } else if new_end <= layer.span.open_end && only_moved(old, new, layer, old_end as isize - new_end as isize) {
+    } else if new_end <= layer.span.open_end
+        && only_moved(old, new, layer, old_end as isize - new_end as isize)
+    {
         ChangeVerb::Moving
     } else {
         ChangeVerb::Editing
     };
-    Some(FrameChange { layer: Some(layer.id.clone()), verb })
+    Some(FrameChange {
+        layer: Some(layer.id.clone()),
+        verb,
+    })
 }
 
 /// The innermost layer whose element holds `start..end`.
 fn innermost_holding(layers: &[Layer], start: usize, end: usize) -> Option<&Layer> {
-    let layer = layers.iter().find(|l| l.span.start <= start && end <= l.span.stop && l.span.start < l.span.stop)?;
+    let layer = layers
+        .iter()
+        .find(|l| l.span.start <= start && end <= l.span.stop && l.span.start < l.span.stop)?;
     Some(innermost_holding(&layer.children, start, end).unwrap_or(layer))
 }
 
@@ -182,10 +219,17 @@ fn only_moved(old: &str, new: &str, layer: &Layer, shift: isize) -> bool {
         Some(parse_attrs(inner).into_iter().collect())
     };
     let old_end = layer.span.open_end as isize + shift;
-    let (Some(before), Some(after)) = (attrs(old, old_end.max(0) as usize), attrs(new, layer.span.open_end)) else {
+    let (Some(before), Some(after)) = (
+        attrs(old, old_end.max(0) as usize),
+        attrs(new, layer.span.open_end),
+    ) else {
         return false;
     };
-    let mut changed = before.keys().chain(after.keys()).filter(|k| before.get(*k) != after.get(*k)).peekable();
+    let mut changed = before
+        .keys()
+        .chain(after.keys())
+        .filter(|k| before.get(*k) != after.get(*k))
+        .peekable();
     changed.peek().is_some() && changed.all(|k| MOVE_ATTRS.contains(&k.as_str()))
 }
 
@@ -205,7 +249,9 @@ pub fn target_name(path: &str, canvas: &str, pages: &[CanvasPage]) -> String {
         }
     }
     let name = path.rsplit('/').next().unwrap_or(path);
-    name.rsplit_once('.').map_or(name, |(stem, _)| if stem.is_empty() { name } else { stem }).to_owned()
+    name.rsplit_once('.')
+        .map_or(name, |(stem, _)| if stem.is_empty() { name } else { stem })
+        .to_owned()
 }
 
 /// A step in words: "Editing Hero", "Typing in Title", "Talking to Pixel". `target` names the
@@ -268,22 +314,45 @@ const PARKED_STEP: f32 = 220.0;
 /// The spot on a frame drawn at `origin` (its top-left, px) and `zoom`: the center of the
 /// layer's declared box, the layer's declared point, or a place inside the frame set by `slot`
 /// so cursors on one frame do not cover each other. `outline` draws the box being changed.
-pub fn frame_spot(origin: (f32, f32), size: FrameSize, layer: Option<&LayerProps>, zoom: f32, slot: usize, outline: bool) -> Spot {
+pub fn frame_spot(
+    origin: (f32, f32),
+    size: FrameSize,
+    layer: Option<&LayerProps>,
+    zoom: f32,
+    slot: usize,
+    outline: bool,
+) -> Spot {
     let (w, h) = (size.width as f32 * zoom, size.height as f32 * zoom);
     let at = |x: f64, y: f64| (origin.0 + x as f32 * zoom, origin.1 + y as f32 * zoom);
     if let Some(props) = layer {
-        if let (Some(x), Some(y), Some(bw), Some(bh)) = (props.x, props.y, props.width, props.height) {
+        if let (Some(x), Some(y), Some(bw), Some(bh)) =
+            (props.x, props.y, props.width, props.height)
+        {
             let (left, top) = at(x, y);
             let (bw, bh) = (bw as f32 * zoom, bh as f32 * zoom);
             let box_ = outline.then_some((left, top, bw, bh));
-            return Spot { x: left + bw * 0.5, y: top + bh * 0.5, outline: box_ };
+            return Spot {
+                x: left + bw * 0.5,
+                y: top + bh * 0.5,
+                outline: box_,
+            };
         }
         if let (Some(x), Some(y)) = (props.x, props.y) {
             let (x, y) = at(x, y);
-            return Spot { x, y, outline: None };
+            return Spot {
+                x,
+                y,
+                outline: None,
+            };
         }
     }
-    let inside = |v: f32, side: f32| if side > 16.0 { v.clamp(8.0, side - 8.0) } else { side * 0.5 };
+    let inside = |v: f32, side: f32| {
+        if side > 16.0 {
+            v.clamp(8.0, side - 8.0)
+        } else {
+            side * 0.5
+        }
+    };
     let step = slot as f32;
     Spot {
         x: origin.0 + inside(w * 0.5 + step * SLOT_STEP.0, w),
@@ -294,7 +363,11 @@ pub fn frame_spot(origin: (f32, f32), size: FrameSize, layer: Option<&LayerProps
 
 /// Where a bot that touched no frame on the shown page waits: along the top of the board.
 pub fn parked_spot(left: f32, slot: usize) -> Spot {
-    Spot { x: left + slot as f32 * PARKED_STEP, y: 22.0, outline: None }
+    Spot {
+        x: left + slot as f32 * PARKED_STEP,
+        y: 22.0,
+        outline: None,
+    }
 }
 
 // ---- Motion ----------------------------------------------------------------------------------
@@ -309,13 +382,21 @@ pub struct Glide {
 
 impl Glide {
     pub fn at(point: (f32, f32), now: Instant) -> Self {
-        Self { from: point, to: point, started: now }
+        Self {
+            from: point,
+            to: point,
+            started: now,
+        }
     }
 
     pub fn position(&self, now: Instant) -> (f32, f32) {
-        let t = (now.saturating_duration_since(self.started).as_secs_f32() / GLIDE.as_secs_f32()).clamp(0.0, 1.0);
+        let t = (now.saturating_duration_since(self.started).as_secs_f32() / GLIDE.as_secs_f32())
+            .clamp(0.0, 1.0);
         let eased = 1.0 - (1.0 - t).powi(3);
-        (self.from.0 + (self.to.0 - self.from.0) * eased, self.from.1 + (self.to.1 - self.from.1) * eased)
+        (
+            self.from.0 + (self.to.0 - self.from.0) * eased,
+            self.from.1 + (self.to.1 - self.from.1) * eased,
+        )
     }
 
     pub fn moving(&self, now: Instant) -> bool {
@@ -327,7 +408,11 @@ impl Glide {
         if snap {
             *self = Self::at(to, now);
         } else if (to.0 - self.to.0).abs() > 0.5 || (to.1 - self.to.1).abs() > 0.5 {
-            *self = Self { from: self.position(now), to, started: now };
+            *self = Self {
+                from: self.position(now),
+                to,
+                started: now,
+            };
         }
     }
 }
@@ -359,11 +444,18 @@ pub struct ShownCursor {
 
 impl ShownCursor {
     fn new() -> Self {
-        Self { glide: None, aimed_on: None, doing_seen: None, at_seen: None, inactive_since: None }
+        Self {
+            glide: None,
+            aimed_on: None,
+            doing_seen: None,
+            at_seen: None,
+            inactive_since: None,
+        }
     }
 
     fn gone(&self, now: Instant) -> bool {
-        self.inactive_since.is_some_and(|since| now.saturating_duration_since(since) >= DONE_HOLD + FADE)
+        self.inactive_since
+            .is_some_and(|since| now.saturating_duration_since(since) >= DONE_HOLD + FADE)
     }
 }
 
@@ -385,7 +477,10 @@ impl CursorBoard {
     /// Returns whether a bot finished an edit the canvas has not been reread for.
     pub fn apply(&mut self, list: Vec<FileCursor>, now: Instant) -> bool {
         for cursor in &list {
-            let shown = self.shown.entry(cursor.bot_id.clone()).or_insert_with(ShownCursor::new);
+            let shown = self
+                .shown
+                .entry(cursor.bot_id.clone())
+                .or_insert_with(ShownCursor::new);
             if cursor.active {
                 shown.inactive_since = None;
             } else {
@@ -410,12 +505,16 @@ impl CursorBoard {
             if let Some(shown) = self.shown.get_mut(&old.bot_id) {
                 shown.inactive_since.get_or_insert(now);
                 if !shown.gone(now) {
-                    merged.push(FileCursor { active: false, ..old });
+                    merged.push(FileCursor {
+                        active: false,
+                        ..old
+                    });
                 }
             }
         }
         merged.sort_by(|a, b| a.bot_id.cmp(&b.bot_id));
-        self.shown.retain(|bot, _| merged.iter().any(|c| &c.bot_id == bot));
+        self.shown
+            .retain(|bot, _| merged.iter().any(|c| &c.bot_id == bot));
         self.cursors = merged;
         let newest = self
             .cursors
@@ -455,9 +554,15 @@ impl CursorBoard {
         if step.running {
             return CursorStatus::Step(step);
         }
-        let finished = self.shown.get(&cursor.bot_id).and_then(|s| s.doing_seen).and_then(|(_, _, done)| done);
+        let finished = self
+            .shown
+            .get(&cursor.bot_id)
+            .and_then(|s| s.doing_seen)
+            .and_then(|(_, _, done)| done);
         match finished {
-            Some(done) if now.saturating_duration_since(done) < STEP_HOLD => CursorStatus::Step(step),
+            Some(done) if now.saturating_duration_since(done) < STEP_HOLD => {
+                CursorStatus::Step(step)
+            }
             _ => CursorStatus::Thinking,
         }
     }
@@ -492,7 +597,9 @@ impl CursorBoard {
 /// The layer a change landed on, as the cursor names it: text by its words, others by name.
 pub fn layer_label(layer: &Layer) -> String {
     match layer.kind {
-        LayerKind::Text if !layer.named && !layer.name.is_empty() && layer.name != layer.tag => format!("“{}”", layer.name),
+        LayerKind::Text if !layer.named && !layer.name.is_empty() && layer.name != layer.tag => {
+            format!("“{}”", layer.name)
+        }
         _ => layer.name.clone(),
     }
 }

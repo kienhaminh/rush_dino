@@ -196,7 +196,12 @@ impl NdjsonCliHandler for CodexState {
             Some("turn.completed") => {
                 self.usage = parse_codex_usage(value.get("usage"));
                 self.finished = true;
-                chunks.push(done_chunk(self.usage.clone(), "stop", started, *first_token));
+                chunks.push(done_chunk(
+                    self.usage.clone(),
+                    "stop",
+                    started,
+                    *first_token,
+                ));
             }
             Some("turn.failed") | Some("error") => {
                 let message = value
@@ -302,7 +307,10 @@ mod tests {
                 &mut first_token,
             )
             .unwrap();
-        assert!(c3.is_empty(), "completed item must not duplicate already-streamed text");
+        assert!(
+            c3.is_empty(),
+            "completed item must not duplicate already-streamed text"
+        );
 
         let c4 = state
             .on_line(

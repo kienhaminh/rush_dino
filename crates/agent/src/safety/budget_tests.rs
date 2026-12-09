@@ -25,7 +25,13 @@ async fn spend_budget_blocks_until_over_budget_override_enabled() {
     assert!(status.warning);
     let err = safety.check_spend_budget().await.unwrap_err();
     assert!(
-        matches!(err, AppError::Refused { code: "budget_exceeded", .. }),
+        matches!(
+            err,
+            AppError::Refused {
+                code: "budget_exceeded",
+                ..
+            }
+        ),
         "{err:?}"
     );
 

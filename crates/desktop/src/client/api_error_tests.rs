@@ -16,8 +16,14 @@ fn server_sentence_replaces_the_bare_status() {
 
 #[test]
 fn bare_codes_and_odd_bodies_keep_the_status_fallback() {
-    assert_eq!(ApiError::parse_error_message(br#"{"error":"conversation_resync_required"}"#), None);
-    assert_eq!(ApiError::parse_error_message(b"<html>Bad Gateway</html>"), None);
+    assert_eq!(
+        ApiError::parse_error_message(br#"{"error":"conversation_resync_required"}"#),
+        None
+    );
+    assert_eq!(
+        ApiError::parse_error_message(b"<html>Bad Gateway</html>"),
+        None
+    );
     assert_eq!(ApiError::parse_error_message(br#"{"error":"   "}"#), None);
     assert_eq!(ApiError::parse_error_message(br#"{"error":42}"#), None);
 }
@@ -37,10 +43,16 @@ fn a_message_field_is_used_and_long_sentences_are_cut() {
 #[test]
 fn parses_explicit_code_and_retryable_flag() {
     let body = br#"{"error":"provider error: HTTP 429","code":"rate_limited","retryable":true}"#;
-    assert_eq!(ApiError::parse_error_code(body).as_deref(), Some("rate_limited"));
+    assert_eq!(
+        ApiError::parse_error_code(body).as_deref(),
+        Some("rate_limited")
+    );
     assert!(ApiError::parse_retryable(body));
 
     let fatal = br#"{"error":"not found: run x","code":"not_found","retryable":false}"#;
-    assert_eq!(ApiError::parse_error_code(fatal).as_deref(), Some("not_found"));
+    assert_eq!(
+        ApiError::parse_error_code(fatal).as_deref(),
+        Some("not_found")
+    );
     assert!(!ApiError::parse_retryable(fatal));
 }

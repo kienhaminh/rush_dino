@@ -12,9 +12,9 @@ use std::time::Duration;
 
 use gpui::{
     AnyElement, App, AppContext as _, Bounds, Context, Entity, FocusHandle, Focusable, FontWeight,
-    InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
-    Styled as _, Subscription, Task, Window, WindowBounds,
-    WindowOptions, div, prelude::FluentBuilder as _, px, size,
+    InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString, Styled as _,
+    Subscription, Task, Window, WindowBounds, WindowOptions, div, prelude::FluentBuilder as _, px,
+    size,
 };
 use gpui_component::{Icon, Root, TitleBar, h_flex, v_flex};
 use gpui_kit_assets::IconName as KitIcon;
@@ -22,12 +22,20 @@ use serde_json::Value;
 
 use crate::models::canvas::CanvasState;
 use crate::models::canvas_cursors::CursorBoard;
-use crate::models::spaces::{FileDetail, FileKind, FileMessageRequest, file_name, file_team, space_relative_path};
+use crate::models::spaces::{
+    FileDetail, FileKind, FileMessageRequest, file_name, file_team, space_relative_path,
+};
 use crate::models::team_thread::{ThreadMessages, timeline, turn_active};
 use crate::models::{AgentSummary, InputRequest};
-use crate::shell::{TRAFFIC_LIGHTS_CLEARANCE, TRAFFIC_LIGHTS_ORIGIN, WINDOW_HEADER_HEIGHT, window_drag, window_drag_tracker};
+use crate::shell::{
+    TRAFFIC_LIGHTS_CLEARANCE, TRAFFIC_LIGHTS_ORIGIN, WINDOW_HEADER_HEIGHT, window_drag,
+    window_drag_tracker,
+};
 use crate::state::AppState;
-use crate::theme::{ActiveRushTheme as _, RADIUS_CONTROL_SM, RushTheme, TYPE_EYEBROW, TYPE_MICRO, TYPE_SECONDARY, secondary_button};
+use crate::theme::{
+    ActiveRushTheme as _, RADIUS_CONTROL_SM, RushTheme, TYPE_EYEBROW, TYPE_MICRO, TYPE_SECONDARY,
+    secondary_button,
+};
 use crate::views::chat::avatar::render_bot_avatar;
 use crate::views::composer::{Composer, ComposerEvent};
 use crate::views::team_feed::{FeedData, FeedHost, FeedState, render_feed};
@@ -60,7 +68,14 @@ pub mod snapshot {
         cx: &mut App,
     ) -> Entity<FileWindow> {
         cx.new(|cx| {
-            let mut view = FileWindow::new(app_state, space_id.to_owned(), path.to_owned(), FileKind::Canvas, window, cx);
+            let mut view = FileWindow::new(
+                app_state,
+                space_id.to_owned(),
+                path.to_owned(),
+                FileKind::Canvas,
+                window,
+                cx,
+            );
             view.detail = Some(detail);
             view.canvas = canvas;
             view.cursors = cursors;
@@ -84,7 +99,10 @@ impl AppState {
         }
         let key = (space_id.to_owned(), path.to_owned());
         if let Some(handle) = self.file_windows.get(&key).copied() {
-            if handle.update(cx, |_, window, _| window.activate_window()).is_ok() {
+            if handle
+                .update(cx, |_, window, _| window.activate_window())
+                .is_ok()
+            {
                 return;
             }
             self.file_windows.remove(&key);
@@ -92,7 +110,11 @@ impl AppState {
         let app_state = cx.entity();
         let (space_id, path) = key.clone();
         let options = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size(px(1280.0), px(800.0)), cx))),
+            window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
+                None,
+                size(px(1280.0), px(800.0)),
+                cx,
+            ))),
             window_min_size: Some(size(px(860.0), px(520.0))),
             app_id: Some(crate::macos_app::APP_BUNDLE_ID.to_owned()),
             titlebar: Some(gpui::TitlebarOptions {
@@ -117,7 +139,9 @@ impl AppState {
     /// A file no window edits: images, PDFs and audio open in the system's viewer; anything
     /// else (an app, a script, a folder) is only shown in Finder, never run.
     fn open_outside(&mut self, space_id: &str, path: &str, kind: FileKind) {
-        let Some(space) = self.spaces.space(space_id) else { return };
+        let Some(space) = self.spaces.space(space_id) else {
+            return;
+        };
         let (Ok(root), Ok(full)) = (
             std::fs::canonicalize(&space.path),
             std::fs::canonicalize(std::path::Path::new(&space.path).join(path)),
@@ -127,8 +151,13 @@ impl AppState {
         if !full.starts_with(&root) {
             return;
         }
-        let viewable = matches!(kind, FileKind::Image | FileKind::Pdf | FileKind::Audio) && full.is_file();
-        let target = if viewable { full } else { full.parent().map_or(root, std::path::Path::to_path_buf) };
+        let viewable =
+            matches!(kind, FileKind::Image | FileKind::Pdf | FileKind::Audio) && full.is_file();
+        let target = if viewable {
+            full
+        } else {
+            full.parent().map_or(root, std::path::Path::to_path_buf)
+        };
         let _ = open::that(target);
     }
 
@@ -209,12 +238,22 @@ impl FileWindow {
         cx: &mut Context<Self>,
     ) -> Self {
         let composer = cx.new(|cx| {
-            Composer::new(app_state.clone(), "file-composer", "Ask the team, @ to tag…", window, cx).hold_until_sent()
+            Composer::new(
+                app_state.clone(),
+                "file-composer",
+                "Ask the team, @ to tag…",
+                window,
+                cx,
+            )
+            .hold_until_sent()
         });
-        let composer_sub = cx.subscribe(&composer, |this, _, event: &ComposerEvent, cx| match event {
-            ComposerEvent::Send(message) => this.send(message.clone().into_text(), cx),
-            ComposerEvent::Stop => this.stop(cx),
-        });
+        let composer_sub = cx.subscribe(
+            &composer,
+            |this, _, event: &ComposerEvent, cx| match event {
+                ComposerEvent::Send(message) => this.send(message.clone().into_text(), cx),
+                ComposerEvent::Stop => this.stop(cx),
+            },
+        );
         let text = text::TextState::new(kind, window, cx);
         let text_sub = text.subscribe(window, cx);
         let handle = window.window_handle();
@@ -280,14 +319,18 @@ impl FileWindow {
     fn orphaned(&self, cx: &App) -> bool {
         let state = self.app_state.read(cx);
         state.connection_generation != self.connection
-            || (state.spaces.loaded && state.spaces.list_error.is_none() && state.spaces.space(&self.space_id).is_none())
+            || (state.spaces.loaded
+                && state.spaces.list_error.is_none()
+                && state.spaces.space(&self.space_id).is_none())
     }
 
     /// Closing with unsaved text asks first: save, don't save, or cancel.
     fn guard_close(window: &mut Window, cx: &mut Context<Self>) {
         let weak = cx.weak_entity();
         window.on_window_should_close(cx, move |window, cx| {
-            let Some(this) = weak.upgrade() else { return true };
+            let Some(this) = weak.upgrade() else {
+                return true;
+            };
             let unsaved = {
                 let view = this.read(cx);
                 !view.close_confirmed && !view.orphaned(cx) && view.text.dirty(cx)
@@ -335,12 +378,15 @@ impl FileWindow {
     fn open(&mut self, cx: &mut Context<Self>) {
         let Some(api) = self.api(cx) else { return };
         let (id, path) = (self.space_id.clone(), self.path.clone());
-        spawn_api(&self.app_state, cx, async move { api.space_open_file(&id, &path).await }, |this, result, cx| {
-            match result {
+        spawn_api(
+            &self.app_state,
+            cx,
+            async move { api.space_open_file(&id, &path).await },
+            |this, result, cx| match result {
                 Ok(detail) => this.apply_detail(detail, cx),
                 Err(err) => this.error = Some(err.message),
-            }
-        });
+            },
+        );
     }
 
     fn refresh(&mut self, cx: &mut Context<Self>) {
@@ -348,11 +394,16 @@ impl FileWindow {
             self.open(cx);
         } else if let Some(api) = self.api(cx) {
             let (id, path) = (self.space_id.clone(), self.path.clone());
-            spawn_api(&self.app_state, cx, async move { api.space_file_detail(&id, &path).await }, |this, result, cx| {
-                if let Ok(detail) = result {
-                    this.apply_detail(detail, cx);
-                }
-            });
+            spawn_api(
+                &self.app_state,
+                cx,
+                async move { api.space_file_detail(&id, &path).await },
+                |this, result, cx| {
+                    if let Ok(detail) = result {
+                        this.apply_detail(detail, cx);
+                    }
+                },
+            );
         }
         self.load_contents(cx);
     }
@@ -386,7 +437,10 @@ impl FileWindow {
         spawn_api(
             &self.app_state,
             cx,
-            async move { api.conversation_updates(&conversation_id, cursor.as_deref()).await },
+            async move {
+                api.conversation_updates(&conversation_id, cursor.as_deref())
+                    .await
+            },
             move |this, result, cx| {
                 if this.thread.conversation_id != wanted {
                     return;
@@ -402,7 +456,11 @@ impl FileWindow {
     }
 
     fn working(&self) -> bool {
-        let fallback = self.detail.as_ref().and_then(|d| d.active_run.as_ref()).map(|run| run.state.as_str());
+        let fallback = self
+            .detail
+            .as_ref()
+            .and_then(|d| d.active_run.as_ref())
+            .map(|run| run.state.as_str());
         turn_active(self.thread.state.as_ref(), fallback)
     }
 
@@ -414,7 +472,12 @@ impl FileWindow {
             .state
             .as_ref()
             .and_then(|s| s.active_run.as_ref().map(|r| r.id.clone()))
-            .or_else(|| self.detail.as_ref().and_then(|d| d.active_run.as_ref()).map(|r| r.id.clone()))
+            .or_else(|| {
+                self.detail
+                    .as_ref()
+                    .and_then(|d| d.active_run.as_ref())
+                    .map(|r| r.id.clone())
+            })
     }
 
     /// The chat box shows Stop and who is at work while the team's turn runs.
@@ -431,8 +494,14 @@ impl FileWindow {
     fn working_label(&self, cx: &App) -> Option<String> {
         let state = self.app_state.read(cx);
         let here = state.spaces.presence.get(&self.space_id)?;
-        let bot = here.iter().find(|p| p.path.as_deref() == Some(self.path.as_str()))?;
-        Some(format!("{} is editing {}", bot.bot_name, file_name(&self.path)))
+        let bot = here
+            .iter()
+            .find(|p| p.path.as_deref() == Some(self.path.as_str()))?;
+        Some(format!(
+            "{} is editing {}",
+            bot.bot_name,
+            file_name(&self.path)
+        ))
     }
 
     /// What the user has picked in the editor, sent along so the team knows what "this" is.
@@ -451,13 +520,20 @@ impl FileWindow {
         };
         self.sending = true;
         self.error = None;
-        let request = FileMessageRequest { path: self.path.clone(), message, selection: self.selection_label() };
+        let request = FileMessageRequest {
+            path: self.path.clone(),
+            message,
+            selection: self.selection_label(),
+        };
         let id = self.space_id.clone();
         let run_id = self.run_id();
         spawn_api(
             &self.app_state,
             cx,
-            async move { api.space_file_message(&id, request, run_id.as_deref()).await },
+            async move {
+                api.space_file_message(&id, request, run_id.as_deref())
+                    .await
+            },
             |this, result, cx| {
                 this.sending = false;
                 let ok = result.is_ok();
@@ -483,11 +559,18 @@ impl FileWindow {
     }
 
     fn stop(&mut self, cx: &mut Context<Self>) {
-        let (Some(api), Some(run_id)) = (self.api(cx), self.run_id()) else { return };
-        spawn_api(&self.app_state, cx, async move { api.abort_run(&run_id).await }, |this, result, cx| match result {
-            Ok(_) => this.refresh(cx),
-            Err(err) => this.error = Some(err.message),
-        });
+        let (Some(api), Some(run_id)) = (self.api(cx), self.run_id()) else {
+            return;
+        };
+        spawn_api(
+            &self.app_state,
+            cx,
+            async move { api.abort_run(&run_id).await },
+            |this, result, cx| match result {
+                Ok(_) => this.refresh(cx),
+                Err(err) => this.error = Some(err.message),
+            },
+        );
     }
 
     fn reveal(&self, cx: &App) {
@@ -504,7 +587,10 @@ impl FileWindow {
 
     fn render_title_bar(&self, rush: RushTheme, cx: &mut Context<Self>) -> AnyElement {
         let state = self.app_state.read(cx);
-        let space_name = state.spaces.space(&self.space_id).map_or_else(String::new, |s| s.name.clone());
+        let space_name = state
+            .spaces
+            .space(&self.space_id)
+            .map_or_else(String::new, |s| s.name.clone());
         let here: Vec<String> = state
             .spaces
             .presence
@@ -518,7 +604,15 @@ impl FileWindow {
             .unwrap_or_default();
         let agents = state.agents.clone();
         let avatars = here.iter().take(4).map(|id| {
-            div().ml(px(-6.0)).child(render_bot_avatar(agents.iter().find(|a| &a.id == id), id, 24.0, cx)).into_any_element()
+            div()
+                .ml(px(-6.0))
+                .child(render_bot_avatar(
+                    agents.iter().find(|a| &a.id == id),
+                    id,
+                    24.0,
+                    cx,
+                ))
+                .into_any_element()
         });
         window_drag(h_flex().id("file-title-bar"))
             .h(WINDOW_HEADER_HEIGHT)
@@ -530,8 +624,18 @@ impl FileWindow {
             .border_b_1()
             .border_color(rush.hair)
             .bg(rush.chrome)
-            .child(div().text_size(TYPE_SECONDARY).text_color(rush.text_subtle).child(space_name))
-            .child(div().text_size(TYPE_SECONDARY).text_color(rush.text_subtle).child("/"))
+            .child(
+                div()
+                    .text_size(TYPE_SECONDARY)
+                    .text_color(rush.text_subtle)
+                    .child(space_name),
+            )
+            .child(
+                div()
+                    .text_size(TYPE_SECONDARY)
+                    .text_color(rush.text_subtle)
+                    .child("/"),
+            )
             .child(
                 div()
                     .text_size(TYPE_SECONDARY)
@@ -563,28 +667,55 @@ impl FileWindow {
             .into_any_element()
     }
 
-    fn render_team(&mut self, rush: RushTheme, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn render_team(
+        &mut self,
+        rush: RushTheme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let agents = self.agents(cx);
         let team = self.detail.as_ref().map(file_team).unwrap_or_default();
         let chat = self.thread.chat();
-        let posts = self.detail.as_ref().map(|d| d.team_messages.clone()).unwrap_or_default();
+        let posts = self
+            .detail
+            .as_ref()
+            .map(|d| d.team_messages.clone())
+            .unwrap_or_default();
         let entries = timeline(&chat, &posts);
-        let requests: Vec<InputRequest> =
-            self.thread.state.as_ref().map(|s| s.pending_input_requests.clone()).unwrap_or_default();
+        let requests: Vec<InputRequest> = self
+            .thread
+            .state
+            .as_ref()
+            .map(|s| s.pending_input_requests.clone())
+            .unwrap_or_default();
         let data = FeedData {
             id: "file-team",
             entries,
             agents: agents.clone(),
-            tasks: self.detail.as_ref().map(|d| d.tasks.clone()).unwrap_or_default(),
+            tasks: self
+                .detail
+                .as_ref()
+                .map(|d| d.tasks.clone())
+                .unwrap_or_default(),
             requests,
             working: self.working(),
             loaded: self.detail.is_some(),
-            empty: format!("Ask the team to change this file. {} brings in the bots it needs.",
-                crate::models::agent_display_name("main", &agents)),
+            empty: format!(
+                "Ask the team to change this file. {} brings in the bots it needs.",
+                crate::models::agent_display_name("main", &agents)
+            ),
         };
         let feed = render_feed(self, data, rush, window, cx);
         let avatars = team.iter().take(4).map(|id| {
-            div().ml(px(-6.0)).child(render_bot_avatar(agents.iter().find(|a| &a.id == id), id, 20.0, cx)).into_any_element()
+            div()
+                .ml(px(-6.0))
+                .child(render_bot_avatar(
+                    agents.iter().find(|a| &a.id == id),
+                    id,
+                    20.0,
+                    cx,
+                ))
+                .into_any_element()
         });
         v_flex()
             .w(px(TEAM_WIDTH))
@@ -602,7 +733,13 @@ impl FileWindow {
                     .items_center()
                     .border_b_1()
                     .border_color(rush.hair)
-                    .child(div().text_size(TYPE_SECONDARY).font_weight(FontWeight::MEDIUM).text_color(rush.text).child("Team"))
+                    .child(
+                        div()
+                            .text_size(TYPE_SECONDARY)
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(rush.text)
+                            .child("Team"),
+                    )
                     .child(
                         div()
                             .flex_1()
@@ -623,14 +760,25 @@ impl FileWindow {
                     .pb_3()
                     .gap_1p5()
                     .when_some(self.error.clone(), |this, error| {
-                        this.child(div().px_1().text_size(TYPE_MICRO).text_color(rush.danger).child(error))
+                        this.child(
+                            div()
+                                .px_1()
+                                .text_size(TYPE_MICRO)
+                                .text_color(rush.danger)
+                                .child(error),
+                        )
                     })
                     .child(self.composer.clone()),
             )
             .into_any_element()
     }
 
-    fn render_editor(&mut self, rush: RushTheme, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn render_editor(
+        &mut self,
+        rush: RushTheme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         match self.kind {
             FileKind::Canvas => self.render_canvas(rush, window, cx),
             FileKind::Song => self.render_song(rush, cx),
@@ -646,12 +794,15 @@ impl FeedHost for FileWindow {
 
     fn answer(&mut self, request_id: String, values: Option<Value>, cx: &mut Context<Self>) {
         let Some(api) = self.api(cx) else { return };
-        spawn_api(&self.app_state, cx, async move { api.answer_chat_input(&request_id, values).await }, |this, result, cx| {
-            match result {
+        spawn_api(
+            &self.app_state,
+            cx,
+            async move { api.answer_chat_input(&request_id, values).await },
+            |this, result, cx| match result {
                 Ok(_) => this.load_thread(cx),
                 Err(err) => this.error = Some(err.message),
-            }
-        });
+            },
+        );
     }
 }
 
@@ -683,7 +834,14 @@ impl Render for FileWindow {
                 }
             }))
             .child(title)
-            .child(h_flex().flex_1().min_h_0().items_stretch().child(div().flex_1().min_w_0().h_full().child(editor)).child(team))
+            .child(
+                h_flex()
+                    .flex_1()
+                    .min_h_0()
+                    .items_stretch()
+                    .child(div().flex_1().min_w_0().h_full().child(editor))
+                    .child(team),
+            )
             .child(window_drag_tracker())
     }
 }

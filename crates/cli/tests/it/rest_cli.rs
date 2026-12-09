@@ -46,7 +46,10 @@ async fn reset_refuses_non_interactively_without_yes_and_deletes_with_yes() {
         "reset without --yes must refuse non-interactively: stdout={} stderr={}",
         refused.stdout, refused.stderr
     );
-    assert!(sentinel.exists(), "reset without --yes must not delete home");
+    assert!(
+        sentinel.exists(),
+        "reset without --yes must not delete home"
+    );
 
     let confirmed = cli(home.path(), &["reset", "--yes"]).await;
     assert_eq!(

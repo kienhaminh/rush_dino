@@ -380,9 +380,7 @@ pub(super) async fn repair_failed_install(home: &Path) -> Result<()> {
     let installing_path = home.join("updates/installing.json");
     let bytes = std::fs::read(&installing_path).map_err(|err| {
         if err.kind() == std::io::ErrorKind::NotFound {
-            AppError::Validation(
-                "no interrupted installation (`installing.json`) to repair".into(),
-            )
+            AppError::Validation("no interrupted installation (`installing.json`) to repair".into())
         } else {
             err.into()
         }
@@ -399,7 +397,11 @@ pub(super) async fn repair_failed_install(home: &Path) -> Result<()> {
     verify_regular_file(&backup.database_backup, "database backup")?;
     restore_install(&backup)?;
     clear_database_lease(&backup.database).await?;
-    record_failure(home, &backup.version, "repaired interrupted install via CLI")?;
+    record_failure(
+        home,
+        &backup.version,
+        "repaired interrupted install via CLI",
+    )?;
     std::fs::remove_file(&installing_path)?;
     Ok(())
 }

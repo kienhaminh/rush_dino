@@ -52,13 +52,9 @@ pub async fn assign_work(
             .transpose()?
     };
 
-    let (
-        sender,
-        mission_id,
-        root_chat_conversation_id,
-        root_run_id,
-        hop_count,
-    ) = if let Some(ctx) = context {
+    let (sender, mission_id, root_chat_conversation_id, root_run_id, hop_count) = if let Some(ctx) =
+        context
+    {
         let sender = ctx.actor_id.trim().to_owned();
         if sender.is_empty() {
             return Err(AppError::Validation(
@@ -116,13 +112,7 @@ pub async fn assign_work(
             Some(next_hop),
         )
     } else {
-        (
-            OPERATOR_ID.to_owned(),
-            None,
-            None,
-            None,
-            None,
-        )
+        (OPERATOR_ID.to_owned(), None, None, None, None)
     };
 
     let state = if teammate.inbox_enabled {

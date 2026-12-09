@@ -9,8 +9,7 @@ fn shell_path_does_not_prepend_current_executable_directory() {
     let exe_dir = exe.parent().expect("exe parent");
     let orig_dirs: Vec<std::path::PathBuf> =
         std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()).collect();
-    let shell_dirs: Vec<std::path::PathBuf> =
-        std::env::split_paths(&super::shell_path()).collect();
+    let shell_dirs: Vec<std::path::PathBuf> = std::env::split_paths(&super::shell_path()).collect();
 
     assert!(
         orig_dirs.contains(&exe_dir.to_path_buf()) || !shell_dirs.contains(&exe_dir.to_path_buf()),

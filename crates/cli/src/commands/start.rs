@@ -32,7 +32,10 @@ pub async fn run(
         TlsMode::Proxy => "http",
     };
     println!("\n🦕 Starting RushDino Server");
-    println!("🌐 API Endpoint: {scheme}://{}:{}", config.host, config.port);
+    println!(
+        "🌐 API Endpoint: {scheme}://{}:{}",
+        config.host, config.port
+    );
     println!("🧠 Provider profiles: {}", config.profiles.len());
 
     let binary =

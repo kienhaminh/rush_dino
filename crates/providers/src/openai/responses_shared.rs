@@ -414,8 +414,8 @@ pub async fn process_responses_stream(
                                 } else {
                                     args_str.as_str()
                                 };
-                                let arguments = serde_json::from_str(final_args)
-                                    .unwrap_or_else(|_| json!({}));
+                                let arguments =
+                                    serde_json::from_str(final_args).unwrap_or_else(|_| json!({}));
                                 // Preserve both IDs for downstream Responses/Completions ID normalization.
                                 let id = if item_obj_id.is_empty() {
                                     call_id.clone()
@@ -493,8 +493,7 @@ pub async fn process_responses_stream(
                         .get("message")
                         .and_then(Value::as_str)
                         .unwrap_or("Unknown error");
-                    let failure =
-                        ProviderFailure::stream(format!("stream error {code}: {msg}"));
+                    let failure = ProviderFailure::stream(format!("stream error {code}: {msg}"));
                     let _ = tx.send(ChatChunk::failed(failure)).await;
                     return;
                 }

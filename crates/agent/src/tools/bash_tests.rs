@@ -100,7 +100,10 @@ async fn shell_exec_forwards_request_to_broker() {
         .execute_with_context(&context, json!({"command":"cat credentials.toml"}))
         .await
         .is_err());
-    assert!(tool.execute(json!({"command":"cat credentials.toml"})).await.is_err());
+    assert!(tool
+        .execute(json!({"command":"cat credentials.toml"}))
+        .await
+        .is_err());
 }
 
 #[tokio::test]

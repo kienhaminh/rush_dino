@@ -164,7 +164,11 @@ impl TypedTool for MemoryTool {
     }
 
     fn metadata(&self) -> ToolMetadata {
-        ToolMetadata::builtin("memory", ToolCategory::Registered, ToolAvailability::BaseBot)
+        ToolMetadata::builtin(
+            "memory",
+            ToolCategory::Registered,
+            ToolAvailability::BaseBot,
+        )
     }
 
     fn concurrency_safe_for_args(&self, args: &Value) -> bool {
@@ -201,9 +205,7 @@ impl TypedTool for MemoryTool {
                     .run(ctx, Value::Object(forward))
                     .await
             }
-            MemoryAction::SearchHistory
-            | MemoryAction::ReadHistory
-            | MemoryAction::GetHistory => {
+            MemoryAction::SearchHistory | MemoryAction::ReadHistory | MemoryAction::GetHistory => {
                 let mapped_action = match args.action {
                     MemoryAction::SearchHistory => "search",
                     MemoryAction::ReadHistory => "read",

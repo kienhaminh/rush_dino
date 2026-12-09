@@ -91,10 +91,7 @@ pub(super) fn extract_system_prompt(request: &ChatRequest) -> Option<String> {
 
 /// Formats non-system conversation turns into one prompt string for stateless CLI invocations.
 pub(super) fn format_conversation_prompt(messages: &[Message]) -> String {
-    let turns: Vec<&Message> = messages
-        .iter()
-        .filter(|m| m.role != Role::System)
-        .collect();
+    let turns: Vec<&Message> = messages.iter().filter(|m| m.role != Role::System).collect();
     if turns.is_empty() {
         return "Continue.".to_owned();
     }

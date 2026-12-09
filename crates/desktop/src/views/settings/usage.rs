@@ -194,7 +194,11 @@ pub fn format_reset_relative(resets_at: Option<&str>, now: DateTime<Local>) -> O
 /// Remaining share as a whole percent for compact surfaces; never rounds a sliver to 0% or a
 /// used window to 100%.
 pub fn format_remaining_whole(remaining: f64) -> String {
-    let clamped = if remaining.is_finite() { remaining.clamp(0.0, 100.0) } else { 0.0 };
+    let clamped = if remaining.is_finite() {
+        remaining.clamp(0.0, 100.0)
+    } else {
+        0.0
+    };
     let whole = clamped.round();
     let whole = if clamped > 0.0 && whole == 0.0 {
         1.0
@@ -227,7 +231,10 @@ pub fn group_quota_windows(windows: &[QuotaWindow]) -> Vec<QuotaGroup<'_>> {
         let entry = (quota_window_label(period), window);
         match groups.last_mut() {
             Some(group) if group.name == name => group.windows.push(entry),
-            _ => groups.push(QuotaGroup { name, windows: vec![entry] }),
+            _ => groups.push(QuotaGroup {
+                name,
+                windows: vec![entry],
+            }),
         }
     }
     groups
@@ -254,7 +261,9 @@ pub(crate) fn render_subscriptions_card(
         return settings_group(
             Some("Subscriptions"),
             Some(refresh_btn.into_any_element()),
-            Some("Sign in to Codex, Claude Code, or Antigravity CLI on this computer to see subscription quotas."),
+            Some(
+                "Sign in to Codex, Claude Code, or Antigravity CLI on this computer to see subscription quotas.",
+            ),
             [settings_row(
                 "No subscription usage yet.",
                 None,
@@ -299,7 +308,10 @@ fn render_subscription_block(
 ) -> AnyElement {
     let using_credits = is_using_credits_active(sub);
     let credit_summary = format_credits_summary(sub.credits.as_ref());
-    let credit_pct = sub.credits.as_ref().and_then(QuotaCredits::remaining_percent);
+    let credit_pct = sub
+        .credits
+        .as_ref()
+        .and_then(QuotaCredits::remaining_percent);
 
     let brand_logo = render_provider_logo(&sub.provider, 20.0, cx);
 
@@ -314,32 +326,28 @@ fn render_subscription_block(
         Some(pill_badge("Unavailable", rush.danger, Some(rush.danger)))
     };
 
-    let mut card = v_flex()
-        .w_full()
-        .py_3()
-        .gap_3()
-        .child(
-            h_flex()
-                .w_full()
-                .items_center()
-                .justify_between()
-                .gap_3()
-                .child(
-                    h_flex()
-                        .min_w_0()
-                        .items_center()
-                        .gap_2()
-                        .when_some(brand_logo, |this, logo| this.child(logo))
-                        .child(
-                            div()
-                                .text_size(TYPE_SECONDARY)
-                                .line_height(px(18.0))
-                                .text_color(rush.text)
-                                .child(sub.profile_name.clone()),
-                        ),
-                )
-                .when_some(status_el, |this, el| this.child(el)),
-        );
+    let mut card = v_flex().w_full().py_3().gap_3().child(
+        h_flex()
+            .w_full()
+            .items_center()
+            .justify_between()
+            .gap_3()
+            .child(
+                h_flex()
+                    .min_w_0()
+                    .items_center()
+                    .gap_2()
+                    .when_some(brand_logo, |this, logo| this.child(logo))
+                    .child(
+                        div()
+                            .text_size(TYPE_SECONDARY)
+                            .line_height(px(18.0))
+                            .text_color(rush.text)
+                            .child(sub.profile_name.clone()),
+                    ),
+            )
+            .when_some(status_el, |this, el| this.child(el)),
+    );
 
     if let Some(err) = sub.error.as_ref().filter(|e| !e.trim().is_empty()) {
         card = card.child(status_line(
@@ -411,26 +419,23 @@ fn render_subscription_block(
                             .child(credit_summary.value),
                     ),
             )
-            .when_some(
-                credit_pct.filter(|_| using_credits),
-                |this, pct| {
-                    this.child(
-                        div()
-                            .w_full()
-                            .h(px(4.0))
-                            .rounded(RADIUS_PILL)
-                            .bg(rush.fill)
-                            .overflow_hidden()
-                            .child(
-                                div()
-                                    .h_full()
-                                    .w(relative((pct as f32 / 100.0).clamp(0.0, 1.0)))
-                                    .rounded(RADIUS_PILL)
-                                    .bg(rush.attention_fill),
-                            ),
-                    )
-                },
-            );
+            .when_some(credit_pct.filter(|_| using_credits), |this, pct| {
+                this.child(
+                    div()
+                        .w_full()
+                        .h(px(4.0))
+                        .rounded(RADIUS_PILL)
+                        .bg(rush.fill)
+                        .overflow_hidden()
+                        .child(
+                            div()
+                                .h_full()
+                                .w(relative((pct as f32 / 100.0).clamp(0.0, 1.0)))
+                                .rounded(RADIUS_PILL)
+                                .bg(rush.attention_fill),
+                        ),
+                )
+            });
 
         card = card.child(credits_row);
     }

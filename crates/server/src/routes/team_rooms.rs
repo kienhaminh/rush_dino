@@ -56,7 +56,10 @@ pub async fn list_rooms(
 }
 
 /// One room with its members, tasks and posts.
-pub async fn get_room(State(state): State<AppState>, Path(id): Path<String>) -> Result<Json<Value>> {
+pub async fn get_room(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<Value>> {
     let view = rooms(&state)
         .view(&id)
         .await?

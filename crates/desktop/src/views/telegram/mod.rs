@@ -582,30 +582,30 @@ impl TelegramDialog {
                     .map(|u| format!("@{u}"))
                     .unwrap_or_else(|| "your bot".into());
                 body.child(format!("Send this command privately to {recipient}."))
-                .child(
-                    h_flex()
-                        .w_full()
-                        .items_center()
-                        .justify_between()
-                        .gap_2()
-                        .rounded(RADIUS_MD)
-                        .bg(rush.item)
-                        .pl_3()
-                        .pr_1p5()
-                        .py_1p5()
-                        .child(div().font_family(MONO_FONT_FAMILY).child(command))
-                        .child(
-                            ghost_button("telegram-copy-command")
-                                .icon(if self.copied {
-                                    IconName::Check
-                                } else {
-                                    IconName::Copy
-                                })
-                                .label(if self.copied { "Copied" } else { "Copy" })
-                                .accessibility_label("Copy pairing command")
-                                .on_click(cx.listener(|view, _, _, cx| view.copy_command(cx))),
-                        ),
-                )
+                    .child(
+                        h_flex()
+                            .w_full()
+                            .items_center()
+                            .justify_between()
+                            .gap_2()
+                            .rounded(RADIUS_MD)
+                            .bg(rush.item)
+                            .pl_3()
+                            .pr_1p5()
+                            .py_1p5()
+                            .child(div().font_family(MONO_FONT_FAMILY).child(command))
+                            .child(
+                                ghost_button("telegram-copy-command")
+                                    .icon(if self.copied {
+                                        IconName::Check
+                                    } else {
+                                        IconName::Copy
+                                    })
+                                    .label(if self.copied { "Copied" } else { "Copy" })
+                                    .accessibility_label("Copy pairing command")
+                                    .on_click(cx.listener(|view, _, _, cx| view.copy_command(cx))),
+                            ),
+                    )
             }
             "connected" => body
                 .gap_1()

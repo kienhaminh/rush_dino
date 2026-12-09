@@ -16,7 +16,10 @@ use rushdino_common::{
 };
 
 use crate::{
-    channels::{ingest, mentioned_usernames, ChannelKind, ChannelPlatform, ChannelPlatformRegistry, InboundMessage},
+    channels::{
+        ingest, mentioned_usernames, ChannelKind, ChannelPlatform, ChannelPlatformRegistry,
+        InboundMessage,
+    },
     runtime_state::RuntimeState,
     state::AppState,
     workers::WorkerSupervisor,
@@ -97,7 +100,8 @@ impl TelegramManager {
             .await?;
         }
         for update in updates {
-            self.process_update(ctx, &runtime, agent_id, &token, update).await?;
+            self.process_update(ctx, &runtime, agent_id, &token, update)
+                .await?;
         }
         Ok(count)
     }
@@ -333,7 +337,11 @@ impl TelegramManager {
     ) -> Result<()> {
         if crate::input_guard::validate_inbound_text(text).is_err() {
             let _ = self
-                .send_text_chunks(token, chat_id, "Message rejected by RushDino safety filter.")
+                .send_text_chunks(
+                    token,
+                    chat_id,
+                    "Message rejected by RushDino safety filter.",
+                )
                 .await;
             return Ok(());
         }

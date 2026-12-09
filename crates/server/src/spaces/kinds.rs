@@ -128,7 +128,9 @@ fn kind_by_extension(path: &str) -> FileKind {
 
 /// `name` with the kind's extension added when it does not end with it already.
 pub fn with_extension(name: &str, kind: NewFileKind) -> String {
-    let Some(ext) = kind.extension() else { return name.to_owned() };
+    let Some(ext) = kind.extension() else {
+        return name.to_owned();
+    };
     let suffix = format!(".{ext}");
     if name.to_ascii_lowercase().ends_with(&suffix) {
         name.to_owned()

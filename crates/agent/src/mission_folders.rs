@@ -214,8 +214,11 @@ pub fn check_write(folder: &Path, target: &Path) -> Result<()> {
 
 /// Whether `rel` (relative to the mission's folder) goes through a `.git` entry, in any case.
 fn touches_git_dir(rel: &Path) -> bool {
-    rel.components()
-        .any(|part| part.as_os_str().to_string_lossy().eq_ignore_ascii_case(".git"))
+    rel.components().any(|part| {
+        part.as_os_str()
+            .to_string_lossy()
+            .eq_ignore_ascii_case(".git")
+    })
 }
 
 /// `path` with its longest existing ancestor canonicalized, so a symlink inside the folder that

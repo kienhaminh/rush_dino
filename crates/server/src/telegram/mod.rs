@@ -98,7 +98,12 @@ impl TelegramManager {
     }
 
     pub(crate) fn get_bot_token(&self, bot_id: &str) -> Result<Option<String>> {
-        if let Some(map) = self.tokens.read().unwrap_or_else(|e| e.into_inner()).as_ref() {
+        if let Some(map) = self
+            .tokens
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+        {
             return Ok(normalize_token(map.get(bot_id)));
         }
         let credentials = CredentialsConfig::load_from_path(&self.credentials_path)?;

@@ -131,7 +131,10 @@ impl PairingStore {
             return Err(PairingError::TooManyPending);
         }
 
-        let request_id = format!("{REQUEST_ID_PREFIX}{}", hex::encode(rand::random::<[u8; 16]>()));
+        let request_id = format!(
+            "{REQUEST_ID_PREFIX}{}",
+            hex::encode(rand::random::<[u8; 16]>())
+        );
         let code_normalized = generate_unique_code(&entries);
         let code_display = format!("{}-{}", &code_normalized[..3], &code_normalized[3..]);
         let expires_at = now + self.ttl;
@@ -277,10 +280,7 @@ fn prune_expired(entries: &mut Vec<PendingPairing>, now: Instant) {
 }
 
 fn remaining_secs(expires_at: Instant, now: Instant) -> u64 {
-    expires_at
-        .saturating_duration_since(now)
-        .as_secs()
-        .max(1)
+    expires_at.saturating_duration_since(now).as_secs().max(1)
 }
 
 fn validate_device_name(raw: &str) -> Result<String, PairingError> {

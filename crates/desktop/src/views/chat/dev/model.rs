@@ -180,7 +180,8 @@ pub fn traces_path(
         path.push_str(&format!("&status={s}"));
     }
     if let Some(days) = time.days() {
-        let from = (opened_at - chrono::Duration::days(days)).to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+        let from = (opened_at - chrono::Duration::days(days))
+            .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
         path.push_str(&format!("&from={}", encode(&from)));
     }
     path
@@ -191,7 +192,11 @@ pub fn trace_path(trace_id: &str) -> String {
 }
 
 pub fn context_path(trace_id: &str, span_id: &str) -> String {
-    format!("/api/traces/{}/spans/{}/context", encode(trace_id), encode(span_id))
+    format!(
+        "/api/traces/{}/spans/{}/context",
+        encode(trace_id),
+        encode(span_id)
+    )
 }
 
 /// Refresh period of an open trace: faster while a span still runs.
@@ -243,13 +248,19 @@ pub fn trace_cost(micro: Option<f64>) -> String {
 }
 
 fn parse_time(iso: &str) -> Option<DateTime<Utc>> {
-    DateTime::parse_from_rfc3339(iso).ok().map(|t| t.with_timezone(&Utc))
+    DateTime::parse_from_rfc3339(iso)
+        .ok()
+        .map(|t| t.with_timezone(&Utc))
 }
 
 /// Local date and time of an ISO stamp, or the stamp itself when it does not parse.
 pub fn local_time(iso: &str) -> String {
     parse_time(iso)
-        .map(|t| t.with_timezone(&Local).format("%Y-%m-%d %H:%M:%S").to_string())
+        .map(|t| {
+            t.with_timezone(&Local)
+                .format("%Y-%m-%d %H:%M:%S")
+                .to_string()
+        })
         .unwrap_or_else(|| iso.to_owned())
 }
 
@@ -333,7 +344,10 @@ impl TraceDetail {
         let mut path = vec![root.span_id.clone()];
         let mut at = root;
         loop {
-            let kids = children.get(at.span_id.as_str()).cloned().unwrap_or_default();
+            let kids = children
+                .get(at.span_id.as_str())
+                .cloned()
+                .unwrap_or_default();
             let caused = at.attr("causedBySpanId").and_then(Value::as_str);
             let next = kids
                 .iter()
@@ -362,7 +376,9 @@ impl TraceDetail {
 
     /// The span selected when a trace opens: its root cause, else its root.
     pub fn default_selection(&self) -> Option<String> {
-        self.failure_span().or_else(|| self.root()).map(|s| s.span_id.clone())
+        self.failure_span()
+            .or_else(|| self.root())
+            .map(|s| s.span_id.clone())
     }
 
     /// Rows to draw: depth-first under "All spans" (minus collapsed subtrees), a flat list
@@ -406,7 +422,11 @@ impl TraceDetail {
                 return;
             }
             let kids = children.get(s.span_id.as_str());
-            rows.push(SpanRow { span_id: s.span_id.clone(), depth: depth.min(MAX_DEPTH), has_children: kids.is_some() });
+            rows.push(SpanRow {
+                span_id: s.span_id.clone(),
+                depth: depth.min(MAX_DEPTH),
+                has_children: kids.is_some(),
+            });
             if collapsed.contains(&s.span_id) {
                 return;
             }
@@ -427,11 +447,13 @@ impl TraceDetail {
             .iter()
             .filter_map(|s| {
                 let st = parse_time(&s.started_at)?;
-                Some(match (s.ended_at.as_deref().and_then(parse_time), s.duration_ms) {
-                    (Some(e), _) => e,
-                    (None, Some(d)) => st + chrono::Duration::milliseconds(d as i64),
-                    (None, None) => st,
-                })
+                Some(
+                    match (s.ended_at.as_deref().and_then(parse_time), s.duration_ms) {
+                        (Some(e), _) => e,
+                        (None, Some(d)) => st + chrono::Duration::milliseconds(d as i64),
+                        (None, None) => st,
+                    },
+                )
             })
             .max()?;
         let ms = (end - start).num_milliseconds() as f64;
@@ -469,7 +491,11 @@ impl TraceDetail {
         };
         let (input, output) = (sum(|s| s.prompt_tokens), sum(|s| s.completion_tokens));
         if input.is_some() || output.is_some() {
-            line.push_str(&format!(" · {} in / {} out", integer(input), integer(output)));
+            line.push_str(&format!(
+                " · {} in / {} out",
+                integer(input),
+                integer(output)
+            ));
         }
         if let Some(c) = sum(|s| s.cost_micro_usd) {
             line.push_str(&format!(" · {}", trace_cost(Some(c))));
@@ -511,7 +537,15 @@ pub fn detail_sections(s: &Span) -> Vec<(&'static str, Vec<(&'static str, String
             "Timing",
             vec![
                 ("Started", some(Some(local_time(&s.started_at)))),
-                ("Ended", Some(s.ended_at.as_deref().map(local_time).unwrap_or_else(|| UNAVAILABLE.to_owned()))),
+                (
+                    "Ended",
+                    Some(
+                        s.ended_at
+                            .as_deref()
+                            .map(local_time)
+                            .unwrap_or_else(|| UNAVAILABLE.to_owned()),
+                    ),
+                ),
                 ("Duration", Some(trace_duration(s.duration_ms))),
             ],
         ),
@@ -540,7 +574,14 @@ pub fn detail_sections(s: &Span) -> Vec<(&'static str, Vec<(&'static str, String
     ];
     sections
         .into_iter()
-        .map(|(title, rows)| (title, rows.into_iter().filter_map(|(l, v)| v.map(|v| (l, v))).collect::<Vec<_>>()))
+        .map(|(title, rows)| {
+            (
+                title,
+                rows.into_iter()
+                    .filter_map(|(l, v)| v.map(|v| (l, v)))
+                    .collect::<Vec<_>>(),
+            )
+        })
         .filter(|(_, rows)| !rows.is_empty())
         .collect()
 }
@@ -553,8 +594,15 @@ pub fn detail_blocks(s: &Span) -> Vec<(&'static str, String)> {
             out.push((label, t.clone()));
         }
     }
-    if let Some(a) = s.attributes.as_ref().filter(|a| !a.is_null() && a.as_object().is_none_or(|o| !o.is_empty())) {
-        out.push(("Attributes", serde_json::to_string_pretty(a).unwrap_or_default()));
+    if let Some(a) = s
+        .attributes
+        .as_ref()
+        .filter(|a| !a.is_null() && a.as_object().is_none_or(|o| !o.is_empty()))
+    {
+        out.push((
+            "Attributes",
+            serde_json::to_string_pretty(a).unwrap_or_default(),
+        ));
     }
     out
 }
@@ -583,7 +631,10 @@ pub fn live_metrics(m: Option<&ConversationMetrics>) -> Option<&ConversationMetr
     };
     // Compared as instants (offsets may differ); a compaction with no measurement since,
     // or one that cannot be ordered, leaves nothing current.
-    match (parse_time(compacted), m.measured_at.as_deref().and_then(parse_time)) {
+    match (
+        parse_time(compacted),
+        m.measured_at.as_deref().and_then(parse_time),
+    ) {
         (Some(c), Some(at)) if c < at => Some(m),
         _ => None,
     }
@@ -596,12 +647,13 @@ pub fn context_span<'a>(
     conversation_id: &str,
     metrics: Option<&ConversationMetrics>,
 ) -> Option<&'a Span> {
-    let root = trace
-        .spans
-        .iter()
-        .find(|s| s.parent_span_id.is_none() && s.conversation_id.as_deref() == Some(conversation_id))?;
+    let root = trace.spans.iter().find(|s| {
+        s.parent_span_id.is_none() && s.conversation_id.as_deref() == Some(conversation_id)
+    })?;
     let model = metrics.map(|m| m.model.as_str()).or(root.model.as_deref());
-    let provider = metrics.and_then(|m| m.provider.as_deref()).or(root.provider.as_deref());
+    let provider = metrics
+        .and_then(|m| m.provider.as_deref())
+        .or(root.provider.as_deref());
     trace
         .spans
         .iter()
@@ -612,7 +664,9 @@ pub fn context_span<'a>(
                 && s.parent_span_id.as_deref() == Some(root.span_id.as_str())
                 && model.is_none_or(|m| s.model.as_deref() == Some(m))
                 && provider.is_none_or(|p| s.provider.as_deref() == Some(p))
-                && s.attr("purpose").and_then(Value::as_str).is_some_and(|p| CONTEXT_PURPOSES.contains(&p))
+                && s.attr("purpose")
+                    .and_then(Value::as_str)
+                    .is_some_and(|p| CONTEXT_PURPOSES.contains(&p))
         })
         .max_by(|a, b| a.started_at.cmp(&b.started_at))
 }
@@ -627,25 +681,37 @@ pub struct ContextReading {
     pub estimated: bool,
 }
 
-pub fn context_reading(metrics: Option<&ConversationMetrics>, span: Option<&Span>) -> ContextReading {
+pub fn context_reading(
+    metrics: Option<&ConversationMetrics>,
+    span: Option<&Span>,
+) -> ContextReading {
     let used = metrics
         .and_then(|m| m.context_tokens)
         .map(|v| v as f64)
         // A missing completion count adds nothing (web); a missing prompt count is unknown.
         .or_else(|| Some(span?.prompt_tokens? + span?.completion_tokens.unwrap_or(0.0)));
-    let limit = metrics.and_then(|m| m.limit_tokens).filter(|l| *l > 0).map(|l| l as f64);
+    let limit = metrics
+        .and_then(|m| m.limit_tokens)
+        .filter(|l| *l > 0)
+        .map(|l| l as f64);
     // The turn's own input and cache reads, as recorded on the conversation.
     let cache_rate = metrics.and_then(|m| {
         let (p, c) = (m.prompt_tokens as f64, m.cache_read_tokens? as f64);
         (p > 0.0 && c >= 0.0 && c <= p).then(|| c / p * 100.0)
     });
     let breakdown = span.and_then(|s| s.attr("promptBreakdown"));
-    let scaled = span.and_then(|s| s.attr("breakdownScaled")).and_then(Value::as_bool);
+    let scaled = span
+        .and_then(|s| s.attr("breakdownScaled"))
+        .and_then(Value::as_bool);
     let parts = breakdown.and_then(|b| {
         let mut out = [0.0; 8];
         for (i, (key, _, _)) in CONTEXT_PARTS.iter().enumerate() {
             let v = b.get(*key)?;
-            out[i] = if *key == "toolDefinitions" { v.get("total").unwrap_or(v).as_f64()? } else { v.as_f64()? };
+            out[i] = if *key == "toolDefinitions" {
+                v.get("total").unwrap_or(v).as_f64()?
+            } else {
+                v.as_f64()?
+            };
         }
         if scaled == Some(true) {
             let prompt = span?.prompt_tokens?;
@@ -655,7 +721,13 @@ pub fn context_reading(metrics: Option<&ConversationMetrics>, span: Option<&Span
         }
         Some(out)
     });
-    ContextReading { used, limit, cache_rate, parts, estimated: scaled == Some(false) }
+    ContextReading {
+        used,
+        limit,
+        cache_rate,
+        parts,
+        estimated: scaled == Some(false),
+    }
 }
 
 impl ContextReading {
@@ -689,7 +761,8 @@ impl ContextReading {
         if self.estimated {
             return "Estimate".to_owned();
         }
-        self.cache_rate.map_or("Unavailable".to_owned(), |r| format!("{r:.1}% cached"))
+        self.cache_rate
+            .map_or("Unavailable".to_owned(), |r| format!("{r:.1}% cached"))
     }
 
     /// Meter segments `(label, colour index, tokens, fraction of the bar)`; one "Used
@@ -697,12 +770,21 @@ impl ContextReading {
     pub fn segments(&self) -> Option<Vec<(&'static str, usize, f64, f32)>> {
         let (used, limit) = (self.used?, self.limit?);
         let items: Vec<(&'static str, usize, f64)> = match self.parts {
-            Some(parts) => CONTEXT_PARTS.iter().zip(parts).map(|((_, l, c), v)| (*l, *c, v)).collect(),
+            Some(parts) => CONTEXT_PARTS
+                .iter()
+                .zip(parts)
+                .map(|((_, l, c), v)| (*l, *c, v))
+                .collect(),
             None => vec![("Used context", 1, used)],
         };
         let sum: f64 = items.iter().map(|i| i.2).sum();
         let scale = limit.max(sum).max(used).max(1.0);
-        Some(items.into_iter().map(|(l, c, v)| (l, c, v, (v / scale) as f32)).collect())
+        Some(
+            items
+                .into_iter()
+                .map(|(l, c, v)| (l, c, v, (v / scale) as f32))
+                .collect(),
+        )
     }
 
     /// Breakdown rows `(label, colour, amount, share of the window)`, then Free space. As on
@@ -714,7 +796,8 @@ impl ContextReading {
             None => UNAVAILABLE.to_owned(),
         };
         let approx = self.parts.is_some() || self.estimated;
-        let amount = |v: f64, approx: bool| format!("{}{}", if approx { "≈" } else { "" }, compact(v));
+        let amount =
+            |v: f64, approx: bool| format!("{}{}", if approx { "≈" } else { "" }, compact(v));
         let mut rows: Vec<(&'static str, usize, String, String)> = match (self.parts, self.used) {
             (Some(parts), _) => CONTEXT_PARTS
                 .iter()
@@ -726,7 +809,12 @@ impl ContextReading {
         };
         if let (Some(u), Some(l)) = (self.used, self.limit) {
             let free = (l - u).max(0.0);
-            rows.push(("Free space", 0, amount(free, self.estimated), pct(free, self.estimated)));
+            rows.push((
+                "Free space",
+                0,
+                amount(free, self.estimated),
+                pct(free, self.estimated),
+            ));
         }
         rows
     }
@@ -750,7 +838,13 @@ pub const REFRESHED: &str = "Context refreshed. Usage updates after the next rep
 
 /// Activity Monitor is on screen (and so polled) only while expanded, in an open bot panel
 /// of Dino on the chat page, with Developer mode on.
-pub fn activity_on_screen(expanded: bool, panel_open: bool, developer_mode: bool, bot: Option<&str>, chat_page: bool) -> bool {
+pub fn activity_on_screen(
+    expanded: bool,
+    panel_open: bool,
+    developer_mode: bool,
+    bot: Option<&str>,
+    chat_page: bool,
+) -> bool {
     expanded && panel_open && developer_mode && bot.unwrap_or("main") == "main" && chat_page
 }
 
@@ -846,7 +940,11 @@ pub fn format_section(label: &str, content: &str) -> Vec<Block> {
             let Some((name, body)) = text.split_once('\n') else {
                 continue;
             };
-            if name.is_empty() || !name.chars().all(|c| c.is_alphanumeric() || matches!(c, '_' | '.' | '-')) {
+            if name.is_empty()
+                || !name
+                    .chars()
+                    .all(|c| c.is_alphanumeric() || matches!(c, '_' | '.' | '-'))
+            {
                 continue;
             }
             blocks.push(Block {
@@ -858,12 +956,20 @@ pub fn format_section(label: &str, content: &str) -> Vec<Block> {
         }
         let rest = pending.join("\n");
         if !rest.trim().is_empty() {
-            blocks.push(Block { heading: None, body: format_text(rest.trim()), schema: None });
+            blocks.push(Block {
+                heading: None,
+                body: format_text(rest.trim()),
+                schema: None,
+            });
         }
         return blocks;
     }
     if matches!(label, "Messages" | "Attached context" | "Tool results") {
-        let mut current = Block { heading: None, body: String::new(), schema: None };
+        let mut current = Block {
+            heading: None,
+            body: String::new(),
+            schema: None,
+        };
         let mut fence: Option<&str> = None;
         for (i, line) in lines.iter().enumerate() {
             toggle_fence(&mut fence, line);
@@ -876,7 +982,11 @@ pub fn format_section(label: &str, content: &str) -> Vec<Block> {
                     current.body = format_text(current.body.trim());
                     blocks.push(current);
                 }
-                current = Block { heading: Some((*line).to_owned()), body: String::new(), schema: None };
+                current = Block {
+                    heading: Some((*line).to_owned()),
+                    body: String::new(),
+                    schema: None,
+                };
             } else {
                 current.body.push_str(line);
                 current.body.push('\n');
@@ -888,7 +998,11 @@ pub fn format_section(label: &str, content: &str) -> Vec<Block> {
         }
         return blocks;
     }
-    vec![Block { heading: None, body: format_text(content), schema: None }]
+    vec![Block {
+        heading: None,
+        body: format_text(content),
+        schema: None,
+    }]
 }
 
 /// Web `formatContextText`: a complete standalone JSON line outside a fence is
@@ -902,7 +1016,8 @@ pub fn format_text(content: &str) -> String {
                 return line.to_owned();
             }
             let t = line.trim();
-            if fence.is_none() && (t.starts_with('{') || t.starts_with('['))
+            if fence.is_none()
+                && (t.starts_with('{') || t.starts_with('['))
                 && let Ok(v) = serde_json::from_str::<Value>(line)
                 && (v.is_object() || v.is_array())
             {
@@ -936,7 +1051,10 @@ impl HostMetrics {
     pub fn rows(&self) -> [(&'static str, String, Option<f32>); 3] {
         let gib = |v: f64| format!("{:.1}", v / 1024f64.powi(3));
         let pair = |used: Option<f64>, total: Option<f64>| match (used, total) {
-            (Some(u), Some(t)) => (format!("{} / {} GiB", gib(u), gib(t)), (t > 0.0).then(|| (u / t).clamp(0.0, 1.0) as f32)),
+            (Some(u), Some(t)) => (
+                format!("{} / {} GiB", gib(u), gib(t)),
+                (t > 0.0).then(|| (u / t).clamp(0.0, 1.0) as f32),
+            ),
             _ => ("Unavailable".to_owned(), None),
         };
         let (mem, mem_bar) = pair(self.memory_used_bytes, self.memory_total_bytes);
@@ -944,8 +1062,10 @@ impl HostMetrics {
         [
             (
                 "CPU",
-                self.cpu_usage_percent.map_or("Unavailable".to_owned(), |c| format!("{c:.1}%")),
-                self.cpu_usage_percent.map(|c| (c / 100.0).clamp(0.0, 1.0) as f32),
+                self.cpu_usage_percent
+                    .map_or("Unavailable".to_owned(), |c| format!("{c:.1}%")),
+                self.cpu_usage_percent
+                    .map(|c| (c / 100.0).clamp(0.0, 1.0) as f32),
             ),
             ("Memory", mem, mem_bar),
             ("Swap", swap, swap_bar),
@@ -958,12 +1078,23 @@ impl HostMetrics {
         };
         let secs = secs.max(0.0) as u64;
         let (d, h, m) = (secs / 86_400, secs % 86_400 / 3_600, secs % 3_600 / 60);
-        if d > 0 { format!("{d}d {h}h {m}m") } else { format!("{h}h {m}m") }
+        if d > 0 {
+            format!("{d}d {h}h {m}m")
+        } else {
+            format!("{h}h {m}m")
+        }
     }
 }
 
 pub fn host_error_line(has_sample: bool) -> String {
-    format!("{}Host metrics unavailable.", if has_sample { "Showing the last sample. " } else { "" })
+    format!(
+        "{}Host metrics unavailable.",
+        if has_sample {
+            "Showing the last sample. "
+        } else {
+            ""
+        }
+    )
 }
 
 pub fn host_summary(has_data: bool, failed: bool) -> &'static str {

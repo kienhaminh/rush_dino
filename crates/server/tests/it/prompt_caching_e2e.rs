@@ -394,7 +394,9 @@ async fn openai_prompt_cache_key_e2e() {
 
     // Verify messages contain system/developer prompt and user input
     let msgs = req["messages"].as_array().expect("messages array");
-    let msgs2 = req2["messages"].as_array().expect("second turn messages array");
+    let msgs2 = req2["messages"]
+        .as_array()
+        .expect("second turn messages array");
     assert!(msgs.len() >= 2);
     assert!(msgs[0]["role"] == "system" || msgs[0]["role"] == "developer");
     assert_eq!(msgs.last().unwrap()["role"], "user");

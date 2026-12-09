@@ -103,7 +103,9 @@ const PLAIN: &str = r#"<!doctype html><html><head><meta name="frame-size" conten
 <body style="margin:0"><div style="width:400px;height:300px;background:#00aa44"></div></body></html>"#;
 
 fn center_pixel(png: &[u8]) -> [u8; 4] {
-    let img = image::load_from_memory(png).expect("decode snapshot").to_rgba8();
+    let img = image::load_from_memory(png)
+        .expect("decode snapshot")
+        .to_rgba8();
     img.get_pixel(img.width() / 2, img.height() / 2).0
 }
 
@@ -132,16 +134,26 @@ mod control {
         let mtm = MainThreadMarker::new()?;
         let config = unsafe { WKWebViewConfiguration::new(mtm) };
         let frame = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(400.0, 300.0));
-        let view = unsafe { WKWebView::initWithFrame_configuration(WKWebView::alloc(mtm), frame, &config) };
+        let view = unsafe {
+            WKWebView::initWithFrame_configuration(WKWebView::alloc(mtm), frame, &config)
+        };
         unsafe { view.loadHTMLString_baseURL(&NSString::from_str(html), None) };
-        cx.background_executor().timer(Duration::from_millis(1200)).await;
+        cx.background_executor()
+            .timer(Duration::from_millis(1200))
+            .await;
         let (tx, rx) = oneshot::channel();
         let tx = std::cell::RefCell::new(Some(tx));
         let done = RcBlock::new(move |image: *mut NSImage, _error: *mut NSError| {
             let png = unsafe { image.as_ref() }.and_then(|image| {
                 let tiff = image.TIFFRepresentation()?;
                 let rep = NSBitmapImageRep::imageRepWithData(&tiff)?;
-                unsafe { rep.representationUsingType_properties(NSBitmapImageFileType::PNG, &NSDictionary::new()) }.map(|d| d.to_vec())
+                unsafe {
+                    rep.representationUsingType_properties(
+                        NSBitmapImageFileType::PNG,
+                        &NSDictionary::new(),
+                    )
+                }
+                .map(|d| d.to_vec())
             });
             if let Some(tx) = tx.borrow_mut().take() {
                 let _ = tx.send(png);
@@ -150,14 +162,19 @@ mod control {
         unsafe { view.takeSnapshotWithConfiguration_completionHandler(None, &done) };
         let png = rx.await.ok().flatten();
         // Keep the view alive until its timed navigation has had time to try.
-        cx.background_executor().timer(Duration::from_millis(2500)).await;
+        cx.background_executor()
+            .timer(Duration::from_millis(2500))
+            .await;
         drop(view);
         png
     }
 }
 
 fn main() {
-    let out: PathBuf = std::env::args().nth(1).map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
+    let out: PathBuf = std::env::args()
+        .nth(1)
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir);
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind listener");
     let port = listener.local_addr().unwrap().port();
     let hits = Arc::new(AtomicUsize::new(0));
@@ -168,7 +185,13 @@ fn main() {
             let mut stream = stream;
             let mut buf = [0u8; 512];
             let n = stream.read(&mut buf).unwrap_or(0);
-            eprintln!("HIT: {}", String::from_utf8_lossy(&buf[..n]).lines().next().unwrap_or(""));
+            eprintln!(
+                "HIT: {}",
+                String::from_utf8_lossy(&buf[..n])
+                    .lines()
+                    .next()
+                    .unwrap_or("")
+            );
         }
     });
 
@@ -183,31 +206,52 @@ fn main() {
             // Turn the app dark, so the light-appearance check below would fail without the override.
             #[cfg(target_os = "macos")]
             if let Some(mtm) = objc2::MainThreadMarker::new()
-                && let Some(dark) = objc2_app_kit::NSAppearance::appearanceNamed(unsafe { objc2_app_kit::NSAppearanceNameDarkAqua })
+                && let Some(dark) = objc2_app_kit::NSAppearance::appearanceNamed(unsafe {
+                    objc2_app_kit::NSAppearanceNameDarkAqua
+                })
             {
                 objc2_app_kit::NSApplication::sharedApplication(mtm).setAppearance(Some(&dark));
             }
 
-            match render_html(PLAIN, 400.0, 300.0).await.unwrap_or_else(cancelled) {
+            match render_html(PLAIN, 400.0, 300.0)
+                .await
+                .unwrap_or_else(cancelled)
+            {
                 Ok(png) => {
                     std::fs::write(out.join("frame_plain.png"), &png).ok();
                     let px = center_pixel(&png);
                     check("plain frame drawn", is_green(px), format!("center {px:?}"));
-                    let size = image::load_from_memory(&png).map(|i| (i.width(), i.height())).unwrap_or_default();
-                    check("drawn at 2x for Retina", size == (800, 600), format!("{size:?} pixels for 400 x 300 points"));
+                    let size = image::load_from_memory(&png)
+                        .map(|i| (i.width(), i.height()))
+                        .unwrap_or_default();
+                    check(
+                        "drawn at 2x for Retina",
+                        size == (800, 600),
+                        format!("{size:?} pixels for 400 x 300 points"),
+                    );
                 }
                 Err(err) => check("plain frame drawn", false, err),
             }
 
-            match render_html(SCHEME, 400.0, 300.0).await.unwrap_or_else(cancelled) {
+            match render_html(SCHEME, 400.0, 300.0)
+                .await
+                .unwrap_or_else(cancelled)
+            {
                 Ok(png) => {
                     let px = center_pixel(&png);
-                    check("drawn in the light appearance", px[0] > 200 && px[1] > 200 && px[2] > 200, format!("center {px:?}"));
+                    check(
+                        "drawn in the light appearance",
+                        px[0] > 200 && px[1] > 200 && px[2] > 200,
+                        format!("center {px:?}"),
+                    );
                 }
                 Err(err) => check("drawn in the light appearance", false, err),
             }
 
-            match render_html(&hostile(port), 400.0, 300.0).await.unwrap_or_else(cancelled) {
+            match render_html(&hostile(port), 400.0, 300.0)
+                .await
+                .unwrap_or_else(cancelled)
+            {
                 Ok(png) => {
                     std::fs::write(out.join("frame_hostile.png"), &png).ok();
                     let px = center_pixel(&png);
@@ -216,18 +260,29 @@ fn main() {
                 Err(err) => check("HTML scripts off", true, format!("not drawn: {err}")),
             }
 
-            match render_html(&svg_page(&hostile_svg(port), 400.0, 300.0), 400.0, 300.0).await.unwrap_or_else(cancelled) {
+            match render_html(&svg_page(&hostile_svg(port), 400.0, 300.0), 400.0, 300.0)
+                .await
+                .unwrap_or_else(cancelled)
+            {
                 Ok(png) => {
                     std::fs::write(out.join("frame_hostile_svg.png"), &png).ok();
                     let px = center_pixel(&png);
-                    check("SVG drawn with scripts off", is_green(px), format!("center {px:?}"));
+                    check(
+                        "SVG drawn with scripts off",
+                        is_green(px),
+                        format!("center {px:?}"),
+                    );
                 }
                 Err(err) => check("SVG drawn with scripts off", false, err),
             }
 
             cx.background_executor().timer(Duration::from_secs(4)).await;
             let sandboxed = hits.load(Ordering::SeqCst);
-            check("sandbox: external loads and navigations", sandboxed == 0, format!("{sandboxed} requests reached the listener"));
+            check(
+                "sandbox: external loads and navigations",
+                sandboxed == 0,
+                format!("{sandboxed} requests reached the listener"),
+            );
 
             #[cfg(target_os = "macos")]
             {
@@ -237,14 +292,33 @@ fn main() {
                     std::fs::write(out.join("frame_control.png"), png).ok();
                 }
                 let px = png.as_deref().map(center_pixel);
-                check("control: an unsandboxed view runs the script", px.is_some_and(is_red), format!("center {px:?}"));
-                check("control: an unsandboxed view reaches the listener", control_hits > 0, format!("{control_hits} requests"));
+                check(
+                    "control: an unsandboxed view runs the script",
+                    px.is_some_and(is_red),
+                    format!("center {px:?}"),
+                );
+                check(
+                    "control: an unsandboxed view reaches the listener",
+                    control_hits > 0,
+                    format!("{control_hits} requests"),
+                );
                 let dark = control::render(SCHEME, cx).await;
                 let px = dark.as_deref().map(center_pixel);
-                check("control: a default view in the dark app draws dark", px.is_some_and(|p| p[0] < 40), format!("center {px:?}"));
+                check(
+                    "control: a default view in the dark app draws dark",
+                    px.is_some_and(|p| p[0] < 40),
+                    format!("center {px:?}"),
+                );
             }
 
-            println!("{}", if failed { "RESULT: FAIL" } else { "RESULT: PASS" });
+            println!(
+                "{}",
+                if failed {
+                    "RESULT: FAIL"
+                } else {
+                    "RESULT: PASS"
+                }
+            );
             cx.update(|cx| cx.quit());
         })
         .detach();

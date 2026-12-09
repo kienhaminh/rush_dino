@@ -126,7 +126,9 @@ pub fn model_display_name(id: &str, name: Option<&str>) -> String {
         let is_number = word.chars().all(|c| c.is_ascii_digit());
         if is_number
             && let Some(prev) = out.last_mut()
-            && prev.split('.').all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit()))
+            && prev
+                .split('.')
+                .all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit()))
         {
             prev.push('.');
             prev.push_str(word);
@@ -148,7 +150,11 @@ pub fn model_display_name(id: &str, name: Option<&str>) -> String {
             }
         });
     }
-    let label = if out.is_empty() { id.to_owned() } else { out.join(" ") };
+    let label = if out.is_empty() {
+        id.to_owned()
+    } else {
+        out.join(" ")
+    };
     match tag {
         Some(tag) => format!("{label} ({})", tag.to_uppercase()),
         None => label,
@@ -222,7 +228,8 @@ mod tests {
     #[test]
     fn a_free_catalog_model_is_tagged_once() {
         let parse = |v: serde_json::Value| serde_json::from_value::<AvailableModel>(v).unwrap();
-        let free = parse(serde_json::json!({ "id": "big-pickle", "name": "Big Pickle", "is_free": true }));
+        let free =
+            parse(serde_json::json!({ "id": "big-pickle", "name": "Big Pickle", "is_free": true }));
         assert!(free.is_free());
         assert_eq!(free.label(), "Big Pickle");
         // The Free tag replaces the "(FREE)" the display name derives from a `:free` id.
@@ -240,19 +247,34 @@ mod tests {
         .unwrap();
         AgentSetupPatch::effort("main", "high").apply_to(&mut agent);
         assert_eq!(
-            (agent.profile_id.as_deref(), agent.model.as_deref(), agent.effort.as_deref()),
+            (
+                agent.profile_id.as_deref(),
+                agent.model.as_deref(),
+                agent.effort.as_deref()
+            ),
             (Some("codex"), Some("gpt"), Some("high"))
         );
-        AgentSetupPatch::model("main", "codex", "gpt").clearing_effort().apply_to(&mut agent);
+        AgentSetupPatch::model("main", "codex", "gpt")
+            .clearing_effort()
+            .apply_to(&mut agent);
         assert_eq!(agent.effort, None);
     }
 
     #[test]
     fn model_display_name_matches_the_web_rules() {
-        assert_eq!(model_display_name("claude-sonnet-4-5-20250929", None), "Claude Sonnet 4.5");
+        assert_eq!(
+            model_display_name("claude-sonnet-4-5-20250929", None),
+            "Claude Sonnet 4.5"
+        );
         assert_eq!(model_display_name("openai/gpt-5-mini", None), "GPT 5 Mini");
-        assert_eq!(model_display_name("deepseek-chat:free", None), "DeepSeek Chat (FREE)");
-        assert_eq!(model_display_name("x", Some("Google: Gemini 2.5 Pro")), "Gemini 2.5 Pro");
+        assert_eq!(
+            model_display_name("deepseek-chat:free", None),
+            "DeepSeek Chat (FREE)"
+        );
+        assert_eq!(
+            model_display_name("x", Some("Google: Gemini 2.5 Pro")),
+            "Gemini 2.5 Pro"
+        );
         assert_eq!(model_display_name("x", Some("GPT-6.2 Sol")), "GPT-6.2 Sol");
     }
 
@@ -268,8 +290,14 @@ mod tests {
             effort_options(Some(&models), Some("gpt"), None),
             (vec!["low".into(), "high".into()], false)
         );
-        assert_eq!(effort_options(Some(&models), Some("plain"), None), (vec![], true));
-        assert_eq!(effort_options(Some(&models), Some("adaptive"), None), (vec![], true));
+        assert_eq!(
+            effort_options(Some(&models), Some("plain"), None),
+            (vec![], true)
+        );
+        assert_eq!(
+            effort_options(Some(&models), Some("adaptive"), None),
+            (vec![], true)
+        );
         assert_eq!(
             effort_options(Some(&models), Some("quiet"), None),
             (vec!["low".into(), "medium".into(), "high".into()], false)
@@ -294,11 +322,22 @@ mod tests {
 
     #[test]
     fn setup_patches_pin_a_model_and_clear_effort_with_empty_strings() {
-        let pinned = serde_json::to_value(AgentSetupPatch::model("main", "claude", "claude-opus-5-5")).unwrap();
-        assert_eq!(pinned, serde_json::json!({"name": "main", "create": false, "profileId": "claude", "model": "claude-opus-5-5"}));
-        let effort = serde_json::to_value(AgentSetupPatch::effort("builder", DEFAULT_EFFORT)).unwrap();
-        assert_eq!(effort, serde_json::json!({"name": "builder", "create": false, "effort": "medium"}));
-        let cleared = serde_json::to_value(AgentSetupPatch::model("main", "c", "m").clearing_effort()).unwrap();
+        let pinned =
+            serde_json::to_value(AgentSetupPatch::model("main", "claude", "claude-opus-5-5"))
+                .unwrap();
+        assert_eq!(
+            pinned,
+            serde_json::json!({"name": "main", "create": false, "profileId": "claude", "model": "claude-opus-5-5"})
+        );
+        let effort =
+            serde_json::to_value(AgentSetupPatch::effort("builder", DEFAULT_EFFORT)).unwrap();
+        assert_eq!(
+            effort,
+            serde_json::json!({"name": "builder", "create": false, "effort": "medium"})
+        );
+        let cleared =
+            serde_json::to_value(AgentSetupPatch::model("main", "c", "m").clearing_effort())
+                .unwrap();
         assert_eq!(cleared["effort"], "");
     }
 }

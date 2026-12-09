@@ -45,22 +45,32 @@ fn body<T: serde::Serialize>(value: &T) -> Result<Value, ApiError> {
 
 impl ApiClient {
     pub async fn list_spaces(&self) -> Result<Vec<FolderSpace>, ApiError> {
-        Ok(self.get::<ListOf<FolderSpace>>("/api/spaces").await?.into_vec())
+        Ok(self
+            .get::<ListOf<FolderSpace>>("/api/spaces")
+            .await?
+            .into_vec())
     }
 
     pub async fn add_space(&self, path: &str, name: Option<&str>) -> Result<FolderSpace, ApiError> {
-        let request = AddSpaceRequest { path: Some(path.to_owned()), name: name.map(str::to_owned) };
+        let request = AddSpaceRequest {
+            path: Some(path.to_owned()),
+            name: name.map(str::to_owned),
+        };
         self.post_json("/api/spaces", Some(&body(&request)?)).await
     }
 
     pub async fn create_space(&self, name: &str) -> Result<FolderSpace, ApiError> {
-        let request = AddSpaceRequest { path: None, name: Some(name.to_owned()) };
+        let request = AddSpaceRequest {
+            path: None,
+            name: Some(name.to_owned()),
+        };
         self.post_json("/api/spaces", Some(&body(&request)?)).await
     }
 
     /// Removes the Space from RushDino; its folder stays on disk.
     pub async fn remove_space(&self, id: &str) -> Result<Value, ApiError> {
-        self.send_json(Method::DELETE, &format!("/api/spaces/{}", seg(id)), None).await
+        self.send_json(Method::DELETE, &format!("/api/spaces/{}", seg(id)), None)
+            .await
     }
 
     pub async fn space_tree(&self, id: &str) -> Result<SpaceTree, ApiError> {
@@ -68,23 +78,34 @@ impl ApiClient {
     }
 
     pub async fn space_results(&self, id: &str) -> Result<Vec<SpaceResult>, ApiError> {
-        Ok(self.get::<ListOf<SpaceResult>>(&format!("/api/spaces/{}/results", seg(id))).await?.into_vec())
+        Ok(self
+            .get::<ListOf<SpaceResult>>(&format!("/api/spaces/{}/results", seg(id)))
+            .await?
+            .into_vec())
     }
 
     pub async fn space_presence(&self, id: &str) -> Result<Vec<SpacePresence>, ApiError> {
-        Ok(self.get::<ListOf<SpacePresence>>(&format!("/api/spaces/{}/presence", seg(id))).await?.into_vec())
+        Ok(self
+            .get::<ListOf<SpacePresence>>(&format!("/api/spaces/{}/presence", seg(id)))
+            .await?
+            .into_vec())
     }
 
     /// Each bot's cursor in an opened file: where its latest tool calls work.
     pub async fn space_cursors(&self, id: &str, path: &str) -> Result<Vec<FileCursor>, ApiError> {
         Ok(self
-            .get::<ListOf<FileCursor>>(&format!("/api/spaces/{}/cursors?path={}", seg(id), seg(path)))
+            .get::<ListOf<FileCursor>>(&format!(
+                "/api/spaces/{}/cursors?path={}",
+                seg(id),
+                seg(path)
+            ))
             .await?
             .into_vec())
     }
 
     pub async fn space_read_file(&self, id: &str, path: &str) -> Result<FileContent, ApiError> {
-        self.get(&format!("/api/spaces/{}/file?path={}", seg(id), seg(path))).await
+        self.get(&format!("/api/spaces/{}/file?path={}", seg(id), seg(path)))
+            .await
     }
 
     /// Writes a file's text; refused when it changed on disk since `expected_modified_at`.
@@ -95,13 +116,34 @@ impl ApiClient {
         content: String,
         expected_modified_at: Option<String>,
     ) -> Result<Value, ApiError> {
-        let request = WriteFileRequest { path: path.to_owned(), content, expected_modified_at };
-        self.send_json(Method::PUT, &format!("/api/spaces/{}/file", seg(id)), Some(&body(&request)?)).await
+        let request = WriteFileRequest {
+            path: path.to_owned(),
+            content,
+            expected_modified_at,
+        };
+        self.send_json(
+            Method::PUT,
+            &format!("/api/spaces/{}/file", seg(id)),
+            Some(&body(&request)?),
+        )
+        .await
     }
 
-    pub async fn space_new_folder(&self, id: &str, parent: &str, name: &str) -> Result<Value, ApiError> {
-        let request = NewFolderRequest { parent_path: parent.to_owned(), name: name.to_owned() };
-        self.post_json(&format!("/api/spaces/{}/folders", seg(id)), Some(&body(&request)?)).await
+    pub async fn space_new_folder(
+        &self,
+        id: &str,
+        parent: &str,
+        name: &str,
+    ) -> Result<Value, ApiError> {
+        let request = NewFolderRequest {
+            parent_path: parent.to_owned(),
+            name: name.to_owned(),
+        };
+        self.post_json(
+            &format!("/api/spaces/{}/folders", seg(id)),
+            Some(&body(&request)?),
+        )
+        .await
     }
 
     pub async fn space_new_file(
@@ -111,14 +153,34 @@ impl ApiClient {
         name: &str,
         kind: NewFileKind,
     ) -> Result<Value, ApiError> {
-        let request = NewFileRequest { parent_path: parent.to_owned(), name: name.to_owned(), kind };
-        self.post_json(&format!("/api/spaces/{}/files", seg(id)), Some(&body(&request)?)).await
+        let request = NewFileRequest {
+            parent_path: parent.to_owned(),
+            name: name.to_owned(),
+            kind,
+        };
+        self.post_json(
+            &format!("/api/spaces/{}/files", seg(id)),
+            Some(&body(&request)?),
+        )
+        .await
     }
 
     /// Copies local files or folders into the Space.
-    pub async fn space_import(&self, id: &str, parent: &str, sources: Vec<String>) -> Result<Value, ApiError> {
-        let request = ImportFilesRequest { parent_path: parent.to_owned(), sources };
-        self.post_json(&format!("/api/spaces/{}/import", seg(id)), Some(&body(&request)?)).await
+    pub async fn space_import(
+        &self,
+        id: &str,
+        parent: &str,
+        sources: Vec<String>,
+    ) -> Result<Value, ApiError> {
+        let request = ImportFilesRequest {
+            parent_path: parent.to_owned(),
+            sources,
+        };
+        self.post_json(
+            &format!("/api/spaces/{}/import", seg(id)),
+            Some(&body(&request)?),
+        )
+        .await
     }
 
     /// Moves an entry into the Space's trash.
@@ -129,11 +191,20 @@ impl ApiClient {
 
     pub async fn space_open_file(&self, id: &str, path: &str) -> Result<FileDetail, ApiError> {
         let request = json!({ "path": path });
-        self.post_json(&format!("/api/spaces/{}/files/open", seg(id)), Some(&request)).await
+        self.post_json(
+            &format!("/api/spaces/{}/files/open", seg(id)),
+            Some(&request),
+        )
+        .await
     }
 
     pub async fn space_file_detail(&self, id: &str, path: &str) -> Result<FileDetail, ApiError> {
-        self.get(&format!("/api/spaces/{}/files/detail?path={}", seg(id), seg(path))).await
+        self.get(&format!(
+            "/api/spaces/{}/files/detail?path={}",
+            seg(id),
+            seg(path)
+        ))
+        .await
     }
 
     /// Sends a message to the file's team, or steers its running turn.
@@ -145,17 +216,31 @@ impl ApiClient {
     ) -> Result<Value, ApiError> {
         let mut value = body(&request)?;
         if let Some(run_id) = run_id {
-            value["steering"] = json!({ "runId": run_id, "requestId": uuid::Uuid::new_v4().to_string() });
+            value["steering"] =
+                json!({ "runId": run_id, "requestId": uuid::Uuid::new_v4().to_string() });
         }
-        self.post_json(&format!("/api/spaces/{}/files/messages", seg(id)), Some(&value)).await
+        self.post_json(
+            &format!("/api/spaces/{}/files/messages", seg(id)),
+            Some(&value),
+        )
+        .await
     }
 
     pub async fn space_canvas(&self, id: &str, path: &str) -> Result<CanvasDetail, ApiError> {
-        self.get(&format!("/api/spaces/{}/canvas?path={}", seg(id), seg(path))).await
+        self.get(&format!(
+            "/api/spaces/{}/canvas?path={}",
+            seg(id),
+            seg(path)
+        ))
+        .await
     }
 
     /// Ends a file team's turn (the chat box's Stop).
     pub async fn abort_run(&self, run_id: &str) -> Result<Value, ApiError> {
-        self.post_json(&format!("/api/runs/{}/abort", seg(run_id)), Some(&json!({}))).await
+        self.post_json(
+            &format!("/api/runs/{}/abort", seg(run_id)),
+            Some(&json!({})),
+        )
+        .await
     }
 }

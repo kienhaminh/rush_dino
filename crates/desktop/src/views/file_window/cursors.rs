@@ -7,7 +7,8 @@ use std::collections::HashMap;
 use std::time::Instant;
 
 use gpui::{
-    AnyElement, Context, FontWeight, IntoElement, ParentElement as _, Styled as _, Task, Window, div, px, svg, white,
+    AnyElement, Context, FontWeight, IntoElement, ParentElement as _, Styled as _, Task, Window,
+    div, px, svg, white,
 };
 use gpui_component::h_flex;
 
@@ -17,8 +18,8 @@ use crate::models::AgentSummary;
 use crate::models::board::board_agent_name;
 use crate::models::canvas::{FrameContent, PlacedFrame, find_layer, key_path};
 use crate::models::canvas_cursors::{
-    CURSOR_POLL, ChangeVerb, CursorAction, CursorStatus, FrameChange, Glide, Spot, describe_change, frame_spot,
-    layer_label, parked_spot, step_label, target_name,
+    CURSOR_POLL, ChangeVerb, CursorAction, CursorStatus, FrameChange, Glide, Spot, describe_change,
+    frame_spot, layer_label, parked_spot, step_label, target_name,
 };
 use crate::theme::{RADIUS_PILL, RushTheme, TYPE_MICRO};
 use crate::views::chat::avatar::bot_accent;
@@ -52,7 +53,8 @@ struct Footprint {
 impl Footprint {
     /// The cursor with its tip at `point` and a tag reading `text`.
     fn of(point: (f32, f32), text: &str) -> Self {
-        let pill = (text.chars().count() as f32 * TAG_CHAR_WIDTH + TAG_PADDING * 2.0).min(TAG_MAX_WIDTH);
+        let pill =
+            (text.chars().count() as f32 * TAG_CHAR_WIDTH + TAG_PADDING * 2.0).min(TAG_MAX_WIDTH);
         Self {
             left: point.0 - TIP.0,
             top: point.1 - TIP.1,
@@ -62,7 +64,10 @@ impl Footprint {
     }
 
     fn overlaps(&self, other: &Self) -> bool {
-        self.left < other.right && other.left < self.right && self.top < other.bottom && other.top < self.bottom
+        self.left < other.right
+            && other.left < self.right
+            && self.top < other.bottom
+            && other.top < self.bottom
     }
 }
 
@@ -72,7 +77,12 @@ fn keep_apart(point: (f32, f32), text: &str, placed: &[Footprint]) -> (f32, f32)
     let mut y = point.1;
     for _ in 0..=placed.len() {
         let here = Footprint::of((point.0, y), text);
-        match placed.iter().filter(|p| here.overlaps(p)).map(|p| p.bottom).reduce(f32::max) {
+        match placed
+            .iter()
+            .filter(|p| here.overlaps(p))
+            .map(|p| p.bottom)
+            .reduce(f32::max)
+        {
             Some(bottom) => y = bottom + APART + TIP.1,
             None => break,
         }
@@ -113,29 +123,43 @@ impl FileWindow {
         let Some(api) = self.api(cx) else { return };
         self.cursors.loading = true;
         let (id, path) = (self.space_id.clone(), self.path.clone());
-        spawn_api(&self.app_state, cx, async move { api.space_cursors(&id, &path).await }, |this, result, cx| {
-            this.cursors.loading = false;
-            // A bot just finished changing a frame: read it now so its cursor lands on the change.
-            if let Ok(list) = result
-                && this.cursors.apply(list, Instant::now())
-            {
-                this.load_canvas(cx);
-            }
-        });
+        spawn_api(
+            &self.app_state,
+            cx,
+            async move { api.space_cursors(&id, &path).await },
+            |this, result, cx| {
+                this.cursors.loading = false;
+                // A bot just finished changing a frame: read it now so its cursor lands on the change.
+                if let Ok(list) = result
+                    && this.cursors.apply(list, Instant::now())
+                {
+                    this.load_canvas(cx);
+                }
+            },
+        );
     }
 
     /// Frames that appeared since the last read are being drawn by a bot.
     pub(super) fn note_new_frames(&mut self, added: Vec<String>) {
         let now = Instant::now();
         for path in added {
-            self.cursors.note_change(&path, FrameChange { layer: None, verb: ChangeVerb::Drawing }, now);
+            self.cursors.note_change(
+                &path,
+                FrameChange {
+                    layer: None,
+                    verb: ChangeVerb::Drawing,
+                },
+                now,
+            );
         }
     }
 
     /// The frame at `key` was read again after a change: find where it changed.
     pub(super) fn note_frame_read(&mut self, key: &str) {
         let path = key_path(key).to_owned();
-        let Some(old) = self.canvas.previous.remove(&path) else { return };
+        let Some(old) = self.canvas.previous.remove(&path) else {
+            return;
+        };
         if let Some(FrameContent::Ready { content, parsed }) = self.canvas.frames.get(key)
             && let Some(change) = describe_change(&old, content, parsed)
         {
@@ -157,8 +181,19 @@ impl FileWindow {
         let now = Instant::now();
         let reduced = cx.reduce_motion();
         let agents = self.app_state.read(cx).agents.clone();
-        let pages = self.canvas.detail.as_ref().map(|d| d.pages.clone()).unwrap_or_default();
-        let aimed_on = (self.canvas.page().map(|p| p.folder.clone()).unwrap_or_default(), (zoom * 1000.0).round() as u32);
+        let pages = self
+            .canvas
+            .detail
+            .as_ref()
+            .map(|d| d.pages.clone())
+            .unwrap_or_default();
+        let aimed_on = (
+            self.canvas
+                .page()
+                .map(|p| p.folder.clone())
+                .unwrap_or_default(),
+            (zoom * 1000.0).round() as u32,
+        );
         let mut parked = 0;
         let mut on_frame: HashMap<String, usize> = HashMap::new();
         let mut placed_cursors: Vec<Footprint> = Vec::new();
@@ -169,7 +204,10 @@ impl FileWindow {
                 continue;
             }
             let change = self.cursors.change_for(&cursor).cloned();
-            let rest = cursor.at.as_ref().and_then(|step| Some((step, step.path.as_deref()?)));
+            let rest = cursor
+                .at
+                .as_ref()
+                .and_then(|step| Some((step, step.path.as_deref()?)));
             let frame = rest.and_then(|(_, path)| placed.iter().find(|p| p.frame.path == path));
             let layer = frame.and_then(|f| {
                 let id = change.as_ref()?.layer.as_ref()?;
@@ -184,7 +222,14 @@ impl FileWindow {
                 Some(f) => {
                     let slot = on_frame.entry(f.frame.path.clone()).or_default();
                     let origin = (margin + f.x as f32 * zoom, top + f.y as f32 * zoom);
-                    let spot = frame_spot(origin, f.size, layer.as_ref().map(|l| &l.props), zoom, *slot, changing);
+                    let spot = frame_spot(
+                        origin,
+                        f.size,
+                        layer.as_ref().map(|l| &l.props),
+                        zoom,
+                        *slot,
+                        changing,
+                    );
                     *slot += 1;
                     spot
                 }
@@ -197,20 +242,33 @@ impl FileWindow {
                 CursorStatus::Done => ("Done".to_owned(), BotPresence::Done, None),
                 CursorStatus::Thinking => ("Thinking".to_owned(), BotPresence::Thinking, None),
                 CursorStatus::Step(step) => {
-                    let target = step.path.as_deref().map(|p| target_name(p, &self.path, &pages));
+                    let target = step
+                        .path
+                        .as_deref()
+                        .map(|p| target_name(p, &self.path, &pages));
                     let resting = cursor.at.as_ref().is_some_and(|at| at.seq == step.seq);
                     let named = layer.as_ref().map(layer_label);
-                    let seen = change.as_ref().filter(|_| resting).map(|c| (c.verb, named.as_deref()));
+                    let seen = change
+                        .as_ref()
+                        .filter(|_| resting)
+                        .map(|c| (c.verb, named.as_deref()));
                     let to = step.to.as_deref().map(|id| board_agent_name(id, &agents));
-                    (step_label(step, target.as_deref(), seen, to.as_deref()), BotPresence::Working, Some(step.tool.clone()))
+                    (
+                        step_label(step, target.as_deref(), seen, to.as_deref()),
+                        BotPresence::Working,
+                        Some(step.tool.clone()),
+                    )
                 }
             };
-            let Some(shown) = self.cursors.shown.get_mut(&cursor.bot_id) else { continue };
+            let Some(shown) = self.cursors.shown.get_mut(&cursor.bot_id) else {
+                continue;
+            };
             let name = board_agent_name(&cursor.bot_id, &agents);
             let tag = format!("{name} · {label}");
             let target = keep_apart((spot.x, spot.y), &tag, &placed_cursors);
             placed_cursors.push(Footprint::of(target, &tag));
-            let snap = reduced || shown.glide.is_none() || shown.aimed_on.as_ref() != Some(&aimed_on);
+            let snap =
+                reduced || shown.glide.is_none() || shown.aimed_on.as_ref() != Some(&aimed_on);
             let glide = shown.glide.get_or_insert(Glide::at(target, now));
             glide.aim(target, now, snap);
             shown.aimed_on = Some(aimed_on.clone());
@@ -230,7 +288,10 @@ impl FileWindow {
         if self.cursors.animating(now) {
             window.request_animation_frame();
         }
-        drawn.into_iter().flat_map(|c| cursor_elements(c, rush)).collect()
+        drawn
+            .into_iter()
+            .flat_map(|c| cursor_elements(c, rush))
+            .collect()
     }
 }
 
@@ -259,8 +320,20 @@ fn cursor_elements(cursor: DrawnCursor, rush: RushTheme) -> Vec<AnyElement> {
             .top(px(y - TIP.1))
             .size(px(ARROW))
             .opacity(cursor.opacity)
-            .child(svg().path(CURSOR_OUTLINE).absolute().size(px(ARROW)).text_color(white()))
-            .child(svg().path(CURSOR_FILL).absolute().size(px(ARROW)).text_color(accent.fill))
+            .child(
+                svg()
+                    .path(CURSOR_OUTLINE)
+                    .absolute()
+                    .size(px(ARROW))
+                    .text_color(white()),
+            )
+            .child(
+                svg()
+                    .path(CURSOR_FILL)
+                    .absolute()
+                    .size(px(ARROW))
+                    .text_color(accent.fill),
+            )
             .into_any_element(),
     );
     out.push(
@@ -292,8 +365,18 @@ fn cursor_elements(cursor: DrawnCursor, rush: RushTheme) -> Vec<AnyElement> {
                     .text_size(TYPE_MICRO)
                     .text_color(accent.on_fill)
                     .whitespace_nowrap()
-                    .child(div().flex_shrink_0().font_weight(FontWeight::MEDIUM).child(cursor.name))
-                    .child(div().min_w_0().truncate().child(format!("· {}", cursor.label))),
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(cursor.name),
+                    )
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .child(format!("· {}", cursor.label)),
+                    ),
             )
             .into_any_element(),
     );
@@ -321,7 +404,11 @@ mod tests {
         assert_eq!(far, (900.0, 40.0), "a cursor clear of the others stays put");
         // Pushed past one cursor onto another, it moves on below both.
         let lower = Footprint::of((560.0, 350.0), "Architect · Looking at Hero");
-        let next = keep_apart((560.0, 297.0), "Dino · Talking to Builder", &[builder, lower]);
+        let next = keep_apart(
+            (560.0, 297.0),
+            "Dino · Talking to Builder",
+            &[builder, lower],
+        );
         let here = Footprint::of(next, "Dino · Talking to Builder");
         assert!(!here.overlaps(&builder) && !here.overlaps(&lower));
     }

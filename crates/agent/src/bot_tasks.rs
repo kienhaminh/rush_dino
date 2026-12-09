@@ -42,7 +42,9 @@ impl BotTaskStatus {
             "review" => Ok(Self::Review),
             "blocked" => Ok(Self::Blocked),
             "done" => Ok(Self::Done),
-            other => Err(AppError::Validation(format!("invalid task status: {other}"))),
+            other => Err(AppError::Validation(format!(
+                "invalid task status: {other}"
+            ))),
         }
     }
 }
@@ -343,12 +345,14 @@ impl BotTaskStore {
             serde_json::to_string(&areas).map_err(|e| AppError::Agent(e.to_string()))?;
         let position = match input.position {
             Some(pos) => pos.max(0),
-            None if next_status != existing.status => sqlx::query_scalar(
-                "SELECT COALESCE(MAX(position), -1) + 1 FROM bot_tasks WHERE status = ?1",
-            )
-            .bind(next_status.as_str())
-            .fetch_one(&mut *tx)
-            .await?,
+            None if next_status != existing.status => {
+                sqlx::query_scalar(
+                    "SELECT COALESCE(MAX(position), -1) + 1 FROM bot_tasks WHERE status = ?1",
+                )
+                .bind(next_status.as_str())
+                .fetch_one(&mut *tx)
+                .await?
+            }
             None => existing.position,
         };
 
@@ -421,13 +425,11 @@ impl BotTaskStore {
         let now = now_rfc3339();
         let normalized_agent = normalize_agent_name(agent_id);
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
-        let existing = sqlx::query(
-            "SELECT id, status FROM bot_tasks WHERE id = ?1",
-        )
-        .bind(id)
-        .fetch_optional(&mut *tx)
-        .await?
-        .ok_or_else(|| AppError::NotFound(format!("unknown task: {id}")))?;
+        let existing = sqlx::query("SELECT id, status FROM bot_tasks WHERE id = ?1")
+            .bind(id)
+            .fetch_optional(&mut *tx)
+            .await?
+            .ok_or_else(|| AppError::NotFound(format!("unknown task: {id}")))?;
         let current_status = BotTaskStatus::parse(existing.get::<&str, _>("status"))?;
         let next_pos: i64 = if current_status == BotTaskStatus::InProgress {
             sqlx::query_scalar("SELECT position FROM bot_tasks WHERE id = ?1")
@@ -463,7 +465,11 @@ impl BotTaskStore {
     }
 
     /// Updates any in-progress board task linked to `message_id` after the bot run finishes.
-    pub async fn sync_from_message(&self, message_id: &str, next_status: BotTaskStatus) -> Result<bool> {
+    pub async fn sync_from_message(
+        &self,
+        message_id: &str,
+        next_status: BotTaskStatus,
+    ) -> Result<bool> {
         let now = now_rfc3339();
         let completed_at = (next_status == BotTaskStatus::Done).then(|| now.clone());
         let res = sqlx::query(
@@ -537,7 +543,11 @@ impl BotTaskStore {
     }
 
     /// Tasks on the boards of `agents` that are not done, plus done ones finished after `done_since`.
-    pub async fn board_for(&self, agents: &[String], done_since: Option<&str>) -> Result<Vec<BotTask>> {
+    pub async fn board_for(
+        &self,
+        agents: &[String],
+        done_since: Option<&str>,
+    ) -> Result<Vec<BotTask>> {
         if agents.is_empty() {
             return Ok(Vec::new());
         }
@@ -798,7 +808,11 @@ fn normalize_labels(raw: &[String]) -> Vec<String> {
     let mut out = Vec::new();
     for item in raw {
         let label = item.trim();
-        if !label.is_empty() && !out.iter().any(|existing: &String| existing.eq_ignore_ascii_case(label)) {
+        if !label.is_empty()
+            && !out
+                .iter()
+                .any(|existing: &String| existing.eq_ignore_ascii_case(label))
+        {
             out.push(label.to_owned());
         }
     }

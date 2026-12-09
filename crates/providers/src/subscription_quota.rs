@@ -506,7 +506,10 @@ mod tests {
         let float_balance = parse_openai(&json!({
             "credits": { "has_credits": true, "unlimited": false, "balance": 12.5 }
         }));
-        assert_eq!(float_balance.credits.as_ref().and_then(|c| c.balance), Some(12.5));
+        assert_eq!(
+            float_balance.credits.as_ref().and_then(|c| c.balance),
+            Some(12.5)
+        );
 
         let unlimited = parse_openai(&json!({
             "credits": { "has_credits": false, "unlimited": true, "balance": null }

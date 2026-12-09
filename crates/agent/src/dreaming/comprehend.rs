@@ -164,7 +164,13 @@ impl Consolidator<'_> {
             let mut results = Vec::new();
             for (episode, applies) in suite {
                 let predicted = match self
-                    .predict(&others, item.target.as_deref(), &item.text, &episode, &mut plan)
+                    .predict(
+                        &others,
+                        item.target.as_deref(),
+                        &item.text,
+                        &episode,
+                        &mut plan,
+                    )
                     .await
                 {
                     Ok(predicted) => predicted,
@@ -180,13 +186,9 @@ impl Consolidator<'_> {
                 .collect();
             let retiring = records::edit_key("retire", vec![(item.id.clone(), Some(item.version))])
                 .is_some_and(|key| pending.contains(&key))
-                || records::turned_down_edit(
-                    self.pool,
-                    "retire",
-                    std::slice::from_ref(&item.id),
-                )
-                .await?
-                .is_some();
+                || records::turned_down_edit(self.pool, "retire", std::slice::from_ref(&item.id))
+                    .await?
+                    .is_some();
             let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
             for (episode, applies, passed) in &results {
                 records::insert_case(
@@ -214,10 +216,7 @@ impl Consolidator<'_> {
                 let summary = if failed.is_empty() {
                     format!("passed regression re-verification under {effective_model}")
                 } else {
-                    format!(
-                        "failed {} case(s) under {effective_model}",
-                        failed.len()
-                    )
+                    format!("failed {} case(s) under {effective_model}", failed.len())
                 };
                 sim::resolve_stale_for_record_in(
                     &mut tx,
@@ -279,12 +278,11 @@ impl Consolidator<'_> {
         let Some(bot_id) = checks::guidance_agent_id(target) else {
             return Ok(self.base_prompt.to_owned());
         };
-        let Some(row) = sqlx::query(
-            "SELECT system_prompt, rules, temperament FROM bots WHERE id = ?1",
-        )
-        .bind(bot_id)
-        .fetch_optional(&**self.pool)
-        .await?
+        let Some(row) =
+            sqlx::query("SELECT system_prompt, rules, temperament FROM bots WHERE id = ?1")
+                .bind(bot_id)
+                .fetch_optional(&**self.pool)
+                .await?
         else {
             return Ok(self.base_prompt.to_owned());
         };

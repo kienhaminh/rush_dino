@@ -8,31 +8,75 @@ fn change(old: &str, new: &str) -> FrameChange {
 }
 
 fn step(seq: u64, action: CursorAction, path: Option<&str>, running: bool) -> CursorStep {
-    CursorStep { seq, action, tool: "edit".into(), path: path.map(str::to_owned), to: None, running }
+    CursorStep {
+        seq,
+        action,
+        tool: "edit".into(),
+        path: path.map(str::to_owned),
+        to: None,
+        running,
+    }
 }
 
-fn cursor(bot: &str, active: bool, doing: Option<CursorStep>, at: Option<CursorStep>) -> FileCursor {
-    FileCursor { bot_id: bot.into(), active, doing, at }
+fn cursor(
+    bot: &str,
+    active: bool,
+    doing: Option<CursorStep>,
+    at: Option<CursorStep>,
+) -> FileCursor {
+    FileCursor {
+        bot_id: bot.into(),
+        active,
+        doing,
+        at,
+    }
 }
 
 #[test]
 fn a_changed_text_is_typing_on_its_layer() {
     let after = BEFORE.replace("Get started", "Start free");
-    assert_eq!(change(BEFORE, &after), FrameChange { layer: Some("0.1".into()), verb: ChangeVerb::Typing });
+    assert_eq!(
+        change(BEFORE, &after),
+        FrameChange {
+            layer: Some("0.1".into()),
+            verb: ChangeVerb::Typing
+        }
+    );
 }
 
 #[test]
 fn changed_position_attributes_are_moving_and_others_are_editing() {
     let moved = BEFORE.replace(r#"x="10" y="20""#, r#"x="40" y="25""#);
-    assert_eq!(change(BEFORE, &moved), FrameChange { layer: Some("0.0".into()), verb: ChangeVerb::Moving });
+    assert_eq!(
+        change(BEFORE, &moved),
+        FrameChange {
+            layer: Some("0.0".into()),
+            verb: ChangeVerb::Moving
+        }
+    );
     let recolored = BEFORE.replace(r#"id="Button" x="10""#, r#"id="Button" fill="red" x="10""#);
-    assert_eq!(change(BEFORE, &recolored), FrameChange { layer: Some("0.0".into()), verb: ChangeVerb::Editing });
+    assert_eq!(
+        change(BEFORE, &recolored),
+        FrameChange {
+            layer: Some("0.0".into()),
+            verb: ChangeVerb::Editing
+        }
+    );
 }
 
 #[test]
 fn an_inserted_element_is_adding_that_element() {
-    let after = BEFORE.replace("</g>", r#"<rect id="Badge" x="1" y="1" width="5" height="5"/></g>"#);
-    assert_eq!(change(BEFORE, &after), FrameChange { layer: Some("0.2".into()), verb: ChangeVerb::Adding });
+    let after = BEFORE.replace(
+        "</g>",
+        r#"<rect id="Badge" x="1" y="1" width="5" height="5"/></g>"#,
+    );
+    assert_eq!(
+        change(BEFORE, &after),
+        FrameChange {
+            layer: Some("0.2".into()),
+            verb: ChangeVerb::Adding
+        }
+    );
     // The new element starts like the one before it: still found from its own `<`.
     let twin = BEFORE.replace(
         r#"<text id="Title""#,
@@ -41,14 +85,25 @@ fn an_inserted_element_is_adding_that_element() {
     let found = change(BEFORE, &twin);
     assert_eq!(found.verb, ChangeVerb::Adding);
     let layers = parse_frame(&twin, FrameKind::Svg).layers;
-    assert_eq!(find_layer(&layers, found.layer.as_deref().unwrap()).unwrap().name, "Button2");
+    assert_eq!(
+        find_layer(&layers, found.layer.as_deref().unwrap())
+            .unwrap()
+            .name,
+        "Button2"
+    );
 }
 
 #[test]
 fn the_same_markup_is_no_change_and_a_change_outside_layers_names_none() {
     assert!(describe_change(BEFORE, BEFORE, &parse_frame(BEFORE, FrameKind::Svg)).is_none());
     let after = BEFORE.replace(r#"width="400""#, r#"width="420""#);
-    assert_eq!(change(BEFORE, &after), FrameChange { layer: None, verb: ChangeVerb::Editing });
+    assert_eq!(
+        change(BEFORE, &after),
+        FrameChange {
+            layer: None,
+            verb: ChangeVerb::Editing
+        }
+    );
     // Multi-byte text is cut on character boundaries.
     let old = BEFORE.replace("Get started", "Bắt đầu");
     let new = BEFORE.replace("Get started", "Bắt đầu ngay");
@@ -59,41 +114,108 @@ fn the_same_markup_is_no_change_and_a_change_outside_layers_names_none() {
 fn labels_name_what_the_bot_does_and_where() {
     let edit = step(1, CursorAction::Edit, Some("A.canvas/Home.svg"), false);
     assert_eq!(step_label(&edit, Some("Home"), None, None), "Editing Home");
-    assert_eq!(step_label(&edit, Some("Home"), Some((ChangeVerb::Typing, Some("“Start free”"))), None), "Typing in “Start free”");
-    assert_eq!(step_label(&edit, Some("Home"), Some((ChangeVerb::Moving, None)), None), "Moving Home");
-    assert_eq!(step_label(&edit, Some("Pricing"), Some((ChangeVerb::Drawing, None)), None), "Drawing Pricing");
+    assert_eq!(
+        step_label(
+            &edit,
+            Some("Home"),
+            Some((ChangeVerb::Typing, Some("“Start free”"))),
+            None
+        ),
+        "Typing in “Start free”"
+    );
+    assert_eq!(
+        step_label(&edit, Some("Home"), Some((ChangeVerb::Moving, None)), None),
+        "Moving Home"
+    );
+    assert_eq!(
+        step_label(
+            &edit,
+            Some("Pricing"),
+            Some((ChangeVerb::Drawing, None)),
+            None
+        ),
+        "Drawing Pricing"
+    );
     let view = step(2, CursorAction::View, None, true);
-    assert_eq!(step_label(&view, Some("the canvas"), None, None), "Looking at the canvas");
+    assert_eq!(
+        step_label(&view, Some("the canvas"), None, None),
+        "Looking at the canvas"
+    );
     let message = step(3, CursorAction::Message, None, true);
-    assert_eq!(step_label(&message, None, None, Some("Pixel")), "Talking to Pixel");
-    assert_eq!(step_label(&step(4, CursorAction::Run, None, true), None, None, None), "Running a command");
+    assert_eq!(
+        step_label(&message, None, None, Some("Pixel")),
+        "Talking to Pixel"
+    );
+    assert_eq!(
+        step_label(&step(4, CursorAction::Run, None, true), None, None, None),
+        "Running a command"
+    );
 }
 
 #[test]
 fn targets_are_named_as_the_canvas_shows_them() {
-    let frame = CanvasFrame { path: "A.canvas/Mobile/Home.svg".into(), name: "Home".into(), ..Default::default() };
-    let pages = vec![CanvasPage { folder: "Mobile".into(), name: "Mobile".into(), frames: vec![frame] }];
+    let frame = CanvasFrame {
+        path: "A.canvas/Mobile/Home.svg".into(),
+        name: "Home".into(),
+        ..Default::default()
+    };
+    let pages = vec![CanvasPage {
+        folder: "Mobile".into(),
+        name: "Mobile".into(),
+        frames: vec![frame],
+    }];
     assert_eq!(target_name("A.canvas", "A.canvas", &pages), "the canvas");
-    assert_eq!(target_name("A.canvas/Mobile/Home.svg", "A.canvas", &pages), "Home");
-    assert_eq!(target_name("A.canvas/Mobile", "A.canvas", &pages), "the Mobile page");
+    assert_eq!(
+        target_name("A.canvas/Mobile/Home.svg", "A.canvas", &pages),
+        "Home"
+    );
+    assert_eq!(
+        target_name("A.canvas/Mobile", "A.canvas", &pages),
+        "the Mobile page"
+    );
     assert_eq!(target_name("notes/plan.md", "A.canvas", &pages), "plan");
 }
 
 #[test]
 fn a_cursor_points_at_the_changed_box_or_inside_its_frame() {
-    let size = FrameSize { width: 400.0, height: 300.0 };
-    let button = LayerProps { x: Some(10.0), y: Some(20.0), width: Some(100.0), height: Some(40.0) };
+    let size = FrameSize {
+        width: 400.0,
+        height: 300.0,
+    };
+    let button = LayerProps {
+        x: Some(10.0),
+        y: Some(20.0),
+        width: Some(100.0),
+        height: Some(40.0),
+    };
     let spot = frame_spot((60.0, 80.0), size, Some(&button), 0.5, 0, true);
     assert_eq!((spot.x, spot.y), (60.0 + 30.0, 80.0 + 20.0));
     assert_eq!(spot.outline, Some((65.0, 90.0, 50.0, 20.0)));
-    let point = LayerProps { x: Some(10.0), y: Some(100.0), ..Default::default() };
+    let point = LayerProps {
+        x: Some(10.0),
+        y: Some(100.0),
+        ..Default::default()
+    };
     let spot = frame_spot((0.0, 0.0), size, Some(&point), 1.0, 0, true);
     assert_eq!((spot.x, spot.y, spot.outline), (10.0, 100.0, None));
     let first = frame_spot((0.0, 0.0), size, None, 1.0, 0, false);
     let second = frame_spot((0.0, 0.0), size, None, 1.0, 1, false);
-    assert!(second.x > first.x && second.y >= first.y + 36.0, "the next cursor on a frame clears the tag of the one before");
+    assert!(
+        second.x > first.x && second.y >= first.y + 36.0,
+        "the next cursor on a frame clears the tag of the one before"
+    );
     assert!(first.outline.is_none());
-    let tiny = frame_spot((0.0, 0.0), FrameSize { width: 10.0, height: 10.0 }, None, 1.0, 3, true);
+    let tiny = frame_spot(
+        (0.0, 0.0),
+        FrameSize {
+            width: 10.0,
+            height: 10.0,
+        },
+        None,
+        1.0,
+        3,
+        true,
+    );
     assert_eq!((tiny.x, tiny.y), (5.0, 5.0));
 }
 
@@ -103,7 +225,10 @@ fn a_glide_eases_to_its_target_and_can_be_redirected() {
     let mut glide = Glide::at((0.0, 0.0), start);
     glide.aim((100.0, 0.0), start, false);
     let half = glide.position(start + GLIDE / 2);
-    assert!(half.0 > 50.0 && half.0 < 100.0, "eased out: past halfway at half time ({half:?})");
+    assert!(
+        half.0 > 50.0 && half.0 < 100.0,
+        "eased out: past halfway at half time ({half:?})"
+    );
     assert_eq!(glide.position(start + GLIDE), (100.0, 0.0));
     assert!(glide.moving(start + GLIDE / 2) && !glide.moving(start + GLIDE));
     // Redirected mid-way, it starts from where it is.
@@ -118,17 +243,34 @@ fn a_finished_call_is_named_for_a_while_then_the_bot_is_thinking() {
     let now = Instant::now();
     let mut board = CursorBoard::default();
     let done = step(1, CursorAction::Edit, Some("A.canvas/Home.svg"), false);
-    let list = vec![cursor("pixel", true, Some(done.clone()), Some(done.clone()))];
-    assert!(board.apply(list.clone(), now), "a finished edit asks for a reread");
+    let list = vec![cursor(
+        "pixel",
+        true,
+        Some(done.clone()),
+        Some(done.clone()),
+    )];
+    assert!(
+        board.apply(list.clone(), now),
+        "a finished edit asks for a reread"
+    );
     assert!(!board.apply(list.clone(), now), "only once");
     let shown = &board.cursors[0];
-    assert_eq!(board.status(shown, now + STEP_HOLD / 2), CursorStatus::Step(&done));
+    assert_eq!(
+        board.status(shown, now + STEP_HOLD / 2),
+        CursorStatus::Step(&done)
+    );
     assert_eq!(board.status(shown, now + STEP_HOLD), CursorStatus::Thinking);
     let idle = cursor("main", true, None, None);
     assert_eq!(board.status(&idle, now), CursorStatus::Thinking);
     let running = step(2, CursorAction::Run, None, true);
-    board.apply(vec![cursor("pixel", true, Some(running.clone()), Some(done))], now + STEP_HOLD * 2);
-    assert_eq!(board.status(&board.cursors[0], now + STEP_HOLD * 3), CursorStatus::Step(&running));
+    board.apply(
+        vec![cursor("pixel", true, Some(running.clone()), Some(done))],
+        now + STEP_HOLD * 2,
+    );
+    assert_eq!(
+        board.status(&board.cursors[0], now + STEP_HOLD * 3),
+        CursorStatus::Step(&running)
+    );
 }
 
 #[test]
@@ -145,7 +287,11 @@ fn a_bot_that_stops_shows_done_then_fades_and_is_dropped() {
     let mid = board.opacity("pixel", now + DONE_HOLD + FADE / 2, false);
     assert!(mid > 0.0 && mid < 1.0);
     assert!(board.animating(now + DONE_HOLD + FADE / 2));
-    assert_eq!(board.opacity("pixel", now + DONE_HOLD, true), 0.0, "reduced motion skips the fade");
+    assert_eq!(
+        board.opacity("pixel", now + DONE_HOLD, true),
+        0.0,
+        "reduced motion skips the fade"
+    );
     board.apply(Vec::new(), now + DONE_HOLD + FADE);
     assert!(board.cursors.is_empty() && board.shown.is_empty());
     // Coming back to work brings it back at full strength.
@@ -160,15 +306,25 @@ fn a_frame_change_belongs_to_the_edit_seen_around_the_same_time() {
     let edit = step(5, CursorAction::Edit, Some("A.canvas/Home.svg"), false);
     let pixel = cursor("pixel", true, Some(edit.clone()), Some(edit));
     board.apply(vec![pixel.clone()], now);
-    let typed = FrameChange { layer: Some("0.1".into()), verb: ChangeVerb::Typing };
-    board.note_change("A.canvas/Home.svg", typed.clone(), now + Duration::from_secs(1));
+    let typed = FrameChange {
+        layer: Some("0.1".into()),
+        verb: ChangeVerb::Typing,
+    };
+    board.note_change(
+        "A.canvas/Home.svg",
+        typed.clone(),
+        now + Duration::from_secs(1),
+    );
     assert_eq!(board.change_for(&pixel), Some(&typed));
     // A change long after the edit is someone else's.
     board.note_change("A.canvas/Home.svg", typed, now + SAME_EDIT * 2);
     assert_eq!(board.change_for(&pixel), None);
     // A bot that only looked has no change.
     let look = step(6, CursorAction::View, Some("A.canvas/Home.svg"), false);
-    assert_eq!(board.change_for(&cursor("sketch", true, None, Some(look))), None);
+    assert_eq!(
+        board.change_for(&cursor("sketch", true, None, Some(look))),
+        None
+    );
 }
 
 #[test]

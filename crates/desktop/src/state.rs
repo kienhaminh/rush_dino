@@ -6,17 +6,16 @@ use gpui::{Context, Window};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::client::profiles::{
-    is_loopback_url, load_saved_servers, save_saved_servers,
-};
+use crate::client::profiles::{is_loopback_url, load_saved_servers, save_saved_servers};
 use crate::client::{
     ApiClient, BackendProcess, ConversationFeed, FeedSnapshot, LiveStreamDraft, SavedServers,
     SecretStore, ServerKind, default_secret_store,
 };
 use crate::dev_state;
 use crate::models::{
-    AgentSetupPatch, AgentSummary, AttentionItem, AvailableModel, BotTask, BotTelegramStatus, ChatMessage, ChatSteering, ConversationRun, ConversationSelection,
-    ConversationState, ConversationSummary, HealthResponse, ProviderProfileSummary, SubscriptionMetrics,
+    AgentSetupPatch, AgentSummary, AttentionItem, AvailableModel, BotTask, BotTelegramStatus,
+    ChatMessage, ChatSteering, ConversationRun, ConversationSelection, ConversationState,
+    ConversationSummary, HealthResponse, ProviderProfileSummary, SubscriptionMetrics,
     SystemCapabilitiesResponse, TeamMessage, board_open_task,
 };
 use crate::theme::{AppearancePreference, apply_appearance};
@@ -202,7 +201,11 @@ pub fn sort_agents_list(agents: &mut [AgentSummary]) {
     agents.sort_by(|a, b| {
         (a.id != "main")
             .cmp(&(b.id != "main"))
-            .then_with(|| a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase()))
+            .then_with(|| {
+                a.name
+                    .to_ascii_lowercase()
+                    .cmp(&b.name.to_ascii_lowercase())
+            })
             .then_with(|| a.id.cmp(&b.id))
     });
 }
@@ -406,10 +409,12 @@ impl AppState {
                         return;
                     };
                     match self.secret_store.load_secret(&profile.id) {
-                        Ok(Some(secret_hex)) if !secret_hex.trim().is_empty() => BootTarget::Remote {
-                            base_url: api_url,
-                            secret_hex,
-                        },
+                        Ok(Some(secret_hex)) if !secret_hex.trim().is_empty() => {
+                            BootTarget::Remote {
+                                base_url: api_url,
+                                secret_hex,
+                            }
+                        }
                         Ok(_) => {
                             let msg = "Saved credential is missing from your OS keychain. Switch server or pair again."
                                 .to_owned();
@@ -515,7 +520,12 @@ impl AppState {
     }
 
     pub fn select_server_profile(&mut self, profile_id: String, cx: &mut Context<Self>) {
-        if !self.saved_servers.profiles.iter().any(|p| p.id == profile_id) {
+        if !self
+            .saved_servers
+            .profiles
+            .iter()
+            .any(|p| p.id == profile_id)
+        {
             return;
         }
         self.reset_server_session_state();
@@ -540,8 +550,7 @@ impl AppState {
         self.secret_store
             .save_secret(&profile.id, &api_secret)
             .map_err(|err| format!("Failed to store credential in OS keychain: {err}"))?;
-        save_saved_servers(&next)
-            .map_err(|err| format!("Failed to save server profile: {err}"))?;
+        save_saved_servers(&next).map_err(|err| format!("Failed to save server profile: {err}"))?;
 
         self.reset_server_session_state();
         self.saved_servers = next;
@@ -938,14 +947,16 @@ impl AppState {
                 state.roster_edit_generation = state.roster_edit_generation.wrapping_add(1);
                 match result {
                     Ok(updated) if updated.id == target => {
-                        if let Some(agent) = state.agents.iter_mut().find(|agent| agent.id == target)
+                        if let Some(agent) =
+                            state.agents.iter_mut().find(|agent| agent.id == target)
                         {
                             agent.avatar = updated.avatar;
                             state.agents_version = state.agents_version.wrapping_add(1);
                         }
                     }
                     Ok(_) => {
-                        state.avatar_error = Some((target, "Server returned a different bot".to_owned()));
+                        state.avatar_error =
+                            Some((target, "Server returned a different bot".to_owned()));
                     }
                     Err(err) => state.avatar_error = Some((target, err.message)),
                 }
@@ -962,7 +973,8 @@ impl AppState {
         self.spawn_tokio(
             cx,
             async move {
-                let (tasks_res, attention_res) = tokio::join!(api.list_tasks(), api.get_attention());
+                let (tasks_res, attention_res) =
+                    tokio::join!(api.list_tasks(), api.get_attention());
                 let tasks = tasks_res?;
                 // Attention only feeds Dino's list; a missing route leaves it empty.
                 let attention = attention_res.map(|a| a.items).unwrap_or_default();
@@ -976,7 +988,9 @@ impl AppState {
                         state.attention_items = attention;
                         state.work_error = None;
                         // The drawer closes once its task is gone from the board.
-                        if board_open_task(&state.bot_tasks, state.board_task_id.as_deref()).is_none() {
+                        if board_open_task(&state.bot_tasks, state.board_task_id.as_deref())
+                            .is_none()
+                        {
                             state.board_task_id = None;
                         }
                     }
@@ -991,7 +1005,10 @@ impl AppState {
         let Some(api) = self.api.clone() else {
             return;
         };
-        let bot_id = self.active_bot_id.clone().unwrap_or_else(|| "main".to_owned());
+        let bot_id = self
+            .active_bot_id
+            .clone()
+            .unwrap_or_else(|| "main".to_owned());
         self.spawn_tokio(
             cx,
             {
@@ -1047,7 +1064,8 @@ impl AppState {
                     if state.server_status.is_ready() && state.active_section == NavSection::Board {
                         state.refresh_work(cx);
                     }
-                    if state.server_status.is_ready() && state.active_section == NavSection::Spaces {
+                    if state.server_status.is_ready() && state.active_section == NavSection::Spaces
+                    {
                         state.refresh_space_activity(cx);
                         // Files bots made or renamed show without leaving the page.
                         if let Some(id) = state.spaces.selected_space().map(|s| s.id.clone()) {
@@ -1126,7 +1144,8 @@ impl AppState {
                     page.items.sort_by(|a, b| a.created_at.cmp(&b.created_at));
                     if state.direct_bot_messages != page.items {
                         state.direct_bot_messages = page.items;
-                        state.direct_messages_version = state.direct_messages_version.wrapping_add(1);
+                        state.direct_messages_version =
+                            state.direct_messages_version.wrapping_add(1);
                     }
                 }
             },
@@ -1186,8 +1205,7 @@ impl AppState {
         self.spawn_tokio(
             cx,
             async move {
-                let (agents_res, main_res) =
-                    tokio::join!(api.list_agents(), api.get_main_agent());
+                let (agents_res, main_res) = tokio::join!(api.list_agents(), api.get_main_agent());
                 let mut agents = agents_res?.items;
                 // `/api/agents` lists the peer bots; Dino comes from `/api/agents/main`
                 // (web `agentsApi.getMain`), and views find it by id `main` here.
@@ -1463,7 +1481,8 @@ impl AppState {
         self.has_older_messages = snapshot.has_older;
         self.loading_older_messages = snapshot.loading_older;
 
-        let state_changed = if snapshot.state.is_some() && self.conversation_state != snapshot.state {
+        let state_changed = if snapshot.state.is_some() && self.conversation_state != snapshot.state
+        {
             self.conversation_state = snapshot.state;
             self.conv_state_version = self.conv_state_version.wrapping_add(1);
             true
@@ -1760,7 +1779,11 @@ mod tests {
 
         let cleared_snap = FeedSnapshot {
             conversation_id: conv_id,
-            messages: Arc::new(vec![test_message("m1", ChatRole::Assistant, "streaming... done")]),
+            messages: Arc::new(vec![test_message(
+                "m1",
+                ChatRole::Assistant,
+                "streaming... done",
+            )]),
             state: None,
             live_draft: None,
             has_older: false,

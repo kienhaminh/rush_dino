@@ -1,8 +1,7 @@
-
 use gpui::{
-    AnyElement, App, Context, HighlightStyle, InteractiveElement as _,
-    IntoElement, ParentElement as _, SharedString, StatefulInteractiveElement as _,
-    StyleRefinement, Styled as _, div, prelude::FluentBuilder as _, px, relative, rems,
+    AnyElement, App, Context, HighlightStyle, InteractiveElement as _, IntoElement,
+    ParentElement as _, SharedString, StatefulInteractiveElement as _, StyleRefinement,
+    Styled as _, div, prelude::FluentBuilder as _, px, relative, rems,
 };
 use gpui_component::{
     Icon, IconName, Sizable as _,
@@ -148,9 +147,12 @@ pub(crate) fn render_agent_turn(
                 md_style.clone(),
             )
         }))
-        .when_some(trace_id.zip(trace_element_id), |this, (trace_id, trace_el_id)| {
-            this.child(trace_button_id(trace_el_id, trace_id.to_owned(), cx))
-        })
+        .when_some(
+            trace_id.zip(trace_element_id),
+            |this, (trace_id, trace_el_id)| {
+                this.child(trace_button_id(trace_el_id, trace_id.to_owned(), cx))
+            },
+        )
         .when(allow_retry, |this| {
             if let Some(prompt) = last_user_prompt.cloned() {
                 this.child(
@@ -171,7 +173,11 @@ pub(crate) fn render_agent_turn(
 fn note_bot_identity<'a>(
     id: &'a str,
     agents: &'a [crate::models::AgentSummary],
-) -> (Option<&'a crate::models::AgentSummary>, String, Option<&'a str>) {
+) -> (
+    Option<&'a crate::models::AgentSummary>,
+    String,
+    Option<&'a str>,
+) {
     let agent = agents.iter().find(|a| a.id == id);
     let name = crate::models::agent_display_name(id, agents).to_owned();
     let role = if id == "main" {
@@ -226,7 +232,9 @@ pub fn render_agent_message_note(
                     .id(SharedString::from(format!(
                         "agent-note-{note_id}-compact-{ix}-{id}"
                     )))
-                    .when(ix > 0, |this| this.ml(px(-STACK_AVATAR * STACK_OVERLAP_SHARE)))
+                    .when(ix > 0, |this| {
+                        this.ml(px(-STACK_AVATAR * STACK_OVERLAP_SHARE))
+                    })
                     .flex()
                     .cursor_pointer()
                     .tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx))
@@ -295,7 +303,12 @@ pub fn trace_button_id(
         .xsmall()
         .tooltip("View message trace")
         .on_click(cx.listener(move |this, _, window, cx| {
-            crate::views::chat::dev::open_trace(this.app_state().clone(), trace_id.clone(), window, cx);
+            crate::views::chat::dev::open_trace(
+                this.app_state().clone(),
+                trace_id.clone(),
+                window,
+                cx,
+            );
         }))
         .into_any_element()
 }
@@ -350,10 +363,7 @@ pub(crate) fn render_live_stream_bubble(
     rush: RushTheme,
     cx: &App,
 ) -> AnyElement {
-    let waiting = matches!(
-        run.state.as_str(),
-        "awaiting_approval" | "awaiting_input"
-    );
+    let waiting = matches!(run.state.as_str(), "awaiting_approval" | "awaiting_input");
     let live_text = live_text.filter(|t| !t.is_empty() && !waiting);
     let row = render_active_run_bubble(run, live_text.is_some(), agent, bot_id, cx);
     let Some(markdown) = live_text else {
@@ -364,13 +374,16 @@ pub(crate) fn render_live_stream_bubble(
         .items_start()
         .child(row)
         .child(
-            div().w_full().pt_1().child(render_assistant_markdown_bubble(
-                SharedString::from(format!("live-md-{}", run.id)),
-                SharedString::from(format!("live-copy-{}", run.id)),
-                markdown.clone(),
-                rush,
-                md_style,
-            )),
+            div()
+                .w_full()
+                .pt_1()
+                .child(render_assistant_markdown_bubble(
+                    SharedString::from(format!("live-md-{}", run.id)),
+                    SharedString::from(format!("live-copy-{}", run.id)),
+                    markdown.clone(),
+                    rush,
+                    md_style,
+                )),
         )
         .into_any_element()
 }

@@ -146,12 +146,7 @@ pub async fn run(args: AgentsArgs) -> Result<()> {
                     let display_name = item["name"].as_str().unwrap_or("-");
                     let emoji = item["emoji"].as_str().unwrap_or("🤖");
                     let role = item["description"].as_str().unwrap_or("");
-                    println!(
-                        "  {} {} ({})",
-                        emoji,
-                        display_name.bold(),
-                        id.dimmed()
-                    );
+                    println!("  {} {} ({})", emoji, display_name.bold(), id.dimmed());
                     if !role.is_empty() {
                         println!("      {}", role.dimmed());
                     }
@@ -213,7 +208,12 @@ pub async fn run(args: AgentsArgs) -> Result<()> {
             }
             let id = data["id"].as_str().unwrap_or(&name);
             let display_name = data["name"].as_str().unwrap_or(id);
-            println!("{} saved bot {} ({})", "✔".green(), display_name.bold(), id.dimmed());
+            println!(
+                "{} saved bot {} ({})",
+                "✔".green(),
+                display_name.bold(),
+                id.dimmed()
+            );
         }
         AgentsAction::Update(update) => {
             let UpdateAgentArgs {
@@ -261,7 +261,10 @@ pub async fn run(args: AgentsArgs) -> Result<()> {
                 return Err(AppError::Validation("no fields to update".into()));
             }
             let data = client
-                .patch(&format!("/api/agents/{}", segment(&id)), Value::Object(body))
+                .patch(
+                    &format!("/api/agents/{}", segment(&id)),
+                    Value::Object(body),
+                )
                 .await?;
             if json {
                 return print_json(&data);
@@ -295,9 +298,7 @@ pub async fn run(args: AgentsArgs) -> Result<()> {
             );
         }
         AgentsAction::Get { id, json } => {
-            let bot = client
-                .get(&format!("/api/agents/{}", segment(&id)))
-                .await?;
+            let bot = client.get(&format!("/api/agents/{}", segment(&id))).await?;
             if json {
                 return print_json(&bot);
             }
@@ -306,7 +307,12 @@ pub async fn run(args: AgentsArgs) -> Result<()> {
             let agent_id = bot["id"].as_str().unwrap_or("-");
             println!("{} {}", "🤖".bold(), "Bot".blue().bold());
             println!("{}", "========================================".dimmed());
-            println!("  {} {} ({})", emoji, display_name.bold(), agent_id.dimmed());
+            println!(
+                "  {} {} ({})",
+                emoji,
+                display_name.bold(),
+                agent_id.dimmed()
+            );
             println!("  {}: {}", "Display Name".dimmed(), display_name);
             println!("  {}: {}", "ID".dimmed(), agent_id);
             for (label, key) in [("Description", "description"), ("Rules", "rules")] {

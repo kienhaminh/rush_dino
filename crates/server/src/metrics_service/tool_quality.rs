@@ -111,8 +111,7 @@ impl GroupAccumulator {
             blocked: self.blocked,
             judged: self.judged,
             avg_relevance: (self.rel_cnt > 0).then(|| self.rel_sum / self.rel_cnt as f64),
-            avg_arguments_alignment: (self.arg_cnt > 0)
-                .then(|| self.arg_sum / self.arg_cnt as f64),
+            avg_arguments_alignment: (self.arg_cnt > 0).then(|| self.arg_sum / self.arg_cnt as f64),
             avg_usefulness: (self.use_cnt > 0).then(|| self.use_sum / self.use_cnt as f64),
             likely_irrelevant: self.likely_irrelevant,
             likely_argument_mismatch: self.likely_argument_mismatch,
@@ -145,7 +144,11 @@ fn finalize_groups(map: HashMap<String, GroupAccumulator>) -> Vec<QualityGroup> 
         .into_iter()
         .map(|(label, acc)| acc.into_group(label))
         .collect();
-    items.sort_by(|a, b| Reverse(a.calls).cmp(&Reverse(b.calls)).then_with(|| a.label.cmp(&b.label)));
+    items.sort_by(|a, b| {
+        Reverse(a.calls)
+            .cmp(&Reverse(b.calls))
+            .then_with(|| a.label.cmp(&b.label))
+    });
     items
 }
 

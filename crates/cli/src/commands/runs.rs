@@ -122,7 +122,12 @@ pub async fn run(args: RunsArgs) -> Result<()> {
             }
             if let Some(request_id) = request_id {
                 let journal_root = rushdino_common::init::default_home_dir();
-                match journal::record(&journal_root, &request_id, &Value::Object(body.clone()), "/api/runs")? {
+                match journal::record(
+                    &journal_root,
+                    &request_id,
+                    &Value::Object(body.clone()),
+                    "/api/runs",
+                )? {
                     Recorded::New => eprintln!("rushdino: run start request {request_id}"),
                     Recorded::Retry => eprintln!(
                         "rushdino: run start request {request_id} (retrying the journaled request)"

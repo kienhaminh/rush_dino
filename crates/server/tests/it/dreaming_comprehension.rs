@@ -153,7 +153,8 @@ async fn legacy_question_episodes_survive_upgrade_without_guessing_from_excerpts
     let home = tempfile::tempdir().expect("home");
     let pool = db::init_pool(&home.path().join("data.db")).await.unwrap();
     let previous = tempfile::tempdir().unwrap();
-    let migrations = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../common/migrations_legacy");
+    let migrations =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../common/migrations_legacy");
     for entry in std::fs::read_dir(migrations).unwrap() {
         let path = entry.unwrap().path();
         let name = path.file_name().unwrap().to_str().unwrap();
@@ -232,10 +233,7 @@ async fn legacy_question_episodes_survive_upgrade_without_guessing_from_excerpts
     let checkpoints: Vec<(i64, i64, i64, i64, String)> = sqlx::query_as(
         "SELECT singleton,message_rowid,tool_rowid,observation_sequence,updated_at FROM dream_checkpoints",
     ).fetch_all(&pool).await.unwrap();
-    assert_eq!(
-        checkpoints,
-        vec![(1, 0, 0, 0, "before".into()),]
-    );
+    assert_eq!(checkpoints, vec![(1, 0, 0, 0, "before".into()),]);
     for mutation in [
         "UPDATE observations SET content='changed'",
         "DELETE FROM observations",

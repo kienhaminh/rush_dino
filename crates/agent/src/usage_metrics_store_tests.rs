@@ -126,12 +126,11 @@ async fn insert_usage_records_timing() {
         .await
         .expect("insert usage with timing");
 
-    let row =
-        sqlx::query("SELECT ttft_ms, total_ms FROM usage_metrics WHERE conversation_id = ?1")
-            .bind(conversation_id)
-            .fetch_one(&pool)
-            .await
-            .expect("fetch usage row");
+    let row = sqlx::query("SELECT ttft_ms, total_ms FROM usage_metrics WHERE conversation_id = ?1")
+        .bind(conversation_id)
+        .fetch_one(&pool)
+        .await
+        .expect("fetch usage row");
 
     assert_eq!(row.get::<Option<i64>, _>("ttft_ms"), Some(312));
     assert_eq!(row.get::<Option<i64>, _>("total_ms"), Some(1850));

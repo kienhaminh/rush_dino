@@ -45,7 +45,8 @@ pub(crate) async fn resolve_default_provider_with_deps(
         .chat_model_choice
         .as_ref()
         .map(|choice| choice.profile_id.as_str());
-    if let Some(cli_id) = saved_profile.filter(|id| rushdino_common::config::is_cli_profile_id(id)) {
+    if let Some(cli_id) = saved_profile.filter(|id| rushdino_common::config::is_cli_profile_id(id))
+    {
         return crate::cli_providers::resolve_cli_provider(
             config,
             deps.cli_providers,
@@ -139,8 +140,7 @@ pub(crate) async fn resolve_default_provider_with_deps(
         return Ok(resolved);
     }
     Err(AppError::Provider(
-        "Connect an OpenAI provider or sign in to a local CLI to use the default model"
-            .to_owned(),
+        "Connect an OpenAI provider or sign in to a local CLI to use the default model".to_owned(),
     ))
 }
 

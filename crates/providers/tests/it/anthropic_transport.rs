@@ -75,7 +75,10 @@ async fn claude_oauth_supports_current_models_on_chat_and_streaming() {
             } else {
                 let reply = provider.chat(request).await.unwrap();
                 assert_eq!(reply.tool_calls.len(), 1);
-                assert_eq!(reply.tool_calls[0].name, if oauth { "read" } else { "Read" });
+                assert_eq!(
+                    reply.tool_calls[0].name,
+                    if oauth { "read" } else { "Read" }
+                );
                 assert_eq!(reply.tool_calls[0].id, "read-1");
                 reply.content
             };

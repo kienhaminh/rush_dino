@@ -65,14 +65,9 @@ pub struct ServerConnectView {
 }
 
 impl ServerConnectView {
-    pub fn new(
-        app_state: Entity<AppState>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Self {
-        let url_input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("rushdino.tailnet.ts.net")
-        });
+    pub fn new(app_state: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let url_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("rushdino.tailnet.ts.net"));
         let env_device_name = pairing::default_device_name_from_env();
         let initial_default = env_device_name
             .clone()
@@ -117,17 +112,21 @@ impl ServerConnectView {
             _ => {}
         });
         let device_sub =
-            cx.subscribe(&device_name_input, |this, _, event: &InputEvent, cx| match event {
-                InputEvent::PressEnter { .. } => this.start_pair(cx),
-                InputEvent::Change if matches!(this.phase, PairPhase::Error(_)) => {
-                    this.phase = PairPhase::Idle;
-                    cx.notify();
-                }
-                _ => {}
-            });
+            cx.subscribe(
+                &device_name_input,
+                |this, _, event: &InputEvent, cx| match event {
+                    InputEvent::PressEnter { .. } => this.start_pair(cx),
+                    InputEvent::Change if matches!(this.phase, PairPhase::Error(_)) => {
+                        this.phase = PairPhase::Idle;
+                        cx.notify();
+                    }
+                    _ => {}
+                },
+            );
         let state_sub = cx.observe(&app_state, |this, state, cx| {
             let s = state.read(cx);
-            let showing = s.show_server_connect || matches!(s.server_status, ServerStatus::Unconfigured);
+            let showing =
+                s.show_server_connect || matches!(s.server_status, ServerStatus::Unconfigured);
             if !s.show_server_connect {
                 this.poll_task = None;
                 if matches!(this.phase, PairPhase::Waiting { .. } | PairPhase::Starting) {
@@ -402,7 +401,9 @@ fn render_remote_group(
     cx: &mut Context<ServerConnectView>,
 ) -> gpui::Div {
     let content = if let Some((url, code)) = snapshot_waiting {
-        vec![render_waiting_panel(view, &url, &code, 114, false, rush, cx)]
+        vec![render_waiting_panel(
+            view, &url, &code, 114, false, rush, cx,
+        )]
     } else {
         match &view.phase {
             PairPhase::Waiting {
@@ -428,7 +429,13 @@ fn render_remote_group(
                     PairPhase::Error(msg) => Some(msg.clone()),
                     _ => None,
                 };
-                vec![render_form_panel(view, starting, error_msg.as_deref(), rush, cx)]
+                vec![render_form_panel(
+                    view,
+                    starting,
+                    error_msg.as_deref(),
+                    rush,
+                    cx,
+                )]
             }
         }
     };
@@ -436,7 +443,11 @@ fn render_remote_group(
     v_flex()
         .w_full()
         .gap_1p5()
-        .child(div().px(px(2.0)).child(section_label("Remote server", rush)))
+        .child(
+            div()
+                .px(px(2.0))
+                .child(section_label("Remote server", rush)),
+        )
         .child(grouped_list(content, rush))
 }
 
@@ -460,8 +471,16 @@ fn render_form_panel(
         .w_full()
         .p_4()
         .gap_3()
-        .child(field_row("Server address", field_control(Input::new(&view.url_input)), rush))
-        .child(field_row("Device name", field_control(Input::new(&view.device_name_input)), rush))
+        .child(field_row(
+            "Server address",
+            field_control(Input::new(&view.url_input)),
+            rush,
+        ))
+        .child(field_row(
+            "Device name",
+            field_control(Input::new(&view.device_name_input)),
+            rush,
+        ))
         .when_some(error, |this, msg| {
             this.child(
                 h_flex()
@@ -628,7 +647,10 @@ fn render_saved_group(
         let app_remove = app_state.clone();
 
         let dot = if is_active {
-            div().size(px(7.0)).rounded(RADIUS_PILL).bg(rush.success_fill)
+            div()
+                .size(px(7.0))
+                .rounded(RADIUS_PILL)
+                .bg(rush.success_fill)
         } else {
             div()
                 .size(px(7.0))
@@ -709,7 +731,11 @@ fn render_saved_group(
     v_flex()
         .w_full()
         .gap_1p5()
-        .child(div().px(px(2.0)).child(section_label("Saved servers", rush)))
+        .child(
+            div()
+                .px(px(2.0))
+                .child(section_label("Saved servers", rush)),
+        )
         .child(grouped_list(rows, rush))
 }
 
@@ -763,7 +789,11 @@ fn render_local_group(
     v_flex()
         .w_full()
         .gap_1p5()
-        .child(div().px(px(2.0)).child(section_label("This computer", rush)))
+        .child(
+            div()
+                .px(px(2.0))
+                .child(section_label("This computer", rush)),
+        )
         .child(grouped_list([row], rush))
 }
 

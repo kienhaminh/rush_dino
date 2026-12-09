@@ -4,8 +4,8 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 /// A token whose payload names the ChatGPT account, as the sign-in token does.
 fn token() -> String {
-    let payload = URL_SAFE_NO_PAD
-        .encode(json!({JWT_AUTH_CLAIM: {"chatgpt_account_id": "acct"}}).to_string());
+    let payload =
+        URL_SAFE_NO_PAD.encode(json!({JWT_AUTH_CLAIM: {"chatgpt_account_id": "acct"}}).to_string());
     format!("e30.{payload}.sig")
 }
 

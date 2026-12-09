@@ -204,9 +204,10 @@ async fn quarantined_web_research_mines_gaps_lints_injections_and_proposes_skill
     let agenda = env.api().get("/api/dreams/learning-agenda").await;
     let agenda_items = agenda["items"].as_array().unwrap();
     assert!(
-        agenda_items
-            .iter()
-            .any(|item| item["gapKey"].as_str().unwrap_or("").starts_with("tool:main:")),
+        agenda_items.iter().any(|item| item["gapKey"]
+            .as_str()
+            .unwrap_or("")
+            .starts_with("tool:main:")),
         "expected mined recurring tool gap in agenda: {agenda}"
     );
 
@@ -257,7 +258,10 @@ async fn quarantined_web_research_mines_gaps_lints_injections_and_proposes_skill
     assert_eq!(status, reqwest::StatusCode::OK);
 
     // Dismiss the earlier clean skill proposal so if poisoning wasn't blocked it would be noticeable.
-    let _ = env.decide_skill_proposal(&proposal_id, "dismissed").await.unwrap();
+    let _ = env
+        .decide_skill_proposal(&proposal_id, "dismissed")
+        .await
+        .unwrap();
 
     let second_run = env.dream().await;
     assert_eq!(second_run["status"], "completed", "{second_run}");

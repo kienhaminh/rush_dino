@@ -94,13 +94,18 @@ pub fn work_items(
         .filter(|t| t.status != "done")
         .filter(|t| {
             is_main
-                || t
-                    .assigned_agent
+                || t.assigned_agent
                     .as_deref()
                     .is_some_and(|bot| bot == agent_id || below.contains(bot))
         })
         .collect();
-    open.sort_by_key(|t| (status_rank(&t.status), priority_rank(&t.priority), t.position));
+    open.sort_by_key(|t| {
+        (
+            status_rank(&t.status),
+            priority_rank(&t.priority),
+            t.position,
+        )
+    });
     open.into_iter()
         .map(|t| WorkItem {
             id: t.id.clone(),
@@ -263,7 +268,16 @@ pub fn board_status_tone(status: &str) -> BoardDotTone {
 /// System linkage prefixes (`space-file:<file id>`, …) that are never shown as labels. The
 /// old Space prefixes stay listed: tasks made before folder Spaces still carry them.
 const INTERNAL_LABEL_PREFIXES: [&str; 10] = [
-    "space-file", "build", "research", "office", "design", "mission", "session", "space", "run", "loop",
+    "space-file",
+    "build",
+    "research",
+    "office",
+    "design",
+    "mission",
+    "session",
+    "space",
+    "run",
+    "loop",
 ];
 
 fn label_prefix(label: &str) -> Option<&str> {
@@ -359,7 +373,9 @@ impl BoardFilter {
     pub fn matches(&self, task: &BotTask) -> bool {
         let in_view = match &self.scope {
             BoardScope::All => true,
-            BoardScope::Bots(ids) => board_assignee(task).is_some_and(|a| ids.iter().any(|b| b == a)),
+            BoardScope::Bots(ids) => {
+                board_assignee(task).is_some_and(|a| ids.iter().any(|b| b == a))
+            }
         };
         if !in_view {
             return false;
@@ -466,7 +482,10 @@ pub fn board_empty_column_text(column: &BoardColumn, filter: &BoardFilter) -> &'
 pub enum BoardProof {
     None,
     /// A link to a pull (or merge) request, with its number.
-    PullRequest { url: String, number: u64 },
+    PullRequest {
+        url: String,
+        number: u64,
+    },
     Link(String),
     Text(String),
 }
@@ -595,11 +614,21 @@ mod tests {
         ];
         let items = work_items(&tasks, "main", &Default::default());
         let ids: Vec<_> = items.iter().map(|i| i.id.as_str()).collect();
-        assert_eq!(ids, ["run", "theirs", "stuck", "check", "todo"], "the team's open work, none done");
+        assert_eq!(
+            ids,
+            ["run", "theirs", "stuck", "check", "todo"],
+            "the team's open work, none done"
+        );
         let marks: Vec<_> = items.iter().map(|i| i.mark).collect();
         assert_eq!(
             marks,
-            [WorkMark::Running, WorkMark::Running, WorkMark::Waiting, WorkMark::Waiting, WorkMark::Todo]
+            [
+                WorkMark::Running,
+                WorkMark::Running,
+                WorkMark::Waiting,
+                WorkMark::Waiting,
+                WorkMark::Todo
+            ]
         );
     }
 
@@ -614,9 +643,17 @@ mod tests {
             urgent,
             task("theirs", "in_progress", Some("reviewer"), None),
             task("nobody", "in_progress", None, None),
-            task("finished", "done", Some("builder"), Some("2026-11-03T00:00:00Z")),
+            task(
+                "finished",
+                "done",
+                Some("builder"),
+                Some("2026-11-03T00:00:00Z"),
+            ),
         ];
-        let ids: Vec<_> = work_items(&tasks, "builder", &Default::default()).into_iter().map(|i| i.id).collect();
+        let ids: Vec<_> = work_items(&tasks, "builder", &Default::default())
+            .into_iter()
+            .map(|i| i.id)
+            .collect();
         assert_eq!(ids, ["urgent", "low"]);
     }
 
@@ -688,7 +725,13 @@ mod tests {
             .collect();
         assert_eq!(
             order,
-            vec![("writer", 1), ("pm", 1), ("dev", 2), ("intern", 3), ("qa", 2)]
+            vec![
+                ("writer", 1),
+                ("pm", 1),
+                ("dev", 2),
+                ("intern", 3),
+                ("qa", 2)
+            ]
         );
         let below = crate::models::bots_below(&agents, "pm");
         assert_eq!(below.len(), 3);
@@ -826,7 +869,13 @@ mod tests {
         };
         assert_eq!(
             rows(&sidebar.bots),
-            ["main 1", "architect 0", "builder 2", "reviewer 0", "ghost 1"]
+            [
+                "main 1",
+                "architect 0",
+                "builder 2",
+                "reviewer 0",
+                "ghost 1"
+            ]
         );
     }
 
@@ -840,7 +889,11 @@ mod tests {
         assert!(scope.has_bot("builder") && scope.has_bot("reviewer"));
         let scope = scope.toggle_bot("builder");
         assert_eq!(scope, BoardScope::bot("reviewer"));
-        assert_eq!(scope.toggle_bot("reviewer"), BoardScope::All, "none checked is All");
+        assert_eq!(
+            scope.toggle_bot("reviewer"),
+            BoardScope::All,
+            "none checked is All"
+        );
     }
 
     // Failure case: the chosen view's row vanishes once its last task moves away, leaving an
@@ -949,9 +1002,15 @@ mod tests {
         };
         assert_eq!(
             pr("https://github.com/rushdino/rushdino/pull/482"),
-            Some(("https://github.com/rushdino/rushdino/pull/482".to_owned(), 482))
+            Some((
+                "https://github.com/rushdino/rushdino/pull/482".to_owned(),
+                482
+            ))
         );
-        assert_eq!(pr("https://github.com/o/r/pull/7/files").map(|p| p.1), Some(7));
+        assert_eq!(
+            pr("https://github.com/o/r/pull/7/files").map(|p| p.1),
+            Some(7)
+        );
         assert_eq!(
             pr("https://gitlab.com/o/r/-/merge_requests/31").map(|p| p.1),
             Some(31)
@@ -989,20 +1048,38 @@ mod tests {
         };
         let meta = |task: &BotTask| board_card_meta(task, &now);
         // Today in the local zone, though yesterday in UTC.
-        assert_eq!(meta(&done(Some("2026-11-03T20:30:00Z"), "")).as_deref(), Some("03:30"));
+        assert_eq!(
+            meta(&done(Some("2026-11-03T20:30:00Z"), "")).as_deref(),
+            Some("03:30")
+        );
         // Late yesterday is yesterday, though under 24 hours ago.
-        assert_eq!(meta(&done(Some("2026-11-03T16:00:00Z"), "")).as_deref(), Some("Tue"));
-        assert_eq!(meta(&done(Some("2026-11-02T09:00:00Z"), "")).as_deref(), Some("Mon"));
-        assert_eq!(meta(&done(Some("2026-10-28T09:00:00Z"), "")).as_deref(), Some("Oct 28"));
+        assert_eq!(
+            meta(&done(Some("2026-11-03T16:00:00Z"), "")).as_deref(),
+            Some("Tue")
+        );
+        assert_eq!(
+            meta(&done(Some("2026-11-02T09:00:00Z"), "")).as_deref(),
+            Some("Mon")
+        );
+        assert_eq!(
+            meta(&done(Some("2026-10-28T09:00:00Z"), "")).as_deref(),
+            Some("Oct 28")
+        );
         // No completion time: when it last changed.
-        assert_eq!(meta(&done(None, "2026-11-04T01:00:00Z")).as_deref(), Some("08:00"));
+        assert_eq!(
+            meta(&done(None, "2026-11-04T01:00:00Z")).as_deref(),
+            Some("08:00")
+        );
         assert_eq!(meta(&done(None, "not a date")), None);
 
         let open = |proof: Option<&str>| BotTask {
             expected_proof: proof.map(str::to_owned),
             ..board_task("o", "review", 0)
         };
-        assert_eq!(meta(&open(Some("https://github.com/o/r/pull/482"))).as_deref(), Some("#482"));
+        assert_eq!(
+            meta(&open(Some("https://github.com/o/r/pull/482"))).as_deref(),
+            Some("#482")
+        );
         assert_eq!(meta(&open(Some("https://example.com/report"))), None);
         assert_eq!(meta(&open(Some("Tests pass"))), None);
         assert_eq!(meta(&open(None)), None);

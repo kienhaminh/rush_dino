@@ -3,9 +3,9 @@ use std::collections::{HashMap, HashSet};
 use serde_json::json;
 
 use crate::models::{
-    AgentSummary, ChatMessage, ChatRole, ConversationSummary, InputFieldCondition, InputFieldOption,
-    InputFieldSpec, InputFieldType, InputRequestSpec,
-    RichContent, RichContentBlock, TeamMessage, TextFormat, ToolCall,
+    AgentSummary, ChatMessage, ChatRole, ConversationSummary, InputFieldCondition,
+    InputFieldOption, InputFieldSpec, InputFieldType, InputRequestSpec, RichContent,
+    RichContentBlock, TeamMessage, TextFormat, ToolCall,
 };
 
 use super::helpers::*;
@@ -335,7 +335,12 @@ fn filters_and_groups_agent_dispatches_by_turn_index() {
     assert!(!is_agent_to_agent_dispatch(&team_msgs[2]));
     assert!(!is_agent_to_agent_dispatch(&team_msgs[3]));
     assert!(is_agent_to_agent_dispatch(&team_msgs[4]));
-    let greeting = make_team_msg("m-hi", "system:greeting", "architect", "2026-11-29T10:00:13Z");
+    let greeting = make_team_msg(
+        "m-hi",
+        "system:greeting",
+        "architect",
+        "2026-11-29T10:00:13Z",
+    );
     assert!(is_system_wake(&greeting));
     assert!(!is_agent_to_agent_dispatch(&greeting));
     assert!(!is_system_wake(&team_msgs[4]));
@@ -345,7 +350,10 @@ fn filters_and_groups_agent_dispatches_by_turn_index() {
 
     let turn1_notes = grouped.get(&1).expect("expected notes after turn 1");
     assert_eq!(turn1_notes.len(), 1);
-    assert_eq!(turn1_notes[0].target_agent_ids, vec!["architect", "builder"]);
+    assert_eq!(
+        turn1_notes[0].target_agent_ids,
+        vec!["architect", "builder"]
+    );
 
     let turn2_notes = grouped.get(&2).expect("expected notes after turn 2");
     assert_eq!(turn2_notes.len(), 1);
@@ -377,7 +385,11 @@ fn active_run_bubble_hides_while_pending_request_card_is_visible() {
 
     assert!(should_show_active_run_bubble(true, Some(&running), false));
     assert!(!should_show_active_run_bubble(true, Some(&approval), true));
-    assert!(!should_show_active_run_bubble(true, Some(&completed), false));
+    assert!(!should_show_active_run_bubble(
+        true,
+        Some(&completed),
+        false
+    ));
     assert!(!should_show_active_run_bubble(false, Some(&running), false));
 }
 
@@ -409,7 +421,10 @@ fn transcript_plan_sync_preserves_viewport_anchor_on_prepend_and_remeasures_stre
         false,
         false,
     );
-    assert!(matches!(initial.rows[0], TranscriptRow::LoadOlder { hidden_turns: 2 }));
+    assert!(matches!(
+        initial.rows[0],
+        TranscriptRow::LoadOlder { hidden_turns: 2 }
+    ));
 
     // Streaming delta updates last assistant message without changing keys -> Remeasure tail.
     let mut streamed = history.clone();
@@ -428,7 +443,12 @@ fn transcript_plan_sync_preserves_viewport_anchor_on_prepend_and_remeasures_stre
     );
     assert_eq!(initial.keys, after_stream.keys);
     assert!(matches!(
-        plan_list_sync(&initial.keys, initial.tail_fp, &after_stream.keys, after_stream.tail_fp),
+        plan_list_sync(
+            &initial.keys,
+            initial.tail_fp,
+            &after_stream.keys,
+            after_stream.tail_fp
+        ),
         ListSyncPlan::Remeasure(_)
     ));
 
@@ -446,7 +466,12 @@ fn transcript_plan_sync_preserves_viewport_anchor_on_prepend_and_remeasures_stre
         false,
     );
     assert_eq!(
-        plan_list_sync(&after_stream.keys, after_stream.tail_fp, &expanded.keys, expanded.tail_fp),
+        plan_list_sync(
+            &after_stream.keys,
+            after_stream.tail_fp,
+            &expanded.keys,
+            expanded.tail_fp
+        ),
         ListSyncPlan::PrependAndTail {
             old_prefix: 2,
             new_prefix: 3,
@@ -556,7 +581,10 @@ fn a_reply_shows_once_and_hides_the_status_row_until_the_next_tool() {
     let writing = plan(&asked, &run);
     assert!(matches!(
         writing.rows.last(),
-        Some(TranscriptRow::ActiveRun { live_text: None, .. })
+        Some(TranscriptRow::ActiveRun {
+            live_text: None,
+            ..
+        })
     ));
 
     // Its message arrived: the status row goes away under it.
@@ -565,7 +593,10 @@ fn a_reply_shows_once_and_hides_the_status_row_until_the_next_tool() {
     let answered = vec![asked[0].clone(), sent];
     let after = plan(&answered, &run);
     assert!(
-        !after.rows.iter().any(|row| matches!(row, TranscriptRow::ActiveRun { .. })),
+        !after
+            .rows
+            .iter()
+            .any(|row| matches!(row, TranscriptRow::ActiveRun { .. })),
         "status must hide once the message shows"
     );
 
@@ -627,10 +658,25 @@ fn transcript_shows_a_bot_started_turn_as_a_message_from_note() {
             "[Started by agent build-architect, not the user]\n\nIncoming team message from `build-architect`.",
         ),
         make_msg("a2", ChatRole::Assistant, "Architect found two issues."),
-        make_msg("u3", ChatRole::User, "[Started by agent recovery, not the user]\n\nretry"),
+        make_msg(
+            "u3",
+            ChatRole::User,
+            "[Started by agent recovery, not the user]\n\nretry",
+        ),
         make_msg("a3", ChatRole::Assistant, "Done."),
     ];
-    let plan = build_transcript_plan(main_bot, &history, &[], &[], &[], None, &[], 60, false, false);
+    let plan = build_transcript_plan(
+        main_bot,
+        &history,
+        &[],
+        &[],
+        &[],
+        None,
+        &[],
+        60,
+        false,
+        false,
+    );
 
     let operator_bubbles: Vec<&str> = plan
         .rows
@@ -645,13 +691,18 @@ fn transcript_shows_a_bot_started_turn_as_a_message_from_note() {
         .rows
         .iter()
         .filter_map(|row| match row {
-            TranscriptRow::AgentNote { target_agent_ids, prefix, .. } => {
-                Some((target_agent_ids.as_slice(), *prefix))
-            }
+            TranscriptRow::AgentNote {
+                target_agent_ids,
+                prefix,
+                ..
+            } => Some((target_agent_ids.as_slice(), *prefix)),
             _ => None,
         })
         .collect();
-    assert_eq!(notes, [(&["build-architect".to_owned()][..], "Message from")]);
+    assert_eq!(
+        notes,
+        [(&["build-architect".to_owned()][..], "Message from")]
+    );
     // The note sits tight above the reply it introduces, not a full sender change apart.
     let note_at = plan
         .rows
@@ -664,9 +715,9 @@ fn transcript_shows_a_bot_started_turn_as_a_message_from_note() {
         .rows
         .iter()
         .filter_map(|row| match row {
-            TranscriptRow::MainAgentTurn { last_user_prompt, .. } => {
-                Some(last_user_prompt.as_ref().map(|p| p.as_ref()))
-            }
+            TranscriptRow::MainAgentTurn {
+                last_user_prompt, ..
+            } => Some(last_user_prompt.as_ref().map(|p| p.as_ref())),
             _ => None,
         })
         .collect();
@@ -688,8 +739,14 @@ fn a_team_room_card_follows_the_answer_that_opened_it_and_its_steps_stay_quiet()
         ..msg
     };
     let history = vec![
-        at(make_msg("u1", ChatRole::User, "Build the price page"), "2026-12-07T10:00:00Z"),
-        at(make_msg("a1", ChatRole::Assistant, "The team is on it."), "2026-12-07T10:00:05Z"),
+        at(
+            make_msg("u1", ChatRole::User, "Build the price page"),
+            "2026-12-07T10:00:00Z",
+        ),
+        at(
+            make_msg("a1", ChatRole::Assistant, "The team is on it."),
+            "2026-12-07T10:00:05Z",
+        ),
         // A room step that woke Dino: the card shows it, so the chat shows no note for it.
         at(
             make_msg(
@@ -699,7 +756,10 @@ fn a_team_room_card_follows_the_answer_that_opened_it_and_its_steps_stay_quiet()
             ),
             "2026-12-07T10:05:00Z",
         ),
-        at(make_msg("a2", ChatRole::Assistant, "The page is live."), "2026-12-07T10:06:00Z"),
+        at(
+            make_msg("a2", ChatRole::Assistant, "The page is live."),
+            "2026-12-07T10:06:00Z",
+        ),
     ];
     let room: TeamRoom = serde_json::from_value(json!({
         "id": "room-1",
@@ -747,7 +807,11 @@ fn a_team_room_card_follows_the_answer_that_opened_it_and_its_steps_stay_quiet()
     // Opening the card changes its key, so the list measures it again.
     let opened = plan(&HashSet::from(["room-1".to_owned()]));
     let room_key = |p: &crate::views::chat::transcript::TranscriptPlan| {
-        p.keys.iter().find(|k| k.starts_with("room:")).cloned().unwrap()
+        p.keys
+            .iter()
+            .find(|k| k.starts_with("room:"))
+            .cloned()
+            .unwrap()
     };
     assert_ne!(room_key(&folded), room_key(&opened));
 }

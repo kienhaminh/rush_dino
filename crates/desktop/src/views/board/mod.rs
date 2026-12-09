@@ -19,10 +19,9 @@ use gpui_kit_assets::IconName as KitIcon;
 
 use crate::models::{
     AgentSummary, BOARD_COLUMNS, BoardDotTone, BoardFilter, BoardLoad, BoardPriority, BoardProof,
-    BoardScope, BoardSidebar, BotTask, board_agent_name, board_assignee,
-    board_card_meta, board_columns, board_empty_column_text, board_expected_proof,
-    board_load_state, board_open_task, board_sidebar, board_status_tone,
-    task_status_label,
+    BoardScope, BoardSidebar, BotTask, board_agent_name, board_assignee, board_card_meta,
+    board_columns, board_empty_column_text, board_expected_proof, board_load_state,
+    board_open_task, board_sidebar, board_status_tone, task_status_label,
 };
 use crate::shell::page_sidebar::{
     collapsible_page, header_icon_button, notch_width_for, sidebar_header, sidebar_toggle,
@@ -315,82 +314,83 @@ impl BoardView {
         let now = chrono::Local::now();
         let min_width = COLUMN_MIN_WIDTH * 5.0 + COLUMN_GAP * 4.0 + PAGE_PAD_X * 2.0;
 
-        let column_els = BOARD_COLUMNS
-            .iter()
-            .zip(columns)
-            .enumerate()
-            .map(|(index, (column, items))| {
-                let count = items.len();
-                let body: Vec<AnyElement> = if items.is_empty() {
-                    vec![
-                        div()
-                            .px_1()
-                            .py_2()
-                            .text_size(TYPE_SECONDARY)
-                            .line_height(px(18.0))
-                            .text_color(rush.text_subtle)
-                            .child(board_empty_column_text(column, &self.filter))
-                            .into_any_element(),
-                    ]
-                } else {
-                    items
-                        .into_iter()
-                        .map(|task| {
-                            let selected = open_id == Some(task.id.as_str());
-                            let meta = board_card_meta(task, &now);
-                            self.render_card(task, meta, agents, selected, rush, cx)
-                        })
-                        .collect()
-                };
-                v_flex()
-                    .flex_1()
-                    .min_w(px(COLUMN_MIN_WIDTH))
-                    .h_full()
-                    .min_h_0()
-                    .p_2()
-                    .gap_2()
-                    .rounded(RADIUS_LG)
-                    .bg(rush.item)
-                    .child(
-                        h_flex()
-                            .flex_shrink_0()
-                            .h(px(28.0))
-                            .px_1()
-                            .gap_1p5()
-                            .items_center()
-                            .child(status_dot(board_status_tone(column.status), rush))
-                            .child(
-                                div()
-                                    .text_size(TYPE_BODY)
-                                    .line_height(px(20.0))
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(rush.text)
-                                    .child(column.label),
-                            )
-                            .child(
-                                div()
-                                    .text_size(TYPE_MICRO)
-                                    .line_height(px(16.0))
-                                    .text_color(rush.text_subtle)
-                                    .child(count.to_string()),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .id(("board-column", index))
-                            .flex_1()
-                            .min_h_0()
-                            .my(px(-CARD_RING_ROOM))
-                            .overflow_y_scrollbar()
-                            .child(
-                                v_flex()
-                                    .w_full()
-                                    .py(px(CARD_RING_ROOM))
-                                    .gap_2()
-                                    .children(body),
-                            ),
-                    )
-            });
+        let column_els =
+            BOARD_COLUMNS
+                .iter()
+                .zip(columns)
+                .enumerate()
+                .map(|(index, (column, items))| {
+                    let count = items.len();
+                    let body: Vec<AnyElement> = if items.is_empty() {
+                        vec![
+                            div()
+                                .px_1()
+                                .py_2()
+                                .text_size(TYPE_SECONDARY)
+                                .line_height(px(18.0))
+                                .text_color(rush.text_subtle)
+                                .child(board_empty_column_text(column, &self.filter))
+                                .into_any_element(),
+                        ]
+                    } else {
+                        items
+                            .into_iter()
+                            .map(|task| {
+                                let selected = open_id == Some(task.id.as_str());
+                                let meta = board_card_meta(task, &now);
+                                self.render_card(task, meta, agents, selected, rush, cx)
+                            })
+                            .collect()
+                    };
+                    v_flex()
+                        .flex_1()
+                        .min_w(px(COLUMN_MIN_WIDTH))
+                        .h_full()
+                        .min_h_0()
+                        .p_2()
+                        .gap_2()
+                        .rounded(RADIUS_LG)
+                        .bg(rush.item)
+                        .child(
+                            h_flex()
+                                .flex_shrink_0()
+                                .h(px(28.0))
+                                .px_1()
+                                .gap_1p5()
+                                .items_center()
+                                .child(status_dot(board_status_tone(column.status), rush))
+                                .child(
+                                    div()
+                                        .text_size(TYPE_BODY)
+                                        .line_height(px(20.0))
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(rush.text)
+                                        .child(column.label),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(TYPE_MICRO)
+                                        .line_height(px(16.0))
+                                        .text_color(rush.text_subtle)
+                                        .child(count.to_string()),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .id(("board-column", index))
+                                .flex_1()
+                                .min_h_0()
+                                .my(px(-CARD_RING_ROOM))
+                                .overflow_y_scrollbar()
+                                .child(
+                                    v_flex()
+                                        .w_full()
+                                        .py(px(CARD_RING_ROOM))
+                                        .gap_2()
+                                        .children(body),
+                                ),
+                        )
+                });
 
         div()
             .id("board-columns")
@@ -469,12 +469,13 @@ impl BoardView {
                     .text_size(TYPE_MICRO)
                     .line_height(px(16.0))
                     .text_color(rush.text_subtle)
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .child(agent_label(board_assignee(task), agents, 18.0, rush, cx)),
-                    )
+                    .child(div().flex_1().min_w_0().child(agent_label(
+                        board_assignee(task),
+                        agents,
+                        18.0,
+                        rush,
+                        cx,
+                    )))
                     .when_some(meta, |this, meta| {
                         this.child(div().flex_shrink_0().child(meta))
                     }),
@@ -791,9 +792,9 @@ impl Render for BoardView {
                     .px(px(PAGE_PAD_X))
                     .pt_3()
                     .child(
-                        div().w(px(SEARCH_WIDTH)).child(
-                            field_control(Input::new(&self.search)).cleanable(true),
-                        ),
+                        div()
+                            .w(px(SEARCH_WIDTH))
+                            .child(field_control(Input::new(&self.search)).cleanable(true)),
                     ),
             )
             .child(body)
@@ -812,8 +813,8 @@ impl Render for BoardView {
         ];
         // Counts wait for the first load and hide on an error: a missing count is not zero.
         let show_counts = load == BoardLoad::Ready;
-        let sidebar = (!collapsed)
-            .then(|| self.render_sidebar(&views, show_counts, rush, window, cx));
+        let sidebar =
+            (!collapsed).then(|| self.render_sidebar(&views, show_counts, rush, window, cx));
 
         div()
             .id("board")
@@ -865,9 +866,7 @@ impl BoardView {
 /// The chosen card's 1.5px `accent` ring; keyboard focus adds a soft blue halo.
 #[allow(clippy::disallowed_methods)] // Selection ring & soft blue focus halo exception.
 fn card_ring(rush: RushTheme, halo: bool) -> Vec<BoxShadow> {
-    let mut ring = vec![
-        BoxShadow::new(px(0.0), px(0.0), rush.accent).spread_radius(px(1.5)),
-    ];
+    let mut ring = vec![BoxShadow::new(px(0.0), px(0.0), rush.accent).spread_radius(px(1.5))];
     if halo {
         ring.extend(focus_halo(rush));
     }

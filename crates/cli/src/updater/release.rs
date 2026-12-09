@@ -109,9 +109,8 @@ pub(super) fn automatic_candidate_allowed(home: &Path) -> bool {
     {
         return false;
     }
-    staged_update(home).is_some_and(|staged| {
-        !updates::load_skipped_versions(home).contains(&staged.version)
-    })
+    staged_update(home)
+        .is_some_and(|staged| !updates::load_skipped_versions(home).contains(&staged.version))
 }
 
 pub(super) fn update_failed(home: &Path) -> bool {

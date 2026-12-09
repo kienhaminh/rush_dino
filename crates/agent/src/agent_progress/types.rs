@@ -48,9 +48,7 @@ impl AgentActivity {
             ) => Self::Reading,
             Some("write" | "edit") => Self::Writing,
             Some("bash" | "background_process") => Self::Running,
-            Some("message_agent" | "agent_inbox" | "send_user" | "channel_send") => {
-                Self::Talking
-            }
+            Some("message_agent" | "agent_inbox" | "send_user" | "channel_send") => Self::Talking,
             _ => Self::Thinking,
         }
     }

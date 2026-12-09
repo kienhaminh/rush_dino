@@ -46,8 +46,14 @@ async fn the_tree_lists_folders_files_and_canvases_as_one_entry() {
     fs::write(base.join("node_modules/x/i.js"), "").unwrap();
 
     let managed = list_tree(base, false).await.unwrap();
-    assert!(managed.entries.iter().any(|e| e.path == "node_modules/x/i.js"));
-    assert!(!managed.entries.iter().any(|e| e.path.starts_with(".rushdino")));
+    assert!(managed
+        .entries
+        .iter()
+        .any(|e| e.path == "node_modules/x/i.js"));
+    assert!(!managed
+        .entries
+        .iter()
+        .any(|e| e.path.starts_with(".rushdino")));
     let tree = list_tree(base, true).await.unwrap();
     assert_eq!(
         kinds_by_path(&tree),

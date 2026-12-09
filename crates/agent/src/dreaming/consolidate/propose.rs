@@ -115,12 +115,10 @@ impl Consolidator<'_> {
             lines.push(format!("[{label}] {}", one_line(&request)));
             labels.requests.insert(label, request);
         }
-        let peers = sqlx::query(
-            "SELECT id, display_name FROM bots WHERE id <> ?1 ORDER BY id",
-        )
-        .bind(crate::agent_manager::MAIN_BOT_ID)
-        .fetch_all(&**self.pool)
-        .await?;
+        let peers = sqlx::query("SELECT id, display_name FROM bots WHERE id <> ?1 ORDER BY id")
+            .bind(crate::agent_manager::MAIN_BOT_ID)
+            .fetch_all(&**self.pool)
+            .await?;
         if !peers.is_empty() {
             lines.push("Peer bots:".to_owned());
             for row in peers {

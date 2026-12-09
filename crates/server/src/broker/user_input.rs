@@ -1,7 +1,5 @@
 use async_trait::async_trait;
-use rushdino_agent::{
-    AgentRuntime, InputRequest, InputRequestResult, UserInputBroker,
-};
+use rushdino_agent::{AgentRuntime, InputRequest, InputRequestResult, UserInputBroker};
 use rushdino_common::Result;
 
 use crate::input_request_gate::InputRequestGate;

@@ -3,10 +3,7 @@ use std::collections::{BTreeMap, HashMap, VecDeque};
 use chrono::{DateTime, Duration, Utc};
 use sqlx::Row;
 
-use rushdino_common::{
-    models::ToolCall,
-    Result,
-};
+use rushdino_common::{models::ToolCall, Result};
 
 use crate::{
     agent_manager::AgentTemplate, conversation::ConversationManager, safety::AutoPause,
@@ -94,8 +91,8 @@ pub async fn build_lanes_from_conversation_store(
                 let conv_id: String = row.try_get("conversation_id")?;
                 let role: String = row.try_get("role")?;
                 let created_at_raw: String = row.try_get("created_at")?;
-                let Ok(created_at) = DateTime::parse_from_rfc3339(&created_at_raw)
-                    .map(|dt| dt.with_timezone(&Utc))
+                let Ok(created_at) =
+                    DateTime::parse_from_rfc3339(&created_at_raw).map(|dt| dt.with_timezone(&Utc))
                 else {
                     continue;
                 };
@@ -217,15 +214,15 @@ pub fn build_lanes_from_events(
     lane_map
         .into_values()
         .map(|builder| {
-            let build_cards =
-                |mut events: Vec<AgentProgressEvent>, status: AgentProgressCardStatus| {
-                    events.sort_by_key(|event| std::cmp::Reverse(event.completed_at));
-                    events.truncate(per_column);
-                    events
-                        .into_iter()
-                        .map(|event| event_to_card(event, status))
-                        .collect::<Vec<_>>()
-                };
+            let build_cards = |mut events: Vec<AgentProgressEvent>,
+                               status: AgentProgressCardStatus| {
+                events.sort_by_key(|event| std::cmp::Reverse(event.completed_at));
+                events.truncate(per_column);
+                events
+                    .into_iter()
+                    .map(|event| event_to_card(event, status))
+                    .collect::<Vec<_>>()
+            };
 
             let now_cards = build_cards(builder.now, AgentProgressCardStatus::Now);
             let recent_cards = build_cards(builder.recent, AgentProgressCardStatus::Recent);
@@ -281,10 +278,7 @@ fn classify_event(
     }
 }
 
-fn event_to_card(
-    event: AgentProgressEvent,
-    status: AgentProgressCardStatus,
-) -> AgentProgressCard {
+fn event_to_card(event: AgentProgressEvent, status: AgentProgressCardStatus) -> AgentProgressCard {
     AgentProgressCard {
         id: event.id,
         status,

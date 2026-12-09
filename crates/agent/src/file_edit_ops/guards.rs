@@ -75,7 +75,12 @@ pub(crate) fn protect_runtime_config(path: &Path, runtime_home: &Path) -> Result
             "the managed launcher's update state is operator-owned".to_owned(),
         ));
     }
-    for name in ["config.toml", "config.tmp", "config.lock", "credentials.toml"] {
+    for name in [
+        "config.toml",
+        "config.tmp",
+        "config.lock",
+        "credentials.toml",
+    ] {
         let protected = home.join(name);
         if path == protected
             || protected

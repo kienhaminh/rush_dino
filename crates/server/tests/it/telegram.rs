@@ -239,7 +239,10 @@ async fn per_bot_telegram_connects_pairs_private_dm_and_routes_messages() {
     let saved_creds =
         CredentialsConfig::load_from_path(&home.path().join("credentials.toml")).expect("creds");
     assert_eq!(
-        saved_creds.telegram_bot_tokens.get("main").map(String::as_str),
+        saved_creds
+            .telegram_bot_tokens
+            .get("main")
+            .map(String::as_str),
         Some(VALID_TOKEN)
     );
     let (cred_status, cred_json) = api.call(Method::GET, "/api/credentials", None).await;

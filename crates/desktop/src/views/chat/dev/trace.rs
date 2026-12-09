@@ -7,9 +7,9 @@ use std::time::Duration;
 
 use chrono::{DateTime, Utc};
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Entity, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
-    div, prelude::FluentBuilder as _, px, relative,
+    AnyElement, App, AppContext as _, Context, Entity, FontWeight, InteractiveElement as _,
+    IntoElement, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Window, div, prelude::FluentBuilder as _, px, relative,
 };
 use gpui_component::{
     Disableable as _, IconName, Sizable as _, WindowExt as _, h_flex,
@@ -56,7 +56,12 @@ pub struct TraceBrowser {
 }
 
 /// Opens the browser for `trace_id` in a dialog sized to the window.
-pub fn open_trace(app_state: Entity<AppState>, trace_id: String, window: &mut Window, cx: &mut App) {
+pub fn open_trace(
+    app_state: Entity<AppState>,
+    trace_id: String,
+    window: &mut Window,
+    cx: &mut App,
+) {
     let browser = cx.new(|cx| TraceBrowser::new(app_state, trace_id, cx));
     window.open_dialog(cx, move |d, window, cx| {
         let size = window.viewport_size();
@@ -97,10 +102,14 @@ impl TraceBrowser {
             // Two loops, one per pane; each stops when the dialog (and so this view) is gone.
             cx.spawn(async move |this, cx| {
                 loop {
-                    let Ok(ms) = this.read_with(cx, |b, _| detail_refresh_ms(b.detail.data.as_ref())) else {
+                    let Ok(ms) =
+                        this.read_with(cx, |b, _| detail_refresh_ms(b.detail.data.as_ref()))
+                    else {
                         break;
                     };
-                    cx.background_executor().timer(Duration::from_millis(ms)).await;
+                    cx.background_executor()
+                        .timer(Duration::from_millis(ms))
+                        .await;
                     if this.update(cx, |b, cx| b.load_detail(cx)).is_err() {
                         break;
                     }
@@ -109,7 +118,9 @@ impl TraceBrowser {
             .detach();
             cx.spawn(async move |this, cx| {
                 loop {
-                    cx.background_executor().timer(Duration::from_millis(5_000)).await;
+                    cx.background_executor()
+                        .timer(Duration::from_millis(5_000))
+                        .await;
                     if this.update(cx, |b, cx| b.load_list(cx)).is_err() {
                         break;
                     }
@@ -125,11 +136,21 @@ impl TraceBrowser {
         let Some(f) = super::snapshot::current() else {
             return;
         };
-        self.detail.data = f.get("trace").and_then(|v| serde_json::from_value(v.clone()).ok());
-        self.detail.error = f.get("traceError").and_then(|v| v.as_str()).map(str::to_owned);
-        self.list.data = f.get("traces").and_then(|v| serde_json::from_value(v.clone()).ok());
+        self.detail.data = f
+            .get("trace")
+            .and_then(|v| serde_json::from_value(v.clone()).ok());
+        self.detail.error = f
+            .get("traceError")
+            .and_then(|v| v.as_str())
+            .map(str::to_owned);
+        self.list.data = f
+            .get("traces")
+            .and_then(|v| serde_json::from_value(v.clone()).ok());
         if let Some(label) = f.get("traceFilter").and_then(|v| v.as_str()) {
-            self.filter = SpanFilter::ALL.into_iter().find(|s| s.label() == label).unwrap_or_default();
+            self.filter = SpanFilter::ALL
+                .into_iter()
+                .find(|s| s.label() == label)
+                .unwrap_or_default();
         }
         if let Some(d) = &self.detail.data {
             self.trace_id = d.trace_id.clone();
@@ -155,8 +176,16 @@ impl TraceBrowser {
                 }
                 let first = b.detail.data.is_none();
                 b.detail.finish(sent, result);
-                if first || b.selected.as_ref().is_none_or(|s| b.detail.data.as_ref().is_some_and(|d| d.span(s).is_none())) {
-                    b.selected = b.detail.data.as_ref().and_then(TraceDetail::default_selection);
+                if first
+                    || b.selected
+                        .as_ref()
+                        .is_none_or(|s| b.detail.data.as_ref().is_some_and(|d| d.span(s).is_none()))
+                {
+                    b.selected = b
+                        .detail
+                        .data
+                        .as_ref()
+                        .and_then(TraceDetail::default_selection);
                 }
                 cx.notify();
             },
@@ -168,7 +197,13 @@ impl TraceBrowser {
     }
 
     fn load_list(&mut self, cx: &mut Context<Self>) {
-        let path = traces_path(self.scope, self.status, self.time, self.offset, self.opened_at);
+        let path = traces_path(
+            self.scope,
+            self.status,
+            self.time,
+            self.offset,
+            self.opened_at,
+        );
         let sent = self.list.start();
         let ok = request(
             &self.app_state,
@@ -221,7 +256,11 @@ impl TraceBrowser {
     }
 
     fn page(&mut self, forward: bool, cx: &mut Context<Self>) {
-        self.offset = if forward { self.offset + PAGE } else { self.offset.saturating_sub(PAGE) };
+        self.offset = if forward {
+            self.offset + PAGE
+        } else {
+            self.offset.saturating_sub(PAGE)
+        };
         if !snapshot_mode() {
             self.load_list(cx);
         }
@@ -238,7 +277,13 @@ impl TraceBrowser {
             .items_center()
             .border_b_1()
             .border_color(rush.hair)
-            .child(div().text_size(TYPE_HEADLINE).font_weight(FontWeight::MEDIUM).text_color(rush.text).child("Trace"))
+            .child(
+                div()
+                    .text_size(TYPE_HEADLINE)
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(rush.text)
+                    .child("Trace"),
+            )
             .child(
                 div()
                     .flex_1()
@@ -265,10 +310,12 @@ impl TraceBrowser {
                 &SpanFilter::ALL.map(|f| (f, f.label())),
                 self.filter,
                 rush,
-                move |next, _, cx| entity.update(cx, |b, cx| {
-                    b.filter = next;
-                    cx.notify();
-                }),
+                move |next, _, cx| {
+                    entity.update(cx, |b, cx| {
+                        b.filter = next;
+                        cx.notify();
+                    })
+                },
             ))
             .child(
                 icon_button("trace-refresh")
@@ -304,9 +351,11 @@ impl TraceBrowser {
             .dropdown_menu(move |menu, _, _| {
                 options.iter().fold(menu.min_w(px(200.0)), |menu, o| {
                     let (entity, o) = (entity.clone(), *o);
-                    menu.item(PopupMenuItem::new(label(o)).checked(o == chosen).on_click(move |_, _, cx| {
-                        entity.update(cx, |b, cx| b.set_list_filter(|b| set(b, o), cx))
-                    }))
+                    menu.item(PopupMenuItem::new(label(o)).checked(o == chosen).on_click(
+                        move |_, _, cx| {
+                            entity.update(cx, |b, cx| b.set_list_filter(|b| set(b, o), cx))
+                        },
+                    ))
                 })
             })
             .into_any_element()
@@ -314,9 +363,16 @@ impl TraceBrowser {
 
     fn history(&self, rush: &RushTheme, cx: &mut Context<Self>) -> AnyElement {
         let total = self.list.data.as_ref().map(|l| l.total);
-        let items = self.list.data.as_ref().map(|l| l.items.clone()).unwrap_or_default();
+        let items = self
+            .list
+            .data
+            .as_ref()
+            .map(|l| l.items.clone())
+            .unwrap_or_default();
         let body = match (&self.list.data, &self.list.error) {
-            (None, Some(err)) => error_state("trace-list-retry", err.clone(), rush, cx, |b, cx| b.load_list(cx)),
+            (None, Some(err)) => error_state("trace-list-retry", err.clone(), rush, cx, |b, cx| {
+                b.load_list(cx)
+            }),
             (None, None) => loading_state(rush),
             (Some(_), _) if items.is_empty() => muted(NO_TRACES, rush),
             (Some(_), _) => v_flex()
@@ -358,28 +414,30 @@ impl TraceBrowser {
                 }))
                 .into_any_element(),
         };
-        let pager = total.and_then(|t| pager_label(self.offset, t)).map(|label| {
-            let total = total.unwrap_or_default() as usize;
-            h_flex()
-                .gap_2()
-                .items_center()
-                .justify_between()
-                .child(
-                    secondary_button("trace-prev")
-                        .small()
-                        .label("Previous")
-                        .disabled(self.offset == 0)
-                        .on_click(cx.listener(|b, _, _, cx| b.page(false, cx))),
-                )
-                .child(muted(label, rush))
-                .child(
-                    secondary_button("trace-next")
-                        .small()
-                        .label("Next")
-                        .disabled(self.offset + PAGE >= total)
-                        .on_click(cx.listener(|b, _, _, cx| b.page(true, cx))),
-                )
-        });
+        let pager = total
+            .and_then(|t| pager_label(self.offset, t))
+            .map(|label| {
+                let total = total.unwrap_or_default() as usize;
+                h_flex()
+                    .gap_2()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        secondary_button("trace-prev")
+                            .small()
+                            .label("Previous")
+                            .disabled(self.offset == 0)
+                            .on_click(cx.listener(|b, _, _, cx| b.page(false, cx))),
+                    )
+                    .child(muted(label, rush))
+                    .child(
+                        secondary_button("trace-next")
+                            .small()
+                            .label("Next")
+                            .disabled(self.offset + PAGE >= total)
+                            .on_click(cx.listener(|b, _, _, cx| b.page(true, cx))),
+                    )
+            });
         v_flex()
             .size_full()
             .min_h_0()
@@ -388,21 +446,65 @@ impl TraceBrowser {
             .child(
                 h_flex()
                     .gap_1()
-                    .child(div().text_size(TYPE_SECONDARY).font_weight(FontWeight::MEDIUM).text_color(rush.text).child("Recent traces"))
-                    .when_some(total, |this, t| this.child(muted(super::model::integer(Some(t)), rush))),
+                    .child(
+                        div()
+                            .text_size(TYPE_SECONDARY)
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(rush.text)
+                            .child("Recent traces"),
+                    )
+                    .when_some(total, |this, t| {
+                        this.child(muted(super::model::integer(Some(t)), rush))
+                    }),
             )
-            .child(self.menu("trace-scope", &TraceScope::ALL, self.scope, TraceScope::label, |b, v| b.scope = v, cx))
+            .child(self.menu(
+                "trace-scope",
+                &TraceScope::ALL,
+                self.scope,
+                TraceScope::label,
+                |b, v| b.scope = v,
+                cx,
+            ))
             .child(
                 h_flex()
                     .flex_wrap()
                     .gap_1()
-                    .child(self.menu("trace-status", &StatusFilter::ALL, self.status, StatusFilter::label, |b, v| b.status = v, cx))
-                    .child(self.menu("trace-time", &TimeFilter::ALL, self.time, TimeFilter::label, |b, v| b.time = v, cx)),
+                    .child(self.menu(
+                        "trace-status",
+                        &StatusFilter::ALL,
+                        self.status,
+                        StatusFilter::label,
+                        |b, v| b.status = v,
+                        cx,
+                    ))
+                    .child(self.menu(
+                        "trace-time",
+                        &TimeFilter::ALL,
+                        self.time,
+                        TimeFilter::label,
+                        |b, v| b.time = v,
+                        cx,
+                    )),
             )
-            .when_some(self.list.data.as_ref().and(self.list.error.clone()), |this, err| {
-                this.child(div().text_size(TYPE_MICRO).text_color(rush.danger).child(err))
-            })
-            .child(div().id("trace-history-scroll").flex_1().min_h_0().overflow_y_scrollbar().child(body))
+            .when_some(
+                self.list.data.as_ref().and(self.list.error.clone()),
+                |this, err| {
+                    this.child(
+                        div()
+                            .text_size(TYPE_MICRO)
+                            .text_color(rush.danger)
+                            .child(err),
+                    )
+                },
+            )
+            .child(
+                div()
+                    .id("trace-history-scroll")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scrollbar()
+                    .child(body),
+            )
             .children(pager)
             .into_any_element()
     }
@@ -411,7 +513,9 @@ impl TraceBrowser {
         let detail = match (&self.detail.data, &self.detail.error) {
             (Some(d), _) => d,
             (None, Some(err)) => {
-                return error_state("trace-detail-retry", err.clone(), rush, cx, |b, cx| b.load_detail(cx));
+                return error_state("trace-detail-retry", err.clone(), rush, cx, |b, cx| {
+                    b.load_detail(cx)
+                });
             }
             (None, None) => return loading_state(rush),
         };
@@ -431,7 +535,13 @@ impl TraceBrowser {
                     .gap_2()
                     .items_center()
                     .child(pill(root.status.clone(), status_color(&root.status, rush)))
-                    .child(div().text_size(TYPE_HEADLINE).font_weight(FontWeight::MEDIUM).text_color(rush.text).child(root.name.clone()))
+                    .child(
+                        div()
+                            .text_size(TYPE_HEADLINE)
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(rush.text)
+                            .child(root.name.clone()),
+                    )
                     .child(muted(root.kind.clone(), rush)),
             )
             .child(mono(detail.summary_line(), rush))
@@ -492,8 +602,16 @@ impl TraceBrowser {
                             this.child(
                                 icon_button(SharedString::from(format!("trace-toggle-{i}")))
                                     .xsmall()
-                                    .icon(if collapsed { IconName::ChevronRight } else { IconName::ChevronDown })
-                                    .tooltip(if collapsed { format!("Expand {}", s.name) } else { format!("Collapse {}", s.name) })
+                                    .icon(if collapsed {
+                                        IconName::ChevronRight
+                                    } else {
+                                        IconName::ChevronDown
+                                    })
+                                    .tooltip(if collapsed {
+                                        format!("Expand {}", s.name)
+                                    } else {
+                                        format!("Collapse {}", s.name)
+                                    })
                                     .on_click(cx.listener(move |b, _, _, cx| {
                                         cx.stop_propagation();
                                         if !b.collapsed.remove(&toggle_id) {
@@ -503,7 +621,11 @@ impl TraceBrowser {
                                     })),
                             )
                         }))
-                        .child(gpui_component::Icon::new(icon).size(px(14.0)).text_color(rush.icon))
+                        .child(
+                            gpui_component::Icon::new(icon)
+                                .size(px(14.0))
+                                .text_color(rush.icon),
+                        )
                         .child(
                             div()
                                 .flex_1()
@@ -515,13 +637,24 @@ impl TraceBrowser {
                                 .text_color(rush.text)
                                 .child(s.name.clone()),
                         )
-                        .when(cause.as_deref() == Some(s.span_id.as_str()), |this| this.child(pill("root cause", rush.danger)))
-                        .when_some(s.failure_class.clone(), |this, f| this.child(pill(f, rush.danger)))
+                        .when(cause.as_deref() == Some(s.span_id.as_str()), |this| {
+                            this.child(pill("root cause", rush.danger))
+                        })
+                        .when_some(s.failure_class.clone(), |this, f| {
+                            this.child(pill(f, rush.danger))
+                        })
                         .when(s.failure_class.is_none() && s.status == "running", |this| {
                             this.child(pill("running", status_color("running", rush)))
                         })
                         .when(self.show_tokens, |this| {
-                            this.child(div().w(px(120.0)).flex_shrink_0().whitespace_nowrap().text_right().child(mono(row_tokens(s), rush)))
+                            this.child(
+                                div()
+                                    .w(px(120.0))
+                                    .flex_shrink_0()
+                                    .whitespace_nowrap()
+                                    .text_right()
+                                    .child(mono(row_tokens(s), rush)),
+                            )
                         })
                         .child(
                             div()
@@ -541,7 +674,12 @@ impl TraceBrowser {
                                         .bg(status_color(&s.status, rush)),
                                 ),
                         )
-                        .child(div().w(px(64.0)).text_right().child(mono(trace_duration(s.duration_ms), rush)))
+                        .child(
+                            div()
+                                .w(px(64.0))
+                                .text_right()
+                                .child(mono(trace_duration(s.duration_ms), rush)),
+                        )
                         .into_any_element()
                 }))
                 .into_any_element()
@@ -553,9 +691,21 @@ impl TraceBrowser {
             .p_3()
             .child(summary)
             .when_some(self.detail.error.clone(), |this, err| {
-                this.child(div().text_size(TYPE_MICRO).text_color(rush.danger).child(err))
+                this.child(
+                    div()
+                        .text_size(TYPE_MICRO)
+                        .text_color(rush.danger)
+                        .child(err),
+                )
             })
-            .child(div().id("trace-tree-scroll").flex_1().min_h_0().overflow_y_scrollbar().child(list))
+            .child(
+                div()
+                    .id("trace-tree-scroll")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scrollbar()
+                    .child(list),
+            )
             .into_any_element()
     }
 
@@ -564,9 +714,14 @@ impl TraceBrowser {
             return div().into_any_element();
         };
         let Some(s) = self.selected.as_deref().and_then(|id| detail.span(id)) else {
-            return div().p_3().child(muted("Select a span.", rush)).into_any_element();
+            return div()
+                .p_3()
+                .child(muted("Select a span.", rush))
+                .into_any_element();
         };
-        let is_cause = detail.failure_span().is_some_and(|c| c.span_id == s.span_id);
+        let is_cause = detail
+            .failure_span()
+            .is_some_and(|c| c.span_id == s.span_id);
         v_flex()
             .id("trace-details-scroll")
             .size_full()
@@ -579,31 +734,64 @@ impl TraceBrowser {
                     .gap_1()
                     .child(mono(s.kind.clone(), rush))
                     .when(is_cause, |this| {
-                        this.child(div().font_family(MONO_FONT_FAMILY).text_size(TYPE_MICRO).text_color(rush.danger).child("· root cause"))
+                        this.child(
+                            div()
+                                .font_family(MONO_FONT_FAMILY)
+                                .text_size(TYPE_MICRO)
+                                .text_color(rush.danger)
+                                .child("· root cause"),
+                        )
                     }),
             )
-            .child(div().text_size(TYPE_TITLE).font_weight(FontWeight::MEDIUM).text_color(rush.text).child(s.name.clone()))
+            .child(
+                div()
+                    .text_size(TYPE_TITLE)
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(rush.text)
+                    .child(s.name.clone()),
+            )
             .child(
                 h_flex()
                     .gap_1p5()
                     .child(pill(s.status.clone(), status_color(&s.status, rush)))
-                    .when_some(s.failure_class.clone(), |this, f| this.child(pill(f, rush.danger))),
+                    .when_some(s.failure_class.clone(), |this, f| {
+                        this.child(pill(f, rush.danger))
+                    }),
             )
             .children(detail_sections(s).into_iter().map(|(title, rows)| {
                 v_flex()
                     .gap_1()
-                    .child(div().text_size(TYPE_SECONDARY).font_weight(FontWeight::MEDIUM).text_color(rush.text).child(title))
+                    .child(
+                        div()
+                            .text_size(TYPE_SECONDARY)
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(rush.text)
+                            .child(title),
+                    )
                     .children(rows.into_iter().map(|(label, value)| {
                         h_flex()
                             .items_start()
                             .child(div().w(px(118.0)).flex_shrink_0().child(muted(label, rush)))
-                            .child(div().flex_1().min_w_0().text_size(TYPE_MICRO).text_color(rush.text).child(value))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .text_size(TYPE_MICRO)
+                                    .text_color(rush.text)
+                                    .child(value),
+                            )
                     }))
             }))
             .children(detail_blocks(s).into_iter().map(|(title, text)| {
                 v_flex()
                     .gap_1()
-                    .child(div().text_size(TYPE_SECONDARY).font_weight(FontWeight::MEDIUM).text_color(rush.text).child(title))
+                    .child(
+                        div()
+                            .text_size(TYPE_SECONDARY)
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(rush.text)
+                            .child(title),
+                    )
                     .child(
                         div()
                             .p_2()
@@ -630,23 +818,46 @@ impl Render for TraceBrowser {
         };
         // Narrow: the token column gives way to span names (the detail pane still has them).
         self.show_tokens = width >= 1000.0;
-        v_flex()
-            .size_full()
-            .child(self.header(&rush, cx))
-            .child(
-                h_flex()
-                    .flex_1()
-                    .min_h_0()
-                    .items_start()
-                    .child(div().w(px(left)).h_full().flex_shrink_0().border_r_1().border_color(rush.hair).child(self.history(&rush, cx)))
-                    .child(div().flex_1().min_w_0().h_full().child(self.tree(&rush, cx)))
-                    .child(div().w(px(right)).h_full().flex_shrink_0().border_l_1().border_color(rush.hair).child(self.details(&rush))),
-            )
+        v_flex().size_full().child(self.header(&rush, cx)).child(
+            h_flex()
+                .flex_1()
+                .min_h_0()
+                .items_start()
+                .child(
+                    div()
+                        .w(px(left))
+                        .h_full()
+                        .flex_shrink_0()
+                        .border_r_1()
+                        .border_color(rush.hair)
+                        .child(self.history(&rush, cx)),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .h_full()
+                        .child(self.tree(&rush, cx)),
+                )
+                .child(
+                    div()
+                        .w(px(right))
+                        .h_full()
+                        .flex_shrink_0()
+                        .border_l_1()
+                        .border_color(rush.hair)
+                        .child(self.details(&rush)),
+                ),
+        )
     }
 }
 
 fn muted(text: impl Into<SharedString>, rush: &RushTheme) -> AnyElement {
-    div().text_size(TYPE_MICRO).text_color(rush.text_muted).child(text.into()).into_any_element()
+    div()
+        .text_size(TYPE_MICRO)
+        .text_color(rush.text_muted)
+        .child(text.into())
+        .into_any_element()
 }
 
 fn mono(text: impl Into<SharedString>, rush: &RushTheme) -> AnyElement {
@@ -678,9 +889,20 @@ fn error_state(
     v_flex()
         .p_3()
         .gap_1()
-        .child(div().text_size(TYPE_SECONDARY).font_weight(FontWeight::MEDIUM).text_color(rush.text).child(LOAD_TITLE))
+        .child(
+            div()
+                .text_size(TYPE_SECONDARY)
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(rush.text)
+                .child(LOAD_TITLE),
+        )
         .child(muted(LOAD_HINT, rush))
-        .child(div().text_size(TYPE_MICRO).text_color(rush.danger).child(err))
+        .child(
+            div()
+                .text_size(TYPE_MICRO)
+                .text_color(rush.danger)
+                .child(err),
+        )
         .child(
             h_flex().pt_1().child(
                 secondary_button(id)

@@ -247,14 +247,22 @@ fn render_post(
                         cx,
                     ))
                 })
-                .child(format!("{} · {}", bot_name(&post.author, agents), post.kind_label())),
+                .child(format!(
+                    "{} · {}",
+                    bot_name(&post.author, agents),
+                    post.kind_label()
+                )),
         )
         .child(
             div()
                 .w_full()
                 .text_size(TYPE_SECONDARY)
                 .line_height(relative(1.45))
-                .text_color(if by_room { rush.text_subtle } else { rush.text_muted })
+                .text_color(if by_room {
+                    rush.text_subtle
+                } else {
+                    rush.text_muted
+                })
                 .when(!by_room, |d| d.pl(px(LINE_AVATAR + 4.0)))
                 .child(body),
         )

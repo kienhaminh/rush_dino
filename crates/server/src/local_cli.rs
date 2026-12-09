@@ -183,7 +183,12 @@ pub struct LocalCliCache {
 
 impl LocalCliCache {
     pub fn probe(&self, config: &LocalClisConfig) -> LocalCliProbe {
-        if let Some(entry) = self.cached.read().unwrap_or_else(|e| e.into_inner()).as_ref() {
+        if let Some(entry) = self
+            .cached
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+        {
             if entry.observed_at.elapsed() < LOCAL_CLI_CACHE_TTL && entry.config == *config {
                 return entry.probe.clone();
             }
@@ -192,7 +197,12 @@ impl LocalCliCache {
     }
 
     pub fn detect_all(&self, config: &LocalClisConfig) -> Vec<LocalCliCapability> {
-        if let Some(entry) = self.cached.read().unwrap_or_else(|e| e.into_inner()).as_ref() {
+        if let Some(entry) = self
+            .cached
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+        {
             if entry.observed_at.elapsed() < LOCAL_CLI_CACHE_TTL && entry.config == *config {
                 return entry.capabilities.clone();
             }

@@ -19,14 +19,14 @@ use crate::models::{AgentSummary, InputRequest};
 use crate::state::{AppState, NavSection};
 use crate::theme::RushTheme;
 use crate::views::chat::bot_form::{BotFormValues, build_persist_request, validate_bot_form};
-use crate::views::chat::model_picker::ModelPicker;
-use crate::views::composer::{Composer, ComposerEvent};
 use crate::views::chat::helpers::{INITIAL_VISIBLE_TURNS, OLDER_TURNS_PAGE_SIZE};
 use crate::views::chat::input_requests::RequestDraft;
 use crate::views::chat::inspector::render_inspector;
+use crate::views::chat::model_picker::ModelPicker;
 use crate::views::chat::sidebar::{render_bot_editor_overlay, render_sidebar};
 use crate::views::chat::transcript::{TranscriptCacheKey, TranscriptRow, render_transcript_area};
 use crate::views::chat::turn_cards::build_markdown_style;
+use crate::views::composer::{Composer, ComposerEvent};
 
 pub(crate) struct BotEditorState {
     pub name_input: Entity<InputState>,
@@ -88,8 +88,15 @@ pub struct ChatView {
 impl ChatView {
     pub fn new(app_state: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let search_input = cx.new(|cx| InputState::new(window, cx).placeholder("Search bots…"));
-        let composer =
-            cx.new(|cx| Composer::new(app_state.clone(), "chat-composer", "Message Dino…", window, cx));
+        let composer = cx.new(|cx| {
+            Composer::new(
+                app_state.clone(),
+                "chat-composer",
+                "Message Dino…",
+                window,
+                cx,
+            )
+        });
 
         let last_conversation_id = app_state.read(cx).active_conversation_id.clone();
         let last_message_count = app_state.read(cx).messages.len();
@@ -196,7 +203,13 @@ impl ChatView {
             return style.clone();
         }
         let style = build_markdown_style(rush);
-        self.markdown_style = Some((rush.is_dark, rush.sunken, rush.fill, rush.text, style.clone()));
+        self.markdown_style = Some((
+            rush.is_dark,
+            rush.sunken,
+            rush.fill,
+            rush.text,
+            style.clone(),
+        ));
         style
     }
 
@@ -254,14 +267,16 @@ impl ChatView {
     ) {
         if !self.request_drafts.contains_key(&request.request_id) {
             let draft = RequestDraft::ensure_for_request(request, window, cx);
-            self.request_drafts.insert(request.request_id.clone(), draft);
+            self.request_drafts
+                .insert(request.request_id.clone(), draft);
         }
     }
 
     pub(crate) fn toggle_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.search_open = !self.search_open;
         if self.search_open {
-            self.search_input.update(cx, |input, cx| input.focus(window, cx));
+            self.search_input
+                .update(cx, |input, cx| input.focus(window, cx));
         } else {
             self.search_input
                 .update(cx, |input, cx| input.set_value("", window, cx));
@@ -272,7 +287,8 @@ impl ChatView {
     pub(crate) fn toggle_inspector(&mut self, cx: &mut Context<Self>) {
         self.inspector_open = !self.inspector_open;
         let open = self.inspector_open;
-        self.dev_panel.update(cx, |p, cx| p.set_inspector_open(open, cx));
+        self.dev_panel
+            .update(cx, |p, cx| p.set_inspector_open(open, cx));
         cx.notify();
     }
 
@@ -296,7 +312,8 @@ impl ChatView {
             cx.new(|cx| InputState::new(window, cx).placeholder("QA Reviewer"));
         let description_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("What this bot focuses on"));
-        let model_input = cx.new(|cx| InputState::new(window, cx).placeholder("Connected provider's default"));
+        let model_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Connected provider's default"));
         let system_prompt_input = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .placeholder("System instructions for this bot…")
@@ -387,7 +404,8 @@ impl ChatView {
         if self.creating_chat {
             return;
         }
-        self.composer.update(cx, |composer, cx| composer.cancel_dictation(cx));
+        self.composer
+            .update(cx, |composer, cx| composer.cancel_dictation(cx));
         let Some(api) = self.app_state.read(cx).api.clone() else {
             return;
         };
@@ -437,7 +455,9 @@ impl ChatView {
                 }
             }
         };
-        self.visible_turn_limit = self.visible_turn_limit.saturating_add(OLDER_TURNS_PAGE_SIZE);
+        self.visible_turn_limit = self
+            .visible_turn_limit
+            .saturating_add(OLDER_TURNS_PAGE_SIZE);
         if should_fetch_older {
             self.app_state.update(cx, |s, cx| s.load_older_messages(cx));
         }
@@ -558,7 +578,8 @@ impl ChatView {
 
     fn on_app_state_changed(&mut self, state_entity: &Entity<AppState>, cx: &mut Context<Self>) {
         if state_entity.read(cx).active_conversation_id != self.last_conversation_id {
-            self.composer.update(cx, |composer, cx| composer.cancel_dictation(cx));
+            self.composer
+                .update(cx, |composer, cx| composer.cancel_dictation(cx));
             self.last_conversation_id = state_entity.read(cx).active_conversation_id.clone();
             self.visible_turn_limit = INITIAL_VISIBLE_TURNS;
             self.follow_tail = true;
@@ -613,8 +634,9 @@ impl Render for ChatView {
         };
         if next_placeholder != self.last_composer_placeholder {
             self.last_composer_placeholder = next_placeholder.clone();
-            self.composer
-                .update(cx, |composer, cx| composer.set_placeholder(next_placeholder, window, cx));
+            self.composer.update(cx, |composer, cx| {
+                composer.set_placeholder(next_placeholder, window, cx)
+            });
         }
 
         let sidebar = render_sidebar(self, window, cx);
@@ -626,7 +648,12 @@ impl Render for ChatView {
             .px_6()
             .pt_2()
             .pb_4()
-            .child(div().w_full().max_w(crate::theme::COLUMN_MAX_WIDTH).child(self.composer.clone()));
+            .child(
+                div()
+                    .w_full()
+                    .max_w(crate::theme::COLUMN_MAX_WIDTH)
+                    .child(self.composer.clone()),
+            );
         let inspector = render_inspector(self, window, cx);
         let editor_overlay = render_bot_editor_overlay(self, window, cx);
         let rush = *crate::theme::RushTheme::global(cx);
@@ -644,7 +671,8 @@ impl Render for ChatView {
                             .min_w_0()
                             .h_full()
                             .bg(rush.canvas)
-                            .rounded_tl(crate::theme::RADIUS_WORK).rounded_bl(crate::theme::RADIUS_WORK)
+                            .rounded_tl(crate::theme::RADIUS_WORK)
+                            .rounded_bl(crate::theme::RADIUS_WORK)
                             .child(transcript)
                             .child(composer),
                     )

@@ -1,7 +1,7 @@
 use gpui::{
     Anchor, AnyElement, App, Bounds, Entity, Hsla, InteractiveElement, IntoElement, ParentElement,
-    PathBuilder, Pixels, SharedString, Styled, Window, canvas, div, point, prelude::FluentBuilder as _, px,
-    relative,
+    PathBuilder, Pixels, SharedString, Styled, Window, canvas, div, point,
+    prelude::FluentBuilder as _, px, relative,
 };
 use gpui_component::{
     Icon, Placement,
@@ -17,13 +17,14 @@ use std::f32::consts::TAU;
 use std::rc::Rc;
 
 use crate::brand_logos::render_provider_logo;
-use crate::shell::{rail_top_padding, window_drag};
 use crate::models::{ConversationRun, QuotaWindow, SubscriptionMetrics};
+use crate::shell::{rail_top_padding, window_drag};
 use crate::state::{AppState, NavSection, ServerStatus, SettingsSectionKind};
-use crate::theme::{ActiveRushTheme, RADIUS_MD, RADIUS_PILL, RushTheme, TYPE_MICRO, TYPE_SECONDARY};
+use crate::theme::{
+    ActiveRushTheme, RADIUS_MD, RADIUS_PILL, RushTheme, TYPE_MICRO, TYPE_SECONDARY,
+};
 use crate::views::settings::usage::{
-    QuotaTone, format_remaining_whole, format_reset_timestamp, group_quota_windows,
-    quota_bar_tone,
+    QuotaTone, format_remaining_whole, format_reset_timestamp, group_quota_windows, quota_bar_tone,
 };
 
 /// Outer rail width.
@@ -147,7 +148,7 @@ pub fn render_rail(app_state: &Entity<AppState>, window: &mut Window, cx: &App) 
                     active_section == NavSection::Spaces,
                     None,
                     cx,
-                ))
+                )),
         )
         .child(
             v_flex()
@@ -342,18 +343,21 @@ fn render_subscription_ring(
         .items_center()
         .justify_center()
         .child(
-            HoverCard::new(SharedString::from(format!("rail-quota-card-{}", sub.profile_id)))
-                .anchor(Anchor::LeftCenter)
-                .appearance(false)
-                // The hover layer clips its content by default, which cuts the card's shadow.
-                .map(|mut this| {
-                    let style = this.style();
-                    style.overflow.x = Some(gpui::Overflow::Visible);
-                    style.overflow.y = Some(gpui::Overflow::Visible);
-                    this
-                })
-                .trigger(button)
-                .content(move |_, _, cx| quota_card(&card_sub, ring_center_y.clone(), cx)),
+            HoverCard::new(SharedString::from(format!(
+                "rail-quota-card-{}",
+                sub.profile_id
+            )))
+            .anchor(Anchor::LeftCenter)
+            .appearance(false)
+            // The hover layer clips its content by default, which cuts the card's shadow.
+            .map(|mut this| {
+                let style = this.style();
+                style.overflow.x = Some(gpui::Overflow::Visible);
+                style.overflow.y = Some(gpui::Overflow::Visible);
+                this
+            })
+            .trigger(button)
+            .content(move |_, _, cx| quota_card(&card_sub, ring_center_y.clone(), cx)),
         )
         .into_any_element()
 }
@@ -418,7 +422,9 @@ fn quota_card(
         let mut section = v_flex()
             .w_full()
             .gap(px(10.0))
-            .when(ix > 0, |this| this.pt_3().border_t_1().border_color(rush.hair))
+            .when(ix > 0, |this| {
+                this.pt_3().border_t_1().border_color(rush.hair)
+            })
             .when_some(group.name, |this, name| {
                 this.child(
                     div()
@@ -505,17 +511,26 @@ fn quota_window_row(
                 .rounded(RADIUS_PILL)
                 .bg(rush.selection)
                 .overflow_hidden()
-                .child(div().h_full().w(relative(ratio)).rounded(RADIUS_PILL).bg(tone.color(&rush))),
+                .child(
+                    div()
+                        .h_full()
+                        .w(relative(ratio))
+                        .rounded(RADIUS_PILL)
+                        .bg(tone.color(&rush)),
+                ),
         )
-        .when_some(format_reset_timestamp(window.resets_at.as_deref()), |this, reset| {
-            this.child(
-                div()
-                    .text_size(TYPE_MICRO)
-                    .line_height(px(16.0))
-                    .text_color(rush.text_subtle)
-                    .child(reset),
-            )
-        })
+        .when_some(
+            format_reset_timestamp(window.resets_at.as_deref()),
+            |this, reset| {
+                this.child(
+                    div()
+                        .text_size(TYPE_MICRO)
+                        .line_height(px(16.0))
+                        .text_color(rush.text_subtle)
+                        .child(reset),
+                )
+            },
+        )
         .into_any_element()
 }
 
@@ -523,7 +538,11 @@ fn quota_window_row(
 /// soft shadow and a short drop pulled in at the sides, so the haze stays near the card.
 #[allow(clippy::disallowed_methods)] // Floating quota card elevation exception (`float_ring` + short drop).
 fn quota_card_shadow(rush: &RushTheme) -> Vec<gpui::BoxShadow> {
-    let (near, drop) = if rush.is_dark { (0.3, 0.45) } else { (0.04, 0.12) };
+    let (near, drop) = if rush.is_dark {
+        (0.3, 0.45)
+    } else {
+        (0.04, 0.12)
+    };
     vec![
         gpui::BoxShadow::new(px(0.0), px(0.0), rush.float_ring()).spread_radius(px(1.0)),
         gpui::BoxShadow::new(px(0.0), px(2.0), gpui::black().opacity(near)).blur_radius(px(6.0)),
@@ -551,7 +570,11 @@ fn quota_card_arrow(
             let inset = RADIUS_MD + half;
             let (top, bottom) = (bounds.top() + inset, bounds.bottom() - inset);
             let target = ring_center_y.get().unwrap_or_else(|| bounds.center().y);
-            let mid = if top <= bottom { target.clamp(top, bottom) } else { bounds.center().y };
+            let mid = if top <= bottom {
+                target.clamp(top, bottom)
+            } else {
+                bounds.center().y
+            };
             let triangle = |tip: f32, base: f32, grow: f32, color: Hsla, window: &mut Window| {
                 let mut path = PathBuilder::fill();
                 path.move_to(point(o.x + px(base), mid - half - px(grow)));

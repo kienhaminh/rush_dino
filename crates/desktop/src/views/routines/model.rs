@@ -97,7 +97,11 @@ impl Timezone {
     }
 
     fn from_saved(raw: Option<&str>) -> Self {
-        if raw == Some("UTC") { Self::Utc } else { Self::Local }
+        if raw == Some("UTC") {
+            Self::Utc
+        } else {
+            Self::Local
+        }
     }
 }
 
@@ -278,7 +282,11 @@ impl RoutineDraft {
         let tier = self.model_tier.trim();
         body.insert(
             "modelTier".into(),
-            if tier.is_empty() { Value::Null } else { json!(tier) },
+            if tier.is_empty() {
+                Value::Null
+            } else {
+                json!(tier)
+            },
         );
         Ok(Value::Object(body))
     }

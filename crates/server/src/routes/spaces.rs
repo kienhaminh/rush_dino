@@ -109,7 +109,11 @@ pub async fn add_space(
     let store = store(&state);
     let space = match payload.path {
         Some(path) => store.add(&path, payload.name.as_deref()).await?,
-        None => store.create(payload.name.as_deref().unwrap_or_default()).await?,
+        None => {
+            store
+                .create(payload.name.as_deref().unwrap_or_default())
+                .await?
+        }
     };
     Ok(Json(space))
 }

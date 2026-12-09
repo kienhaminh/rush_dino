@@ -122,12 +122,11 @@ impl CatalogSource for OpenRouterSource {
                 response.status()
             )));
         }
-        let remote: RemoteCatalog = response
-            .json()
-            .await
-            .map_err(|error| {
-                AppError::Provider(format!("Invalid OpenRouter model catalog response: {error}"))
-            })?;
+        let remote: RemoteCatalog = response.json().await.map_err(|error| {
+            AppError::Provider(format!(
+                "Invalid OpenRouter model catalog response: {error}"
+            ))
+        })?;
         let mut models = remote.into_models()?;
         let now = chrono::Utc::now().timestamp();
         let mut free_history = previous

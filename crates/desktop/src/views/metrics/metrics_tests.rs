@@ -45,7 +45,11 @@ fn numbers_read_like_the_web() {
     assert_eq!(money(Some(0.5)), "$0.50");
     assert_eq!(money(Some(0.1234)), "$0.1234");
     assert_eq!(money(Some(1234.5)), "$1,234.50");
-    assert_eq!(compact(Some(999_950.0)), "1M", "rounding up moves to the next unit");
+    assert_eq!(
+        compact(Some(999_950.0)),
+        "1M",
+        "rounding up moves to the next unit"
+    );
     assert_eq!(compact(Some(999.96)), "1K");
     assert_eq!(percent(Some(0.03)), "3%");
     assert_eq!(duration(Some(640.4)), "640 ms");
@@ -56,7 +60,13 @@ fn numbers_read_like_the_web() {
 
 #[test]
 fn a_missing_value_is_unavailable_never_zero() {
-    for text in [number(None), compact(None), money(None), percent(None), duration(None)] {
+    for text in [
+        number(None),
+        compact(None),
+        money(None),
+        percent(None),
+        duration(None),
+    ] {
         assert_eq!(text, UNAVAILABLE);
     }
     let sparse = overview(json!({ "bucketUnit": "day", "totals": { "runs": 0 } }));
@@ -75,7 +85,10 @@ fn a_cost_with_no_priced_request_says_so() {
     let (value, note) = priced_cost(Some(1.2), Some(3.0), 10.0);
     assert_eq!(value, "$1.20");
     assert_eq!(note.as_deref(), Some("3 unpriced"));
-    assert_eq!(priced_cost(Some(0.0), Some(0.0), 0.0), ("$0.00".to_owned(), None));
+    assert_eq!(
+        priced_cost(Some(0.0), Some(0.0), 0.0),
+        ("$0.00".to_owned(), None)
+    );
 }
 
 #[test]
@@ -84,7 +97,10 @@ fn headline_figures_follow_the_web() {
     let kpis = data.kpis();
     assert_eq!(kpis[0].value, "3.6M");
     assert_eq!(kpis[0].detail.as_deref(), Some("3.4M in · 210K out"));
-    assert_eq!(kpis[1].detail.as_deref(), Some("LLM + tools · 3 unpriced tool requests"));
+    assert_eq!(
+        kpis[1].detail.as_deref(),
+        Some("LLM + tools · 3 unpriced tool requests")
+    );
     assert_eq!(kpis[2].detail.as_deref(), Some("Cache hit 59%"));
     assert_eq!(kpis[3].detail.as_deref(), Some("4 failed"));
     assert_eq!(data.secondary()[1].2.as_deref(), Some("3% errors"));
@@ -99,11 +115,16 @@ fn sections_show_only_what_was_measured() {
     let data = full();
     assert!(data.has_token_timeline() && data.has_latency_timeline());
     assert_eq!(data.bucket_labels(), ["11-30"]);
-    let empty = overview(json!({ "bucketUnit": "hour", "totals": { "totalTokens": 0 },
-        "timeline": [{ "bucket": "2026-11-30T14:00", "promptTokens": 0 }] }));
+    let empty = overview(
+        json!({ "bucketUnit": "hour", "totals": { "totalTokens": 0 },
+        "timeline": [{ "bucket": "2026-11-30T14:00", "promptTokens": 0 }] }),
+    );
     assert!(!empty.has_token_measurements() && !empty.has_latency_measurements());
     assert_eq!(empty.bucket_labels(), ["14:00"]);
-    assert!(empty.kpis().iter().all(|k| k.values.is_empty()), "no sparkline of zeros");
+    assert!(
+        empty.kpis().iter().all(|k| k.values.is_empty()),
+        "no sparkline of zeros"
+    );
     let summary_only = overview(json!({ "totals": { "totalTokens": 5 } }));
     assert!(summary_only.has_token_measurements() && !summary_only.has_token_timeline());
 }
@@ -129,7 +150,10 @@ fn the_route_carries_range_and_minutes_east() {
     assert_eq!(MetricsRange::default(), MetricsRange::Week);
     assert_eq!(tz_offset_minutes(7 * 3600), 420, "UTC+7 is 420 east");
     assert_eq!(tz_offset_minutes(-5 * 3600), -300);
-    assert_eq!(metrics_path(MetricsRange::Day, 420), "/api/metrics?range=24h&tzOffsetMinutes=420");
+    assert_eq!(
+        metrics_path(MetricsRange::Day, 420),
+        "/api/metrics?range=24h&tzOffsetMinutes=420"
+    );
 }
 
 #[test]
@@ -153,7 +177,11 @@ fn a_range_change_keeps_figures_until_the_new_answer_lands() {
     assert_eq!(state.data, Some(full()), "a stale answer never redraws");
     assert!(state.loading);
     state.finish(day_to_month, Err("HTTP 502".into()));
-    assert_eq!(state.data, Some(full()), "a failed refresh keeps the figures");
+    assert_eq!(
+        state.data,
+        Some(full()),
+        "a failed refresh keeps the figures"
+    );
     assert_eq!(state.error.as_deref(), Some("HTTP 502"));
     assert!(!state.loading);
 }
@@ -162,16 +190,28 @@ fn a_range_change_keeps_figures_until_the_new_answer_lands() {
 fn a_tab_reloads_only_for_a_new_request() {
     use super::model::Slot;
     let mut tab: Slot<u8> = Slot::default();
-    assert!(tab.needs("cache?range=7d", false), "never loaded (e.g. Developer mode turned on later)");
+    assert!(
+        tab.needs("cache?range=7d", false),
+        "never loaded (e.g. Developer mode turned on later)"
+    );
     tab.key = "cache?range=7d".into();
     let sent = tab.start();
     tab.finish(sent, Ok(1));
-    assert!(!tab.needs("cache?range=7d", false), "same request keeps what is shown");
-    assert!(tab.needs("cache?range=30d", false), "range changed while the tab was hidden");
+    assert!(
+        !tab.needs("cache?range=7d", false),
+        "same request keeps what is shown"
+    );
+    assert!(
+        tab.needs("cache?range=30d", false),
+        "range changed while the tab was hidden"
+    );
     assert!(tab.needs("cache?range=7d", true), "Refresh");
     let sent = tab.start();
     tab.finish(sent, Err("HTTP 500".into()));
-    assert!(!tab.needs("cache?range=7d", false), "a failed read waits for Try again");
+    assert!(
+        !tab.needs("cache?range=7d", false),
+        "a failed read waits for Try again"
+    );
 }
 
 #[test]
@@ -192,8 +232,14 @@ fn chart_axes_and_hover_cards_read_values() {
     assert_eq!(nice_max(1_700_000.0), 2_000_000.0);
     assert_eq!(nice_max(4.2), 5.0);
     let b = &full().timeline[0];
-    assert_eq!(token_tooltip("11-30", b), "11-30\nCached input 100\nInput 0\nOutput 20");
-    assert_eq!(latency_tooltip("11-30", b), "11-30\nFull response 900 ms\nFirst token —");
+    assert_eq!(
+        token_tooltip("11-30", b),
+        "11-30\nCached input 100\nInput 0\nOutput 20"
+    );
+    assert_eq!(
+        latency_tooltip("11-30", b),
+        "11-30\nFull response 900 ms\nFirst token —"
+    );
 }
 
 #[test]

@@ -123,10 +123,8 @@ fn has_unquoted_background_ampersand(command: &str) -> bool {
             (None, b'&') => {
                 let prev = i.checked_sub(1).and_then(|p| bytes.get(p).copied());
                 let next = bytes.get(i + 1).copied();
-                let non_background_op = matches!(
-                    prev,
-                    Some(b'&' | b'>' | b'<' | b'|')
-                ) || matches!(next, Some(b'&' | b'>'));
+                let non_background_op = matches!(prev, Some(b'&' | b'>' | b'<' | b'|'))
+                    || matches!(next, Some(b'&' | b'>'));
                 if !non_background_op {
                     return true;
                 }

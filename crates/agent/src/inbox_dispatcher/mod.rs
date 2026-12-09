@@ -10,8 +10,7 @@ use std::{
 use tokio::time;
 
 use crate::{
-    agent_message_store::AgentMessageStore,
-    agent_task_memory::AgentTaskMemory,
+    agent_message_store::AgentMessageStore, agent_task_memory::AgentTaskMemory,
     engine::turn_runner::AgentTurnCtx,
 };
 use rushdino_common::{AppError, Result};
@@ -170,7 +169,10 @@ impl InboxDispatcher {
                     if let Err(error) = self.tick_agent_loops().await {
                         tracing::warn!(%error, "agent loops heartbeat tick error");
                     }
-                    if let Err(error) = crate::team_room::Rooms::new(self.store.clone()).tick().await {
+                    if let Err(error) = crate::team_room::Rooms::new(self.store.clone())
+                        .tick()
+                        .await
+                    {
                         tracing::warn!(%error, "team rooms heartbeat tick error");
                     }
                 }

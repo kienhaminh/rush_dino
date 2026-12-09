@@ -25,7 +25,11 @@ const LOCAL_HEALTH_TIMEOUT: Duration = Duration::from_millis(500);
 const REMOTE_HEALTH_TIMEOUT: Duration = Duration::from_millis(3000);
 /// The server binary's file name: `rushdino`, or `rushdino.exe` on Windows, where the desktop
 /// ships beside it.
-pub const SERVER_BINARY_NAME: &str = if cfg!(windows) { "rushdino.exe" } else { "rushdino" };
+pub const SERVER_BINARY_NAME: &str = if cfg!(windows) {
+    "rushdino.exe"
+} else {
+    "rushdino"
+};
 /// Opts the launched server into watching its stdin as the desktop's lifeline.
 const PARENT_LIFELINE_ENV: &str = "RUSHDINO_PARENT_LIFELINE";
 
@@ -172,7 +176,8 @@ impl BackendProcess {
                     if let Ok(health) = resp.json::<HealthResponse>().await {
                         return Ok(health);
                     }
-                    last_err = format!("Server at {health_url} returned an unreadable health payload.");
+                    last_err =
+                        format!("Server at {health_url} returned an unreadable health payload.");
                 }
                 Ok(resp) if resp.status() == reqwest::StatusCode::FORBIDDEN => {
                     bail!(
@@ -184,7 +189,10 @@ impl BackendProcess {
                     );
                 }
                 Ok(resp) => {
-                    last_err = format!("Server returned HTTP {} at {health_url}.", resp.status().as_u16());
+                    last_err = format!(
+                        "Server returned HTTP {} at {health_url}.",
+                        resp.status().as_u16()
+                    );
                 }
                 Err(err) => {
                     last_err = pairing::format_connection_error(base_url, &err.to_string());
@@ -208,7 +216,9 @@ impl BackendProcess {
             .header(reqwest::header::AUTHORIZATION, auth)
             .send()
             .await
-            .map_err(|err| anyhow::anyhow!(pairing::format_connection_error(base_url, &err.to_string())))?;
+            .map_err(|err| {
+                anyhow::anyhow!(pairing::format_connection_error(base_url, &err.to_string()))
+            })?;
 
         let status = resp.status();
         if status.is_success() {

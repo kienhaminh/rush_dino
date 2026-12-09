@@ -151,7 +151,8 @@ async fn subscriptions_report_remote_quota_cache_failures_and_account_changes() 
     let (app, state) =
         support::build_test_app_with_state(home.path(), config, credentials.clone()).await;
     let base = support::signed::serve(app).await;
-    let _refresh = state.spawn_subscription_refresh_for_tests(std::time::Duration::from_millis(250));
+    let _refresh =
+        state.spawn_subscription_refresh_for_tests(std::time::Duration::from_millis(250));
     wait_for_background_snapshot(&state, &mock, 1).await;
     let initial = report(&base).await;
     let usage = provider_usage(&base).await;

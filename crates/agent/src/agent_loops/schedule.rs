@@ -169,8 +169,7 @@ pub fn is_quiet_reply(content: &str) -> bool {
         return true;
     }
     let normalized = trimmed.trim_matches('`').trim();
-    normalized.eq_ignore_ascii_case("[NO_UPDATE]")
-        || normalized.eq_ignore_ascii_case("NO_UPDATE")
+    normalized.eq_ignore_ascii_case("[NO_UPDATE]") || normalized.eq_ignore_ascii_case("NO_UPDATE")
 }
 
 impl CronSchedule {

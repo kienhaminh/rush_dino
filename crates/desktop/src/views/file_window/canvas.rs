@@ -6,21 +6,24 @@
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement, ObjectFit, ParentElement as _,
-    StatefulInteractiveElement as _, Styled as _, StyledImage as _, div, img, prelude::FluentBuilder as _, px,
-    white,
+    AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement, ObjectFit,
+    ParentElement as _, StatefulInteractiveElement as _, Styled as _, StyledImage as _, div, img,
+    prelude::FluentBuilder as _, px, white,
 };
 use gpui_component::{Icon, h_flex, v_flex};
 use gpui_kit_assets::IconName as KitIcon;
 
 use super::{FileWindow, piece_id, spawn_api};
-use gpui::Window;
 use crate::client::ApiError;
 use crate::models::canvas::{
-    CanvasFrame, FrameContent, FrameImage, FrameKind, Layer, LayerKind, MAX_FRAME_BYTES, ZOOM_LEVELS, find_layer,
-    frame_key, key_path, parse_frame,
+    CanvasFrame, FrameContent, FrameImage, FrameKind, Layer, LayerKind, MAX_FRAME_BYTES,
+    ZOOM_LEVELS, find_layer, frame_key, key_path, parse_frame,
 };
-use crate::theme::{RADIUS_CONTROL_SM, RADIUS_SM, RADIUS_XS, RushTheme, TYPE_BODY, TYPE_EYEBROW, TYPE_MICRO, TYPE_SECONDARY};
+use crate::theme::{
+    RADIUS_CONTROL_SM, RADIUS_SM, RADIUS_XS, RushTheme, TYPE_BODY, TYPE_EYEBROW, TYPE_MICRO,
+    TYPE_SECONDARY,
+};
+use gpui::Window;
 
 /// How long one frame may take to draw before it shows as failed.
 const DRAW_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
@@ -34,21 +37,26 @@ impl FileWindow {
     pub(super) fn load_canvas(&mut self, cx: &mut Context<Self>) {
         let Some(api) = self.api(cx) else { return };
         let (id, path) = (self.space_id.clone(), self.path.clone());
-        spawn_api(&self.app_state, cx, async move { api.space_canvas(&id, &path).await }, |this, result, cx| {
-            let canvas = &mut this.canvas;
-            match result {
-                Ok(detail) => {
-                    // Frames no longer listed are dropped; changed ones are read and drawn again.
-                    let added = canvas.apply_detail(detail);
-                    this.note_new_frames(added);
-                    this.load_frames(cx);
+        spawn_api(
+            &self.app_state,
+            cx,
+            async move { api.space_canvas(&id, &path).await },
+            |this, result, cx| {
+                let canvas = &mut this.canvas;
+                match result {
+                    Ok(detail) => {
+                        // Frames no longer listed are dropped; changed ones are read and drawn again.
+                        let added = canvas.apply_detail(detail);
+                        this.note_new_frames(added);
+                        this.load_frames(cx);
+                    }
+                    // A reread that fails keeps the canvas shown.
+                    Err(_) if canvas.detail.is_some() => {}
+                    Err(err) => canvas.error = Some(err.message),
                 }
-                // A reread that fails keeps the canvas shown.
-                Err(_) if canvas.detail.is_some() => {}
-                Err(err) => canvas.error = Some(err.message),
-            }
-            this.sync_composer(cx);
-        });
+                this.sync_composer(cx);
+            },
+        );
     }
 
     /// Reads the shown page's frames that are not read yet; frames over 2 MB are never read.
@@ -58,18 +66,36 @@ impl FileWindow {
         let wanted: Vec<CanvasFrame> = canvas
             .page()
             .map(|p| {
-                p.frames.iter().filter(|f| f.bytes <= MAX_FRAME_BYTES && !canvas.frames.contains_key(&frame_key(f))).cloned().collect()
+                p.frames
+                    .iter()
+                    .filter(|f| {
+                        f.bytes <= MAX_FRAME_BYTES && !canvas.frames.contains_key(&frame_key(f))
+                    })
+                    .cloned()
+                    .collect()
             })
             .unwrap_or_default();
         for frame in wanted {
             let key = frame_key(&frame);
-            self.canvas.frames.insert(key.clone(), FrameContent::Loading);
-            let (api, id, path, kind) = (api.clone(), self.space_id.clone(), frame.path.clone(), frame.kind);
+            self.canvas
+                .frames
+                .insert(key.clone(), FrameContent::Loading);
+            let (api, id, path, kind) = (
+                api.clone(),
+                self.space_id.clone(),
+                frame.path.clone(),
+                frame.kind,
+            );
             spawn_api(
                 &self.app_state,
                 cx,
                 async move {
-                    let content = api.space_read_file(&id, &path).await?.file.content.unwrap_or_default();
+                    let content = api
+                        .space_read_file(&id, &path)
+                        .await?
+                        .file
+                        .content
+                        .unwrap_or_default();
                     let parsed = parse_frame(&content, kind);
                     Ok::<_, ApiError>((content, parsed))
                 },
@@ -102,11 +128,15 @@ impl FileWindow {
                 return None;
             }
             match canvas.frames.get(&key) {
-                Some(FrameContent::Ready { content, .. }) => Some((key, placed.frame.kind, content.clone(), placed.size)),
+                Some(FrameContent::Ready { content, .. }) => {
+                    Some((key, placed.frame.kind, content.clone(), placed.size))
+                }
                 _ => None,
             }
         });
-        let Some((key, kind, content, size)) = next else { return };
+        let Some((key, kind, content, size)) = next else {
+            return;
+        };
         canvas.drawing = true;
         canvas.images.insert(key.clone(), FrameImage::Drawing);
         let html = match kind {
@@ -119,8 +149,12 @@ impl FileWindow {
             let timeout = cx.background_executor().timer(DRAW_TIMEOUT);
             let result = match futures::future::select(drawn, timeout).await {
                 futures::future::Either::Left((Ok(result), _)) => result,
-                futures::future::Either::Left((Err(_), _)) => Err("The frame could not be drawn.".to_owned()),
-                futures::future::Either::Right(_) => Err("The frame took too long to draw.".to_owned()),
+                futures::future::Either::Left((Err(_), _)) => {
+                    Err("The frame could not be drawn.".to_owned())
+                }
+                futures::future::Either::Right(_) => {
+                    Err("The frame took too long to draw.".to_owned())
+                }
             };
             let _ = this.update(cx, |this, cx| {
                 let canvas = &mut this.canvas;
@@ -128,7 +162,10 @@ impl FileWindow {
                 if matches!(canvas.images.get(&key), Some(FrameImage::Drawing)) {
                     canvas.stale_images.remove(key_path(&key));
                     let image = match result {
-                        Ok(png) => FrameImage::Ready(Arc::new(gpui::Image::from_bytes(gpui::ImageFormat::Png, png))),
+                        Ok(png) => FrameImage::Ready(Arc::new(gpui::Image::from_bytes(
+                            gpui::ImageFormat::Png,
+                            png,
+                        ))),
                         Err(err) => FrameImage::Failed(err),
                     };
                     canvas.images.insert(key, image);
@@ -161,19 +198,41 @@ impl FileWindow {
 
     fn step_zoom(&mut self, cx: &mut Context<Self>) {
         let zoom = self.canvas.zoom();
-        let next = ZOOM_LEVELS.iter().copied().find(|z| *z > zoom + 0.001).unwrap_or(ZOOM_LEVELS[0]);
+        let next = ZOOM_LEVELS
+            .iter()
+            .copied()
+            .find(|z| *z > zoom + 0.001)
+            .unwrap_or(ZOOM_LEVELS[0]);
         self.canvas.zoom = next;
         cx.notify();
     }
 
-    pub(super) fn render_canvas(&mut self, rush: RushTheme, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_canvas(
+        &mut self,
+        rush: RushTheme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let placed = self.canvas.placed();
         let zoom = self.canvas.zoom() as f32;
-        let cursors = self.render_cursors(&placed, (MARGIN, MARGIN + LABEL_SPACE), zoom, rush, window, cx);
+        let cursors = self.render_cursors(
+            &placed,
+            (MARGIN, MARGIN + LABEL_SPACE),
+            zoom,
+            rush,
+            window,
+            cx,
+        );
         h_flex()
             .size_full()
             .child(self.render_canvas_sidebar(rush, cx))
-            .child(div().flex_1().min_w_0().h_full().child(self.render_board(cursors, rush, cx)))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .child(self.render_board(cursors, rush, cx)),
+            )
             .into_any_element()
     }
 
@@ -181,26 +240,53 @@ impl FileWindow {
         let canvas = &self.canvas;
         let shown = canvas.page().map(|p| p.folder.clone());
         let section_label = |text: &'static str| {
-            div().h(px(28.0)).mt(px(6.0)).px_2().flex().items_center().text_size(TYPE_SECONDARY).text_color(rush.text_subtle).child(text)
+            div()
+                .h(px(28.0))
+                .mt(px(6.0))
+                .px_2()
+                .flex()
+                .items_center()
+                .text_size(TYPE_SECONDARY)
+                .text_color(rush.text_subtle)
+                .child(text)
         };
-        let pages = canvas.detail.as_ref().map(|d| d.pages.clone()).unwrap_or_default();
+        let pages = canvas
+            .detail
+            .as_ref()
+            .map(|d| d.pages.clone())
+            .unwrap_or_default();
         let page_rows = pages.into_iter().enumerate().map(|(ix, page)| {
             let active = shown.as_deref() == Some(page.folder.as_str());
             let folder = page.folder.clone();
-            row(piece_id("canvas-page", ix), KitIcon::Hash, page.name.clone(), RowKind::Page, active, rush)
-                .on_click(cx.listener(move |this, _, _, cx| this.select_page(folder.clone(), cx)))
+            row(
+                piece_id("canvas-page", ix),
+                KitIcon::Hash,
+                page.name.clone(),
+                RowKind::Page,
+                active,
+                rush,
+            )
+            .on_click(cx.listener(move |this, _, _, cx| this.select_page(folder.clone(), cx)))
         });
         let mut layer_rows: Vec<AnyElement> = Vec::new();
         for (fx, placed) in canvas.placed().into_iter().enumerate() {
             let path = placed.frame.path.clone();
-            let frame_active = canvas.selected_frame.as_deref() == Some(path.as_str()) && canvas.selected_layer.is_none();
+            let frame_active = canvas.selected_frame.as_deref() == Some(path.as_str())
+                && canvas.selected_layer.is_none();
             layer_rows.push(
-                row(piece_id("canvas-frame", fx), KitIcon::Hash, placed.frame.name.clone(), RowKind::Layer(0), frame_active, rush)
-                    .on_click(cx.listener({
-                        let path = path.clone();
-                        move |this, _, _, cx| this.select_frame(Some(path.clone()), cx)
-                    }))
-                    .into_any_element(),
+                row(
+                    piece_id("canvas-frame", fx),
+                    KitIcon::Hash,
+                    placed.frame.name.clone(),
+                    RowKind::Layer(0),
+                    frame_active,
+                    rush,
+                )
+                .on_click(cx.listener({
+                    let path = path.clone();
+                    move |this, _, _, cx| this.select_frame(Some(path.clone()), cx)
+                }))
+                .into_any_element(),
             );
             if canvas.selected_frame.as_deref() != Some(path.as_str()) {
                 continue;
@@ -212,9 +298,18 @@ impl FileWindow {
                     let active = canvas.selected_layer.as_deref() == Some(layer.id.as_str());
                     let (path, id) = (path.clone(), layer.id.clone());
                     layer_rows.push(
-                        row(piece_id(&format!("canvas-layer-{fx}"), lx), layer_icon(layer.kind), layer.name.clone(), RowKind::Layer(depth), active, rush)
-                            .on_click(cx.listener(move |this, _, _, cx| this.select_layer(path.clone(), id.clone(), cx)))
-                            .into_any_element(),
+                        row(
+                            piece_id(&format!("canvas-layer-{fx}"), lx),
+                            layer_icon(layer.kind),
+                            layer.name.clone(),
+                            RowKind::Layer(depth),
+                            active,
+                            rush,
+                        )
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.select_layer(path.clone(), id.clone(), cx)
+                        }))
+                        .into_any_element(),
                     );
                 }
             }
@@ -237,7 +332,12 @@ impl FileWindow {
     }
 
     /// The page's frames on the dotted board, with the bots' `cursors` over them.
-    fn render_board(&self, cursors: Vec<AnyElement>, rush: RushTheme, cx: &mut Context<Self>) -> AnyElement {
+    fn render_board(
+        &self,
+        cursors: Vec<AnyElement>,
+        rush: RushTheme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let canvas = &self.canvas;
         let zoom = canvas.zoom() as f32;
         let placed = canvas.placed();
@@ -245,7 +345,11 @@ impl FileWindow {
         let layer_box = selected.as_ref().and_then(|path| {
             let frame = placed.iter().find(|p| &p.frame.path == path)?;
             let id = canvas.selected_layer.as_ref()?;
-            Some(find_layer(&canvas.parsed(&frame.frame)?.layers, id)?.props.clone())
+            Some(
+                find_layer(&canvas.parsed(&frame.frame)?.layers, id)?
+                    .props
+                    .clone(),
+            )
         });
         let mut cursors = Some(cursors);
         let body = if placed.is_empty() {
@@ -268,8 +372,20 @@ impl FileWindow {
                 .children(cursors.take().unwrap_or_default())
                 .into_any_element()
         } else {
-            let width = placed.iter().map(|p| (p.x + p.size.width) as f32).fold(0.0, f32::max) * zoom + MARGIN * 2.0;
-            let height = placed.iter().map(|p| (p.y + p.size.height) as f32).fold(0.0, f32::max) * zoom + MARGIN * 2.0 + LABEL_SPACE + 4.0;
+            let width = placed
+                .iter()
+                .map(|p| (p.x + p.size.width) as f32)
+                .fold(0.0, f32::max)
+                * zoom
+                + MARGIN * 2.0;
+            let height = placed
+                .iter()
+                .map(|p| (p.y + p.size.height) as f32)
+                .fold(0.0, f32::max)
+                * zoom
+                + MARGIN * 2.0
+                + LABEL_SPACE
+                + 4.0;
             let mut children: Vec<AnyElement> = Vec::new();
             for (ix, p) in placed.iter().enumerate() {
                 let key = frame_key(&p.frame);
@@ -277,11 +393,17 @@ impl FileWindow {
                     Err("Over 2 MB, not drawn".to_owned())
                 } else {
                     match (canvas.frames.get(&key), canvas.images.get(&key)) {
-                        (Some(FrameContent::Failed), _) => Err("This frame cannot be read".to_owned()),
+                        (Some(FrameContent::Failed), _) => {
+                            Err("This frame cannot be read".to_owned())
+                        }
                         (_, Some(FrameImage::Ready(image))) => Ok(image.clone()),
                         (_, Some(FrameImage::Failed(err))) => Err(err.clone()),
                         // A changed frame keeps its old drawing until the new one is ready.
-                        _ => canvas.stale_images.get(&p.frame.path).cloned().ok_or_else(|| "Loading…".to_owned()),
+                        _ => canvas
+                            .stale_images
+                            .get(&p.frame.path)
+                            .cloned()
+                            .ok_or_else(|| "Loading…".to_owned()),
                     }
                 };
                 let is_selected = selected.as_deref() == Some(p.frame.path.as_str());
@@ -298,7 +420,11 @@ impl FileWindow {
                         .text_size(TYPE_MICRO)
                         .whitespace_nowrap()
                         .cursor_pointer()
-                        .text_color(if is_selected { rush.accent_text } else { rush.text_subtle })
+                        .text_color(if is_selected {
+                            rush.accent_text
+                        } else {
+                            rush.text_subtle
+                        })
                         .on_click(cx.listener({
                             let path = path.clone();
                             move |this, _, _, cx| {
@@ -310,7 +436,10 @@ impl FileWindow {
                         .into_any_element(),
                 );
                 let content = match shown {
-                    Ok(image) => img(image).size_full().object_fit(ObjectFit::Fill).into_any_element(),
+                    Ok(image) => img(image)
+                        .size_full()
+                        .object_fit(ObjectFit::Fill)
+                        .into_any_element(),
                     Err(note) => div()
                         .size_full()
                         .flex()
@@ -341,10 +470,20 @@ impl FileWindow {
                         .child(content)
                         .into_any_element(),
                 );
-                let boxed = layer_box.as_ref().filter(|_| is_selected).and_then(|b| Some((b.x?, b.y?, b.width?, b.height?)));
-                let outline = boxed.or(is_selected.then_some((0.0, 0.0, p.size.width, p.size.height)));
+                let boxed = layer_box
+                    .as_ref()
+                    .filter(|_| is_selected)
+                    .and_then(|b| Some((b.x?, b.y?, b.width?, b.height?)));
+                let outline =
+                    boxed.or(is_selected.then_some((0.0, 0.0, p.size.width, p.size.height)));
                 if let Some((x, y, bw, bh)) = outline {
-                    children.extend(selection(left, top, (x as f32, y as f32, bw as f32, bh as f32), zoom, rush));
+                    children.extend(selection(
+                        left,
+                        top,
+                        (x as f32, y as f32, bw as f32, bh as f32),
+                        zoom,
+                        rush,
+                    ));
                 }
             }
             div()
@@ -352,7 +491,14 @@ impl FileWindow {
                 .size_full()
                 .overflow_scroll()
                 .on_click(cx.listener(|this, _, _, cx| this.select_frame(None, cx)))
-                .child(div().relative().w(px(width)).h(px(height)).children(children).children(cursors.take().unwrap_or_default()))
+                .child(
+                    div()
+                        .relative()
+                        .w(px(width))
+                        .h(px(height))
+                        .children(children)
+                        .children(cursors.take().unwrap_or_default()),
+                )
                 .into_any_element()
         };
         div()
@@ -400,7 +546,13 @@ fn row(
     active: bool,
     rush: RushTheme,
 ) -> gpui::Stateful<gpui::Div> {
-    let base = div().id(id).pr_2().flex().items_center().rounded(RADIUS_SM).cursor_pointer();
+    let base = div()
+        .id(id)
+        .pr_2()
+        .flex()
+        .items_center()
+        .rounded(RADIUS_SM)
+        .cursor_pointer();
     match kind {
         RowKind::Page => base
             .h(px(30.0))
@@ -417,9 +569,18 @@ fn row(
             .pl(px(8.0 + depth as f32 * 16.0))
             .gap_2()
             .text_size(TYPE_SECONDARY)
-            .when(active, |this| this.bg(rush.accent_surface).text_color(rush.accent_text))
-            .when(!active, |this| this.text_color(rush.text_muted).hover(|s| s.bg(rush.fill).text_color(rush.text)))
-            .child(Icon::new(icon).size(px(13.0)).text_color(if active { rush.accent_text } else { rush.icon }))
+            .when(active, |this| {
+                this.bg(rush.accent_surface).text_color(rush.accent_text)
+            })
+            .when(!active, |this| {
+                this.text_color(rush.text_muted)
+                    .hover(|s| s.bg(rush.fill).text_color(rush.text))
+            })
+            .child(Icon::new(icon).size(px(13.0)).text_color(if active {
+                rush.accent_text
+            } else {
+                rush.icon
+            }))
             .child(div().flex_1().min_w_0().truncate().child(label)),
     }
 }
@@ -443,13 +604,35 @@ fn flatten<'a>(layers: &'a [Layer], depth: usize, out: &mut Vec<(usize, &'a Laye
 }
 
 /// The ring, its corner handles and the "W × H" badge around a frame or a layer's declared box.
-fn selection(left: f32, top: f32, (x, y, w, h): (f32, f32, f32, f32), zoom: f32, rush: RushTheme) -> Vec<AnyElement> {
+fn selection(
+    left: f32,
+    top: f32,
+    (x, y, w, h): (f32, f32, f32, f32),
+    zoom: f32,
+    rush: RushTheme,
+) -> Vec<AnyElement> {
     let (l, t, w2, h2) = (left + x * zoom, top + y * zoom, w * zoom, h * zoom);
     let handle = |hx: f32, hy: f32| {
-        div().absolute().left(px(hx - 4.0)).top(px(hy - 4.0)).size(px(7.0)).bg(white()).border_2().border_color(rush.accent).into_any_element()
+        div()
+            .absolute()
+            .left(px(hx - 4.0))
+            .top(px(hy - 4.0))
+            .size(px(7.0))
+            .bg(white())
+            .border_2()
+            .border_color(rush.accent)
+            .into_any_element()
     };
     vec![
-        div().absolute().left(px(l - 1.0)).top(px(t - 1.0)).w(px(w2 + 2.0)).h(px(h2 + 2.0)).border_2().border_color(rush.accent).into_any_element(),
+        div()
+            .absolute()
+            .left(px(l - 1.0))
+            .top(px(t - 1.0))
+            .w(px(w2 + 2.0))
+            .h(px(h2 + 2.0))
+            .border_2()
+            .border_color(rush.accent)
+            .into_any_element(),
         handle(l, t),
         handle(l + w2, t),
         handle(l, t + h2),

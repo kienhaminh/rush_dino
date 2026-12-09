@@ -80,13 +80,13 @@ impl Composer {
             match caps_result {
                 Ok(Ok(caps)) if caps.available => {}
                 Ok(Ok(caps)) => {
-                    let message = caps
-                        .reason
-                        .filter(|r| !r.trim().is_empty())
-                        .unwrap_or_else(|| {
-                            "Connect OpenAI in Settings and install Codex CLI to use dictation."
-                                .to_owned()
-                        });
+                    let message =
+                        caps.reason
+                            .filter(|r| !r.trim().is_empty())
+                            .unwrap_or_else(|| {
+                                "Connect OpenAI in Settings and install Codex CLI to use dictation."
+                                    .to_owned()
+                            });
                     let _ = view.update(cx, |this, cx| this.fail_dictation(nonce, message, cx));
                     return;
                 }
@@ -320,5 +320,4 @@ impl Composer {
         self.dictation_error = Some(message);
         cx.notify();
     }
-
 }

@@ -175,7 +175,10 @@ pub fn group_messages_into_turns(messages: &[ChatMessage]) -> Vec<TranscriptTurn
 }
 
 /// Returns `(hidden_count, visible_slice)` for transcript windowing.
-pub fn paginate_turns(turns: &[TranscriptTurn], visible_limit: usize) -> (usize, &[TranscriptTurn]) {
+pub fn paginate_turns(
+    turns: &[TranscriptTurn],
+    visible_limit: usize,
+) -> (usize, &[TranscriptTurn]) {
     if turns.len() <= visible_limit {
         (0, turns)
     } else {

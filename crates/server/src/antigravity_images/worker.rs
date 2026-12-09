@@ -68,7 +68,10 @@ pub(super) async fn generate(
     let app_data = scratch.mkdir("home/.gemini/antigravity-cli")?;
     let assets = scratch.mkdir("workspace/.agents")?;
     scratch.mkdir("workspace/.agents/agents")?;
-    scratch.write_secret_file("home/.gemini/antigravity-cli/antigravity-oauth-token", &token)?;
+    scratch.write_secret_file(
+        "home/.gemini/antigravity-cli/antigravity-oauth-token",
+        &token,
+    )?;
     fs::write(
         app_data.join("settings.json"),
         json!({"toolPermission":"strict", "enableTerminalSandbox":true, "enableTelemetry":false, "useG1Credits":false}).to_string(),

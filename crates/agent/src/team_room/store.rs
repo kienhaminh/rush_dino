@@ -66,10 +66,12 @@ pub(super) async fn insert_room(pool: &SqlitePool, room: &Room) -> Result<()> {
 }
 
 pub(super) async fn get_room(pool: &SqlitePool, id: &str) -> Result<Option<Room>> {
-    let row = sqlx::query(&format!("SELECT {ROOM_COLUMNS} FROM team_rooms WHERE id = ?1"))
-        .bind(id)
-        .fetch_optional(pool)
-        .await?;
+    let row = sqlx::query(&format!(
+        "SELECT {ROOM_COLUMNS} FROM team_rooms WHERE id = ?1"
+    ))
+    .bind(id)
+    .fetch_optional(pool)
+    .await?;
     Ok(row.as_ref().map(row_to_room))
 }
 
@@ -122,12 +124,12 @@ pub(super) async fn close_room(pool: &SqlitePool, id: &str, outcome: Outcome) ->
 }
 
 pub(super) async fn open_rooms_led_by(pool: &SqlitePool, lead: &str) -> Result<i64> {
-    Ok(sqlx::query_scalar(
-        "SELECT COUNT(*) FROM team_rooms WHERE lead = ?1 AND phase <> 'closed'",
+    Ok(
+        sqlx::query_scalar("SELECT COUNT(*) FROM team_rooms WHERE lead = ?1 AND phase <> 'closed'")
+            .bind(lead)
+            .fetch_one(pool)
+            .await?,
     )
-    .bind(lead)
-    .fetch_one(pool)
-    .await?)
 }
 
 pub(super) async fn rooms_in_phases(pool: &SqlitePool, phases: &[Phase]) -> Result<Vec<Room>> {
@@ -377,7 +379,10 @@ fn row_to_facts(row: &SqliteRow) -> (String, RoomTaskFacts) {
     )
 }
 
-pub(super) async fn room_tasks(pool: &std::sync::Arc<SqlitePool>, room_id: &str) -> Result<Vec<super::RoomTask>> {
+pub(super) async fn room_tasks(
+    pool: &std::sync::Arc<SqlitePool>,
+    room_id: &str,
+) -> Result<Vec<super::RoomTask>> {
     let rows = sqlx::query(
         "SELECT task_id, room_id, task_key, depends_on_json, reviewer, review_state, review_rounds, \
          blocked_notified FROM team_room_tasks WHERE room_id = ?1 ORDER BY created_at, task_key",
@@ -475,7 +480,11 @@ pub(super) async fn bump_review_rounds(pool: &SqlitePool, task_id: &str) -> Resu
     .await?)
 }
 
-pub(super) async fn set_blocked_notified(pool: &SqlitePool, task_id: &str, value: bool) -> Result<()> {
+pub(super) async fn set_blocked_notified(
+    pool: &SqlitePool,
+    task_id: &str,
+    value: bool,
+) -> Result<()> {
     sqlx::query("UPDATE team_room_tasks SET blocked_notified = ?2 WHERE task_id = ?1")
         .bind(task_id)
         .bind(i64::from(value))
@@ -549,7 +558,11 @@ pub(super) async fn get_wake(pool: &SqlitePool, message_id: &str) -> Result<Opti
     Ok(row.as_ref().map(row_to_wake))
 }
 
-pub(super) async fn finish_wake(pool: &SqlitePool, message_id: &str, state: WakeState) -> Result<()> {
+pub(super) async fn finish_wake(
+    pool: &SqlitePool,
+    message_id: &str,
+    state: WakeState,
+) -> Result<()> {
     sqlx::query(
         "UPDATE team_room_wakes SET state = ?2, done_at = ?3 WHERE message_id = ?1 AND state = 'pending'",
     )
@@ -670,7 +683,9 @@ pub(super) async fn main_room_wake_in(
 
 /// Pending wakes of open rooms whose inbox message already ended without the room hearing of it
 /// (failed, finished, or gone), as `(wake, message state, failure reason)`.
-pub(super) async fn stale_wakes(pool: &SqlitePool) -> Result<Vec<(Wake, Option<String>, Option<String>)>> {
+pub(super) async fn stale_wakes(
+    pool: &SqlitePool,
+) -> Result<Vec<(Wake, Option<String>, Option<String>)>> {
     let rows = sqlx::query(
         "SELECT w.message_id, w.room_id, w.bot_id, w.purpose, w.round, w.task_id, w.state, \
          m.state AS message_state, m.failure_reason \
@@ -695,7 +710,11 @@ pub(super) async fn stale_wakes(pool: &SqlitePool) -> Result<Vec<(Wake, Option<S
 }
 
 /// Stops the waiting wakes that carry one task. Returns how many were stopped.
-pub(super) async fn skip_task_wakes(pool: &SqlitePool, task_id: &str, reason: &str) -> Result<usize> {
+pub(super) async fn skip_task_wakes(
+    pool: &SqlitePool,
+    task_id: &str,
+    reason: &str,
+) -> Result<usize> {
     let ids: Vec<String> = sqlx::query_scalar(
         "SELECT message_id FROM team_room_wakes WHERE task_id = ?1 AND state = 'pending'",
     )

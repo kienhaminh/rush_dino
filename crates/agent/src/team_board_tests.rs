@@ -365,13 +365,18 @@ async fn handoff_keeps_the_operator_chat_and_root_run() {
     message.mission_id = Some("mission-a".into());
     f.mark(&items[0], "done").await;
     let AfterTurn::Pulled { next, message_id } =
-        settle_and_pull(f.pool.clone(), &f.messages, "dev", &message).await.unwrap()
+        settle_and_pull(f.pool.clone(), &f.messages, "dev", &message)
+            .await
+            .unwrap()
     else {
         panic!("the next backlog task should be dispatched");
     };
     assert_eq!(next.id, items[1].id);
     let sent = f.messages.get(&message_id).await.unwrap().unwrap();
     assert_eq!(sent.mission_id, message.mission_id);
-    assert_eq!(sent.root_chat_conversation_id, message.root_chat_conversation_id);
+    assert_eq!(
+        sent.root_chat_conversation_id,
+        message.root_chat_conversation_id
+    );
     assert_eq!(sent.root_run_id, message.root_run_id);
 }

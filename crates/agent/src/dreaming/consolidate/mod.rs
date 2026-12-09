@@ -28,7 +28,10 @@ use super::{
     sim::{self, NewSimEntry},
     Checkpoint,
 };
-use crate::{observations::{Observation, ObservationStore}, pinned_instructions::PinSnapshot};
+use crate::{
+    observations::{Observation, ObservationStore},
+    pinned_instructions::PinSnapshot,
+};
 
 mod add;
 mod edits;

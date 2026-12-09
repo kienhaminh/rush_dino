@@ -515,7 +515,11 @@ async fn unpicked_profiles_use_only_their_provider_default_or_an_explicit_model(
     let config = AppConfig {
         profiles: vec![
             profile("picked", Provider::OpenAI, format!("{openai_base}/v1")),
-            profile("unpicked", Provider::OpenRouter, format!("{openai_base}/v1")),
+            profile(
+                "unpicked",
+                Provider::OpenRouter,
+                format!("{openai_base}/v1"),
+            ),
             profile("new-anthropic", Provider::Anthropic, openai_base.clone()),
             profile("new-openai", Provider::OpenAI, format!("{openai_base}/v1")),
         ],

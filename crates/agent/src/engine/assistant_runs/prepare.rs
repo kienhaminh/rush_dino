@@ -46,19 +46,23 @@ impl AgentEngine {
         let (background, steering_ids, source, run_snapshot) = tokio::try_join!(
             self.background_kind(conversation_id),
             async {
-                sqlx::query_scalar::<_, String>("SELECT message_id FROM run_steering WHERE run_id=?")
-                    .bind(run_id)
-                    .fetch_all(self.pool.as_ref())
-                    .await
-                    .map_err(AppError::from)
+                sqlx::query_scalar::<_, String>(
+                    "SELECT message_id FROM run_steering WHERE run_id=?",
+                )
+                .bind(run_id)
+                .fetch_all(self.pool.as_ref())
+                .await
+                .map_err(AppError::from)
             },
             async {
-                sqlx::query_scalar::<_, Option<String>>("SELECT source FROM conversations WHERE id=?")
-                    .bind(conversation_id)
-                    .fetch_optional(self.pool.as_ref())
-                    .await
-                    .map(|opt| opt.flatten())
-                    .map_err(AppError::from)
+                sqlx::query_scalar::<_, Option<String>>(
+                    "SELECT source FROM conversations WHERE id=?",
+                )
+                .bind(conversation_id)
+                .fetch_optional(self.pool.as_ref())
+                .await
+                .map(|opt| opt.flatten())
+                .map_err(AppError::from)
             },
             self.runtime.get_run(run_id),
         )?;

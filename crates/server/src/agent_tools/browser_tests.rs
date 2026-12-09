@@ -7,7 +7,10 @@ fn args(value: serde_json::Value) -> BrowserArgs {
 #[test]
 fn maps_tool_arguments_to_browser_actions() {
     assert_eq!(
-        to_action(args(serde_json::json!({"action": "open", "url": "example.com"}))).unwrap(),
+        to_action(args(
+            serde_json::json!({"action": "open", "url": "example.com"})
+        ))
+        .unwrap(),
         BrowserAction::Open {
             url: "example.com".into()
         }
@@ -19,7 +22,10 @@ fn maps_tool_arguments_to_browser_actions() {
         }
     );
     assert_eq!(
-        to_action(args(serde_json::json!({"action": "uncheck", "target": "e4"}))).unwrap(),
+        to_action(args(
+            serde_json::json!({"action": "uncheck", "target": "e4"})
+        ))
+        .unwrap(),
         BrowserAction::Check {
             target: "e4".into(),
             checked: false
@@ -33,8 +39,10 @@ fn maps_tool_arguments_to_browser_actions() {
         }
     );
     assert_eq!(
-        to_action(args(serde_json::json!({"action": "scroll", "direction": "up", "pixels": 300})))
-            .unwrap(),
+        to_action(args(
+            serde_json::json!({"action": "scroll", "direction": "up", "pixels": 300})
+        ))
+        .unwrap(),
         BrowserAction::Scroll {
             direction: ScrollDirection::Up,
             pixels: Some(300)

@@ -116,7 +116,9 @@ pub async fn resume_agent(
     Path(id): Path<String>,
     State(state): State<AppState>,
 ) -> Result<Json<AgentListItem>> {
-    Ok(Json(agent_workspace_service::resume_agent(&state, &id).await?))
+    Ok(Json(
+        agent_workspace_service::resume_agent(&state, &id).await?,
+    ))
 }
 
 pub async fn get_agent_runtime(

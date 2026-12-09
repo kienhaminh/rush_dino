@@ -26,7 +26,13 @@ fn post(id: &str, at: &str) -> TeamPost {
 fn numbers_posts_in_time_order() {
     let user = chat("u", "user", "Do it", "2026-01-01T10:00:00Z");
     let dino = chat("d", "assistant", "Done", "2026-01-01T10:09:00Z");
-    let entries = timeline(&[&user, &dino], &[post("p2", "2026-01-01T10:05:00Z"), post("p1", "2026-01-01T10:01:00Z")]);
+    let entries = timeline(
+        &[&user, &dino],
+        &[
+            post("p2", "2026-01-01T10:05:00Z"),
+            post("p1", "2026-01-01T10:01:00Z"),
+        ],
+    );
     assert!(matches!(&entries[1], TimelineEntry::Post(p, 1) if p.id == "p1"));
     assert!(matches!(&entries[2], TimelineEntry::Post(p, 2) if p.id == "p2"));
     assert!(matches!(&entries[3], TimelineEntry::Chat(m) if m.id == "d"));
@@ -51,7 +57,14 @@ fn thread_applies_snapshot_then_delta() {
     })).unwrap();
     thread.apply(delta);
     assert_eq!(thread.cursor.as_deref(), Some("2"));
-    assert_eq!(thread.chat().iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["m3"]);
+    assert_eq!(
+        thread
+            .chat()
+            .iter()
+            .map(|m| m.id.as_str())
+            .collect::<Vec<_>>(),
+        ["m3"]
+    );
 }
 
 #[test]
@@ -62,7 +75,10 @@ fn answers_open_questions_by_shape() {
             { "name": "pick", "label": "Pick", "type": "multiselect", "options": [ { "label": "A", "value": "a" } ] }
         ] } }
     })).unwrap();
-    assert!(matches!(question_shape(&choice), QuestionShape::Choice { multi: true, .. }));
+    assert!(matches!(
+        question_shape(&choice),
+        QuestionShape::Choice { multi: true, .. }
+    ));
     assert_eq!(question_values(&choice, "a"), json!({ "pick": ["a"] }));
     let text: crate::models::InputRequest = serde_json::from_value(json!({
         "requestId": "q2",
@@ -83,7 +99,10 @@ fn names_bots() {
 
 #[test]
 fn strips_the_file_header_only() {
-    assert_eq!(operator_text("[Space: A | File: x.md]\n\nMake it shorter"), "Make it shorter");
+    assert_eq!(
+        operator_text("[Space: A | File: x.md]\n\nMake it shorter"),
+        "Make it shorter"
+    );
     assert_eq!(operator_text("[Space: A\nB]\n\nhi"), "[Space: A\nB]\n\nhi");
     assert_eq!(operator_text("plain"), "plain");
 }

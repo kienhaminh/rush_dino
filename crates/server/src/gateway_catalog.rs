@@ -114,7 +114,9 @@ pub(crate) trait SnapshotMeta {
     fn is_empty(&self) -> bool;
 
     fn is_fresh(&self) -> bool {
-        let age = chrono::Utc::now().timestamp().saturating_sub(self.synced_at());
+        let age = chrono::Utc::now()
+            .timestamp()
+            .saturating_sub(self.synced_at());
         age >= 0 && age < REFRESH_EVERY.as_secs() as i64
     }
 }
@@ -234,7 +236,10 @@ impl<S: CatalogSource> CachedCatalog<S> {
             return None;
         };
         {
-            let guard = self.snapshot_cache.read().unwrap_or_else(|e| e.into_inner());
+            let guard = self
+                .snapshot_cache
+                .read()
+                .unwrap_or_else(|e| e.into_inner());
             if let Some((cached_stamp, snapshot)) = guard.get(&path) {
                 if *cached_stamp == stamp {
                     return Some(snapshot.clone());
@@ -366,9 +371,7 @@ impl GatewayCatalogs {
         }
     }
 
-    pub(crate) fn context_window_lookup(
-        &self,
-    ) -> rushdino_providers::catalog::ContextWindowLookup {
+    pub(crate) fn context_window_lookup(&self) -> rushdino_providers::catalog::ContextWindowLookup {
         let windows = self.context_windows.clone();
         rushdino_providers::catalog::ContextWindowLookup::new(move |model_id| {
             windows
@@ -493,10 +496,7 @@ async fn schedule_kind_sync<S: CatalogSource + 'static>(
         .await;
 }
 
-fn record_windows(
-    target: &std::sync::RwLock<HashMap<String, u32>>,
-    models: &[ModelInfo],
-) {
+fn record_windows(target: &std::sync::RwLock<HashMap<String, u32>>, models: &[ModelInfo]) {
     let mut map = target.write().unwrap_or_else(|e| e.into_inner());
     for model in models {
         if let Some(window) = model.context_window.filter(|w| *w > 0) {

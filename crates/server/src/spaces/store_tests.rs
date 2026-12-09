@@ -45,9 +45,16 @@ async fn managed_spaces_keep_their_own_files_and_results_after_rename_and_reopen
         .await
         .unwrap();
     assert_eq!(file.path, "Notes/brief.yaml");
-    store.create_folder(&space.id, "", "target", "operator").await.unwrap();
+    store
+        .create_folder(&space.id, "", "target", "operator")
+        .await
+        .unwrap();
     let tree = store.tree(&space.id).await.unwrap();
-    assert!(tree["entries"].as_array().unwrap().iter().any(|entry| entry["path"] == "target"));
+    assert!(tree["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|entry| entry["path"] == "target"));
     store
         .write(
             &space.id,

@@ -13,9 +13,7 @@ use uuid::Uuid;
 use crate::{
     conversation::ConversationManager,
     conversation_completion::{TranscriptPolicy, TurnCompletion},
-    engine::{
-        assistant_runs::history_ids, persist_usage_metric_from_execution, AgentConfig,
-    },
+    engine::{assistant_runs::history_ids, persist_usage_metric_from_execution, AgentConfig},
     memory_scope::RecallScopes,
     react_loop::{run_react_loop, StreamingEvent},
     recall_hint::{hint, RecallSources},
@@ -74,9 +72,8 @@ pub(crate) fn assemble_turn_messages(
     recall_hint: Option<Message>,
     user_msg: Message,
 ) -> (Vec<Message>, Vec<String>) {
-    let mut messages = Vec::with_capacity(
-        1 + prior_history.len() + 1 + usize::from(recall_hint.is_some()),
-    );
+    let mut messages =
+        Vec::with_capacity(1 + prior_history.len() + 1 + usize::from(recall_hint.is_some()));
     messages.push(system_msg);
     messages.extend(prior_history);
     messages.push(user_msg);
@@ -113,9 +110,7 @@ pub(crate) struct TurnExecutionInput<'a> {
 /// Runs the model loop, drains forwarded runtime events, commits the completed turn to the
 /// conversation store before any runtime completion transition, records usage metrics, and
 /// closes the turn trace.
-pub(crate) async fn run_and_complete_turn(
-    input: TurnExecutionInput<'_>,
-) -> Result<ChatResponse> {
+pub(crate) async fn run_and_complete_turn(input: TurnExecutionInput<'_>) -> Result<ChatResponse> {
     let model_call = Box::pin(run_react_loop(
         input.provider,
         input.tool_registry,
@@ -155,7 +150,9 @@ pub(crate) async fn run_and_complete_turn(
             input.conversation_id,
             TurnCompletion {
                 notification_run: input.tracked_run_id,
-                run_output: input.publish_run_output.then_some(response.content.as_str()),
+                run_output: input
+                    .publish_run_output
+                    .then_some(response.content.as_str()),
                 opening_ids: input.opening_ids,
                 messages: &all_messages,
                 transcript: TranscriptPolicy::Preserve,

@@ -59,9 +59,7 @@ pub async fn resolve_input_request(
         }
     };
 
-    let request = state
-        .input_gate
-        .resolve(&request_id, result.clone())?;
+    let request = state.input_gate.resolve(&request_id, result.clone())?;
 
     let _ = state
         .runtime_logs

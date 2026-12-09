@@ -40,10 +40,7 @@ pub async fn regenerate_pairing(
     Path(agent_id): Path<String>,
     State(state): State<AppState>,
 ) -> Result<Json<BotTelegramStatus>> {
-    let status = state
-        .telegram
-        .regenerate_pairing(&state, &agent_id)
-        .await?;
+    let status = state.telegram.regenerate_pairing(&state, &agent_id).await?;
     Ok(Json(status))
 }
 

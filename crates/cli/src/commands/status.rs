@@ -20,10 +20,7 @@ pub async fn run() -> Result<()> {
                 println!("{}", "RushDino is running (foreground)".green());
             }
             let health: Value = serde_json::from_str(&body).unwrap_or_default();
-            println!(
-                "status: {}",
-                health["status"].as_str().unwrap_or("unknown")
-            );
+            println!("status: {}", health["status"].as_str().unwrap_or("unknown"));
             println!("uptime_secs: {}", health["uptime_secs"]);
             println!("provider: {}", health["provider"]);
             Ok(())

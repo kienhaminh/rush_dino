@@ -173,7 +173,9 @@ impl SseLineBuffer {
 
     /// Returns the next `\n`-terminated line slice (excluding `\n` and trailing `\r`), if any.
     pub(crate) fn next_line(&mut self) -> Option<&[u8]> {
-        let rel_idx = self.bytes[self.read_pos..].iter().position(|&b| b == b'\n')?;
+        let rel_idx = self.bytes[self.read_pos..]
+            .iter()
+            .position(|&b| b == b'\n')?;
         let line_end = self.read_pos + rel_idx;
         let line = &self.bytes[self.read_pos..line_end];
         self.read_pos = line_end + 1;

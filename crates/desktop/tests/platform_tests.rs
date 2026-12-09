@@ -5,16 +5,15 @@ use std::os::unix::fs::PermissionsExt;
 use rushdino_desktop::client::backend::SERVER_BINARY_NAME;
 use rushdino_desktop::client::{ApiClient, BackendProcess, Signer};
 use rushdino_desktop::models::{
-    ConversationSelection, ConversationSummary, ConversationUpdates,
-    InputRequest, QuotaCredits, QuotaWindow, SubscriptionMetrics,
+    ConversationSelection, ConversationSummary, ConversationUpdates, InputRequest, QuotaCredits,
+    QuotaWindow, SubscriptionMetrics,
 };
 
 #[test]
 fn signer_canonical_strips_query_and_matches_expected_hmac() {
-    let secret = Signer::decode_hex(
-        "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
-    )
-    .expect("valid secret hex");
+    let secret =
+        Signer::decode_hex("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f")
+            .expect("valid secret hex");
     assert_eq!(secret.len(), 32);
 
     let canonical_with_query = Signer::canonical_message(
@@ -307,7 +306,11 @@ fn backend_binary_discovery_avoids_own_exe_and_honors_override() {
 fn backend_binary_discovery_finds_the_server_beside_the_desktop_executable() {
     let dir = tempfile_dir("rushdino-desktop-sibling-test");
     fs::create_dir_all(&dir).unwrap();
-    let own_exe = dir.join(if cfg!(windows) { "rushdino-desktop.exe" } else { "rushdino-desktop" });
+    let own_exe = dir.join(if cfg!(windows) {
+        "rushdino-desktop.exe"
+    } else {
+        "rushdino-desktop"
+    });
     let sibling = dir.join(SERVER_BINARY_NAME);
     for file in [&own_exe, &sibling] {
         fs::write(file, "#!/bin/sh\nexit 0\n").unwrap();
@@ -473,11 +476,16 @@ fn backend_starts_and_fetches_live_endpoints_with_a_retired_web_section() {
         let api = ApiClient::new(backend.base_url.clone(), &backend.secret_hex)
             .expect("valid backend secret");
         let _agents = api.list_agents().await.expect("GET /api/agents");
-        let face = serde_json::json!({ "shape": "triangle", "expression": "happy", "color": "red" });
-        api.update_agent_avatar("main", &face).await.expect("save Dino's avatar");
+        let face =
+            serde_json::json!({ "shape": "triangle", "expression": "happy", "color": "red" });
+        api.update_agent_avatar("main", &face)
+            .await
+            .expect("save Dino's avatar");
         let dino = api.get_main_agent().await.expect("read back Dino's avatar");
         assert_eq!(dino.avatar.as_ref(), Some(&face));
-        let missing = api.update_agent_avatar("missing-peer", &face).await
+        let missing = api
+            .update_agent_avatar("missing-peer", &face)
+            .await
             .expect_err("editing a missing peer must not create one");
         assert_eq!(missing.status_code, Some(404));
         let _spaces = api.list_spaces().await.expect("GET /api/spaces");
@@ -527,11 +535,25 @@ async fn space_round_trip(api: &ApiClient) {
         .add_space(folder.to_str().unwrap(), Some("Live"))
         .await
         .expect("POST /api/spaces");
-    assert!(api.list_spaces().await.unwrap().iter().any(|s| s.id == space.id));
-    api.space_new_folder(&space.id, "", "notes").await.expect("POST folders");
-    api.space_new_file(&space.id, "notes", "Plan.md", NewFileKind::Doc).await.expect("POST files doc");
-    api.space_new_file(&space.id, "", "Theme.song", NewFileKind::Song).await.expect("POST files song");
-    api.space_new_file(&space.id, "", "App.canvas", NewFileKind::Canvas).await.expect("POST files canvas");
+    assert!(
+        api.list_spaces()
+            .await
+            .unwrap()
+            .iter()
+            .any(|s| s.id == space.id)
+    );
+    api.space_new_folder(&space.id, "", "notes")
+        .await
+        .expect("POST folders");
+    api.space_new_file(&space.id, "notes", "Plan.md", NewFileKind::Doc)
+        .await
+        .expect("POST files doc");
+    api.space_new_file(&space.id, "", "Theme.song", NewFileKind::Song)
+        .await
+        .expect("POST files song");
+    api.space_new_file(&space.id, "", "App.canvas", NewFileKind::Canvas)
+        .await
+        .expect("POST files canvas");
 
     let tree = api.space_tree(&space.id).await.expect("GET tree");
     let kind = |path: &str| tree.entries.iter().find(|e| e.path == path).map(|e| e.kind);
@@ -541,45 +563,89 @@ async fn space_round_trip(api: &ApiClient) {
     assert_eq!(kind("App.canvas"), Some(FileKind::Canvas));
 
     // A doc saves, and a save against an old version is refused.
-    let doc = api.space_read_file(&space.id, "notes/Plan.md").await.expect("GET file");
-    assert!(doc.file.modified_at.is_some(), "the server sends the file version inside `file`");
+    let doc = api
+        .space_read_file(&space.id, "notes/Plan.md")
+        .await
+        .expect("GET file");
+    assert!(
+        doc.file.modified_at.is_some(),
+        "the server sends the file version inside `file`"
+    );
     let saved = api
-        .space_write_file(&space.id, "notes/Plan.md", "# Plan\n".to_owned(), doc.file.modified_at.clone())
+        .space_write_file(
+            &space.id,
+            "notes/Plan.md",
+            "# Plan\n".to_owned(),
+            doc.file.modified_at.clone(),
+        )
         .await
         .expect("PUT file");
-    assert!(saved.get("modifiedAt").and_then(|v| v.as_str()).is_some(), "{saved}");
+    assert!(
+        saved.get("modifiedAt").and_then(|v| v.as_str()).is_some(),
+        "{saved}"
+    );
     let stale = api
-        .space_write_file(&space.id, "notes/Plan.md", "# Old\n".to_owned(), Some("2000-01-01T00:00:00.000Z".to_owned()))
+        .space_write_file(
+            &space.id,
+            "notes/Plan.md",
+            "# Old\n".to_owned(),
+            Some("2000-01-01T00:00:00.000Z".to_owned()),
+        )
         .await
         .expect_err("a stale save is refused");
     assert_eq!(stale.status_code, Some(409));
 
     // A new song is a RushDino song the window can read and write back.
-    let song_file = api.space_read_file(&space.id, "Theme.song").await.expect("GET song");
-    let mut song = Song::parse(song_file.file.content.as_deref().unwrap_or("")).expect("template parses");
+    let song_file = api
+        .space_read_file(&space.id, "Theme.song")
+        .await
+        .expect("GET song");
+    let mut song =
+        Song::parse(song_file.file.content.as_deref().unwrap_or("")).expect("template parses");
     if !song.tracks.is_empty() {
         song.set_track_mute(0, true);
     }
-    api.space_write_file(&space.id, "Theme.song", song.to_text(), song_file.file.modified_at)
-        .await
-        .expect("PUT song");
+    api.space_write_file(
+        &space.id,
+        "Theme.song",
+        song.to_text(),
+        song_file.file.modified_at,
+    )
+    .await
+    .expect("PUT song");
 
-    let canvas = api.space_canvas(&space.id, "App.canvas").await.expect("GET canvas");
+    let canvas = api
+        .space_canvas(&space.id, "App.canvas")
+        .await
+        .expect("GET canvas");
     assert_eq!(canvas.path, "App.canvas");
 
-    let opened = api.space_open_file(&space.id, "App.canvas").await.expect("POST files/open");
+    let opened = api
+        .space_open_file(&space.id, "App.canvas")
+        .await
+        .expect("POST files/open");
     assert!(!opened.file.conversation_id.is_empty());
-    let detail = api.space_file_detail(&space.id, "App.canvas").await.expect("GET files/detail");
+    let detail = api
+        .space_file_detail(&space.id, "App.canvas")
+        .await
+        .expect("GET files/detail");
     assert_eq!(detail.file.id, opened.file.id);
 
     api.space_results(&space.id).await.expect("GET results");
     api.space_presence(&space.id).await.expect("GET presence");
-    api.space_delete_entry(&space.id, "notes/Plan.md").await.expect("DELETE entries");
+    api.space_delete_entry(&space.id, "notes/Plan.md")
+        .await
+        .expect("DELETE entries");
     let moved = folder.with_extension("moved");
     fs::rename(&folder, &moved).unwrap();
-    let err = api.space_tree(&space.id).await.expect_err("folder moved after registration");
+    let err = api
+        .space_tree(&space.id)
+        .await
+        .expect_err("folder moved after registration");
     assert_eq!(err.code.as_deref(), Some("space_folder_missing"));
-    api.space_results(&space.id).await.expect("saved results remain available");
+    api.space_results(&space.id)
+        .await
+        .expect("saved results remain available");
     api.remove_space(&space.id).await.expect("DELETE space");
     assert!(moved.join("Theme.song").is_file());
     let _ = fs::remove_dir_all(moved);
@@ -615,7 +681,10 @@ fn embedded_fonts_register_layout_and_rasterize_nonzero_glyphs() {
             &[gpui::FontRun { font_id, len: 8 }],
         );
         assert!(line.width > gpui::px(0.0), "line width should be > 0");
-        assert!(!line.runs.is_empty(), "line layout should produce glyph runs");
+        assert!(
+            !line.runs.is_empty(),
+            "line layout should produce glyph runs"
+        );
 
         let params = gpui::RenderGlyphParams {
             font_id,

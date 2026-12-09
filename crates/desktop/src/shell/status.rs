@@ -50,12 +50,34 @@ pub fn render_status_banner(app_state: &Entity<AppState>, cx: &App) -> Option<An
     let can_switch_server = matches!(kind, BannerKind::Error(_) | BannerKind::Stopped);
     let (tone, label, raw, retry_label, is_api_error) = match kind {
         BannerKind::Starting => (rush.icon, "Connecting to the server…", None, None, false),
-        BannerKind::Error(err) => (rush.danger, "Can't reach the server", Some(err), Some("Retry"), false),
-        BannerKind::Stopped => (rush.attention, "Server stopped", None, Some("Reconnect"), false),
-        BannerKind::FeedReconnecting(err) => {
-            (rush.attention, "Live updates paused", Some(err), Some("Retry"), false)
-        }
-        BannerKind::ApiError(err) => (rush.attention, "Something didn't load", Some(err), Some("Refresh"), true),
+        BannerKind::Error(err) => (
+            rush.danger,
+            "Can't reach the server",
+            Some(err),
+            Some("Retry"),
+            false,
+        ),
+        BannerKind::Stopped => (
+            rush.attention,
+            "Server stopped",
+            None,
+            Some("Reconnect"),
+            false,
+        ),
+        BannerKind::FeedReconnecting(err) => (
+            rush.attention,
+            "Live updates paused",
+            Some(err),
+            Some("Retry"),
+            false,
+        ),
+        BannerKind::ApiError(err) => (
+            rush.attention,
+            "Something didn't load",
+            Some(err),
+            Some("Refresh"),
+            true,
+        ),
     };
     let is_starting = matches!(kind, BannerKind::Starting);
     let detail = raw.map(status_detail).filter(|d| !d.is_empty());
@@ -68,7 +90,10 @@ pub fn render_status_banner(app_state: &Entity<AppState>, cx: &App) -> Option<An
         .child(if is_starting {
             Spinner::new().small().color(tone).into_any_element()
         } else {
-            Icon::new(IconName::TriangleAlert).small().text_color(tone).into_any_element()
+            Icon::new(IconName::TriangleAlert)
+                .small()
+                .text_color(tone)
+                .into_any_element()
         })
         .child(
             div()
@@ -123,22 +148,28 @@ pub fn render_status_banner(app_state: &Entity<AppState>, cx: &App) -> Option<An
                 .pl(px(22.0))
                 .pt_1()
                 .gap_1p5()
-                .child(secondary_button("status-banner-retry").label(action_label).on_click(
-                    move |_, _, cx| {
-                        state_for_retry.update(cx, |s, cx| {
-                            if is_api_error {
-                                s.clear_last_error(cx);
-                                s.refresh_all(cx);
-                            } else {
-                                s.retry_connect(cx);
-                            }
-                        });
-                    },
-                ))
+                .child(
+                    secondary_button("status-banner-retry")
+                        .label(action_label)
+                        .on_click(move |_, _, cx| {
+                            state_for_retry.update(cx, |s, cx| {
+                                if is_api_error {
+                                    s.clear_last_error(cx);
+                                    s.refresh_all(cx);
+                                } else {
+                                    s.retry_connect(cx);
+                                }
+                            });
+                        }),
+                )
                 .when(can_switch_server, |this| {
-                    this.child(ghost_button("status-banner-switch-server").label("Switch server").on_click(
-                        move |_, _, cx| state_for_switch.update(cx, |s, cx| s.open_server_connect(cx)),
-                    ))
+                    this.child(
+                        ghost_button("status-banner-switch-server")
+                            .label("Switch server")
+                            .on_click(move |_, _, cx| {
+                                state_for_switch.update(cx, |s, cx| s.open_server_connect(cx))
+                            }),
+                    )
                 }),
         );
     }
@@ -185,7 +216,10 @@ mod tests {
 
     #[test]
     fn other_errors_keep_their_first_line() {
-        assert_eq!(status_detail("  stream closed\nat line 2 "), "stream closed");
+        assert_eq!(
+            status_detail("  stream closed\nat line 2 "),
+            "stream closed"
+        );
         assert_eq!(status_detail(""), "");
     }
 }

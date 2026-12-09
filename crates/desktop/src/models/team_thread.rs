@@ -40,7 +40,10 @@ pub fn operator_text(content: &str) -> &str {
 pub fn bot_name(id: &str, names: &HashMap<String, String>) -> String {
     match id {
         "operator" | "user" => "You".to_owned(),
-        _ => names.get(id).filter(|name| !name.trim().is_empty()).cloned()
+        _ => names
+            .get(id)
+            .filter(|name| !name.trim().is_empty())
+            .cloned()
             .unwrap_or_else(|| if id == "main" { "Dino" } else { id }.to_owned()),
     }
 }
@@ -65,7 +68,12 @@ impl ThreadMessages {
     /// Applies a snapshot (replacing everything) or a delta (upserts and removals).
     pub fn apply(&mut self, updates: ConversationUpdates) {
         match updates {
-            ConversationUpdates::Snapshot { cursor, messages, state, .. } => {
+            ConversationUpdates::Snapshot {
+                cursor,
+                messages,
+                state,
+                ..
+            } => {
                 self.by_id = messages
                     .into_iter()
                     .map(|m| (m.message.id.clone(), m.message))
@@ -161,7 +169,11 @@ pub fn clock_time(iso: &str, now: chrono::DateTime<chrono::Local>) -> String {
 #[derive(Debug, Clone, PartialEq)]
 pub enum QuestionShape {
     /// One choice among options; each click answers.
-    Choice { name: String, multi: bool, options: Vec<(String, String)> },
+    Choice {
+        name: String,
+        multi: bool,
+        options: Vec<(String, String)>,
+    },
     /// One typed answer for the first field.
     Text { name: String, label: String },
 }
@@ -170,22 +182,37 @@ pub fn question_shape(request: &super::InputRequest) -> QuestionShape {
     use super::InputFieldType as T;
     let field = request.payload.spec.fields.first();
     match field {
-        Some(f) if matches!(f.field_type, T::Select | T::Multiselect | T::Radio) && !f.options.is_empty() => {
+        Some(f)
+            if matches!(f.field_type, T::Select | T::Multiselect | T::Radio)
+                && !f.options.is_empty() =>
+        {
             QuestionShape::Choice {
                 name: f.name.clone(),
                 multi: f.field_type == T::Multiselect,
-                options: f.options.iter().map(|o| (o.label.clone(), o.value.clone())).collect(),
+                options: f
+                    .options
+                    .iter()
+                    .map(|o| (o.label.clone(), o.value.clone()))
+                    .collect(),
             }
         }
-        Some(f) => QuestionShape::Text { name: f.name.clone(), label: f.label.clone() },
-        None => QuestionShape::Text { name: "answer".to_owned(), label: String::new() },
+        Some(f) => QuestionShape::Text {
+            name: f.name.clone(),
+            label: f.label.clone(),
+        },
+        None => QuestionShape::Text {
+            name: "answer".to_owned(),
+            label: String::new(),
+        },
     }
 }
 
 /// The values submitted for an answer, keyed by the field's name.
 pub fn question_values(request: &super::InputRequest, answer: &str) -> serde_json::Value {
     match question_shape(request) {
-        QuestionShape::Choice { name, multi: true, .. } => serde_json::json!({ name: [answer] }),
+        QuestionShape::Choice {
+            name, multi: true, ..
+        } => serde_json::json!({ name: [answer] }),
         QuestionShape::Choice { name, .. } | QuestionShape::Text { name, .. } => {
             serde_json::json!({ name: answer })
         }

@@ -1,31 +1,28 @@
 use gpui::{
     Anchor, AnyElement, Context, Div, InteractiveElement as _, IntoElement, ParentElement as _,
-    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px, relative,
+    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
+    relative,
 };
 use gpui_component::{
-    Disableable as _, Icon, IconName, Sizable as _, h_flex,
-    popover::Popover,
-    scroll::ScrollableElement as _,
-    spinner::Spinner,
-    v_flex,
+    Disableable as _, Icon, IconName, Sizable as _, h_flex, popover::Popover,
+    scroll::ScrollableElement as _, spinner::Spinner, v_flex,
 };
 use gpui_kit_assets::IconName as KitIcon;
 
 use crate::models::{
-    AgentSummary, ConversationRun, WorkMark, task_status_label, telegram_summary,
-    work_items,
+    AgentSummary, ConversationRun, WorkMark, task_status_label, telegram_summary, work_items,
 };
 use crate::theme::{
-    ActiveRushTheme as _, DISABLED_OPACITY, RADIUS_MD, RADIUS_PILL, RushTheme, TYPE_HEADLINE, TYPE_MICRO,
-    TYPE_SECONDARY, ghost_button, icon_button, section_label,
+    ActiveRushTheme as _, DISABLED_OPACITY, RADIUS_MD, RADIUS_PILL, RushTheme, TYPE_HEADLINE,
+    TYPE_MICRO, TYPE_SECONDARY, ghost_button, icon_button, section_label,
 };
 use crate::views::chat::avatar_picker::avatar_picker;
+use crate::views::chat::model_picker::ModelPicker;
+use crate::views::chat::view::ChatView;
 use crate::views::inspector_box::{
     INSPECTOR_BOX_RADIUS, INSPECTOR_ROW_HEIGHT, INSPECTOR_ROW_PAD_X, INSPECTOR_ROW_RADIUS,
     box_row_corners, inspector_box, inspector_section,
 };
-use crate::views::chat::model_picker::ModelPicker;
-use crate::views::chat::view::ChatView;
 
 /// Bot info column with avatar and name, Work, Suggested, Communication and Setup.
 pub fn render_inspector(
@@ -105,8 +102,7 @@ pub fn render_inspector(
         Some("Loading work…".to_owned())
     };
     // The row says what it is and opens the dialog, so it carries no hover tooltip.
-    let telegram_line =
-        telegram_summary(app_state.telegram_status.get(&active_bot_id), &bot_name);
+    let telegram_line = telegram_summary(app_state.telegram_status.get(&active_bot_id), &bot_name);
 
     let setup_rows = setup_rows(
         view.app_state().clone(),
@@ -149,13 +145,28 @@ pub fn render_inspector(
                             .gap_2()
                             .pt(px(64.0))
                             .pb_1()
-                            .child(avatar_picker(view.app_state().clone(), agent.as_ref(), &active_bot_id, INSPECTOR_AVATAR_SIZE, cx))
+                            .child(avatar_picker(
+                                view.app_state().clone(),
+                                agent.as_ref(),
+                                &active_bot_id,
+                                INSPECTOR_AVATAR_SIZE,
+                                cx,
+                            ))
                             .child({
-                                let label = div().min_w_0().truncate().text_size(TYPE_HEADLINE)
-                                    .line_height(px(22.0)).font_weight(gpui::FontWeight::MEDIUM)
-                                    .text_color(rush.text).child(bot_name.clone());
+                                let label = div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_size(TYPE_HEADLINE)
+                                    .line_height(px(22.0))
+                                    .font_weight(gpui::FontWeight::MEDIUM)
+                                    .text_color(rush.text)
+                                    .child(bot_name.clone());
                                 if active_bot_id == "main" {
-                                    super::main_name::editable_name("info-rename-main", label, view.app_state().clone())
+                                    super::main_name::editable_name(
+                                        "info-rename-main",
+                                        label,
+                                        view.app_state().clone(),
+                                    )
                                 } else {
                                     label
                                 }
@@ -285,26 +296,34 @@ pub fn render_inspector(
                     ))
                     // Developer mode, Dino only (web `BotPanelDeveloper`).
                     .when(developer_mode && is_main_id(&active_bot_id), |this| {
-                        this.child(inspector_section("Developer", view.dev_panel().clone(), rush))
-                    })
+                        this.child(inspector_section(
+                            "Developer",
+                            view.dev_panel().clone(),
+                            rush,
+                        ))
+                    }),
             )
             .child(
                 // Round close control floating top-right: `canvas` with a `hair` ring (mock `.ins .x`).
                 // Same inset from the top and the right, centred on the chat's bot pill.
-                div().absolute().top(px(CLOSE_INSET)).right(px(CLOSE_INSET)).child(
-                    icon_button("chat-inspector-close")
-                        .icon(IconName::Close)
-                        .w(px(28.0))
-                        .h(px(28.0))
-                        .rounded(RADIUS_PILL)
-                        .bg(rush.canvas)
-                        .border_1()
-                        .border_color(rush.hair)
-                        .tooltip("Close panel")
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.toggle_inspector(cx);
-                        })),
-                ),
+                div()
+                    .absolute()
+                    .top(px(CLOSE_INSET))
+                    .right(px(CLOSE_INSET))
+                    .child(
+                        icon_button("chat-inspector-close")
+                            .icon(IconName::Close)
+                            .w(px(28.0))
+                            .h(px(28.0))
+                            .rounded(RADIUS_PILL)
+                            .bg(rush.canvas)
+                            .border_1()
+                            .border_color(rush.hair)
+                            .tooltip("Close panel")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.toggle_inspector(cx);
+                            })),
+                    ),
             )
             .into_any_element(),
     )
@@ -383,7 +402,11 @@ fn suggested_section(
         )
         .when(!hidden, |this| {
             this.child(inspector_box(
-                [row("inspector-suggest-routine", KitIcon::Clock, "Create a routine")],
+                [row(
+                    "inspector-suggest-routine",
+                    KitIcon::Clock,
+                    "Create a routine",
+                )],
                 rush,
             ))
         })
@@ -458,13 +481,16 @@ fn setup_rows(
                     picker.update(cx, |p, cx| p.set_open(*open, window, cx));
                 }
             })
-            .trigger(setup_select("inspector-setup-model", model_label, locked, rush))
+            .trigger(setup_select(
+                "inspector-setup-model",
+                model_label,
+                locked,
+                rush,
+            ))
             .content(move |_, _, _| picker.clone())
     };
 
-    vec![
-        setup_row("Model", model_menu, rush).into_any_element(),
-    ]
+    vec![setup_row("Model", model_menu, rush).into_any_element()]
 }
 
 /// Borderless select trigger (web `SelectTrigger` ghost, `sm`): value, then a chevron.
@@ -474,22 +500,20 @@ fn setup_select(
     disabled: bool,
     rush: RushTheme,
 ) -> gpui_component::button::Button {
-    ghost_button(id)
-        .disabled(disabled)
-        .child(
-            h_flex()
-                .max_w(px(176.0))
-                .gap_1()
-                .items_center()
-                .text_color(rush.text_muted)
-                .when(disabled, |this| this.opacity(DISABLED_OPACITY))
-                .child(div().min_w_0().truncate().child(value))
-                .child(
-                    Icon::new(IconName::ChevronDown)
-                        .size(px(12.0))
-                        .text_color(rush.icon),
-                ),
-        )
+    ghost_button(id).disabled(disabled).child(
+        h_flex()
+            .max_w(px(176.0))
+            .gap_1()
+            .items_center()
+            .text_color(rush.text_muted)
+            .when(disabled, |this| this.opacity(DISABLED_OPACITY))
+            .child(div().min_w_0().truncate().child(value))
+            .child(
+                Icon::new(IconName::ChevronDown)
+                    .size(px(12.0))
+                    .text_color(rush.icon),
+            ),
+    )
 }
 
 /// Label/value row: label `text`, value `textMuted`, 13px.
@@ -604,4 +628,3 @@ fn agent_display_name(agents: &[crate::models::AgentSummary], id: &str) -> Strin
         .map(|a| a.name.clone())
         .unwrap_or_else(|| "Another bot".to_owned())
 }
-

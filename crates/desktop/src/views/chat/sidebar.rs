@@ -1,27 +1,23 @@
 use gpui::{
-    AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
-    prelude::FluentBuilder as _, px, relative,
+    AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
+    relative,
 };
 use gpui_component::{
-    Disableable as _, Icon, IconName,
-    h_flex,
-    input::Input,
-    scroll::ScrollableElement as _,
-    v_flex,
+    Disableable as _, Icon, IconName, h_flex, input::Input, scroll::ScrollableElement as _, v_flex,
 };
 
 use crate::models::{AgentSummary, ConversationSummary};
 use crate::shell::{WINDOW_HEADER_HEIGHT, window_drag};
 use crate::theme::{
-    ActiveRushTheme as _, PAGE_SIDEBAR_WIDTH, RADIUS_LG, RADIUS_MD, RADIUS_SM,
-    RushTheme, TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY, TYPE_TITLE, field_area, field_control,
-    icon_button, primary_button, secondary_button, section_label,
+    ActiveRushTheme as _, PAGE_SIDEBAR_WIDTH, RADIUS_LG, RADIUS_MD, RADIUS_SM, RushTheme,
+    TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY, TYPE_TITLE, field_area, field_control, icon_button,
+    primary_button, secondary_button, section_label,
 };
+use crate::views::chat::helpers::filter_conversations;
 use crate::views::chat::presence::{
     BotPresence, main_has_pending_question, render_presence_avatar, repaint_after, settle_presence,
 };
-use crate::views::chat::helpers::filter_conversations;
 use crate::views::chat::view::ChatView;
 /// Sentence-case label for a conversation source key (`desktop` → `Desktop`).
 fn conversation_source_label(source: &str) -> String {
@@ -87,7 +83,10 @@ pub fn render_sidebar(
     let depth_of: std::collections::HashMap<String, usize> = if query_lower.is_empty() {
         let ordered = crate::models::team_order(&app_state.agents, &peers);
         peers = ordered.iter().map(|(a, _)| *a).collect();
-        ordered.into_iter().map(|(a, d)| (a.id.clone(), d)).collect()
+        ordered
+            .into_iter()
+            .map(|(a, d)| (a.id.clone(), d))
+            .collect()
     } else {
         peers.sort_by(|a, b| {
             a.name
@@ -110,7 +109,10 @@ pub fn render_sidebar(
                 state
                     .and_then(|s| s.active_run.as_ref())
                     .filter(|r| r.is_active() || r.is_failed()),
-                app_state.live_draft.as_ref().is_some_and(|d| !d.text.is_empty()),
+                app_state
+                    .live_draft
+                    .as_ref()
+                    .is_some_and(|d| !d.text.is_empty()),
             )
         }
     };
@@ -145,8 +147,7 @@ pub fn render_sidebar(
         .collect();
     drop(settle);
 
-    let conversations: Vec<ConversationSummary> = if view.search_open() && !query_lower.is_empty()
-    {
+    let conversations: Vec<ConversationSummary> = if view.search_open() && !query_lower.is_empty() {
         filter_conversations(&app_state.conversations, &search_query)
             .into_iter()
             .cloned()
@@ -204,7 +205,11 @@ pub fn render_sidebar(
                 div().px_3().pb_2().child(
                     field_control(Input::new(view.search_input()))
                         .cleanable(true)
-                        .prefix(Icon::new(IconName::Search).size(px(14.0)).text_color(rush.icon)),
+                        .prefix(
+                            Icon::new(IconName::Search)
+                                .size(px(14.0))
+                                .text_color(rush.icon),
+                        ),
                 ),
             )
         })
@@ -246,9 +251,14 @@ pub fn render_sidebar(
                         ))
                         .child(super::main_name::editable_name(
                             "roster-rename-main",
-                            div().min_w_0().truncate().text_size(TYPE_MICRO)
-                                .line_height(px(16.0)).font_weight(gpui::FontWeight::MEDIUM)
-                                .text_color(rush.text).child(main_name),
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .text_size(TYPE_MICRO)
+                                .line_height(px(16.0))
+                                .font_weight(gpui::FontWeight::MEDIUM)
+                                .text_color(rush.text)
+                                .child(main_name),
                             view.app_state().clone(),
                         )),
                 )
@@ -280,8 +290,7 @@ pub fn render_sidebar(
                     .children(peers.into_iter().map(|agent| {
                         let id = agent.id.clone();
                         let selected = id == active_bot_id;
-                        let presence =
-                            peer_presence.get(&id).copied().unwrap_or(BotPresence::Idle);
+                        let presence = peer_presence.get(&id).copied().unwrap_or(BotPresence::Idle);
                         let preview = if presence.needs_you() {
                             presence.status_line(None)
                         } else if !agent.description.trim().is_empty() {
@@ -347,46 +356,46 @@ pub fn render_sidebar(
                     }))
                     .when(!conversations.is_empty(), |this| {
                         this.child(section_label("Conversations", &rush).pt_3().pb_1().px_2())
-                        .children(conversations.into_iter().map(|conv| {
-                            let conv_id = conv.id.clone();
-                            let selected = conv_id == active_conv_id;
-                            let title = conv.display_title();
-                            h_flex()
-                                .id(SharedString::from(format!("search-conv-{conv_id}")))
-                                .w_full()
-                                .items_center()
-                                .justify_between()
-                                .gap_2()
-                                .px_2()
-                                .py_2()
-                                .rounded(RADIUS_MD)
-                                .cursor_pointer()
-                                .bg(if selected {
-                                    rush.selection
-                                } else {
-                                    gpui::transparent_black()
-                                })
-                                .when(!selected, |this| this.hover(|s| s.bg(rush.fill)))
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.select_bot("main".to_owned(), cx);
-                                    this.select_conversation(conv_id.clone(), cx);
-                                }))
-                                .child(
-                                    div()
-                                        .min_w_0()
-                                        .truncate()
-                                        .text_size(TYPE_SECONDARY)
-                                        .text_color(rush.text)
-                                        .child(title),
-                                )
-                                .child(
-                                    div()
-                                        .flex_shrink_0()
-                                        .text_size(TYPE_MICRO)
-                                        .text_color(rush.text_subtle)
-                                        .child(conversation_source_label(&conv.source)),
-                                )
-                        }))
+                            .children(conversations.into_iter().map(|conv| {
+                                let conv_id = conv.id.clone();
+                                let selected = conv_id == active_conv_id;
+                                let title = conv.display_title();
+                                h_flex()
+                                    .id(SharedString::from(format!("search-conv-{conv_id}")))
+                                    .w_full()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap_2()
+                                    .px_2()
+                                    .py_2()
+                                    .rounded(RADIUS_MD)
+                                    .cursor_pointer()
+                                    .bg(if selected {
+                                        rush.selection
+                                    } else {
+                                        gpui::transparent_black()
+                                    })
+                                    .when(!selected, |this| this.hover(|s| s.bg(rush.fill)))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.select_bot("main".to_owned(), cx);
+                                        this.select_conversation(conv_id.clone(), cx);
+                                    }))
+                                    .child(
+                                        div()
+                                            .min_w_0()
+                                            .truncate()
+                                            .text_size(TYPE_SECONDARY)
+                                            .text_color(rush.text)
+                                            .child(title),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex_shrink_0()
+                                            .text_size(TYPE_MICRO)
+                                            .text_color(rush.text_subtle)
+                                            .child(conversation_source_label(&conv.source)),
+                                    )
+                            }))
                     }),
             ),
         )
@@ -464,41 +473,49 @@ pub fn render_bot_editor_overlay(
                             .gap_3()
                             .overflow_y_scrollbar()
                             .when_some(editor.error.clone(), |this, err| {
-                        this.child(
-                            h_flex()
-                                .w_full()
-                                .items_start()
-                                .gap_2()
-                                .text_size(TYPE_SECONDARY)
-                                .line_height(px(18.0))
-                                .text_color(rush.danger)
-                                .child(
-                                    div().pt(px(2.0)).child(
-                                        Icon::new(IconName::TriangleAlert)
-                                            .size(px(14.0))
-                                            .text_color(rush.danger),
-                                    ),
+                                this.child(
+                                    h_flex()
+                                        .w_full()
+                                        .items_start()
+                                        .gap_2()
+                                        .text_size(TYPE_SECONDARY)
+                                        .line_height(px(18.0))
+                                        .text_color(rush.danger)
+                                        .child(
+                                            div().pt(px(2.0)).child(
+                                                Icon::new(IconName::TriangleAlert)
+                                                    .size(px(14.0))
+                                                    .text_color(rush.danger),
+                                            ),
+                                        )
+                                        .child(div().flex_1().min_w_0().child(err)),
                                 )
-                                .child(div().flex_1().min_w_0().child(err)),
-                        )
-                    })
-                    .child(field_row("Name", field_control(Input::new(&editor.name_input)), rush))
-                    .child(field_row(
-                        "Display name",
-                        field_control(Input::new(&editor.display_name_input)),
-                        rush,
-                    ))
-                    .child(field_row(
-                        "Description",
-                        field_control(Input::new(&editor.description_input)),
-                        rush,
-                    ))
-                    .child(field_row("Model", field_control(Input::new(&editor.model_input)), rush))
-                    .child(field_row(
-                        "System prompt",
-                        field_area(&editor.system_prompt_input),
-                        rush,
-                    )),
+                            })
+                            .child(field_row(
+                                "Name",
+                                field_control(Input::new(&editor.name_input)),
+                                rush,
+                            ))
+                            .child(field_row(
+                                "Display name",
+                                field_control(Input::new(&editor.display_name_input)),
+                                rush,
+                            ))
+                            .child(field_row(
+                                "Description",
+                                field_control(Input::new(&editor.description_input)),
+                                rush,
+                            ))
+                            .child(field_row(
+                                "Model",
+                                field_control(Input::new(&editor.model_input)),
+                                rush,
+                            ))
+                            .child(field_row(
+                                "System prompt",
+                                field_area(&editor.system_prompt_input),
+                                rush,
+                            )),
                     )
                     .child(
                         h_flex()

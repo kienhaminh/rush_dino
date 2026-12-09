@@ -23,9 +23,8 @@ use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 
 use rushdino_agent::{
-    tools::request_user_input::input_request_for, InputFieldOption, InputFieldSpec,
-    InputFieldType, InputRequestKind, InputRequestSpec, InputRequestStatus,
-    SharedUserInputBroker, ToolContext,
+    tools::request_user_input::input_request_for, InputFieldOption, InputFieldSpec, InputFieldType,
+    InputRequestKind, InputRequestSpec, InputRequestStatus, SharedUserInputBroker, ToolContext,
 };
 use rushdino_common::{
     config::{BrowserConfig, BrowserMode},
@@ -73,22 +72,55 @@ const ALLOWED_ACTIONS: &[&str] = &[
 /// One browser step a bot asks for.
 #[derive(Debug, Clone, PartialEq)]
 pub enum BrowserAction {
-    Open { url: String },
-    Snapshot { interactive_only: bool },
-    Click { target: String },
-    Fill { target: String, text: String },
-    Type { target: String, text: String },
-    Press { key: String },
-    Select { target: String, values: Vec<String> },
-    Check { target: String, checked: bool },
-    Hover { target: String },
-    Scroll { direction: ScrollDirection, pixels: Option<u32> },
+    Open {
+        url: String,
+    },
+    Snapshot {
+        interactive_only: bool,
+    },
+    Click {
+        target: String,
+    },
+    Fill {
+        target: String,
+        text: String,
+    },
+    Type {
+        target: String,
+        text: String,
+    },
+    Press {
+        key: String,
+    },
+    Select {
+        target: String,
+        values: Vec<String>,
+    },
+    Check {
+        target: String,
+        checked: bool,
+    },
+    Hover {
+        target: String,
+    },
+    Scroll {
+        direction: ScrollDirection,
+        pixels: Option<u32>,
+    },
     Back,
     Forward,
     Reload,
-    Wait { text: Option<String>, ms: Option<u64> },
-    GetText { target: Option<String> },
-    Screenshot { full_page: bool, name: Option<String> },
+    Wait {
+        text: Option<String>,
+        ms: Option<u64>,
+    },
+    GetText {
+        target: Option<String>,
+    },
+    Screenshot {
+        full_page: bool,
+        name: Option<String>,
+    },
     Close,
 }
 
@@ -446,10 +478,7 @@ impl BrowserService {
         let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S");
         let file = format!("{stamp}-{}.png", file_stem(name.unwrap_or("page")));
         let (dir, relative) = match ctx.workspace_override.as_deref() {
-            Some(workspace) => (
-                workspace.join("screenshots"),
-                format!("screenshots/{file}"),
-            ),
+            Some(workspace) => (workspace.join("screenshots"), format!("screenshots/{file}")),
             None => (
                 self.data_dir.join("documents").join("screenshots"),
                 format!("documents/screenshots/{file}"),
@@ -499,14 +528,21 @@ impl BrowserService {
             return;
         }
         let Ok(reply) = self
-            .exec_with(&path, "default", &args(["session", "list"]), CLEANUP_TIMEOUT)
+            .exec_with(
+                &path,
+                "default",
+                &args(["session", "list"]),
+                CLEANUP_TIMEOUT,
+            )
             .await
         else {
             return;
         };
         for name in session_names(&reply.data) {
             if name.starts_with("bot-") {
-                let _ = self.exec(&name, &args(["tab", "close"]), CLEANUP_TIMEOUT).await;
+                let _ = self
+                    .exec(&name, &args(["tab", "close"]), CLEANUP_TIMEOUT)
+                    .await;
             }
             let _ = self.exec(&name, &args(["close"]), CLEANUP_TIMEOUT).await;
         }
@@ -571,7 +607,11 @@ impl BrowserService {
             }
         }
         let launched = self
-            .exec(HEADLESS_HOST, &args(["open", "about:blank"]), ATTACH_TIMEOUT)
+            .exec(
+                HEADLESS_HOST,
+                &args(["open", "about:blank"]),
+                ATTACH_TIMEOUT,
+            )
             .await?;
         if !launched.success {
             return Err(failure(launched));
@@ -836,9 +876,8 @@ fn command_args(action: &BrowserAction, screenshot: Option<&Path>) -> Vec<OsStri
 fn element(target: &str) -> String {
     let target = target.trim();
     let bare = target.strip_prefix('@').unwrap_or(target);
-    let is_ref = bare.len() > 1
-        && bare.starts_with('e')
-        && bare[1..].chars().all(|c| c.is_ascii_digit());
+    let is_ref =
+        bare.len() > 1 && bare.starts_with('e') && bare[1..].chars().all(|c| c.is_ascii_digit());
     if is_ref {
         format!("@{bare}")
     } else {
@@ -1044,7 +1083,10 @@ fn parse_reply(stdout: &[u8]) -> Option<Reply> {
             .and_then(Value::as_str)
             .unwrap_or_default()
             .to_owned(),
-        code: object.get("code").and_then(Value::as_str).map(str::to_owned),
+        code: object
+            .get("code")
+            .and_then(Value::as_str)
+            .map(str::to_owned),
     })
 }
 
@@ -1054,8 +1096,7 @@ fn failure(reply: Reply) -> AppError {
     } else {
         reply.error
     };
-    let hint = if message.contains("No running Chrome") || message.contains("Auto-launch failed")
-    {
+    let hint = if message.contains("No running Chrome") || message.contains("Auto-launch failed") {
         " Ask the operator to open Chrome (version 144 or newer) and turn on remote debugging \
          once at chrome://inspect/#remote-debugging; Chrome then asks them to Allow."
     } else {

@@ -1,7 +1,4 @@
-use std::{
-    collections::HashMap,
-    sync::Mutex,
-};
+use std::{collections::HashMap, sync::Mutex};
 
 use serde::Serialize;
 use tokio::sync::broadcast;
@@ -171,7 +168,10 @@ impl LiveStreamBus {
     pub fn subscribe(
         &self,
         conversation_id: &str,
-    ) -> (broadcast::Receiver<LiveStreamDelta>, Option<LiveStreamDelta>) {
+    ) -> (
+        broadcast::Receiver<LiveStreamDelta>,
+        Option<LiveStreamDelta>,
+    ) {
         let mut channels = self.channels.lock().unwrap_or_else(|e| e.into_inner());
         let state = channels
             .entry(conversation_id.to_owned())

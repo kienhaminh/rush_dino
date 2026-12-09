@@ -336,12 +336,11 @@ pub(crate) async fn collect_metrics(
     let metrics_epoch = state.runtime.metrics_epoch();
     let credentials_stamp = state.config_store().credentials_stamp();
     let db_watermark = read_db_watermark(pool).await?;
-    if let Some(cached) = state.metrics_cache.get(
-        &cache_key,
-        metrics_epoch,
-        credentials_stamp,
-        db_watermark,
-    ) {
+    if let Some(cached) =
+        state
+            .metrics_cache
+            .get(&cache_key, metrics_epoch, credentials_stamp, db_watermark)
+    {
         return Ok(cached);
     }
     let now = Utc::now();
@@ -445,7 +444,6 @@ fn fold_usage(
     buckets: &mut BTreeMap<String, MetricsBucket>,
     totals: &mut MetricsTotals,
 ) -> Vec<ModelMetrics> {
-
     let mut models: BTreeMap<(String, String), ModelMetrics> = BTreeMap::new();
     let mut overall = Averages::default();
     for row in rows {

@@ -43,7 +43,9 @@ pub fn oauth_status_label(status: &str) -> &'static str {
 }
 
 /// Maps an auto-detected CLI provider status to its Settings row dot, label, and detail copy.
-pub fn cli_provider_status_copy(cli: &CliProviderStatus) -> (DotTone, &'static str, Option<String>) {
+pub fn cli_provider_status_copy(
+    cli: &CliProviderStatus,
+) -> (DotTone, &'static str, Option<String>) {
     match cli.auth_state.as_str() {
         "ready" => {
             let mut details = Vec::new();
@@ -148,7 +150,8 @@ fn render_cli_providers_group(
         ),
         Some(Ok(clis)) => {
             let ready_count = clis.iter().filter(|c| c.auth_state == "ready").count();
-            let summary = (!clis.is_empty()).then(|| format!("{ready_count} of {} ready", clis.len()));
+            let summary =
+                (!clis.is_empty()).then(|| format!("{ready_count} of {} ready", clis.len()));
             let mut rows = Vec::with_capacity(clis.len() + 1);
             for (idx, cli) in clis.iter().enumerate() {
                 rows.push(render_cli_provider_row(idx, cli, rush, cx));
@@ -182,7 +185,9 @@ fn render_cli_providers_group(
     settings_group(
         Some("CLI providers"),
         Some(trailing),
-        Some("Detected automatically from CLIs installed on this computer. Sign in through each CLI to use your subscription."),
+        Some(
+            "Detected automatically from CLIs installed on this computer. Sign in through each CLI to use your subscription.",
+        ),
         rows,
         rush,
     )
@@ -209,8 +214,7 @@ fn render_cli_provider_row(
                 .label("Copy command")
                 .on_click(cx.listener(move |this, _, _, cx| {
                     cx.write_to_clipboard(ClipboardItem::new_string(cmd.clone()));
-                    this.cli_providers_feedback =
-                        Some((format!("Copied `{cmd}`."), false));
+                    this.cli_providers_feedback = Some((format!("Copied `{cmd}`."), false));
                     cx.notify();
                 }))
                 .into_any_element(),
@@ -293,7 +297,11 @@ fn render_credentials_group(
     };
 
     let key_defs: [(&str, &str, bool); 5] = [
-        ("openrouter_api_key", "OpenRouter", profile_key_set("openrouter")),
+        (
+            "openrouter_api_key",
+            "OpenRouter",
+            profile_key_set("openrouter"),
+        ),
         ("vercel_api_key", "Vercel", profile_key_set("vercel")),
         (
             "gemini_api_key",

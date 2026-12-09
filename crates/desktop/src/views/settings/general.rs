@@ -12,11 +12,11 @@ use crate::state::ServerStatus;
 use crate::theme::{AppearancePreference, RushTheme, TYPE_MICRO, kv_row};
 
 use super::SettingsView;
-use super::connectors::render_connectors_group;
 use super::components::{
-    DotTone, inline_feedback, neutral_chip, page_header, segmented_control,
-    settings_group, settings_row, settings_row_with_leading, soft_button, status_line,
+    DotTone, inline_feedback, neutral_chip, page_header, segmented_control, settings_group,
+    settings_row, settings_row_with_leading, soft_button, status_line,
 };
+use super::connectors::render_connectors_group;
 
 pub fn extract_port_from_url(url: &str) -> Option<u16> {
     let after_scheme = url.split("://").nth(1).unwrap_or(url);
@@ -219,87 +219,88 @@ pub fn render_general_section(
                 .update(cx, |s, cx| s.refresh_capabilities(cx));
         }));
 
-    let (cli_summary, clis_rows): (Option<String>, Vec<AnyElement>) = match state.capabilities.as_ref() {
-        None => (
-            None,
-            vec![
-                settings_row(
-                    "Checking for codex, claude, agy and opencode…",
-                    None,
-                    None,
-                    std::iter::empty::<AnyElement>(),
-                    rush,
-                )
-                .into_any_element(),
-            ],
-        ),
-        Some(caps) if caps.local_clis.is_empty() => (
-            None,
-            vec![
-                settings_row(
-                    "No coding agent CLIs found on PATH.",
-                    None,
-                    None,
-                    std::iter::empty::<AnyElement>(),
-                    rush,
-                )
-                .into_any_element(),
-            ],
-        ),
-        Some(caps) => {
-            let available = caps.local_clis.iter().filter(|c| c.available).count();
-            let summary = Some(format!(
-                "{available} of {} {cli_host_label}",
-                caps.local_clis.len()
-            ));
-            let mut rows = Vec::new();
-            for cli in &caps.local_clis {
-                // A missing CLI has no path; its status label already says so.
-                let path_or_hint = cli.path.clone().or_else(|| {
-                    (cli.available && !cli.usage_hint.trim().is_empty())
-                        .then(|| cli.usage_hint.clone())
-                });
-                let capabilities: Vec<&str> = cli
-                    .capabilities
-                    .iter()
-                    .take(3)
-                    .map(String::as_str)
-                    .collect();
-                let trailing: Vec<AnyElement> = if capabilities.is_empty() {
-                    Vec::new()
-                } else {
-                    vec![neutral_chip(capabilities.join(" · "), false, rush)]
-                };
-
-                rows.push(
-                    settings_row_with_leading(
-                        render_provider_logo(&cli.id, 20.0, cx),
-                        cli.binary.clone(),
-                        Some(status_line(
-                            if cli.available {
-                                DotTone::Ok
-                            } else {
-                                DotTone::Idle
-                            },
-                            if cli.available {
-                                "Ready"
-                            } else {
-                                "Not installed"
-                            },
-                            path_or_hint.as_deref(),
-                            true,
-                            rush,
-                        )),
+    let (cli_summary, clis_rows): (Option<String>, Vec<AnyElement>) =
+        match state.capabilities.as_ref() {
+            None => (
+                None,
+                vec![
+                    settings_row(
+                        "Checking for codex, claude, agy and opencode…",
                         None,
-                        trailing,
+                        None,
+                        std::iter::empty::<AnyElement>(),
                         rush,
                     )
                     .into_any_element(),
-                );
+                ],
+            ),
+            Some(caps) if caps.local_clis.is_empty() => (
+                None,
+                vec![
+                    settings_row(
+                        "No coding agent CLIs found on PATH.",
+                        None,
+                        None,
+                        std::iter::empty::<AnyElement>(),
+                        rush,
+                    )
+                    .into_any_element(),
+                ],
+            ),
+            Some(caps) => {
+                let available = caps.local_clis.iter().filter(|c| c.available).count();
+                let summary = Some(format!(
+                    "{available} of {} {cli_host_label}",
+                    caps.local_clis.len()
+                ));
+                let mut rows = Vec::new();
+                for cli in &caps.local_clis {
+                    // A missing CLI has no path; its status label already says so.
+                    let path_or_hint = cli.path.clone().or_else(|| {
+                        (cli.available && !cli.usage_hint.trim().is_empty())
+                            .then(|| cli.usage_hint.clone())
+                    });
+                    let capabilities: Vec<&str> = cli
+                        .capabilities
+                        .iter()
+                        .take(3)
+                        .map(String::as_str)
+                        .collect();
+                    let trailing: Vec<AnyElement> = if capabilities.is_empty() {
+                        Vec::new()
+                    } else {
+                        vec![neutral_chip(capabilities.join(" · "), false, rush)]
+                    };
+
+                    rows.push(
+                        settings_row_with_leading(
+                            render_provider_logo(&cli.id, 20.0, cx),
+                            cli.binary.clone(),
+                            Some(status_line(
+                                if cli.available {
+                                    DotTone::Ok
+                                } else {
+                                    DotTone::Idle
+                                },
+                                if cli.available {
+                                    "Ready"
+                                } else {
+                                    "Not installed"
+                                },
+                                path_or_hint.as_deref(),
+                                true,
+                                rush,
+                            )),
+                            None,
+                            trailing,
+                            rush,
+                        )
+                        .into_any_element(),
+                    );
+                }
+                (summary, rows)
             }
-            (summary, rows)
-        }
-    };
+        };
 
     let cli_trailing = h_flex()
         .items_center()
@@ -315,7 +316,13 @@ pub fn render_general_section(
         .child(refresh_caps_btn)
         .into_any_element();
 
-    let clis_group = settings_group(Some("Coding agent CLIs"), Some(cli_trailing), None, clis_rows, rush);
+    let clis_group = settings_group(
+        Some("Coding agent CLIs"),
+        Some(cli_trailing),
+        None,
+        clis_rows,
+        rush,
+    );
 
     let developer_mode = state.developer_mode;
     let app_for_developer = view.app_state.clone();
@@ -431,9 +438,7 @@ fn render_updates_group(
         None => (DotTone::Idle, "Status unavailable"),
     };
 
-    let current_version = status
-        .map(|s| s.current_version.clone())
-        .or(health_version);
+    let current_version = status.map(|s| s.current_version.clone()).or(health_version);
     let version_detail = match (
         current_version.as_deref(),
         status.and_then(|s| s.staged.as_ref()),
@@ -446,10 +451,15 @@ fn render_updates_group(
 
     let mut detail_parts: Vec<String> = Vec::new();
     if let Some(held) = status.and_then(|s| s.held_version.as_deref()) {
-        detail_parts.push(format!("Pinned hold on v{held}; automatic upgrades are skipped"));
+        detail_parts.push(format!(
+            "Pinned hold on v{held}; automatic upgrades are skipped"
+        ));
     }
     if let Some(last) = status.and_then(|s| s.last_update.as_ref()) {
-        detail_parts.push(format!("Last installed v{} ({})", last.version, last.status));
+        detail_parts.push(format!(
+            "Last installed v{} ({})",
+            last.version, last.status
+        ));
     }
     if let Some(check) = status.and_then(|s| s.last_check.as_ref()) {
         let short_ts = check.at.split('T').next().unwrap_or(&check.at);
@@ -462,9 +472,7 @@ fn render_updates_group(
     if let Some(s) = status
         && (!s.managed_service || !s.install_supported)
     {
-        detail_parts.push(
-            "Self-install runs only on managed service installs.".to_owned(),
-        );
+        detail_parts.push("Self-install runs only on managed service installs.".to_owned());
     }
 
     let check_btn = soft_button("settings-updates-check", cx, rush)
@@ -489,7 +497,13 @@ fn render_updates_group(
     let mut rows = vec![
         settings_row(
             "Installed version",
-            Some(status_line(tone, summary, version_detail.as_deref(), true, rush)),
+            Some(status_line(
+                tone,
+                summary,
+                version_detail.as_deref(),
+                true,
+                rush,
+            )),
             (!detail_parts.is_empty()).then(|| detail_parts.join(" · ")),
             actions,
             rush,
@@ -501,7 +515,10 @@ fn render_updates_group(
         let settings_view = cx.entity().downgrade();
         let active_mode = s.mode.unwrap_or(s.effective_mode);
         let mode_detail = if s.mode.is_none() {
-            format!("Defaulting to {} for this installation.", s.effective_mode.as_str_label())
+            format!(
+                "Defaulting to {} for this installation.",
+                s.effective_mode.as_str_label()
+            )
         } else {
             "Applies to future stable releases.".to_owned()
         };

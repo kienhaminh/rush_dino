@@ -2,10 +2,10 @@ use gpui::{Hsla, Pixels, Styled, px};
 
 use super::{
     BUBBLE_MAX_SHARE, DISABLED_OPACITY, FieldControl, MOTION_FAST, RADIUS_CONTROL_SM, RADIUS_LG,
-    RADIUS_MD, RADIUS_PILL, RADIUS_SM, RADIUS_TRACK, RADIUS_XS, RushTheme, TYPE_BODY,
-    TYPE_EYEBROW, TYPE_HEADING, TYPE_HEADLINE, TYPE_MICRO, TYPE_SECONDARY, TYPE_TITLE,
-    dialog_surface, field_control, field_control_sm, field_disabled, floating_surface,
-    motion_tokens, style_field_area,
+    RADIUS_MD, RADIUS_PILL, RADIUS_SM, RADIUS_TRACK, RADIUS_XS, RushTheme, TYPE_BODY, TYPE_EYEBROW,
+    TYPE_HEADING, TYPE_HEADLINE, TYPE_MICRO, TYPE_SECONDARY, TYPE_TITLE, dialog_surface,
+    field_control, field_control_sm, field_disabled, floating_surface, motion_tokens,
+    style_field_area,
 };
 
 fn hsla_to_srgb(color: Hsla) -> (f64, f64, f64) {
@@ -139,7 +139,10 @@ fn radius_and_typography_scales_are_strictly_ordered() {
         assert!(pair[0] < pair[1], "type scale order violated: {pair:?}");
     }
 
-    assert!((BUBBLE_MAX_SHARE - 0.8).abs() < f32::EPSILON, "bubbles cap at 80% of the column");
+    assert!(
+        (BUBBLE_MAX_SHARE - 0.8).abs() < f32::EPSILON,
+        "bubbles cap at 80% of the column"
+    );
 }
 
 #[derive(Default)]
@@ -279,7 +282,10 @@ fn floating_surface_is_lg_raised_with_shadow_float() {
 fn motion_follows_the_design_ladder() {
     let motion = motion_tokens();
     assert_eq!(motion.duration_fast, std::time::Duration::from_millis(150));
-    assert_eq!(motion.duration_normal, std::time::Duration::from_millis(200));
+    assert_eq!(
+        motion.duration_normal,
+        std::time::Duration::from_millis(200)
+    );
     assert_eq!(motion.duration_slow, std::time::Duration::from_millis(300));
     // Every curve eases out: past halfway at the midpoint, never past the end.
     for easing in [

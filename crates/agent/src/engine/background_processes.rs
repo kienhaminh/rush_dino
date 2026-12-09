@@ -1,10 +1,6 @@
 //! Admitting a background process (ADR 0060): workspace resolution, credential-file check,
 //! and process-registry execution.
-use std::{
-    path::PathBuf,
-    sync::Arc,
-    time::Duration,
-};
+use std::{path::PathBuf, sync::Arc, time::Duration};
 
 use rushdino_common::{AppError, Result};
 use schemars::JsonSchema;

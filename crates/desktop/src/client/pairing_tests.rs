@@ -20,7 +20,10 @@ fn format_connection_error_gives_actionable_guidance() {
     let sig = format_connection_error("https://box.ts.net", "HTTP 401: invalid signature");
     assert!(sig.contains("pair"));
 
-    let net = format_connection_error("https://box.ts.net", "error sending request: connection refused");
+    let net = format_connection_error(
+        "https://box.ts.net",
+        "error sending request: connection refused",
+    );
     assert!(net.contains("Tailscale"));
     assert!(net.contains("https://box.ts.net"));
 }

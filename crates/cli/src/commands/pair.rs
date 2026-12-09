@@ -51,7 +51,12 @@ pub async fn run(args: PairArgs) -> Result<()> {
                         let code = item["code"].as_str().unwrap_or("-");
                         let device = item["deviceName"].as_str().unwrap_or("unknown");
                         let expires = item["expiresInSecs"].as_u64().unwrap_or(0);
-                        println!("  {}  {}  (expires in {}s)", code.yellow().bold(), device, expires);
+                        println!(
+                            "  {}  {}  (expires in {}s)",
+                            code.yellow().bold(),
+                            device,
+                            expires
+                        );
                     }
                 }
                 _ => println!("No pending desktop pairing requests."),

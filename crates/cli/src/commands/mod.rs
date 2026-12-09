@@ -96,7 +96,10 @@ mod tests {
         assert_eq!(segment("a/b?c#d"), "a%2Fb%3Fc%23d");
         assert_eq!(with_query("/api/tasks", &[]), "/api/tasks");
         assert_eq!(
-            with_query("/api/tasks", &[("q", "a b&c".into()), ("limit", "10".into())]),
+            with_query(
+                "/api/tasks",
+                &[("q", "a b&c".into()), ("limit", "10".into())]
+            ),
             "/api/tasks?q=a+b%26c&limit=10"
         );
     }

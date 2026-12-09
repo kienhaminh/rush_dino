@@ -277,10 +277,7 @@ pub(super) struct Entry {
 
 impl Entry {
     pub(super) fn note_activity(&self) {
-        *self
-            .last_activity
-            .lock()
-            .unwrap_or_else(|e| e.into_inner()) = Instant::now();
+        *self.last_activity.lock().unwrap_or_else(|e| e.into_inner()) = Instant::now();
         self.activity_notify.notify_waiters();
     }
     pub(super) fn status(&self) -> Status {

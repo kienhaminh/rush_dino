@@ -19,29 +19,29 @@ use gpui_component::Root;
 use rushdino_desktop::assets::RushAssets;
 use serde_json::json;
 
-use rushdino_desktop::models::{
-    AgentMood, AgentSummary, AvailableModel, BotTask, BotTelegramStatus, ChatMessage, ChatRole, CliModelEntry, CliProviderStatus, ConversationRun,
-    ConversationState, ConversationSummary, HealthResponse, InputRequest,
-    LocalCliSummary, ProviderProfileSummary, QuotaCredits, QuotaWindow,
-    SubscriptionMetrics, SystemCapabilitiesResponse, TeamMessage, ToolCall,
-};
+use rushdino_desktop::client::{SavedServers, ServerKind, ServerProfile};
 use rushdino_desktop::models::brain::{
     BrainChange, BrainData, BrainLoad, CalibrationSummary, DerivedRecord, DreamHealthDigest,
-    GuidanceEffect, LearningAgendaItem, PinnedInstruction, ResearchBrief, ResearchSource,
-    SimEntry, SkillProposal, SkillRecord, SkillUser, UndoState,
+    GuidanceEffect, LearningAgendaItem, PinnedInstruction, ResearchBrief, ResearchSource, SimEntry,
+    SkillProposal, SkillRecord, SkillUser, UndoState,
+};
+use rushdino_desktop::models::{
+    AgentMood, AgentSummary, AvailableModel, BotTask, BotTelegramStatus, ChatMessage, ChatRole,
+    CliModelEntry, CliProviderStatus, ConversationRun, ConversationState, ConversationSummary,
+    HealthResponse, InputRequest, LocalCliSummary, ProviderProfileSummary, QuotaCredits,
+    QuotaWindow, SubscriptionMetrics, SystemCapabilitiesResponse, TeamMessage, ToolCall,
 };
 use rushdino_desktop::shell::RootShell;
-use rushdino_desktop::client::{SavedServers, ServerKind, ServerProfile};
+use rushdino_desktop::state::{
+    ActiveServerInfo, AppState, NavSection, ServerStatus, SettingsSectionKind,
+};
+use rushdino_desktop::theme::{self, AppearancePreference};
 use rushdino_desktop::views::settings::snapshot::{self as settings_snapshot, SettingsFixture};
 use rushdino_desktop::views::{
     channels::snapshot as channels_snapshot, chat::dev::snapshot as dev_snapshot,
     connect::snapshot as connect_snapshot, metrics::snapshot as metrics_snapshot,
     routines::snapshot as routines_snapshot, telegram::snapshot as telegram_snapshot,
 };
-use rushdino_desktop::state::{
-    ActiveServerInfo, AppState, NavSection, ServerStatus, SettingsSectionKind,
-};
-use rushdino_desktop::theme::{self, AppearancePreference};
 use rushdino_desktop::{dev_state, fonts, fonts::UI_FONT_FAMILY};
 
 const LARGE: (f32, f32) = (1240.0, 820.0);
@@ -60,7 +60,11 @@ fn window_point(click: ClickAt, width: f32, height: f32) -> gpui::Point<gpui::Pi
 
 /// Scenes whose steps must end where they started (a blocked key, or search opened, cleared
 /// and hidden again), so no "no visible effect" warning for them.
-const EXPECTED_NO_EFFECT: &[&str] = &["telegram_dialog_busy_escape", "telegram_dialog_overview_enter", "brain_search_hidden"];
+const EXPECTED_NO_EFFECT: &[&str] = &[
+    "telegram_dialog_busy_escape",
+    "telegram_dialog_overview_enter",
+    "brain_search_hidden",
+];
 
 struct Scene {
     name: &'static str,
@@ -136,20 +140,56 @@ fn scenes() -> Vec<Scene> {
         scene("home_server_error", setup_home_server_error, false),
         scene("home_api_error", setup_home_api_error, false),
         scene("server_connect", setup_server_connect, false),
-        scene("server_connect_waiting", setup_server_connect_waiting, false),
+        scene(
+            "server_connect_waiting",
+            setup_server_connect_waiting,
+            false,
+        ),
         // Developer mode: trace button, Developer section, trace browser, context details.
         scene("home_dev", setup_home_dev, false),
         scene("home_dev_running", setup_home_dev_running, false),
-        Scene { tall: true, ..scene("home_dev_context", setup_home_dev_context, true) },
-        Scene { tall: true, ..scene("home_dev_activity", setup_home_dev_activity, false) },
-        Scene { tall: true, ..scene("home_dev_context_unmeasured", setup_home_dev_unmeasured, false) },
-        Scene { tall: true, ..scene("home_dev_activity_error", setup_home_dev_activity_error, false) },
+        Scene {
+            tall: true,
+            ..scene("home_dev_context", setup_home_dev_context, true)
+        },
+        Scene {
+            tall: true,
+            ..scene("home_dev_activity", setup_home_dev_activity, false)
+        },
+        Scene {
+            tall: true,
+            ..scene(
+                "home_dev_context_unmeasured",
+                setup_home_dev_unmeasured,
+                false,
+            )
+        },
+        Scene {
+            tall: true,
+            ..scene(
+                "home_dev_activity_error",
+                setup_home_dev_activity_error,
+                false,
+            )
+        },
         scene("home_dev_trace", setup_home_dev_trace, true),
-        scene("home_dev_trace_failures", setup_home_dev_trace_failures, false),
+        scene(
+            "home_dev_trace_failures",
+            setup_home_dev_trace_failures,
+            false,
+        ),
         scene("home_dev_trace_error", setup_home_dev_trace_error, false),
-        scene("home_dev_context_details", setup_home_dev_context_details, false),
+        scene(
+            "home_dev_context_details",
+            setup_home_dev_context_details,
+            false,
+        ),
         scene("home_dev_context_raw", setup_home_dev_context_raw, false),
-        scene("home_dev_context_missing", setup_home_dev_context_missing, false),
+        scene(
+            "home_dev_context_missing",
+            setup_home_dev_context_missing,
+            false,
+        ),
         // Sidebar search toggle (magnifier, left of "+").
         click_scene("home_search", setup_home, |_, _| (347.0, 23.0)),
         // Sidebar "+" opens the new-bot editor overlay.
@@ -174,145 +214,513 @@ fn scenes() -> Vec<Scene> {
         click_scene("board_collapse_click", setup_board, |_, _| (106.0, 23.0)),
         steps_scene("board_collapse_key", setup_board, None, &[], Some("cmd-\\")),
         // Show sidebar in the notch brings it back; Search in the notch focuses Filter tasks.
-        click_scene("board_expand_click", setup_board_collapsed, |_, _| (106.0, 23.0)),
-        steps_scene("board_notch_search", setup_board_collapsed, Some(|_, _| (138.0, 23.0)), &[], Some("s s e")),
+        click_scene("board_expand_click", setup_board_collapsed, |_, _| {
+            (106.0, 23.0)
+        }),
+        steps_scene(
+            "board_notch_search",
+            setup_board_collapsed,
+            Some(|_, _| (138.0, 23.0)),
+            &[],
+            Some("s s e"),
+        ),
         // A bot view (sidebar rows: All tasks, Bots).
         click_scene("board_view_bot", setup_board, |_, _| (180.0, 229.0)),
         // Tab reaches the views, ↓ walks them and Enter chooses the focused one (Dino).
-        steps_scene("board_keyboard_view", setup_board, None, &[], Some("tab tab down enter")),
+        steps_scene(
+            "board_keyboard_view",
+            setup_board,
+            None,
+            &[],
+            Some("tab tab down enter"),
+        ),
         // Many bots: the views list scrolls.
         scene("board_many_bots", setup_board_many_bots, false),
         // A click on the scrim closes the drawer without opening the card under it.
         click_scene("board_task_scrim", setup_board_task, |_, _| (560.0, 200.0)),
         // Esc closes the drawer.
-        steps_scene("board_task_escape", setup_board_task, None, &[], Some("escape")),
+        steps_scene(
+            "board_task_escape",
+            setup_board_task,
+            None,
+            &[],
+            Some("escape"),
+        ),
         // A search that matches nothing: every column says so.
-        steps_scene("board_filter_none", setup_board, Some(|_, _| (450.0, 72.0)), &[], Some("z z z")),
+        steps_scene(
+            "board_filter_none",
+            setup_board,
+            Some(|_, _| (450.0, 72.0)),
+            &[],
+            Some("z z z"),
+        ),
         // Esc in search clears it and leaves it.
-        steps_scene("board_search_escape", setup_board, Some(|_, _| (450.0, 72.0)), &[], Some("z z z escape")),
+        steps_scene(
+            "board_search_escape",
+            setup_board,
+            Some(|_, _| (450.0, 72.0)),
+            &[],
+            Some("z z z escape"),
+        ),
         // Brain: Memory list, inspector (docked and floating), History with Undo, Skills,
         // Knowledge, Learning, loading and error. Sidebar tabs sit at y 61/93/125/157; the
         // Memory rows used below are a pin (100), Guidance (210), a bot's (357) and a
         // project's memory with inline code (450).
         scene("brain", setup_brain, true),
-        Scene { small: true, ..click_scene("brain_inspector", setup_brain, |_, _| (472.0, 100.0)) },
-        Scene { small: true, ..click_scene("brain_record_inspector", setup_brain, |_, _| (472.0, 450.0)) },
-        click_scene("brain_guidance_inspector", setup_brain, |_, _| (472.0, 210.0)),
+        Scene {
+            small: true,
+            ..click_scene("brain_inspector", setup_brain, |_, _| (472.0, 100.0))
+        },
+        Scene {
+            small: true,
+            ..click_scene("brain_record_inspector", setup_brain, |_, _| (472.0, 450.0))
+        },
+        click_scene("brain_guidance_inspector", setup_brain, |_, _| {
+            (472.0, 210.0)
+        }),
         click_scene("brain_bot_inspector", setup_brain, |_, _| (472.0, 357.0)),
         // Esc closes the inspector. Search hides until wanted: its button atop the sidebar or
         // "/" opens it; Esc clears it, then hides it.
-        steps_scene("brain_inspector_esc", setup_brain, Some(|_, _| (472.0, 450.0)), &[], Some("escape")),
+        steps_scene(
+            "brain_inspector_esc",
+            setup_brain,
+            Some(|_, _| (472.0, 450.0)),
+            &[],
+            Some("escape"),
+        ),
         click_scene("brain_search_open", setup_brain, |_, _| (314.0, 23.0)),
         steps_scene("brain_search", setup_brain, None, &[], Some("/ b u n")),
-        steps_scene("brain_search_cleared", setup_brain, None, &[], Some("/ b u n escape")),
-        steps_scene("brain_search_hidden", setup_brain, None, &[], Some("/ b u n escape escape")),
+        steps_scene(
+            "brain_search_cleared",
+            setup_brain,
+            None,
+            &[],
+            Some("/ b u n escape"),
+        ),
+        steps_scene(
+            "brain_search_hidden",
+            setup_brain,
+            None,
+            &[],
+            Some("/ b u n escape escape"),
+        ),
         // The sidebar hidden: the notch keeps Show sidebar and Search, the header names the view.
         scene("brain_collapsed", setup_brain_collapsed, true),
         click_scene("brain_collapse_click", setup_brain, |_, _| (106.0, 23.0)),
         steps_scene("brain_collapse_key", setup_brain, None, &[], Some("cmd-\\")),
-        click_scene("brain_expand_click", setup_brain_collapsed, |_, _| (106.0, 23.0)),
-        steps_scene("brain_notch_search", setup_brain_collapsed, Some(|_, _| (138.0, 23.0)), &[], Some("b u n")),
-        steps_scene("brain_collapsed_inspector", setup_brain_collapsed, Some(|_, _| (300.0, 450.0)), &[], None),
+        click_scene("brain_expand_click", setup_brain_collapsed, |_, _| {
+            (106.0, 23.0)
+        }),
+        steps_scene(
+            "brain_notch_search",
+            setup_brain_collapsed,
+            Some(|_, _| (138.0, 23.0)),
+            &[],
+            Some("b u n"),
+        ),
+        steps_scene(
+            "brain_collapsed_inspector",
+            setup_brain_collapsed,
+            Some(|_, _| (300.0, 450.0)),
+            &[],
+            None,
+        ),
         // Every tab names itself in the collapsed header; Knowledge's notch has no Search.
-        steps_scene("brain_collapsed_knowledge", setup_brain, Some(|_, _| (140.0, 93.0)), &[], Some("cmd-\\")),
-        steps_scene("brain_collapsed_skills", setup_brain, Some(|_, _| (140.0, 125.0)), &[], Some("cmd-\\")),
-        steps_scene("brain_collapsed_learning", setup_brain_learning, Some(|_, _| (140.0, 157.0)), &[|_, _| (458.0, 23.0)], Some("cmd-\\")),
-        steps_scene("brain_collapsed_history", setup_brain, Some(|w, _| (w - 56.0, 23.0)), &[], Some("cmd-\\")),
+        steps_scene(
+            "brain_collapsed_knowledge",
+            setup_brain,
+            Some(|_, _| (140.0, 93.0)),
+            &[],
+            Some("cmd-\\"),
+        ),
+        steps_scene(
+            "brain_collapsed_skills",
+            setup_brain,
+            Some(|_, _| (140.0, 125.0)),
+            &[],
+            Some("cmd-\\"),
+        ),
+        steps_scene(
+            "brain_collapsed_learning",
+            setup_brain_learning,
+            Some(|_, _| (140.0, 157.0)),
+            &[|_, _| (458.0, 23.0)],
+            Some("cmd-\\"),
+        ),
+        steps_scene(
+            "brain_collapsed_history",
+            setup_brain,
+            Some(|w, _| (w - 56.0, 23.0)),
+            &[],
+            Some("cmd-\\"),
+        ),
         // A long code span in the quote wraps inside the inspector, docked and floating.
-        Scene { small: true, ..click_scene("brain_long_code_inspector", setup_brain, |_, _| (472.0, 558.0)) },
+        Scene {
+            small: true,
+            ..click_scene("brain_long_code_inspector", setup_brain, |_, _| {
+                (472.0, 558.0)
+            })
+        },
         // A staged Guidance item: its row's marker, then its inspector's title.
         scene("brain_staged", setup_brain_learning, false),
-        click_scene("brain_staged_inspector", setup_brain_learning, |_, _| (472.0, 100.0)),
+        click_scene("brain_staged_inspector", setup_brain_learning, |_, _| {
+            (472.0, 100.0)
+        }),
         click_scene("brain_history", setup_brain, |w, _| (w - 56.0, 23.0)),
-        click_scene("brain_history_undo_failed", setup_brain_undo_failed, |w, _| (w - 56.0, 23.0)),
+        click_scene(
+            "brain_history_undo_failed",
+            setup_brain_undo_failed,
+            |w, _| (w - 56.0, 23.0),
+        ),
         click_scene("brain_skills", setup_brain, |_, _| (140.0, 125.0)),
         click_scene("brain_knowledge", setup_brain, |_, _| (140.0, 93.0)),
-        steps_scene("brain_skill_inspector", setup_brain, Some(|_, _| (140.0, 125.0)), &[|_, _| (536.0, 100.0)], None),
-        steps_scene("brain_undo_menu", setup_brain, Some(|w, _| (w - 56.0, 23.0)), &[|w, _| (w - 56.0, 133.0)], None),
+        steps_scene(
+            "brain_skill_inspector",
+            setup_brain,
+            Some(|_, _| (140.0, 125.0)),
+            &[|_, _| (536.0, 100.0)],
+            None,
+        ),
+        steps_scene(
+            "brain_undo_menu",
+            setup_brain,
+            Some(|w, _| (w - 56.0, 23.0)),
+            &[|w, _| (w - 56.0, 133.0)],
+            None,
+        ),
         scene("brain_loading", setup_brain_loading, false),
         scene("brain_error", setup_brain_error, false),
-        steps_scene("brain_keyboard_tab", setup_brain, None, &[], Some("tab tab tab tab")),
-        steps_scene("brain_keyboard_row", setup_brain, None, &[], Some("tab tab tab tab tab tab tab tab tab tab tab tab tab down down")),
-        steps_scene("brain_skill_proposals", setup_brain_skill_proposals, Some(|_, _| (140.0, 125.0)), &[|_, _| (536.0, 100.0)], None),
-        steps_scene("brain_learning_health", setup_brain_learning, Some(|_, _| (140.0, 157.0)), &[|_, _| (536.0, 238.0)], None),
-        steps_scene("brain_learning_agenda", setup_brain_learning, Some(|_, _| (140.0, 157.0)), &[|_, _| (458.0, 23.0), |_, _| (536.0, 118.0)], None),
-        steps_scene("brain_learning_research", setup_brain_learning, Some(|_, _| (140.0, 157.0)), &[|_, _| (534.0, 23.0), |_, _| (536.0, 148.0)], None),
+        steps_scene(
+            "brain_keyboard_tab",
+            setup_brain,
+            None,
+            &[],
+            Some("tab tab tab tab"),
+        ),
+        steps_scene(
+            "brain_keyboard_row",
+            setup_brain,
+            None,
+            &[],
+            Some("tab tab tab tab tab tab tab tab tab tab tab tab tab down down"),
+        ),
+        steps_scene(
+            "brain_skill_proposals",
+            setup_brain_skill_proposals,
+            Some(|_, _| (140.0, 125.0)),
+            &[|_, _| (536.0, 100.0)],
+            None,
+        ),
+        steps_scene(
+            "brain_learning_health",
+            setup_brain_learning,
+            Some(|_, _| (140.0, 157.0)),
+            &[|_, _| (536.0, 238.0)],
+            None,
+        ),
+        steps_scene(
+            "brain_learning_agenda",
+            setup_brain_learning,
+            Some(|_, _| (140.0, 157.0)),
+            &[|_, _| (458.0, 23.0), |_, _| (536.0, 118.0)],
+            None,
+        ),
+        steps_scene(
+            "brain_learning_research",
+            setup_brain_learning,
+            Some(|_, _| (140.0, 157.0)),
+            &[|_, _| (534.0, 23.0), |_, _| (536.0, 148.0)],
+            None,
+        ),
         // Spaces: folders on the left, the picked folder's files, results and who is in it.
-        Scene { small: true, ..click_scene("spaces", setup_spaces_overview, |_, _| (245.0, 192.0)) },
+        Scene {
+            small: true,
+            ..click_scene("spaces", setup_spaces_overview, |_, _| (245.0, 192.0))
+        },
         scene("spaces_overview", setup_spaces_overview, true),
-        click_scene("spaces_show_sidebar", setup_spaces_overview, |_, _| (106.0, 23.0)),
-        steps_scene("spaces_find_folder", setup_spaces, Some(|_, _| (138.0, 23.0)), &[], Some("a l b u m")),
-        Scene { small: true, ..steps_scene("spaces_find_file", setup_spaces_overview, Some(|_, _| (138.0, 23.0)), &[], Some("s o n g")) },
-        Scene { small: true, ..click_scene("spaces_subfolder", setup_spaces, |_, _| (170.0, 159.0)) },
-        steps_scene("spaces_parent_folder", setup_spaces, Some(|_, _| (170.0, 159.0)), &[|_, _| (212.0, 82.0)], None),
-        steps_scene("spaces_subfolder_new", setup_spaces, Some(|_, _| (170.0, 159.0)), &[|w, _| (w - 145.0, 82.0)], None),
+        click_scene("spaces_show_sidebar", setup_spaces_overview, |_, _| {
+            (106.0, 23.0)
+        }),
+        steps_scene(
+            "spaces_find_folder",
+            setup_spaces,
+            Some(|_, _| (138.0, 23.0)),
+            &[],
+            Some("a l b u m"),
+        ),
+        Scene {
+            small: true,
+            ..steps_scene(
+                "spaces_find_file",
+                setup_spaces_overview,
+                Some(|_, _| (138.0, 23.0)),
+                &[],
+                Some("s o n g"),
+            )
+        },
+        Scene {
+            small: true,
+            ..click_scene("spaces_subfolder", setup_spaces, |_, _| (170.0, 159.0))
+        },
+        steps_scene(
+            "spaces_parent_folder",
+            setup_spaces,
+            Some(|_, _| (170.0, 159.0)),
+            &[|_, _| (212.0, 82.0)],
+            None,
+        ),
+        steps_scene(
+            "spaces_subfolder_new",
+            setup_spaces,
+            Some(|_, _| (170.0, 159.0)),
+            &[|w, _| (w - 145.0, 82.0)],
+            None,
+        ),
         scene("spaces_empty_folder", setup_spaces_empty_folder, false),
         scene("spaces_empty", setup_spaces_empty, false),
-        steps_scene("spaces_new_named", setup_spaces_empty, Some(|_, _| (145.0, 285.0)), &[], Some("r e s e a r c h")),
+        steps_scene(
+            "spaces_new_named",
+            setup_spaces_empty,
+            Some(|_, _| (145.0, 285.0)),
+            &[],
+            Some("r e s e a r c h"),
+        ),
         scene("spaces_missing_folder", setup_spaces_missing_folder, true),
         // "New" opens the menu of folder, canvas, song, doc and upload.
         click_scene("spaces_new_menu", setup_spaces, |w, _| (w - 145.0, 82.0)),
         click_scene("spaces_all_folders", setup_spaces, |_, _| (110.0, 82.0)),
-        steps_scene("spaces_filtered", setup_spaces, Some(|w, _| (w - 218.0, 82.0)), &[|w, _| (w - 218.0, 173.0)], None),
+        steps_scene(
+            "spaces_filtered",
+            setup_spaces,
+            Some(|w, _| (w - 218.0, 82.0)),
+            &[|w, _| (w - 218.0, 173.0)],
+            None,
+        ),
         // Bot Info dialogs: Telegram (Connect) and routines (Create a routine).
-        click_scene("telegram_dialog_connect", setup_telegram_disconnected, TELEGRAM_CONNECT),
-        click_scene("telegram_dialog_pairing", setup_telegram_pairing, TELEGRAM_CONNECT),
-        click_scene("telegram_dialog_connected", setup_telegram_connected, TELEGRAM_CONNECT),
+        click_scene(
+            "telegram_dialog_connect",
+            setup_telegram_disconnected,
+            TELEGRAM_CONNECT,
+        ),
+        click_scene(
+            "telegram_dialog_pairing",
+            setup_telegram_pairing,
+            TELEGRAM_CONNECT,
+        ),
+        click_scene(
+            "telegram_dialog_connected",
+            setup_telegram_connected,
+            TELEGRAM_CONNECT,
+        ),
         // A request in flight: Escape must not close the dialog.
-        steps_scene("telegram_dialog_busy_escape", setup_telegram_busy, Some(TELEGRAM_CONNECT), &[], Some("escape")),
-        click_scene("telegram_dialog_load_error", setup_telegram_load_error, TELEGRAM_CONNECT),
-        steps_scene("telegram_dialog_manage_menu", setup_telegram_connected, Some(TELEGRAM_CONNECT), &[TELEGRAM_MANAGE], None),
-        steps_scene("telegram_dialog_disconnect_confirm", setup_telegram_connected, Some(TELEGRAM_CONNECT), &[TELEGRAM_MANAGE, TELEGRAM_DISCONNECT], None),
-        steps_scene("telegram_dialog_replace", setup_telegram_connected, Some(TELEGRAM_CONNECT), &[TELEGRAM_MANAGE, TELEGRAM_REPLACE], None),
-        steps_scene("telegram_dialog_replace_cancel", setup_telegram_connected, Some(TELEGRAM_CONNECT), &[TELEGRAM_MANAGE, TELEGRAM_REPLACE, TELEGRAM_CANCEL], None),
-        click_scene("telegram_dialog_pairing_expired", setup_telegram_pairing_expired, TELEGRAM_CONNECT),
-        steps_scene("telegram_dialog_overview_enter", setup_telegram_connected, Some(TELEGRAM_CONNECT), &[], Some("enter")),
-        Scene { small: true, ..click_scene("telegram_dialog_pairing_small", setup_telegram_pairing, TELEGRAM_CONNECT) },
+        steps_scene(
+            "telegram_dialog_busy_escape",
+            setup_telegram_busy,
+            Some(TELEGRAM_CONNECT),
+            &[],
+            Some("escape"),
+        ),
+        click_scene(
+            "telegram_dialog_load_error",
+            setup_telegram_load_error,
+            TELEGRAM_CONNECT,
+        ),
+        steps_scene(
+            "telegram_dialog_manage_menu",
+            setup_telegram_connected,
+            Some(TELEGRAM_CONNECT),
+            &[TELEGRAM_MANAGE],
+            None,
+        ),
+        steps_scene(
+            "telegram_dialog_disconnect_confirm",
+            setup_telegram_connected,
+            Some(TELEGRAM_CONNECT),
+            &[TELEGRAM_MANAGE, TELEGRAM_DISCONNECT],
+            None,
+        ),
+        steps_scene(
+            "telegram_dialog_replace",
+            setup_telegram_connected,
+            Some(TELEGRAM_CONNECT),
+            &[TELEGRAM_MANAGE, TELEGRAM_REPLACE],
+            None,
+        ),
+        steps_scene(
+            "telegram_dialog_replace_cancel",
+            setup_telegram_connected,
+            Some(TELEGRAM_CONNECT),
+            &[TELEGRAM_MANAGE, TELEGRAM_REPLACE, TELEGRAM_CANCEL],
+            None,
+        ),
+        click_scene(
+            "telegram_dialog_pairing_expired",
+            setup_telegram_pairing_expired,
+            TELEGRAM_CONNECT,
+        ),
+        steps_scene(
+            "telegram_dialog_overview_enter",
+            setup_telegram_connected,
+            Some(TELEGRAM_CONNECT),
+            &[],
+            Some("enter"),
+        ),
+        Scene {
+            small: true,
+            ..click_scene(
+                "telegram_dialog_pairing_small",
+                setup_telegram_pairing,
+                TELEGRAM_CONNECT,
+            )
+        },
         // Enter right after opening, empty field: validates in place, dialog stays open.
-        steps_scene("telegram_dialog_enter_empty", setup_telegram_disconnected, Some(TELEGRAM_CONNECT), &[], Some("enter")),
-        steps_scene("telegram_dialog_escape", setup_telegram_pairing, Some(TELEGRAM_CONNECT), &[], Some("escape")),
+        steps_scene(
+            "telegram_dialog_enter_empty",
+            setup_telegram_disconnected,
+            Some(TELEGRAM_CONNECT),
+            &[],
+            Some("enter"),
+        ),
+        steps_scene(
+            "telegram_dialog_escape",
+            setup_telegram_pairing,
+            Some(TELEGRAM_CONNECT),
+            &[],
+            Some("escape"),
+        ),
         click_scene("routines_dialog_list", setup_routines_list, CREATE_ROUTINE),
         click_scene("routines_dialog_form", setup_routines_form, CREATE_ROUTINE),
-        click_scene("routines_dialog_empty", setup_routines_empty, CREATE_ROUTINE),
+        click_scene(
+            "routines_dialog_empty",
+            setup_routines_empty,
+            CREATE_ROUTINE,
+        ),
         click_scene("routines_dialog_edit", setup_routines_edit, CREATE_ROUTINE),
-        Scene { small: true, ..click_scene("routines_dialog_form_small", setup_routines_form, CREATE_ROUTINE) },
+        Scene {
+            small: true,
+            ..click_scene(
+                "routines_dialog_form_small",
+                setup_routines_form,
+                CREATE_ROUTINE,
+            )
+        },
         // Channels: the chosen chat's review beside its bots, people and notes; the small
         // window stacks the panel under the chat.
         scene("channels_active", setup_channels_active, true),
         scene("channels_pending_group", setup_channels, true),
-        scene("channels_empty_sections", setup_channels_empty_sections, false),
-        scene("channels_section_errors", setup_channels_section_errors, false),
-        scene("channels_detail_loading", setup_channels_detail_loading, false),
+        scene(
+            "channels_empty_sections",
+            setup_channels_empty_sections,
+            false,
+        ),
+        scene(
+            "channels_section_errors",
+            setup_channels_section_errors,
+            false,
+        ),
+        scene(
+            "channels_detail_loading",
+            setup_channels_detail_loading,
+            false,
+        ),
         scene("channels_empty", setup_channels_empty, false),
         scene("channels_error", setup_channels_error, false),
         click_scene("channels_state_menu", setup_channels, CHANNEL_STATE_MENU),
-        steps_scene("channels_confirm_block", setup_channels, Some(CHANNEL_STATE_MENU), &[CHANNEL_STATE_BLOCKED], None),
-        steps_scene("channels_confirm_block_escape", setup_channels, Some(CHANNEL_STATE_MENU), &[CHANNEL_STATE_BLOCKED], Some("escape")),
-        steps_scene("channels_keyboard_down", setup_channels, Some(CHANNEL_FIRST_ROW), &[], Some("down")),
+        steps_scene(
+            "channels_confirm_block",
+            setup_channels,
+            Some(CHANNEL_STATE_MENU),
+            &[CHANNEL_STATE_BLOCKED],
+            None,
+        ),
+        steps_scene(
+            "channels_confirm_block_escape",
+            setup_channels,
+            Some(CHANNEL_STATE_MENU),
+            &[CHANNEL_STATE_BLOCKED],
+            Some("escape"),
+        ),
+        steps_scene(
+            "channels_keyboard_down",
+            setup_channels,
+            Some(CHANNEL_FIRST_ROW),
+            &[],
+            Some("down"),
+        ),
         // A task started from the chat opens its drawer on the Board.
-        click_scene("channels_task_opens_board", setup_channels_active, CHANNEL_FIRST_TASK),
+        click_scene(
+            "channels_task_opens_board",
+            setup_channels_active,
+            CHANNEL_FIRST_TASK,
+        ),
         // Settings.
         scene("settings_general", setup_settings_general, true),
         scene("settings_providers", setup_settings_providers, true),
-        scene("settings_general_devmode", setup_settings_general_devmode, true),
-        scene("settings_general_devmode_end", setup_settings_general_devmode_end, true),
-        scene("settings_general_connectors_error", setup_settings_general_connectors_error, false),
+        scene(
+            "settings_general_devmode",
+            setup_settings_general_devmode,
+            true,
+        ),
+        scene(
+            "settings_general_devmode_end",
+            setup_settings_general_devmode_end,
+            true,
+        ),
+        scene(
+            "settings_general_connectors_error",
+            setup_settings_general_connectors_error,
+            false,
+        ),
         scene("settings_metrics", setup_metrics, true),
         scene("settings_metrics_sparse", setup_metrics_sparse, false),
         scene("settings_metrics_empty", setup_metrics_empty, false),
         scene("settings_metrics_error", setup_metrics_error, false),
-        scene("settings_metrics_refresh_error", setup_metrics_refresh_error, false),
-        steps_scene("settings_metrics_keyboard_24h", setup_metrics, Some(METRICS_RANGE_7D), &[], Some("left")),
+        scene(
+            "settings_metrics_refresh_error",
+            setup_metrics_refresh_error,
+            false,
+        ),
+        steps_scene(
+            "settings_metrics_keyboard_24h",
+            setup_metrics,
+            Some(METRICS_RANGE_7D),
+            &[],
+            Some("left"),
+        ),
         scene("settings_metrics_tools", setup_metrics_tools, true),
-        scene("settings_metrics_tools_filtered_error", setup_metrics_tools_error, false),
+        scene(
+            "settings_metrics_tools_filtered_error",
+            setup_metrics_tools_error,
+            false,
+        ),
         scene("settings_metrics_cache", setup_metrics_cache, true),
         scene("settings_metrics_breakdown", setup_metrics_breakdown, true),
-        scene("settings_metrics_breakdown_empty", setup_metrics_breakdown_empty, false),
+        scene(
+            "settings_metrics_breakdown_empty",
+            setup_metrics_breakdown_empty,
+            false,
+        ),
         scene("settings_metrics_compare", setup_metrics_compare, true),
-        scene("settings_metrics_compare_prompt", setup_metrics_compare_prompt, false),
-        scene("settings_metrics_bottlenecks", setup_metrics_bottlenecks, true),
-        scene("settings_metrics_bottlenecks_error", setup_metrics_bottlenecks_error, false),
-        scene("settings_metrics_devmode_off", setup_metrics_devmode_off, false),
+        scene(
+            "settings_metrics_compare_prompt",
+            setup_metrics_compare_prompt,
+            false,
+        ),
+        scene(
+            "settings_metrics_bottlenecks",
+            setup_metrics_bottlenecks,
+            true,
+        ),
+        scene(
+            "settings_metrics_bottlenecks_error",
+            setup_metrics_bottlenecks_error,
+            false,
+        ),
+        scene(
+            "settings_metrics_devmode_off",
+            setup_metrics_devmode_off,
+            false,
+        ),
     ]
 }
 
@@ -386,7 +794,10 @@ fn main() {
         }
         // A canvas file window opens in its own window, not in the shell.
         let only = std::env::args().nth(2);
-        if only.as_deref().is_none_or(|only| CANVAS_SCENE.starts_with(only)) {
+        if only
+            .as_deref()
+            .is_none_or(|only| CANVAS_SCENE.starts_with(only))
+        {
             let file = format!("{CANVAS_SCENE}_{mode}.png");
             capture_canvas_cursors(&mut cx, &app_state, pref, &out_dir.join(&file));
             saved.push(file);
@@ -519,7 +930,14 @@ fn capture_canvas_cursors(
         Shape::Rect("Nav", 0, 0, 1280, 72, [255, 255, 255]),
         Shape::Rect("Logo", 48, 22, 120, 28, [31, 36, 48]),
         Shape::Text("Ship in a day", 96, 300, 520, 64, [31, 36, 48]),
-        Shape::Text("Your bots design, build and test while you sleep.", 96, 360, 600, 24, [107, 113, 128]),
+        Shape::Text(
+            "Your bots design, build and test while you sleep.",
+            96,
+            360,
+            600,
+            24,
+            [107, 113, 128],
+        ),
         Shape::Rect("Sign up button", 96, 420, 240, 64, [47, 107, 255]),
         Shape::Rect("Preview", 720, 160, 464, 480, [220, 228, 247]),
     ]);
@@ -539,20 +957,35 @@ fn capture_canvas_cursors(
         bytes: content.len() as u64,
         modified_at: Some("2026-12-07T09:00:00Z".to_owned()),
     };
-    let frames = [frame("Hero.svg", "Hero", &hero.0), frame("Pricing.svg", "Pricing", &pricing.0)];
+    let frames = [
+        frame("Hero.svg", "Hero", &hero.0),
+        frame("Pricing.svg", "Pricing", &pricing.0),
+    ];
     let mut canvas = CanvasState {
         detail: Some(CanvasDetail {
             path: CANVAS.to_owned(),
             pages: vec![
-                CanvasPage { folder: "Home".to_owned(), name: "Home".to_owned(), frames: frames.to_vec() },
-                CanvasPage { folder: "Checkout".to_owned(), name: "Checkout".to_owned(), frames: Vec::new() },
+                CanvasPage {
+                    folder: "Home".to_owned(),
+                    name: "Home".to_owned(),
+                    frames: frames.to_vec(),
+                },
+                CanvasPage {
+                    folder: "Checkout".to_owned(),
+                    name: "Checkout".to_owned(),
+                    frames: Vec::new(),
+                },
             ],
         }),
         ..CanvasState::default()
     };
     fn layer_id(layers: &[Layer], name: &str) -> Option<String> {
         layers.iter().find_map(|l| {
-            if l.name == name { Some(l.id.clone()) } else { layer_id(&l.children, name) }
+            if l.name == name {
+                Some(l.id.clone())
+            } else {
+                layer_id(&l.children, name)
+            }
         })
     }
     let mut layer_ids = Vec::new();
@@ -561,13 +994,23 @@ fn capture_canvas_cursors(
         let id = |name: &str| layer_id(&parsed.layers, name);
         layer_ids.push((id("Sign up button"), id("$29 / month")));
         let key = frame_key(frame);
-        canvas.frames.insert(key.clone(), FrameContent::Ready { content, parsed });
+        canvas
+            .frames
+            .insert(key.clone(), FrameContent::Ready { content, parsed });
         canvas.images.insert(
             key,
-            FrameImage::Ready(Arc::new(gpui::Image::from_bytes(gpui::ImageFormat::Png, png))),
+            FrameImage::Ready(Arc::new(gpui::Image::from_bytes(
+                gpui::ImageFormat::Png,
+                png,
+            ))),
         );
     }
-    let step = |seq: u64, action: CursorAction, tool: &str, path: Option<&str>, to: Option<&str>, running: bool| CursorStep {
+    let step = |seq: u64,
+                action: CursorAction,
+                tool: &str,
+                path: Option<&str>,
+                to: Option<&str>,
+                running: bool| CursorStep {
         seq,
         action,
         tool: tool.to_owned(),
@@ -577,9 +1020,23 @@ fn capture_canvas_cursors(
     };
     let (hero_path, pricing_path) = (frames[0].path.as_str(), frames[1].path.as_str());
     let edit_hero = step(14, CursorAction::Edit, "edit", Some(hero_path), None, true);
-    let edit_price = step(13, CursorAction::Edit, "edit", Some(pricing_path), None, true);
+    let edit_price = step(
+        13,
+        CursorAction::Edit,
+        "edit",
+        Some(pricing_path),
+        None,
+        true,
+    );
     let viewed_hero = step(9, CursorAction::View, "read", Some(hero_path), None, false);
-    let viewed_pricing = step(7, CursorAction::View, "read", Some(pricing_path), None, false);
+    let viewed_pricing = step(
+        7,
+        CursorAction::View,
+        "read",
+        Some(pricing_path),
+        None,
+        false,
+    );
     let cursor = |bot: &str, active: bool, doing: &CursorStep, at: &CursorStep| FileCursor {
         bot_id: bot.to_owned(),
         active,
@@ -592,7 +1049,19 @@ fn capture_canvas_cursors(
         vec![
             cursor("builder", true, &edit_hero, &edit_hero),
             cursor("architect", true, &edit_price, &edit_price),
-            cursor("main", true, &step(15, CursorAction::Message, "message_agent", None, Some("builder"), true), &viewed_hero),
+            cursor(
+                "main",
+                true,
+                &step(
+                    15,
+                    CursorAction::Message,
+                    "message_agent",
+                    None,
+                    Some("builder"),
+                    true,
+                ),
+                &viewed_hero,
+            ),
             cursor("reviewer", false, &viewed_pricing, &viewed_pricing),
             // Works on nothing in this canvas: waits along the top, on the board itself.
             FileCursor {
@@ -604,8 +1073,22 @@ fn capture_canvas_cursors(
         ],
         now,
     );
-    cursors.note_change(hero_path, FrameChange { layer: layer_ids[0].0.clone(), verb: ChangeVerb::Moving }, now);
-    cursors.note_change(pricing_path, FrameChange { layer: layer_ids[1].1.clone(), verb: ChangeVerb::Typing }, now);
+    cursors.note_change(
+        hero_path,
+        FrameChange {
+            layer: layer_ids[0].0.clone(),
+            verb: ChangeVerb::Moving,
+        },
+        now,
+    );
+    cursors.note_change(
+        pricing_path,
+        FrameChange {
+            layer: layer_ids[1].1.clone(),
+            verb: ChangeVerb::Typing,
+        },
+        now,
+    );
 
     let detail: FileDetail = serde_json::from_value(json!({
         "file": { "id": "file-1", "spaceId": SPACE, "path": CANVAS, "kind": "canvas", "conversationId": "space-file-1" },
@@ -672,7 +1155,8 @@ enum Shape {
 /// WebKit drawing.
 fn draw_frame(shapes: &[Shape]) -> (String, Vec<u8>) {
     let (width, height) = (1280u32, 800u32);
-    let mut svg = format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}">"#);
+    let mut svg =
+        format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}">"#);
     let mut png = image::RgbaImage::from_pixel(width, height, image::Rgba([255, 255, 255, 255]));
     for shape in shapes {
         let (x, y, w, h, [r, g, b]) = match *shape {
@@ -684,7 +1168,9 @@ fn draw_frame(shapes: &[Shape]) -> (String, Vec<u8>) {
                 (x, y, w, h, color)
             }
             Shape::Text(text, x, baseline, w, h, color) => {
-                svg.push_str(&format!(r#"<text x="{x}" y="{baseline}" font-size="{h}">{text}</text>"#));
+                svg.push_str(&format!(
+                    r#"<text x="{x}" y="{baseline}" font-size="{h}">{text}</text>"#
+                ));
                 (x, baseline.saturating_sub(h), w, h, color)
             }
         };
@@ -697,7 +1183,10 @@ fn draw_frame(shapes: &[Shape]) -> (String, Vec<u8>) {
     svg.push_str("</svg>");
     let mut bytes = Vec::new();
     image::DynamicImage::ImageRgba8(png)
-        .write_to(&mut std::io::Cursor::new(&mut bytes), image::ImageFormat::Png)
+        .write_to(
+            &mut std::io::Cursor::new(&mut bytes),
+            image::ImageFormat::Png,
+        )
         .expect("encode fixture frame");
     (svg, bytes)
 }
@@ -710,7 +1199,10 @@ fn press_keys(cx: &mut VisualTestAppContext, window: AnyWindowHandle, keys: &'st
             gpui::Keystroke::parse(text).unwrap_or_else(|_| panic!("Invalid keystroke: {text}"));
         cx.dispatch_keystroke(window, keystroke.clone());
         cx.update_window(window, |_, window, cx| {
-            window.dispatch_event(gpui::PlatformInput::KeyUp(gpui::KeyUpEvent { keystroke }), cx);
+            window.dispatch_event(
+                gpui::PlatformInput::KeyUp(gpui::KeyUpEvent { keystroke }),
+                cx,
+            );
         })
         .ok();
     }
@@ -731,30 +1223,79 @@ fn settle(cx: &mut VisualTestAppContext) {
 fn setup_home(_: &mut AppState) {}
 
 fn dev_trace() -> serde_json::Value {
-    let span = |id: &str, parent: Option<&str>, kind: &str, name: &str, status: &str, start: &str, ms: Option<i64>| {
+    let span = |id: &str,
+                parent: Option<&str>,
+                kind: &str,
+                name: &str,
+                status: &str,
+                start: &str,
+                ms: Option<i64>| {
         json!({ "spanId": id, "traceId": "trace-7f3a9c2e41", "parentSpanId": parent, "kind": kind, "name": name,
             "status": status, "conversationId": "desktop", "agentId": "main", "startedAt": start, "durationMs": ms,
             "endedAt": ms.map(|_| "2026-11-29T18:02:29Z") })
     };
-    let mut root = span("root", None, "turn", "chat turn", "error", "2026-11-29T18:02:00Z", Some(29_400));
+    let mut root = span(
+        "root",
+        None,
+        "turn",
+        "chat turn",
+        "error",
+        "2026-11-29T18:02:00Z",
+        Some(29_400),
+    );
     root["provider"] = json!("openai");
     root["model"] = json!("gpt-6.2-sol");
     root["attributes"] = json!({ "causedBySpanId": "tool2" });
     root["failureClass"] = json!("tool_failed");
-    let mut llm = span("llm1", Some("root"), "llm_call", "chat", "ok", "2026-11-29T18:02:00Z", Some(6_200));
-    for (k, v) in [("provider", json!("openai")), ("model", json!("gpt-6.2-sol")), ("authMethod", json!("subscription")),
-        ("promptTokens", json!(182_400)), ("completionTokens", json!(1_240)), ("cacheReadTokens", json!(151_000)),
-        ("cacheWriteTokens", json!(2_100)), ("costMicroUsd", json!(41_250)),
-        ("inputExcerpt", json!("User: thử kiểm tra lại xem")), ("outputExcerpt", json!("Calling shell: git worktree list")),
-        ("attributes", json!({ "purpose": "chat", "breakdownScaled": true, "promptBreakdown": {
+    let mut llm = span(
+        "llm1",
+        Some("root"),
+        "llm_call",
+        "chat",
+        "ok",
+        "2026-11-29T18:02:00Z",
+        Some(6_200),
+    );
+    for (k, v) in [
+        ("provider", json!("openai")),
+        ("model", json!("gpt-6.2-sol")),
+        ("authMethod", json!("subscription")),
+        ("promptTokens", json!(182_400)),
+        ("completionTokens", json!(1_240)),
+        ("cacheReadTokens", json!(151_000)),
+        ("cacheWriteTokens", json!(2_100)),
+        ("costMicroUsd", json!(41_250)),
+        ("inputExcerpt", json!("User: thử kiểm tra lại xem")),
+        ("outputExcerpt", json!("Calling shell: git worktree list")),
+        (
+            "attributes",
+            json!({ "purpose": "chat", "breakdownScaled": true, "promptBreakdown": {
             "l1Static": 9_800, "l2Slow": 14_200, "l3Fast": 2_400, "toolDefinitions": { "total": 31_000 },
-            "history": 96_000, "ephemeralContext": 3_000, "toolResults": 25_000, "unattributed": 1_000 } }))] {
+            "history": 96_000, "ephemeralContext": 3_000, "toolResults": 25_000, "unattributed": 1_000 } }),
+        ),
+    ] {
         llm[k] = v;
     }
-    let mut llm2 = span("llm2", Some("root"), "llm_call", "tool loop", "ok", "2026-11-29T18:02:12Z", Some(3_100));
+    let mut llm2 = span(
+        "llm2",
+        Some("root"),
+        "llm_call",
+        "tool loop",
+        "ok",
+        "2026-11-29T18:02:12Z",
+        Some(3_100),
+    );
     llm2["promptTokens"] = json!(184_100);
     llm2["completionTokens"] = json!(310);
-    let mut tool2 = span("tool2", Some("root"), "tool_call", "shell", "error", "2026-11-29T18:02:16Z", Some(12_800));
+    let mut tool2 = span(
+        "tool2",
+        Some("root"),
+        "tool_call",
+        "shell",
+        "error",
+        "2026-11-29T18:02:16Z",
+        Some(12_800),
+    );
     tool2["failureClass"] = json!("exit_status");
     tool2["outputExcerpt"] = json!("fatal: '3e8379' is not a working tree");
     json!({ "traceId": "trace-7f3a9c2e41", "spans": [
@@ -812,13 +1353,22 @@ fn setup_home_dev_running(state: &mut AppState) {
     {
         m.trace_id = Some("trace-11b0".to_owned());
     }
-    set_run(state, ConversationRun { trace_id: Some("trace-0c9d".to_owned()), ..run("running", None, Some("shell")) });
+    set_run(
+        state,
+        ConversationRun {
+            trace_id: Some("trace-0c9d".to_owned()),
+            ..run("running", None, Some("shell"))
+        },
+    );
 }
 
 fn setup_home_dev_context(state: &mut AppState) {
-    setup_home_dev_with(state, json!({ "expand": ["context"], "host": { "cpuUsagePercent": 23.4,
+    setup_home_dev_with(
+        state,
+        json!({ "expand": ["context"], "host": { "cpuUsagePercent": 23.4,
         "memoryUsedBytes": 13_421_772_800u64, "memoryTotalBytes": 34_359_738_368u64, "swapUsedBytes": 1_073_741_824u64,
-        "swapTotalBytes": 4_294_967_296u64, "uptimeSecs": 302_460 } }));
+        "swapTotalBytes": 4_294_967_296u64, "uptimeSecs": 302_460 } }),
+    );
 }
 
 /// No metrics yet, and Activity Monitor's first read failed.
@@ -830,14 +1380,20 @@ fn setup_home_dev_unmeasured(state: &mut AppState) {
 }
 
 fn setup_home_dev_activity(state: &mut AppState) {
-    setup_home_dev_with(state, json!({ "expand": ["activity"], "host": { "cpuUsagePercent": 23.4,
+    setup_home_dev_with(
+        state,
+        json!({ "expand": ["activity"], "host": { "cpuUsagePercent": 23.4,
         "memoryUsedBytes": 13_421_772_800u64, "memoryTotalBytes": 34_359_738_368u64, "swapUsedBytes": 1_073_741_824u64,
-        "swapTotalBytes": 4_294_967_296u64, "uptimeSecs": 302_460 } }));
+        "swapTotalBytes": 4_294_967_296u64, "uptimeSecs": 302_460 } }),
+    );
 }
 
 fn setup_home_dev_activity_error(state: &mut AppState) {
-    setup_home_dev_with(state, json!({ "expand": ["activity"], "hostError": "HTTP 503",
-        "host": { "cpuUsagePercent": 12.0, "memoryUsedBytes": 8_589_934_592u64, "memoryTotalBytes": 17_179_869_184u64, "uptimeSecs": 4_000 } }));
+    setup_home_dev_with(
+        state,
+        json!({ "expand": ["activity"], "hostError": "HTTP 503",
+        "host": { "cpuUsagePercent": 12.0, "memoryUsedBytes": 8_589_934_592u64, "memoryTotalBytes": 17_179_869_184u64, "uptimeSecs": 4_000 } }),
+    );
 }
 
 fn setup_home_dev_trace(state: &mut AppState) {
@@ -845,11 +1401,17 @@ fn setup_home_dev_trace(state: &mut AppState) {
 }
 
 fn setup_home_dev_trace_failures(state: &mut AppState) {
-    setup_home_dev_with(state, json!({ "openTrace": "trace-7f3a9c2e41", "traceFilter": "Failures" }));
+    setup_home_dev_with(
+        state,
+        json!({ "openTrace": "trace-7f3a9c2e41", "traceFilter": "Failures" }),
+    );
 }
 
 fn setup_home_dev_trace_error(state: &mut AppState) {
-    setup_home_dev_with(state, json!({ "openTrace": "x", "trace": null, "traceError": "Server returned HTTP 404: trace x not found" }));
+    setup_home_dev_with(
+        state,
+        json!({ "openTrace": "x", "trace": null, "traceError": "Server returned HTTP 404: trace x not found" }),
+    );
 }
 
 fn context_snapshot() -> serde_json::Value {
@@ -860,16 +1422,25 @@ fn context_snapshot() -> serde_json::Value {
 }
 
 fn setup_home_dev_context_details(state: &mut AppState) {
-    setup_home_dev_with(state, json!({ "expand": ["context"], "openContext": true, "snapshot": context_snapshot(), "contextSection": 4 }));
+    setup_home_dev_with(
+        state,
+        json!({ "expand": ["context"], "openContext": true, "snapshot": context_snapshot(), "contextSection": 4 }),
+    );
 }
 
 fn setup_home_dev_context_raw(state: &mut AppState) {
-    setup_home_dev_with(state, json!({ "expand": ["context"], "openContext": true, "snapshot": context_snapshot(),
-        "contextSection": 4, "contextRaw": true }));
+    setup_home_dev_with(
+        state,
+        json!({ "expand": ["context"], "openContext": true, "snapshot": context_snapshot(),
+        "contextSection": 4, "contextRaw": true }),
+    );
 }
 
 fn setup_home_dev_context_missing(state: &mut AppState) {
-    setup_home_dev_with(state, json!({ "expand": ["context"], "openContext": true, "snapshot": null }));
+    setup_home_dev_with(
+        state,
+        json!({ "expand": ["context"], "openContext": true, "snapshot": null }),
+    );
 }
 
 fn setup_home_empty(state: &mut AppState) {
@@ -1180,14 +1751,25 @@ fn setup_server_connect_waiting(state: &mut AppState) {
 /// The Board with more bots than the filter menu shows at once.
 fn setup_board_many_bots(state: &mut AppState) {
     setup_board(state);
-    for (id, name) in [("scout", "Scout"), ("tester", "Tester"), ("writer", "Writer"), ("designer", "Designer"), ("experimenter", "Experimenter")] {
+    for (id, name) in [
+        ("scout", "Scout"),
+        ("tester", "Tester"),
+        ("writer", "Writer"),
+        ("designer", "Designer"),
+        ("experimenter", "Experimenter"),
+    ] {
         state.agents.push(fixture_agent(id, name, "", None, None));
     }
 }
 
 fn setup_board(state: &mut AppState) {
     state.active_section = NavSection::Board;
-    let task = |id: &str, title: &str, status: &str, priority: &str, agent: Option<&str>, position: i64| BotTask {
+    let task = |id: &str,
+                title: &str,
+                status: &str,
+                priority: &str,
+                agent: Option<&str>,
+                position: i64| BotTask {
         id: id.to_owned(),
         title: title.to_owned(),
         status: status.to_owned(),
@@ -1281,7 +1863,8 @@ fn setup_board_loading(state: &mut AppState) {
 
 fn setup_board_error(state: &mut AppState) {
     setup_board(state);
-    state.work_error = Some("error sending request for url (http://127.0.0.1:4100/api/tasks)".to_owned());
+    state.work_error =
+        Some("error sending request for url (http://127.0.0.1:4100/api/tasks)".to_owned());
 }
 
 fn setup_spaces(state: &mut AppState) {
@@ -1313,13 +1896,19 @@ fn setup_spaces(state: &mut AppState) {
         "truncated": false
     }))
     .expect("valid tree");
-    state.spaces.trees.insert("s1".to_owned(), Load::Ready(tree));
+    state
+        .spaces
+        .trees
+        .insert("s1".to_owned(), Load::Ready(tree));
     let results: Vec<SpaceResult> = serde_json::from_value(json!([
         { "id": "r1", "title": "Onboarding review", "path": "notes/Release plan.md", "kind": "doc", "summary": "Three fixes before the release.", "botId": "reviewer", "botName": "Reviewer", "createdAt": "2026-12-06T08:00:00Z" },
         { "id": "r2", "title": "Pick a folder, step 2", "path": "design/App.canvas", "kind": "canvas", "summary": "Recent folders first.", "botId": "architect", "botName": "Architect", "createdAt": "2026-12-05T18:00:00Z" }
     ]))
     .expect("valid results");
-    state.spaces.results.insert("s1".to_owned(), Load::Ready(results));
+    state
+        .spaces
+        .results
+        .insert("s1".to_owned(), Load::Ready(results));
     let presence: Vec<SpacePresence> = serde_json::from_value(json!([
         { "botId": "architect", "botName": "Architect", "path": "design/App.canvas", "state": "running" }
     ]))
@@ -1331,7 +1920,10 @@ fn setup_spaces_missing_folder(state: &mut AppState) {
     use rushdino_desktop::models::spaces::{Load, TreeError};
 
     setup_spaces(state);
-    state.spaces.trees.insert("s1".to_owned(), Load::Failed(TreeError::FolderMissing));
+    state
+        .spaces
+        .trees
+        .insert("s1".to_owned(), Load::Failed(TreeError::FolderMissing));
 }
 
 fn setup_spaces_empty(state: &mut AppState) {
@@ -1345,14 +1937,20 @@ fn setup_spaces_overview(state: &mut AppState) {
     setup_spaces(state);
     state.spaces.selected = None;
     for (id, entries) in [
-        ("s2", json!([
-            { "path": "Summer demo.song", "kind": "song", "modifiedAt": "2026-12-06T10:30:00Z" },
-            { "path": "Lyrics.md", "kind": "doc", "modifiedAt": "2026-12-04T12:00:00Z" }
-        ])),
-        ("s3", json!([
-            { "path": "Interview notes.md", "kind": "doc", "modifiedAt": "2026-12-05T18:40:00Z" },
-            { "path": "References.pdf", "kind": "pdf", "modifiedAt": "2026-12-03T08:00:00Z" }
-        ])),
+        (
+            "s2",
+            json!([
+                { "path": "Summer demo.song", "kind": "song", "modifiedAt": "2026-12-06T10:30:00Z" },
+                { "path": "Lyrics.md", "kind": "doc", "modifiedAt": "2026-12-04T12:00:00Z" }
+            ]),
+        ),
+        (
+            "s3",
+            json!([
+                { "path": "Interview notes.md", "kind": "doc", "modifiedAt": "2026-12-05T18:40:00Z" },
+                { "path": "References.pdf", "kind": "pdf", "modifiedAt": "2026-12-03T08:00:00Z" }
+            ]),
+        ),
     ] {
         let tree: SpaceTree = serde_json::from_value(json!({ "entries": entries })).unwrap();
         state.spaces.trees.insert(id.into(), Load::Ready(tree));
@@ -1362,8 +1960,14 @@ fn setup_spaces_overview(state: &mut AppState) {
 fn setup_spaces_empty_folder(state: &mut AppState) {
     use rushdino_desktop::models::spaces::{Load, SpaceTree};
     setup_spaces(state);
-    state.spaces.trees.insert("s1".into(), Load::Ready(SpaceTree::default()));
-    state.spaces.results.insert("s1".into(), Load::Ready(vec![]));
+    state
+        .spaces
+        .trees
+        .insert("s1".into(), Load::Ready(SpaceTree::default()));
+    state
+        .spaces
+        .results
+        .insert("s1".into(), Load::Ready(vec![]));
     state.spaces.presence.clear();
 }
 
@@ -1423,7 +2027,9 @@ fn cli_providers_fixture() -> Vec<CliProviderStatus> {
             plan: None,
             login_command: "agy".to_owned(),
             note: None,
-            models: (0..20).map(|i| model(&format!("gemini-model-{i}"))).collect(),
+            models: (0..20)
+                .map(|i| model(&format!("gemini-model-{i}")))
+                .collect(),
             observed_at: "2026-12-03T06:00:00Z".to_owned(),
         },
         CliProviderStatus {
@@ -1542,7 +2148,11 @@ fn setup_telegram_connected(state: &mut AppState) {
 /// The chosen chat's header (64 px) ends 20 px before the 300 px panel, or before the window's
 /// edge once the panel stacks under the chat (below 1100 px); the state select sits at its end.
 fn channel_header_end(w: f32) -> f32 {
-    if w < 1100.0 { w - 20.0 } else { w - 300.0 - 20.0 }
+    if w < 1100.0 {
+        w - 20.0
+    } else {
+        w - 300.0 - 20.0
+    }
 }
 const CHANNEL_STATE_MENU: ClickAt = |w, _| (channel_header_end(w) - 45.0, 32.0);
 const CHANNEL_STATE_BLOCKED: ClickAt = |w, _| (channel_header_end(w) - 55.0, 146.0);
@@ -1563,11 +2173,16 @@ fn channel_stamp(days_ago: i64, hour: u32, minute: u32) -> String {
 }
 
 fn channels_fixture() -> serde_json::Value {
-    let seat = |id: &str, name: &str, role: &str, user: Option<&str>| {
-        json!({ "botId": id, "botName": name, "role": role, "accountUsername": user })
-    };
-    let channel = |id: &str, kind: &str, title: &str, state: &str, notes: &str, headline: &str,
-                   summary: &str, held: u64, seats: serde_json::Value| {
+    let seat = |id: &str, name: &str, role: &str, user: Option<&str>| json!({ "botId": id, "botName": name, "role": role, "accountUsername": user });
+    let channel = |id: &str,
+                   kind: &str,
+                   title: &str,
+                   state: &str,
+                   notes: &str,
+                   headline: &str,
+                   summary: &str,
+                   held: u64,
+                   seats: serde_json::Value| {
         json!({
             "id": id, "platform": "telegram", "externalChatId": "-100", "externalThreadId": "",
             "kind": kind, "title": title, "state": state, "notes": notes,
@@ -1578,15 +2193,26 @@ fn channels_fixture() -> serde_json::Value {
             "heldCount": held,
         })
     };
-    let act = |id: &str, kind: &str, bot: (&str, &str), text: &str, peer: Option<(&str, &str)>,
-               title: Option<&str>, error: Option<&str>, at: String| {
+    let act = |id: &str,
+               kind: &str,
+               bot: (&str, &str),
+               text: &str,
+               peer: Option<(&str, &str)>,
+               title: Option<&str>,
+               error: Option<&str>,
+               at: String| {
         json!({
             "id": id, "kind": kind, "botId": bot.0, "botName": bot.1, "text": text,
             "peerBotId": peer.map(|p| p.0), "peerBotName": peer.map(|p| p.1), "taskTitle": title,
             "failed": error.is_some(), "errorCode": error.map(|_| "rate_limited"), "error": error, "at": at,
         })
     };
-    let work = |id: &str, kind: &str, title: &str, bot: Option<(&str, &str)>, status: &str, task: Option<&str>| {
+    let work = |id: &str,
+                kind: &str,
+                title: &str,
+                bot: Option<(&str, &str)>,
+                status: &str,
+                task: Option<&str>| {
         json!({
             "id": id, "kind": kind, "title": title, "botId": bot.map(|b| b.0), "botName": bot.map(|b| b.1),
             "status": status, "needsYou": status == "needs_you", "taskId": task,
@@ -1863,7 +2489,15 @@ fn setup_settings_general_connectors_error(state: &mut AppState) {
 const METRICS_RANGE_7D: ClickAt = |w, _| (336.0 + (w - 336.0 + 688.0) / 2.0 - 24.0 - 169.0, 37.0);
 
 fn metrics_fixture() -> serde_json::Value {
-    let days = ["2026-11-24", "2026-11-25", "2026-11-26", "2026-11-27", "2026-11-28", "2026-11-29", "2026-11-30"];
+    let days = [
+        "2026-11-24",
+        "2026-11-25",
+        "2026-11-26",
+        "2026-11-27",
+        "2026-11-28",
+        "2026-11-29",
+        "2026-11-30",
+    ];
     let timeline: Vec<serde_json::Value> = days
         .iter()
         .enumerate()
@@ -1943,7 +2577,15 @@ fn setup_metrics_refresh_error(state: &mut AppState) {
 fn metrics_tab(state: &mut AppState, tab: &str, extra: serde_json::Value) {
     state.developer_mode = true;
     let mut overview = metrics_fixture();
-    let days = ["2026-11-24", "2026-11-25", "2026-11-26", "2026-11-27", "2026-11-28", "2026-11-29", "2026-11-30"];
+    let days = [
+        "2026-11-24",
+        "2026-11-25",
+        "2026-11-26",
+        "2026-11-27",
+        "2026-11-28",
+        "2026-11-29",
+        "2026-11-30",
+    ];
     overview["toolActivity"] = json!({
         "timeline": days.iter().enumerate().map(|(i, d)| {
             let (ok, failed, blocked) = ([0, 120, 210, 260, 80, 300, 340][i], [0, 4, 9, 6, 2, 12, 8][i], [0, 1, 0, 3, 0, 2, 1][i]);
@@ -1954,11 +2596,13 @@ fn metrics_tab(state: &mut AppState, tab: &str, extra: serde_json::Value) {
         "firstRecordedAt": "2026-11-24T20:00:00Z", "until": "2026-11-30T12:00:00Z",
         "tools": ["bash", "file_read", "file_edit", "web_fetch", "grep", "routines"]
     });
-    let tool = |name: &str, calls: i64, failed: i64, p95: Option<f64>| json!({ "name": name, "calls": calls,
+    let tool = |name: &str, calls: i64, failed: i64, p95: Option<f64>| {
+        json!({ "name": name, "calls": calls,
         "succeeded": calls - failed, "failed": failed, "blocked": 0, "running": 0, "timedCalls": calls,
         "p95DurationMs": p95, "totalDurationMs": p95.map(|p| p * calls as f64 * 0.4),
         "quality": days.iter().skip(2).enumerate().map(|(i, d)| json!({ "bucket": d, "judged": 10 + i,
-            "irrelevant": i % 3, "argumentMismatch": (i + 1) % 2, "unhelpful": i % 4 })).collect::<Vec<_>>() });
+            "irrelevant": i % 3, "argumentMismatch": (i + 1) % 2, "unhelpful": i % 4 })).collect::<Vec<_>>() })
+    };
     overview["toolOptimization"] = json!({ "tools": [
         tool("bash", 620, 31, Some(18_400.0)), tool("file_read", 810, 4, Some(240.0)),
         tool("file_edit", 340, 22, Some(900.0)), tool("web_fetch", 96, 21, Some(6_200.0)),
@@ -1977,7 +2621,11 @@ fn setup_metrics_tools(state: &mut AppState) {
 
 /// One tool picked and its read failed: the error and Retry replace that section only.
 fn setup_metrics_tools_error(state: &mut AppState) {
-    metrics_tab(state, "Tools", json!({ "tool": "web_fetch", "tabError": "Server returned HTTP 502" }));
+    metrics_tab(
+        state,
+        "Tools",
+        json!({ "tool": "web_fetch", "tabError": "Server returned HTTP 502" }),
+    );
 }
 
 fn setup_metrics_cache(state: &mut AppState) {
@@ -1989,11 +2637,15 @@ fn setup_metrics_cache(state: &mut AppState) {
                 "uncachedTokens": cached.as_i64().map(|c| prompt - c) })
         })
         .collect();
-    metrics_tab(state, "Cache", json!({ "cache": {
+    metrics_tab(
+        state,
+        "Cache",
+        json!({ "cache": {
         "conversations": [{ "id": "c1", "title": "Refactor the billing worker" }, { "id": "c2", "title": "" }],
         "selectedConversationId": "c1", "points": points,
         "summary": { "calls": 40, "reportedCalls": 36, "cacheReadTokens": 1_020_000, "hitRate": 0.71 }
-    } }));
+    } }),
+    );
 }
 
 fn breakdown_group(key: &str, calls: i64, scale: f64) -> serde_json::Value {
@@ -2003,12 +2655,23 @@ fn breakdown_group(key: &str, calls: i64, scale: f64) -> serde_json::Value {
 }
 
 fn setup_metrics_breakdown(state: &mut AppState) {
-    let groups: Vec<serde_json::Value> = ["2026-11-25", "2026-11-26", "2026-11-27", "2026-11-28", "2026-11-29", "2026-11-30"]
-        .iter()
-        .enumerate()
-        .map(|(i, d)| breakdown_group(d, 20 + i as i64 * 12, 0.6 + i as f64 * 0.2))
-        .collect();
-    metrics_tab(state, "Breakdown", json!({ "breakdown": { "groups": groups } }));
+    let groups: Vec<serde_json::Value> = [
+        "2026-11-25",
+        "2026-11-26",
+        "2026-11-27",
+        "2026-11-28",
+        "2026-11-29",
+        "2026-11-30",
+    ]
+    .iter()
+    .enumerate()
+    .map(|(i, d)| breakdown_group(d, 20 + i as i64 * 12, 0.6 + i as f64 * 0.2))
+    .collect();
+    metrics_tab(
+        state,
+        "Breakdown",
+        json!({ "breakdown": { "groups": groups } }),
+    );
 }
 
 fn setup_metrics_breakdown_empty(state: &mut AppState) {
@@ -2025,26 +2688,37 @@ fn setup_metrics_compare(state: &mut AppState) {
             serde_json::Value::Object(f)
         })
     };
-    metrics_tab(state, "Compare", json!({
-        "catalog": [["gpt-6.2-sol", "claude-opus-5-5"], ["main", "research"], ["chat", "background_task"]],
-        "a": { "model": "gpt-6.2-sol" }, "b": { "model": "claude-opus-5-5" },
-        "compare": {
-            "rolledUpThrough": "2026-11-29",
-            "a": { "figures": figures(300, 41_000.0, 0.62, 21_000, 3_900.0, 1.0) },
-            "b": { "figures": figures(240, 36_500.0, 0.71, 34_000, 4_600.0, 0.8) },
-            "delta": { "calls": -60, "turns": -20, "tokensPerTurn": { "prompt": -4_500.0, "completion": 0.0 },
-                "cacheHitRate": 0.09, "costPerTurnMicroUsd": 13_000, "latencyP50Ms": 700.0, "latencyP95Ms": 2_170.0,
-                "llmIterationsPerTurn": 0.0, "toolCallsPerTurn": 0.0, "failureRate": 0.0, "meanPromptBreakdown": {} }
-        }
-    }));
+    metrics_tab(
+        state,
+        "Compare",
+        json!({
+            "catalog": [["gpt-6.2-sol", "claude-opus-5-5"], ["main", "research"], ["chat", "background_task"]],
+            "a": { "model": "gpt-6.2-sol" }, "b": { "model": "claude-opus-5-5" },
+            "compare": {
+                "rolledUpThrough": "2026-11-29",
+                "a": { "figures": figures(300, 41_000.0, 0.62, 21_000, 3_900.0, 1.0) },
+                "b": { "figures": figures(240, 36_500.0, 0.71, 34_000, 4_600.0, 0.8) },
+                "delta": { "calls": -60, "turns": -20, "tokensPerTurn": { "prompt": -4_500.0, "completion": 0.0 },
+                    "cacheHitRate": 0.09, "costPerTurnMicroUsd": 13_000, "latencyP50Ms": 700.0, "latencyP95Ms": 2_170.0,
+                    "llmIterationsPerTurn": 0.0, "toolCallsPerTurn": 0.0, "failureRate": 0.0, "meanPromptBreakdown": {} }
+            }
+        }),
+    );
 }
 
 fn setup_metrics_compare_prompt(state: &mut AppState) {
-    metrics_tab(state, "Compare", json!({ "catalog": [["gpt-6.2-sol"], [], ["chat"]] }));
+    metrics_tab(
+        state,
+        "Compare",
+        json!({ "catalog": [["gpt-6.2-sol"], [], ["chat"]] }),
+    );
 }
 
 fn setup_metrics_bottlenecks(state: &mut AppState) {
-    metrics_tab(state, "Bottlenecks", json!({ "bottlenecks": {
+    metrics_tab(
+        state,
+        "Bottlenecks",
+        json!({ "bottlenecks": {
         "promptParts": [
             { "part": "toolResults", "tokens": 1_820_000, "share": 0.31, "within": "history", "traceIds": ["t2"] },
             { "part": "toolDefinitions", "tokens": 1_100_000, "share": 0.19 }
@@ -2053,11 +2727,16 @@ fn setup_metrics_bottlenecks(state: &mut AppState) {
         "skills": { "note": "Index cost is per call; body cost is when a skill is opened.", "items": [] },
         "cacheBreaks": [{ "conversationId": "conversation-0123456789", "botId": "main", "breaks": 3, "cacheWriteTokensAfter": 54_000 }],
         "loops": [{ "traceId": "t1", "conversationId": "conversation-9876543210", "botId": "research", "llmCalls": 42, "toolCalls": 41, "totalTokens": 1_300_000 }]
-    } }));
+    } }),
+    );
 }
 
 fn setup_metrics_bottlenecks_error(state: &mut AppState) {
-    metrics_tab(state, "Bottlenecks", json!({ "tabError": "Server returned HTTP 500" }));
+    metrics_tab(
+        state,
+        "Bottlenecks",
+        json!({ "tabError": "Server returned HTTP 500" }),
+    );
 }
 
 /// A tab chosen earlier, then Developer mode turned off: Overview, no tab bar.
@@ -2067,7 +2746,6 @@ fn setup_metrics_devmode_off(state: &mut AppState) {
 }
 
 fn brain_fixture() -> BrainData {
-
     let record = |id: &str, kind: &str, text: &str, evidence: usize, updated: &str| DerivedRecord {
         id: id.to_owned(),
         scope: "global".to_owned(),
@@ -2098,7 +2776,13 @@ fn brain_fixture() -> BrainData {
         verdict: "measured".to_owned(),
         ..Default::default()
     });
-    let mut retired = record("rec-old", "memory", "The web app uses npm.", 1, "2026-11-13T09:00:00Z");
+    let mut retired = record(
+        "rec-old",
+        "memory",
+        "The web app uses npm.",
+        1,
+        "2026-11-13T09:00:00Z",
+    );
     retired.status = "retired".to_owned();
     // Merged at 03:10 today in the local zone, so its row shows the same change on every run.
     let merged_today = chrono::Local::now()
@@ -2127,9 +2811,27 @@ fn brain_fixture() -> BrainData {
             3,
             &merged_today,
         )),
-        record("rec-short", "memory", "You like short answers that keep technical terms as they are.", 6, "2026-11-25T09:00:00Z"),
-        in_project(record("rec-branch", "memory", "Branches are `<type>/<topic>`, branched from `dev`; PRs target `dev`.", 2, "2026-11-20T09:00:00Z")),
-        in_project(record("rec-schema", "memory", "Schema changes go in new migrations only, such as `crates/common/migrations/20261204120000_channel_review.sql`.", 1, "2026-11-18T09:00:00Z")),
+        record(
+            "rec-short",
+            "memory",
+            "You like short answers that keep technical terms as they are.",
+            6,
+            "2026-11-25T09:00:00Z",
+        ),
+        in_project(record(
+            "rec-branch",
+            "memory",
+            "Branches are `<type>/<topic>`, branched from `dev`; PRs target `dev`.",
+            2,
+            "2026-11-20T09:00:00Z",
+        )),
+        in_project(record(
+            "rec-schema",
+            "memory",
+            "Schema changes go in new migrations only, such as `crates/common/migrations/20261204120000_channel_review.sql`.",
+            1,
+            "2026-11-18T09:00:00Z",
+        )),
         builder_only,
         guidance,
         retired,
@@ -2146,10 +2848,26 @@ fn brain_fixture() -> BrainData {
         ..Default::default()
     };
     let pins = vec![
-        pin("pin-push", "Ask before pushing, opening a PR or writing to the issue tracker.", true),
-        pin("pin-keychain", "Never touch ~/.rushdino or the Keychain without asking.", true),
+        pin(
+            "pin-push",
+            "Ask before pushing, opening a PR or writing to the issue tracker.",
+            true,
+        ),
+        pin(
+            "pin-keychain",
+            "Never touch ~/.rushdino or the Keychain without asking.",
+            true,
+        ),
     ];
-    let change = |id: &str, actor: &str, kind: &str, action: &str, op: &str, record: Option<&str>, text: &str, at: &str, undoable: bool| BrainChange {
+    let change = |id: &str,
+                  actor: &str,
+                  kind: &str,
+                  action: &str,
+                  op: &str,
+                  record: Option<&str>,
+                  text: &str,
+                  at: &str,
+                  undoable: bool| BrainChange {
         id: id.to_owned(),
         at: at.to_owned(),
         actor: actor.to_owned(),
@@ -2161,32 +2879,97 @@ fn brain_fixture() -> BrainData {
         undoable,
         ..Default::default()
     };
-    let mut pin_add = change("pin-push", "main", "pin", "added", "pin_add", None, "Ask before pushing, opening a PR or writing to the issue tracker.", "2026-11-30T09:42:00Z", false);
+    let mut pin_add = change(
+        "pin-push",
+        "main",
+        "pin",
+        "added",
+        "pin_add",
+        None,
+        "Ask before pushing, opening a PR or writing to the issue tracker.",
+        "2026-11-30T09:42:00Z",
+        false,
+    );
     pin_add.pin_id = Some("pin-push".to_owned());
-    let mut merged = change("chg-merge", "dreamer", "memory", "edited", "merge", Some("rec-bun"), "The web app uses `bun`, not npm; tests run with `bun run --cwd web test`.", &merged_today, true);
+    let mut merged = change(
+        "chg-merge",
+        "dreamer",
+        "memory",
+        "edited",
+        "merge",
+        Some("rec-bun"),
+        "The web app uses `bun`, not npm; tests run with `bun run --cwd web test`.",
+        &merged_today,
+        true,
+    );
     merged.previous_text = Some("The web app uses npm.".to_owned());
     merged.reason = Some("Merged with an older npm memory.".to_owned());
-    let mut undone = change("chg-retire", "dreamer", "memory", "retired", "retire", Some("rec-old"), "The web app uses npm.", "2026-11-29T22:00:00Z", false);
+    let mut undone = change(
+        "chg-retire",
+        "dreamer",
+        "memory",
+        "retired",
+        "retire",
+        Some("rec-old"),
+        "The web app uses npm.",
+        "2026-11-29T22:00:00Z",
+        false,
+    );
     undone.undone_at = Some("2026-11-30T08:00:00Z".to_owned());
     let changes = vec![
         pin_add,
         merged,
         undone,
-        change("chg-guid", "dreamer", "guidance", "added", "add", Some("rec-guidance"), "When a test fails, say so with the output before anything else.", "2026-11-27T09:00:00Z", true),
-        change("chg-short", "main", "memory", "added", "add", Some("rec-short"), "You like short answers that keep technical terms as they are.", "2026-11-25T09:00:00Z", true),
-        change("chg-bun", "dreamer", "memory", "added", "add", Some("rec-bun"), "The web app uses bun.", "2026-11-12T09:00:00Z", false),
+        change(
+            "chg-guid",
+            "dreamer",
+            "guidance",
+            "added",
+            "add",
+            Some("rec-guidance"),
+            "When a test fails, say so with the output before anything else.",
+            "2026-11-27T09:00:00Z",
+            true,
+        ),
+        change(
+            "chg-short",
+            "main",
+            "memory",
+            "added",
+            "add",
+            Some("rec-short"),
+            "You like short answers that keep technical terms as they are.",
+            "2026-11-25T09:00:00Z",
+            true,
+        ),
+        change(
+            "chg-bun",
+            "dreamer",
+            "memory",
+            "added",
+            "add",
+            Some("rec-bun"),
+            "The web app uses bun.",
+            "2026-11-12T09:00:00Z",
+            false,
+        ),
     ];
     let skill = |name: &str, description: &str, built_in: bool, used_by: &[&str]| SkillRecord {
         name: name.to_owned(),
         description: description.to_owned(),
-        instructions: format!("# {name}\n\n{description}.\n\n1. Read the request.\n2. Do the work.\n3. Report what changed."),
+        instructions: format!(
+            "# {name}\n\n{description}.\n\n1. Read the request.\n2. Do the work.\n3. Report what changed."
+        ),
         path: format!("~/.rushdino/skills/{name}/SKILL.md"),
         tools: vec!["read".to_owned(), "shell".to_owned()],
         is_built_in: built_in,
         enabled: true,
         used_by: used_by
             .iter()
-            .map(|n| SkillUser { id: n.to_lowercase(), name: (*n).to_owned() })
+            .map(|n| SkillUser {
+                id: n.to_lowercase(),
+                name: (*n).to_owned(),
+            })
             .collect(),
     };
     let mut data = BrainData::default();
@@ -2194,9 +2977,24 @@ fn brain_fixture() -> BrainData {
     data.pins = BrainLoad::Ready(pins);
     data.changes = BrainLoad::Ready(changes);
     data.skills = BrainLoad::Ready(vec![
-            skill("handoff", "Hands a task to another bot with its context", true, &["Ankylo"]),
-            skill("release-notes", "Writes release notes from merged pull requests", false, &[]),
-            skill("code-review", "Reviews a branch against the coding standards", false, &["Ankylo", "Triceratops"]),
+        skill(
+            "handoff",
+            "Hands a task to another bot with its context",
+            true,
+            &["Ankylo"],
+        ),
+        skill(
+            "release-notes",
+            "Writes release notes from merged pull requests",
+            false,
+            &[],
+        ),
+        skill(
+            "code-review",
+            "Reviews a branch against the coding standards",
+            false,
+            &["Ankylo", "Triceratops"],
+        ),
     ]);
     data
 }
@@ -2252,8 +3050,10 @@ fn learning_fixture() -> BrainData {
         dream_id: "dream-9".to_owned(),
         skill: "code-review".to_owned(),
         base_hash: "sha256:abc".to_owned(),
-        candidate: "# code-review\n\nReviews a branch against standards and verifies tests pass.".to_owned(),
-        diff: "- 2. Do the work.\n+ 2. Run cargo clippy and targeted tests before approving.".to_owned(),
+        candidate: "# code-review\n\nReviews a branch against standards and verifies tests pass."
+            .to_owned(),
+        diff: "- 2. Do the work.\n+ 2. Run cargo clippy and targeted tests before approving."
+            .to_owned(),
         rationale: "Two recent reviews missed compilation failures before sign-off.".to_owned(),
         evidence: vec!["run-42: missed cargo test regression".to_owned()],
         status: "proposed".to_owned(),
@@ -2356,11 +3156,13 @@ fn learning_fixture() -> BrainData {
         provenance: "third_party".to_owned(),
         target_scope: "global".to_owned(),
         query: "sqlx sqlite WAL checkpoint busy timeout best practices".to_owned(),
-        summary: "Set busy_timeout >= 5000ms and serialize write transactions through one pool.".to_owned(),
+        summary: "Set busy_timeout >= 5000ms and serialize write transactions through one pool."
+            .to_owned(),
         sources: vec![ResearchSource {
             title: "SQLite PRAGMA busy_timeout docs".to_owned(),
             url: "https://sqlite.org/pragma.html#pragma_busy_timeout".to_owned(),
-            snippet: "Sets a sleep handler when another connection holds the write lock.".to_owned(),
+            snippet: "Sets a sleep handler when another connection holds the write lock."
+                .to_owned(),
         }],
         lint_status: "flagged".to_owned(),
         lint_findings: vec!["Matched imperative phrasing in external snippet".to_owned()],
@@ -2601,8 +3403,8 @@ fn apply_base_fixture(state: &mut AppState) {
 
     state.spaces = Default::default();
 
-    let task = |id: &str, title: &str, status: &str, agent: Option<&str>, done_at: Option<&str>| {
-        BotTask {
+    let task =
+        |id: &str, title: &str, status: &str, agent: Option<&str>, done_at: Option<&str>| BotTask {
             id: id.to_owned(),
             title: title.to_owned(),
             status: status.to_owned(),
@@ -2610,15 +3412,50 @@ fn apply_base_fixture(state: &mut AppState) {
             updated_at: "2026-11-29T18:00:00Z".to_owned(),
             completed_at: done_at.map(str::to_owned),
             ..Default::default()
-        }
-    };
+        };
     state.bot_tasks = vec![
-        task("t1", "Run web tests for PR #482", "in_progress", Some("builder"), None),
-        task("t2", "Draft release notes 0.9.2", "in_progress", Some("linh-nguyen"), None),
-        task("t3", "Fix SSE reconnect cursor", "done", Some("builder"), Some("2026-11-29T17:40:00Z")),
-        task("t4", "Review PR #482", "done", Some("reviewer"), Some("2026-11-29T17:20:00Z")),
-        task("t5", "Remove legacy icon rail", "done", Some("architect"), Some("2026-11-29T16:00:00Z")),
-        task("t6", "Migrate bots to SQLite", "done", Some("build-lead"), Some("2026-11-29T15:00:00Z")),
+        task(
+            "t1",
+            "Run web tests for PR #482",
+            "in_progress",
+            Some("builder"),
+            None,
+        ),
+        task(
+            "t2",
+            "Draft release notes 0.9.2",
+            "in_progress",
+            Some("linh-nguyen"),
+            None,
+        ),
+        task(
+            "t3",
+            "Fix SSE reconnect cursor",
+            "done",
+            Some("builder"),
+            Some("2026-11-29T17:40:00Z"),
+        ),
+        task(
+            "t4",
+            "Review PR #482",
+            "done",
+            Some("reviewer"),
+            Some("2026-11-29T17:20:00Z"),
+        ),
+        task(
+            "t5",
+            "Remove legacy icon rail",
+            "done",
+            Some("architect"),
+            Some("2026-11-29T16:00:00Z"),
+        ),
+        task(
+            "t6",
+            "Migrate bots to SQLite",
+            "done",
+            Some("build-lead"),
+            Some("2026-11-29T15:00:00Z"),
+        ),
         task("t7", "Plan Q1 roadmap", "backlog", None, None),
     ];
     state.work_loaded = true;
@@ -2640,16 +3477,24 @@ fn apply_base_fixture(state: &mut AppState) {
     let model = |id: &str, name: &str| AvailableModel {
         id: id.to_owned(),
         name: Some(name.to_owned()),
-        reasoning_efforts: Some(["low", "medium", "high", "xhigh", "max"].map(str::to_owned).to_vec()),
+        reasoning_efforts: Some(
+            ["low", "medium", "high", "xhigh", "max"]
+                .map(str::to_owned)
+                .to_vec(),
+        ),
         is_free: None,
     };
     state.provider_models.insert(
         "codex-prolite".to_owned(),
-        vec![model("gpt-6.2-sol", "GPT-6.2 Sol"), model("gpt-6.2-astra", "GPT-6.2 Astra")],
+        vec![
+            model("gpt-6.2-sol", "GPT-6.2 Sol"),
+            model("gpt-6.2-astra", "GPT-6.2 Astra"),
+        ],
     );
-    state
-        .provider_models
-        .insert("claude-max".to_owned(), vec![model("claude-opus-5-5", "Claude Opus 5.5")]);
+    state.provider_models.insert(
+        "claude-max".to_owned(),
+        vec![model("claude-opus-5-5", "Claude Opus 5.5")],
+    );
     state.telegram_status.insert(
         "main".to_owned(),
         BotTelegramStatus {

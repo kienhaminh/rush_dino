@@ -279,7 +279,11 @@ impl TypedTool for TeamRoomTool {
             TeamRoomAction::Finish => {
                 let view = self
                     .rooms
-                    .finish(&room_id()?, &actor, args.reason.as_deref().unwrap_or_default())
+                    .finish(
+                        &room_id()?,
+                        &actor,
+                        args.reason.as_deref().unwrap_or_default(),
+                    )
                     .await?;
                 Ok(json!({
                     "room": view,
@@ -289,7 +293,11 @@ impl TypedTool for TeamRoomTool {
             TeamRoomAction::Close => {
                 let view = self
                     .rooms
-                    .close(&room_id()?, &actor, args.reason.as_deref().unwrap_or_default())
+                    .close(
+                        &room_id()?,
+                        &actor,
+                        args.reason.as_deref().unwrap_or_default(),
+                    )
                     .await?;
                 Ok(json!({ "room": view }))
             }

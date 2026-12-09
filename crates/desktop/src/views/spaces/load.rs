@@ -18,8 +18,9 @@ fn finish_tree_read(load: &mut Load<SpaceTree, TreeError>, result: Result<SpaceT
             *load = Load::Failed(TreeError::FolderMissing);
         }
         // Keep the last known tree or missing-folder state through a temporary outage.
-        Err(err) if matches!(load, Load::Ready(_))
-            || (err.retryable && matches!(load, Load::Failed(TreeError::FolderMissing))) => {}
+        Err(err)
+            if matches!(load, Load::Ready(_))
+                || (err.retryable && matches!(load, Load::Failed(TreeError::FolderMissing))) => {}
         Err(err) => *load = Load::Failed(TreeError::Other(message(err))),
     }
 }
@@ -31,27 +32,34 @@ impl AppState {
         let Some(api) = self.api.clone() else {
             return;
         };
-        self.spawn_tokio(cx, async move { api.list_spaces().await }, |state, result, cx| match result {
-            Ok(list) => {
-                state.spaces.list = list;
-                state.spaces.loaded = true;
-                state.spaces.list_error = None;
-                let ids: Vec<String> = state.spaces.list.iter().map(|s| s.id.clone()).collect();
-                state.spaces.trees.retain(|id, _| ids.contains(id));
-                for id in ids {
-                    state.load_space_tree(&id, cx);
+        self.spawn_tokio(
+            cx,
+            async move { api.list_spaces().await },
+            |state, result, cx| match result {
+                Ok(list) => {
+                    state.spaces.list = list;
+                    state.spaces.loaded = true;
+                    state.spaces.list_error = None;
+                    let ids: Vec<String> = state.spaces.list.iter().map(|s| s.id.clone()).collect();
+                    state.spaces.trees.retain(|id, _| ids.contains(id));
+                    for id in ids {
+                        state.load_space_tree(&id, cx);
+                    }
+                    state.refresh_space_activity(cx);
                 }
-                state.refresh_space_activity(cx);
-            }
-            Err(err) => state.spaces.list_error = Some(message(err)),
-        });
+                Err(err) => state.spaces.list_error = Some(message(err)),
+            },
+        );
     }
 
     pub fn load_space_tree(&mut self, space_id: &str, cx: &mut Context<Self>) {
         let Some(api) = self.api.clone() else {
             return;
         };
-        self.spaces.trees.entry(space_id.to_owned()).or_insert(Load::Loading);
+        self.spaces
+            .trees
+            .entry(space_id.to_owned())
+            .or_insert(Load::Loading);
         let id = space_id.to_owned();
         self.spawn_tokio(
             cx,
@@ -69,7 +77,10 @@ impl AppState {
 
     /// Rereads the open Space's results and who is present; failures keep what was shown.
     pub fn refresh_space_activity(&mut self, cx: &mut Context<Self>) {
-        let (Some(api), Some(id)) = (self.api.clone(), self.spaces.selected_space().map(|s| s.id.clone())) else {
+        let (Some(api), Some(id)) = (
+            self.api.clone(),
+            self.spaces.selected_space().map(|s| s.id.clone()),
+        ) else {
             return;
         };
         if !self.spaces.results.contains_key(&id) {
@@ -88,7 +99,10 @@ impl AppState {
                     }
                     Err(err) => {
                         if !matches!(state.spaces.results.get(&id), Some(Load::Ready(_))) {
-                            state.spaces.results.insert(id.clone(), Load::Failed(message(err)));
+                            state
+                                .spaces
+                                .results
+                                .insert(id.clone(), Load::Failed(message(err)));
                         }
                     }
                 }
@@ -108,17 +122,25 @@ impl AppState {
         let shown = (self.active_section == crate::state::NavSection::Spaces)
             .then(|| self.spaces.selected_space().map(|s| s.id.clone()))
             .flatten();
-        let mut ids: Vec<String> = self.file_windows.keys().map(|(space_id, _)| space_id.clone()).collect();
+        let mut ids: Vec<String> = self
+            .file_windows
+            .keys()
+            .map(|(space_id, _)| space_id.clone())
+            .collect();
         ids.sort();
         ids.dedup();
         for id in ids.into_iter().filter(|id| Some(id) != shown.as_ref()) {
             let api = api.clone();
             let wanted = id.clone();
-            self.spawn_tokio(cx, async move { api.space_presence(&wanted).await }, move |state, result, _| {
-                if let Ok(items) = result {
-                    state.spaces.presence.insert(id, items);
-                }
-            });
+            self.spawn_tokio(
+                cx,
+                async move { api.space_presence(&wanted).await },
+                move |state, result, _| {
+                    if let Ok(items) = result {
+                        state.spaces.presence.insert(id, items);
+                    }
+                },
+            );
         }
     }
 
@@ -134,8 +156,10 @@ impl AppState {
 
     pub fn create_space(&mut self, name: String, cx: &mut Context<Self>) {
         let Some(api) = self.api.clone() else { return };
-        self.spawn_tokio(cx, async move { api.create_space(&name).await }, |state, result, cx| {
-            match result {
+        self.spawn_tokio(
+            cx,
+            async move { api.create_space(&name).await },
+            |state, result, cx| match result {
                 Ok(space) => {
                     let id = space.id.clone();
                     state.spaces.list.push(space);
@@ -143,9 +167,12 @@ impl AppState {
                     state.select_space(&id, cx);
                     state.refresh_spaces(cx);
                 }
-                Err(err) => { state.spaces.action_error = Some(message(err)); cx.notify(); }
-            }
-        });
+                Err(err) => {
+                    state.spaces.action_error = Some(message(err));
+                    cx.notify();
+                }
+            },
+        );
     }
 
     /// Adds a local folder as a Space and opens it.
@@ -153,18 +180,22 @@ impl AppState {
         let Some(api) = self.api.clone() else {
             return;
         };
-        self.spawn_tokio(cx, async move { api.add_space(&path, None).await }, |state, result, cx| match result {
-            Ok(space) => {
-                let id = space.id.clone();
-                if !state.spaces.list.iter().any(|s| s.id == space.id) {
-                    state.spaces.list.push(space);
+        self.spawn_tokio(
+            cx,
+            async move { api.add_space(&path, None).await },
+            |state, result, cx| match result {
+                Ok(space) => {
+                    let id = space.id.clone();
+                    if !state.spaces.list.iter().any(|s| s.id == space.id) {
+                        state.spaces.list.push(space);
+                    }
+                    state.spaces.selected = None;
+                    state.select_space(&id, cx);
+                    state.refresh_spaces(cx);
                 }
-                state.spaces.selected = None;
-                state.select_space(&id, cx);
-                state.refresh_spaces(cx);
-            }
-            Err(err) => state.spaces.action_error = Some(message(err)),
-        });
+                Err(err) => state.spaces.action_error = Some(message(err)),
+            },
+        );
     }
 
     /// Removes a Space from RushDino; its folder stays on disk.
@@ -215,22 +246,52 @@ impl AppState {
         });
     }
 
-    pub fn space_new_folder(&mut self, space_id: &str, parent: String, name: String, cx: &mut Context<Self>) {
+    pub fn space_new_folder(
+        &mut self,
+        space_id: &str,
+        parent: String,
+        name: String,
+        cx: &mut Context<Self>,
+    ) {
         let Some(api) = self.api.clone() else {
             return;
         };
         let id = space_id.to_owned();
-        self.space_edit(space_id, cx, async move { api.space_new_folder(&id, &parent, &name).await }, |_, _| {});
+        self.space_edit(
+            space_id,
+            cx,
+            async move { api.space_new_folder(&id, &parent, &name).await },
+            |_, _| {},
+        );
     }
 
     /// Creates a file from its kind's empty template and opens its window.
-    pub fn space_new_file(&mut self, space_id: &str, parent: String, kind: NewFileKind, cx: &mut Context<Self>) {
-        let entries = self.spaces.trees.get(space_id).and_then(Load::ready).map(|t| t.entries.as_slice()).unwrap_or_default();
+    pub fn space_new_file(
+        &mut self,
+        space_id: &str,
+        parent: String,
+        kind: NewFileKind,
+        cx: &mut Context<Self>,
+    ) {
+        let entries = self
+            .spaces
+            .trees
+            .get(space_id)
+            .and_then(Load::ready)
+            .map(|t| t.entries.as_slice())
+            .unwrap_or_default();
         let name = kind.free_name(entries, &parent);
         self.space_new_named_file(space_id, parent, name, kind, cx);
     }
 
-    pub fn space_new_named_file(&mut self, space_id: &str, parent: String, name: String, kind: NewFileKind, cx: &mut Context<Self>) {
+    pub fn space_new_named_file(
+        &mut self,
+        space_id: &str,
+        parent: String,
+        name: String,
+        kind: NewFileKind,
+        cx: &mut Context<Self>,
+    ) {
         let Some(api) = self.api.clone() else { return };
         let id = space_id.to_owned();
         let edit = {
@@ -244,7 +305,13 @@ impl AppState {
         });
     }
 
-    pub fn space_import(&mut self, space_id: &str, parent: String, sources: Vec<String>, cx: &mut Context<Self>) {
+    pub fn space_import(
+        &mut self,
+        space_id: &str,
+        parent: String,
+        sources: Vec<String>,
+        cx: &mut Context<Self>,
+    ) {
         let Some(api) = self.api.clone() else {
             return;
         };
@@ -252,7 +319,12 @@ impl AppState {
             return;
         }
         let id = space_id.to_owned();
-        self.space_edit(space_id, cx, async move { api.space_import(&id, &parent, sources).await }, |_, _| {});
+        self.space_edit(
+            space_id,
+            cx,
+            async move { api.space_import(&id, &parent, sources).await },
+            |_, _| {},
+        );
     }
 
     pub fn space_delete_entry(&mut self, space_id: &str, path: String, cx: &mut Context<Self>) {
@@ -260,7 +332,12 @@ impl AppState {
             return;
         };
         let id = space_id.to_owned();
-        self.space_edit(space_id, cx, async move { api.space_delete_entry(&id, &path).await }, |_, _| {});
+        self.space_edit(
+            space_id,
+            cx,
+            async move { api.space_delete_entry(&id, &path).await },
+            |_, _| {},
+        );
     }
 }
 
@@ -275,7 +352,11 @@ mod tests {
         finish_tree_read(&mut load, Err(offline.clone()));
         assert!(load.ready().is_some());
 
-        let missing = ApiError::new("No folder at this path", Some(400), Some("space_folder_missing".into()));
+        let missing = ApiError::new(
+            "No folder at this path",
+            Some(400),
+            Some("space_folder_missing".into()),
+        );
         finish_tree_read(&mut load, Err(missing));
         assert_eq!(load, Load::Failed(TreeError::FolderMissing));
         finish_tree_read(&mut load, Err(offline));

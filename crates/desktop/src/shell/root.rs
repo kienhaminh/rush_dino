@@ -79,7 +79,11 @@ impl RootShell {
         }
     }
 
-    fn ensure_chat_view(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<ChatView> {
+    fn ensure_chat_view(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<ChatView> {
         let app_state = self.app_state.clone();
         self.chat_view
             .get_or_insert_with(|| cx.new(|cx| ChatView::new(app_state, window, cx)))
@@ -215,10 +219,11 @@ impl Render for RootShell {
                             .flex_1()
                             .min_w_0()
                             .h_full()
-                            .when(
-                                show_connect || !has_page_sidebar(active_section),
-                                |this| this.bg(rush.canvas).rounded_tl(crate::theme::RADIUS_WORK).rounded_bl(crate::theme::RADIUS_WORK),
-                            )
+                            .when(show_connect || !has_page_sidebar(active_section), |this| {
+                                this.bg(rush.canvas)
+                                    .rounded_tl(crate::theme::RADIUS_WORK)
+                                    .rounded_bl(crate::theme::RADIUS_WORK)
+                            })
                             .child(
                                 div()
                                     .flex_1()

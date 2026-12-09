@@ -504,15 +504,16 @@ async fn auto_recovery_wakes_main_after_max_iterations_without_fake_user_bubble(
     let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
     let recovered = loop {
         let detail = get(&client, format!("{base}/api/conversations/desktop")).await;
-        let has_recovery_reply = detail["messages"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .any(|message| {
-                message["role"] == "assistant"
-                    && text_of(message)
-                        .contains("I hit the step limit and recovered with a summary.")
-            });
+        let has_recovery_reply =
+            detail["messages"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .any(|message| {
+                    message["role"] == "assistant"
+                        && text_of(message)
+                            .contains("I hit the step limit and recovered with a summary.")
+                });
         if detail["activeRun"].is_null() && has_recovery_reply {
             break detail;
         }

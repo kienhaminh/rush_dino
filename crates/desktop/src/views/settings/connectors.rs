@@ -137,16 +137,19 @@ impl SettingsView {
 pub fn render_connectors_group(view: &SettingsView, rush: &RushTheme) -> AnyElement {
     let rows: Vec<AnyElement> = match view.connectors.as_ref() {
         None => vec![note_row("Loading connectors…", rush)],
-        Some(Err(err)) => vec![div().py_3().child(inline_feedback(err, true, rush)).into_any_element()],
+        Some(Err(err)) => vec![
+            div()
+                .py_3()
+                .child(inline_feedback(err, true, rush))
+                .into_any_element(),
+        ],
         Some(Ok(list)) if list.is_empty() => vec![note_row("No MCP connectors configured.", rush)],
         Some(Ok(list)) => list
             .iter()
             .map(|connector| {
                 // An unavailable connector says why; the others say how many tools they offer.
                 let detail = match &connector.state {
-                    ConnectorState::Error(message) if !message.trim().is_empty() => {
-                        message.clone()
-                    }
+                    ConnectorState::Error(message) if !message.trim().is_empty() => message.clone(),
                     _ => connector.tools_label(),
                 };
                 settings_row(

@@ -243,8 +243,7 @@ fn calls() -> Vec<Call> {
         for at in starts {
             let body = &text[at + 1..];
             let end = body.find('"').expect("closing quote");
-            let (literal_keys, partial_builder) =
-                builder_json_keys(&text, at, at + 1 + end + 1);
+            let (literal_keys, partial_builder) = builder_json_keys(&text, at, at + 1 + end + 1);
             calls.push(Call {
                 at: format!("{name}:{}", line_of(at)),
                 method: method_before(&text, at),
@@ -320,7 +319,10 @@ fn every_cli_api_call_names_a_registered_route() {
     assert!(calls.len() >= 35, "only {} calls found", calls.len());
 
     // Every inspect alias in inspect.rs must resolve to a registered GET route.
-    for call in calls.iter().filter(|c| c.at.starts_with("commands/inspect.rs:") && c.method.is_none()) {
+    for call in calls
+        .iter()
+        .filter(|c| c.at.starts_with("commands/inspect.rs:") && c.method.is_none())
+    {
         assert!(
             ROUTES
                 .iter()
@@ -546,7 +548,13 @@ fn every_cli_write_route_exposes_a_valid_body_schema_contract() {
         (
             "POST",
             "/api/profiles",
-            &["name", "provider_kind", "auth_method", "base_url", "api_key"],
+            &[
+                "name",
+                "provider_kind",
+                "auth_method",
+                "base_url",
+                "api_key",
+            ],
             &["name", "provider_kind", "auth_method"],
         ),
         (

@@ -29,7 +29,10 @@ pub async fn start(
     })?))
 }
 
-pub async fn get(State(state): State<AppState>, Path(id): Path<String>) -> Result<Json<ProcessView>> {
+pub async fn get(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<ProcessView>> {
     Ok(Json(state.runtime.background_processes().get(None, &id)?))
 }
 
@@ -52,11 +55,7 @@ pub async fn stop(
     Path(id): Path<String>,
 ) -> Result<Json<ProcessView>> {
     Ok(Json(
-        state
-            .runtime
-            .background_processes()
-            .stop(None, &id)
-            .await?,
+        state.runtime.background_processes().stop(None, &id).await?,
     ))
 }
 

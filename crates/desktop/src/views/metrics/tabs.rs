@@ -19,21 +19,22 @@ use gpui_component::{
 };
 
 use super::analysis::{
-    BREAKDOWN_EMPTY, BREAKDOWN_ZERO, BottlenecksResponse, CACHE_INTRO, CACHE_TRUNCATED, COMPARE_NONE,
-    COMPARE_PROMPT, Change, CohortFilter, CompareResponse, Dimension, GroupBy, MetricsTab,
-    NO_VALUES, NOTHING_RANKED, PROMPT_PARTS, PromptCacheReport, bottlenecks_path, breakdown_note,
-    cache_path, catalog_values, compare_path, compare_ready, compare_rows, conversation_title,
-    group_label, group_part_tokens, groups_path, has_breakdown, prompt_totals, rollup_note,
+    BREAKDOWN_EMPTY, BREAKDOWN_ZERO, BottlenecksResponse, CACHE_INTRO, CACHE_TRUNCATED,
+    COMPARE_NONE, COMPARE_PROMPT, Change, CohortFilter, CompareResponse, Dimension, GroupBy,
+    MetricsTab, NO_VALUES, NOTHING_RANKED, PROMPT_PARTS, PromptCacheReport, bottlenecks_path,
+    breakdown_note, cache_path, catalog_values, compare_path, compare_ready, compare_rows,
+    conversation_title, group_label, group_part_tokens, groups_path, has_breakdown, prompt_totals,
+    rollup_note,
 };
 use super::model::{
     LOAD_ERROR_TITLE, Overview, SERVER_NOT_READY, Slot, compact, metrics_path, nice_max, number,
     percent, tz_offset_minutes,
 };
 use super::tools::{
-    ACTIVITY_LOAD_ERROR, ACTIVITY_UNAVAILABLE, BubbleScale, EFFICIENCY_NOTE, MIN_CALLS, NO_ACTIVITY,
-    NO_MATCH, NO_TIMING, OPTIMIZATION_UNAVAILABLE, OUTCOME_NAMES, QUALITY_NOTE, QUALITY_SERIES,
-    ToolActivity, ToolGroup, activity_kpis, activity_label, activity_subtitle, bubble_card,
-    bucket_covered, cell_available, cell_card, error_rate, filter_tools, heatmap_cell,
+    ACTIVITY_LOAD_ERROR, ACTIVITY_UNAVAILABLE, BubbleScale, EFFICIENCY_NOTE, MIN_CALLS,
+    NO_ACTIVITY, NO_MATCH, NO_TIMING, OPTIMIZATION_UNAVAILABLE, OUTCOME_NAMES, QUALITY_NOTE,
+    QUALITY_SERIES, ToolActivity, ToolGroup, activity_kpis, activity_label, activity_subtitle,
+    bubble_card, bucket_covered, cell_available, cell_card, error_rate, filter_tools, heatmap_cell,
     heatmap_dates, intensity, no_calls_line, quality, quality_label, rate_tone, selected_line,
     tool_options,
 };
@@ -85,16 +86,30 @@ impl TabsState {
     /// `bottlenecks`, and `tabError` for the shown tab.
     #[cfg(feature = "visual-snapshot")]
     pub fn apply_snapshot(&mut self, f: &serde_json::Value) {
-        fn put<T: serde::de::DeserializeOwned>(f: &serde_json::Value, key: &str, slot: &mut Slot<T>) {
-            slot.data = f.get(key).and_then(|v| serde_json::from_value(v.clone()).ok());
+        fn put<T: serde::de::DeserializeOwned>(
+            f: &serde_json::Value,
+            key: &str,
+            slot: &mut Slot<T>,
+        ) {
+            slot.data = f
+                .get(key)
+                .and_then(|v| serde_json::from_value(v.clone()).ok());
         }
-        let text = |k: &str| f.get(k).and_then(|v| v.as_str()).unwrap_or_default().to_owned();
+        let text = |k: &str| {
+            f.get(k)
+                .and_then(|v| v.as_str())
+                .unwrap_or_default()
+                .to_owned()
+        };
         self.tab = MetricsTab::ALL
             .into_iter()
             .find(|t| t.label() == text("tab"))
             .unwrap_or_default();
         self.tool = text("tool");
-        self.group_by = GroupBy::ALL.into_iter().find(|g| g.as_str() == text("groupBy")).unwrap_or_default();
+        self.group_by = GroupBy::ALL
+            .into_iter()
+            .find(|g| g.as_str() == text("groupBy"))
+            .unwrap_or_default();
         put(f, "toolActivity", &mut self.tool_activity);
         put(f, "cache", &mut self.cache);
         put(f, "breakdown", &mut self.breakdown);
@@ -149,49 +164,77 @@ impl MetricsPanel {
                         metrics_path(range, tz()),
                         ApiClient::path_segment(&self.tabs.tool)
                     );
-                    self.fetch(path.clone(), force, |p| &mut p.tabs.tool_activity, cx, move |api| async move {
-                        api.get::<Overview>(&path)
-                            .await
-                            .map(|o| o.tool_activity.unwrap_or_default())
-                            .map_err(|e| e.message)
-                    });
+                    self.fetch(
+                        path.clone(),
+                        force,
+                        |p| &mut p.tabs.tool_activity,
+                        cx,
+                        move |api| async move {
+                            api.get::<Overview>(&path)
+                                .await
+                                .map(|o| o.tool_activity.unwrap_or_default())
+                                .map_err(|e| e.message)
+                        },
+                    );
                 }
             }
             MetricsTab::Cache => {
                 let path = cache_path(range, tz(), &self.tabs.cache_conversation);
-                self.fetch(path.clone(), force, |p| &mut p.tabs.cache, cx, move |api| async move {
-                    api.get(&path).await.map_err(|e| e.message)
-                });
+                self.fetch(
+                    path.clone(),
+                    force,
+                    |p| &mut p.tabs.cache,
+                    cx,
+                    move |api| async move { api.get(&path).await.map_err(|e| e.message) },
+                );
             }
             MetricsTab::Breakdown => {
                 let path = groups_path(&from, self.tabs.group_by.as_str());
-                self.fetch(path.clone(), force, |p| &mut p.tabs.breakdown, cx, move |api| async move {
-                    api.get(&path).await.map_err(|e| e.message)
-                });
+                self.fetch(
+                    path.clone(),
+                    force,
+                    |p| &mut p.tabs.breakdown,
+                    cx,
+                    move |api| async move { api.get(&path).await.map_err(|e| e.message) },
+                );
             }
             MetricsTab::Compare => {
                 let key = format!("catalog:{from}");
                 let paths = Dimension::ALL.map(|d| groups_path(&from, d.as_str()));
-                self.fetch(key, force, |p| &mut p.tabs.catalog, cx, move |api| async move {
-                    let mut out: [Vec<String>; 3] = Default::default();
-                    for (slot, path) in out.iter_mut().zip(paths) {
-                        let r: CompareResponse = api.get(&path).await.map_err(|e| e.message)?;
-                        *slot = catalog_values(&r.groups.unwrap_or_default());
-                    }
-                    Ok(Catalog(out))
-                });
+                self.fetch(
+                    key,
+                    force,
+                    |p| &mut p.tabs.catalog,
+                    cx,
+                    move |api| async move {
+                        let mut out: [Vec<String>; 3] = Default::default();
+                        for (slot, path) in out.iter_mut().zip(paths) {
+                            let r: CompareResponse = api.get(&path).await.map_err(|e| e.message)?;
+                            *slot = catalog_values(&r.groups.unwrap_or_default());
+                        }
+                        Ok(Catalog(out))
+                    },
+                );
                 if compare_ready(&self.tabs.a, &self.tabs.b) {
                     let path = compare_path(&from, &self.tabs.a, &self.tabs.b);
-                    self.fetch(path.clone(), force, |p| &mut p.tabs.compare, cx, move |api| async move {
-                        api.get(&path).await.map_err(|e| e.message)
-                    });
+                    self.fetch(
+                        path.clone(),
+                        force,
+                        |p| &mut p.tabs.compare,
+                        cx,
+                        move |api| async move { api.get(&path).await.map_err(|e| e.message) },
+                    );
                 }
             }
             MetricsTab::Bottlenecks => {
                 let path = bottlenecks_path(&from);
-                self.fetch(path.clone(), force, |p| &mut p.tabs.bottlenecks, cx, move |api| async move {
-                    api.get(&path).await.map_err(|e| e.message)
-                });
+                self.fetch(
+                    path.clone(),
+                    force,
+                    |p| &mut p.tabs.bottlenecks,
+                    cx,
+                    move |api| async move { api.get(&path).await.map_err(|e| e.message) },
+                );
             }
         }
     }
@@ -259,7 +302,12 @@ impl MetricsPanel {
         cx.notify();
     }
 
-    pub(super) fn tab_bar(&self, tab: MetricsTab, rush: &RushTheme, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn tab_bar(
+        &self,
+        tab: MetricsTab,
+        rush: &RushTheme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let entity = cx.entity();
         segmented(
             "metrics-tab",
@@ -330,14 +378,23 @@ impl MetricsPanel {
 
     // ---------- Tools ----------
 
-    fn render_tools(&mut self, data: &Overview, rush: &RushTheme, cx: &mut Context<Self>) -> AnyElement {
+    fn render_tools(
+        &mut self,
+        data: &Overview,
+        rush: &RushTheme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let entity = cx.entity();
         let tool = self.tabs.tool.clone();
         let base = data.tool_activity.clone().unwrap_or_default();
         let options = tool_options(&base.tools, &tool);
         let picker = secondary_button("metrics-tool-picker")
             .small()
-            .label(if tool.is_empty() { "All tools".to_owned() } else { tool.clone() })
+            .label(if tool.is_empty() {
+                "All tools".to_owned()
+            } else {
+                tool.clone()
+            })
             .icon(IconName::ChevronDown)
             .dropdown_menu({
                 let entity = entity.clone();
@@ -347,7 +404,11 @@ impl MetricsPanel {
                         menu.min_w(px(200.0)).max_h(px(320.0)).scrollable(true),
                         |menu, name| {
                             let entity = entity.clone();
-                            let shown = if name.is_empty() { "All tools".to_owned() } else { name.clone() };
+                            let shown = if name.is_empty() {
+                                "All tools".to_owned()
+                            } else {
+                                name.clone()
+                            };
                             menu.item(PopupMenuItem::new(shown).checked(name == tool).on_click(
                                 move |_, _, cx| {
                                     let name = name.clone();
@@ -368,7 +429,12 @@ impl MetricsPanel {
         } else if let Some(err) = self.tabs.tool_activity.error.clone() {
             Err(h_flex()
                 .gap_3()
-                .child(div().text_size(TYPE_MICRO).text_color(rush.danger).child(ACTIVITY_LOAD_ERROR))
+                .child(
+                    div()
+                        .text_size(TYPE_MICRO)
+                        .text_color(rush.danger)
+                        .child(ACTIVITY_LOAD_ERROR),
+                )
                 .child(muted(err, rush))
                 .child(
                     secondary_button("metrics-tool-retry")
@@ -394,7 +460,13 @@ impl MetricsPanel {
                     .justify_between()
                     .items_center()
                     .child(heading("Tool call activity", rush))
-                    .child(h_flex().gap_2().items_center().child(muted("Tool", rush)).child(picker)),
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .items_center()
+                            .child(muted("Tool", rush))
+                            .child(picker),
+                    ),
             )
             .child(muted(activity_subtitle(tz()), rush))
             .child(match activity {
@@ -416,8 +488,17 @@ impl MetricsPanel {
         let kpis = activity_kpis(a);
         let calls: f64 = a.timeline.iter().map(|b| b.counts.total()).sum();
         // Succeeded, failed, blocked, running.
-        let colors = [rush.success, rush.danger, rush.series.amber, rush.series.sky];
-        let labels: Vec<String> = a.timeline.iter().map(|b| activity_label(&b.bucket, range)).collect();
+        let colors = [
+            rush.success,
+            rush.danger,
+            rush.series.amber,
+            rush.series.sky,
+        ];
+        let labels: Vec<String> = a
+            .timeline
+            .iter()
+            .map(|b| activity_label(&b.bucket, range))
+            .collect();
         let stacks: Vec<Option<Vec<f64>>> = a
             .timeline
             .iter()
@@ -434,28 +515,54 @@ impl MetricsPanel {
             .map(|((b, l), s)| {
                 let mut lines = vec![l.clone()];
                 for (name, v) in OUTCOME_NAMES.iter().zip(b.counts.values()) {
-                    lines.push(format!("{name} {}", if s.is_some() { number(Some(v)) } else { "—".to_owned() }));
+                    lines.push(format!(
+                        "{name} {}",
+                        if s.is_some() {
+                            number(Some(v))
+                        } else {
+                            "—".to_owned()
+                        }
+                    ));
                 }
                 lines.join("\n")
             })
             .collect();
         v_flex()
             .gap_4()
-            .child(h_flex().gap_6().children(kpis.into_iter().map(|(value, name)| {
-                v_flex()
-                    .flex_1()
-                    .child(div().text_size(px(18.0)).text_color(rush.text).child(value))
-                    .child(muted(name, rush))
-            })))
-            .when(calls == 0.0, |this| this.child(muted(no_calls_line(tool), rush)))
+            .child(
+                h_flex()
+                    .gap_6()
+                    .children(kpis.into_iter().map(|(value, name)| {
+                        v_flex()
+                            .flex_1()
+                            .child(div().text_size(px(18.0)).text_color(rush.text).child(value))
+                            .child(muted(name, rush))
+                    })),
+            )
+            .when(calls == 0.0, |this| {
+                this.child(muted(no_calls_line(tool), rush))
+            })
             .child(heading("Calls over time", rush))
-            .child(stacked_bars("metrics-tool-calls", &labels, &stacks, &colors, &OUTCOME_NAMES, &cards, rush))
+            .child(stacked_bars(
+                "metrics-tool-calls",
+                &labels,
+                &stacks,
+                &colors,
+                &OUTCOME_NAMES,
+                &cards,
+                rush,
+            ))
             .child(heading("Activity by day and hour", rush))
             .child(heatmap(a, tz, rush))
             .into_any_element()
     }
 
-    fn optimization(&self, data: &Overview, rush: &RushTheme, cx: &mut Context<Self>) -> AnyElement {
+    fn optimization(
+        &self,
+        data: &Overview,
+        rush: &RushTheme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let Some(opt) = data.tool_optimization.clone() else {
             return muted(OPTIMIZATION_UNAVAILABLE, rush);
         };
@@ -470,35 +577,48 @@ impl MetricsPanel {
             .dropdown_menu({
                 let entity = entity.clone();
                 move |menu, _, _| {
-                    ToolGroup::ALL.iter().fold(menu.min_w(px(220.0)), |menu, g| {
-                        let (entity, g) = (entity.clone(), *g);
-                        menu.item(PopupMenuItem::new(g.label()).checked(g == group).on_click(move |_, _, cx| {
-                            entity.update(cx, |p, cx| {
-                                p.tabs.group = g;
-                                p.tabs.selected_tool = None;
-                                cx.notify();
-                            })
-                        }))
-                    })
+                    ToolGroup::ALL
+                        .iter()
+                        .fold(menu.min_w(px(220.0)), |menu, g| {
+                            let (entity, g) = (entity.clone(), *g);
+                            menu.item(PopupMenuItem::new(g.label()).checked(g == group).on_click(
+                                move |_, _, cx| {
+                                    entity.update(cx, |p, cx| {
+                                        p.tabs.group = g;
+                                        p.tabs.selected_tool = None;
+                                        cx.notify();
+                                    })
+                                },
+                            ))
+                        })
                 }
             });
         let min_menu = secondary_button("metrics-tool-min")
             .small()
-            .label(MIN_CALLS.iter().find(|(v, _)| *v == min).map_or("Min. 1 call", |(_, l)| *l))
+            .label(
+                MIN_CALLS
+                    .iter()
+                    .find(|(v, _)| *v == min)
+                    .map_or("Min. 1 call", |(_, l)| *l),
+            )
             .icon(IconName::ChevronDown)
             .dropdown_menu({
                 let entity = entity.clone();
                 move |menu, _, _| {
-                    MIN_CALLS.iter().fold(menu.min_w(px(160.0)), |menu, (v, l)| {
-                        let (entity, v) = (entity.clone(), *v);
-                        menu.item(PopupMenuItem::new(*l).checked(v == min).on_click(move |_, _, cx| {
-                            entity.update(cx, |p, cx| {
-                                p.tabs.min_calls = v;
-                                p.tabs.selected_tool = None;
-                                cx.notify();
-                            })
-                        }))
-                    })
+                    MIN_CALLS
+                        .iter()
+                        .fold(menu.min_w(px(160.0)), |menu, (v, l)| {
+                            let (entity, v) = (entity.clone(), *v);
+                            menu.item(PopupMenuItem::new(*l).checked(v == min).on_click(
+                                move |_, _, cx| {
+                                    entity.update(cx, |p, cx| {
+                                        p.tabs.min_calls = v;
+                                        p.tabs.selected_tool = None;
+                                        cx.notify();
+                                    })
+                                },
+                            ))
+                        })
                 }
             });
 
@@ -523,40 +643,68 @@ impl MetricsPanel {
             .map(|(r, l)| {
                 let mut lines = vec![l.clone()];
                 for (i, name) in QUALITY_SERIES.iter().enumerate() {
-                    lines.push(format!("{name} {}", r[i].map_or("—".to_owned(), |v| format!("{}%", number(Some(v))))));
+                    lines.push(format!(
+                        "{name} {}",
+                        r[i].map_or("—".to_owned(), |v| format!("{}%", number(Some(v))))
+                    ));
                 }
                 lines.join("\n")
             })
             .collect();
-        let toggles = h_flex().gap_2().children(QUALITY_SERIES.iter().enumerate().map(|(i, name)| {
-            let on = !hidden[i];
-            div()
-                .id(SharedString::from(format!("metrics-quality-{i}")))
-                .flex()
-                .gap_1p5()
-                .items_center()
-                .px_2()
-                .py_0p5()
-                .rounded(RADIUS_XS)
-                .bg(rush.item)
-                .cursor_pointer()
-                .child(div().size(px(8.0)).rounded(px(2.0)).bg(if on { qcolors[i] } else { rush.fill }))
-                .child(
-                    div()
-                        .text_size(TYPE_MICRO)
-                        .text_color(if on { rush.text_muted } else { rush.text_subtle })
-                        .child(*name),
+        let toggles = h_flex()
+            .gap_2()
+            .children(QUALITY_SERIES.iter().enumerate().map(|(i, name)| {
+                let on = !hidden[i];
+                div()
+                    .id(SharedString::from(format!("metrics-quality-{i}")))
+                    .flex()
+                    .gap_1p5()
+                    .items_center()
+                    .px_2()
+                    .py_0p5()
+                    .rounded(RADIUS_XS)
+                    .bg(rush.item)
+                    .cursor_pointer()
+                    .child(div().size(px(8.0)).rounded(px(2.0)).bg(if on {
+                        qcolors[i]
+                    } else {
+                        rush.fill
+                    }))
+                    .child(
+                        div()
+                            .text_size(TYPE_MICRO)
+                            .text_color(if on {
+                                rush.text_muted
+                            } else {
+                                rush.text_subtle
+                            })
+                            .child(*name),
+                    )
+                    .on_click(cx.listener(move |p, _, _, cx| {
+                        p.tabs.quality_hidden[i] = !p.tabs.quality_hidden[i];
+                        cx.notify();
+                    }))
+            }));
+        let quality_chart =
+            if series.is_empty() || series.iter().all(|(v, _)| v.iter().all(Option::is_none)) {
+                div()
+                    .h(px(BAR_HEIGHT))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(muted(NO_ACTIVITY, rush))
+                    .into_any_element()
+            } else {
+                lines_chart(
+                    "metrics-quality",
+                    &qlabels,
+                    series,
+                    100.0,
+                    |v| format!("{}%", compact(v)),
+                    &qcards,
+                    rush,
                 )
-                .on_click(cx.listener(move |p, _, _, cx| {
-                    p.tabs.quality_hidden[i] = !p.tabs.quality_hidden[i];
-                    cx.notify();
-                }))
-        }));
-        let quality_chart = if series.is_empty() || series.iter().all(|(v, _)| v.iter().all(Option::is_none)) {
-            div().h(px(BAR_HEIGHT)).flex().items_center().justify_center().child(muted(NO_ACTIVITY, rush)).into_any_element()
-        } else {
-            lines_chart("metrics-quality", &qlabels, series, 100.0, |v| format!("{}%", compact(v)), &qcards, rush)
-        };
+            };
 
         v_flex()
             .gap_4()
@@ -566,7 +714,14 @@ impl MetricsPanel {
                     .items_center()
                     .child(group_menu)
                     .child(min_menu)
-                    .child(muted(format!("{}/{} tools", number(Some(filtered.len() as f64)), number(Some(opt.tools.len() as f64))), rush)),
+                    .child(muted(
+                        format!(
+                            "{}/{} tools",
+                            number(Some(filtered.len() as f64)),
+                            number(Some(opt.tools.len() as f64))
+                        ),
+                        rush,
+                    )),
             )
             .child(
                 v_flex()
@@ -597,7 +752,10 @@ impl MetricsPanel {
         if filtered.is_empty() {
             return muted(NO_MATCH, rush);
         }
-        let timed: Vec<&&super::tools::OptimizationTool> = filtered.iter().filter(|t| t.p95_duration_ms.is_some()).collect();
+        let timed: Vec<&&super::tools::OptimizationTool> = filtered
+            .iter()
+            .filter(|t| t.p95_duration_ms.is_some())
+            .collect();
         if timed.is_empty() {
             return muted(NO_TIMING, rush);
         }
@@ -634,7 +792,12 @@ impl MetricsPanel {
         });
         let x_ticks = scale.x_ticks();
         let y_max = scale.y_max_s;
-        let sel = selected.as_ref().and_then(|s| filtered.iter().find(|t| &t.name == s).map(|t| selected_line(t)));
+        let sel = selected.as_ref().and_then(|s| {
+            filtered
+                .iter()
+                .find(|t| &t.name == s)
+                .map(|t| selected_line(t))
+        });
         v_flex()
             .gap_1()
             .child(
@@ -646,18 +809,36 @@ impl MetricsPanel {
                             .h(px(BAR_HEIGHT))
                             .justify_between()
                             .items_end()
-                            .children([y_max, y_max / 2.0, 0.0].map(|v| muted(format!("{} s", number(Some(v))), rush))),
+                            .children(
+                                [y_max, y_max / 2.0, 0.0]
+                                    .map(|v| muted(format!("{} s", number(Some(v))), rush)),
+                            ),
                     )
-                    .child(div().relative().flex_1().h(px(BAR_HEIGHT)).child(grid(rush)).children(dots)),
+                    .child(
+                        div()
+                            .relative()
+                            .flex_1()
+                            .h(px(BAR_HEIGHT))
+                            .child(grid(rush))
+                            .children(dots),
+                    ),
             )
-            .child(
-                div().relative().ml(px(AXIS_W + 8.0)).h(px(16.0)).children(x_ticks.into_iter().map(|t| {
-                    div().absolute().left(relative(scale.x(t))).whitespace_nowrap().child(muted(compact(Some(t)), rush))
-                })),
-            )
+            .child(div().relative().ml(px(AXIS_W + 8.0)).h(px(16.0)).children(
+                x_ticks.into_iter().map(|t| {
+                    div()
+                        .absolute()
+                        .left(relative(scale.x(t)))
+                        .whitespace_nowrap()
+                        .child(muted(compact(Some(t)), rush))
+                }),
+            ))
             .child(muted("Calls · log scale · p95 (seconds)", rush))
             .child(legend(
-                &[("<5% failed", rush.series.teal), ("5–<20%", rush.series.amber), ("≥20%", rush.danger)],
+                &[
+                    ("<5% failed", rush.series.teal),
+                    ("5–<20%", rush.series.amber),
+                    ("≥20%", rush.danger),
+                ],
                 rush,
             ))
             .when_some(sel, |this, line| this.child(muted(line, rush)))
@@ -668,43 +849,62 @@ impl MetricsPanel {
 
     fn render_cache(&mut self, rush: &RushTheme, cx: &mut Context<Self>) -> AnyElement {
         let entity = cx.entity();
-        let status = self.slot_status(&self.tabs.cache, "metrics-cache-retry", "Loading prompt cache…", rush, cx);
+        let status = self.slot_status(
+            &self.tabs.cache,
+            "metrics-cache-retry",
+            "Loading prompt cache…",
+            rush,
+            cx,
+        );
         let report = self.tabs.cache.data.clone();
-        let picker = report.as_ref().filter(|r| !r.conversations.is_empty()).map(|r| {
-            let chosen = r.selected_conversation_id.clone().unwrap_or_default();
-            let title = r
-                .conversations
-                .iter()
-                .find(|c| c.id == chosen)
-                .map(conversation_title)
-                .unwrap_or_else(|| "Select conversation".to_owned());
-            let list = r.conversations.clone();
-            secondary_button("metrics-cache-conversation")
-                .small()
-                .label(title)
-                .icon(IconName::ChevronDown)
-                .dropdown_menu(move |menu, _, _| {
-                    list.iter().fold(menu.min_w(px(240.0)).max_h(px(320.0)).scrollable(true), |menu, c| {
-                        let (entity, id) = (entity.clone(), c.id.clone());
-                        menu.item(PopupMenuItem::new(conversation_title(c)).checked(c.id == chosen).on_click(
-                            move |_, _, cx| {
-                                let id = id.clone();
-                                entity.update(cx, |p, cx| {
-                                    p.tabs.cache_conversation = id;
-                                    p.ensure_tab(false, cx);
-                                })
+        let picker = report
+            .as_ref()
+            .filter(|r| !r.conversations.is_empty())
+            .map(|r| {
+                let chosen = r.selected_conversation_id.clone().unwrap_or_default();
+                let title = r
+                    .conversations
+                    .iter()
+                    .find(|c| c.id == chosen)
+                    .map(conversation_title)
+                    .unwrap_or_else(|| "Select conversation".to_owned());
+                let list = r.conversations.clone();
+                secondary_button("metrics-cache-conversation")
+                    .small()
+                    .label(title)
+                    .icon(IconName::ChevronDown)
+                    .dropdown_menu(move |menu, _, _| {
+                        list.iter().fold(
+                            menu.min_w(px(240.0)).max_h(px(320.0)).scrollable(true),
+                            |menu, c| {
+                                let (entity, id) = (entity.clone(), c.id.clone());
+                                menu.item(
+                                    PopupMenuItem::new(conversation_title(c))
+                                        .checked(c.id == chosen)
+                                        .on_click(move |_, _, cx| {
+                                            let id = id.clone();
+                                            entity.update(cx, |p, cx| {
+                                                p.tabs.cache_conversation = id;
+                                                p.ensure_tab(false, cx);
+                                            })
+                                        }),
+                                )
                             },
-                        ))
+                        )
                     })
-                })
-        });
+            });
         let body = match (status, report) {
             (Some(s), _) => s,
             (None, Some(r)) => {
                 // Call numbers, not quantities: no thousands separator.
-                let labels: Vec<String> = r.points.iter().map(|p| format!("{}", p.call_index as i64)).collect();
+                let labels: Vec<String> = r
+                    .points
+                    .iter()
+                    .map(|p| format!("{}", p.call_index as i64))
+                    .collect();
                 let total: Vec<Option<f64>> = r.points.iter().map(|p| p.prompt_tokens).collect();
-                let uncached: Vec<Option<f64>> = r.points.iter().map(|p| p.uncached_tokens).collect();
+                let uncached: Vec<Option<f64>> =
+                    r.points.iter().map(|p| p.uncached_tokens).collect();
                 let top = nice_max(total.iter().flatten().cloned().fold(0.0, f64::max));
                 let cards: Vec<String> = r
                     .points
@@ -722,12 +922,24 @@ impl MetricsPanel {
                 v_flex()
                     .gap_2()
                     .child(legend(
-                        &[("Total input", rush.text_muted), ("Input not read from cache", rush.series.indigo)],
+                        &[
+                            ("Total input", rush.text_muted),
+                            ("Input not read from cache", rush.series.indigo),
+                        ],
                         rush,
                     ))
-                    .child(muted(format!("{} cache hit", percent(r.summary.hit_rate)), rush))
+                    .child(muted(
+                        format!("{} cache hit", percent(r.summary.hit_rate)),
+                        rush,
+                    ))
                     .child(if r.points.is_empty() {
-                        div().h(px(BAR_HEIGHT)).flex().items_center().justify_center().child(muted(NO_ACTIVITY, rush)).into_any_element()
+                        div()
+                            .h(px(BAR_HEIGHT))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(muted(NO_ACTIVITY, rush))
+                            .into_any_element()
                     } else {
                         lines_chart(
                             "metrics-cache",
@@ -749,7 +961,13 @@ impl MetricsPanel {
         };
         v_flex()
             .gap_3()
-            .child(h_flex().justify_between().items_center().child(heading("Prompt cache effectiveness", rush)).children(picker))
+            .child(
+                h_flex()
+                    .justify_between()
+                    .items_center()
+                    .child(heading("Prompt cache effectiveness", rush))
+                    .children(picker),
+            )
             .child(muted(CACHE_INTRO, rush))
             .child(body)
             .into_any_element()
@@ -760,14 +978,32 @@ impl MetricsPanel {
     fn render_breakdown(&mut self, rush: &RushTheme, cx: &mut Context<Self>) -> AnyElement {
         let entity = cx.entity();
         let by = self.tabs.group_by;
-        let control = segmented("metrics-group-by", &GroupBy::ALL.map(|g| (g, g.title())), by, rush, move |next, _, cx| {
-            entity.update(cx, |p, cx| {
-                p.tabs.group_by = next;
-                p.ensure_tab(false, cx);
-            })
-        });
-        let status = self.slot_status(&self.tabs.breakdown, "metrics-breakdown-retry", "Loading breakdown…", rush, cx);
-        let groups = self.tabs.breakdown.data.as_ref().and_then(|r| r.groups.clone()).unwrap_or_default();
+        let control = segmented(
+            "metrics-group-by",
+            &GroupBy::ALL.map(|g| (g, g.title())),
+            by,
+            rush,
+            move |next, _, cx| {
+                entity.update(cx, |p, cx| {
+                    p.tabs.group_by = next;
+                    p.ensure_tab(false, cx);
+                })
+            },
+        );
+        let status = self.slot_status(
+            &self.tabs.breakdown,
+            "metrics-breakdown-retry",
+            "Loading breakdown…",
+            rush,
+            cx,
+        );
+        let groups = self
+            .tabs
+            .breakdown
+            .data
+            .as_ref()
+            .and_then(|r| r.groups.clone())
+            .unwrap_or_default();
         let body = if let Some(s) = status {
             s
         } else if !has_breakdown(&groups) {
@@ -775,12 +1011,25 @@ impl MetricsPanel {
         } else {
             let totals = prompt_totals(&groups);
             let all: f64 = totals.iter().sum();
-            let colors: Vec<Hsla> = PROMPT_PARTS.iter().map(|(_, _, c)| series_color(rush, *c)).collect();
+            let colors: Vec<Hsla> = PROMPT_PARTS
+                .iter()
+                .map(|(_, _, c)| series_color(rush, *c))
+                .collect();
             let names: Vec<&str> = PROMPT_PARTS.iter().map(|(_, l, _)| *l).collect();
-            let labels: Vec<String> = groups.iter().map(|g| group_label(g.key.as_deref(), by)).collect();
+            let labels: Vec<String> = groups
+                .iter()
+                .map(|g| group_label(g.key.as_deref(), by))
+                .collect();
             let stacks: Vec<Option<Vec<f64>>> = groups
                 .iter()
-                .map(|g| Some(PROMPT_PARTS.iter().map(|(k, _, _)| group_part_tokens(g, k)).collect()))
+                .map(|g| {
+                    Some(
+                        PROMPT_PARTS
+                            .iter()
+                            .map(|(k, _, _)| group_part_tokens(g, k))
+                            .collect(),
+                    )
+                })
                 .collect();
             let cards: Vec<String> = groups
                 .iter()
@@ -794,32 +1043,58 @@ impl MetricsPanel {
                 })
                 .collect();
             let chart = if all > 0.0 {
-                stacked_bars("metrics-breakdown", &labels, &stacks, &colors, &names, &cards, rush)
+                stacked_bars(
+                    "metrics-breakdown",
+                    &labels,
+                    &stacks,
+                    &colors,
+                    &names,
+                    &cards,
+                    rush,
+                )
             } else {
                 muted(BREAKDOWN_ZERO, rush)
             };
             v_flex()
                 .gap_4()
                 .child(chart)
-                .child(
-                    v_flex().gap_1().child(heading("Totals", rush)).children(PROMPT_PARTS.iter().zip(&totals).map(
-                        |((_, name, c), t)| {
-                            h_flex()
-                                .gap_2()
-                                .items_center()
-                                .child(div().size(px(8.0)).rounded(px(2.0)).bg(series_color(rush, *c)))
-                                .child(div().flex_1().child(muted(*name, rush)))
-                                .child(div().text_size(TYPE_MICRO).text_color(rush.text).child(compact(Some(*t))))
-                                .child(div().w(px(48.0)).child(muted(percent((all > 0.0).then(|| t / all)), rush)))
-                        },
-                    )),
-                )
+                .child(v_flex().gap_1().child(heading("Totals", rush)).children(
+                    PROMPT_PARTS.iter().zip(&totals).map(|((_, name, c), t)| {
+                        h_flex()
+                            .gap_2()
+                            .items_center()
+                            .child(
+                                div()
+                                    .size(px(8.0))
+                                    .rounded(px(2.0))
+                                    .bg(series_color(rush, *c)),
+                            )
+                            .child(div().flex_1().child(muted(*name, rush)))
+                            .child(
+                                div()
+                                    .text_size(TYPE_MICRO)
+                                    .text_color(rush.text)
+                                    .child(compact(Some(*t))),
+                            )
+                            .child(
+                                div()
+                                    .w(px(48.0))
+                                    .child(muted(percent((all > 0.0).then(|| t / all)), rush)),
+                            )
+                    }),
+                ))
                 .child(muted(breakdown_note(by), rush))
                 .into_any_element()
         };
         v_flex()
             .gap_3()
-            .child(h_flex().justify_between().items_center().child(heading("Prompt breakdown", rush)).child(control))
+            .child(
+                h_flex()
+                    .justify_between()
+                    .items_center()
+                    .child(heading("Prompt breakdown", rush))
+                    .child(control),
+            )
             .child(body)
             .into_any_element()
     }
@@ -827,7 +1102,11 @@ impl MetricsPanel {
     // ---------- Compare ----------
 
     fn cohort_picker(&self, side: usize, rush: &RushTheme, cx: &mut Context<Self>) -> AnyElement {
-        let filter = if side == 0 { self.tabs.a.clone() } else { self.tabs.b.clone() };
+        let filter = if side == 0 {
+            self.tabs.a.clone()
+        } else {
+            self.tabs.b.clone()
+        };
         let catalog = self.tabs.catalog.data.clone();
         let loaded = catalog.is_some();
         let failed = self.tabs.catalog.error.is_some();
@@ -836,11 +1115,17 @@ impl MetricsPanel {
             .flex_1()
             .min_w_0()
             .gap_2()
-            .child(heading(if side == 0 { "Cohort A" } else { "Cohort B" }, rush))
+            .child(heading(
+                if side == 0 { "Cohort A" } else { "Cohort B" },
+                rush,
+            ))
             .children(Dimension::ALL.iter().enumerate().map(|(di, d)| {
                 let d = *d;
                 let value = filter.get(d).to_owned();
-                let mut choices = catalog.as_ref().map(|c| c.0[di].clone()).unwrap_or_default();
+                let mut choices = catalog
+                    .as_ref()
+                    .map(|c| c.0[di].clone())
+                    .unwrap_or_default();
                 if !value.is_empty() && !choices.contains(&value) {
                     choices.push(value.clone());
                 }
@@ -853,32 +1138,49 @@ impl MetricsPanel {
                     (true, true) => "Loading…".to_owned(),
                 };
                 let entity = entity.clone();
-                let menu = secondary_button(SharedString::from(format!("metrics-cohort-{side}-{}", d.as_str())))
-                    .small()
-                    .label(shown)
-                    .icon(IconName::ChevronDown)
-                    .disabled(empty)
-                    .dropdown_menu(move |menu, _, _| {
-                        std::iter::once(String::new()).chain(choices.clone()).fold(
-                            menu.min_w(px(200.0)).max_h(px(320.0)).scrollable(true),
-                            |menu, choice| {
-                                let entity = entity.clone();
-                                let text = if choice.is_empty() { "Any".to_owned() } else { d.value_label(&choice) };
-                                menu.item(PopupMenuItem::new(text).checked(choice == value).on_click(move |_, _, cx| {
+                let menu = secondary_button(SharedString::from(format!(
+                    "metrics-cohort-{side}-{}",
+                    d.as_str()
+                )))
+                .small()
+                .label(shown)
+                .icon(IconName::ChevronDown)
+                .disabled(empty)
+                .dropdown_menu(move |menu, _, _| {
+                    std::iter::once(String::new()).chain(choices.clone()).fold(
+                        menu.min_w(px(200.0)).max_h(px(320.0)).scrollable(true),
+                        |menu, choice| {
+                            let entity = entity.clone();
+                            let text = if choice.is_empty() {
+                                "Any".to_owned()
+                            } else {
+                                d.value_label(&choice)
+                            };
+                            menu.item(PopupMenuItem::new(text).checked(choice == value).on_click(
+                                move |_, _, cx| {
                                     let choice = choice.clone();
                                     entity.update(cx, |p, cx| {
-                                        let f = if side == 0 { &mut p.tabs.a } else { &mut p.tabs.b };
+                                        let f = if side == 0 {
+                                            &mut p.tabs.a
+                                        } else {
+                                            &mut p.tabs.b
+                                        };
                                         f.set(d, choice);
                                         p.ensure_tab(false, cx);
                                         cx.notify();
                                     })
-                                }))
-                            },
-                        )
-                    });
+                                },
+                            ))
+                        },
+                    )
+                });
                 // One line per dimension in both cohorts, so rows stay aligned; why a picker is
                 // empty is said once under both cohorts.
-                h_flex().justify_between().items_center().child(muted(d.title(), rush)).child(menu)
+                h_flex()
+                    .justify_between()
+                    .items_center()
+                    .child(muted(d.title(), rush))
+                    .child(menu)
             }))
             .into_any_element()
     }
@@ -888,7 +1190,10 @@ impl MetricsPanel {
             h_flex()
                 .justify_between()
                 .items_center()
-                .child(muted("Recorded filter values could not be loaded. Retry to choose values.", rush))
+                .child(muted(
+                    "Recorded filter values could not be loaded. Retry to choose values.",
+                    rush,
+                ))
                 .child(
                     secondary_button("metrics-catalog-retry")
                         .small()
@@ -897,15 +1202,31 @@ impl MetricsPanel {
                 )
                 .into_any_element()
         });
-        let pickers = h_flex().gap_8().items_start().child(self.cohort_picker(0, rush, cx)).child(self.cohort_picker(1, rush, cx));
+        let pickers = h_flex()
+            .gap_8()
+            .items_start()
+            .child(self.cohort_picker(0, rush, cx))
+            .child(self.cohort_picker(1, rush, cx));
         let missing: Vec<&str> = match &self.tabs.catalog.data {
-            Some(c) => Dimension::ALL.iter().zip(&c.0).filter(|(_, v)| v.is_empty()).map(|(d, _)| d.title()).collect(),
+            Some(c) => Dimension::ALL
+                .iter()
+                .zip(&c.0)
+                .filter(|(_, v)| v.is_empty())
+                .map(|(d, _)| d.title())
+                .collect(),
             None => Vec::new(),
         };
-        let missing_note = (!missing.is_empty()).then(|| muted(format!("{}: {NO_VALUES}", missing.join(", ")), rush));
+        let missing_note = (!missing.is_empty())
+            .then(|| muted(format!("{}: {NO_VALUES}", missing.join(", ")), rush));
         let body = if !compare_ready(&self.tabs.a, &self.tabs.b) {
             muted(COMPARE_PROMPT, rush)
-        } else if let Some(s) = self.slot_status(&self.tabs.compare, "metrics-compare-retry", "Loading comparison…", rush, cx) {
+        } else if let Some(s) = self.slot_status(
+            &self.tabs.compare,
+            "metrics-compare-retry",
+            "Loading comparison…",
+            rush,
+            cx,
+        ) {
             s
         } else {
             let r = self.tabs.compare.data.clone().unwrap_or_default();
@@ -913,7 +1234,12 @@ impl MetricsPanel {
                 (Some(a), Some(b), Some(d)) => {
                     let rows = compare_rows(&a.figures, &b.figures, d);
                     let cell = |text: String, color: Hsla| {
-                        div().w(relative(0.2)).text_right().text_size(TYPE_MICRO).text_color(color).child(text)
+                        div()
+                            .w(relative(0.2))
+                            .text_right()
+                            .text_size(TYPE_MICRO)
+                            .text_color(color)
+                            .child(text)
                     };
                     v_flex()
                         .gap_0p5()
@@ -937,12 +1263,20 @@ impl MetricsPanel {
                                 .py_1()
                                 .border_b_1()
                                 .border_color(rush.hair)
-                                .child(div().w(relative(0.4)).text_size(TYPE_MICRO).text_color(rush.text).child(row.label))
+                                .child(
+                                    div()
+                                        .w(relative(0.4))
+                                        .text_size(TYPE_MICRO)
+                                        .text_color(rush.text)
+                                        .child(row.label),
+                                )
                                 .child(cell(row.a, rush.text))
                                 .child(cell(row.b, rush.text))
                                 .child(cell(row.delta, tone))
                         }))
-                        .when_some(rollup_note(r.rolled_up_through.as_deref()), |this, n| this.child(muted(n, rush)))
+                        .when_some(rollup_note(r.rolled_up_through.as_deref()), |this, n| {
+                            this.child(muted(n, rush))
+                        })
                         .into_any_element()
                 }
                 _ => muted(COMPARE_NONE, rush),
@@ -959,7 +1293,13 @@ impl MetricsPanel {
     // ---------- Bottlenecks ----------
 
     fn render_bottlenecks(&mut self, rush: &RushTheme, cx: &mut Context<Self>) -> AnyElement {
-        if let Some(s) = self.slot_status(&self.tabs.bottlenecks, "metrics-bottlenecks-retry", "Loading bottlenecks…", rush, cx) {
+        if let Some(s) = self.slot_status(
+            &self.tabs.bottlenecks,
+            "metrics-bottlenecks-retry",
+            "Loading bottlenecks…",
+            rush,
+            cx,
+        ) {
             return s;
         }
         let data = self.tabs.bottlenecks.data.clone().unwrap_or_default();
@@ -971,7 +1311,13 @@ impl MetricsPanel {
                     .child(heading(s.title, rush))
                     .when_some(s.note, |this, n| this.child(muted(n, rush)))
                     .when(s.rows.is_empty(), |this| {
-                        this.child(div().py_2().border_t_1().border_color(rush.hair).child(muted(NOTHING_RANKED, rush)))
+                        this.child(
+                            div()
+                                .py_2()
+                                .border_t_1()
+                                .border_color(rush.hair)
+                                .child(muted(NOTHING_RANKED, rush)),
+                        )
                     })
                     .children(s.rows.into_iter().enumerate().map(|(i, (title, detail))| {
                         let trace = s.traces.get(i).cloned().flatten();
@@ -984,18 +1330,32 @@ impl MetricsPanel {
                                 v_flex()
                                     .flex_1()
                                     .min_w_0()
-                                    .child(div().text_size(TYPE_MICRO).text_color(rush.text).child(title))
+                                    .child(
+                                        div()
+                                            .text_size(TYPE_MICRO)
+                                            .text_color(rush.text)
+                                            .child(title),
+                                    )
                                     .child(muted(detail, rush)),
                             )
                             .when_some(trace, |this, id| {
                                 let app_state = self.app_state.clone();
                                 this.child(
-                                    secondary_button(SharedString::from(format!("metrics-loop-trace-{i}")))
-                                        .small()
-                                        .label("Open trace")
-                                        .on_click(move |_, window, cx| {
-                                            crate::views::chat::dev::open_trace(app_state.clone(), id.clone(), window, cx)
-                                        }),
+                                    secondary_button(SharedString::from(format!(
+                                        "metrics-loop-trace-{i}"
+                                    )))
+                                    .small()
+                                    .label("Open trace")
+                                    .on_click(
+                                        move |_, window, cx| {
+                                            crate::views::chat::dev::open_trace(
+                                                app_state.clone(),
+                                                id.clone(),
+                                                window,
+                                                cx,
+                                            )
+                                        },
+                                    ),
                                 )
                             })
                     }))
@@ -1017,15 +1377,23 @@ fn y_axis_labels(top: f64, format: impl Fn(Option<f64>) -> String, rush: &RushTh
         .into_any_element()
 }
 
-fn frame(axis: AnyElement, body: impl IntoElement, labels: &[String], rush: &RushTheme) -> AnyElement {
+fn frame(
+    axis: AnyElement,
+    body: impl IntoElement,
+    labels: &[String],
+    rush: &RushTheme,
+) -> AnyElement {
     v_flex()
         .gap_1()
         .child(
-            h_flex()
-                .gap_2()
-                .items_start()
-                .child(axis)
-                .child(div().relative().flex_1().h(px(BAR_HEIGHT)).child(grid(rush)).child(body)),
+            h_flex().gap_2().items_start().child(axis).child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .h(px(BAR_HEIGHT))
+                    .child(grid(rush))
+                    .child(body),
+            ),
         )
         .child(div().pl(px(AXIS_W + 8.0)).child(x_axis(labels, rush)))
         .into_any_element()
@@ -1041,10 +1409,20 @@ fn stacked_bars(
     cards: &[String],
     rush: &RushTheme,
 ) -> AnyElement {
-    let top = nice_max(stacks.iter().flatten().map(|s| s.iter().sum::<f64>()).fold(0.0, f64::max));
+    let top = nice_max(
+        stacks
+            .iter()
+            .flatten()
+            .map(|s| s.iter().sum::<f64>())
+            .fold(0.0, f64::max),
+    );
     let items: Vec<(&str, Hsla)> = names.iter().copied().zip(colors.iter().copied()).collect();
-    let columns = h_flex().absolute().size_full().items_end().gap(px(2.0)).children(
-        stacks.iter().enumerate().map(|(i, stack)| {
+    let columns = h_flex()
+        .absolute()
+        .size_full()
+        .items_end()
+        .gap(px(2.0))
+        .children(stacks.iter().enumerate().map(|(i, stack)| {
             let card = cards.get(i).cloned().unwrap_or_default();
             let total: f64 = stack.as_ref().map_or(0.0, |s| s.iter().sum());
             div()
@@ -1058,22 +1436,34 @@ fn stacked_bars(
                 .when(total > 0.0, |this| {
                     let stack = stack.clone().unwrap_or_default();
                     this.child(
-                        v_flex().w_full().h(relative((total / top) as f32)).children(
-                            stack
-                                .into_iter()
-                                .enumerate()
-                                .rev()
-                                .filter(|(_, v)| *v > 0.0)
-                                .map(|(k, v)| div().w_full().h(relative((v / total) as f32)).bg(colors[k % colors.len()])),
-                        ),
+                        v_flex()
+                            .w_full()
+                            .h(relative((total / top) as f32))
+                            .children(
+                                stack
+                                    .into_iter()
+                                    .enumerate()
+                                    .rev()
+                                    .filter(|(_, v)| *v > 0.0)
+                                    .map(|(k, v)| {
+                                        div()
+                                            .w_full()
+                                            .h(relative((v / total) as f32))
+                                            .bg(colors[k % colors.len()])
+                                    }),
+                            ),
                     )
                 })
-        }),
-    );
+        }));
     v_flex()
         .gap_1p5()
         .child(legend(&items, rush))
-        .child(frame(y_axis_labels(top, compact, rush), columns, labels, rush))
+        .child(frame(
+            y_axis_labels(top, compact, rush),
+            columns,
+            labels,
+            rush,
+        ))
         .into_any_element()
 }
 
@@ -1130,8 +1520,14 @@ fn lines_chart(
                     if let Some(v) = v {
                         let c = at(i, *v);
                         window.paint_quad(
-                            gpui::fill(Bounds::new(point(c.x - px(2.0), c.y - px(2.0)), size(px(4.0), px(4.0))), *color)
-                                .corner_radii(px(2.0)),
+                            gpui::fill(
+                                Bounds::new(
+                                    point(c.x - px(2.0), c.y - px(2.0)),
+                                    size(px(4.0), px(4.0)),
+                                ),
+                                *color,
+                            )
+                            .corner_radii(px(2.0)),
                         );
                     }
                 }
@@ -1140,14 +1536,17 @@ fn lines_chart(
     )
     .absolute()
     .size_full();
-    let hovers = h_flex().absolute().size_full().children((0..count).map(|i| {
-        let card = cards.get(i).cloned().unwrap_or_default();
-        div()
-            .id(SharedString::from(format!("{id}-{i}")))
-            .flex_1()
-            .h_full()
-            .tooltip(move |window, cx| Tooltip::new(card.clone()).build(window, cx))
-    }));
+    let hovers = h_flex()
+        .absolute()
+        .size_full()
+        .children((0..count).map(|i| {
+            let card = cards.get(i).cloned().unwrap_or_default();
+            div()
+                .id(SharedString::from(format!("{id}-{i}")))
+                .flex_1()
+                .h_full()
+                .tooltip(move |window, cx| Tooltip::new(card.clone()).build(window, cx))
+        }));
     frame(
         y_axis_labels(top, format, rush),
         div().absolute().size_full().child(lines).child(hovers),
@@ -1172,12 +1571,18 @@ fn heatmap(a: &ToolActivity, tz: i32, rush: &RushTheme) -> AnyElement {
             div()
                 .w(cell_w)
                 .whitespace_nowrap()
-                .when([0, 6, 12, 18, 23].contains(&h), |this| this.child(muted(format!("{h:02}"), rush)))
+                .when([0, 6, 12, 18, 23].contains(&h), |this| {
+                    this.child(muted(format!("{h:02}"), rush))
+                })
         }));
     let rows = dates.iter().map(|date| {
         h_flex()
             .gap(px(2.0))
-            .child(div().w(px(48.0)).child(muted(date.get(5..).unwrap_or(date).to_owned(), rush)))
+            .child(
+                div()
+                    .w(px(48.0))
+                    .child(muted(date.get(5..).unwrap_or(date).to_owned(), rush)),
+            )
             .children((0..24u32).map(|h| {
                 let counts = heatmap_cell(a, date, h);
                 let available = cell_available(a, date, h, tz);
@@ -1221,7 +1626,10 @@ fn heatmap(a: &ToolActivity, tz: i32, rush: &RushTheme) -> AnyElement {
                 .child(swatch(None, true))
                 .child(muted("0 calls", rush))
                 .child(muted("Less", rush))
-                .children([0.25_f32, 0.5, 0.75, 1.0].map(|o| swatch(Some(rush.series.teal.opacity(o)), false)))
+                .children(
+                    [0.25_f32, 0.5, 0.75, 1.0]
+                        .map(|o| swatch(Some(rush.series.teal.opacity(o)), false)),
+                )
                 .child(muted("More", rush)),
         )
         .into_any_element()

@@ -196,7 +196,9 @@ pub fn normalize_server_url(raw: &str) -> Result<String, &'static str> {
     let host_lower = host.to_ascii_lowercase();
     let is_loopback = is_loopback_host(&host_lower);
     if scheme_lower == "http" && !is_loopback {
-        return Err("Remote servers require https:// (Tailscale Serve). Plain http:// is allowed for localhost only.");
+        return Err(
+            "Remote servers require https:// (Tailscale Serve). Plain http:// is allowed for localhost only.",
+        );
     }
 
     Ok(match port {

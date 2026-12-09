@@ -67,7 +67,10 @@ impl ApiClient {
     }
 
     pub async fn brain_sim(&self) -> Result<Vec<SimEntry>, ApiError> {
-        Ok(self.get::<SimResponse>("/api/dreams/sim?limit=100").await?.entries)
+        Ok(self
+            .get::<SimResponse>("/api/dreams/sim?limit=100")
+            .await?
+            .entries)
     }
 
     pub async fn brain_agenda(&self) -> Result<Vec<LearningAgendaItem>, ApiError> {

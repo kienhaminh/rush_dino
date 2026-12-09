@@ -908,7 +908,10 @@ pub fn inline_code(text: &str) -> Vec<TextSpan> {
 
 /// The text without its backticks, for one-line rows.
 pub fn plain_text(text: &str) -> String {
-    inline_code(text).into_iter().map(|span| span.text).collect()
+    inline_code(text)
+        .into_iter()
+        .map(|span| span.text)
+        .collect()
 }
 
 /// The text as wrap units: words split at whitespace outside code, with a code span and the

@@ -160,7 +160,10 @@ pub enum RunPlanStepStatus {
 pub fn current_plan_step(plan: &[RunPlanStep]) -> Option<&str> {
     plan.iter()
         .find(|step| step.status == RunPlanStepStatus::InProgress)
-        .or_else(|| plan.iter().find(|step| step.status == RunPlanStepStatus::Pending))
+        .or_else(|| {
+            plan.iter()
+                .find(|step| step.status == RunPlanStepStatus::Pending)
+        })
         .map(|step| step.title.as_str())
 }
 
