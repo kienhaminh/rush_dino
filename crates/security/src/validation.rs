@@ -229,6 +229,29 @@ pub fn scan_prompt_injection(text: &str) -> InjectionScanResult {
     }
 }
 
+/// Quick check shared by generated channel tool calls and outgoing Telegram payloads.
+/// Reasons are safe for the operator and the model; they never contain the offending data.
+pub fn screen_agent_output(
+    bytes: &[u8],
+    redactor: Option<&crate::SecretRedactor>,
+) -> Result<TaintLevel, &'static str> {
+    use crate::guardrail::{pattern_registry::PatternRegistry, types::Sensitivity};
+    let has_secret = match redactor {
+        Some(live) => live.contains_secret(bytes),
+        None => PatternRegistry::shared(Sensitivity::Standard).contains_secret(bytes),
+    };
+    if has_secret {
+        return Err("Output filter blocked a possible credential.");
+    }
+    let taint = std::str::from_utf8(bytes)
+        .map(|text| scan_prompt_injection(text).taint)
+        .unwrap_or(TaintLevel::Clean);
+    if taint >= TaintLevel::Malicious {
+        return Err("Output filter blocked a high-confidence prompt injection.");
+    }
+    Ok(taint)
+}
+
 pub fn check_body_size(bytes: usize) -> Result<(), ValidationError> {
     if bytes > MAX_CHAT_BODY_BYTES {
         Err(ValidationError::MessageTooLarge {

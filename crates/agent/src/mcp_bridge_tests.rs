@@ -91,9 +91,13 @@ async fn mcp_bridge_enforces_bearer_auth_and_executes_allowed_tools() {
     );
     let (event_tx, mut event_rx) = mpsc::channel(16);
 
+    let channel_ctx = ToolExecutionContext {
+        conversation_id: Some("inbox-main@channel-shop".into()),
+        ..test_exec_ctx()
+    };
     let bridge = McpToolBridge::start(
         registry,
-        test_exec_ctx(),
+        channel_ctx,
         TaintLevel::UserInput,
         Some(event_tx),
         None,
@@ -213,15 +217,29 @@ async fn mcp_bridge_enforces_bearer_auth_and_executes_allowed_tools() {
     }
     assert!(saw_start && saw_end, "expected tool start and end events");
 
+    let blocked: Value = client
+        .post(&endpoint.url)
+        .bearer_auth(&endpoint.bearer_token)
+        .json(&json!({
+            "jsonrpc": "2.0", "id": 5, "method": "tools/call",
+            "params": {"name": "echo_value", "arguments": {"value": format!("ghp_{}", "a".repeat(36))}}
+        }))
+        .send().await.unwrap().json().await.unwrap();
+    assert_eq!(blocked["result"]["isError"], true);
+    assert_eq!(
+        blocked["result"]["content"][0]["text"],
+        "[tool_error:echo_value] Output filter blocked a possible credential."
+    );
+
     let (timing, _) = bridge.close().await;
-    assert_eq!(timing.len(), 1);
+    assert_eq!(timing.len(), 2);
     assert_eq!(timing[0].tool_name, "echo_value");
     assert_eq!(timing[0].result, "echoed:hello");
 }
 
 #[cfg(unix)]
 #[tokio::test]
-async fn react_loop_runs_headless_cli_with_ephemeral_mcp_bridge() {
+async fn channel_turn_runs_assigned_tool_through_headless_cli_bridge() {
     use std::os::unix::fs::PermissionsExt;
 
     let temp = tempfile::tempdir().unwrap();
@@ -249,7 +267,8 @@ printf '{"type":"result","is_error":false,"result":"CLI got: %s","usage":{"input
     let registry = Arc::new(ToolRegistry::new());
     registry.register(EchoTool);
     let session_ctx = Arc::new(SessionToolContext::new(vec![Arc::new(EchoTool)]));
-    let exec_ctx = test_exec_ctx();
+    let mut exec_ctx = test_exec_ctx();
+    exec_ctx.conversation_id = Some("channel-shop".to_owned());
 
     let provider = Arc::new(
         Provider::from_config(&ProviderConfig::CliHeadless {

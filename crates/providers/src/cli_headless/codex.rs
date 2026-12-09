@@ -64,19 +64,13 @@ pub(super) async fn stream(
 /// also stops a `default_permissions` profile from applying, `approval_policy = "never"` hands a
 /// refused command back to the model instead of waiting for a person nobody is watching, and the
 /// workspace-write table is reset so a config cannot add writable folders or turn on network.
-/// Codex keeps `.git` inside the root read-only on its own. With no tools of its own, its command
-/// tools are off (`features.shell_tool`), and read-only refuses its patches.
+/// Codex keeps `.git` inside the root read-only on its own.
 fn sandbox_args(sandbox: &CliSandbox, scratch: &Path) -> Vec<OsString> {
     let mut args: Vec<OsString> = Vec::new();
     match sandbox {
         CliSandbox::ReadOnly => {
             args.extend(["--sandbox".into(), "read-only".into(), "--cd".into()]);
             args.push(scratch.into());
-        }
-        CliSandbox::NoOwnTools => {
-            args.extend(["--sandbox".into(), "read-only".into(), "--cd".into()]);
-            args.push(scratch.into());
-            args.extend(["-c".into(), "features.shell_tool=false".into()]);
         }
         CliSandbox::WorkspaceWrite { root } => {
             args.extend(["--sandbox".into(), "workspace-write".into(), "--cd".into()]);

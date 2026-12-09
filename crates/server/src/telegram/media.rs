@@ -28,6 +28,7 @@ impl TelegramManager {
         media: TelegramMedia,
         caption: &str,
     ) -> std::result::Result<i64, DeliveryError> {
+        self.check_outgoing_text(caption)?;
         let method = method(media.kind);
         let field = media.kind.as_str();
         let base = self.api_base.read().await.clone();
@@ -45,10 +46,13 @@ impl TelegramManager {
         }
         let request = match media.source {
             TelegramMediaSource::Url(value) | TelegramMediaSource::FileId(value) => {
+                self.check_outgoing_text(&value)?;
                 body[field] = serde_json::json!(value);
                 request.json(&body)
             }
             TelegramMediaSource::Upload { filename, bytes } => {
+                self.check_outgoing_text(&filename)?;
+                let bytes = self.check_outgoing_upload(bytes).await?;
                 let mut form = reqwest::multipart::Form::new();
                 for (key, value) in body.as_object().expect("media body is an object") {
                     let value = value
@@ -126,7 +130,10 @@ mod tests {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-        let manager = TelegramManager::new(std::path::PathBuf::from("/unused"));
+        let manager = TelegramManager::new(
+            std::path::PathBuf::from("/unused"),
+            std::sync::Arc::new(rushdino_security::SecretRedactor::new(vec![])),
+        );
         *manager.api_base.write().await = format!("http://{addr}");
         let result = manager
             .send_media(

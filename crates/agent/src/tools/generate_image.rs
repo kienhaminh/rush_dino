@@ -138,7 +138,7 @@ impl TypedTool for GenerateImageTool {
     }
 
     fn description(&self) -> &str {
-        "Generate one PNG image in the current Space, or under documents/images outside a Space, from a visual prompt. Omit `provider` \
+        "Generate one PNG image in the current Space, in your workspace for an outside channel, or under documents/images otherwise, from a visual prompt. Omit `provider` \
          (auto) to try Codex, then Antigravity, then Gemini, stopping at the first image; a \
          named backend never falls back. Keep the user's subject, style and any exact text. \
          One call per image; on failure report it instead of retrying. Show the returned \

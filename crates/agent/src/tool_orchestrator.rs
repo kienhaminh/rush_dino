@@ -7,7 +7,10 @@ use std::time::Instant;
 
 use futures::FutureExt;
 use rushdino_common::{AppError, RichContent};
-use rushdino_security::{taint::TaintLevel, validation::scan_prompt_injection};
+use rushdino_security::{
+    taint::TaintLevel,
+    validation::{scan_prompt_injection, screen_agent_output},
+};
 use tokio::sync::mpsc;
 
 use crate::{
@@ -104,6 +107,24 @@ async fn run_guarded(
     redactor: Option<&rushdino_security::SecretRedactor>,
 ) -> (String, bool, i64, Option<ToolFailure>, Option<RichContent>) {
     let args_str = serde_json::to_string(&invocation.arguments).unwrap_or_default();
+    let argument_taint = if crate::channel_turn::channel_of_context(&invocation.context).is_some() {
+        match screen_agent_output(args_str.as_bytes(), redactor) {
+            Ok(taint) => taint,
+            Err(reason) => {
+                tracing::warn!(tool = %invocation.tool_name, reason, "channel tool output blocked");
+                emit_tool_end(event_tx, invocation, reason, true).await;
+                return (
+                    reason.into(),
+                    true,
+                    0,
+                    Some(ToolFailure::new("security_block", true)),
+                    None,
+                );
+            }
+        }
+    } else {
+        scan_prompt_injection(&args_str).taint
+    };
     let redacted_args = || match redactor {
         Some(redactor) => redactor.redact(&args_str),
         None => args_str.clone(),
@@ -139,13 +160,11 @@ async fn run_guarded(
     .await;
 
     // Scan tool arguments for injected content smuggled through tool outputs or user input.
-    let scan = scan_prompt_injection(&args_str);
-    let effective_taint = base_taint.max(scan.taint);
+    let effective_taint = base_taint.max(argument_taint);
 
     if effective_taint >= TaintLevel::Malicious {
         tracing::warn!(
             tool = %invocation.tool_name,
-            score = scan.score,
             "blocking tool execution: malicious taint level in arguments"
         );
         let msg = "tool execution blocked: high-confidence prompt injection detected in arguments"
@@ -163,7 +182,6 @@ async fn run_guarded(
     if effective_taint >= TaintLevel::Suspicious {
         tracing::warn!(
             tool = %invocation.tool_name,
-            score = scan.score,
             "suspicious taint in tool arguments; executing with caution"
         );
     }

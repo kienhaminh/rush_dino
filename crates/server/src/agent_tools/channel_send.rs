@@ -59,7 +59,7 @@ impl ChannelSendTool {
             .and_then(|p| p.get("telegram"))
             .ok_or_else(|| AppError::Agent("Telegram is unavailable".into()))?;
         let media = match attachment {
-            Some(m) => Some(m.prepare(&self.home, &self.pool, ctx, text).await?),
+            Some(m) => Some(m.prepare(&self.home, ctx, text).await?),
             None => None,
         };
         let chat = sqlx::query_scalar::<_, i64>(
@@ -122,7 +122,7 @@ impl ChannelSendTool {
         let now = Utc::now().to_rfc3339();
         let media = match attachment {
             Some(args) if platform == "telegram" => {
-                Some(args.prepare(&self.home, &self.pool, ctx, text).await?)
+                Some(args.prepare(&self.home, ctx, text).await?)
             }
             Some(_) => {
                 return Err(AppError::Validation(
@@ -226,11 +226,10 @@ impl TypedTool for ChannelSendTool {
     fn description(&self) -> &str {
         "Send text or native media from your own Telegram account. For media.url, supply a public \
          link to the media file itself. If a link opens a web page, find the media source first. \
-         Use media.path for a file downloaded or created in your workspace or the path returned by \
-         generate_image. Set media.kind to photo or video, and add caption for text in the same \
-         post or omit it to send the attachment on its own. You can also reuse this bot's Telegram \
-         file_id. Restricted channels allow \
-         URL or file_id only. Omit channel_id to send in this Telegram conversation, or call with \
+         For local attachments from an outside channel, use a file in your own workspace and \
+         select the matching media.kind. Photos use PNG or JPEG; videos use MP4. Add caption to \
+         include text in the same post. You can also reuse this bot's Telegram file_id. \
+         Omit channel_id to send in this Telegram conversation, or call with \
          no arguments to list channels. Use paired_dm for your operator's linked DM. Outside channel \
          turns can post only in their own channel. If the attachment is your entire Telegram response, \
          finish with [NO_REPLY] to avoid an extra text message."

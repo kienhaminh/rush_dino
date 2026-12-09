@@ -88,7 +88,9 @@ pub(crate) struct PendingQuestion {
 pub(crate) fn friendly_error(raw: &str) -> (&'static str, &'static str) {
     let lower = raw.to_ascii_lowercase();
     let has = |needles: &[&str]| needles.iter().any(|needle| lower.contains(needle));
-    if has(&["rate limit", "rate_limit", "too many requests", "429"]) {
+    if lower.starts_with("output filter ") {
+        ("output_filter", "Blocked by the output filter")
+    } else if has(&["rate limit", "rate_limit", "too many requests", "429"]) {
         ("rate_limited", "Too many requests")
     } else if has(&["rejected the bot token"]) {
         ("account_rejected", "The bot's account was rejected")

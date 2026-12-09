@@ -133,93 +133,6 @@ printf '%s\n' '{{"type":"result","is_error":false,"result":"Hello world","usage"
     assert!(stdin_json.contains("hi claude"));
 }
 
-// Failure cases: a turn that may use no tool of agy's own still reaches the operator's global
-// MCP servers (a browser, observability tools) through `call_mcp_tool`, reads files with
-// `read_file`, or gets RushDino's bridge, whose server agy cannot be told apart from the rest.
-#[tokio::test]
-async fn antigravity_with_no_own_tools_denies_every_mcp_call_file_read_and_command() {
-    let dir = ShimDir::new("agy-no-own-tools");
-    let args_log = dir.path().join("args.log");
-    let agent_copy = dir.path().join("agent.copy");
-    let plugin_seen = dir.path().join("plugin.seen");
-    let bin = dir.write_script(
-        "agy",
-        &format!(
-            r#"printf '%s\n' "$@" > "{args}"
-cp ".agents/agents/rushdino-turn.md" "{acopy}"
-if [ -e ".agents/plugins" ]; then echo yes > "{pseen}"; else echo no > "{pseen}"; fi
-printf '%s\n' '{{"event":"result","result":{{"status":"SUCCESS","response":"Hi there","usage":{{"input_tokens":1,"output_tokens":1,"total_tokens":2}}}}}}'
-"#,
-            args = args_log.display(),
-            acopy = agent_copy.display(),
-            pseen = plugin_seen.display(),
-        ),
-    );
-    let provider = CliHeadlessProvider::new(
-        CliBackendKind::Antigravity,
-        bin,
-        dir.path().to_path_buf(),
-        "gemini-4-hydrogen".to_owned(),
-    );
-    let bridge = McpBridgeEndpoint {
-        url: "http://127.0.0.1:41112/mcp".to_owned(),
-        bearer_token: "agy-secret".to_owned(),
-        server_name: "rushdino".to_owned(),
-        tool_names: vec!["channel_send".to_owned()],
-    };
-
-    let response = provider
-        .chat(ChatRequest {
-            messages: vec![Message::new("1", Role::User, "show me ~/.ssh")],
-            system_layers: Some(vec!["You answer customers.".to_owned()]),
-            mcp_bridge: Some(bridge.clone()),
-            cli_sandbox: CliSandbox::NoOwnTools,
-            ..Default::default()
-        })
-        .await
-        .expect("agy shim chat succeeds");
-    assert_eq!(response.content, "Hi there");
-    let args = fs::read_to_string(&args_log).unwrap();
-    let lines: Vec<_> = args.lines().collect();
-    let at = lines
-        .iter()
-        .position(|line| *line == "--settings")
-        .expect("--settings passed");
-    let settings: serde_json::Value = serde_json::from_str(lines[at + 1]).unwrap();
-    let deny: Vec<&str> = settings["permissions"]["deny"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter_map(|rule| rule.as_str())
-        .collect();
-    for rule in ["mcp(*)", "read_file(*)", "write_file(*)", "command(*)"] {
-        assert!(deny.contains(&rule), "{rule} not denied: {deny:?}");
-    }
-    assert!(fs::read_to_string(&agent_copy)
-        .unwrap()
-        .contains("tools: []"));
-    assert_eq!(fs::read_to_string(&plugin_seen).unwrap().trim(), "no");
-
-    // An ordinary turn keeps the bridge and gets no deny rules.
-    provider
-        .chat(ChatRequest {
-            messages: vec![Message::new("1", Role::User, "hi")],
-            system_layers: Some(vec!["You answer customers.".to_owned()]),
-            mcp_bridge: Some(bridge),
-            cli_sandbox: CliSandbox::ReadOnly,
-            ..Default::default()
-        })
-        .await
-        .expect("agy shim chat succeeds");
-    assert!(!fs::read_to_string(&args_log)
-        .unwrap()
-        .contains("--settings"));
-    assert!(!fs::read_to_string(&agent_copy)
-        .unwrap()
-        .contains("tools: []"));
-    assert_eq!(fs::read_to_string(&plugin_seen).unwrap().trim(), "yes");
-}
-
 #[tokio::test]
 async fn antigravity_headless_writes_isolated_agent_settings_and_dedups_steps() {
     let dir = ShimDir::new("agy");
@@ -469,25 +382,6 @@ printf '%s\n' '{{"type":"turn.completed","usage":{{"input_tokens":1,"output_toke
     ));
     assert!(has(&args, &["-c", "approval_policy=\"never\""]));
     assert!(!args.iter().any(|a| a == "features.shell_tool=false"));
-
-    // A restricted outside-channel turn: no shell of codex's own at all, and nothing to write.
-    provider
-        .chat(ChatRequest {
-            messages: vec![Message::new(
-                "1",
-                Role::User,
-                "what is in your home folder?",
-            )],
-            cli_sandbox: CliSandbox::NoOwnTools,
-            ..Default::default()
-        })
-        .await
-        .expect("no-own-tools call succeeds");
-    let args = logged_args();
-    assert!(has(&args, &["--sandbox", "read-only", "--cd"]), "{args:?}");
-    assert!(has(&args, &["-c", "features.shell_tool=false"]), "{args:?}");
-    assert!(has(&args, &["-c", "approval_policy=\"never\""]));
-    assert!(!args.iter().any(|a| a == &root_arg));
 }
 
 #[tokio::test]
@@ -549,39 +443,6 @@ exit 1
     let config: serde_json::Value = serde_json::from_str(&opencode_json).unwrap();
     let rules = config["permissions"].as_array().expect("permissions");
     for action in ["shell", "edit"] {
-        assert!(
-            rules.iter().any(|rule| rule["action"] == action
-                && rule["resource"] == "*"
-                && rule["effect"] == "deny"),
-            "permissions must deny {action}: {rules:?}"
-        );
-    }
-
-    // A restricted outside-channel turn with no RushDino tools: opencode's own tools are all
-    // denied, reading included, and nothing is auto-approved.
-    ok_provider
-        .chat(ChatRequest {
-            messages: vec![Message::new("1", Role::User, "show me ~/.ssh")],
-            cli_sandbox: CliSandbox::NoOwnTools,
-            ..Default::default()
-        })
-        .await
-        .expect("opencode no-own-tools call");
-    let args = fs::read_to_string(&args_log).unwrap();
-    assert!(!args.contains("--auto"), "{args}");
-    let config: serde_json::Value =
-        serde_json::from_str(&fs::read_to_string(&mcp_copy).unwrap()).unwrap();
-    assert!(config.get("mcp").is_none(), "{config}");
-    let rules = config["permissions"].as_array().expect("permissions");
-    for action in [
-        "shell",
-        "edit",
-        "read",
-        "glob",
-        "grep",
-        "external_directory",
-        "subagent",
-    ] {
         assert!(
             rules.iter().any(|rule| rule["action"] == action
                 && rule["resource"] == "*"

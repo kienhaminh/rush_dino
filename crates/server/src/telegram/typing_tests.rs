@@ -19,7 +19,10 @@ async fn typing_repeats_for_work_and_stops_when_work_finishes() {
     let address = listener.local_addr().unwrap();
     let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
     let dir = tempfile::tempdir().unwrap();
-    let manager = Arc::new(TelegramManager::new(dir.path().join("credentials.json")));
+    let manager = Arc::new(TelegramManager::new(
+        dir.path().join("credentials.json"),
+        Arc::new(rushdino_security::SecretRedactor::new(vec![])),
+    ));
     *manager.api_base.write().await = format!("http://{address}");
     let (done, wait) = oneshot::channel::<()>();
     let task = tokio::spawn(while_processing(
@@ -101,7 +104,10 @@ async fn finished_or_cancelled_work_does_not_continue_indicators() {
     let address = listener.local_addr().unwrap();
     let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
     let home = tempfile::tempdir().unwrap();
-    let manager = Arc::new(TelegramManager::new(home.path().join("credentials.json")));
+    let manager = Arc::new(TelegramManager::new(
+        home.path().join("credentials.json"),
+        Arc::new(rushdino_security::SecretRedactor::new(vec![])),
+    ));
     *manager.api_base.write().await = format!("http://{address}");
     let token = "123:secret".to_owned();
     let result = while_processing(Arc::downgrade(&manager), token.clone(), 5, None, async {

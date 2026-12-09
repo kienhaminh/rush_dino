@@ -45,7 +45,6 @@ use gpui_component::{
     menu::{DropdownMenu as _, PopupMenuItem},
     scroll::ScrollableElement as _,
     spinner::Spinner,
-    switch::Switch,
     v_flex,
 };
 use gpui_kit_assets::IconName as KitIcon;
@@ -67,10 +66,9 @@ use crate::views::inspector_box::{INSPECTOR_ROW_PAD_X, inspector_box, inspector_
 
 use self::model::{
     Channel, ChannelActivity, ChannelChange, ChannelMessage, ChannelPerson, ChannelState,
-    ChannelTools, ChannelWork, ChipTone, EMPTY_BODY, EMPTY_TITLE, KindMark, NOTES_MAX_CHARS,
-    NOTES_PLACEHOLDER, Tone, WorkIcon, WorkLink, activity_days, held_messages, notes_body,
-    people_rows, selected_channel, state_body, state_needs_confirmation, tools_body,
-    tools_need_confirmation, work_rows,
+    ChannelWork, ChipTone, EMPTY_BODY, EMPTY_TITLE, KindMark, NOTES_MAX_CHARS, NOTES_PLACEHOLDER,
+    Tone, WorkIcon, WorkLink, activity_days, held_messages, notes_body, people_rows,
+    selected_channel, state_body, state_needs_confirmation, work_rows,
 };
 
 /// The list refreshes every 5 s and the chosen chat's review every 4 s, as the page always has.
@@ -554,32 +552,6 @@ impl ChannelsView {
             );
         } else {
             self.send(&id, ChannelChange::State, state_body(next), cx);
-        }
-    }
-
-    fn set_tools(&mut self, next: ChannelTools, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(channel) = self.selected() else {
-            return;
-        };
-        if channel.tools == next {
-            return;
-        }
-        let id = channel.id.clone();
-        if tools_need_confirmation(channel.tools, next) {
-            let title = channel.display_title();
-            confirm(
-                cx.entity(),
-                "Give the bots full tools here?",
-                format!(
-                    "People in {title} could get the bots to run commands, read your files and change them on this computer. Turn this on only for a chat of people you trust."
-                ),
-                "Give full tools",
-                move |view, cx| view.send(&id, ChannelChange::Tools, tools_body(next), cx),
-                window,
-                cx,
-            );
-        } else {
-            self.send(&id, ChannelChange::Tools, tools_body(next), cx);
         }
     }
 
@@ -1433,50 +1405,9 @@ impl ChannelsView {
                     ),
             );
 
-        let full = channel.tools == ChannelTools::Full;
-        let tools_row = h_flex()
-            .w_full()
-            .px(px(INSPECTOR_ROW_PAD_X))
-            .py_2p5()
-            .gap_3()
-            .items_start()
-            .child(
-                v_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .gap_0p5()
-                    .child(line("Full tools", TYPE_SECONDARY, rush.text))
-                    .child(line(
-                        channel.tools.description(),
-                        TYPE_MICRO,
-                        rush.text_muted,
-                    )),
-            )
-            .child(
-                Switch::new("channel-full-tools")
-                    .checked(full)
-                    .small()
-                    .color(rush.accent)
-                    .disabled(self.saving)
-                    .on_change(cx.listener(|this, checked: &bool, window, cx| {
-                        let next = if *checked {
-                            ChannelTools::Full
-                        } else {
-                            ChannelTools::Restricted
-                        };
-                        this.set_tools(next, window, cx);
-                    })),
-            )
-            .into_any_element();
-
         vec![
             inspector_section("Bots in this chat", inspector_box(bot_rows, *rush), *rush),
             inspector_section("People", inspector_box(people_rows, *rush), *rush),
-            inspector_section(
-                "What the bots can use",
-                inspector_box([tools_row], *rush),
-                *rush,
-            ),
             inspector_section("Notes for the bots", notes, *rush),
         ]
     }

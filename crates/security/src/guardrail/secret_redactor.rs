@@ -29,6 +29,16 @@ impl SecretRedactor {
         self.matcher.store(Arc::new(compile_matcher(secrets)));
     }
 
+    /// Detect configured credentials and recognizable plaintext secrets in outgoing bytes.
+    pub fn contains_secret(&self, bytes: &[u8]) -> bool {
+        self.matcher
+            .load()
+            .as_ref()
+            .as_ref()
+            .is_some_and(|matcher| matcher.is_match(bytes))
+            || self.registry.contains_secret(bytes)
+    }
+
     /// Redacts secrets in `text`, borrowing `text` with zero allocations when clean.
     pub fn redact_cow<'a>(&self, text: &'a str) -> Cow<'a, str> {
         let matcher = self.matcher.load();

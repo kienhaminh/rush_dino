@@ -6,7 +6,7 @@ use axum::{
 };
 use serde::Deserialize;
 
-use rushdino_common::Result;
+use rushdino_common::{AppError, Result};
 
 use crate::{
     channels::{
@@ -41,16 +41,25 @@ pub async fn get(
 pub struct UpdateChannelRequest {
     pub state: Option<String>,
     pub notes: Option<String>,
-    /// `restricted` or `full`: what the bots may use in this chat's turns.
-    pub tools: Option<String>,
+    /// Accepted for older clients only; it no longer changes tool access.
+    #[schemars(skip)]
+    pub tools: Option<serde_json::Value>,
 }
 
-/// PATCH /api/channels/:id — set a channel's state, notes or tools.
+/// PATCH /api/channels/:id — set a channel's state or notes.
 pub async fn update(
     Path(id): Path<String>,
     State(state): State<AppState>,
     Json(body): Json<UpdateChannelRequest>,
 ) -> Result<Json<ChannelView>> {
+    if body.state.is_none() && body.notes.is_none() {
+        let message = if body.tools.is_some() {
+            "Channel tools are assigned automatically."
+        } else {
+            "Provide a channel state or notes."
+        };
+        return Err(AppError::Validation(message.into()));
+    }
     let view = update_channel(
         state.pool().as_ref(),
         &state.channel_platforms,
@@ -58,7 +67,6 @@ pub async fn update(
         ChannelUpdate {
             state: body.state,
             notes: body.notes,
-            tools: body.tools,
         },
     )
     .await?;

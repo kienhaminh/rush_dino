@@ -83,12 +83,7 @@ impl AgentEngine {
                 &model_key,
                 &steering_ids,
             ),
-            self.build_conversation_system_prompt(
-                conversation_id,
-                selected_skills,
-                background,
-                source.as_deref(),
-            ),
+            self.build_conversation_system_prompt(selected_skills, background, source.as_deref()),
             crate::engine::turn_pipeline::build_recall_hint(
                 self.pool.as_ref(),
                 "main",

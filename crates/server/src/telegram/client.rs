@@ -324,6 +324,7 @@ impl TelegramManager {
         target: TelegramTarget,
         text: &str,
     ) -> std::result::Result<Option<i64>, DeliveryError> {
+        self.check_outgoing_text(text)?;
         let mut first = None;
         for (index, chunk) in chunk_telegram_text(text, TELEGRAM_MAX_MESSAGE_CHARS)
             .into_iter()
