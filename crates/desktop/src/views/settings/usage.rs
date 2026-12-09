@@ -82,6 +82,25 @@ pub fn quota_bar_tone(window: &QuotaWindow, using_credits: bool) -> QuotaTone {
     QuotaTone::Normal
 }
 
+fn format_credit_amount(balance: f64, unit: Option<&str>) -> String {
+    if unit == Some("usd") {
+        format!("${balance:.2}")
+    } else if balance.fract().abs() < 0.005 {
+        format_with_commas(&format!("{balance:.0}"))
+    } else {
+        format_with_commas(&format!("{balance:.2}"))
+    }
+}
+
+pub(crate) fn remaining_credit_label(credits: &QuotaCredits) -> Option<String> {
+    if credits.unlimited {
+        return Some("Unlimited".to_owned());
+    }
+    let balance = credits.balance.filter(|v| v.is_finite())?;
+    let amount = format_credit_amount(balance, credits.unit.as_deref());
+    Some(format!("{amount} left"))
+}
+
 pub fn format_credits_summary(credits: Option<&QuotaCredits>) -> CreditSummary {
     let Some(credits) = credits else {
         return CreditSummary {
@@ -111,7 +130,7 @@ pub fn format_credits_summary(credits: Option<&QuotaCredits>) -> CreditSummary {
         if let Some(balance) = balance {
             return CreditSummary {
                 label: "Credits",
-                value: format!("${balance:.2}"),
+                value: format_credit_amount(balance, credits.unit.as_deref()),
                 available: balance > 0.0,
             };
         }
@@ -124,14 +143,10 @@ pub fn format_credits_summary(credits: Option<&QuotaCredits>) -> CreditSummary {
         }
     }
     if let Some(balance) = credits.balance.filter(|v| v.is_finite()) {
-        let formatted = if (balance.fract()).abs() < 0.005 {
-            format!("{} credits", format_with_commas(&format!("{balance:.0}")))
-        } else {
-            format!("{} credits", format_with_commas(&format!("{balance:.2}")))
-        };
+        let amount = format_credit_amount(balance, credits.unit.as_deref());
         return CreditSummary {
             label: "Credits",
-            value: formatted,
+            value: format!("{amount} credits"),
             available: balance > 0.0,
         };
     }

@@ -25,6 +25,7 @@ use crate::theme::{
 };
 use crate::views::settings::usage::{
     QuotaTone, format_remaining_whole, format_reset_timestamp, group_quota_windows, quota_bar_tone,
+    remaining_credit_label,
 };
 
 /// Outer rail width.
@@ -380,6 +381,8 @@ fn quota_card(
     let rush = *cx.rush_theme();
     let using_credits = sub.is_using_credits();
 
+    let balance = sub.credits.as_ref().and_then(remaining_credit_label);
+
     let header = h_flex()
         .w_full()
         .min_w_0()
@@ -407,14 +410,33 @@ fn quota_card(
         .bg(rush.raised)
         .shadow(quota_card_shadow(&rush))
         .child(header)
-        .when(using_credits, |this| {
+        .when(using_credits || balance.is_some(), |this| {
             this.child(
-                div()
+                h_flex()
+                    .w_full()
+                    .items_center()
+                    .justify_between()
+                    .gap_4()
                     .mt(px(-6.0))
                     .text_size(TYPE_MICRO)
                     .line_height(px(16.0))
-                    .text_color(rush.attention)
-                    .child("Using credits"),
+                    .text_color(if using_credits {
+                        rush.attention
+                    } else {
+                        rush.text_muted
+                    })
+                    .child(if using_credits {
+                        "Using credits"
+                    } else {
+                        "Credits"
+                    })
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .when(balance.is_none(), |value| value.text_color(rush.text_muted))
+                            .child(balance.unwrap_or_else(|| "Balance unavailable".to_owned())),
+                    ),
             )
         });
 

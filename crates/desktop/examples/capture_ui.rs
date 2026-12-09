@@ -133,6 +133,17 @@ fn scenes() -> Vec<Scene> {
     vec![
         // Home (chat): bot list, transcript, inspector, composer.
         scene("home", setup_home, true),
+        Scene {
+            final_hover: Some(|_, h| (24.0, h - 98.0)),
+            ..scene(
+                "rail_codex_credits",
+                |state| {
+                    setup_home(state);
+                    state.subscriptions[0].windows[0].used_percent = 100.0;
+                },
+                false,
+            )
+        },
         scene("home_empty", setup_home_empty, false),
         scene("home_tools", setup_home_tools, false),
         scene("home_team_replies", setup_home_team_replies, false),
