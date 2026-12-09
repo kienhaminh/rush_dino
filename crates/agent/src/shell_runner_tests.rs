@@ -165,3 +165,33 @@ async fn a_bot_shell_cannot_read_the_runtime_secrets() {
     .await;
     assert!(unguarded.is_err(), "a guard for / must refuse the command");
 }
+
+// Failure case: macOS reports a sandbox inside the guard with other text than `bash` looks for,
+// so the operator is never offered the card and the bot gets no hint.
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn a_sandbox_started_inside_the_guard_fails_with_the_text_bash_looks_for() {
+    let home = tempfile::tempdir().expect("runtime home");
+    let home = home.path().canonicalize().expect("real home");
+    let nested = "/usr/bin/sandbox-exec -p '(version 1)(allow default)' /bin/echo nested-ran";
+    let output = run_shell(nested, &home, Duration::from_secs(10), Some(&home))
+        .await
+        .expect("shell");
+    let shown = format!("{} | {} | {}", output.status, output.stdout, output.stderr);
+    assert!(
+        output.stdout.contains(super::NESTED_SANDBOX)
+            || output.stderr.contains(super::NESTED_SANDBOX),
+        "{shown}"
+    );
+    assert!(!output.stdout.contains("nested-ran"), "{shown}");
+
+    let unguarded = run_shell(nested, &home, Duration::from_secs(10), None)
+        .await
+        .expect("shell");
+    assert!(
+        unguarded.stdout.contains("nested-ran"),
+        "{} | {}",
+        unguarded.stdout,
+        unguarded.stderr
+    );
+}
