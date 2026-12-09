@@ -75,6 +75,7 @@ impl AppState {
     pub(crate) fn new(cfg: AppStateConfig) -> Self {
         let telegram = Arc::new(crate::telegram::TelegramManager::new(
             cfg.runtime.credentials_path().to_path_buf(),
+            cfg.runtime.redactor().clone(),
         ));
         let mut platforms = crate::channels::ChannelPlatformRegistry::new();
         platforms.register(telegram.clone());

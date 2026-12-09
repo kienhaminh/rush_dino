@@ -102,7 +102,7 @@ Bots run autonomously without per-command confirmation prompts, shell danger sco
 
 - **Execution boundaries**: In-process domain tools enforce their domain and path rules directly in Rust (`ToolExecutionContext`, Space safe file readers). When a mission is workspace-fenced, shell execution binds `cwd` inside the mission workspace and `mission_folders::until_retired` cancels active runs and stops registered background processes when a mission is deleted.
 - **Data & secret hygiene**: Prompt-injection scanning and request size/rate/HMAC limits guard inbound entrypoints; `SecretRedactor` and `PatternRegistry` scrub credentials from trace excerpts and command outputs before persistence or display.
-- **Outside channels**: a turn started from an outside chat gets only talking and web tools until the operator gives that channel full tools, and the limit follows work it hands to teammates.
+- **Outside channels.** Bots receive their assigned catalog, including on delegated turns. RushDino screens generated channel tool calls before execution and Telegram output before delivery.
 - **Strict operator surface**: The HTTP API and `rushdino` CLI are strictly Operator-only.
 Rules: [Safety](features/safety.md), [Team messaging](features/team.md#peer-messaging).
 

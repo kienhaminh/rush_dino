@@ -3,6 +3,7 @@
 mod client;
 mod media;
 mod media_types;
+mod output;
 pub(crate) use media_types::{TelegramMedia, TelegramMediaKind, TelegramMediaSource};
 mod pairing;
 mod polling;
@@ -74,6 +75,7 @@ pub(super) struct StoredConnectionRow {
 
 pub struct TelegramManager {
     credentials_path: PathBuf,
+    redactor: Arc<rushdino_security::SecretRedactor>,
     tokens: std::sync::RwLock<Option<HashMap<String, String>>>,
     pub(super) client: reqwest::Client,
     pub(super) api_base: Arc<RwLock<String>>,
@@ -82,13 +84,17 @@ pub struct TelegramManager {
 }
 
 impl TelegramManager {
-    pub fn new(credentials_path: PathBuf) -> Self {
+    pub(crate) fn new(
+        credentials_path: PathBuf,
+        redactor: Arc<rushdino_security::SecretRedactor>,
+    ) -> Self {
         let client = reqwest::Client::builder()
             .timeout(Duration::from_secs(35))
             .build()
             .unwrap_or_else(|_| reqwest::Client::new());
         Self {
             credentials_path,
+            redactor,
             tokens: std::sync::RwLock::new(None),
             client,
             api_base: Arc::new(RwLock::new(TELEGRAM_API_DEFAULT_BASE.to_owned())),

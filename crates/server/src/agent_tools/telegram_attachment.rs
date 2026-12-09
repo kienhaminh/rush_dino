@@ -1,26 +1,25 @@
 //! Validates Telegram attachment sources and reads authorized local files.
 use std::{
-    io::Read,
+    io::{Cursor, Read},
     net::IpAddr,
     path::{Path, PathBuf},
 };
 
 use crate::telegram::{TelegramMedia, TelegramMediaKind, TelegramMediaSource};
 use rushdino_agent::{
-    channel_turn::{channel_of_context, channel_tools, ChannelTools},
+    channel_turn::{channel_of_context, channel_workspace},
     ToolContext,
 };
 use rushdino_common::{AppError, Result};
 use schemars::JsonSchema;
 use serde::Deserialize;
-use sqlx::SqlitePool;
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(super) struct AttachmentArgs {
     /// Telegram media type.
     pub kind: TelegramMediaKind,
-    /// Local file in the active workspace or generated documents.
+    /// Local file. In an outside channel, use a file from your own workspace.
     pub path: Option<String>,
     /// Public HTTP(S) URL that Telegram can fetch.
     pub url: Option<String>,
@@ -36,7 +35,6 @@ impl AttachmentArgs {
     pub(super) async fn prepare(
         &self,
         home: &Path,
-        pool: &SqlitePool,
         ctx: &ToolContext,
         caption: &str,
     ) -> Result<TelegramMedia> {
@@ -58,20 +56,28 @@ impl AttachmentArgs {
             ));
         }
         let source = if let Some(path) = &self.path {
-            if let Some(channel) = channel_of_context(ctx) {
-                if channel_tools(Some(pool), &channel).await == ChannelTools::Restricted {
-                    return Err(invalid(
-                        "local attachments are unavailable in restricted channels",
-                    ));
-                }
-            }
+            let channel_turn = channel_of_context(ctx).is_some();
             let home = home.to_path_buf();
             let workspace = ctx.workspace_override.clone();
             let fenced = ctx.workspace_fenced;
+            let actor = ctx.actor_id.clone();
             let path = path.to_owned();
-            let limit = size_limit(self.kind);
+            let kind = self.kind;
+            let limit = size_limit(kind);
             tokio::task::spawn_blocking(move || {
-                read_upload(&home, workspace.as_deref(), fenced, &path, limit)
+                if channel_turn {
+                    read_channel_upload(
+                        &home,
+                        workspace.as_deref(),
+                        fenced,
+                        &actor,
+                        &path,
+                        kind,
+                        limit,
+                    )
+                } else {
+                    read_upload(&home, workspace.as_deref(), fenced, &path, limit)
+                }
             })
             .await
             .map_err(|err| AppError::Agent(err.to_string()))??
@@ -237,16 +243,88 @@ fn read_upload(
         .ok_or_else(|| {
             invalid("attachment must be in the active workspace or generated documents")
         })?;
-    let filename = resolved
+    let (filename, bytes) = read_verified_file(root, &resolved, limit, None)?;
+    Ok(TelegramMediaSource::Upload { filename, bytes })
+}
+
+/// Channel turns may publish only a bot's own workspace outputs. A channel turn for
+/// actor `main` has Turn::Agent authority but still uses Main's default work directory.
+fn read_channel_upload(
+    home: &Path,
+    workspace: Option<&Path>,
+    fenced: bool,
+    actor: &str,
+    raw: &str,
+    kind: TelegramMediaKind,
+    limit: u64,
+) -> Result<TelegramMediaSource> {
+    if fenced {
+        return Err(invalid("channel attachment workspace is unavailable"));
+    }
+    let root = channel_workspace(home, actor, workspace)?;
+    let runtime = home.canonicalize()?;
+    let path = Path::new(raw);
+    let path = if path.is_absolute() {
+        path.strip_prefix(home)
+            .map(|p| runtime.join(p))
+            .unwrap_or_else(|_| path.to_path_buf())
+    } else {
+        root.join(path)
+    };
+    let relative = path
+        .strip_prefix(&root)
+        .map_err(|_| invalid("attachment is outside the bot workspace"))?;
+    if root == runtime.join(rushdino_common::init::WORK_DIR)
+        && relative.starts_with(crate::uploads::CHAT_UPLOADS_DIR)
+    {
+        return Err(invalid(
+            "operator chat uploads cannot be sent from channel turns",
+        ));
+    }
+    let mut check = root.clone();
+    for component in relative.components() {
+        let std::path::Component::Normal(part) = component else {
+            return Err(invalid("invalid attachment path"));
+        };
+        check.push(part);
+        if std::fs::symlink_metadata(&check)?.file_type().is_symlink() {
+            return Err(invalid("attachment path cannot contain symlinks"));
+        }
+    }
+    let reserved = (root == runtime.join(rushdino_common::init::WORK_DIR))
+        .then(|| root.join(crate::uploads::CHAT_UPLOADS_DIR));
+    let (filename, bytes) = read_verified_file(&root, &path, limit, reserved.as_deref())?;
+    match kind {
+        TelegramMediaKind::Photo => validate_photo(&bytes)?,
+        TelegramMediaKind::Video => validate_video(&bytes)?,
+        _ => {}
+    }
+    Ok(TelegramMediaSource::Upload { filename, bytes })
+}
+
+/// Read only the verified opened file, enforcing the optional reserved subtree against the fd.
+fn read_verified_file(
+    root: &Path,
+    path: &Path,
+    limit: u64,
+    reserved: Option<&Path>,
+) -> Result<(String, Vec<u8>)> {
+    let name = path
         .file_name()
-        .and_then(|s| s.to_str())
-        .filter(|s| !s.is_empty())
+        .and_then(|name| name.to_str())
+        .filter(|name| !name.is_empty())
         .ok_or_else(|| invalid("invalid attachment filename"))?;
-    if filename == "credentials.toml" || filename == ".env" || filename.starts_with(".env.") {
+    if name == "credentials.toml" || name == ".env" || name.starts_with(".env.") {
         return Err(invalid("attachment is a protected file"));
     }
-    let (file, size) =
-        crate::spaces::safe_fs::open_verified_file_inside(root, &resolved, filename, true)?;
+    let (file, size) = crate::spaces::safe_fs::open_verified_file_inside(root, path, name, true)?;
+    if reserved
+        .is_some_and(|reserved| crate::spaces::safe_fs::opened_inside(&file, reserved, false))
+    {
+        return Err(invalid(
+            "operator chat uploads cannot be sent from channel turns",
+        ));
+    }
     if size > limit {
         return Err(invalid("attachment exceeds Telegram's size limit"));
     }
@@ -255,10 +333,100 @@ fn read_upload(
     if bytes.len() as u64 > limit {
         return Err(invalid("attachment exceeds Telegram's size limit"));
     }
-    Ok(TelegramMediaSource::Upload {
-        filename: filename.to_owned(),
-        bytes,
-    })
+    Ok((name.to_owned(), bytes))
+}
+
+fn validate_photo(bytes: &[u8]) -> Result<()> {
+    let format = image::guess_format(bytes).map_err(|_| invalid("invalid photo"))?;
+    match format {
+        image::ImageFormat::Png => {
+            crate::image_artifacts::validate_png(bytes).map_err(|_| invalid("invalid photo"))?
+        }
+        image::ImageFormat::Jpeg if bytes.ends_with(&[0xff, 0xd9]) => {}
+        _ => return Err(invalid("photo must be a valid PNG or JPEG")),
+    }
+    // Read only the headers and dimensions; Telegram verifies compressed image data.
+    let reader = image::ImageReader::with_format(Cursor::new(bytes), format);
+    let (width, height) = reader
+        .into_dimensions()
+        .map_err(|_| invalid("invalid photo"))?;
+    let (short, long) = (u64::from(width.min(height)), u64::from(width.max(height)));
+    if short == 0 || short + long > 10_000 || long > short * 20 {
+        return Err(invalid(
+            "photo dimensions exceed Telegram's sendPhoto limits",
+        ));
+    }
+    Ok(())
+}
+
+/// Check the ISO BMFF container and a video track without invoking an external program.
+/// Telegram still validates the codec and the contents of the media samples.
+fn validate_video(bytes: &[u8]) -> Result<()> {
+    type Mp4Box<'a> = (&'a [u8], &'a [u8]);
+
+    fn boxes(mut bytes: &[u8]) -> Option<Vec<Mp4Box<'_>>> {
+        let mut result = Vec::new();
+        while !bytes.is_empty() {
+            if bytes.len() < 8 {
+                return None;
+            }
+            let size = u32::from_be_bytes(bytes[..4].try_into().ok()?) as usize;
+            let (size, header) = match size {
+                0 => (bytes.len(), 8),
+                1 if bytes.len() >= 16 => (
+                    usize::try_from(u64::from_be_bytes(bytes[8..16].try_into().ok()?)).ok()?,
+                    16,
+                ),
+                1 => return None,
+                n => (n, 8),
+            };
+            if size < header || size > bytes.len() {
+                return None;
+            }
+            if result.len() >= 10_000 {
+                return None;
+            }
+            result.push((&bytes[4..8], &bytes[header..size]));
+            bytes = &bytes[size..];
+        }
+        Some(result)
+    }
+    fn video_track(moov: &[u8]) -> bool {
+        let Some(tracks) = boxes(moov) else {
+            return false;
+        };
+        tracks
+            .iter()
+            .filter(|(kind, _)| *kind == b"trak")
+            .any(|(_, track)| {
+                boxes(track).is_some_and(|children| {
+                    children
+                        .iter()
+                        .filter(|(kind, _)| *kind == b"mdia")
+                        .any(|(_, mdia)| {
+                            boxes(mdia).is_some_and(|children| {
+                                children.iter().any(|(kind, data)| {
+                                    *kind == b"hdlr" && data.len() >= 12 && &data[8..12] == b"vide"
+                                })
+                            })
+                        })
+                })
+            })
+    }
+    let top = boxes(bytes).ok_or_else(|| invalid("invalid MP4 video"))?;
+    let ftyp = top
+        .iter()
+        .any(|(kind, data)| *kind == b"ftyp" && data.len() >= 8);
+    let media = top
+        .iter()
+        .any(|(kind, data)| *kind == b"mdat" && !data.is_empty());
+    let video = top
+        .iter()
+        .any(|(kind, data)| *kind == b"moov" && video_track(data));
+    if !ftyp || !media || !video {
+        return Err(invalid("invalid MP4 video"));
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -287,24 +455,20 @@ mod tests {
         fs::write(work.join("local.png"), b"work").unwrap();
         fs::write(work.join(".env"), b"secret").unwrap();
         fs::write(temp.path().join("outside.png"), b"outside").unwrap();
-        let pool = SqlitePool::connect_lazy("sqlite::memory:").unwrap();
         let ctx = ToolContext::default();
         let media = args("documents/images/generated.png")
-            .prepare(&home, &pool, &ctx, "")
+            .prepare(&home, &ctx, "")
             .await
             .unwrap();
         assert!(
             matches!(media.source, TelegramMediaSource::Upload { bytes, .. } if bytes == b"png")
         );
-        assert!(args("local.png")
-            .prepare(&home, &pool, &ctx, "")
-            .await
-            .is_ok());
+        assert!(args("local.png").prepare(&home, &ctx, "").await.is_ok());
         assert!(args(temp.path().join("outside.png").to_str().unwrap())
-            .prepare(&home, &pool, &ctx, "")
+            .prepare(&home, &ctx, "")
             .await
             .is_err());
-        assert!(args(".env").prepare(&home, &pool, &ctx, "").await.is_err());
+        assert!(args(".env").prepare(&home, &ctx, "").await.is_err());
         let space = temp.path().join("space");
         fs::create_dir(&space).unwrap();
         fs::write(space.join("local.png"), b"space").unwrap();
@@ -314,19 +478,16 @@ mod tests {
             ..ctx
         };
         assert!(args("documents/images/generated.png")
-            .prepare(&home, &pool, &fenced, "")
+            .prepare(&home, &fenced, "")
             .await
             .is_err());
-        assert!(args("local.png")
-            .prepare(&home, &pool, &fenced, "")
-            .await
-            .is_ok());
-        let restricted = ToolContext {
+        assert!(args("local.png").prepare(&home, &fenced, "").await.is_ok());
+        let channel = ToolContext {
             conversation_id: Some("channel-untrusted".into()),
             ..ToolContext::default()
         };
         assert!(args("local.png")
-            .prepare(&home, &pool, &restricted, "")
+            .prepare(&home, &channel, "")
             .await
             .is_err());
     }
@@ -342,17 +503,13 @@ mod tests {
             fs::create_dir_all(root).unwrap();
             fs::write(root.join("output.png"), b"image").unwrap();
         }
-        let pool = SqlitePool::connect_lazy("sqlite::memory:").unwrap();
         for (root, fenced) in [(&teammate, false), (&actor_work, false), (&managed, true)] {
             let ctx = ToolContext {
                 workspace_override: Some(root.to_path_buf()),
                 workspace_fenced: fenced,
                 ..ToolContext::default()
             };
-            assert!(args("output.png")
-                .prepare(&home, &pool, &ctx, "")
-                .await
-                .is_ok());
+            assert!(args("output.png").prepare(&home, &ctx, "").await.is_ok());
         }
         #[cfg(unix)]
         {
@@ -363,7 +520,7 @@ mod tests {
             symlink(&private, home.join("documents")).unwrap();
             let ctx = ToolContext::default();
             assert!(args("documents/private.png")
-                .prepare(&home, &pool, &ctx, "")
+                .prepare(&home, &ctx, "")
                 .await
                 .is_err());
             let redirected = home.join("agents/bob/workspace");
@@ -373,10 +530,162 @@ mod tests {
                 workspace_override: Some(redirected),
                 ..ToolContext::default()
             };
-            assert!(args("private.png")
-                .prepare(&home, &pool, &ctx, "")
+            assert!(args("private.png").prepare(&home, &ctx, "").await.is_err());
+        }
+    }
+
+    #[tokio::test]
+    async fn channel_uploads_require_caller_owned_workspace_and_matching_media() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("runtime");
+        let main = home.join("work");
+        let main_inbox = home.join("agents/main/workspace");
+        let alice = home.join("agents/alice/workspace");
+        let bob = home.join("agents/bob/workspace");
+        let documents = home.join("documents/images");
+        for root in [&main, &main_inbox, &alice, &bob, &documents] {
+            fs::create_dir_all(root).unwrap();
+            image::RgbImage::new(2, 2)
+                .save(root.join("output.png"))
+                .unwrap();
+        }
+        fs::create_dir(main.join("uploads")).unwrap();
+        fs::copy(main.join("output.png"), main.join("uploads/private.png")).unwrap();
+        fs::create_dir(alice.join("uploads")).unwrap();
+        fs::copy(alice.join("output.png"), alice.join("uploads/output.png")).unwrap();
+        fs::write(alice.join("fake.png"), b"not an image").unwrap();
+        image::RgbImage::new(2, 2)
+            .save(alice.join("photo.jpg"))
+            .unwrap();
+        let mut audio_only = include_bytes!("../../tests/fixtures/telegram-video.mp4").to_vec();
+        let handler = audio_only
+            .windows(4)
+            .position(|part| part == b"hdlr")
+            .unwrap();
+        assert_eq!(&audio_only[handler + 12..handler + 16], b"vide");
+        audio_only[handler + 12..handler + 16].copy_from_slice(b"soun");
+        fs::write(alice.join("audio.mp4"), audio_only).unwrap();
+        fs::write(alice.join("broken.mp4"), b"\x00\x00\x00\x18ftypmp42").unwrap();
+        fs::write(
+            alice.join("video.mp4"),
+            include_bytes!("../../tests/fixtures/telegram-video.mp4"),
+        )
+        .unwrap();
+        let context = |actor: &str, workspace: Option<PathBuf>| ToolContext {
+            actor_id: actor.into(),
+            conversation_id: Some("channel-c".into()),
+            workspace_override: workspace,
+            ..ToolContext::default()
+        };
+        for (actor, workspace) in [
+            ("main", None),
+            ("main", Some(main_inbox.clone())),
+            ("alice", Some(alice.clone())),
+        ] {
+            assert!(args("output.png")
+                .prepare(&home, &context(actor, workspace), "")
+                .await
+                .is_ok());
+        }
+        let alice_ctx = context("alice", Some(alice.clone()));
+        let delegate = ToolContext {
+            conversation_id: Some("inbox-alice@desktop".into()),
+            root_chat: Some(rushdino_agent::RootChat {
+                session_id: None,
+                conversation_id: "channel-c".into(),
+            }),
+            ..alice_ctx.clone()
+        };
+        assert!(args("output.png")
+            .prepare(&home, &delegate, "")
+            .await
+            .is_ok());
+        assert!(args(documents.join("output.png").to_str().unwrap())
+            .prepare(&home, &delegate, "")
+            .await
+            .is_err());
+        assert!(args("uploads/private.png")
+            .prepare(&home, &context("main", None), "")
+            .await
+            .is_err());
+        assert!(args("uploads/output.png")
+            .prepare(&home, &alice_ctx, "")
+            .await
+            .is_ok());
+        for path in [
+            bob.join("output.png"),
+            documents.join("output.png"),
+            main.join("output.png"),
+        ] {
+            assert!(args(path.to_str().unwrap())
+                .prepare(&home, &alice_ctx, "")
                 .await
                 .is_err());
+        }
+        assert!(args("fake.png")
+            .prepare(&home, &alice_ctx, "")
+            .await
+            .is_err());
+        assert!(args("output.png")
+            .prepare(&home, &context("alice", Some(bob)), "")
+            .await
+            .is_err());
+        let document = AttachmentArgs {
+            kind: TelegramMediaKind::Document,
+            ..args("output.png")
+        };
+        assert!(document.prepare(&home, &alice_ctx, "").await.is_ok());
+        for kind in [
+            TelegramMediaKind::Animation,
+            TelegramMediaKind::Audio,
+            TelegramMediaKind::Voice,
+            TelegramMediaKind::Sticker,
+            TelegramMediaKind::VideoNote,
+        ] {
+            let media = AttachmentArgs {
+                kind,
+                ..args("output.png")
+            };
+            assert!(media.prepare(&home, &alice_ctx, "").await.is_ok());
+        }
+        assert!(args("photo.jpg")
+            .prepare(&home, &alice_ctx, "")
+            .await
+            .is_ok());
+        for name in ["audio.mp4", "broken.mp4"] {
+            let attachment = AttachmentArgs {
+                kind: TelegramMediaKind::Video,
+                ..args(name)
+            };
+            assert!(attachment.prepare(&home, &alice_ctx, "").await.is_err());
+        }
+        let video = AttachmentArgs {
+            kind: TelegramMediaKind::Video,
+            ..args("video.mp4")
+        };
+        assert!(video.prepare(&home, &alice_ctx, "").await.is_ok());
+        assert!(args("video.mp4")
+            .prepare(&home, &alice_ctx, "")
+            .await
+            .is_err());
+        let wrong_kind = AttachmentArgs {
+            kind: TelegramMediaKind::Video,
+            ..args("output.png")
+        };
+        assert!(wrong_kind.prepare(&home, &alice_ctx, "").await.is_err());
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(main.join("uploads"), main.join("alias")).unwrap();
+            assert!(args("alias/private.png")
+                .prepare(&home, &context("main", None), "")
+                .await
+                .is_err());
+            std::os::unix::fs::symlink(documents.join("output.png"), alice.join("link.png"))
+                .unwrap();
+            fs::hard_link(documents.join("output.png"), alice.join("hard.png")).unwrap();
+            for path in ["link.png", "hard.png"] {
+                assert!(args(path).prepare(&home, &alice_ctx, "").await.is_err());
+            }
         }
     }
 
@@ -388,12 +697,8 @@ mod tests {
         fs::create_dir(&work).unwrap();
         let oversized = fs::File::create(work.join("large.png")).unwrap();
         oversized.set_len(10 * 1024 * 1024 + 1).unwrap();
-        let pool = SqlitePool::connect_lazy("sqlite::memory:").unwrap();
         let ctx = ToolContext::default();
-        assert!(args("large.png")
-            .prepare(home, &pool, &ctx, "")
-            .await
-            .is_err());
+        assert!(args("large.png").prepare(home, &ctx, "").await.is_err());
         for url in [
             "http://127.0.0.1/a",
             "http://localhost/a",
@@ -406,7 +711,7 @@ mod tests {
                 url: Some(url.into()),
                 file_id: None,
             };
-            assert!(a.prepare(home, &pool, &ctx, "").await.is_err(), "{url}");
+            assert!(a.prepare(home, &ctx, "").await.is_err(), "{url}");
         }
         let a = AttachmentArgs {
             kind: TelegramMediaKind::VideoNote,
@@ -414,17 +719,14 @@ mod tests {
             url: Some("https://example.com/a".into()),
             file_id: None,
         };
-        assert!(a.prepare(home, &pool, &ctx, "").await.is_err());
+        assert!(a.prepare(home, &ctx, "").await.is_err());
         let a = AttachmentArgs {
             kind: TelegramMediaKind::Photo,
             path: None,
             url: Some("https://example.com/a".into()),
             file_id: None,
         };
-        assert!(a.prepare(home, &pool, &ctx, "").await.is_ok());
-        assert!(a
-            .prepare(home, &pool, &ctx, &"x".repeat(1025))
-            .await
-            .is_err());
+        assert!(a.prepare(home, &ctx, "").await.is_ok());
+        assert!(a.prepare(home, &ctx, &"x".repeat(1025)).await.is_err());
     }
 }

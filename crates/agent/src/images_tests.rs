@@ -190,7 +190,7 @@ async fn retired_or_replaced_space_does_not_receive_image() {
 #[test]
 fn image_save_does_not_replace_existing_file() {
     let dir = tempdir().unwrap();
-    let destination = super::ImageDestination::new(dir.path(), None).unwrap();
+    let destination = super::ImageDestination::new(dir.path(), None, None).unwrap();
     let path = dir.path().join("existing.png");
     std::fs::write(&path, b"original").unwrap();
     assert!(destination
@@ -244,4 +244,46 @@ async fn tool_routes_delegated_space_context_and_refuses_background() {
     ctx.workspace_override = None;
     assert!(tool.call(&ctx, args()).await.is_err());
     assert!(!dir.path().join("images").exists());
+}
+
+#[tokio::test]
+async fn channel_images_are_saved_in_the_speaking_bots_workspace() {
+    use crate::caller::Caller;
+    use std::sync::Arc;
+    let dir = tempdir().unwrap();
+    let home = dir.path().canonicalize().unwrap();
+    let main_work = home.join("work");
+    let bot_work = home.join("agents/alice/workspace");
+    std::fs::create_dir_all(&main_work).unwrap();
+    std::fs::create_dir_all(&bot_work).unwrap();
+    let images = ImageGenerator::new(None, home.join("documents/images"))
+        .with_runtime_home(home.clone())
+        .with_image_broker(Arc::new(ImageBroker(SaveAction::None)));
+    for (actor, workspace, expected) in [
+        ("main", None, &main_work),
+        ("alice", Some(bot_work.display().to_string()), &bot_work),
+    ] {
+        let caller = Caller {
+            actor: actor.into(),
+            workspace,
+            root_conversation: Some("channel-shop".into()),
+            ..Default::default()
+        };
+        let image = images
+            .generate(image_request("codex"), Some(&caller))
+            .await
+            .unwrap();
+        assert_eq!(image.path.parent(), Some(expected.as_path()));
+        assert!(std::fs::read(image.path).unwrap().starts_with(b"\x89PNG"));
+    }
+    let wrong_workspace = Caller {
+        actor: "alice".into(),
+        workspace: Some(main_work.display().to_string()),
+        root_conversation: Some("channel-shop".into()),
+        ..Default::default()
+    };
+    assert!(images
+        .generate(image_request("codex"), Some(&wrong_workspace))
+        .await
+        .is_err());
 }

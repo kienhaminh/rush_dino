@@ -7,7 +7,6 @@ use serde::Serialize;
 use sqlx::{Row, SqlitePool};
 use uuid::Uuid;
 
-use rushdino_agent::channel_turn::ChannelTools;
 use rushdino_common::{AppError, Result};
 
 use super::{platform::ChannelPlatformRegistry, InboundMessage};
@@ -40,8 +39,6 @@ pub struct ChannelView {
     pub summary_updated_at: Option<String>,
     /// Incoming messages kept without a turn (docs/features/channels.md#review).
     pub held_count: i64,
-    /// What the bots may use in this chat's turns: `restricted` (the default) or `full`.
-    pub tools: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -83,7 +80,6 @@ pub struct ParticipantView {
 pub struct ChannelUpdate {
     pub state: Option<String>,
     pub notes: Option<String>,
-    pub tools: Option<String>,
 }
 
 pub(super) struct ChannelRow {
@@ -285,7 +281,6 @@ fn view_from_row(row: &sqlx::sqlite::SqliteRow) -> ChannelView {
         summary: row.get("summary"),
         summary_updated_at: row.get("summary_updated_at"),
         held_count: row.get("held_count"),
-        tools: row.get("tools"),
     }
 }
 
@@ -427,22 +422,14 @@ pub(crate) async fn update_channel(
             "notes must be 4000 characters or fewer".into(),
         ));
     }
-    if let Some(tools) = update.tools.as_deref() {
-        if ChannelTools::parse(tools).is_none() {
-            return Err(AppError::Validation(format!(
-                "unknown channel tools: {tools}; expected restricted or full"
-            )));
-        }
-    }
     let affected = sqlx::query(
         "UPDATE channels SET state = COALESCE(?2, state), notes = COALESCE(?3, notes), \
-         tools = COALESCE(?5, tools), updated_at = ?4 WHERE id = (SELECT id FROM current_channels WHERE id = ?1)",
+         updated_at = ?4 WHERE id = (SELECT id FROM current_channels WHERE id = ?1)",
     )
     .bind(id)
     .bind(update.state.as_deref())
     .bind(update.notes.as_deref().map(str::trim))
     .bind(Utc::now().to_rfc3339())
-    .bind(update.tools.as_deref())
     .execute(pool)
     .await?
     .rows_affected();

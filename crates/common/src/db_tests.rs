@@ -1776,3 +1776,53 @@ async fn desktop_peer_history_backfills_and_tracks_only_direct_exchanges() {
         ("user".into(), "desktop_peer".into(), "2026-01-08".into())
     );
 }
+
+#[tokio::test]
+async fn channel_tools_removal_preserves_history_and_current_channels() {
+    let home = tempfile::tempdir().unwrap();
+    let pool = init_pool(&home.path().join("data.db")).await.unwrap();
+    let previous = sqlx::migrate::Migrator {
+        migrations: MIGRATOR
+            .iter()
+            .filter(|m| m.version < 20261210120000)
+            .cloned()
+            .collect(),
+        ..sqlx::migrate::Migrator::DEFAULT
+    };
+    previous.run(&pool).await.unwrap();
+    sqlx::query("INSERT INTO channels (id, platform, external_chat_id, kind, conversation_id, notes, tools) VALUES \
+        ('seated', 'telegram', '1', 'group', 'conv-1', 'keep', 'restricted'), \
+        ('former', 'telegram', '2', 'group', 'conv-2', 'history', 'full'), \
+        ('direct', 'telegram', '3', 'dm', 'conv-3', 'direct', 'full')")
+        .execute(&pool).await.unwrap();
+    sqlx::query(
+        "INSERT INTO channel_seats (channel_id, bot_id, role) VALUES ('seated', 'main', 'lead')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    run_migrations(&pool).await.unwrap();
+    let all: Vec<(String, String)> = sqlx::query_as("SELECT id, notes FROM channels ORDER BY id")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        all,
+        vec![
+            ("direct".into(), "direct".into()),
+            ("former".into(), "history".into()),
+            ("seated".into(), "keep".into())
+        ]
+    );
+    let current: Vec<String> = sqlx::query_scalar("SELECT id FROM current_channels ORDER BY id")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    assert_eq!(current, vec!["direct", "seated"]);
+    let columns: Vec<String> = sqlx::query_scalar("SELECT name FROM pragma_table_info('channels')")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    assert!(!columns.iter().any(|name| name == "tools"));
+}

@@ -1,6 +1,6 @@
 use std::{borrow::Cow, fmt::Write as _, sync::OnceLock};
 
-use regex::{Regex, RegexSet};
+use regex::{bytes::RegexSet, Regex};
 use sha2::{Digest, Sha256};
 
 use super::types::{SecretType, Sensitivity};
@@ -162,7 +162,7 @@ impl PatternRegistry {
     /// When two matches overlap, the one from the earlier-registered pattern wins
     /// (lower pattern index = higher priority).
     pub fn scan(&self, text: &str) -> Vec<PatternMatch> {
-        let prefilter_matches = self.prefilter.matches(text);
+        let prefilter_matches = self.prefilter.matches(text.as_bytes());
         if !prefilter_matches.matched_any() {
             return Vec::new();
         }
@@ -211,7 +211,7 @@ impl PatternRegistry {
 
     /// Redact all detected secrets in text, borrowing `text` with zero allocations when clean.
     pub fn redact_cow<'a>(&self, text: &'a str) -> Cow<'a, str> {
-        let prefilter_matches = self.prefilter.matches(text);
+        let prefilter_matches = self.prefilter.matches(text.as_bytes());
         if !prefilter_matches.matched_any() {
             return Cow::Borrowed(text);
         }
@@ -244,6 +244,10 @@ impl PatternRegistry {
     /// Redact all detected secrets in text.
     pub fn redact(&self, text: &str) -> String {
         self.redact_cow(text).into_owned()
+    }
+
+    pub(crate) fn contains_secret(&self, bytes: &[u8]) -> bool {
+        self.prefilter.is_match(bytes)
     }
 }
 

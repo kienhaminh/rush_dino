@@ -170,10 +170,6 @@ pub enum CliSandbox {
     /// Write only inside `root` and the system temp folders, without network; the CLI starts
     /// in `root`. `root` is the turn's workspace: its Space folder, or a teammate's own folder.
     WorkspaceWrite { root: std::path::PathBuf },
-    /// No shell and no file tool of the CLI's own, not even to read: a turn from an outside
-    /// channel that has not been given full tools, whose answer goes to people the operator does
-    /// not control.
-    NoOwnTools,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

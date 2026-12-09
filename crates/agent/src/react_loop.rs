@@ -141,14 +141,6 @@ async fn drive(
     mut turns: ModelTurns<'_>,
 ) -> Result<(ChatResponse, Vec<Message>, Vec<ToolTimingRecord>)> {
     let trace = turns.trace;
-    // A turn from an outside channel keeps only the channel scope unless the operator gave that
-    // channel full tools; this is the one place every turn's tools pass through.
-    let channel_restricted = crate::channel_turn::restricted_turn(exec_ctx).await;
-    let session_ctx = if channel_restricted {
-        Arc::new(crate::channel_turn::restrict(&session_ctx))
-    } else {
-        session_ctx
-    };
     let (registry, session_ctx) = session_ctx.for_turn(&registry);
     let registry = Arc::new(registry);
     let session_ctx = Arc::new(session_ctx);
@@ -181,7 +173,6 @@ async fn drive(
             tool_events,
             tool_observer.as_ref(),
             &mut turns,
-            channel_restricted,
         )
         .await;
     }
@@ -459,7 +450,6 @@ async fn drive_cli_headless(
     tool_events: Option<&mpsc::Sender<StreamingEvent>>,
     tool_observer: Option<&crate::tool_call_metrics::ToolCallObserver>,
     turns: &mut ModelTurns<'_>,
-    channel_restricted: bool,
 ) -> Result<(ChatResponse, Vec<Message>, Vec<ToolTimingRecord>)> {
     let prepare = rushdino_common::timing::Stage::new("provider", "prepare");
     let guard = TurnGuard::new(config.repeated_tool_calls);
@@ -486,9 +476,6 @@ async fn drive_cli_headless(
     if let Some(bridge) = &bridge {
         request.mcp_bridge = Some(bridge.endpoint());
         request.cli_sandbox = cli_sandbox(exec_ctx);
-    }
-    if channel_restricted {
-        request.cli_sandbox = CliSandbox::NoOwnTools;
     }
     let call = crate::tracing::LlmCall::start(&request, crate::tracing::purpose::of_iteration(0))
         .with_context(&request, turns.trace);

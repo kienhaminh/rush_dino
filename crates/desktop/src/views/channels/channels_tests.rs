@@ -2,10 +2,9 @@ use chrono::{TimeZone as _, Utc};
 use serde_json::json;
 
 use super::model::{
-    Channel, ChannelActivity, ChannelMessage, ChannelPerson, ChannelState, ChannelTools,
-    ChannelWork, ChipTone, KindMark, NOTES_MAX_CHARS, Tone, WorkIcon, WorkLink, activity_days,
-    held_messages, notes_body, people_rows, selected_channel, state_needs_confirmation, tools_body,
-    tools_need_confirmation, work_rows,
+    Channel, ChannelActivity, ChannelMessage, ChannelPerson, ChannelState, ChannelWork, ChipTone,
+    KindMark, NOTES_MAX_CHARS, Tone, WorkIcon, WorkLink, activity_days, held_messages, notes_body,
+    people_rows, selected_channel, state_needs_confirmation, work_rows,
 };
 use crate::models::board::BoardDotTone;
 
@@ -388,35 +387,6 @@ fn blocking_asks_first_and_other_changes_do_not() {
         ChannelState::Blocked,
         ChannelState::Blocked
     ));
-}
-
-// Failure cases: an older server without the field shows a chat as having full tools, or
-// switching full tools on skips the question while turning it off asks.
-#[test]
-fn a_chat_is_restricted_unless_the_server_says_full_and_widening_asks_first() {
-    assert_eq!(group().tools, ChannelTools::Restricted);
-    let full = channel(json!({
-        "id": "c2", "platform": "telegram", "kind": "group", "title": "T", "state": "active",
-        "tools": "full",
-    }));
-    assert_eq!(full.tools, ChannelTools::Full);
-    assert!(tools_need_confirmation(
-        ChannelTools::Restricted,
-        ChannelTools::Full
-    ));
-    assert!(!tools_need_confirmation(
-        ChannelTools::Full,
-        ChannelTools::Restricted
-    ));
-    assert!(!tools_need_confirmation(
-        ChannelTools::Full,
-        ChannelTools::Full
-    ));
-    assert_eq!(tools_body(ChannelTools::Full), json!({ "tools": "full" }));
-    assert_eq!(
-        tools_body(ChannelTools::Restricted),
-        json!({ "tools": "restricted" })
-    );
 }
 
 #[test]

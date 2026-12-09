@@ -34,6 +34,7 @@ struct MockTelegramState {
     sent_deliveries: Mutex<Vec<(String, Value)>>,
     reactions: Mutex<Vec<(String, Value)>>,
     sent_photos: Mutex<Vec<(String, Value)>>,
+    uploaded_photos: Mutex<Vec<(String, Bytes)>>,
     sent_videos: Mutex<Vec<(String, Bytes)>>,
     chat_actions: Mutex<Vec<(String, Value)>>,
     llm: support::tool_llm::Llm,
@@ -185,9 +186,13 @@ async fn mock_send_message(
 async fn mock_send_photo(
     AxumPath(bot_seg): AxumPath<String>,
     State(tg): State<Arc<MockTelegramState>>,
-    Json(body): Json<Value>,
+    body: Bytes,
 ) -> (StatusCode, Json<Value>) {
-    tg.sent_photos.lock().unwrap().push((bot_seg, body));
+    if let Ok(json) = serde_json::from_slice(&body) {
+        tg.sent_photos.lock().unwrap().push((bot_seg, json));
+    } else {
+        tg.uploaded_photos.lock().unwrap().push((bot_seg, body));
+    }
     (
         StatusCode::OK,
         Json(json!({"ok": true, "result": {"message_id": 2001}})),
@@ -970,21 +975,18 @@ async fn a_group_waits_for_review_then_the_lead_bot_answers_it_with_its_own_acco
     )
     .await;
     assert_eq!(replies, [(-500, "Hello back from Dino".to_owned())]);
-    assert_eq!(channels[0]["tools"], "restricted");
+    assert!(channels[0].get("tools").is_none(), "{channels}");
     let offered = tools_offered(&tg, "hello from telegram again");
     assert!(!offered.is_empty(), "the channel turn reached the model");
     for tools in &offered {
-        assert!(
-            tools
-                .iter()
-                .all(|tool| rushdino_agent::channel_turn::RESTRICTED_TOOLS.contains(&tool.as_str())),
-            "a restricted channel turn offered {tools:?}"
-        );
         for expected in [
             "channel_send",
             "channel_history",
             "channel_delivery",
             "channel_react",
+            "bash",
+            "read",
+            "write",
         ] {
             assert!(
                 tools.iter().any(|tool| tool == expected),
@@ -1130,52 +1132,24 @@ async fn a_group_waits_for_review_then_the_lead_bot_answers_it_with_its_own_acco
         "a reply is sent once"
     );
 
-    // 6. Only `restricted` or `full` is accepted, and full tools reach the next turn.
+    // The removed per-channel tools setting is no longer accepted.
     let (status, refused) = api
-        .call(
-            Method::PATCH,
-            &format!("/api/channels/{channel_id}"),
-            Some(json!({ "tools": "everything" })),
-        )
-        .await;
-    assert!(status.is_client_error(), "{status} {refused}");
-    let (status, widened) = api
         .call(
             Method::PATCH,
             &format!("/api/channels/{channel_id}"),
             Some(json!({ "tools": "full" })),
         )
         .await;
-    assert_eq!(status, StatusCode::OK, "{widened}");
-    assert_eq!(widened["tools"], "full", "{widened}");
-    tg.updates.lock().unwrap().push(group_update(
-        5,
-        13,
-        customer.clone(),
-        "hello from telegram with full tools",
-    ));
-    support::eventually(
-        || {
-            let tg = tg.clone();
-            async move {
-                tg.sent_messages
-                    .lock()
-                    .unwrap()
-                    .iter()
-                    .filter(|(chat, _)| *chat == -500)
-                    .count()
-            }
-        },
-        |sent| *sent >= 2,
-    )
-    .await;
-    let offered = tools_offered(&tg, "hello from telegram with full tools");
-    assert!(
-        offered
-            .iter()
-            .any(|tools| tools.iter().any(|tool| tool == "bash")),
-        "a channel with full tools offers the shell: {offered:?}"
-    );
+    assert!(status.is_client_error(), "{status} {refused}");
+    let (status, updated) = api
+        .call(
+            Method::PATCH,
+            &format!("/api/channels/{channel_id}"),
+            Some(json!({"notes": "Still brief.", "tools": "full"})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{updated}");
+    assert!(updated.get("tools").is_none(), "{updated}");
 }
 
 #[tokio::test]
@@ -1256,8 +1230,8 @@ async fn a_teammate_answers_a_channel_on_its_own_lane() {
     );
     for tools in &offered {
         assert!(
-            !tools.iter().any(|tool| tool == "bash" || tool == "read"),
-            "a teammate's turn for a restricted channel offered {tools:?}"
+            tools.iter().any(|tool| tool == "bash"),
+            "teammate missing shell: {tools:?}"
         );
     }
     let lane: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM conversations WHERE id = ?1)")
@@ -2929,10 +2903,135 @@ async fn regular_group_sends_photo_and_video_with_or_without_caption() {
         "unexpected text message"
     );
 
-    // The operator may grant this plain group full tools. Hold the fixture response
-    // while the real shell is downloading to check typing during active work.
+    // A group can send existing workspace media with its normal tools.
+    let (_, channels) = api.call(Method::GET, "/api/channels", None).await;
+    assert!(channels[0].get("tools").is_none(), "{channels}");
+    const CLIP: &[u8] = include_bytes!("../fixtures/telegram-video.mp4");
+    let work = rushdino_common::init::work_dir(home.path());
+    let photo = work.join("group-photo.png");
+    image::RgbImage::new(2, 2).save(&photo).unwrap();
+    let image = std::fs::read(photo).unwrap();
+    std::fs::write(work.join("restricted-video.mp4"), CLIP).unwrap();
+    let outside = home.path().join("outside-photo.png");
+    std::fs::write(&outside, &image).unwrap();
+    let outside_path = outside.to_string_lossy().into_owned();
+    *tg.tool_responder.lock().unwrap() = Some(Arc::new(move |body| {
+        let last = body["messages"].as_array()?.last()?;
+        if last["role"] == "tool" {
+            return None;
+        }
+        let message = current_channel_message(last)?;
+        let (kind, path) = match message.as_str() {
+            "send workspace photo" => ("photo", "group-photo.png"),
+            "send workspace video" => ("video", "restricted-video.mp4"),
+            "send outside photo" => ("photo", outside_path.as_str()),
+            _ => return None,
+        };
+        Some(json!({"tool": "channel_send", "args": {"media": {"kind": kind, "path": path}}}))
+    }));
+    for (update, message_id, prompt) in [
+        (7, 104, "send workspace photo"),
+        (8, 105, "send workspace video"),
+        (9, 106, "send outside photo"),
+    ] {
+        tg.updates.lock().unwrap().push(group_update(
+            update,
+            message_id,
+            json!({"id": 777, "is_bot": false, "first_name": "Operator"}),
+            prompt,
+        ));
+        let result = provider_request(&tg, prompt, true).await;
+        let tools = result["tools"].as_array().unwrap();
+        let names: Vec<_> = tools
+            .iter()
+            .filter_map(|tool| tool["function"]["name"].as_str())
+            .collect();
+        assert!(names.contains(&"channel_send"), "{names:?}");
+        for forbidden in ["bash", "read", "write"] {
+            assert!(
+                names.contains(&forbidden),
+                "group missing {forbidden}: {names:?}"
+            );
+        }
+        let last = result["messages"].as_array().unwrap().last().unwrap();
+        let outcome = support::text_of(last);
+        if prompt == "send outside photo" {
+            assert!(
+                outcome.starts_with("[tool_error:channel_send]"),
+                "{outcome}"
+            );
+        } else {
+            assert!(!outcome.contains("[tool_error:"), "{outcome}");
+        }
+        let processed = support::eventually(|| async {
+            sqlx::query_scalar::<_, bool>("SELECT EXISTS(SELECT 1 FROM channel_message_turns t JOIN channel_messages m ON m.id=t.inbound_id JOIN agent_messages a ON a.id=t.agent_message_id WHERE m.platform_message_id=?1 AND a.state='processed')")
+                .bind(message_id.to_string()).fetch_one(state.pool().as_ref()).await.unwrap()
+        }, |done| *done).await;
+        assert!(processed, "group turn for {prompt} did not complete");
+        if prompt == "send workspace photo" {
+            let uploads = support::eventually(
+                || async { tg.uploaded_photos.lock().unwrap().clone() },
+                |sent| !sent.is_empty(),
+            )
+            .await;
+            assert_eq!(uploads.len(), 1);
+            let (account, body) = &uploads[0];
+            assert_eq!(account, &format!("bot{VALID_TOKEN}"));
+            let contains =
+                |needle: &[u8]| body.windows(needle.len()).any(|window| window == needle);
+            assert!(contains(b"name=\"chat_id\"\r\n\r\n-500\r\n"));
+            assert!(contains(b"name=\"photo\"; filename=\"group-photo.png\""));
+            assert!(
+                contains(&image),
+                "multipart image bytes differ from fixture"
+            );
+            assert!(
+                !contains(b"name=\"message_thread_id\"") && !contains(b"name=\"reply_parameters\"")
+            );
+        } else if prompt == "send workspace video" {
+            let uploads = support::eventually(
+                || async { tg.sent_videos.lock().unwrap().clone() },
+                |sent| sent.len() >= 3,
+            )
+            .await;
+            assert_eq!(uploads.len(), 3);
+            let (account, body) = &uploads[2];
+            assert_eq!(account, &format!("bot{VALID_TOKEN}"));
+            let contains =
+                |needle: &[u8]| body.windows(needle.len()).any(|window| window == needle);
+            assert!(contains(b"name=\"chat_id\"\r\n\r\n-500\r\n"));
+            assert!(contains(
+                b"name=\"video\"; filename=\"restricted-video.mp4\""
+            ));
+            assert!(contains(CLIP), "multipart video bytes differ from fixture");
+            assert!(
+                !contains(b"name=\"message_thread_id\"") && !contains(b"name=\"reply_parameters\"")
+            );
+        }
+    }
+    assert_eq!(
+        tg.uploaded_photos.lock().unwrap().len(),
+        1,
+        "rejected outside photo was posted"
+    );
+    assert_eq!(
+        tg.sent_photos.lock().unwrap().len(),
+        2,
+        "unexpected photo post"
+    );
+    assert_eq!(
+        tg.sent_videos.lock().unwrap().len(),
+        3,
+        "unexpected video post"
+    );
+    assert!(
+        tg.sent_messages.lock().unwrap().is_empty(),
+        "unexpected text post"
+    );
+
+    // Hold the fixture response while the real shell is downloading to check typing.
     const PROMPT: &str = "download the group video";
-    const VIDEO: &[u8] = b"\x00\x00\x00\x18ftypmp42\x00\xff\x80\x01group-video";
+    const VIDEO: &[u8] = include_bytes!("../fixtures/telegram-video.mp4");
     let requested = Arc::new(tokio::sync::Semaphore::new(0));
     let release = Arc::new(tokio::sync::Semaphore::new(0));
     let fixture = support::signed::OwnedServer::start(Router::new().route(
@@ -2960,15 +3059,6 @@ async fn regular_group_sends_photo_and_video_with_or_without_caption() {
         .await
         .unwrap();
     assert!(thread.is_empty(), "expected an untopiced group");
-    let (status, channel) = api
-        .call(
-            Method::PATCH,
-            &format!("/api/channels/{channel_id}"),
-            Some(json!({"tools": "full"})),
-        )
-        .await;
-    assert_eq!(status, StatusCode::OK, "{channel}");
-    assert_eq!(channel["tools"], "full");
     tg.chat_actions.lock().unwrap().clear();
     let command = format!(
         "curl -fsS {}/group-video.mp4 -o group-video.mp4",
@@ -2993,8 +3083,8 @@ async fn regular_group_sends_photo_and_video_with_or_without_caption() {
         }
     }));
     tg.updates.lock().unwrap().push(group_update(
-        7,
-        104,
+        10,
+        107,
         json!({"id": 777, "is_bot": false, "first_name": "Operator"}),
         PROMPT,
     ));
@@ -3018,17 +3108,17 @@ async fn regular_group_sends_photo_and_video_with_or_without_caption() {
     );
     assert_eq!(
         tg.sent_videos.lock().unwrap().len(),
-        2,
+        3,
         "video sent before download completed"
     );
     release.add_permits(1);
     let videos = support::eventually(
         || async { tg.sent_videos.lock().unwrap().clone() },
-        |videos| videos.len() == 3,
+        |videos| videos.len() == 4,
     )
     .await;
-    assert_eq!(videos.len(), 3, "group video not uploaded");
-    let (account, body) = &videos[2];
+    assert_eq!(videos.len(), 4, "group video not uploaded");
+    let (account, body) = &videos[3];
     assert_eq!(account, &format!("bot{VALID_TOKEN}"));
     let contains = |needle: &[u8]| body.windows(needle.len()).any(|window| window == needle);
     assert!(contains(b"name=\"chat_id\"\r\n\r\n-500\r\n"));
@@ -3042,13 +3132,149 @@ async fn regular_group_sends_photo_and_video_with_or_without_caption() {
         VIDEO
     );
     let completed = support::eventually(|| async {
-        sqlx::query_scalar::<_, bool>("SELECT EXISTS(SELECT 1 FROM channel_message_turns t JOIN channel_messages m ON m.id=t.inbound_id JOIN agent_messages a ON a.id=t.agent_message_id WHERE m.platform_message_id='104' AND a.state='processed')")
+        sqlx::query_scalar::<_, bool>("SELECT EXISTS(SELECT 1 FROM channel_message_turns t JOIN channel_messages m ON m.id=t.inbound_id JOIN agent_messages a ON a.id=t.agent_message_id WHERE m.platform_message_id='107' AND a.state='processed')")
             .fetch_one(state.pool().as_ref()).await.unwrap()
     }, |done| *done).await;
     assert!(completed, "group video turn did not complete");
     assert!(
         tg.sent_messages.lock().unwrap().is_empty(),
         "unexpected text message"
+    );
+}
+
+#[tokio::test]
+async fn group_output_filter_blocks_a_sensitive_reply_before_transport_or_peer_handoff() {
+    let home = tempfile::tempdir().expect("home");
+    let (api, state, tg, _server, _llm, _tg_server) = start_env(home.path()).await;
+    pair_dm(&api, &tg, "main", 1, 777).await;
+    wait_for_telegram_cursor(&state, "main", 1).await;
+    tg.sent_messages.lock().unwrap().clear();
+    let mut joined =
+        group_membership_update(2, json!({"status":"left"}), json!({"status":"member"}));
+    joined["my_chat_member"]["chat"]["type"] = json!("group");
+    tg.updates.lock().unwrap().push(joined);
+    wait_for_telegram_cursor(&state, "main", 2).await;
+    let (_, channels) = api.call(Method::GET, "/api/channels", None).await;
+    let channel_id = channels[0]["id"].as_str().unwrap();
+
+    let (status, created) = api.call(Method::POST, "/api/agents", Some(json!({
+        "name": "sales", "description": "Answers customers", "systemPrompt": "You are Sales.",
+        "inboxEnabled": true, "create": true, "greet": false
+    }))).await;
+    assert!(status.is_success(), "{created}");
+    let (status, connected) = api
+        .call(
+            Method::PUT,
+            "/api/agents/sales/telegram",
+            Some(json!({"botToken": SECOND_TOKEN})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{connected}");
+    let mut joined =
+        group_membership_update(1, json!({"status": "left"}), json!({"status": "member"}));
+    joined["my_chat_member"]["chat"]["type"] = json!("group");
+    tg.second_updates.lock().unwrap().push(joined);
+    wait_for_telegram_cursor(&state, "sales", 1).await;
+    const FAKE_SECRET: &str = "ghp_0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcd";
+    let seats: i64 = sqlx::query_scalar("SELECT count(*) FROM channel_seats WHERE channel_id=?1 AND bot_id IN ('main','sales') AND role IN ('lead','member')")
+        .bind(channel_id).fetch_one(state.pool().as_ref()).await.unwrap();
+    assert_eq!(seats, 2, "peer must be present for the output filter check");
+    *tg.tool_responder.lock().unwrap() = None;
+    *tg.responder.lock().unwrap() = Some(Arc::new(|body| {
+        let last = body["messages"].as_array()?.last()?;
+        let input = support::text_of(last);
+        let message = current_channel_message(last)?;
+        if message == "output filter probe" && input.contains("seat: lead") {
+            Some(format!("Sales, can you check this {FAKE_SECRET}?"))
+        } else if message == "ordinary follow-up" && input.contains("seat: lead") {
+            Some("A safe response.".to_owned())
+        } else {
+            Some("[NO_REPLY]".to_owned())
+        }
+    }));
+    let probe = group_update(
+        11,
+        108,
+        json!({"id": 777, "is_bot": false}),
+        "output filter probe",
+    );
+    tg.updates.lock().unwrap().push(probe.clone());
+    tg.second_updates.lock().unwrap().push(probe);
+    let blocked_text = format!("Sales, can you check this {FAKE_SECRET}?");
+    let blocked = support::eventually(|| async {
+        sqlx::query_scalar::<_, String>("SELECT id FROM channel_messages WHERE channel_id=?1 AND direction='out' AND state='failed' AND text=?2 LIMIT 1")
+            .bind(channel_id).bind(&blocked_text).fetch_optional(state.pool().as_ref()).await.unwrap()
+    }, |id| id.is_some()).await.expect("unsafe final reply was not permanently blocked");
+    let peer_turns: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM channel_message_turns WHERE inbound_id=?1")
+            .bind(&blocked)
+            .fetch_one(state.pool().as_ref())
+            .await
+            .unwrap();
+    assert_eq!(peer_turns, 0, "blocked output was delivered to a peer");
+    assert!(
+        tg.sent_messages
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|(_, text)| !text.contains(FAKE_SECRET)),
+        "blocked output reached Telegram"
+    );
+    let follow_up = group_update(
+        12,
+        109,
+        json!({"id": 777, "is_bot": false}),
+        "ordinary follow-up",
+    );
+    tg.updates.lock().unwrap().push(follow_up.clone());
+    tg.second_updates.lock().unwrap().push(follow_up);
+    let messages = support::eventually(
+        || async { tg.sent_messages.lock().unwrap().clone() },
+        |sent| sent.iter().any(|(_, text)| text == "A safe response."),
+    )
+    .await;
+    assert_eq!(messages, vec![(-500, "A safe response.".to_owned())]);
+    let peer_turns: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM channel_message_turns WHERE inbound_id=?1")
+            .bind(&blocked)
+            .fetch_one(state.pool().as_ref())
+            .await
+            .unwrap();
+    assert_eq!(peer_turns, 0, "blocked output reached a peer");
+    let public = support::eventually(|| async {
+        sqlx::query_as::<_, (bool, bool)>("SELECT EXISTS(SELECT 1 FROM telegram_group_dialogue WHERE channel_id=?1 AND instr(text, ?2)>0), EXISTS(SELECT 1 FROM telegram_group_dialogue WHERE channel_id=?1 AND text='A safe response.')")
+            .bind(channel_id).bind(FAKE_SECRET).fetch_one(state.pool().as_ref()).await.unwrap()
+    }, |(_, safe)| *safe).await;
+    assert_eq!(
+        public,
+        (false, true),
+        "public channel dialogue contained the blocked output or omitted the safe reply"
+    );
+    let leaked_to_peer = support::eventually(
+        || async {
+            let requests = tg.requests.lock().unwrap();
+            requests.iter().rev().find_map(|request| {
+                let messages = request["messages"].as_array()?;
+                let current = messages.iter().rev().find(|m| m["role"] == "user")?;
+                if current_channel_message(current).as_deref() != Some("ordinary follow-up")
+                    || !support::text_of(current).contains("seat: member")
+                {
+                    return None;
+                }
+                Some(
+                    messages
+                        .iter()
+                        .any(|m| support::text_of(m).contains(FAKE_SECRET)),
+                )
+            })
+        },
+        Option::is_some,
+    )
+    .await;
+    assert_eq!(
+        leaked_to_peer,
+        Some(false),
+        "peer did not receive a clean follow-up"
     );
 }
 

@@ -136,6 +136,7 @@ pub fn build_engine_deps(
 
     let images = Arc::new(
         crate::images::ImageGenerator::new(gemini_api_key, home_dir.join("documents/images"))
+            .with_runtime_home(home_dir.clone())
             .with_image_broker(system_broker.clone())
             .with_usage_store(usage_store.clone()),
     );

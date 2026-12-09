@@ -1,5 +1,5 @@
 //! Image generation an agent or the operator runs with `rushdino image generate`: one image from
-//! a text prompt, saved in a pinned Space or the runtime home's `documents/images`. Auto tries OpenAI OAuth
+//! a text prompt, saved in a pinned Space, channel bot workspace, or runtime `documents/images`. Auto tries OpenAI OAuth
 //! through Codex, then Antigravity Google sign-in, then a Gemini API key when a backend is
 //! unavailable or denies auth or quota; a named backend never switches.
 use std::{
@@ -64,6 +64,7 @@ pub struct GeneratedImage {
 pub struct ImageGenerator {
     api_key: Option<String>,
     images_dir: PathBuf,
+    runtime_home: Option<PathBuf>,
     endpoint: String,
     usage_store: Option<Arc<ServiceUsageStore>>,
     image_broker: Option<SharedImageGenerator>,
@@ -78,10 +79,16 @@ impl ImageGenerator {
         Self {
             api_key,
             images_dir,
+            runtime_home: None,
             endpoint: DEFAULT_ENDPOINT.to_owned(),
             usage_store: None,
             image_broker: None,
         }
+    }
+
+    pub fn with_runtime_home(mut self, home: PathBuf) -> Self {
+        self.runtime_home = Some(home);
+        self
     }
 
     pub fn with_endpoint(mut self, endpoint: impl Into<String>) -> Self {
@@ -112,7 +119,8 @@ impl ImageGenerator {
                 message: "background sessions cannot generate images".into(),
             });
         }
-        let destination = ImageDestination::new(&self.images_dir, caller)?;
+        let destination =
+            ImageDestination::new(&self.images_dir, self.runtime_home.as_deref(), caller)?;
         let prompt = request.prompt.trim();
         if prompt.is_empty() {
             return Err(AppError::Validation("prompt is required".to_owned()));
@@ -291,7 +299,11 @@ struct ImageDestination {
 }
 
 impl ImageDestination {
-    fn new(default_root: &Path, caller: Option<&Caller>) -> Result<Self> {
+    fn new(
+        default_root: &Path,
+        runtime_home: Option<&Path>,
+        caller: Option<&Caller>,
+    ) -> Result<Self> {
         let fenced_caller = caller.filter(|caller| caller.workspace_fenced);
         let (root, mission, fenced) = if let Some(caller) = fenced_caller {
             if crate::channel_turn::channel_of_context(&caller.context()).is_some() {
@@ -309,6 +321,14 @@ impl ImageDestination {
                 .filter(|id| !id.is_empty())
                 .ok_or_else(|| AppError::Validation("Space mission is missing".into()))?;
             (PathBuf::from(root), Some(mission), true)
+        } else if let Some(caller) = caller
+            .filter(|caller| crate::channel_turn::channel_of_context(&caller.context()).is_some())
+        {
+            let home = runtime_home
+                .ok_or_else(|| AppError::Validation("image home is unavailable".into()))?;
+            let workspace = caller.workspace.as_deref().map(Path::new);
+            let root = crate::channel_turn::channel_workspace(home, &caller.actor, workspace)?;
+            (root, None, true)
         } else {
             (default_root.to_path_buf(), None, false)
         };

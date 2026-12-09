@@ -269,7 +269,7 @@ api_routes! {
     }
     "/api/channels/:id" {
         GET routes::channels::get => "Read one outside chat with its seats",
-        PATCH routes::channels::update [body crate::routes::channels::UpdateChannelRequest] => "Set an outside chat's state, notes or tools",
+        PATCH routes::channels::update [body crate::routes::channels::UpdateChannelRequest] => "Set an outside chat's state or notes",
     }
     "/api/channels/:id/messages" {
         GET routes::channels::messages => "Read an outside chat's recent messages in and out",
