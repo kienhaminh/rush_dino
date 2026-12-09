@@ -190,7 +190,7 @@ impl TypedTool for ShellExecTool {
 
     fn description(&self) -> &str {
         "Execute a bash command and return its output (exit status, stdout, stderr). \
-         Use for shell operations, running tests, git commands, build tools, and system tasks. \
+         Run your own scripts with an installed interpreter, or use shell commands for tests, git, builds, and system tasks. \
          The command starts in the workspace and runs under runtime guardrails. It runs to \
          completion and its process group is killed when it ends: start servers and watchers \
          with the `background_process` tool (`action: \"start\"`), never with `&` or `nohup`."

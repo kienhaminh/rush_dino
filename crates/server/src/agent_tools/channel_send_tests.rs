@@ -63,6 +63,38 @@ async fn queued(pool: &SqlitePool, channel: &str) -> Vec<(String, String)> {
 }
 
 #[tokio::test]
+async fn invalid_captions_do_not_queue_partial_messages() {
+    let (dir, pool) = pool_with_channels().await;
+    let tool = ChannelSendTool::new(
+        pool.clone(),
+        dir.path().into(),
+        Default::default(),
+        Default::default(),
+    );
+    for (args, reason) in [
+        (
+            json!({"caption": "missing attachment"}),
+            "requires a media attachment",
+        ),
+        (
+            json!({"caption": "one", "text": "two", "media": {"kind": "video", "file_id": "id"}}),
+            "different messages",
+        ),
+        (
+            json!({"caption": "x".repeat(1025), "media": {"kind": "photo", "file_id": "id"}}),
+            "1024",
+        ),
+    ] {
+        let err = tool
+            .execute_with_context(&channel_turn("sales", "vip"), args)
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains(reason), "{err}");
+    }
+    assert!(queued(&pool, "vip").await.is_empty());
+}
+
+#[tokio::test]
 async fn an_office_turn_posts_into_a_seated_channel() {
     let (dir, pool) = pool_with_channels().await;
     let tool = ChannelSendTool::new(

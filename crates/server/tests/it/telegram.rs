@@ -5,6 +5,7 @@ use std::{
 };
 
 use axum::{
+    body::Bytes,
     extract::{Path as AxumPath, State},
     http::StatusCode,
     routing::{get, post},
@@ -33,6 +34,7 @@ struct MockTelegramState {
     sent_deliveries: Mutex<Vec<(String, Value)>>,
     reactions: Mutex<Vec<(String, Value)>>,
     sent_photos: Mutex<Vec<(String, Value)>>,
+    sent_videos: Mutex<Vec<(String, Bytes)>>,
     chat_actions: Mutex<Vec<(String, Value)>>,
     llm: support::tool_llm::Llm,
     membership_requests: Mutex<Vec<Value>>,
@@ -192,6 +194,18 @@ async fn mock_send_photo(
     )
 }
 
+async fn mock_send_video(
+    AxumPath(bot_seg): AxumPath<String>,
+    State(tg): State<Arc<MockTelegramState>>,
+    body: Bytes,
+) -> (StatusCode, Json<Value>) {
+    tg.sent_videos.lock().unwrap().push((bot_seg, body));
+    (
+        StatusCode::OK,
+        Json(json!({"ok": true, "result": {"message_id": 2002}})),
+    )
+}
+
 async fn mock_send_chat_action(
     AxumPath(bot_seg): AxumPath<String>,
     State(tg): State<Arc<MockTelegramState>>,
@@ -345,6 +359,7 @@ async fn start_env(
         .route("/:bot/getChatMemberCount", post(mock_get_chat_member_count))
         .route("/:bot/sendMessage", post(mock_send_message))
         .route("/:bot/sendPhoto", post(mock_send_photo))
+        .route("/:bot/sendVideo", post(mock_send_video))
         .route("/:bot/sendChatAction", post(mock_send_chat_action))
         .route("/:bot/setMessageReaction", post(mock_set_message_reaction))
         .with_state(tg_state.clone());
@@ -2808,4 +2823,302 @@ async fn channel_send_photo_from_topic_and_paired_dm_uses_current_destination() 
         text_messages.is_empty(),
         "unexpected text: {text_messages:?}"
     );
+}
+
+#[tokio::test]
+async fn regular_group_sends_photo_and_video_with_or_without_caption() {
+    let home = tempfile::tempdir().expect("home");
+    let (api, state, tg, _server, _llm, _tg_server) = start_env(home.path()).await;
+    pair_dm(&api, &tg, "main", 1, 777).await;
+    wait_for_telegram_cursor(&state, "main", 1).await;
+    tg.sent_messages.lock().unwrap().clear();
+    tg.sent_deliveries.lock().unwrap().clear();
+    let mut joined =
+        group_membership_update(2, json!({"status": "left"}), json!({"status": "member"}));
+    joined["my_chat_member"]["chat"]["type"] = json!("group");
+    tg.updates.lock().unwrap().push(joined);
+    wait_for_telegram_cursor(&state, "main", 2).await;
+
+    *tg.tool_responder.lock().unwrap() = Some(Arc::new(|body| {
+        let last = body["messages"].as_array()?.last()?;
+        if last["role"] == "tool" {
+            return None;
+        }
+        let message = current_channel_message(last)?;
+        let args = match message.as_str() {
+            "photo with caption" => {
+                json!({"media": {"kind": "photo", "file_id": "photo-captioned"}, "caption": "Photo caption"})
+            }
+            "photo alone" => json!({"media": {"kind": "photo", "file_id": "photo-alone"}}),
+            "video with caption" => {
+                json!({"media": {"kind": "video", "file_id": "video-captioned"}, "text": "Video caption"})
+            }
+            "video alone" => json!({"media": {"kind": "video", "file_id": "video-alone"}}),
+            _ => return None,
+        };
+        Some(json!({"tool": "channel_send", "args": args}))
+    }));
+    *tg.responder.lock().unwrap() = Some(Arc::new(|_| Some("[NO_REPLY]".to_owned())));
+
+    for (i, prompt) in [
+        "photo with caption",
+        "photo alone",
+        "video with caption",
+        "video alone",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let message_id = 100 + i as i64;
+        tg.updates.lock().unwrap().push(group_update(
+            3 + i as i64,
+            message_id,
+            json!({"id": 777, "is_bot": false, "first_name": "Operator"}),
+            prompt,
+        ));
+        let processed = support::eventually(|| async {
+            sqlx::query_scalar::<_, bool>("SELECT EXISTS(SELECT 1 FROM channel_message_turns t JOIN channel_messages m ON m.id=t.inbound_id JOIN agent_messages a ON a.id=t.agent_message_id WHERE m.platform_message_id=?1 AND a.state='processed')")
+                .bind(message_id.to_string()).fetch_one(state.pool().as_ref()).await.unwrap()
+        }, |done| *done).await;
+        assert!(processed, "group turn for {prompt} did not complete");
+    }
+
+    let photos = support::eventually(
+        || async { tg.sent_photos.lock().unwrap().clone() },
+        |sent| sent.len() == 2,
+    )
+    .await;
+    assert_eq!(
+        photos,
+        vec![
+            (
+                format!("bot{VALID_TOKEN}"),
+                json!({"chat_id": -500, "photo": "photo-captioned", "caption": "Photo caption"})
+            ),
+            (
+                format!("bot{VALID_TOKEN}"),
+                json!({"chat_id": -500, "photo": "photo-alone"})
+            ),
+        ]
+    );
+    let videos = support::eventually(
+        || async { tg.sent_videos.lock().unwrap().clone() },
+        |sent| sent.len() == 2,
+    )
+    .await;
+    assert_eq!(videos.len(), 2);
+    let videos: Vec<_> = videos
+        .into_iter()
+        .map(|(account, body)| (account, serde_json::from_slice::<Value>(&body).unwrap()))
+        .collect();
+    assert_eq!(
+        videos,
+        vec![
+            (
+                format!("bot{VALID_TOKEN}"),
+                json!({"chat_id": -500, "video": "video-captioned", "caption": "Video caption"})
+            ),
+            (
+                format!("bot{VALID_TOKEN}"),
+                json!({"chat_id": -500, "video": "video-alone"})
+            ),
+        ]
+    );
+    assert!(
+        tg.sent_messages.lock().unwrap().is_empty(),
+        "unexpected text message"
+    );
+
+    // The operator may grant this plain group full tools. Hold the fixture response
+    // while the real shell is downloading to check typing during active work.
+    const PROMPT: &str = "download the group video";
+    const VIDEO: &[u8] = b"\x00\x00\x00\x18ftypmp42\x00\xff\x80\x01group-video";
+    let requested = Arc::new(tokio::sync::Semaphore::new(0));
+    let release = Arc::new(tokio::sync::Semaphore::new(0));
+    let fixture = support::signed::OwnedServer::start(Router::new().route(
+        "/group-video.mp4",
+        get({
+            let requested = requested.clone();
+            let release = release.clone();
+            move || {
+                let requested = requested.clone();
+                let release = release.clone();
+                async move {
+                    requested.add_permits(1);
+                    release.acquire().await.unwrap().forget();
+                    VIDEO
+                }
+            }
+        }),
+    ))
+    .await;
+    let (_, channels) = api.call(Method::GET, "/api/channels", None).await;
+    let channel_id = channels[0]["id"].as_str().unwrap();
+    let thread: String = sqlx::query_scalar("SELECT external_thread_id FROM channels WHERE id=?1")
+        .bind(channel_id)
+        .fetch_one(state.pool().as_ref())
+        .await
+        .unwrap();
+    assert!(thread.is_empty(), "expected an untopiced group");
+    let (status, channel) = api
+        .call(
+            Method::PATCH,
+            &format!("/api/channels/{channel_id}"),
+            Some(json!({"tools": "full"})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{channel}");
+    assert_eq!(channel["tools"], "full");
+    tg.chat_actions.lock().unwrap().clear();
+    let command = format!(
+        "curl -fsS {}/group-video.mp4 -o group-video.mp4",
+        fixture.base
+    );
+    *tg.tool_responder.lock().unwrap() = Some(Arc::new(move |body| {
+        let messages = body["messages"].as_array()?;
+        let current = messages.iter().rposition(|message| {
+            message["role"] == "user"
+                && current_channel_message(message).is_some_and(|text| text == PROMPT)
+        })?;
+        match messages[current + 1..]
+            .iter()
+            .filter(|message| message["role"] == "tool")
+            .count()
+        {
+            0 => Some(json!({"tool": "bash", "args": {"command": command}})),
+            1 => Some(
+                json!({"tool": "channel_send", "args": {"media": {"kind": "video", "path": "group-video.mp4"}}}),
+            ),
+            _ => None,
+        }
+    }));
+    tg.updates.lock().unwrap().push(group_update(
+        7,
+        104,
+        json!({"id": 777, "is_bot": false, "first_name": "Operator"}),
+        PROMPT,
+    ));
+    tokio::time::timeout(std::time::Duration::from_secs(5), requested.acquire())
+        .await
+        .expect("group shell did not request the fixture")
+        .unwrap()
+        .forget();
+    let expected_action = (
+        format!("bot{VALID_TOKEN}"),
+        json!({"chat_id": -500, "action": "typing"}),
+    );
+    let actions = support::eventually(
+        || async { tg.chat_actions.lock().unwrap().clone() },
+        |actions| actions.contains(&expected_action),
+    )
+    .await;
+    assert!(
+        actions.contains(&expected_action),
+        "missing group typing during download: {actions:?}"
+    );
+    assert_eq!(
+        tg.sent_videos.lock().unwrap().len(),
+        2,
+        "video sent before download completed"
+    );
+    release.add_permits(1);
+    let videos = support::eventually(
+        || async { tg.sent_videos.lock().unwrap().clone() },
+        |videos| videos.len() == 3,
+    )
+    .await;
+    assert_eq!(videos.len(), 3, "group video not uploaded");
+    let (account, body) = &videos[2];
+    assert_eq!(account, &format!("bot{VALID_TOKEN}"));
+    let contains = |needle: &[u8]| body.windows(needle.len()).any(|window| window == needle);
+    assert!(contains(b"name=\"chat_id\"\r\n\r\n-500\r\n"));
+    assert!(contains(b"name=\"video\"; filename=\"group-video.mp4\""));
+    assert!(contains(VIDEO), "multipart video bytes differ from fixture");
+    assert!(!contains(b"name=\"message_thread_id\""));
+    assert!(!contains(b"name=\"reply_parameters\""));
+    assert_eq!(
+        std::fs::read(rushdino_common::init::work_dir(home.path()).join("group-video.mp4"))
+            .unwrap(),
+        VIDEO
+    );
+    let completed = support::eventually(|| async {
+        sqlx::query_scalar::<_, bool>("SELECT EXISTS(SELECT 1 FROM channel_message_turns t JOIN channel_messages m ON m.id=t.inbound_id JOIN agent_messages a ON a.id=t.agent_message_id WHERE m.platform_message_id='104' AND a.state='processed')")
+            .fetch_one(state.pool().as_ref()).await.unwrap()
+    }, |done| *done).await;
+    assert!(completed, "group video turn did not complete");
+    assert!(
+        tg.sent_messages.lock().unwrap().is_empty(),
+        "unexpected text message"
+    );
+}
+
+#[tokio::test]
+async fn paired_dm_writes_and_runs_script_to_send_video() {
+    const PROMPT: &str = "download and send my video";
+    const VIDEO: &[u8] = b"\x00\x00\x00\x18ftypmp42\x00\xff\x80\x01video-fixture";
+    let fixture = support::signed::OwnedServer::start(
+        Router::new().route("/video.mp4", get(|| async { VIDEO })),
+    )
+    .await;
+    let home = tempfile::tempdir().expect("home");
+    let (api, state, tg, _server, _llm, _tg_server) = start_env(home.path()).await;
+    pair_dm(&api, &tg, "main", 1, 777).await;
+    wait_for_telegram_cursor(&state, "main", 1).await;
+    tg.sent_messages.lock().unwrap().clear();
+
+    let command = format!("sh fetch-video.sh '{}/video.mp4'", fixture.base);
+    *tg.tool_responder.lock().unwrap() = Some(Arc::new(move |body| {
+        let messages = body["messages"].as_array()?;
+        if !messages
+            .iter()
+            .any(|message| support::text_of(message).contains(PROMPT))
+        {
+            return None;
+        }
+        match messages
+            .iter()
+            .filter(|message| message["role"] == "tool")
+            .count()
+        {
+            0 => Some(json!({"tool": "write", "args": {
+                "path": "fetch-video.sh", "content": "#!/bin/sh\nset -eu\ncurl -fsS \"$1\" -o clip.mp4\n"
+            }})),
+            1 => Some(json!({"tool": "bash", "args": {"command": command}})),
+            2 => Some(json!({"tool": "channel_send", "args": {
+                "media": {"kind": "video", "path": "clip.mp4"}, "text": "Here is your video"
+            }})),
+            _ => None,
+        }
+    }));
+    *tg.responder.lock().unwrap() = Some(Arc::new(|_| Some("[NO_REPLY]".to_owned())));
+    push_dm(&tg, 2, 777, PROMPT);
+
+    let uploads = support::eventually(
+        || async { tg.sent_videos.lock().unwrap().clone() },
+        |uploads| !uploads.is_empty(),
+    )
+    .await;
+    assert_eq!(uploads.len(), 1, "expected one native video upload");
+    let (account, body) = &uploads[0];
+    assert_eq!(account, &format!("bot{VALID_TOKEN}"));
+    let contains = |needle: &[u8]| body.windows(needle.len()).any(|window| window == needle);
+    assert!(contains(b"name=\"chat_id\"\r\n\r\n777\r\n"));
+    assert!(contains(b"name=\"caption\"\r\n\r\nHere is your video\r\n"));
+    assert!(contains(b"name=\"video\"; filename=\"clip.mp4\""));
+    assert!(
+        contains(VIDEO),
+        "uploaded multipart body did not contain the fixture bytes"
+    );
+    assert_eq!(
+        std::fs::read(rushdino_common::init::work_dir(home.path()).join("clip.mp4")).unwrap(),
+        VIDEO
+    );
+    let completed = support::eventually(
+        || async {
+            sqlx::query_scalar::<_, bool>("SELECT EXISTS(SELECT 1 FROM runtime_runs WHERE conversation_id='telegram-dm:main:987654:777' AND state='completed')")
+                .fetch_one(state.pool().as_ref()).await.unwrap()
+        },
+        |done| *done,
+    ).await;
+    assert!(completed, "paired DM run did not complete");
 }
