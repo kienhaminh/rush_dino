@@ -49,6 +49,8 @@ pub struct AppState {
     pub(crate) channel_platforms: Arc<crate::channels::ChannelPlatformRegistry>,
     /// In-memory challenge-bound pairing store for desktop clients.
     pub(crate) pairing: Arc<PairingStore>,
+    /// Desktops that sign with their own key, and the connect codes that register them.
+    pub(crate) devices: Arc<crate::devices::DeviceRegistry>,
     /// Serializes operator-initiated release checks via `POST /api/version/check`.
     pub(crate) update_check_lock: Arc<tokio::sync::Mutex<()>>,
 }
@@ -63,6 +65,7 @@ pub(crate) struct AppStateConfig {
     pub runtime_logs: Arc<RuntimeLogStore>,
     pub pending_oauth: Arc<PendingOAuthStore>,
     pub mcp_manager: Arc<McpManager>,
+    pub devices: Arc<crate::devices::DeviceRegistry>,
 }
 
 impl AppState {
@@ -100,6 +103,7 @@ impl AppState {
             telegram,
             channel_platforms,
             pairing: Arc::new(PairingStore::default()),
+            devices: cfg.devices,
             update_check_lock: Arc::new(tokio::sync::Mutex::new(())),
         }
     }
@@ -113,6 +117,7 @@ impl AppState {
             conversations: IpRateLimiter::new(200, 200),
             pair_start: IpRateLimiter::per_minute(100, 100),
             pair_complete: IpRateLimiter::per_minute(200, 200),
+            device_register: IpRateLimiter::per_minute(100, 100),
         }));
         self
     }

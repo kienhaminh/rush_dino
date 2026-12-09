@@ -4,6 +4,8 @@ use sha2::{Digest, Sha256};
 
 use super::*;
 
+const KEY: &str = "device-public-key";
+
 fn challenge(secret: &str) -> String {
     hex::encode(Sha256::digest(secret.as_bytes()))
 }
@@ -14,7 +16,7 @@ fn challenge_bound_pairing_succeeds_once_and_rejects_replay() {
     let now = Instant::now();
     let secret = "desktop-secret-material-at-least-32-bytes";
     let started = store
-        .start_at("MacBook Pro", &challenge(secret), now)
+        .start_at("MacBook Pro", &challenge(secret), KEY, now)
         .expect("start pairing");
     assert!(started.request_id.starts_with("rdpr_"));
     assert_eq!(started.code.len(), 7);
@@ -58,7 +60,8 @@ fn challenge_bound_pairing_succeeds_once_and_rejects_replay() {
     assert_eq!(
         store.complete_at(&started.request_id, secret, now),
         Ok(CompleteOutcome::Approved {
-            device_name: "MacBook Pro".to_owned()
+            device_name: "MacBook Pro".to_owned(),
+            public_key: KEY.to_owned(),
         })
     );
 
@@ -75,7 +78,7 @@ fn deny_consumes_on_complete_and_blocks_reapproval() {
     let now = Instant::now();
     let secret = "another-desktop-secret-material-32-bytes";
     let started = store
-        .start_at("Workstation", &challenge(secret), now)
+        .start_at("Workstation", &challenge(secret), KEY, now)
         .expect("start");
 
     let decision = store.deny_at(&started.code, now).expect("deny");
@@ -102,7 +105,7 @@ fn expired_requests_cannot_be_approved_or_completed() {
     let secret = "expiry-test-secret-material-32-bytes-long";
 
     let started = store
-        .start_at("Linux Desktop", &challenge(secret), now)
+        .start_at("Linux Desktop", &challenge(secret), KEY, now)
         .expect("start");
     assert_eq!(
         store.approve_at(&started.code, now + ttl),
@@ -123,7 +126,7 @@ fn pending_limit_rejects_overflow_without_evicting_live_requests() {
     for idx in 0..MAX_PENDING_PAIRINGS {
         let secret = format!("secret-number-{idx}-padding-to-reach-32-bytes");
         let started = store
-            .start_at(&format!("Device {idx}"), &challenge(&secret), now)
+            .start_at(&format!("Device {idx}"), &challenge(&secret), KEY, now)
             .expect("within limit");
         if first.is_none() {
             first = Some((started, secret));
@@ -132,7 +135,7 @@ fn pending_limit_rejects_overflow_without_evicting_live_requests() {
 
     let overflow_secret = "overflow-secret-padding-to-reach-32-bytes";
     assert_eq!(
-        store.start_at("Overflow", &challenge(overflow_secret), now),
+        store.start_at("Overflow", &challenge(overflow_secret), KEY, now),
         Err(PairingError::TooManyPending)
     );
 
@@ -143,7 +146,8 @@ fn pending_limit_rejects_overflow_without_evicting_live_requests() {
     assert_eq!(
         store.complete_at(&first_started.request_id, &first_secret, now),
         Ok(CompleteOutcome::Approved {
-            device_name: "Device 0".to_owned()
+            device_name: "Device 0".to_owned(),
+            public_key: KEY.to_owned(),
         })
     );
 }
@@ -155,23 +159,23 @@ fn validates_inputs() {
     let valid_hash = challenge("valid-secret-material-at-least-32-bytes");
 
     assert_eq!(
-        store.start_at("   ", &valid_hash, now),
+        store.start_at("   ", &valid_hash, KEY, now),
         Err(PairingError::InvalidDeviceName)
     );
     assert_eq!(
-        store.start_at(&"a".repeat(MAX_DEVICE_NAME_LEN + 1), &valid_hash, now),
+        store.start_at(&"a".repeat(MAX_DEVICE_NAME_LEN + 1), &valid_hash, KEY, now),
         Err(PairingError::InvalidDeviceName)
     );
     assert_eq!(
-        store.start_at("Bad\nName", &valid_hash, now),
+        store.start_at("Bad\nName", &valid_hash, KEY, now),
         Err(PairingError::InvalidDeviceName)
     );
     assert_eq!(
-        store.start_at("Valid", "abcd", now),
+        store.start_at("Valid", "abcd", KEY, now),
         Err(PairingError::InvalidChallengeHash)
     );
     assert_eq!(
-        store.start_at("Valid", &"z".repeat(64), now),
+        store.start_at("Valid", &"z".repeat(64), KEY, now),
         Err(PairingError::InvalidChallengeHash)
     );
     assert_eq!(store.approve_at("ABC", now), Err(PairingError::InvalidCode));

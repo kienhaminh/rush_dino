@@ -85,6 +85,9 @@ pub async fn rate_limit_middleware(
         "/api/pair/complete" if *method == axum::http::Method::POST => {
             Some(&limiters.pair_complete)
         }
+        "/api/devices/register" if *method == axum::http::Method::POST => {
+            Some(&limiters.device_register)
+        }
         p if p.starts_with("/api/conversations") => Some(&limiters.conversations),
         _ => None,
     };

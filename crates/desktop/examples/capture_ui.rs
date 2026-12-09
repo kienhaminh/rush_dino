@@ -706,6 +706,8 @@ fn scenes() -> Vec<Scene> {
             setup_settings_general_connectors_error,
             false,
         ),
+        scene("settings_devices", setup_settings_devices, true),
+        scene("settings_devices_code", setup_settings_devices_code, false),
         scene("settings_metrics", setup_metrics, true),
         scene("settings_metrics_sparse", setup_metrics_sparse, false),
         scene("settings_metrics_empty", setup_metrics_empty, false),
@@ -2532,6 +2534,42 @@ fn setup_settings_general_devmode_end(state: &mut AppState) {
     }));
 }
 
+/// Settings › Devices on a remote server: a pairing code waiting, this desktop, another one
+/// and a revoked one.
+fn setup_settings_devices(state: &mut AppState) {
+    state.active_section = NavSection::Settings;
+    state.active_settings_section = SettingsSectionKind::Devices;
+    state.active_server = Some(ActiveServerInfo {
+        profile_id: Some("remote-1".to_owned()),
+        name: "Railway Studio".to_owned(),
+        kind: ServerKind::Remote,
+        api_url: Some("https://rushdino-cloud.tailnet.ts.net".to_owned()),
+        from_env: false,
+    });
+    let now = chrono::Utc::now().timestamp();
+    settings_snapshot::set(Some(SettingsFixture {
+        config: Some(settings_config_fixture()),
+        devices: Some(serde_json::json!({ "devices": [
+            { "id": "dev_1", "name": "Kien's MacBook Pro", "publicKey": "k1", "createdAt": now - 86_400 * 9, "lastSeenAt": now - 20, "revokedAt": null, "current": true },
+            { "id": "dev_2", "name": "Office iMac", "publicKey": "k2", "createdAt": now - 86_400 * 4, "lastSeenAt": now - 3 * 3_600, "revokedAt": null, "current": false },
+            { "id": "dev_3", "name": "Old ThinkPad", "publicKey": "k3", "createdAt": now - 86_400 * 30, "lastSeenAt": now - 86_400 * 12, "revokedAt": now - 86_400 * 2, "current": false }
+        ]})),
+        pair_requests: Some(serde_json::json!({ "requests": [
+            { "requestId": "r1", "code": "K7M-9P2", "deviceName": "Windows desktop", "expiresInSecs": 270 }
+        ]})),
+        ..Default::default()
+    }));
+}
+
+fn setup_settings_devices_code(state: &mut AppState) {
+    setup_settings_devices(state);
+    settings_snapshot::set(Some(SettingsFixture {
+        devices: Some(serde_json::json!({ "devices": [] })),
+        connect_code: Some("rdc1-eyJ1IjoiaHR0cHM6Ly9ydXNoZGluby1jbG91ZC50YWlsbmV0LnRzLm5ldCIsInQiOiJrM2o0aDVnNmY3ZDhzOWEwcTF3MmUzcjR0NSJ9".to_owned()),
+        ..Default::default()
+    }));
+}
+
 fn setup_settings_general_connectors_error(state: &mut AppState) {
     setup_settings_general(state);
     settings_snapshot::set(Some(SettingsFixture {
@@ -3343,6 +3381,10 @@ fn apply_base_fixture(state: &mut AppState) {
         uptime_secs: Some(120),
         effective_profile_id: Some("codex-prolite".to_owned()),
         runtime_unavailable_error: None,
+        service: Some("rushdino".to_owned()),
+        server_name: Some("Studio Mac".to_owned()),
+        api_version: Some(2),
+        min_client_api_version: Some(2),
     };
     state.health = Some(health.clone());
     state.server_status = ServerStatus::Ready(health);

@@ -19,6 +19,10 @@ pub struct SettingsFixture {
     pub update_status: Option<UpdateStatusSnapshot>,
     /// Keep the page scrolled to its end, to capture what lies below the fold.
     pub scroll_to_bottom: bool,
+    /// Raw `/api/devices` and `/api/pair/requests` bodies, and a connect code just made.
+    pub devices: Option<Value>,
+    pub pair_requests: Option<Value>,
+    pub connect_code: Option<String>,
 }
 
 thread_local! {

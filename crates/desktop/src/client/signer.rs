@@ -15,12 +15,17 @@ pub struct Signer;
 
 impl Signer {
     pub fn authorization(secret: &[u8], method: &str, path: &str, body: &[u8]) -> String {
+        let (timestamp, nonce) = Self::timestamp_and_nonce();
+        Self::authorization_with_params(secret, method, path, body, timestamp, &nonce)
+    }
+
+    /// The current Unix time and a fresh nonce for one signed request.
+    pub fn timestamp_and_nonce() -> (u64, String) {
         let timestamp = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_secs())
             .unwrap_or(0);
-        let nonce = uuid::Uuid::new_v4().simple().to_string();
-        Self::authorization_with_params(secret, method, path, body, timestamp, &nonce)
+        (timestamp, uuid::Uuid::new_v4().simple().to_string())
     }
 
     pub fn authorization_with_params(

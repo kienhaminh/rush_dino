@@ -16,9 +16,13 @@ fn shared_http_client() -> &'static reqwest::Client {
 
 use anyhow::{Context, Result, bail};
 
+use crate::client::credential::Credential;
 use crate::client::pairing;
 use crate::client::signer::Signer;
 use crate::models::HealthResponse;
+
+/// The API generation this desktop speaks: 2 signs remote requests with its own device key.
+pub const DESKTOP_API_VERSION: u32 = 2;
 
 const MAX_STDERR_BYTES: usize = 4096;
 const LOCAL_HEALTH_TIMEOUT: Duration = Duration::from_millis(500);
@@ -38,7 +42,7 @@ const PARENT_LIFELINE_ENV: &str = "RUSHDINO_PARENT_LIFELINE";
 #[derive(Debug)]
 pub struct BackendProcess {
     pub base_url: String,
-    pub secret_hex: String,
+    pub credential: Credential,
     child: Option<Child>,
 }
 
@@ -54,18 +58,20 @@ impl BackendProcess {
         Some((base_url, secret_hex))
     }
 
-    /// Connects to a remote or externally managed RushDino server over HTTP(S) and verifies HMAC auth.
+    /// Connects to a remote or externally managed RushDino server over HTTP(S), checks that
+    /// the two speak a common API, and verifies the credential with one signed request.
     pub async fn connect_remote(
         base_url: &str,
-        secret_hex: &str,
+        credential: Credential,
     ) -> Result<(Self, HealthResponse)> {
         let base_url = base_url.trim().trim_end_matches('/').to_owned();
         let health = Self::wait_until_remote_healthy(&base_url).await?;
-        Self::verify_remote_auth(&base_url, secret_hex).await?;
+        check_server_compat(&health, credential.is_device()).map_err(|err| anyhow::anyhow!(err))?;
+        Self::verify_remote_auth(&base_url, &credential).await?;
         Ok((
             Self {
                 base_url,
-                secret_hex: secret_hex.to_owned(),
+                credential,
                 child: None,
             },
             health,
@@ -88,9 +94,11 @@ impl BackendProcess {
             spawn_stderr_collector(stderr, Arc::clone(&stderr_tail));
         }
 
+        let credential =
+            Credential::operator_hex(&secret_hex).map_err(|err| anyhow::anyhow!(err))?;
         let mut process = Self {
             base_url: base_url.clone(),
-            secret_hex,
+            credential,
             child: Some(child),
         };
 
@@ -206,10 +214,9 @@ impl BackendProcess {
         bail!("{last_err}")
     }
 
-    async fn verify_remote_auth(base_url: &str, secret_hex: &str) -> Result<()> {
+    async fn verify_remote_auth(base_url: &str, credential: &Credential) -> Result<()> {
         let client = shared_http_client();
-        let key = Signer::decode_hex(secret_hex).map_err(|err| anyhow::anyhow!(err))?;
-        let auth = Signer::authorization(&key, "GET", "/api/config", b"");
+        let auth = credential.authorization("GET", "/api/config", b"");
         let resp = client
             .get(format!("{base_url}/api/config"))
             .timeout(Duration::from_secs(5))
@@ -334,6 +341,24 @@ impl BackendProcess {
 
         bail!("rushdino binary not found (set RUSHDINO_SERVER_BIN)")
     }
+}
+
+/// Refuses a server that needs a newer desktop, and a server from before device keys when this
+/// desktop signs with one.
+pub fn check_server_compat(health: &HealthResponse, uses_device_key: bool) -> Result<(), String> {
+    if health
+        .min_client_api_version
+        .is_some_and(|min| min > DESKTOP_API_VERSION)
+    {
+        return Err(
+            "This server needs a newer RushDino Desktop. Update the app, then connect again."
+                .to_owned(),
+        );
+    }
+    if uses_device_key && health.api_version.unwrap_or(1) < 2 {
+        return Err("This server runs an older RushDino that does not know device keys. Update RushDino on the server (rushdino update), then connect again.".to_owned());
+    }
+    Ok(())
 }
 
 impl Drop for BackendProcess {

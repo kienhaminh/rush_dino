@@ -665,15 +665,25 @@ if [[ "$SERVER_MODE" == "true" ]]; then
   as_service_user "${install_dir}/rushdino" start || error "rushdino start failed (see above)."
   wait_healthy
 
-  approve_cmd="rushdino pair approve <CODE>"
   echo -e "\n${DIM}========================================${NC}"
   echo -e "🚀 ${GREEN}${BOLD}RushDino server is running!${NC}"
   if [[ "$SERVER_TAILSCALE" == "true" ]]; then
     name="$(tailnet_name)"
+    url_args=()
+    [[ -n "$name" ]] && url_args=(--url "https://${name}")
+    # A one-time code the desktop pastes; the terminal never shows the operator secret.
+    connect_code="$(as_service_user "${install_dir}/rushdino" connect-code "${url_args[@]}" --json 2>/dev/null \
+      | sed -n 's/.*"code":"\([^"]*\)".*/\1/p')"
     echo -e "🌐 Address: ${BLUE}https://${name:-<this machine>.<tailnet>.ts.net}${NC}"
-    echo -e "\n${BOLD}Connect RushDino Desktop:${NC}"
-    echo -e "  1. On a computer in the same tailnet, open RushDino Desktop and add this address."
-    echo -e "  2. The app shows a code; approve it here: ${YELLOW}${approve_cmd}${NC}"
+    echo -e "\n${BOLD}Connect RushDino Desktop${NC} (on a computer in the same tailnet):"
+    if [[ -n "$connect_code" ]]; then
+      echo -e "  Add server, then paste this one-time code (valid 15 minutes):"
+      echo -e "\n    ${YELLOW}${BOLD}${connect_code}${NC}\n"
+      echo -e "  Another desktop later: ${YELLOW}rushdino connect-code${NC}"
+    else
+      echo -e "  Add this address in the app; it shows a code to approve here:"
+      echo -e "  ${YELLOW}rushdino pair approve <CODE>${NC}"
+    fi
   else
     echo -e "🔒 The API listens on 127.0.0.1:${RUSHDINO_PORT} only."
     echo -e "  Put an HTTPS reverse proxy in front of it, or rerun with Tailscale."

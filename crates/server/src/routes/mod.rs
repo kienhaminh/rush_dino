@@ -7,6 +7,7 @@ pub mod chat;
 pub(crate) mod common;
 pub mod config;
 pub mod conversations;
+pub mod devices;
 pub mod dictation;
 pub mod dreams;
 pub mod event_triggers;

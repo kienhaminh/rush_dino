@@ -251,6 +251,17 @@ pub struct HealthResponse {
     pub effective_profile_id: Option<String>,
     #[serde(default, alias = "runtime_unavailable_error")]
     pub runtime_unavailable_error: Option<String>,
+    /// `rushdino` on RushDino servers; finding servers on the tailnet looks for it.
+    #[serde(default)]
+    pub service: Option<String>,
+    #[serde(default, alias = "server_name")]
+    pub server_name: Option<String>,
+    /// The API generation the server speaks; servers from before device keys send none (1).
+    #[serde(default, alias = "api_version")]
+    pub api_version: Option<u32>,
+    /// The oldest desktop API generation the server still accepts.
+    #[serde(default, alias = "min_client_api_version")]
+    pub min_client_api_version: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

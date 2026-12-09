@@ -1,5 +1,6 @@
 pub mod auth_hmac;
 pub mod confinement;
+pub mod device_auth;
 pub mod glob;
 pub mod guardrail;
 #[cfg(target_os = "linux")]

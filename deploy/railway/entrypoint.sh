@@ -123,11 +123,15 @@ case "${TAILSCALE_ENABLED}" in
     else
       echo "RushDino private API ready on Tailscale host '${TS_HOSTNAME}'"
     fi
-    echo "Pair from RushDino Desktop, then approve via: railway ssh -- rushdino pair approve <CODE>"
+    if [ -n "${RUSHDINO_SETUP_CODE:-}" ]; then
+      echo "Connect RushDino Desktop: paste the RUSHDINO_SETUP_CODE value from your service's Variables as the connect code and enter this address (the code works once; later ones: rushdino connect-code)."
+    else
+      echo "Connect RushDino Desktop with a one-time code: railway ssh -- rushdino connect-code (or docker exec <container> rushdino connect-code)"
+    fi
     ;;
   false|0)
     echo "Tailscale disabled (TAILSCALE_ENABLED=${TAILSCALE_ENABLED}); listening on http://${RUSHDINO_HOST:-127.0.0.1}:${RUSHDINO_PORT}"
-    echo "Approve desktop pairing via: docker exec <container> rushdino pair approve <CODE> (Railway: railway ssh -- rushdino pair approve <CODE>)"
+    echo "Connect a desktop with a one-time code: docker exec <container> rushdino connect-code --url <address> (Railway: railway ssh -- rushdino connect-code --url <address>)"
     ;;
   *)
     echo "invalid TAILSCALE_ENABLED='${TAILSCALE_ENABLED}'; expected true, false, 1, or 0" >&2

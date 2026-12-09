@@ -1,8 +1,9 @@
 //! Challenge-bound, desktop-initiated pairing store.
 //!
 //! Desktop generates a `request_secret` in memory and submits `sha256(request_secret)` as
-//! `challenge_hash`. The server returns a non-secret verification code that the operator approves
-//! locally; only the desktop holding `request_secret` can complete the exchange over Tailscale TLS.
+//! `challenge_hash`, with the public key of its device key. The server returns a non-secret
+//! verification code that the operator approves; only the desktop holding `request_secret` can
+//! complete the exchange over Tailscale TLS, which registers that public key.
 
 use std::{
     sync::Mutex,
@@ -68,7 +69,10 @@ pub struct PairingDecision {
 pub enum CompleteOutcome {
     Pending,
     Denied,
-    Approved { device_name: String },
+    Approved {
+        device_name: String,
+        public_key: String,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -84,6 +88,7 @@ struct PendingPairing {
     code_display: String,
     device_name: String,
     challenge_hash: [u8; 32],
+    public_key: String,
     state: PairingState,
     expires_at: Instant,
 }
@@ -108,18 +113,21 @@ impl PairingStore {
         }
     }
 
+    /// `public_key` is what approving registers; the caller has checked it is a device key.
     pub fn start(
         &self,
         device_name: &str,
         challenge_hash_hex: &str,
+        public_key: &str,
     ) -> Result<StartedPairing, PairingError> {
-        self.start_at(device_name, challenge_hash_hex, Instant::now())
+        self.start_at(device_name, challenge_hash_hex, public_key, Instant::now())
     }
 
     pub fn start_at(
         &self,
         device_name: &str,
         challenge_hash_hex: &str,
+        public_key: &str,
         now: Instant,
     ) -> Result<StartedPairing, PairingError> {
         let device_name = validate_device_name(device_name)?;
@@ -145,6 +153,7 @@ impl PairingStore {
             code_display: code_display.clone(),
             device_name,
             challenge_hash,
+            public_key: public_key.to_owned(),
             state: PairingState::Pending,
             expires_at,
         });
@@ -263,6 +272,7 @@ impl PairingStore {
                 let entry = entries.remove(idx);
                 Ok(CompleteOutcome::Approved {
                     device_name: entry.device_name,
+                    public_key: entry.public_key,
                 })
             }
         }

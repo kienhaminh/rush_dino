@@ -146,6 +146,22 @@ api_routes! {
     "/api/pair/deny" {
         POST routes::pair::deny [body crate::routes::pair::PairCodeRequest] => "Deny a pending desktop pairing code",
     }
+    "/api/devices/register" {
+        POST routes::devices::register_with_code [body crate::routes::devices::RegisterWithCodeRequest] => "Register a desktop's device key with a one-time connect code",
+    }
+    "/api/devices" {
+        GET routes::devices::list => "List the desktops registered with their own key",
+        POST routes::devices::register [body crate::routes::devices::RegisterDeviceRequest] => "Register a device key for the signed-in operator",
+    }
+    "/api/devices/connect-codes" {
+        POST routes::devices::create_connect_code [body crate::routes::common::EmptyBody] => "Make a one-time connect code for one more desktop",
+    }
+    "/api/devices/:id" {
+        PATCH routes::devices::rename [body crate::routes::devices::RenameDeviceRequest] => "Rename a registered desktop",
+    }
+    "/api/devices/:id/revoke" {
+        POST routes::devices::revoke [body crate::routes::common::EmptyBody] => "Revoke a desktop's key",
+    }
     "/api/system/thinking-level" {
         PATCH routes::system::patch_thinking_level => "Set the thinking level",
     }

@@ -5,17 +5,23 @@
 //! - an unauthenticated caller lists, approves, or denies pairing requests;
 //! - a peer on the same tailnet completes someone else's pairing without `request_secret`;
 //! - a completed or denied pairing request can be replayed;
-//! - `/api/pair/start` ignores its strict per-IP rate limit.
+//! - `/api/pair/start` ignores its strict per-IP rate limit;
+//! - pairing hands out the operator secret instead of registering the desktop's own key;
+//! - a desktop from before device keys starts a pairing that cannot finish.
 use std::sync::Arc;
 
+use ed25519_dalek::SigningKey;
 use reqwest::{Method, StatusCode};
 use rushdino_common::{db, init, AppConfig, CredentialsConfig};
+use rushdino_security::device_auth;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
 use crate::support::signed::{OwnedServer, Signed};
 
-async fn serve_home(home: &std::path::Path) -> (OwnedServer, rushdino_server::AppState, String) {
+pub(crate) async fn serve_home(
+    home: &std::path::Path,
+) -> (OwnedServer, rushdino_server::AppState, String) {
     init::ensure_rushdino_dir_at(home).expect("init home");
     let mut config = AppConfig::load_from_path(&home.join("config.toml")).expect("config");
     config.data_dir = home.to_path_buf();
@@ -46,6 +52,37 @@ async fn serve_home(home: &std::path::Path) -> (OwnedServer, rushdino_server::Ap
 
 fn sha256_hex(secret: &str) -> String {
     hex::encode(Sha256::digest(secret.as_bytes()))
+}
+
+pub(crate) fn device_key(seed: u8) -> (SigningKey, String) {
+    let key = SigningKey::from_bytes(&[seed; 32]);
+    let public = device_auth::encode_public_key(&key.verifying_key());
+    (key, public)
+}
+
+/// A GET signed by a device key, as RushDino Desktop sends it.
+pub(crate) async fn device_get(
+    base: &str,
+    key: &SigningKey,
+    device_id: &str,
+    path: &str,
+) -> StatusCode {
+    let auth = device_auth::device_authorization(
+        key,
+        device_id,
+        "GET",
+        path,
+        b"",
+        rushdino_common::time::unix_secs(),
+        &uuid::Uuid::new_v4().simple().to_string(),
+    );
+    reqwest::Client::new()
+        .get(format!("{base}{path}"))
+        .header("authorization", auth)
+        .send()
+        .await
+        .expect("device request")
+        .status()
 }
 
 #[tokio::test]
@@ -135,11 +172,28 @@ async fn desktop_challenge_bound_pairing_handshake_and_deny_and_rate_limit() {
     let api = Signed::new(server.base.clone(), &secret);
 
     let request_secret = "desktop-generated-ephemeral-secret-32-bytes";
+    let (desktop_key, desktop_public) = device_key(3);
+
+    // A desktop from before device keys is told to update instead of getting the secret later.
+    let old_desktop = client
+        .post(format!("{}/api/pair/start", server.base))
+        .json(&json!({
+            "deviceName": "Old Desktop",
+            "challengeHash": sha256_hex(request_secret),
+        }))
+        .send()
+        .await
+        .expect("old desktop start");
+    assert_eq!(old_desktop.status(), StatusCode::BAD_REQUEST);
+    let old_body: Value = old_desktop.json().await.unwrap();
+    assert_eq!(old_body["code"], "desktop_update_required");
+
     let start_resp = client
         .post(format!("{}/api/pair/start", server.base))
         .json(&json!({
             "deviceName": "My MacBook",
             "challengeHash": sha256_hex(request_secret),
+            "publicKey": desktop_public,
         }))
         .send()
         .await
@@ -201,7 +255,7 @@ async fn desktop_challenge_bound_pairing_handshake_and_deny_and_rate_limit() {
     assert_eq!(thief_body["code"], "pairing_unauthorized");
     assert_eq!(thief_body["retryable"], false);
 
-    // Real desktop completes and receives the operator credential once.
+    // The real desktop completes once: its own key is registered, no secret is handed out.
     let complete_resp = client
         .post(format!("{}/api/pair/complete", server.base))
         .json(&json!({
@@ -214,11 +268,11 @@ async fn desktop_challenge_bound_pairing_handshake_and_deny_and_rate_limit() {
     assert_eq!(complete_resp.status(), StatusCode::OK);
     let complete_body: Value = complete_resp.json().await.unwrap();
     assert_eq!(complete_body["status"], "approved");
-    let paired_secret = complete_body["apiSecret"]
+    assert!(complete_body.get("apiSecret").is_none(), "{complete_body}");
+    let device_id = complete_body["deviceId"]
         .as_str()
-        .expect("apiSecret")
+        .expect("deviceId")
         .to_owned();
-    assert!(!paired_secret.is_empty());
 
     // Replay of complete fails.
     let replay_resp = client
@@ -232,10 +286,15 @@ async fn desktop_challenge_bound_pairing_handshake_and_deny_and_rate_limit() {
         .expect("replay complete");
     assert_eq!(replay_resp.status(), StatusCode::UNAUTHORIZED);
 
-    // The issued credential signs normal operator requests.
-    let paired_client = Signed::new(server.base.clone(), &paired_secret);
-    let (cfg_status, _) = paired_client.call(Method::GET, "/api/config", None).await;
-    assert_eq!(cfg_status, StatusCode::OK);
+    // The registered key signs normal operator requests; another key under its id does not.
+    assert_eq!(
+        device_get(&server.base, &desktop_key, &device_id, "/api/config").await,
+        StatusCode::OK
+    );
+    assert_eq!(
+        device_get(&server.base, &device_key(4).0, &device_id, "/api/config").await,
+        StatusCode::UNAUTHORIZED
+    );
 
     // Deny flow: start -> deny -> complete returns 403 -> replay returns 401.
     let deny_secret = "deny-flow-desktop-secret-at-least-32-bytes";
@@ -244,6 +303,7 @@ async fn desktop_challenge_bound_pairing_handshake_and_deny_and_rate_limit() {
         .json(&json!({
             "deviceName": "Unknown Box",
             "challengeHash": sha256_hex(deny_secret),
+            "publicKey": device_key(5).1,
         }))
         .send()
         .await
@@ -293,6 +353,7 @@ async fn desktop_challenge_bound_pairing_handshake_and_deny_and_rate_limit() {
             .json(&json!({
                 "deviceName": format!("Flood {idx}"),
                 "challengeHash": sha256_hex(&format!("flood-secret-{idx}-padding-to-32-bytes")),
+                "publicKey": device_key(6).1,
             }))
             .send()
             .await

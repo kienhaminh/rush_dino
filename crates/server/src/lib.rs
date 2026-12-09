@@ -22,6 +22,7 @@ mod codex_oauth;
 mod config_service;
 mod config_store;
 mod conversation_updates;
+mod devices;
 mod dream_schedule;
 mod gateway_catalog;
 mod host_metrics;

@@ -133,11 +133,17 @@ A RushDino management operation whose execution owner retains its intent and unr
 **Background process**:
 A long-running shell command (a dev server, a watcher, a long test run) the server keeps after the `bash` call that started it. See [Background processes](features/tools-and-commands.md#background-processes).
 
+**Connect code**:
+A one-time `rdc1-…` code carrying a remote server's address and a random token; pasted into the desktop app, it registers that desktop's device key. Made by `rushdino connect-code`, by Settings › Devices, or set as `RUSHDINO_SETUP_CODE`. See [Remote hosting and pairing](features/operations.md#remote-hosting-and-pairing).
+
+**Device key**:
+The Ed25519 key a desktop app makes for one remote server and keeps in the OS keychain; the server knows the desktop by its public half and can revoke it alone.
+
 **Pairing code**:
-A short-lived, non-secret verification code shown inside the desktop app during a challenge-bound pairing request and approved on the server (`rushdino pair approve`) so the desktop app receives its operator credential directly over Tailscale HTTPS into the OS keychain without exposing any secret to logs, terminals, or browsers.
+A short-lived, non-secret verification code shown inside the desktop app during a challenge-bound pairing request and approved on the server (`rushdino pair approve`) or on a connected desktop; approval registers the desktop's device key without exposing any secret to logs, terminals, or browsers.
 
 **Server profile**:
-A saved desktop connection target — either a remote RushDino server reached over Tailscale or a local managed server — keeping its endpoint in desktop config and its API secret in the OS keychain.
+A saved desktop connection target — either a remote RushDino server reached over Tailscale or a local managed server — keeping its endpoint in desktop config and its device key (or, for profiles from before device keys, the API secret) in the OS keychain.
 
 **Run**:
 One tracked/traced execution: an agent request or delegation. This is the meaning used by runtime runs, and `/api/runs`.

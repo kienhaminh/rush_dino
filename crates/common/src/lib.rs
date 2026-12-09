@@ -1,5 +1,6 @@
 pub mod asset_sync;
 pub mod config;
+pub mod connect_code;
 pub mod db;
 pub mod digest;
 pub mod error;

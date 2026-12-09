@@ -164,6 +164,14 @@ impl ServerServices {
                 .await;
         }
 
+        let devices = Arc::new(crate::devices::DeviceRegistry::load(runtime_state.pool()).await?);
+        if let Some(code) = std::env::var(crate::devices::SETUP_CODE_ENV)
+            .ok()
+            .filter(|code| !code.trim().is_empty())
+        {
+            devices.accept_setup_code(&code).await?;
+        }
+
         let state = AppState::new(AppStateConfig {
             runtime: runtime_state.clone(),
             operator,
@@ -173,6 +181,7 @@ impl ServerServices {
             runtime_logs: runtime_logs.clone(),
             pending_oauth,
             mcp_manager: mcp_manager.clone(),
+            devices,
         });
 
         // Spawn non-critical startup work under the app worker supervisor.

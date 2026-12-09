@@ -116,7 +116,7 @@ impl NonceCache {
     }
 
     /// Atomically remembers a verified request, refusing replays and saturation.
-    fn check_and_insert(&self, nonce: &str) -> Result<(), AuthError> {
+    pub(crate) fn check_and_insert(&self, nonce: &str) -> Result<(), AuthError> {
         let digest: [u8; 32] = Sha256::digest(nonce.as_bytes()).into();
         let mut cache = self.inner.lock().expect("nonce cache lock poisoned");
         let now = Instant::now();
