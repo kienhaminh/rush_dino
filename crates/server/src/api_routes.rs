@@ -420,6 +420,18 @@ api_routes! {
         GET routes::spaces::list_spaces => "List Spaces",
         POST routes::spaces::add_space [body crate::routes::spaces::AddSpaceRequest] => "Add a local folder as a Space",
     }
+    "/api/uploads" {
+        POST routes::uploads::start [body crate::uploads::StartUploadRequest] => "Start sending files from a desktop to a chat's uploads folder or a Space",
+    }
+    "/api/uploads/:id" {
+        DELETE routes::uploads::cancel => "Cancel an upload and drop what arrived",
+    }
+    "/api/uploads/:id/files/:index/:offset" {
+        PUT routes::uploads::write_piece => "Send one piece of an uploaded file",
+    }
+    "/api/uploads/:id/finish" {
+        POST routes::uploads::finish => "Put an upload's files in place once every piece arrived",
+    }
     "/api/spaces/browse" {
         GET routes::spaces::browse_folders => "Browse folders on the machine when adding a Space",
     }
@@ -434,6 +446,9 @@ api_routes! {
     "/api/spaces/:id/file" {
         GET routes::spaces::read_file => "Read one file of a Space",
         PUT routes::spaces::write_file [body crate::routes::spaces::WriteFileRequest] => "Write one text file of a Space",
+    }
+    "/api/spaces/:id/download" {
+        GET routes::spaces::download_file => "Download one file of a Space as it is",
     }
     "/api/spaces/:id/folders" {
         POST routes::spaces::create_folder [body crate::routes::spaces::CreateFolderRequest] => "Make a folder in a Space",
@@ -486,6 +501,19 @@ api_routes! {
     }
     "/api/providers/clis/refresh" {
         POST routes::providers::refresh_cli_providers => "Re-probe local provider CLIs and refresh their subscription quotas",
+    }
+    "/api/providers/clis/:cli/install" {
+        POST routes::providers::cli_setup::install => "Install a coding agent CLI on the server's machine with its vendor's install script",
+    }
+    "/api/providers/clis/:cli/sign-in" {
+        POST routes::providers::cli_setup::sign_in => "Start a coding agent CLI's sign-in on the server's machine and read the page to open",
+    }
+    "/api/providers/clis/setup/:id" {
+        GET routes::providers::cli_setup::session => "Read how a CLI install or sign-in is going",
+        DELETE routes::providers::cli_setup::cancel => "Stop a CLI install or sign-in",
+    }
+    "/api/providers/clis/setup/:id/code" {
+        POST routes::providers::cli_setup::send_code [body crate::cli_setup::SendCodeBody] => "Pass the code a sign-in page showed to the CLI waiting for it",
     }
     "/api/providers/:profile_id/connect-oauth/start" {
         POST routes::providers::connect_profile_oauth_start => "Start OAuth for a provider profile",

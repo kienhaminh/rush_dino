@@ -4,6 +4,7 @@
 mod folder_browser;
 mod load;
 mod overview;
+mod server_folders;
 
 use std::collections::HashSet;
 
@@ -177,6 +178,11 @@ impl SpacesView {
     }
 
     fn add_space(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.app_state.read(cx).server_is_remote() {
+            // This computer's picker cannot see the server's disk.
+            server_folders::open_server_folder_picker(self.app_state.clone(), window, cx);
+            return;
+        }
         let paths = cx.prompt_for_paths(PathPromptOptions {
             files: false,
             directories: true,
@@ -373,6 +379,8 @@ impl SpacesView {
                 let folder = space.path.clone();
                 let missing = state.spaces.tree_folder_missing(&space.id);
                 let managed = space.managed;
+                // A Space on a server elsewhere has no folder on this computer to show.
+                let remote = state.server_is_remote();
                 let app_state = self.app_state.clone();
                 h_flex()
                     .id(SharedString::from(format!("space-row-{}", space.id)))
@@ -409,7 +417,7 @@ impl SpacesView {
                         let app_state = app_state.clone();
                         let remove_id = remove_id.clone();
                         let name = space_name.clone();
-                        menu.when(!missing && !managed, |menu| {
+                        menu.when(!missing && !managed && !remote, |menu| {
                             menu.item(PopupMenuItem::new("Show in Finder").on_click(
                                 move |_, _, _| {
                                     let _ = open::that(&folder);

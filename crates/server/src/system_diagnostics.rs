@@ -34,6 +34,38 @@ pub struct SystemSummaryResponse {
     pub conversations: ConversationSummaryView,
     pub incidents: Vec<IncidentView>,
     pub agent_config: Option<AgentConfigView>,
+    pub host: HostView,
+}
+
+/// The machine the server runs on, for a desktop that may be elsewhere.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HostView {
+    pub name: String,
+    pub os: String,
+    pub arch: String,
+    pub version: String,
+    /// `Railway` or `Docker` when the server runs in one; `None` on a plain machine.
+    pub platform: Option<String>,
+}
+
+impl HostView {
+    pub fn current() -> Self {
+        let platform = if std::env::var_os("RAILWAY_ENVIRONMENT").is_some() {
+            Some("Railway")
+        } else if std::path::Path::new("/.dockerenv").exists() {
+            Some("Docker")
+        } else {
+            None
+        };
+        Self {
+            name: crate::devices::server_display_name(),
+            os: std::env::consts::OS.to_owned(),
+            arch: std::env::consts::ARCH.to_owned(),
+            version: env!("CARGO_PKG_VERSION").to_owned(),
+            platform: platform.map(str::to_owned),
+        }
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -231,6 +263,7 @@ pub(crate) async fn system_summary(state: &AppState) -> Result<SystemSummaryResp
                 max_context_tokens: cfg.max_context_tokens,
             }
         }),
+        host: HostView::current(),
     })
 }
 

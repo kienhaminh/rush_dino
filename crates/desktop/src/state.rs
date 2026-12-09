@@ -97,6 +97,8 @@ pub struct AppState {
     pub developer_mode: bool,
     pub saved_servers: SavedServers,
     pub active_server: Option<ActiveServerInfo>,
+    /// Chat messages whose attachments are still going up to a server elsewhere.
+    pub sending_files: usize,
     pub local_binary_available: bool,
     pub show_server_connect: bool,
     secret_store: Arc<dyn SecretStore>,
@@ -221,6 +223,48 @@ impl Drop for AppState {
 }
 
 impl AppState {
+    /// Whether the server runs on another machine, where this computer's file paths mean
+    /// nothing: files go up and come back instead.
+    pub fn server_is_remote(&self) -> bool {
+        self.active_server
+            .as_ref()
+            .is_some_and(|server| server.kind == ServerKind::Remote)
+    }
+
+    /// Sends local files to the server's uploads folder first, then the message naming them
+    /// by their paths there.
+    pub fn send_message_with_files(
+        &mut self,
+        text: String,
+        files: Vec<std::path::PathBuf>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(api) = self.api.clone() else {
+            return;
+        };
+        self.sending_files += 1;
+        cx.notify();
+        self.spawn_tokio(
+            cx,
+            async move {
+                api.upload(crate::client::uploads::UploadTarget::Chat, files)
+                    .await
+            },
+            move |state, result, cx| {
+                state.sending_files = state.sending_files.saturating_sub(1);
+                match result {
+                    Ok(paths) => {
+                        state.send_message(crate::views::composer::attached_text(&text, &paths), cx)
+                    }
+                    Err(err) => {
+                        state.last_error =
+                            Some(format!("Could not send the attachments: {}", err.message));
+                    }
+                }
+                cx.notify();
+            },
+        );
+    }
     pub fn new(cx: &mut Context<Self>) -> Self {
         let mut state = Self::new_idle();
         if let Some(saved) = dev_state::load() {
@@ -279,6 +323,7 @@ impl AppState {
             developer_mode: false,
             saved_servers: SavedServers::default(),
             active_server: None,
+            sending_files: 0,
             local_binary_available: false,
             show_server_connect: false,
             secret_store: default_secret_store(),

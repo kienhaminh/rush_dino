@@ -16,7 +16,7 @@ use std::collections::HashMap;
 use chrono::{SecondsFormat, Utc};
 use rushdino_agent::{AgentRuntime, RunListFilter, RunState};
 
-pub(crate) use files::TreeEntry;
+pub(crate) use files::{clean_path, free_name, TreeEntry};
 pub(crate) use legacy::import_legacy_spaces;
 pub(crate) use store::{
     insert_space, FileDetail, FileMessageRequest, NewResult, Presence, Space, SpaceResult,

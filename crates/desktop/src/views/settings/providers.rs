@@ -45,9 +45,11 @@ pub fn oauth_status_label(status: &str) -> &'static str {
     }
 }
 
-/// Maps an auto-detected CLI provider status to its Settings row dot, label, and detail copy.
+/// Maps an auto-detected CLI provider status to its Settings row dot, label, and detail copy;
+/// `on_server` when the CLIs live on a server on another machine.
 pub fn cli_provider_status_copy(
     cli: &CliProviderStatus,
+    on_server: bool,
 ) -> (DotTone, &'static str, Option<String>) {
     match cli.auth_state.as_str() {
         "ready" => {
@@ -77,10 +79,26 @@ pub fn cli_provider_status_copy(
             };
             (DotTone::Ok, "Connected", note)
         }
+        "needs_login" if on_server && super::cli_setup::relays_sign_in(&cli.id) => {
+            (DotTone::Live, "Sign in required", None)
+        }
+        "needs_login" if on_server => (
+            DotTone::Live,
+            "Sign in required",
+            Some(format!(
+                "Run `{}` in a terminal on the server",
+                cli.login_command
+            )),
+        ),
         "needs_login" => (
             DotTone::Live,
             "Sign in required",
             Some(format!("Run `{}` in your terminal", cli.login_command)),
+        ),
+        "not_installed" if on_server => (
+            DotTone::Idle,
+            "Not installed",
+            Some(format!("{} is not on the server", cli.binary)),
         ),
         "not_installed" => (
             DotTone::Idle,
@@ -104,6 +122,9 @@ pub fn render_providers_section(
     if let Some(oauth_card) = render_oauth_card(view, rush, cx) {
         root = root.child(oauth_card);
     }
+    if let Some(setup_card) = super::cli_setup::render_cli_setup_card(view, rush, cx) {
+        root = root.child(setup_card);
+    }
     root = root.child(super::usage::render_subscriptions_card(view, rush, cx));
     root = root.child(render_cli_providers_group(view, rush, cx));
     root = root.child(render_credentials_group(view, rush, cx));
@@ -117,6 +138,11 @@ fn render_cli_providers_group(
     cx: &mut Context<SettingsView>,
 ) -> gpui::Div {
     let server_ready = view.app_state.read(cx).server_status.is_ready();
+    let on_server = view.app_state.read(cx).server_is_remote();
+    let setup_running = view
+        .cli_setup
+        .as_ref()
+        .is_some_and(|state| !state.setup.finished());
     let refresh_btn = action_icon(
         "settings-cli-providers-refresh",
         KitIcon::RotateCw,
@@ -161,7 +187,16 @@ fn render_cli_providers_group(
                 (!clis.is_empty()).then(|| format!("{ready_count} of {} ready", clis.len()));
             let mut rows = Vec::with_capacity(clis.len() + 1);
             for (idx, cli) in clis.iter().enumerate() {
-                rows.push(render_cli_provider_row(idx, cli, rush, cx));
+                rows.push(render_cli_provider_row(
+                    idx,
+                    cli,
+                    RowContext {
+                        on_server,
+                        can_start: server_ready && !setup_running,
+                    },
+                    rush,
+                    cx,
+                ));
             }
             if let Some((msg, is_err)) = view.cli_providers_feedback.as_ref() {
                 rows.push(
@@ -192,21 +227,32 @@ fn render_cli_providers_group(
     settings_group(
         Some("CLI providers"),
         Some(trailing),
-        Some(
-            "Detected automatically from CLIs installed on this computer. Sign in through each CLI to use your subscription.",
-        ),
+        Some(if on_server {
+            "Detected on the server. Sign in through each CLI to use your subscription."
+        } else {
+            "Detected automatically from CLIs installed on this computer. Sign in through each CLI to use your subscription."
+        }),
         rows,
         rush,
     )
 }
 
+#[derive(Clone, Copy)]
+struct RowContext {
+    /// The CLIs live on a server on another machine.
+    on_server: bool,
+    /// No install or sign-in is running, and the server answers.
+    can_start: bool,
+}
+
 fn render_cli_provider_row(
     idx: usize,
     cli: &CliProviderStatus,
+    row: RowContext,
     rush: &RushTheme,
     cx: &mut Context<SettingsView>,
 ) -> AnyElement {
-    let (tone, label, detail) = cli_provider_status_copy(cli);
+    let (tone, label, detail) = cli_provider_status_copy(cli, row.on_server);
     let mut actions: Vec<AnyElement> = Vec::new();
     if cli.auth_state == "ready" && !cli.models.is_empty() {
         actions.push(neutral_chip(
@@ -214,6 +260,31 @@ fn render_cli_provider_row(
             false,
             rush,
         ));
+    } else if row.on_server && cli.auth_state == "not_installed" {
+        let target = cli.clone();
+        actions.push(
+            soft_button(("cli-install-on-server", idx), cx, rush)
+                .label("Install on server")
+                .disabled(!row.can_start)
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.start_cli_setup(&target, true, window, cx);
+                }))
+                .into_any_element(),
+        );
+    } else if row.on_server
+        && cli.auth_state == "needs_login"
+        && super::cli_setup::relays_sign_in(&cli.id)
+    {
+        let target = cli.clone();
+        actions.push(
+            soft_button(("cli-sign-in-on-server", idx), cx, rush)
+                .label("Sign in")
+                .disabled(!row.can_start)
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.start_cli_setup(&target, false, window, cx);
+                }))
+                .into_any_element(),
+        );
     } else if cli.auth_state == "needs_login" {
         let cmd = cli.login_command.clone();
         actions.push(

@@ -25,4 +25,5 @@ pub mod team_activity;
 pub mod team_rooms;
 pub mod telegram;
 pub mod traces;
+pub mod uploads;
 pub mod version;

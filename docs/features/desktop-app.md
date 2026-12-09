@@ -31,6 +31,19 @@ Why: self-improvement needs the parent/child structure across Main and teammates
 
 Why: one native app that owns its server is the simplest way in for a single operator on one machine; a second, browser-based surface needed its own gateway, credentials and remote-access rules for little gain.
 
+### Working with a server elsewhere
+
+A server on another machine (a VPS, Railway) cannot read this computer's paths, so files travel instead. With a server the app started itself, nothing changes: paths are sent as before.
+
+- **Attachments go up first.** Files and folders attached in a chat or a file window are sent to the server in signed pieces of at most 1 MB, land in the bots' work folder under `work/uploads` (renamed on a clash), and the message lists their paths there. While they go up, the status card says *Sending attachments to the server…*; a failed upload says so and sends nothing.
+- **Add files and drops upload into the Space.** The same pieces land in the chosen Space folder, with the Space's import rules (no links, no `.git`, at most 10,000 files and 4 GB per upload).
+- **Images, PDFs and audio come down to open.** Opening one downloads it to a temporary copy that opens in this computer's viewer; other kinds are never fetched or run. Show in Finder and Open in Finder are hidden.
+- **Link existing folder browses the server.** A dialog lists the server's folders (from its user's home), adds the one shown, or clones a git repository (`https://`, `ssh://` or `user@host:path`) into it and adds the clone. The clone runs on the server with its own git credentials, without prompts, hooks or submodules, for at most 10 minutes.
+- **Coding agent CLIs install and sign in on the server.** Settings › Providers lists the server's CLIs. A missing one has **Install on server**, which runs the vendor's own install script (`codex`, `claude`, `agy`, `opencode`) into the server's home (on Railway, the `/data` volume) for at most 10 minutes. Codex and Claude Code have **Sign in**: the server runs `codex login --device-auth` or `claude auth login --claudeai`, and an *On the server* card shows the page to open on this computer with Codex's one-time code, or a field for the code Claude's page shows, which goes back to the waiting CLI. A sign-in waits at most 15 minutes; Cancel stops it. Antigravity and OpenCode name the command to run in a terminal on the server.
+- **Settings says where the server runs.** General shows the server's name, system, platform (Railway or Docker) and version, and how the app reaches it (Tailscale for a `*.ts.net` address, else private network); the Developer panel's host numbers are titled *Server activity*.
+
+Why: the app and the server are separate machines once the server lives in the cloud; sending bytes through the signed API keeps every rule of the local setup (one operator, signed requests, no public port) without a file-sharing side channel.
+
 ### Workspace
 
 - **Compact outer rail.** The rail keeps **Home** (Dino and all bots), **Brain**, **Board**, **Channels** and **Spaces** together at the top, and keeps the per-provider quota rings and **Settings**, with a server status dot, pinned at the bottom. Hovering a quota ring opens a small card beside it, pointing at the ring and sized to its content: the provider mark and plan name, then each quota window's remaining share with a bar and when it resets. Windows the provider splits by model family sit under one family heading.
@@ -49,7 +62,7 @@ Why: one native app that owns its server is the simplest way in for a single ope
   - **Song** (`.song`, RushDino's own JSON format): duration, tempo, key and meter, the sections over the tracks, and Lyrics (with chords), Piano roll and Mixer tabs. Muting a track writes the file back; keys the app does not know are kept.
   - **Doc, code and text**: the text in an editor, saved with ⌘S or Save; a save that finds the file changed on disk asks before overwriting.
 - **Outside links are http and https only.** A link in a reply or a paper opens outside the app only for `http` and `https`; a page link opens the page in the app.
-- **Settings.** **General** (Local server, Coding agent CLIs, Appearance and the Developer mode switch), **Providers**, **Connectors** (MCP servers: add Gmail, Google Drive or any other server, sign in through the browser, choose which bots besides Main may use each, sign out, remove; refreshed every 10 seconds while open), **Metrics**, and, while connected to a remote server, **Devices**: the desktops with keys of their own (rename; revoke any but this one, which stops its key at once), pairing codes waiting for approval (approve or deny; refreshed every 5 seconds while open), and **Make code** for a connect code that works once within 15 minutes. Settings shows only what the server returned and keeps the previous value when a save fails. Optional daily and weekly spend caps and the over-budget switch live in General › Limits too.
+- **Settings.** **General** (Local server, or where a remote server runs, Coding agent CLIs, Appearance and the Developer mode switch), **Providers**, **Connectors** (MCP servers: add Gmail, Google Drive or any other server, sign in through the browser, choose which bots besides Main may use each, sign out, remove; refreshed every 10 seconds while open), **Metrics**, and, while connected to a remote server, **Devices**: the desktops with keys of their own (rename; revoke any but this one, which stops its key at once), pairing codes waiting for approval (approve or deny; refreshed every 5 seconds while open), and **Make code** for a connect code that works once within 15 minutes. Settings shows only what the server returned and keeps the previous value when a save fails. Optional daily and weekly spend caps and the over-budget switch live in General › Limits too.
 - **Metrics.** The Overview (range 24h, 7d or 30d, and Refresh; summary figures, token and latency charts, tokens by model, run and log counts) and, with Developer mode on, **Tools**, **Cache**, **Breakdown**, **Compare** and **Bottlenecks**, each loaded only when shown. A new range or refresh keeps the shown figures until its answer lands, and only the latest read is applied.
 - **Usable before a provider is connected.** Read-only screens stay browsable before an LLM provider is connected.
 - **A reply is Markdown.**
@@ -138,6 +151,8 @@ Related: [Display feed](chat.md#display-feed).
 | `crates/desktop/src/client/credential.rs` | Operator secret and device-key signing, and their keychain form |
 | `crates/desktop/src/client/pairing.rs` | Connect codes, pairing and moving old profiles to a device key |
 | `crates/desktop/src/client/discovery.rs` | Finding RushDino servers on the tailnet |
+| `crates/desktop/src/views/settings/cli_setup.rs` | Installing and signing in to a server's coding agent CLIs from Settings › Providers |
+| `crates/server/src/cli_setup.rs` | Running vendor install scripts and CLI sign-ins on the server's machine |
 | `crates/desktop/src/models` | Client-side models and rules for each screen |
 | `crates/desktop/src/theme.rs` | Design tokens |
 | `crates/desktop/src/app_menu.rs` | The macOS menus and shortcuts |

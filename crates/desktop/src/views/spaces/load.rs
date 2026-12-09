@@ -4,7 +4,7 @@
 use gpui::Context;
 
 use crate::client::ApiError;
-use crate::models::spaces::{Load, NewFileKind, SpaceTree, TreeError, join_path};
+use crate::models::spaces::{FolderSpace, Load, NewFileKind, SpaceTree, TreeError, join_path};
 use crate::state::AppState;
 
 fn message(err: ApiError) -> String {
@@ -184,18 +184,21 @@ impl AppState {
             cx,
             async move { api.add_space(&path, None).await },
             |state, result, cx| match result {
-                Ok(space) => {
-                    let id = space.id.clone();
-                    if !state.spaces.list.iter().any(|s| s.id == space.id) {
-                        state.spaces.list.push(space);
-                    }
-                    state.spaces.selected = None;
-                    state.select_space(&id, cx);
-                    state.refresh_spaces(cx);
-                }
+                Ok(space) => state.space_added(space, cx),
                 Err(err) => state.spaces.action_error = Some(message(err)),
             },
         );
+    }
+
+    /// Lists a Space the server just added and opens it.
+    pub fn space_added(&mut self, space: FolderSpace, cx: &mut Context<Self>) {
+        let id = space.id.clone();
+        if !self.spaces.list.iter().any(|s| s.id == space.id) {
+            self.spaces.list.push(space);
+        }
+        self.spaces.selected = None;
+        self.select_space(&id, cx);
+        self.refresh_spaces(cx);
     }
 
     /// Removes a Space from RushDino; its folder stays on disk.
@@ -319,6 +322,26 @@ impl AppState {
             return;
         }
         let id = space_id.to_owned();
+        if self.server_is_remote() {
+            // The server cannot read this computer's paths: the files go up instead.
+            self.spaces.sending += 1;
+            let target = crate::client::uploads::UploadTarget::Space {
+                id: id.clone(),
+                parent,
+            };
+            let files = sources.into_iter().map(std::path::PathBuf::from).collect();
+            cx.notify();
+            self.spawn_tokio(
+                cx,
+                async move { api.upload(target, files).await },
+                move |state, result, cx| {
+                    state.spaces.sending = state.spaces.sending.saturating_sub(1);
+                    state.spaces.action_error = result.err().map(message);
+                    state.load_space_tree(&id, cx);
+                },
+            );
+            return;
+        }
         self.space_edit(
             space_id,
             cx,

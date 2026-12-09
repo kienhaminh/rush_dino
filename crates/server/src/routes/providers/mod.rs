@@ -1,3 +1,4 @@
+pub mod cli_setup;
 pub mod openrouter_oauth;
 mod profiles;
 pub mod subscription_oauth;

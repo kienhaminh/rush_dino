@@ -22,9 +22,12 @@ use crate::state::AppState;
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct AddSpaceRequest {
-    /// An existing folder to link. Omit to create a named Space with its own storage.
+    /// An existing folder to link. Omit to create a named Space with its own storage. With
+    /// `gitUrl`, the folder the clone goes into (the user's home when omitted).
     pub path: Option<String>,
     pub name: Option<String>,
+    /// A git repository (`https://`, `ssh://` or `user@host:path`) to clone and link.
+    pub git_url: Option<String>,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -107,6 +110,12 @@ pub async fn add_space(
     Json(payload): Json<AddSpaceRequest>,
 ) -> Result<Json<Space>> {
     let store = store(&state);
+    if let Some(url) = payload.git_url.as_deref() {
+        let space = store
+            .clone_repo(url, payload.path.as_deref(), payload.name.as_deref())
+            .await?;
+        return Ok(Json(space));
+    }
     let space = match payload.path {
         Some(path) => store.add(&path, payload.name.as_deref()).await?,
         None => {
@@ -168,6 +177,28 @@ pub async fn read_file(
     State(state): State<AppState>,
 ) -> Result<Json<Value>> {
     Ok(Json(store(&state).read(&id, &query.path).await?))
+}
+
+/// One file of a Space as it is, for a desktop on another machine to open in its own viewer.
+pub async fn download_file(
+    AxumPath(id): AxumPath<String>,
+    Query(query): Query<PathQuery>,
+    State(state): State<AppState>,
+) -> Result<axum::response::Response> {
+    use axum::{
+        body::Body,
+        http::{header, HeaderValue},
+    };
+    let (file, size) = store(&state).open_raw(&id, &query.path).await?;
+    let stream = tokio_util::io::ReaderStream::new(tokio::fs::File::from_std(file));
+    let mut response = axum::response::Response::new(Body::from_stream(stream));
+    let headers = response.headers_mut();
+    headers.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("application/octet-stream"),
+    );
+    headers.insert(header::CONTENT_LENGTH, HeaderValue::from(size));
+    Ok(response)
 }
 
 pub async fn write_file(

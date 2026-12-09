@@ -15,6 +15,7 @@ mod brain;
 mod bundled_skills;
 mod capabilities;
 mod cli_providers;
+mod cli_setup;
 #[cfg(target_os = "macos")]
 mod codex_images;
 mod config_concurrency;
@@ -91,6 +92,7 @@ mod trace_cache_control;
 mod trace_rollups;
 mod traces;
 mod turn_acknowledgements;
+mod uploads;
 mod usage_cache_metrics;
 mod vercel;
 mod web_search_failures;

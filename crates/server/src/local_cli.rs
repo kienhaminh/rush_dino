@@ -113,6 +113,11 @@ impl LocalCliProbe {
         self.find_binary("opencode")
     }
 
+    /// Any executable named `binary` in the searched folders.
+    pub fn locate(&self, binary: &str) -> Option<PathBuf> {
+        self.find_binary(binary)
+    }
+
     /// Probe all supported local CLIs and return their structured capability metadata.
     pub fn detect_all(&self) -> Vec<LocalCliCapability> {
         KNOWN_CLIS
@@ -208,6 +213,11 @@ impl LocalCliCache {
             }
         }
         self.refresh(config).1
+    }
+
+    /// Forgets the last probe, so the next read looks again (after a CLI was installed).
+    pub fn clear(&self) {
+        *self.cached.write().unwrap_or_else(|e| e.into_inner()) = None;
     }
 
     fn refresh(&self, config: &LocalClisConfig) -> (LocalCliProbe, Vec<LocalCliCapability>) {

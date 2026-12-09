@@ -6,7 +6,7 @@ use crate::models::{
 
 use super::components::DotTone;
 use super::count_noun;
-use super::general::extract_port_from_url;
+use super::general::{extract_port_from_url, network_label};
 use super::profile_key_provider;
 use super::providers::{
     cli_provider_status_copy, credential_is_set, oauth_status_label, profile_api_key_set,
@@ -266,18 +266,16 @@ fn cli_provider_status_copy_covers_all_auth_states() {
         observed_at: "2026-12-03T06:00:00Z".to_owned(),
     };
 
-    let (tone, label, detail) =
-        cli_provider_status_copy(&base("claude", "claude", "ready", "claude auth login"));
+    let (tone, label, detail) = cli_provider_status_copy(
+        &base("claude", "claude", "ready", "claude auth login"),
+        false,
+    );
     assert!(matches!(tone, DotTone::Ok));
     assert_eq!(label, "Connected");
     assert_eq!(detail.as_deref(), Some("Max (5x) · 1.0.0"));
 
-    let (tone, label, detail) = cli_provider_status_copy(&base(
-        "opencode",
-        "opencode",
-        "needs_login",
-        "opencode auth login",
-    ));
+    let opencode = base("opencode", "opencode", "needs_login", "opencode auth login");
+    let (tone, label, detail) = cli_provider_status_copy(&opencode, false);
     assert!(matches!(tone, DotTone::Live));
     assert_eq!(label, "Sign in required");
     assert_eq!(
@@ -285,15 +283,33 @@ fn cli_provider_status_copy_covers_all_auth_states() {
         Some("Run `opencode auth login` in your terminal")
     );
 
-    let (tone, label, detail) =
-        cli_provider_status_copy(&base("codex", "codex", "not_installed", "codex login"));
+    let (tone, label, detail) = cli_provider_status_copy(
+        &base("codex", "codex", "not_installed", "codex login"),
+        false,
+    );
     assert!(matches!(tone, DotTone::Idle));
     assert_eq!(label, "Not installed");
     assert_eq!(detail.as_deref(), Some("codex not found on PATH"));
 
+    // On a server elsewhere the terminal is the server's, and Codex and Claude Code sign in
+    // through the row's button instead.
+    let (_, _, detail) = cli_provider_status_copy(&opencode, true);
+    assert_eq!(
+        detail.as_deref(),
+        Some("Run `opencode auth login` in a terminal on the server")
+    );
+    let (_, label, detail) =
+        cli_provider_status_copy(&base("codex", "codex", "needs_login", "codex login"), true);
+    assert_eq!((label, detail), ("Sign in required", None));
+    let (_, _, detail) = cli_provider_status_copy(
+        &base("codex", "codex", "not_installed", "codex login"),
+        true,
+    );
+    assert_eq!(detail.as_deref(), Some("codex is not on the server"));
+
     let mut failed = base("antigravity", "agy", "unknown", "agy");
     failed.note = Some("CLI timed out".to_owned());
-    let (tone, label, detail) = cli_provider_status_copy(&failed);
+    let (tone, label, detail) = cli_provider_status_copy(&failed, false);
     assert!(matches!(tone, DotTone::Bad));
     assert_eq!(label, "Check failed");
     assert_eq!(detail.as_deref(), Some("CLI timed out"));
@@ -455,4 +471,35 @@ fn settings_observe_reloads_on_entry_and_generation_change_without_spam() {
     assert!(!should_reload_on_settings_observe(
         true, false, false, None, 1, false,
     ));
+}
+
+#[test]
+fn a_remote_server_says_how_it_is_reached_and_where_it_runs() {
+    assert_eq!(
+        network_label(Some("https://rushdino.tail1234.ts.net")),
+        "Tailscale"
+    );
+    assert_eq!(
+        network_label(Some("https://rushdino.tail1234.ts.net:8443/")),
+        "Tailscale"
+    );
+    assert_eq!(
+        network_label(Some("https://192.168.1.20:7878")),
+        "Private network"
+    );
+    assert_eq!(
+        network_label(Some("https://evil.ts.net.example.com")),
+        "Private network"
+    );
+    assert_eq!(network_label(None), "Private network");
+
+    let host: crate::models::chat::ServerHost = serde_json::from_value(json!({
+        "name": "rushdino-test",
+        "os": "linux",
+        "arch": "x86_64",
+        "version": "0.2.0",
+        "platform": "Railway",
+    }))
+    .unwrap();
+    assert_eq!(host.describe(), "rushdino-test · Linux x86_64 · Railway");
 }

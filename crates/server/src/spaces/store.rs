@@ -16,6 +16,7 @@ use rushdino_common::{models::LOCAL_CONVERSATION_OWNER_ID, AppError, Result};
 
 use super::files::{self, TreeEntry};
 use super::folders;
+use super::git;
 use super::kinds::{self, FileKind, NewFileKind};
 use super::now_iso;
 use super::turns::{require_turn_message, retire_mission, submit_or_steer_turn, FileTurn};
@@ -558,13 +559,83 @@ impl SpaceStore {
     ) -> Result<Vec<TreeEntry>> {
         let (_, folder) = self.space_and_folder(id).await?;
         let made = files::import(&folder, parent, sources, self.data_dir.clone()).await?;
+        self.operator_entries(id, &folder, made).await
+    }
+
+    /// Copies files the desktop uploaded (staged by the server) into the Space.
+    pub(crate) async fn import_staged(
+        &self,
+        id: &str,
+        parent: &str,
+        staged: Vec<PathBuf>,
+    ) -> Result<Vec<TreeEntry>> {
+        let (_, folder) = self.space_and_folder(id).await?;
+        let made = files::import_staged(&folder, parent, staged).await?;
+        self.operator_entries(id, &folder, made).await
+    }
+
+    async fn operator_entries(
+        &self,
+        id: &str,
+        folder: &Path,
+        made: Vec<String>,
+    ) -> Result<Vec<TreeEntry>> {
         let mut entries = Vec::with_capacity(made.len());
         for path in made {
             self.record_edit(id, &path, OPERATOR_EDITOR).await?;
-            let entry = files::entry(&folder, &path).await?;
+            let entry = files::entry(folder, &path).await?;
             entries.push(self.with_editor(id, entry).await?);
         }
         Ok(entries)
+    }
+
+    /// One file of the Space opened to send as it is, with its size.
+    pub(crate) async fn open_raw(&self, id: &str, raw_path: &str) -> Result<(std::fs::File, u64)> {
+        let (_, folder) = self.space_and_folder(id).await?;
+        files::open_raw(&folder, raw_path).await
+    }
+
+    /// Clones the git repository at `url` into a new folder of `parent` (the user's home when
+    /// unset) and adds that folder as a Space.
+    pub(crate) async fn clone_repo(
+        &self,
+        url: &str,
+        parent: Option<&str>,
+        name: Option<&str>,
+    ) -> Result<Space> {
+        let url = url.trim();
+        let folder_name = git::clone_name(url).ok_or_else(|| {
+            AppError::Validation(format!(
+                "`{url}` is not a git address a Space can clone; use https://, ssh:// or user@host:path"
+            ))
+        })?;
+        let parent = match parent.map(str::trim).filter(|raw| !raw.is_empty()) {
+            Some(raw) => PathBuf::from(raw),
+            None => dirs::home_dir()
+                .ok_or_else(|| AppError::Validation("choose a folder to clone into".into()))?,
+        };
+        let parent = parent
+            .canonicalize()
+            .ok()
+            .filter(|path| path.is_dir())
+            .ok_or_else(|| AppError::Validation(format!("no folder at `{}`", parent.display())))?;
+        if parent.starts_with(self.data_dir.canonicalize()?) {
+            return Err(AppError::Validation(
+                "a repository cannot be cloned into RushDino's runtime home".into(),
+            ));
+        }
+        let dest = parent.join(files::free_name(&parent, &folder_name));
+        git::clone(url, &dest).await.map_err(|message| {
+            AppError::Validation(format!("Could not clone `{url}`: {message}"))
+        })?;
+        match self.add(&dest.to_string_lossy(), name).await {
+            Ok(space) => Ok(space),
+            Err(err) => {
+                // The folder is the clone made just now; nothing else is in it.
+                let _ = tokio::fs::remove_dir_all(&dest).await;
+                Err(err)
+            }
+        }
     }
 
     /// Moves or renames an entry; an opened file keeps its team chat, and its Results and edit

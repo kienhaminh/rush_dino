@@ -1,3 +1,4 @@
+mod cli_setup;
 mod components;
 mod connectors;
 mod devices;
@@ -81,6 +82,8 @@ pub struct SettingsView {
     pub(crate) app_state: Entity<AppState>,
 
     pub(crate) config: Option<Value>,
+    /// Where a server on another machine runs.
+    pub(crate) server_host: Option<crate::models::chat::ServerHost>,
     pub(crate) credentials: Option<Value>,
     pub(crate) profiles: Vec<ProviderProfileSummary>,
     pub(crate) loading_data: bool,
@@ -102,6 +105,8 @@ pub struct SettingsView {
     pub(crate) cli_providers: Option<Result<Vec<CliProviderStatus>, String>>,
     pub(crate) cli_providers_loading: bool,
     pub(crate) cli_providers_feedback: Option<(String, bool)>,
+    /// An install or sign-in running on a server elsewhere.
+    pub(crate) cli_setup: Option<cli_setup::CliSetupState>,
 
     // Providers -> API Keys
     pub(crate) credential_inputs: HashMap<String, Entity<InputState>>,
@@ -191,6 +196,7 @@ impl SettingsView {
         let mut view = Self {
             app_state,
             config: None,
+            server_host: None,
             credentials: None,
             profiles: Vec::new(),
             loading_data: false,
@@ -209,6 +215,7 @@ impl SettingsView {
             credentials_feedback: None,
             oauth_session: None,
             oauth_busy: false,
+            cli_setup: None,
             oauth_task: None,
             oauth_cancel_tx: None,
             page_scroll: gpui::ScrollHandle::new(),
@@ -252,6 +259,12 @@ impl SettingsView {
             }
             if let Some(requests) = fixture.pair_requests {
                 view.devices.requests = devices::parse_pair_requests(&requests);
+            }
+            if let Some((setup, name)) = fixture.cli_setup {
+                if let Ok(setup) = serde_json::from_value(setup) {
+                    let input = cli_setup::new_code_input(window, cx);
+                    view.cli_setup = Some(cli_setup::CliSetupState::new(setup, name, input));
+                }
             }
             view.devices.new_code = fixture.connect_code.map(|code| devices::NewConnectCode {
                 code,
@@ -303,6 +316,7 @@ impl SettingsView {
     fn reset_cached_server_data(&mut self) {
         self.cancel_oauth_background();
         self.config = None;
+        self.server_host = None;
         self.credentials = None;
         self.profiles.clear();
         self.loading_data = false;
@@ -315,6 +329,7 @@ impl SettingsView {
         self.cli_providers = None;
         self.cli_providers_loading = false;
         self.cli_providers_feedback = None;
+        self.cli_setup = None;
         self.saving_credentials = false;
         self.credentials_feedback = None;
         self.oauth_session = None;
@@ -342,9 +357,10 @@ impl SettingsView {
                     fast_api.get_credentials(),
                     fast_api.list_profiles(),
                     fast_api.get_version_status(),
+                    fast_api.get_server_host(),
                 )
             },
-            move |view, (config_res, creds_res, profiles_res, update_res), _| {
+            move |view, (config_res, creds_res, profiles_res, update_res, host_res), _| {
                 if view.last_connection_generation != conn_gen {
                     return;
                 }
@@ -365,6 +381,7 @@ impl SettingsView {
                 if let Ok(status) = update_res {
                     view.update_status = Some(status);
                 }
+                view.server_host = host_res.ok();
             },
         );
 

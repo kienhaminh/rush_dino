@@ -24,6 +24,8 @@ use gpui_component::{Root, TitleBar, h_flex, v_flex};
 use gpui_kit_assets::IconName as KitIcon;
 use serde_json::Value;
 
+use crate::client::ApiError;
+use crate::client::uploads::{UploadTarget, save_for_viewer};
 use crate::models::canvas::CanvasState;
 use crate::models::canvas_cursors::CursorBoard;
 use crate::models::spaces::{
@@ -41,7 +43,7 @@ use crate::theme::{
     action_icon,
 };
 use crate::views::chat::avatar::render_bot_avatar;
-use crate::views::composer::{Composer, ComposerEvent};
+use crate::views::composer::{Composer, ComposerEvent, ComposerMessage, attached_text};
 use crate::views::team_feed::{FeedData, FeedHost, FeedState, render_feed};
 
 /// How often an open file rereads its team thread and its contents.
@@ -150,7 +152,7 @@ impl AppState {
         }
         let kind = self.file_kind(space_id, path);
         if !kind.opens_in_window() {
-            self.open_outside(space_id, path, kind);
+            self.open_outside(space_id, path, kind, cx);
             return;
         }
         let key = (space_id.to_owned(), path.to_owned());
@@ -194,7 +196,11 @@ impl AppState {
 
     /// A file no window edits: images, PDFs and audio open in the system's viewer; anything
     /// else (an app, a script, a folder) is only shown in Finder, never run.
-    fn open_outside(&mut self, space_id: &str, path: &str, kind: FileKind) {
+    fn open_outside(&mut self, space_id: &str, path: &str, kind: FileKind, cx: &mut Context<Self>) {
+        if self.server_is_remote() {
+            self.open_from_server(space_id, path, kind, cx);
+            return;
+        }
         let Some(space) = self.spaces.space(space_id) else {
             return;
         };
@@ -215,6 +221,54 @@ impl AppState {
             full.parent().map_or(root, std::path::Path::to_path_buf)
         };
         let _ = open::that(target);
+    }
+
+    /// A file on a server elsewhere: images, PDFs and audio come down to a temporary copy that
+    /// opens in this computer's viewer; nothing else is fetched or run.
+    fn open_from_server(
+        &mut self,
+        space_id: &str,
+        path: &str,
+        kind: FileKind,
+        cx: &mut Context<Self>,
+    ) {
+        if !matches!(kind, FileKind::Image | FileKind::Pdf | FileKind::Audio) {
+            self.spaces.action_error = Some(format!(
+                "{} is on the server. Only images, PDFs and audio open on this computer.",
+                file_name(path)
+            ));
+            cx.notify();
+            return;
+        }
+        let Some(api) = self.api.clone() else {
+            return;
+        };
+        let (space_id, path) = (space_id.to_owned(), path.to_owned());
+        self.spawn_tokio(
+            cx,
+            async move {
+                let bytes = api.download_space_file(&space_id, &path).await?;
+                tokio::task::spawn_blocking(move || save_for_viewer(&space_id, &path, &bytes))
+                    .await
+                    .map_err(|err| ApiError::new(err.to_string(), None, None))?
+                    .map_err(|err| ApiError::new(err.to_string(), None, None))
+            },
+            |state, result, cx| {
+                match result {
+                    Ok(copy) => {
+                        if let Err(err) = open::that(&copy) {
+                            state.spaces.action_error =
+                                Some(format!("Could not open the file: {err}"));
+                        }
+                    }
+                    Err(err) => {
+                        state.spaces.action_error =
+                            Some(format!("Could not download the file: {}", err.message));
+                    }
+                }
+                cx.notify();
+            },
+        );
     }
 
     /// A path's kind as its Space's tree lists it, else by its extension.
@@ -309,7 +363,7 @@ impl FileWindow {
         let composer_sub = cx.subscribe(
             &composer,
             |this, _, event: &ComposerEvent, cx| match event {
-                ComposerEvent::Send(message) => this.send(message.clone().into_text(), cx),
+                ComposerEvent::Send(message) => this.send_composed(message.clone(), cx),
                 ComposerEvent::Stop => this.stop(cx),
             },
         );
@@ -616,6 +670,38 @@ impl FileWindow {
         }
     }
 
+    /// A server on another machine gets the attached files first, then the message naming them.
+    fn send_composed(&mut self, message: ComposerMessage, cx: &mut Context<Self>) {
+        let remote = self.app_state.read(cx).server_is_remote();
+        if message.attachments.is_empty() || !remote {
+            self.send(message.into_text(), cx);
+            return;
+        }
+        let Some(api) = self.api(cx).filter(|_| !self.sending) else {
+            self.finish_composer(false, cx);
+            return;
+        };
+        self.sending = true;
+        self.error = None;
+        let files = message.attachment_paths();
+        spawn_api(
+            &self.app_state,
+            cx,
+            async move { api.upload(UploadTarget::Chat, files).await },
+            move |this, result, cx| {
+                this.sending = false;
+                match result {
+                    Ok(paths) => this.send(attached_text(&message.text, &paths), cx),
+                    Err(err) => {
+                        this.error =
+                            Some(format!("Could not send the attachments: {}", err.message));
+                        this.finish_composer(false, cx);
+                    }
+                }
+            },
+        );
+    }
+
     fn send(&mut self, message: String, cx: &mut Context<Self>) {
         if self.design.dirty() {
             self.error = Some("Save your edits before sending them to the team.".into());
@@ -824,10 +910,12 @@ impl FileWindow {
                     }),
                 )
             })
-            .child(
-                action_icon("file-reveal", KitIcon::FolderOpen, "Open in Finder")
-                    .on_click(cx.listener(|this, _, _, cx| this.reveal(cx))),
-            )
+            .when(!self.app_state.read(cx).server_is_remote(), |row| {
+                row.child(
+                    action_icon("file-reveal", KitIcon::FolderOpen, "Open in Finder")
+                        .on_click(cx.listener(|this, _, _, cx| this.reveal(cx))),
+                )
+            })
             .into_any_element()
     }
 
