@@ -7,8 +7,13 @@ use serde::Deserialize;
 use rushdino_common::{AppError, Result};
 
 use crate::{
-    caller::Caller,
-    system_broker::{SharedShellExecutor, ShellExecRequest},
+    caller::{Caller, Turn},
+    shell_runner::{NESTED_SANDBOX, NESTED_SANDBOX_HINT},
+    system_broker::{
+        InputFieldOption, InputFieldSpec, InputFieldType, InputRequestKind, InputRequestSpec,
+        InputRequestStatus, SharedShellExecutor, SharedUserInputBroker, ShellExecRequest,
+        ShellExecResult,
+    },
     tool_contract::{ToolAvailability, ToolCategory, ToolContext, ToolMetadata, TypedTool},
 };
 
@@ -29,6 +34,7 @@ pub struct ShellExecArgs {
 pub struct ShellExecTool {
     timeout_secs: u64,
     broker: SharedShellExecutor,
+    operator: Option<SharedUserInputBroker>,
     home: PathBuf,
 }
 
@@ -38,9 +44,134 @@ impl ShellExecTool {
         Self {
             timeout_secs,
             broker,
+            operator: None,
             home,
         }
     }
+
+    /// Where the operator is asked before a command runs once without the OS guard.
+    pub fn with_operator(mut self, operator: SharedUserInputBroker) -> Self {
+        self.operator = Some(operator);
+        self
+    }
+
+    async fn run(&self, request: ShellExecRequest) -> Result<ShellExecResult> {
+        match self.broker.execute_shell(request).await {
+            Ok(result) => Ok(result),
+            Err(err) if err.to_string().contains("timed out") => Err(AppError::Agent(format!(
+                "{err}. Long-running commands belong in `background_process` (`action: \"start\"`, `name`, `command`)."
+            ))),
+            Err(err) => Err(err),
+        }
+    }
+
+    /// Asks the operator, in the chat the turn's work came from, whether `command` may run once
+    /// without the OS guard. `Err` holds why it may not, for the bot.
+    async fn ask_to_lift_guard(
+        &self,
+        ctx: &ToolContext,
+        command: &str,
+    ) -> std::result::Result<(), String> {
+        let Some(operator) = self.operator.as_ref() else {
+            return Err("the operator cannot be asked from here".into());
+        };
+        if ctx.turn == Turn::Background {
+            return Err(
+                "a background session cannot ask the operator to run it without the guard".into(),
+            );
+        }
+        if crate::channel_turn::channel_of_context(ctx).is_some() {
+            return Err(
+                "a turn from an outside chat cannot ask the operator to run it without the guard"
+                    .into(),
+            );
+        }
+        if command.chars().count() > LIFT_GUARD_MAX_CHARS {
+            return Err(format!(
+                "the command is too long to show the operator (over {LIFT_GUARD_MAX_CHARS} characters)"
+            ));
+        }
+        let request = super::request_user_input::input_request_for(
+            ctx,
+            lift_guard_spec(&ctx.actor_id, command),
+        )
+        .map_err(|_| "this turn has no chat to ask the operator in".to_owned())?;
+        let answer = operator
+            .request_user_input(request)
+            .await
+            .map_err(|err| format!("asking the operator failed: {err}"))?;
+        let choice = match answer.status {
+            InputRequestStatus::Submitted => answer
+                .values
+                .as_ref()
+                .and_then(|values| values.get("answer"))
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default()
+                .to_owned(),
+            InputRequestStatus::Cancelled => String::new(),
+        };
+        if choice == RUN_ONCE {
+            Ok(())
+        } else {
+            Err("the operator did not allow it to run without the guard; do not try to get around the guard another way".into())
+        }
+    }
+}
+
+/// The answer that lets one command run without the OS guard.
+const RUN_ONCE: &str = "once";
+const DONT_RUN: &str = "deny";
+/// The longest command shown to the operator whole; a longer one is not offered.
+const LIFT_GUARD_MAX_CHARS: usize = 4_000;
+
+/// The question shown to the operator before `command` runs once without the OS guard.
+fn lift_guard_spec(bot: &str, command: &str) -> InputRequestSpec {
+    let who = if bot == "main" { "Main" } else { bot };
+    let option = |label: &str, value: &str| InputFieldOption {
+        label: label.to_owned(),
+        value: value.to_owned(),
+    };
+    InputRequestSpec {
+        version: 1,
+        columns: 1,
+        kind: InputRequestKind::Question,
+        title: format!("Let {who} run this command without RushDino's shell guard?"),
+        description: Some(format!(
+            "The command tried to start its own macOS sandbox, which cannot start inside the \
+             guard that keeps bots away from RushDino's credentials and database. Run once \
+             without the guard, it can read and change everything your account can, those \
+             included.\n\n{command}"
+        )),
+        submit_label: None,
+        cancel_label: None,
+        fields: vec![InputFieldSpec {
+            name: "answer".to_owned(),
+            label: "Answer".to_owned(),
+            description: None,
+            field_type: InputFieldType::Select,
+            required: true,
+            placeholder: None,
+            default_value: None,
+            min: None,
+            max: None,
+            min_length: None,
+            max_length: None,
+            options: vec![
+                option("Run it once without the guard", RUN_ONCE),
+                option("Don't run it", DONT_RUN),
+            ],
+            section: None,
+            visible_when: None,
+        }],
+        sections: Vec::new(),
+    }
+}
+
+/// The output shows a command's own Seatbelt sandbox could not start inside the OS guard.
+fn hit_nested_sandbox(result: &ShellExecResult) -> bool {
+    [&result.stdout, &result.stderr]
+        .iter()
+        .any(|text| text.contains(NESTED_SANDBOX))
 }
 
 #[async_trait]
@@ -87,7 +218,7 @@ impl TypedTool for ShellExecTool {
 
         guard_sensitive_file(&args.command)?;
         let request = ShellExecRequest {
-            command: args.command,
+            command: args.command.clone(),
             workspace,
             runtime_home: self.home.clone(),
             workspace_fenced: ctx.workspace_fenced,
@@ -97,26 +228,34 @@ impl TypedTool for ShellExecTool {
             conversation_id: ctx.conversation_id.clone(),
             run_id: ctx.run_id.clone(),
             caller,
+            os_guard: true,
         };
-        let result = match self.broker.execute_shell(request).await {
-            Ok(result) => result,
-            Err(err) if err.to_string().contains("timed out") => {
-                return Err(AppError::Agent(format!(
-                    "{err}. Long-running commands belong in `background_process` (`action: \"start\"`, `name`, `command`)."
-                )));
-            }
-            Err(err) => return Err(err),
-        };
-        let timeout_hint = if result.exit_status == "timed out" {
+        let mut result = self.run(request.clone()).await?;
+        let mut hint = if result.exit_status == "timed out" {
             "\nhint: Command timed out. Start long-running commands with `background_process` (`action: \"start\"`, `name`, `command`).".to_owned()
-        } else if [&result.stdout, &result.stderr]
-            .iter()
-            .any(|text| text.contains(crate::shell_runner::NESTED_SANDBOX))
-        {
-            format!("\n{}", crate::shell_runner::NESTED_SANDBOX_HINT)
         } else {
             String::new()
         };
+        // A command whose own sandbox cannot start inside the guard runs again without it, once,
+        // only when the operator says so on a card the server holds: the bot cannot answer it.
+        if hit_nested_sandbox(&result) {
+            match self.ask_to_lift_guard(ctx, &args.command).await {
+                Ok(()) => {
+                    result = self
+                        .run(ShellExecRequest {
+                            os_guard: false,
+                            ..request
+                        })
+                        .await?;
+                    hint = "\nnote: the operator allowed this one command to run without RushDino's shell guard; the next command runs under it again.".to_owned();
+                }
+                Err(why) => {
+                    hint =
+                        format!("\n{NESTED_SANDBOX_HINT}\nIt was not run without the guard: {why}.")
+                }
+            }
+        }
+        let timeout_hint = hint;
         Ok(format!(
             "status: {}\ncwd: {}\nstdout:\n{}\nstderr:\n{}{}",
             result.exit_status,

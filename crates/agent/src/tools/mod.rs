@@ -117,11 +117,14 @@ impl ToolContributor for BuiltinToolContributor {
             ),
             Arc::new(GlobSearchTool::new(self.home_dir.clone())),
             Arc::new(GrepSearchTool::new(self.home_dir.clone())),
-            Arc::new(ShellExecTool::new(
-                self.tool_timeout_secs,
-                self.system_broker.clone(),
-                self.home_dir.clone(),
-            )),
+            Arc::new(
+                ShellExecTool::new(
+                    self.tool_timeout_secs,
+                    self.system_broker.clone(),
+                    self.home_dir.clone(),
+                )
+                .with_operator(self.system_broker.clone()),
+            ),
             Arc::new(RequestUserInputTool::new(self.system_broker.clone())),
             Arc::new(
                 SendUserTool::new(self.pool.clone())

@@ -53,8 +53,8 @@ impl ShellExecutor for LocalSystemBroker {
     ) -> Result<ShellExecResult> {
         let timeout = std::time::Duration::from_secs(request.timeout_secs);
         let cwd = launch.cwd.clone();
-        let running =
-            shell_runner::run_shell(&request.command, &cwd, timeout, Some(&request.runtime_home));
+        let guard_home = request.os_guard.then_some(request.runtime_home.as_path());
+        let running = shell_runner::run_shell(&request.command, &cwd, timeout, guard_home);
         // A removed Space file's command stops with it, mid-run.
         let mission = request
             .workspace_fenced

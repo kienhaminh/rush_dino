@@ -91,17 +91,21 @@ fn request(
     caller: Option<Caller>,
     timeout_secs: u64,
 ) -> ShellExecRequest {
+    // The OS guard on macOS refuses a runtime home that does not exist.
+    let runtime_home = home.join("runtime");
+    let _ = std::fs::create_dir_all(&runtime_home);
     ShellExecRequest {
         workspace_fenced: false,
         command: command.to_owned(),
         workspace: home.to_path_buf(),
-        runtime_home: home.join("runtime"),
+        runtime_home,
         host_cwd: None,
         timeout_secs,
         session_id: None,
         conversation_id: caller.as_ref().and_then(|c| c.conversation.clone()),
         run_id: None,
         caller,
+        os_guard: true,
     }
 }
 
@@ -338,4 +342,32 @@ async fn live_local_clis_reads_updated_config_store_and_discard_run_decisions_is
         req_b.await.unwrap().unwrap(),
         InputRequestResult::cancelled()
     );
+}
+
+// Failure cases: a bot's command reaches the runtime secrets under the OS guard, or a command
+// the operator allowed to run without it is still guarded.
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn bot_shells_run_under_the_os_guard_unless_the_operator_lifted_it_for_one_command() {
+    let home = tempfile::tempdir().unwrap();
+    let home_path = home.path().canonicalize().unwrap();
+    let (_, broker) = broker(&home_path).await;
+    std::fs::create_dir_all(home_path.join("runtime")).unwrap();
+    std::fs::write(home_path.join("runtime/credentials.toml"), "SECRET_MARKER").unwrap();
+    let read = "cat runtime/credentials.toml";
+
+    let guarded = broker
+        .execute_shell(request(&home_path, read, Some(bronto()), 10))
+        .await
+        .unwrap();
+    assert!(!guarded.stdout.contains("SECRET_MARKER"), "{guarded:?}");
+
+    let lifted = broker
+        .execute_shell(ShellExecRequest {
+            os_guard: false,
+            ..request(&home_path, read, Some(bronto()), 10)
+        })
+        .await
+        .unwrap();
+    assert!(lifted.stdout.contains("SECRET_MARKER"), "{lifted:?}");
 }
