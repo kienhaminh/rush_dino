@@ -11,7 +11,7 @@ use rushdino_common::config::API_SECRET_ENV;
 use rushdino_common::Result;
 
 #[derive(Parser, Debug)]
-#[command(name = "rushdino", about = "RushDino local AI agent platform")]
+#[command(name = "rushdino", version, about = "RushDino local AI agent platform")]
 struct Cli {
     #[command(subcommand)]
     command: Command,

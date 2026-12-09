@@ -1,7 +1,8 @@
 // crates/cli/src/commands/doctor.rs
 //
-// `rushdino doctor [--json]` — aggregates diagnostic findings and recent incidents
-// from the running server and prints a structured report.
+// `rushdino doctor [--remote] [--json]` — aggregates diagnostic findings and recent incidents
+// from the running server and prints a structured report; `--remote` first checks, on this
+// machine, what a desktop on another computer needs (Tailscale, Serve, linger, clock, guard).
 
 use colored::Colorize;
 use serde_json::{json, Value};
@@ -15,9 +16,25 @@ pub struct DoctorArgs {
     /// Output raw JSON instead of human-readable text
     #[arg(long)]
     pub json: bool,
+    /// Also check remote access from desktops on other computers (run it on the server)
+    #[arg(long)]
+    pub remote: bool,
 }
 
 pub async fn run(args: DoctorArgs) -> Result<()> {
+    let remote = if args.remote {
+        let config = rushdino_common::AppConfig::load()?;
+        Some(super::doctor_remote::checks(&config).await)
+    } else {
+        None
+    };
+    if !args.json {
+        println!("{} {}", "🩺".bold(), "RushDino Doctor".blue().bold());
+        println!("{}", "========================================".dimmed());
+        if let Some(checks) = &remote {
+            super::doctor_remote::print(checks);
+        }
+    }
     let client = client()?;
 
     let (doctor, summary) = tokio::try_join!(
@@ -28,26 +45,32 @@ pub async fn run(args: DoctorArgs) -> Result<()> {
     let findings = doctor.as_array().cloned().unwrap_or_default();
     let incidents = summary["incidents"].as_array().cloned().unwrap_or_default();
 
+    let remote_failures = remote.as_deref().map_or(0, |checks| {
+        checks
+            .iter()
+            .filter(|check| {
+                matches!(
+                    check.status,
+                    super::doctor_remote::Status::Fail | super::doctor_remote::Status::Warn
+                )
+            })
+            .count()
+    });
     if args.json {
-        return print_json(&json!({
+        let mut report = json!({
             "findings": findings,
             "incidents": incidents,
-        }));
+        });
+        if let Some(checks) = &remote {
+            report["remote"] = checks.iter().map(|check| check.to_json()).collect();
+        }
+        return print_json(&report);
     }
 
-    print_report(&findings, &incidents);
+    print_system_diagnostics(&findings);
+    print_recent_incidents(&incidents);
+    print_summary(&findings, remote_failures);
     Ok(())
-}
-
-/// Renders the human-readable doctor report to stdout.
-fn print_report(findings: &[Value], incidents: &[Value]) {
-    println!("{} {}", "🩺".bold(), "RushDino Doctor".blue().bold());
-    println!("{}", "========================================".dimmed());
-
-    print_system_diagnostics(findings);
-    print_recent_incidents(incidents);
-
-    print_summary(findings);
 }
 
 /// Prints the "System Diagnostics" section.
@@ -104,11 +127,12 @@ fn print_recent_incidents(incidents: &[Value]) {
 }
 
 /// Prints the final summary line and separator.
-fn print_summary(findings: &[Value]) {
+fn print_summary(findings: &[Value], remote_failures: usize) {
     let error_count = findings
         .iter()
         .filter(|f| matches!(f["severity"].as_str(), Some("error") | Some("warn")))
-        .count();
+        .count()
+        + remote_failures;
 
     println!("\n{}", "========================================".dimmed());
     if error_count == 0 {

@@ -31,7 +31,11 @@ COPY deploy/railway/entrypoint.sh /usr/local/bin/entrypoint.sh
 
 RUN chmod +x /usr/local/bin/entrypoint.sh
 
+# HOME on the volume keeps the bots' CLI sign-ins (codex, claude), git config and SSH keys
+# across deploys. The server copies data.db aside before a new version migrates it.
 ENV RUSHDINO_HOME=/data/rushdino \
+    HOME=/data/home \
+    RUSHDINO_BACKUP_BEFORE_MIGRATIONS=1 \
     TAILSCALE_STATE_DIR=/data/tailscale \
     RUSHDINO_HOST=127.0.0.1 \
     RUSHDINO_PORT=28847

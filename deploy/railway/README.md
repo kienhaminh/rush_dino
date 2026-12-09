@@ -1,62 +1,68 @@
-# Deploying Private RushDino Server on Railway
+# Deploying a Private RushDino Server on Railway
 
-This setup deploys a single-operator **RushDino** backend on Railway with **Tailscale userspace networking** (`--tun=userspace-networking`) and **SQLite on a persistent Railway Volume**. No public Railway domain is needed.
+This deploys a single-operator **RushDino** server on Railway with **Tailscale userspace networking** and **SQLite on a Railway Volume**. Nothing is published on a public Railway domain: RushDino Desktop reaches the server at `https://<TS_HOSTNAME>.<tailnet>.ts.net` through Tailscale Serve.
 
-## 1. Deployment Options & Railway Service Settings
+## 0. Prepare the tailnet (once)
 
-Choose one of two deployment modes on Railway:
+1. In the [Tailscale admin console](https://login.tailscale.com/admin/dns), turn on **MagicDNS** and **HTTPS certificates**.
+2. Create an [auth key](https://login.tailscale.com/admin/settings/keys). A tagged key (for example `tag:rushdino`) keeps the node from expiring; the key is only used on the first boot, after that the node's state lives on the volume.
 
-- **Option A — Deploy from GitHub repo:** Create a service connected to this repository (`deploy/railway/railway.toml` configures `deploy/railway/Dockerfile` automatically).
-- **Option B — Deploy prebuilt GHCR image:** Create a Docker Image service pointing to `ghcr.io/kienhaminh/rushdino-server:latest` (or pin a release tag such as `v0.1.3`; published multi-arch for `linux/amd64` and `linux/arm64`).
+If the deploy log prints `Serve is not enabled on your tailnet. To enable, visit: …`, open that link once; the server finishes starting by itself.
 
-Then configure the Railway service:
+## 1. Create the service
 
-1. **Mount a Volume** at `/data` (holds `/data/rushdino` for `data.db`, `credentials.toml`, workspaces, and `/data/tailscale` for `tailscaled.state`).
-2. **Disable Public Networking** (do not generate a `*.up.railway.app` domain; all traffic arrives over Tailscale).
-3. **Disable App Sleeping** (keeps Tailscale, Telegram polling, Dreaming, and loops online).
-4. Keep **Replicas = 1** (single-instance runtime attached to the volume).
+Choose one source:
 
-## 2. Environment Variables
+- **Image (recommended, deploys in seconds):** a Docker Image service with `ghcr.io/kienhaminh/rushdino-server:dev` (built from `dev` for `linux/amd64` and `linux/arm64`; release tags follow once a release ships the image).
+- **Repository:** a service connected to this repository; `deploy/railway/railway.toml` builds `deploy/railway/Dockerfile` (about five minutes per deploy).
+
+Then in the service settings:
+
+1. **Volume** mounted at `/data`. It holds `/data/rushdino` (the runtime home: `data.db`, `credentials.toml`, configuration), `/data/home` (HOME: the bots' CLI sign-ins, git config and SSH keys) and `/data/tailscale` (the node's state).
+2. **Public Networking off**: no `*.up.railway.app` domain.
+3. **App Sleeping off**: keeps Tailscale, channels and routines online.
+4. **Replicas = 1**: one server per volume.
+
+## 2. Variables
 
 | Variable | Required | Purpose |
 | --- | --- | --- |
-| `TS_AUTHKEY` | Yes (first boot) | Reusable, tagged Tailscale auth key |
-| `TS_HOSTNAME` | Recommended | Tailnet MagicDNS name (e.g. `rushdino-cloud` → `https://rushdino-cloud.<tailnet>.ts.net`) |
-| `TAILSCALE_ENABLED` | Default `true` | Set to `false` for local Docker testing without Tailscale |
-| `RUSHDINO_HOME` | Default `/data/rushdino` | Persistent runtime home on the Railway Volume |
-| `RUSH_DINO_API_SECRET` | Optional | Leave unset to auto-generate into `/data/rushdino/credentials.toml` on the volume |
+| `TS_AUTHKEY` | First boot | Tailscale auth key; ignored once the node is logged in |
+| `TS_HOSTNAME` | Recommended | Tailnet name, e.g. `rushdino-cloud` → `https://rushdino-cloud.<tailnet>.ts.net` (default `rushdino`) |
+| `TAILSCALE_ENABLED` | Default `true` | `false` serves only `127.0.0.1` inside the container (local testing) |
 | `LITESTREAM_REPLICA_URL` | Optional | S3 / Railway Bucket URL (e.g. `s3://my-bucket/rushdino/data.db`) for continuous SQLite backup |
-| `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` / `AWS_ENDPOINT_URL_S3` | If using Litestream | Credentials for your Railway Bucket or S3-compatible store |
+| `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` / `AWS_ENDPOINT_URL_S3` | With Litestream | Credentials for the bucket |
 
-## 3. Pairing RushDino Desktop
+The image already sets `RUSHDINO_HOME=/data/rushdino`, `HOME=/data/home` and `RUSHDINO_BACKUP_BEFORE_MIGRATIONS=1`: before a new version migrates the database, the server copies it to `/data/rushdino/data.db.pre-migrate-<time>` and keeps the newest three copies.
 
-1. Open **RushDino Desktop** on your machine (connected to the same tailnet).
-2. Connect to `https://<TS_HOSTNAME>.<tailnet>.ts.net` — Desktop displays a short verification code (e.g. `K7M-9P2`).
-3. Approve it on the Railway service without exposing any secret:
+## 3. Pair RushDino Desktop
+
+1. On a computer in the same tailnet, open **RushDino Desktop** and add `https://<TS_HOSTNAME>.<tailnet>.ts.net`. The app shows a short code (for example `K7M-9P2`).
+2. Approve it on the server:
    ```bash
    railway ssh -- rushdino pair approve K7M-9P2
    ```
 
-## 4. Landlock Note in Containers
+To check the setup from inside the service: `railway ssh -- rushdino doctor --remote`.
 
-If Railway's container seccomp profile blocks Linux Landlock ABI 3+, RushDino automatically detects that the write fence is unavailable (`GET /healthz` reports `shell_fence: "unavailable"`) and applies the documented unfenced safety checks. If desired for an isolated container, you can set `security.sandbox = false` in `/data/rushdino/config.toml` (in-process file tools still block reading `credentials.toml` and `data.db*`, and `RUSH_DINO_API_SECRET` is scrubbed from the server environment before threads or shells spawn).
+## 4. Shell guard
 
-## 5. Local Docker Testing (No Tailscale)
+Bot shells run under Linux Landlock, which keeps the runtime home's credentials, database, update state and browser state out of reach and its configuration read-only. The deploy log says `bot shells run under the Landlock guard`, or warns when the host blocks Landlock; then bot shells run without the OS guard (the file tools still refuse those paths). `rushdino doctor --remote` shows the same.
 
-To test the container image, volume persistence, pairing, and Landlock behavior locally without `TS_AUTHKEY`:
+## 5. Railway template
+
+To publish a one-click template from the dashboard, use the settings above: source image `ghcr.io/kienhaminh/rushdino-server:dev`, a volume at `/data`, public networking off, and the variables `TS_AUTHKEY` (asked from the person deploying) and `TS_HOSTNAME` (default `rushdino`).
+
+## 6. Local Docker
+
+[`deploy/docker/compose.yml`](../docker/compose.yml) runs the same image on any Docker host. Without Tailscale, for a quick test with RushDino Desktop on the same computer (it accepts plain HTTP only on loopback):
 
 ```bash
-docker build -f deploy/railway/Dockerfile -t rushdino-server .
 docker run --rm --name rushdino-dev \
   -p 127.0.0.1:28847:28847 \
   -e TAILSCALE_ENABLED=false \
   -e RUSHDINO_HOST=0.0.0.0 \
   -v rushdino-dev-data:/data \
-  rushdino-server
-```
-
-Approve a local pairing request inside the running container:
-
-```bash
+  ghcr.io/kienhaminh/rushdino-server:dev
 docker exec rushdino-dev rushdino pair approve <CODE>
 ```

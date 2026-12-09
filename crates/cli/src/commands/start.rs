@@ -15,6 +15,7 @@ pub async fn run(
                 tracing_subscriber::EnvFilter::try_from_default_env()
                     .unwrap_or_else(|_| "info".into()),
             )
+            .with_ansi(std::io::IsTerminal::is_terminal(&std::io::stdout()))
             .try_init();
         println!("Running in foreground mode...");
         if parent_lifeline {

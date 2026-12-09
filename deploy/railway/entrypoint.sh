@@ -9,7 +9,7 @@ RUSHDINO_PORT="${RUSHDINO_PORT:-28847}"
 TS_HOSTNAME="${TS_HOSTNAME:-rushdino}"
 export RUSHDINO_SERVER_NAME="${RUSHDINO_SERVER_NAME:-${TS_HOSTNAME}}"
 
-mkdir -p "${RUSHDINO_HOME}"
+mkdir -p "${RUSHDINO_HOME}" "${HOME}"
 
 # Idempotent home & api_secret bootstrap (never prints credentials).
 /usr/local/bin/rushdino init >/dev/null
@@ -102,7 +102,7 @@ case "${TAILSCALE_ENABLED}" in
     ;;
   false|0)
     echo "Tailscale disabled (TAILSCALE_ENABLED=${TAILSCALE_ENABLED}); listening on http://${RUSHDINO_HOST:-127.0.0.1}:${RUSHDINO_PORT}"
-    echo "Approve desktop pairing via: docker exec <container> rushdino pair approve <CODE>"
+    echo "Approve desktop pairing via: docker exec <container> rushdino pair approve <CODE> (Railway: railway ssh -- rushdino pair approve <CODE>)"
     ;;
   *)
     echo "invalid TAILSCALE_ENABLED='${TAILSCALE_ENABLED}'; expected true, false, 1, or 0" >&2
