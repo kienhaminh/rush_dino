@@ -876,14 +876,12 @@ impl Render for SettingsView {
             self.page_scroll.scroll_to_bottom();
         }
 
-        let page = div()
+        let page = rush
+            .work_panel(div())
             .id("settings-page-scroll")
             .flex_1()
             .min_w_0()
             .h_full()
-            .bg(rush.canvas)
-            .rounded_tl(crate::theme::RADIUS_WORK)
-            .rounded_bl(crate::theme::RADIUS_WORK)
             .overflow_y_scroll()
             .track_scroll(&self.page_scroll)
             .vertical_scrollbar(&self.page_scroll)

@@ -428,6 +428,22 @@ impl RushTheme {
         vec![BoxShadow::new(px(0.0), px(1.0), gpui::black().opacity(alpha)).blur_radius(px(2.0))]
     }
 
+    /// Close, diffuse shadow where the main work area meets the window frame.
+    #[allow(clippy::disallowed_methods)] // Canonical panel elevation token.
+    pub fn shadow_panel(&self) -> Vec<BoxShadow> {
+        let alpha = if self.is_dark { 0.03 } else { 0.012 };
+        vec![BoxShadow::new(px(0.0), px(0.0), gpui::black().opacity(alpha)).blur_radius(px(8.0))]
+    }
+
+    /// The main canvas beside a page sidebar, including its rounded edge against the frame.
+    pub fn work_panel<T: Styled>(&self, panel: T) -> T {
+        panel
+            .bg(self.canvas)
+            .rounded_tl(RADIUS_WORK)
+            .rounded_bl(RADIUS_WORK)
+            .shadow(self.shadow_panel())
+    }
+
     /// `shadowFloat` (web `--elevation-float`): menus, popovers, dialogs, palette.
     #[allow(clippy::disallowed_methods)] // Canonical elevation token in theme.rs.
     pub fn shadow_float(&self) -> Vec<BoxShadow> {

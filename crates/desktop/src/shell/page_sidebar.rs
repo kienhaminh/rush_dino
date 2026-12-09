@@ -153,14 +153,11 @@ pub fn collapsible_page(
             .size_full()
             .child(sidebar())
             .child(
-                div()
+                rush.work_panel(div())
                     .relative()
                     .flex_1()
                     .min_w_0()
                     .h_full()
-                    .bg(rush.canvas)
-                    .rounded_tl(RADIUS_WORK)
-                    .rounded_bl(RADIUS_WORK)
                     .child(content),
             )
             .into_any_element();
@@ -168,11 +165,27 @@ pub fn collapsible_page(
 
     let fullscreen = window.is_fullscreen();
     let width = notch_width_for(notch_buttons.len(), fullscreen);
+    let shadow = || {
+        div()
+            .absolute()
+            .inset_0()
+            .rounded_tl(RADIUS_WORK)
+            .rounded_bl(RADIUS_WORK)
+            .shadow(rush.shadow_panel())
+    };
     div()
         .relative()
         .size_full()
+        .child(shadow().top(WINDOW_HEADER_HEIGHT))
+        .child(shadow().left(width))
         .child(notched_canvas(width, WINDOW_HEADER_HEIGHT, rush.canvas))
-        .child(v_flex().relative().size_full().child(content))
+        .child(
+            v_flex()
+                .relative()
+                .size_full()
+                .overflow_hidden()
+                .child(content),
+        )
         .child(
             window_drag(h_flex().id(id))
                 .absolute()

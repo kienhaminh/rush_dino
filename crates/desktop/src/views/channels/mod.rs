@@ -58,9 +58,8 @@ use crate::shell::{WINDOW_HEADER_HEIGHT, clear_lights_beside_rail, window_drag};
 use crate::state::{AppState, NavSection};
 use crate::theme::{
     ActiveRushTheme as _, PAGE_SIDEBAR_WIDTH, RADIUS_LG, RADIUS_MD, RADIUS_PILL, RADIUS_SM,
-    RADIUS_WORK, RushTheme, TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY, destructive_button,
-    dialog_entrance, dialog_surface, field_area, ghost_button, primary_button, secondary_button,
-    section_label,
+    RushTheme, TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY, destructive_button, dialog_entrance,
+    dialog_surface, field_area, ghost_button, primary_button, secondary_button, section_label,
 };
 use crate::views::board::status_dot;
 use crate::views::chat::avatar::render_bot_avatar;
@@ -980,7 +979,11 @@ impl ChannelsView {
                     .child("Channels"),
             )
             .when_some(count, |this, n| {
-                this.child(line(n.to_string(), TYPE_MICRO, rush.text_subtle))
+                this.child(
+                    line(n.to_string(), TYPE_MICRO, rush.text_subtle)
+                        .relative()
+                        .top(px(1.0)),
+                )
             });
 
         // One tab stop for the whole list; ↑/↓/Home/End open the previous/next channel.
@@ -1753,14 +1756,11 @@ impl Render for ChannelsView {
         };
 
         h_flex().id("channels").size_full().child(sidebar).child(
-            div()
+            rush.work_panel(div())
                 .relative()
                 .flex_1()
                 .min_w_0()
                 .h_full()
-                .bg(rush.canvas)
-                .rounded_tl(RADIUS_WORK)
-                .rounded_bl(RADIUS_WORK)
                 .child(content),
         )
     }

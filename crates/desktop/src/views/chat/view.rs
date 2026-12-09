@@ -666,13 +666,10 @@ impl Render for ChatView {
                     .size_full()
                     .child(sidebar)
                     .child(
-                        v_flex()
+                        rush.work_panel(v_flex())
                             .flex_1()
                             .min_w_0()
                             .h_full()
-                            .bg(rush.canvas)
-                            .rounded_tl(crate::theme::RADIUS_WORK)
-                            .rounded_bl(crate::theme::RADIUS_WORK)
                             .child(transcript)
                             .child(composer),
                     )

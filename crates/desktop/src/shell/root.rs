@@ -144,13 +144,14 @@ fn has_page_sidebar(section: NavSection) -> bool {
 impl Render for RootShell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let rush = *cx.rush_theme();
-        let (active_section, active_space, server_status, show_server_connect) = {
+        let (active_section, active_space, server_status, show_server_connect, sidebar_collapsed) = {
             let s = self.app_state.read(cx);
             (
                 s.active_section,
                 s.spaces.selected_space().map(|space| space.name.clone()),
                 s.server_status.clone(),
                 s.show_server_connect,
+                s.page_sidebars.is_collapsed(s.active_section),
             )
         };
         let is_unconfigured = matches!(server_status, ServerStatus::Unconfigured);
@@ -223,13 +224,18 @@ impl Render for RootShell {
                                 this.bg(rush.canvas)
                                     .rounded_tl(crate::theme::RADIUS_WORK)
                                     .rounded_bl(crate::theme::RADIUS_WORK)
+                                    .when(!is_unconfigured, |panel| {
+                                        panel.shadow(rush.shadow_panel())
+                                    })
                             })
                             .child(
                                 div()
                                     .flex_1()
                                     .min_h_0()
                                     .w_full()
-                                    .overflow_hidden()
+                                    .when(show_connect || !sidebar_collapsed, |page| {
+                                        page.overflow_hidden()
+                                    })
                                     .child(active_view),
                             ),
                     ),
