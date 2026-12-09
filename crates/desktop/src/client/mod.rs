@@ -7,6 +7,7 @@ pub mod dictation;
 pub mod discovery;
 pub mod feed;
 pub mod keychain;
+pub mod loopback_redirect;
 pub mod openrouter_oauth;
 pub mod pairing;
 pub mod profiles;

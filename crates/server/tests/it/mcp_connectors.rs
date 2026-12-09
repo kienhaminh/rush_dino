@@ -320,11 +320,11 @@ async fn an_oauth_connector_signs_in_renews_and_signs_out() {
     }
     assert_eq!(*mock.revoked.lock().unwrap(), ["refresh-1"]);
 
-    let (status, _) = h
+    let removed = h
         .api
-        .call(reqwest::Method::DELETE, "/api/mcp/servers/files", None)
+        .send(reqwest::Method::DELETE, "/api/mcp/servers/files", json!({}))
         .await;
-    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert_eq!(removed["deleted"], true);
     assert_eq!(h.api.get("/api/mcp/status").await, json!([]));
     assert!(h.state.config().mcp_servers.is_empty());
     assert_eq!(

@@ -10,7 +10,7 @@ use serde_json::{json, Value};
 
 use crate::{
     mcp_connectors::{self, ClientInput, ConnectorPatch, NewConnector},
-    routes::common::EmptyBody,
+    routes::common::{DeleteAck, EmptyBody},
     state::AppState,
 };
 
@@ -51,9 +51,12 @@ pub async fn update(
     )))
 }
 
-pub async fn remove(State(state): State<AppState>, Path(name): Path<String>) -> Result<StatusCode> {
+pub async fn remove(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+) -> Result<Json<DeleteAck>> {
     mcp_connectors::remove(&state, &name).await?;
-    Ok(StatusCode::NO_CONTENT)
+    Ok(Json(DeleteAck::new(name)))
 }
 
 pub async fn set_client(

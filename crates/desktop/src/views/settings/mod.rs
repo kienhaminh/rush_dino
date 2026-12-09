@@ -87,9 +87,8 @@ pub struct SettingsView {
     /// Why the last `/api/config` load failed, shown instead of a guessed value.
     pub(crate) config_error: Option<String>,
 
-    // General -> Connectors (`None` until the first load)
-    pub(crate) connectors: Option<Result<Vec<connectors::Connector>, String>>,
-    pub(crate) connectors_loading: bool,
+    // Connectors: the operator's MCP servers
+    pub(crate) connectors: connectors::ConnectorsState,
 
     // Devices (remote servers only)
     pub(crate) devices: devices::DevicesState,
@@ -188,6 +187,7 @@ impl SettingsView {
         });
 
         let metrics = cx.new(|cx| crate::views::metrics::MetricsPanel::new(app_state.clone(), cx));
+        let connectors = connectors::ConnectorsState::new(window, cx);
         let mut view = Self {
             app_state,
             config: None,
@@ -195,8 +195,7 @@ impl SettingsView {
             profiles: Vec::new(),
             loading_data: false,
             config_error: None,
-            connectors: None,
-            connectors_loading: false,
+            connectors,
             devices: Default::default(),
             update_status: None,
             update_busy: false,
@@ -236,9 +235,12 @@ impl SettingsView {
             }
             view.config_error = fixture.config_error;
             view.snapshot_scroll_to_bottom = fixture.scroll_to_bottom;
-            view.connectors = fixture
+            view.connectors.list = fixture
                 .connectors
                 .map(|loaded| loaded.and_then(|value| connectors::parse_connectors(&value)));
+            if let Some(presets) = fixture.connector_presets {
+                view.connectors.presets = connectors::parse_presets(&presets);
+            }
             if let Some(clis) = fixture.cli_providers {
                 view.cli_providers = Some(clis);
             }
@@ -305,8 +307,7 @@ impl SettingsView {
         self.profiles.clear();
         self.loading_data = false;
         self.config_error = None;
-        self.connectors = None;
-        self.connectors_loading = false;
+        self.connectors.reset();
         self.devices = Default::default();
         self.update_status = None;
         self.update_busy = false;
@@ -783,7 +784,7 @@ impl Render for SettingsView {
                 .when(!selected, |this| this.hover(|s| s.bg(rush.fill)))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     match kind {
-                        SettingsSectionKind::General => this.refresh_connectors(cx),
+                        SettingsSectionKind::Connectors => this.refresh_connectors(cx),
                         SettingsSectionKind::Devices => this.refresh_devices(cx),
                         _ => {}
                     }
@@ -792,7 +793,9 @@ impl Render for SettingsView {
                         match kind {
                             SettingsSectionKind::General => s.refresh_capabilities(cx),
                             SettingsSectionKind::Providers => s.refresh_usage(cx),
-                            SettingsSectionKind::Metrics | SettingsSectionKind::Devices => {}
+                            SettingsSectionKind::Connectors
+                            | SettingsSectionKind::Metrics
+                            | SettingsSectionKind::Devices => {}
                         }
                     });
                     cx.notify();
@@ -817,6 +820,7 @@ impl Render for SettingsView {
 
         let general_selected = active_section == SettingsSectionKind::General;
         let providers_selected = active_section == SettingsSectionKind::Providers;
+        let connectors_selected = active_section == SettingsSectionKind::Connectors;
         let metrics_selected = active_section == SettingsSectionKind::Metrics;
         let devices_selected = active_section == SettingsSectionKind::Devices;
         let show_devices = devices::devices_visible(self.app_state.read(cx));
@@ -855,6 +859,20 @@ impl Render for SettingsView {
                     })
                     .into_any_element(),
                 is_using_credits,
+            ))
+            .child(nav_row(
+                "settings-nav-connectors",
+                SettingsSectionKind::Connectors,
+                "Connectors",
+                Icon::new(KitIcon::Plug)
+                    .size(px(16.0))
+                    .text_color(if connectors_selected {
+                        rush.text
+                    } else {
+                        rush.icon
+                    })
+                    .into_any_element(),
+                false,
             ))
             .child(nav_row(
                 "settings-nav-metrics",
@@ -910,6 +928,9 @@ impl Render for SettingsView {
         let page_content = match active_section {
             SettingsSectionKind::General => general::render_general_section(self, &rush, cx),
             SettingsSectionKind::Providers => providers::render_providers_section(self, &rush, cx),
+            SettingsSectionKind::Connectors => {
+                connectors::render_connectors_section(self, &rush, cx)
+            }
             SettingsSectionKind::Metrics => self.metrics.clone().into_any_element(),
             SettingsSectionKind::Devices => devices::render_devices_section(self, &rush, cx),
         };
