@@ -104,87 +104,6 @@ pub(super) struct SeatAccount {
     pub username: Option<String>,
 }
 
-pub(super) async fn upsert_channel(
-    pool: &SqlitePool,
-    inbound: &InboundMessage,
-) -> Result<ChannelRow> {
-    let id = Uuid::new_v4().to_string();
-    let now = Utc::now().to_rfc3339();
-    sqlx::query(
-        "INSERT OR IGNORE INTO channels \
-         (id, platform, external_chat_id, external_thread_id, kind, title, state, conversation_id, created_at, updated_at) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'pending', ?7, ?8, ?8)",
-    )
-    .bind(&id)
-    .bind(inbound.platform)
-    .bind(&inbound.chat_id)
-    .bind(&inbound.thread_id)
-    .bind(inbound.kind.as_str())
-    .bind(&inbound.title)
-    .bind(rushdino_agent::channel_turn::channel_conversation_id(&id))
-    .bind(&now)
-    .execute(pool)
-    .await?;
-    if !inbound.title.trim().is_empty() {
-        sqlx::query(
-            "UPDATE channels SET title = ?4, updated_at = ?5 \
-             WHERE platform = ?1 AND external_chat_id = ?2 AND external_thread_id = ?3 AND title <> ?4",
-        )
-        .bind(inbound.platform)
-        .bind(&inbound.chat_id)
-        .bind(&inbound.thread_id)
-        .bind(&inbound.title)
-        .bind(&now)
-        .execute(pool)
-        .await?;
-    }
-    let row = sqlx::query(
-        "SELECT id, platform, kind, title, state, notes FROM channels \
-         WHERE platform = ?1 AND external_chat_id = ?2 AND external_thread_id = ?3",
-    )
-    .bind(inbound.platform)
-    .bind(&inbound.chat_id)
-    .bind(&inbound.thread_id)
-    .fetch_one(pool)
-    .await?;
-    Ok(ChannelRow {
-        id: row.get("id"),
-        platform: row.get("platform"),
-        kind: row.get("kind"),
-        title: row.get("title"),
-        state: row.get("state"),
-        notes: row.get("notes"),
-    })
-}
-
-/// Seats `bot_id`: as the lead when the channel has none, else as a member.
-pub(super) async fn ensure_seat(pool: &SqlitePool, channel_id: &str, bot_id: &str) -> Result<()> {
-    for role in ["lead", "member"] {
-        let inserted = sqlx::query(
-            "INSERT OR IGNORE INTO channel_seats (channel_id, bot_id, role) \
-             SELECT ?1, ?2, ?3 WHERE ?3 = 'member' \
-                OR NOT EXISTS (SELECT 1 FROM channel_seats WHERE channel_id = ?1 AND role = 'lead')",
-        )
-        .bind(channel_id)
-        .bind(bot_id)
-        .bind(role)
-        .execute(pool)
-        .await?
-        .rows_affected();
-        let seated: bool = sqlx::query_scalar(
-            "SELECT EXISTS(SELECT 1 FROM channel_seats WHERE channel_id = ?1 AND bot_id = ?2)",
-        )
-        .bind(channel_id)
-        .bind(bot_id)
-        .fetch_one(pool)
-        .await?;
-        if inserted > 0 || seated {
-            return Ok(());
-        }
-    }
-    Ok(())
-}
-
 /// Records the sender and returns the role the operator gave them.
 pub(super) async fn upsert_participant(
     pool: &SqlitePool,
@@ -212,86 +131,98 @@ pub(super) async fn upsert_participant(
     .await?)
 }
 
-pub(super) async fn insert_inbound(
+pub(super) async fn record_inbound(
     pool: &SqlitePool,
     channel_id: &str,
-    platform_message_id: &str,
-    sender_user_id: &str,
-    sender_name: &str,
-    reply_to_platform_message_id: Option<&str>,
-    text: &str,
+    inbound: &InboundMessage,
+    hold_reason: Option<&str>,
+    per_account: bool,
 ) -> Result<Option<String>> {
     let message_row_id = Uuid::new_v4().to_string();
     let now = Utc::now().to_rfc3339();
     let inserted = sqlx::query(
         "INSERT OR IGNORE INTO channel_messages \
          (id, channel_id, direction, platform_message_id, sender_user_id, sender_name, \
-          reply_to_platform_message_id, text, state, created_at, updated_at) \
-         VALUES (?1, ?2, 'in', ?3, ?4, ?5, ?6, ?7, 'received', ?8, ?8)",
+          reply_to_platform_message_id, text, state, created_at, updated_at, error, per_account_turns) \
+         VALUES (?1, ?2, 'in', ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9, ?10, ?11)",
     )
     .bind(&message_row_id)
     .bind(channel_id)
-    .bind(platform_message_id)
-    .bind(sender_user_id)
-    .bind(sender_name)
-    .bind(reply_to_platform_message_id)
-    .bind(text)
+    .bind(&inbound.message_id)
+    .bind(&inbound.sender_user_id)
+    .bind(&inbound.sender_name)
+    .bind(inbound.reply_to_message_id.as_deref())
+    .bind(&inbound.text)
+    .bind(if hold_reason.is_some() { "held" } else { "received" })
     .bind(&now)
+    .bind(hold_reason)
+    .bind(per_account)
     .execute(pool)
     .await?
     .rows_affected();
-    Ok((inserted > 0).then_some(message_row_id))
-}
-
-pub(crate) async fn insert_outbound(
-    pool: &SqlitePool,
-    channel_id: &str,
-    bot_id: &str,
-    text: &str,
-    reply_to: Option<&str>,
-    source_ref: &str,
-    state: &str,
-) -> Result<()> {
-    let now = Utc::now().to_rfc3339();
-    sqlx::query(
-        "INSERT OR IGNORE INTO channel_messages \
-         (id, channel_id, direction, bot_id, reply_to_platform_message_id, text, state, source_ref, created_at, updated_at) \
-         VALUES (?1, ?2, 'out', ?3, ?4, ?5, ?6, ?7, ?8, ?8)",
+    if inserted > 0 {
+        return Ok(Some(message_row_id));
+    }
+    if hold_reason.is_some() {
+        return Ok(None);
+    }
+    // A bot may be the second account to receive a group message, or may be
+    // retrying after its inbox write failed. Never reopen a held message.
+    Ok(sqlx::query_scalar(
+        "SELECT m.id FROM channel_messages m WHERE m.channel_id=?1 AND m.direction='in' \
+         AND m.platform_message_id=?2 AND (m.state='received' OR \
+           (m.state='routed' AND ?3 AND m.per_account_turns=1 AND NOT EXISTS ( \
+              SELECT 1 FROM channel_message_turns t WHERE t.inbound_id=m.id AND t.bot_id=?4)))",
     )
-    .bind(Uuid::new_v4().to_string())
     .bind(channel_id)
-    .bind(bot_id)
-    .bind(reply_to)
-    .bind(text.trim())
-    .bind(state)
-    .bind(source_ref)
-    .bind(&now)
-    .execute(pool)
-    .await?;
-    Ok(())
+    .bind(&inbound.message_id)
+    .bind(per_account)
+    .bind(&inbound.bot_id)
+    .fetch_optional(pool)
+    .await?)
 }
 
-pub(super) async fn mark_inbound(
-    pool: &SqlitePool,
-    id: &str,
-    state: &str,
-    bot_id: Option<&str>,
-    agent_message_id: Option<&str>,
-    error: Option<&str>,
-) -> Result<()> {
-    sqlx::query(
-        "UPDATE channel_messages SET state = ?2, bot_id = COALESCE(?3, bot_id), \
-         agent_message_id = COALESCE(?4, agent_message_id), error = ?5, updated_at = ?6 WHERE id = ?1",
-    )
-    .bind(id)
-    .bind(state)
-    .bind(bot_id)
-    .bind(agent_message_id)
-    .bind(error)
-    .bind(Utc::now().to_rfc3339())
-    .execute(pool)
-    .await?;
-    Ok(())
+#[derive(Default)]
+pub(super) struct Outbound<'a> {
+    pub channel_id: &'a str,
+    pub bot_id: &'a str,
+    pub text: &'a str,
+    pub trigger_message_id: Option<&'a str>,
+    pub root_id: Option<&'a str>,
+    pub next_bot_id: Option<&'a str>,
+    pub telegram_reply_to: Option<&'a str>,
+}
+
+impl Outbound<'_> {
+    pub(super) async fn queue(&self, pool: &SqlitePool, source: &str, state: &str) -> Result<()> {
+        let now = Utc::now().to_rfc3339();
+        // When a final matches an explicit progress post, attach the handoff to that
+        // same post even if it already shipped. Never re-send it or change its state.
+        sqlx::query(
+            "INSERT INTO channel_messages
+             (id, channel_id, direction, bot_id, reply_to_platform_message_id, text, state, source_ref,
+              created_at, updated_at, discussion_root_id, next_bot_id, telegram_reply_to)
+             VALUES (?1,?2,'out',?3,?4,?5,?6,?7,?8,?8,?9,?10,?11)
+             ON CONFLICT(source_ref) DO UPDATE SET discussion_root_id=excluded.discussion_root_id,
+                 next_bot_id=excluded.next_bot_id, telegram_reply_to=CASE WHEN channel_messages.state='pending'
+                     THEN excluded.telegram_reply_to ELSE channel_messages.telegram_reply_to END
+             WHERE channel_messages.discussion_root_id IS NULL AND excluded.discussion_root_id IS NOT NULL",
+        )
+        .bind(Uuid::new_v4().to_string())
+        .bind(self.channel_id)
+        .bind(self.bot_id)
+        .bind(self.trigger_message_id)
+        .bind(self.text.trim())
+        .bind(state)
+        .bind(source)
+        .bind(now)
+        .bind(self.root_id)
+        .bind(self.next_bot_id)
+        .bind(self.telegram_reply_to)
+        .execute(pool)
+        .await?;
+        Ok(())
+    }
 }
 
 pub(super) async fn seats_with_accounts(
@@ -304,7 +235,7 @@ pub(super) async fn seats_with_accounts(
         "SELECT s.bot_id, s.role, b.display_name \
          FROM channel_seats s JOIN bots b ON b.id = s.bot_id \
          WHERE s.channel_id = ?1 \
-         ORDER BY CASE s.role WHEN 'lead' THEN 0 WHEN 'member' THEN 1 ELSE 2 END, s.created_at",
+         ORDER BY CASE s.role WHEN 'lead' THEN 0 WHEN 'member' THEN 1 ELSE 2 END, s.created_at, s.bot_id",
     )
     .bind(channel_id)
     .fetch_all(pool)
@@ -363,7 +294,7 @@ const CHANNEL_SELECT: &str = "SELECT c.*, \
     (SELECT COUNT(*) FROM channel_messages m WHERE m.channel_id = c.id) AS message_count, \
     (SELECT COUNT(*) FROM channel_messages m \
      WHERE m.channel_id = c.id AND m.direction = 'in' AND m.state = 'held') AS held_count \
-    FROM channels c";
+    FROM current_channels c";
 
 fn to_seat_views(seats: Vec<SeatAccount>) -> Vec<ChannelSeatView> {
     seats
@@ -395,7 +326,7 @@ pub(crate) async fn list_channels(
     let seat_rows = sqlx::query(
         "SELECT s.channel_id, s.bot_id, s.role, b.display_name \
          FROM channel_seats s JOIN bots b ON b.id = s.bot_id \
-         ORDER BY s.channel_id, CASE s.role WHEN 'lead' THEN 0 WHEN 'member' THEN 1 ELSE 2 END, s.created_at",
+         ORDER BY s.channel_id, CASE s.role WHEN 'lead' THEN 0 WHEN 'member' THEN 1 ELSE 2 END, s.created_at, s.bot_id",
     )
     .fetch_all(pool)
     .await?;
@@ -505,7 +436,7 @@ pub(crate) async fn update_channel(
     }
     let affected = sqlx::query(
         "UPDATE channels SET state = COALESCE(?2, state), notes = COALESCE(?3, notes), \
-         tools = COALESCE(?5, tools), updated_at = ?4 WHERE id = ?1",
+         tools = COALESCE(?5, tools), updated_at = ?4 WHERE id = (SELECT id FROM current_channels WHERE id = ?1)",
     )
     .bind(id)
     .bind(update.state.as_deref())

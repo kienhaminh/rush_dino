@@ -1700,3 +1700,79 @@ async fn pending_migrations_are_copied_aside_and_old_copies_pruned() {
     assert!(!left.contains(&"data.db.pre-migrate-20200101000000".to_owned()));
     assert_eq!(backup.file_name().unwrap().to_string_lossy(), left[2]);
 }
+
+#[tokio::test]
+async fn desktop_peer_history_backfills_and_tracks_only_direct_exchanges() {
+    let home = tempfile::tempdir().unwrap();
+    let pool = init_pool(&home.path().join("data.db")).await.unwrap();
+    let previous = sqlx::migrate::Migrator {
+        migrations: MIGRATOR
+            .iter()
+            .filter(|m| m.version < 20261209000200)
+            .cloned()
+            .collect(),
+        ..sqlx::migrate::Migrator::DEFAULT
+    };
+    previous.run(&pool).await.unwrap();
+    sqlx::query("INSERT INTO agent_messages (id,from_agent,to_agent,content,created_at,kind,reply_to_message_id,root_chat_conversation_id) VALUES \
+        ('old-request','operator','scout','old quartz','2026-01-01','request',NULL,NULL), \
+        ('old-reply','scout','operator','old zircon','2026-01-02','deliverable','old-request',NULL), \
+        ('handoff','scout','other','private handoff','2026-01-03','request',NULL,NULL), \
+        ('wrong-peer','other','operator','wrong peer','2026-01-04','deliverable','old-request',NULL), \
+        ('main-request','operator','main','main request','2026-01-05','request',NULL,NULL), \
+        ('rooted','operator','scout','rooted request','2026-01-06','request',NULL,'some-root')")
+        .execute(&pool).await.unwrap();
+    run_migrations(&pool).await.unwrap();
+    sqlx::query("INSERT INTO agent_messages (id,from_agent,to_agent,content,created_at,kind,reply_to_message_id) VALUES \
+        ('new-request','operator','scout','new topaz','2026-01-07','request',NULL), \
+        ('new-reply','scout','operator','new opal','2026-01-08','deliverable','new-request'), \
+        ('other-request','operator','other','other jade','2026-01-09','request',NULL)")
+        .execute(&pool).await.unwrap();
+    run_migrations(&pool).await.unwrap();
+    let rows: Vec<(String, String, String)> = sqlx::query_as(
+        "SELECT conversation_id, role, content FROM messages WHERE conversation_id LIKE 'desktop-peer:%' ORDER BY created_at",
+    ).fetch_all(&pool).await.unwrap();
+    assert_eq!(
+        rows,
+        vec![
+            (
+                "desktop-peer:scout".into(),
+                "user".into(),
+                "old quartz".into()
+            ),
+            (
+                "desktop-peer:scout".into(),
+                "assistant".into(),
+                "old zircon".into()
+            ),
+            (
+                "desktop-peer:scout".into(),
+                "user".into(),
+                "new topaz".into()
+            ),
+            (
+                "desktop-peer:scout".into(),
+                "assistant".into(),
+                "new opal".into()
+            ),
+            (
+                "desktop-peer:other".into(),
+                "user".into(),
+                "other jade".into()
+            ),
+        ]
+    );
+    let hits: Vec<String> = sqlx::query_scalar("SELECT m.content FROM messages_fts JOIN messages m ON m.rowid=messages_fts.rowid WHERE messages_fts MATCH 'quartz OR opal' ORDER BY m.created_at")
+        .fetch_all(&pool).await.unwrap();
+    assert_eq!(hits, ["old quartz", "new opal"]);
+    let meta: (String, String, String) = sqlx::query_as(
+        "SELECT kind, source, updated_at FROM conversations WHERE id='desktop-peer:scout'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        meta,
+        ("user".into(), "desktop_peer".into(), "2026-01-08".into())
+    );
+}

@@ -435,14 +435,17 @@ impl AgentEngine {
                 overrides.profile_id = Some(profile_id.to_owned());
             }
         }
+        let origin = if messages.len() == 1
+            && crate::channel_turn::channel_of_sender(&message.from_agent).is_some()
+        {
+            Uuid::parse_str(&message.id)
+                .map(AdmissionOrigin::ChannelMessage)
+                .unwrap_or(AdmissionOrigin::Untrusted)
+        } else {
+            AdmissionOrigin::Untrusted
+        };
         let (_snapshot, rx) = self
-            .admit_assistant_run(
-                conversation_id,
-                conversation_id,
-                &input,
-                AdmissionOrigin::Untrusted,
-                overrides,
-            )
+            .admit_assistant_run(conversation_id, conversation_id, &input, origin, overrides)
             .await?;
         match rx.await {
             Ok(Ok(out)) => Ok(out.response.content),
@@ -607,7 +610,28 @@ impl AgentEngine {
                 return Err(error);
             }
         }
-        if let Err(error) = AgentRuntime::insert_assistant_run_in(&mut tx, &run_id, params).await {
+        let inserted: Result<()> = async {
+            AgentRuntime::insert_assistant_run_in(&mut tx, &run_id, params).await?;
+            if let AdmissionOrigin::ChannelMessage(receipt) = job.origin {
+                sqlx::query(
+                    "INSERT INTO channel_turn_runs (run_id, inbound_id)
+                     SELECT ?1, m.id FROM channel_messages m JOIN channels c ON c.id=m.channel_id
+                     WHERE c.conversation_id=?2 AND m.id=COALESCE(
+                         (SELECT mt.inbound_id FROM channel_message_turns mt WHERE mt.agent_message_id=?3),
+                         (SELECT legacy.id FROM channel_messages legacy
+                          WHERE legacy.channel_id=c.id AND legacy.direction='in' AND legacy.agent_message_id=?3 LIMIT 1),
+                         ?3)",
+                )
+                .bind(&run_id)
+                .bind(&conversation_id)
+                .bind(receipt.to_string())
+                .execute(&mut *tx)
+                .await?;
+            }
+            Ok(())
+        }
+        .await;
+        if let Err(error) = inserted {
             drop(tx);
             self.runtime.retire_if_idle_owned(&conversation_id, &guard);
             drop(guard);

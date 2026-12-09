@@ -257,7 +257,7 @@ pub(crate) async fn list_channels_for_main(
 ) -> Result<Vec<ManagedChannel>> {
     ensure_roles_caller(ctx)?;
     let rows = sqlx::query(
-        "SELECT id, platform, kind, title, state FROM channels ORDER BY updated_at DESC LIMIT 200",
+        "SELECT id, platform, kind, title, state FROM current_channels ORDER BY updated_at DESC LIMIT 200",
     )
     .fetch_all(pool)
     .await?;

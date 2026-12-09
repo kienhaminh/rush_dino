@@ -10,6 +10,8 @@ use crate::{
 
 /// One routed message from an outside chat.
 pub struct ChannelTurnInput<'a> {
+    /// Local channel_messages row that triggered this turn.
+    pub inbound_id: &'a str,
     pub channel_id: &'a str,
     pub channel_title: &'a str,
     pub bot_id: &'a str,
@@ -23,6 +25,17 @@ impl AgentEngine {
     /// The message is untrusted whoever wrote it, and is rooted in the channel's own conversation,
     /// so Main answers on `channel-<id>` and a teammate on its own lane for that channel.
     pub async fn enqueue_channel_turn(&self, input: ChannelTurnInput<'_>) -> Result<String> {
+        self.enqueue_channel_turn_once(input).await?.ok_or_else(|| {
+            AppError::Validation("channel turn was already admitted or is not routable".into())
+        })
+    }
+
+    /// Admits at most one turn per bot for an archived inbound message.
+    /// Returns `None` when it was already admitted or is no longer eligible for routing.
+    pub async fn enqueue_channel_turn_once(
+        &self,
+        input: ChannelTurnInput<'_>,
+    ) -> Result<Option<String>> {
         let bot_id = crate::team_ops::normalize_agent_name(input.bot_id);
         let is_main = bot_id == crate::agent_manager::MAIN_BOT_ID;
         let bot = if is_main {
@@ -41,9 +54,6 @@ impl AgentEngine {
         } else {
             format!("Channel: {}", input.channel_title.trim())
         };
-        self.conversation
-            .create_user_conversation_with_id(&conversation_id, &title, "local", "channel")
-            .await?;
         let selected = self.background.selected_profile().await?;
         let model = bot
             .model
@@ -57,22 +67,26 @@ impl AgentEngine {
         } else {
             AgentMessageState::Processed
         };
-        let message = self
-            .message_store
-            .send_structured(SendMessageOptions {
-                from: channel_sender(input.channel_id),
-                to: bot_id,
-                content: input.text.to_owned(),
-                state,
-                assignment_profile_id: Some(selected.profile_id),
-                assignment_model: Some(model),
-                root_chat_conversation_id: Some(conversation_id),
-                kind: Some("request".to_owned()),
-                hop_count: Some(0),
-                channel_card: Some(input.card.to_owned()),
-                ..Default::default()
-            })
-            .await?;
-        Ok(message.id)
+        self.message_store
+            .send_channel_once(
+                input.inbound_id,
+                input.channel_id,
+                &conversation_id,
+                &title,
+                SendMessageOptions {
+                    from: channel_sender(input.channel_id),
+                    to: bot_id,
+                    content: input.text.to_owned(),
+                    state,
+                    assignment_profile_id: Some(selected.profile_id),
+                    assignment_model: Some(model),
+                    root_chat_conversation_id: Some(conversation_id.clone()),
+                    kind: Some("request".to_owned()),
+                    hop_count: Some(0),
+                    channel_card: Some(input.card.to_owned()),
+                    ..Default::default()
+                },
+            )
+            .await
     }
 }

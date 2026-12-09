@@ -22,6 +22,10 @@ const BATCH: i64 = 50;
 const MAX_OUTBOX_ATTEMPTS: i64 = 3;
 const MAX_RETRY_BACKOFF: Duration = Duration::from_secs(30);
 
+#[cfg(test)]
+#[path = "outbox_threading_tests.rs"]
+mod threading_tests;
+
 /// Marks sends a crash interrupted as failed instead of sending them again.
 pub async fn recover_interrupted_sends(pool: &SqlitePool) -> Result<()> {
     sqlx::query(
@@ -116,6 +120,7 @@ async fn tick(
     queue_main_notifications(pool.as_ref()).await?;
     queue_replies(pool.as_ref()).await?;
     send_pending(pool.as_ref(), platforms).await?;
+    super::peer_discussion::dispatch(runtime, platforms).await?;
     let now_unix = Utc::now().timestamp();
     let next_attempt: Option<i64> = sqlx::query_scalar(
         "SELECT MIN(next_attempt_at) FROM channel_messages \
@@ -131,10 +136,14 @@ async fn tick(
 async fn queue_main_notifications(pool: &SqlitePool) -> Result<()> {
     let rows = sqlx::query(
         "SELECT un.id, un.text, c.id AS channel_id, \
+            CASE WHEN turn.run_id IS NOT NULL THEN trigger_message.platform_message_id ELSE \
             (SELECT m.platform_message_id FROM channel_messages m \
              WHERE m.channel_id = c.id AND m.direction = 'in' AND m.bot_id = ?1 AND m.state = 'routed' \
-             ORDER BY m.created_at DESC LIMIT 1) AS reply_to \
+             ORDER BY m.created_at DESC LIMIT 1) END AS reply_to \
          FROM user_notifications un JOIN channels c ON c.conversation_id = un.conversation_id \
+         LEFT JOIN channel_turn_runs turn ON turn.run_id = un.run_id \
+         LEFT JOIN channel_messages trigger_message ON trigger_message.id = turn.inbound_id \
+             AND trigger_message.channel_id = c.id \
          WHERE NOT EXISTS (SELECT 1 FROM channel_messages cm WHERE cm.source_ref = 'notification:' || un.id) \
          ORDER BY un.created_at LIMIT ?2",
     )
@@ -152,15 +161,14 @@ async fn queue_main_notifications(pool: &SqlitePool) -> Result<()> {
         } else {
             "pending"
         };
-        records::insert_outbound(
-            pool,
-            &channel_id,
-            MAIN_BOT_ID,
-            &text,
-            reply_to.as_deref(),
-            &format!("notification:{id}"),
-            state,
-        )
+        records::Outbound {
+            channel_id: &channel_id,
+            bot_id: MAIN_BOT_ID,
+            text: &text,
+            trigger_message_id: reply_to.as_deref(),
+            ..Default::default()
+        }
+        .queue(pool, &format!("notification:{id}"), state)
         .await?;
     }
     Ok(())
@@ -169,13 +177,20 @@ async fn queue_main_notifications(pool: &SqlitePool) -> Result<()> {
 /// A bot's final answer to a channel message.
 async fn queue_replies(pool: &SqlitePool) -> Result<()> {
     let rows = sqlx::query(
-        "SELECT am.id, am.from_agent, am.to_agent, am.content, \
-            inb.platform_message_id AS reply_to, inb.created_at AS asked_at, c.id AS channel_id \
-         FROM agent_messages am \
-         JOIN channels c ON am.to_agent = 'channel:' || c.id \
-         LEFT JOIN channel_messages inb ON inb.agent_message_id = am.reply_to_message_id AND inb.direction = 'in' \
-         WHERE am.to_agent LIKE 'channel:%' AND am.reply_to_message_id IS NOT NULL \
-           AND NOT EXISTS (SELECT 1 FROM channel_messages cm WHERE cm.source_ref = 'agent_message:' || am.id) \
+        "SELECT am.id, am.from_agent, am.content, c.id AS channel_id,
+                trigger.id AS trigger_id, trigger.platform_message_id AS trigger_message_id,
+                CASE WHEN c.platform='telegram' AND c.kind IN ('group','topic')
+                     THEN CASE trigger.direction WHEN 'in' THEN trigger.id ELSE trigger.discussion_root_id END END AS root_id,
+                choice.receipt_id, choice.next_bot_id, choice.reply_to_message_id AS telegram_reply_to
+         FROM agent_messages am JOIN channels c ON am.to_agent = 'channel:' || c.id
+         LEFT JOIN channel_message_turns turn ON turn.agent_message_id=am.reply_to_message_id AND turn.bot_id=am.from_agent
+         LEFT JOIN channel_messages trigger ON trigger.channel_id=c.id AND trigger.id=COALESCE(turn.inbound_id,
+             (SELECT legacy.id FROM channel_messages legacy WHERE legacy.channel_id=c.id AND legacy.direction='in'
+              AND legacy.agent_message_id=am.reply_to_message_id LIMIT 1), am.reply_to_message_id)
+             AND (turn.agent_message_id IS NOT NULL OR trigger.direction='in')
+         LEFT JOIN channel_delivery_choices choice ON choice.receipt_id=turn.agent_message_id
+         WHERE am.to_agent LIKE 'channel:%' AND am.reply_to_message_id IS NOT NULL
+           AND NOT EXISTS (SELECT 1 FROM channel_messages cm WHERE cm.source_ref='agent_message:' || am.id)
          ORDER BY am.created_at LIMIT ?1",
     )
     .bind(BATCH)
@@ -186,33 +201,56 @@ async fn queue_replies(pool: &SqlitePool) -> Result<()> {
         let bot_id: String = row.get("from_agent");
         let content: String = row.get("content");
         let channel_id: String = row.get("channel_id");
-        let reply_to: Option<String> = row.get("reply_to");
-        let asked_at: Option<String> = row.get("asked_at");
-        // Main already spoke through its notifications for this message; its return value repeats it.
-        let main_spoke = bot_id == MAIN_BOT_ID
-            && sqlx::query_scalar::<_, bool>(
-                "SELECT EXISTS(SELECT 1 FROM channel_messages WHERE channel_id = ?1 AND direction = 'out' \
-                 AND source_ref LIKE 'notification:%' AND created_at >= COALESCE(?2, ''))",
+        let trigger: Option<String> = row.get("trigger_id");
+        let trigger_message_id: Option<String> = row.get("trigger_message_id");
+        let root_id: Option<String> = row.get("root_id");
+        let quote: Option<String> = row.get("telegram_reply_to");
+        let next_bot: Option<String> = if root_id.is_some()
+            && row.get::<Option<String>, _>("receipt_id").is_none()
+        {
+            super::peer_discussion::addressed_question(pool, &channel_id, &bot_id, &content).await?
+        } else {
+            row.get("next_bot_id")
+        };
+        let post = records::Outbound {
+            channel_id: &channel_id,
+            bot_id: &bot_id,
+            text: &content,
+            trigger_message_id: trigger_message_id.as_deref(),
+            root_id: root_id.as_deref(),
+            next_bot_id: next_bot.as_deref(),
+            telegram_reply_to: quote.as_deref(),
+        };
+        let already_posted = if bot_id == MAIN_BOT_ID {
+            sqlx::query_scalar::<_, Option<String>>(
+                "SELECT CASE WHEN EXISTS(SELECT 1 FROM channel_turn_runs WHERE inbound_id=?3)
+                 THEN (SELECT un.id FROM channel_turn_runs turn JOIN user_notifications un ON un.run_id=turn.run_id
+                       WHERE turn.inbound_id=?3 AND un.text=?2 ORDER BY un.rowid DESC LIMIT 1)
+                 ELSE (SELECT un.id FROM channel_messages out JOIN user_notifications un ON out.source_ref='notification:' || un.id
+                       WHERE out.channel_id=?1 AND out.direction='out' AND out.reply_to_platform_message_id=?4 AND out.text=?2
+                       ORDER BY un.rowid DESC LIMIT 1) END",
             )
-            .bind(&channel_id)
-            .bind(&asked_at)
-            .fetch_one(pool)
+            .bind(&channel_id).bind(&content).bind(&trigger).bind(&trigger_message_id)
+            .fetch_one(pool).await?
+        } else {
+            None
+        };
+        let silent = channel_turn::is_no_reply(&content);
+        if let Some(notification) = &already_posted {
+            post.queue(
+                pool,
+                &format!("notification:{notification}"),
+                if silent { "skipped" } else { "pending" },
+            )
             .await?;
-        let state = if main_spoke || channel_turn::is_no_reply(&content) {
+        }
+        let state = if already_posted.is_some() || silent {
             "skipped"
         } else {
             "pending"
         };
-        records::insert_outbound(
-            pool,
-            &channel_id,
-            &bot_id,
-            &content,
-            reply_to.as_deref(),
-            &format!("agent_message:{id}"),
-            state,
-        )
-        .await?;
+        post.queue(pool, &format!("agent_message:{id}"), state)
+            .await?;
     }
     Ok(())
 }
@@ -222,9 +260,12 @@ pub(super) async fn send_pending(
     platforms: &ChannelPlatformRegistry,
 ) -> Result<()> {
     let now_unix = Utc::now().timestamp();
+    // Telegram group posts only quote a message when the speaking bot chose a target.
     let rows = sqlx::query(
-        "SELECT m.id, m.bot_id, m.text, m.reply_to_platform_message_id, m.attempts, \
-                c.platform, c.external_chat_id, c.external_thread_id, c.state AS channel_state \
+        "SELECT m.id, m.bot_id, m.text, m.attempts, \
+                CASE WHEN c.platform = 'telegram' AND c.kind IN ('group', 'topic') THEN m.telegram_reply_to \
+                     ELSE m.reply_to_platform_message_id END AS delivery_reply_to, \
+                c.platform, c.external_chat_id, c.external_thread_id \
          FROM channel_messages m JOIN channels c ON c.id = m.channel_id \
          WHERE m.direction = 'out' AND m.state = 'pending' \
            AND (m.next_attempt_at IS NULL OR m.next_attempt_at <= ?1) \
@@ -237,21 +278,28 @@ pub(super) async fn send_pending(
     for row in rows {
         let id: String = row.get("id");
         let claimed = sqlx::query(
-            "UPDATE channel_messages SET state = 'sending', updated_at = ?2 WHERE id = ?1 AND state = 'pending'",
+            "UPDATE channel_messages SET state = 'sending', updated_at = ?2
+             WHERE id = ?1 AND state = 'pending'
+             RETURNING (SELECT state FROM channels WHERE id=channel_messages.channel_id) AS channel_state,
+                       EXISTS(SELECT 1 FROM channel_seats s WHERE s.channel_id=channel_messages.channel_id
+                              AND s.bot_id=channel_messages.bot_id AND s.role IN ('lead','member')) AS can_send",
         )
         .bind(&id)
         .bind(Utc::now().to_rfc3339())
-        .execute(pool)
-        .await?
-        .rows_affected();
-        if claimed == 0 {
+        .fetch_optional(pool)
+        .await?;
+        let Some(claimed) = claimed else {
             continue;
-        }
-        let channel_state: String = row.get("channel_state");
+        };
+        let channel_state: String = claimed.get("channel_state");
         let result = if channel_state != "active" {
             Err(DeliveryError::Permanent(format!(
                 "channel is {channel_state}"
             )))
+        } else if !claimed.get::<bool, _>("can_send") {
+            Err(DeliveryError::Permanent(
+                "the bot no longer has a speaking seat in this channel".to_owned(),
+            ))
         } else {
             let bot_id: Option<String> = row.get("bot_id");
             let platform: String = row.get("platform");
@@ -262,8 +310,7 @@ pub(super) async fn send_pending(
                             &bot_id,
                             &row.get::<String, _>("external_chat_id"),
                             &row.get::<String, _>("external_thread_id"),
-                            row.get::<Option<String>, _>("reply_to_platform_message_id")
-                                .as_deref(),
+                            row.get::<Option<String>, _>("delivery_reply_to").as_deref(),
                             &row.get::<String, _>("text"),
                         )
                         .await

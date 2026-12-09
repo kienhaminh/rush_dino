@@ -772,6 +772,7 @@ pub(crate) async fn list_team_activity(
     until: Option<&str>,
     kind_filter: Option<&str>,
     mission_filter: Option<&str>,
+    exclude_root_source: Option<&str>,
 ) -> Result<Vec<AgentMessage>> {
     match state.engine_opt() {
         Some(engine) => {
@@ -785,6 +786,7 @@ pub(crate) async fn list_team_activity(
                     until,
                     kind_filter,
                     mission_filter,
+                    exclude_root_source,
                 )
                 .await
         }
@@ -799,6 +801,7 @@ pub(crate) async fn list_team_activity(
                     until,
                     kind_filter,
                     mission_filter,
+                    exclude_root_source,
                 )
                 .await
         }

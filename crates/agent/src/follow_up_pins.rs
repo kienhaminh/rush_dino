@@ -121,7 +121,7 @@ pub(crate) async fn previous_reply(
     let row: Option<(String, String)> = sqlx::query_as(
         "SELECT m.id, m.content \
          FROM messages m JOIN conversations c ON c.id=m.conversation_id \
-         WHERE m.conversation_id=?1 AND c.kind='user' AND c.source IN ('desktop','session') \
+         WHERE m.conversation_id=?1 AND c.kind='user' AND c.source IN ('desktop','session','telegram_dm') \
            AND m.role='assistant' AND (m.tool_calls IS NULL OR m.tool_calls IN ('', '[]')) \
          ORDER BY m.created_at DESC, m.rowid DESC LIMIT 1",
     )

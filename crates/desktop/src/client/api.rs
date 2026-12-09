@@ -630,7 +630,7 @@ impl ApiClient {
         before: Option<&str>,
         limit: usize,
     ) -> Result<TeamActivityPage, ApiError> {
-        let mut path = format!("/api/team-activity?limit={limit}");
+        let mut path = format!("/api/team-activity?limit={limit}&excludeRootSource=telegram_dm");
         if let Some(agent_id) = agent.map(str::trim).filter(|s| !s.is_empty()) {
             let _ = write!(path, "&agent={}", Self::path_segment(agent_id));
         }

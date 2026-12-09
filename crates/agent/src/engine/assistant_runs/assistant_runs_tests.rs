@@ -486,6 +486,15 @@ mod authority {
 
     #[test]
     fn resolve_turn_denies_turn_main_to_untrusted_and_channel_sources() {
+        let dm = Some(rushdino_common::models::TELEGRAM_DM_SOURCE);
+        assert_eq!(
+            resolve_turn(AdmissionOrigin::DirectOperator, None, dm),
+            Turn::Main
+        );
+        assert_eq!(
+            resolve_turn(AdmissionOrigin::Untrusted, None, dm),
+            Turn::Agent
+        );
         assert_eq!(
             resolve_turn(AdmissionOrigin::DirectOperator, None, Some("desktop")),
             Turn::Main

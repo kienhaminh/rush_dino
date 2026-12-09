@@ -102,9 +102,24 @@ impl InboxDispatcher {
         let model_key = format!("{provider_label}/{active_model}");
         let user_msg_id = format!("inbox-user:{}", message.id);
         let pool = self.turn.conversation.pool();
+        let operator_chat_id = if message.from_agent == crate::team_ops::OPERATOR_ID
+            && message.kind == "request"
+            && message.reply_to_message_id.is_none()
+        {
+            match message.root_chat_conversation_id.as_deref() {
+                None => Some(crate::operator_chat::home_id(agent_name)),
+                Some(id) if crate::operator_chat::is_dm(agent_name, id) => Some(id.to_owned()),
+                _ => None,
+            }
+        } else {
+            None
+        };
+        let paired_dm = operator_chat_id
+            .as_deref()
+            .is_some_and(|id| crate::operator_chat::is_dm(agent_name, id));
 
         // Run independent pre-TTFT DB lookups & conversation setup concurrently.
-        let (folder_res, guidance_res, pins, self_notes, recent_task_log, prior_res) = tokio::join!(
+        let (folder_res, guidance_res, pins, self_notes, recent_task_log, prior_res, other_channel) = tokio::join!(
             crate::mission_folders::folder_for(pool.as_ref(), message.mission_id.as_deref(),),
             crate::dreaming::records::agent_guidance_section(pool.as_ref(), agent_name, true,),
             async {
@@ -120,7 +135,16 @@ impl InboxDispatcher {
                 }
             },
             self.task_memory.load_bot_memory(agent_name),
-            self.task_memory.load_recent_task_log(agent_name, 2000),
+            async {
+                // The general task log includes private message excerpts from other chats.
+                if paired_dm || from_channel {
+                    None
+                } else {
+                    self.task_memory
+                        .load_recent_task_log(agent_name, 2000)
+                        .await
+                }
+            },
             async {
                 self.turn
                     .conversation
@@ -134,6 +158,7 @@ impl InboxDispatcher {
                 )
                 .await
             },
+            crate::operator_chat::recent_context(&pool, agent_name, operator_chat_id.as_deref()),
         );
         // A turn on a Space file's mission works in, and writes only to, the Space folder.
         let (agent_workspace, workspace_fenced) = match folder_res? {
@@ -148,7 +173,8 @@ impl InboxDispatcher {
             ..child_config
         };
         let agent_guidance = guidance_res?;
-        let prior_history = prior_res?;
+        let mut prior_history = prior_res?;
+        prior_history.extend(other_channel?);
 
         let loaded_skills: Vec<_> = template
             .skills
@@ -196,6 +222,16 @@ impl InboxDispatcher {
             Role::System,
             build_system_prompt(params),
         );
+        if let Some(channel_id) = crate::channel_turn::channel_of_sender(&message.from_agent) {
+            if let Some(discussion) =
+                crate::channel_discussion::recent_discussion(&pool, channel_id, &message.id).await?
+            {
+                system_msg
+                    .content
+                    .push_str(crate::channel_turn::GROUP_PARTICIPATION);
+                prior_history.push(discussion);
+            }
+        }
         system_msg.cache_breakpoint = Some(true);
 
         let is_operator_direct = matches!(message.from_agent.as_str(), "operator" | "user");
@@ -454,6 +490,9 @@ impl InboxDispatcher {
         };
         let child_ctx = ToolExecutionContext {
             actor_id: agent_name.to_owned(),
+            channel_receipt_id: (message.loop_id.is_none()
+                && crate::channel_turn::channel_of_sender(&message.from_agent).is_some())
+            .then(|| message.id.clone()),
             session_id: Some(conv_id.clone()),
             conversation_id: Some(conv_id.clone()),
             run_id: Some(effective_run_id.clone()),
@@ -463,6 +502,7 @@ impl InboxDispatcher {
             workspace_fenced,
             root_run_id: message.root_run_id.clone(),
             root_chat,
+            operator_chat_id,
             parent_context: Some(format!(
                 "Inbox message from {} ({})",
                 message.from_agent, message.id
@@ -538,7 +578,11 @@ impl InboxDispatcher {
                 .await;
             return Ok(());
         }
-        self.store.mark_processed(&message.id).await?;
+        let channel_request = message.loop_id.is_none()
+            && crate::channel_turn::channel_of_sender(&message.from_agent).is_some();
+        if !channel_request {
+            self.store.mark_processed(&message.id).await?;
+        }
         let mut quiet_routine = false;
         if let Some(loop_id) = message.loop_id.as_deref() {
             let store =
@@ -608,7 +652,13 @@ impl InboxDispatcher {
             hop_count: Some(message.hop_count.saturating_add(1)),
             ..Default::default()
         };
-        self.store.send_structured(reply_opts).await?;
+        if channel_request {
+            self.store
+                .complete_channel_request(&message.id, reply_opts)
+                .await?;
+        } else {
+            self.store.send_structured(reply_opts).await?;
+        }
         self.log_task(agent_name, &message, &user_content, &response.content)
             .await;
         Ok(())
@@ -672,21 +722,26 @@ impl InboxDispatcher {
         let pool = self.turn.conversation.pool();
         for message in &messages {
             // Main's answer to an outside chat goes back to it, like a teammate's (channels.md).
-            if crate::channel_turn::channel_of_sender(&message.from_agent).is_some() {
+            let from_channel =
+                crate::channel_turn::channel_of_sender(&message.from_agent).is_some();
+            if from_channel {
                 self.store
-                    .send_structured(SendMessageOptions {
-                        from: crate::agent_manager::MAIN_BOT_ID.to_owned(),
-                        to: message.from_agent.clone(),
-                        content: reply.clone(),
-                        state: AgentMessageState::Processed,
-                        reply_to_message_id: Some(message.id.clone()),
-                        mission_id: message.mission_id.clone(),
-                        root_chat_conversation_id: message.root_chat_conversation_id.clone(),
-                        root_run_id: message.root_run_id.clone(),
-                        kind: Some("deliverable".to_owned()),
-                        hop_count: Some(message.hop_count.saturating_add(1)),
-                        ..Default::default()
-                    })
+                    .complete_channel_request(
+                        &message.id,
+                        SendMessageOptions {
+                            from: crate::agent_manager::MAIN_BOT_ID.to_owned(),
+                            to: message.from_agent.clone(),
+                            content: reply.clone(),
+                            state: AgentMessageState::Processed,
+                            reply_to_message_id: Some(message.id.clone()),
+                            mission_id: message.mission_id.clone(),
+                            root_chat_conversation_id: message.root_chat_conversation_id.clone(),
+                            root_run_id: message.root_run_id.clone(),
+                            kind: Some("deliverable".to_owned()),
+                            hop_count: Some(message.hop_count.saturating_add(1)),
+                            ..Default::default()
+                        },
+                    )
                     .await?;
             }
             if let Some(loop_id) = message.loop_id.as_deref() {
@@ -725,7 +780,9 @@ impl InboxDispatcher {
                     tracing::warn!(message_id = %message.id, %error, "team room could not take Main's post");
                 }
             }
-            self.store.mark_processed(&message.id).await?;
+            if !from_channel {
+                self.store.mark_processed(&message.id).await?;
+            }
             self.settle_board_task(crate::agent_manager::MAIN_BOT_ID, message)
                 .await;
         }

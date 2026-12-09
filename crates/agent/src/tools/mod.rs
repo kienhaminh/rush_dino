@@ -1,5 +1,6 @@
 pub mod background_process;
 pub mod bash;
+pub mod channel_delivery;
 pub mod channel_send;
 pub mod file_edit;
 pub mod file_read;
@@ -42,6 +43,7 @@ use crate::{
 
 use background_process::BackgroundProcessTool;
 use bash::ShellExecTool;
+use channel_delivery::ChannelDeliveryTool;
 use channel_send::ChannelSendTool;
 use file_edit::FileEditTool;
 use file_read::FileReadTool;
@@ -62,7 +64,7 @@ use update_plan::UpdatePlanTool;
 use web_fetch::WebFetchTool;
 use web_search::WebSearchTool;
 
-/// Declares and constructs all 21 built-in tools owned by `rushdino-agent`.
+/// Declares and constructs all built-in tools owned by `rushdino-agent`.
 pub struct BuiltinToolContributor {
     pub home_dir: PathBuf,
     pub pool: Arc<SqlitePool>,
@@ -137,6 +139,7 @@ impl ToolContributor for BuiltinToolContributor {
                     .with_commit_notifier(self.commit_notifier.clone()),
             ),
             Arc::new(ChannelSendTool::new(self.pool.clone())),
+            Arc::new(ChannelDeliveryTool::new(self.pool.clone())),
             Arc::new(MessageAgentTool::new(
                 self.message_store.clone(),
                 self.agent_manager.clone(),
@@ -207,8 +210,9 @@ mod tests {
 
     use super::{
         background_process::BackgroundProcessArgs, bash::ShellExecArgs,
-        channel_send::ChannelSendArgs, file_edit::FileEditArgs, file_read::FileReadArgs,
-        file_write::FileWriteArgs, generate_image::GenerateImageArgs, glob_search::GlobSearchArgs,
+        channel_delivery::ChannelDeliveryArgs, channel_send::ChannelSendArgs,
+        file_edit::FileEditArgs, file_read::FileReadArgs, file_write::FileWriteArgs,
+        generate_image::GenerateImageArgs, glob_search::GlobSearchArgs,
         grep_search::GrepSearchArgs, memory::MemoryArgs, message_agent::MessageAgentArgs,
         request_user_input::RequestUserInputArgs, routines::RoutinesArgs,
         send_message::SendUserArgs, skill_load::SkillLoadArgs, skill_search::SkillSearchArgs,
@@ -228,8 +232,8 @@ mod tests {
     }
 
     #[test]
-    fn all_21_builtin_tool_schemas_are_normalized() {
-        let schemas: [(&str, Value); 21] = [
+    fn builtin_tool_schemas_are_normalized() {
+        let schemas: [(&str, Value); 22] = [
             ("read", schema_for_type::<FileReadArgs>()),
             ("write", schema_for_type::<FileWriteArgs>()),
             ("edit", schema_for_type::<FileEditArgs>()),
@@ -247,6 +251,7 @@ mod tests {
             ("skill_search", schema_for_type::<SkillSearchArgs>()),
             ("send_user", schema_for_type::<SendUserArgs>()),
             ("channel_send", schema_for_type::<ChannelSendArgs>()),
+            ("channel_delivery", schema_for_type::<ChannelDeliveryArgs>()),
             (
                 "request_user_input",
                 schema_for_type::<RequestUserInputArgs>(),

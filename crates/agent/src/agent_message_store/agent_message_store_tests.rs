@@ -375,6 +375,7 @@ async fn main_queues_route_by_origin_and_coalesce_ready_deliverables() {
             None,
             Some("deliverable"),
             Some("mission-1"),
+            None,
         )
         .await
         .unwrap();
@@ -423,4 +424,265 @@ async fn one_interrupted_chain_asks_main_to_recover_it_once() {
         content.contains("plan it") && content.contains("build it"),
         "{content}"
     );
+}
+
+#[tokio::test]
+async fn channel_receipts_are_atomic_and_unique_per_bot() {
+    use super::{AgentMessageState, AgentMessageStore, SendMessageOptions};
+    use sqlx::Row;
+    use std::sync::Arc;
+
+    let pool = Arc::new(sqlx::SqlitePool::connect(":memory:").await.unwrap());
+    rushdino_common::db::run_migrations(&pool).await.unwrap();
+    sqlx::query("INSERT INTO bots (id, display_name) VALUES ('one', 'One'), ('two', 'Two')")
+        .execute(pool.as_ref())
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO channels (id, platform, external_chat_id, kind, state, conversation_id) VALUES ('c', 'telegram', '-1', 'group', 'active', 'channel-c')")
+        .execute(pool.as_ref()).await.unwrap();
+    sqlx::query("INSERT INTO channel_seats (channel_id, bot_id, role) VALUES ('c', 'one', 'lead'), ('c', 'two', 'member')")
+        .execute(pool.as_ref()).await.unwrap();
+    sqlx::query("INSERT INTO channel_messages (id, channel_id, direction, text, state) VALUES ('in', 'c', 'in', 'hello', 'received'), ('held', 'c', 'in', 'hello', 'held'), ('legacy', 'c', 'in', 'hello', 'routed'), ('failure', 'c', 'in', 'hello', 'received'), ('single', 'c', 'in', 'hello', 'received'), ('gated', 'c', 'in', 'hello', 'received')")
+        .execute(pool.as_ref()).await.unwrap();
+    sqlx::query("UPDATE channel_messages SET per_account_turns = 1 WHERE id = 'in'")
+        .execute(pool.as_ref())
+        .await
+        .unwrap();
+    let store = AgentMessageStore::new(pool.clone());
+    let opts = |bot: &str| SendMessageOptions {
+        from: "channel-c".into(),
+        to: bot.into(),
+        content: "hello".into(),
+        state: AgentMessageState::Pending,
+        root_chat_conversation_id: Some("channel-c".into()),
+        ..Default::default()
+    };
+    sqlx::query("UPDATE channels SET state = 'paused' WHERE id = 'c'")
+        .execute(pool.as_ref())
+        .await
+        .unwrap();
+    assert!(store
+        .send_channel_once("gated", "c", "channel-c", "Channel", opts("two"))
+        .await
+        .unwrap()
+        .is_none());
+    sqlx::query("UPDATE channels SET state = 'active' WHERE id = 'c'")
+        .execute(pool.as_ref())
+        .await
+        .unwrap();
+    sqlx::query(
+        "UPDATE channel_seats SET role = 'observer' WHERE channel_id = 'c' AND bot_id = 'two'",
+    )
+    .execute(pool.as_ref())
+    .await
+    .unwrap();
+    assert!(store
+        .send_channel_once("gated", "c", "channel-c", "Channel", opts("two"))
+        .await
+        .unwrap()
+        .is_none());
+    sqlx::query("DELETE FROM channel_seats WHERE channel_id = 'c' AND bot_id = 'two'")
+        .execute(pool.as_ref())
+        .await
+        .unwrap();
+    assert!(store
+        .send_channel_once("gated", "c", "channel-c", "Channel", opts("two"))
+        .await
+        .unwrap()
+        .is_none());
+    let untouched: (String, i64, i64) = sqlx::query_as("SELECT state, (SELECT COUNT(*) FROM channel_message_turns WHERE inbound_id = 'gated'), (SELECT COUNT(*) FROM agent_messages WHERE id = 'gated') FROM channel_messages WHERE id = 'gated'")
+        .fetch_one(pool.as_ref()).await.unwrap();
+    assert_eq!(untouched, ("received".into(), 0, 0));
+    sqlx::query(
+        "INSERT INTO channel_seats (channel_id, bot_id, role) VALUES ('c', 'two', 'member')",
+    )
+    .execute(pool.as_ref())
+    .await
+    .unwrap();
+    let (a, b) = tokio::join!(
+        store.send_channel_once("in", "c", "channel-c", "Channel", opts("one")),
+        store.send_channel_once("in", "c", "channel-c", "Channel", opts("one")),
+    );
+    let admitted: Vec<_> = [a.unwrap(), b.unwrap()].into_iter().flatten().collect();
+    assert_eq!(admitted, ["in"]);
+    let second = store
+        .send_channel_once("in", "c", "channel-c", "Channel", opts("two"))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_ne!(second, "in");
+    assert!(uuid::Uuid::parse_str(&second).is_ok());
+    let row =
+        sqlx::query("SELECT bot_id, agent_message_id, state FROM channel_messages WHERE id = 'in'")
+            .fetch_one(pool.as_ref())
+            .await
+            .unwrap();
+    assert_eq!(row.get::<String, _>("bot_id"), "one");
+    assert_eq!(row.get::<String, _>("agent_message_id"), "in");
+    assert_eq!(row.get::<String, _>("state"), "routed");
+    assert!(store
+        .send_channel_once("single", "c", "channel-c", "Channel", opts("one"))
+        .await
+        .unwrap()
+        .is_some());
+    assert!(store
+        .send_channel_once("single", "c", "channel-c", "Channel", opts("two"))
+        .await
+        .unwrap()
+        .is_none());
+    for id in ["held", "legacy"] {
+        assert!(store
+            .send_channel_once(id, "c", "channel-c", "Channel", opts("two"))
+            .await
+            .unwrap()
+            .is_none());
+    }
+    sqlx::query("CREATE TRIGGER reject_test_message BEFORE INSERT ON agent_messages WHEN NEW.id = 'failure' BEGIN SELECT RAISE(ABORT, 'test failure'); END")
+        .execute(pool.as_ref()).await.unwrap();
+    assert!(store
+        .send_channel_once("failure", "c", "channel-failure", "Channel", opts("two"))
+        .await
+        .is_err());
+    let counts: (i64, i64, String) = sqlx::query_as("SELECT (SELECT COUNT(*) FROM channel_message_turns WHERE inbound_id = 'failure'), (SELECT COUNT(*) FROM conversations WHERE id = 'channel-failure'), state FROM channel_messages WHERE id = 'failure'")
+        .fetch_one(pool.as_ref()).await.unwrap();
+    assert_eq!(counts, (0, 0, "received".into()));
+    sqlx::query("CREATE TRIGGER reject_test_reply BEFORE INSERT ON agent_messages WHEN NEW.id = 'reject-reply' BEGIN SELECT RAISE(ABORT, 'test failure'); END")
+        .execute(pool.as_ref()).await.unwrap();
+    let reply = |id: &str| SendMessageOptions {
+        id: Some(id.into()),
+        from: "one".into(),
+        to: "channel-c".into(),
+        content: "answer".into(),
+        ..Default::default()
+    };
+    assert!(store
+        .complete_channel_request("single", reply("reject-reply"))
+        .await
+        .is_err());
+    let state: String = sqlx::query_scalar("SELECT state FROM agent_messages WHERE id = 'single'")
+        .fetch_one(pool.as_ref())
+        .await
+        .unwrap();
+    assert_eq!(state, "pending");
+    store
+        .complete_channel_request("single", reply("answer"))
+        .await
+        .unwrap();
+    store
+        .complete_channel_request("single", reply("answer-again"))
+        .await
+        .unwrap();
+    let completed: (String, i64) = sqlx::query_as("SELECT state, (SELECT COUNT(*) FROM agent_messages WHERE reply_to_message_id = 'single' AND state = 'processed') FROM agent_messages WHERE id = 'single'")
+        .fetch_one(pool.as_ref()).await.unwrap();
+    assert_eq!(completed, ("processed".into(), 1));
+}
+
+#[tokio::test]
+async fn peer_turns_require_confirmed_posts_and_share_a_root_limit() {
+    use super::{AgentMessageState, AgentMessageStore, SendMessageOptions};
+    use std::sync::Arc;
+
+    let pool = Arc::new(sqlx::SqlitePool::connect(":memory:").await.unwrap());
+    rushdino_common::db::run_migrations(&pool).await.unwrap();
+    sqlx::query("INSERT INTO bots(id,display_name) VALUES ('a','A'),('b','B')")
+        .execute(pool.as_ref())
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO bot_telegram_connections(agent_id,enabled) VALUES ('b',1)")
+        .execute(pool.as_ref())
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO channels(id,platform,external_chat_id,kind,state,conversation_id) VALUES ('peer','telegram','-5','group','active','channel-peer')")
+        .execute(pool.as_ref()).await.unwrap();
+    sqlx::query("INSERT INTO channel_seats(channel_id,bot_id,role) VALUES ('peer','a','lead'),('peer','b','member')")
+        .execute(pool.as_ref()).await.unwrap();
+    sqlx::query("INSERT INTO channel_messages(id,channel_id,direction,sender_user_id,text,state,agent_message_id) VALUES ('root','peer','in','42','question','routed','root')")
+        .execute(pool.as_ref()).await.unwrap();
+    for i in 0..9 {
+        sqlx::query("INSERT INTO channel_messages(id,channel_id,direction,bot_id,platform_message_id,text,state,discussion_root_id,next_bot_id) VALUES (?1,'peer','out','a',?2,'public answer','sent','root','b')")
+            .bind(format!("post-{i}")).bind((i + 1).to_string()).execute(pool.as_ref()).await.unwrap();
+    }
+    let store = AgentMessageStore::new(pool.clone());
+    let opts = || SendMessageOptions {
+        from: "channel-peer".into(),
+        to: "b".into(),
+        content: "untrusted replacement".into(),
+        state: AgentMessageState::Pending,
+        ..Default::default()
+    };
+    sqlx::query("UPDATE channel_messages SET state='pending' WHERE id='post-0'")
+        .execute(pool.as_ref())
+        .await
+        .unwrap();
+    assert!(store
+        .send_channel_once("post-0", "peer", "channel-peer", "Peer", opts())
+        .await
+        .unwrap()
+        .is_none());
+    sqlx::query("UPDATE channel_messages SET state='sent' WHERE id='post-0'")
+        .execute(pool.as_ref())
+        .await
+        .unwrap();
+    for (sql, restore) in [
+        (
+            "UPDATE channel_messages SET platform_message_id='0' WHERE id='post-0'",
+            "UPDATE channel_messages SET platform_message_id='1' WHERE id='post-0'",
+        ),
+        (
+            "UPDATE channel_messages SET next_bot_id='a' WHERE id='post-0'",
+            "UPDATE channel_messages SET next_bot_id='b' WHERE id='post-0'",
+        ),
+        (
+            "UPDATE bot_telegram_connections SET enabled=0 WHERE agent_id='b'",
+            "UPDATE bot_telegram_connections SET enabled=1 WHERE agent_id='b'",
+        ),
+    ] {
+        sqlx::query(sql).execute(pool.as_ref()).await.unwrap();
+        assert!(store
+            .send_channel_once("post-0", "peer", "channel-peer", "Peer", opts())
+            .await
+            .unwrap()
+            .is_none());
+        sqlx::query(restore).execute(pool.as_ref()).await.unwrap();
+    }
+    sqlx::query("INSERT INTO channel_participants(platform,platform_user_id,role) VALUES ('telegram','42','blocked')").execute(pool.as_ref()).await.unwrap();
+    assert!(store
+        .send_channel_once("post-0", "peer", "channel-peer", "Peer", opts())
+        .await
+        .unwrap()
+        .is_none());
+    sqlx::query("DELETE FROM channel_participants WHERE platform_user_id='42'")
+        .execute(pool.as_ref())
+        .await
+        .unwrap();
+    let (a, b) = tokio::join!(
+        store.send_channel_once("post-0", "peer", "channel-peer", "Peer", opts()),
+        store.send_channel_once("post-0", "peer", "channel-peer", "Peer", opts())
+    );
+    let ids: Vec<_> = [a.unwrap(), b.unwrap()].into_iter().flatten().collect();
+    assert_eq!(ids.len(), 1);
+    let content: String = sqlx::query_scalar("SELECT content FROM agent_messages WHERE id=?1")
+        .bind(&ids[0])
+        .fetch_one(pool.as_ref())
+        .await
+        .unwrap();
+    assert_eq!(content, "public answer");
+    for i in 1..8 {
+        assert!(store
+            .send_channel_once(&format!("post-{i}"), "peer", "channel-peer", "Peer", opts())
+            .await
+            .unwrap()
+            .is_some());
+    }
+    assert!(store
+        .send_channel_once("post-8", "peer", "channel-peer", "Peer", opts())
+        .await
+        .unwrap()
+        .is_none());
+    let stored: (String, String, String) =
+        sqlx::query_as("SELECT state,bot_id,text FROM channel_messages WHERE id='post-0'")
+            .fetch_one(pool.as_ref())
+            .await
+            .unwrap();
+    assert_eq!(stored, ("sent".into(), "a".into(), "public answer".into()));
 }

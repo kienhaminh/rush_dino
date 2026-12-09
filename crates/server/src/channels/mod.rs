@@ -3,7 +3,9 @@
 
 mod card;
 mod managed;
+mod membership;
 mod outbox;
+mod peer_discussion;
 pub(crate) mod platform;
 mod records;
 mod review;
@@ -20,6 +22,7 @@ pub(crate) use managed::{
     ensure_roles_caller, list_channels_for_main, people_for_main, read_summary,
     set_person_for_main, set_seat_for_main, write_summary,
 };
+pub(crate) use membership::remove_group_seats;
 pub(crate) use outbox::run_outbox_worker;
 pub(crate) use platform::{ChannelPlatform, ChannelPlatformRegistry, DeliveryError};
 pub(crate) use records::{
@@ -81,8 +84,10 @@ pub struct InboundMessage {
 /// What happened to an inbound message.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum IngestOutcome {
-    /// Another account already delivered this message.
+    /// This delivery has already been handled.
     Duplicate,
+    /// Archived through a listening seat; another account may receive its own copy.
+    Observed,
     /// Kept, but no turn runs: the channel is not active, the sender is blocked, or no seat answers.
     Held(String),
     /// Queued for this bot.
@@ -92,7 +97,7 @@ pub enum IngestOutcome {
     },
 }
 
-/// Records an inbound message and, when the channel is active, queues it for one seated bot.
+/// Archives a message once and admits the speaking seat selected for this delivery.
 pub async fn ingest(
     runtime: &RuntimeState,
     channel_platforms: &ChannelPlatformRegistry,
@@ -100,9 +105,20 @@ pub async fn ingest(
 ) -> Result<IngestOutcome> {
     let pool = runtime.pool();
     let pool = pool.as_ref();
-    let channel = records::upsert_channel(pool, &inbound).await?;
+    let channel = membership::observe_chat(
+        pool,
+        membership::ObservedChat {
+            platform: inbound.platform,
+            chat_id: &inbound.chat_id,
+            thread_id: &inbound.thread_id,
+            kind: inbound.kind,
+            title: &inbound.title,
+        },
+        &inbound.bot_id,
+        false,
+    )
+    .await?;
     runtime.set_has_channels(true);
-    records::ensure_seat(pool, &channel.id, &inbound.bot_id).await?;
     let role = records::upsert_participant(pool, &inbound).await?;
     let role = if inbound.sender_is_operator {
         "operator".to_owned()
@@ -110,24 +126,16 @@ pub async fn ingest(
         role
     };
 
-    let Some(message_row_id) = records::insert_inbound(
-        pool,
-        &channel.id,
-        &inbound.message_id,
-        &inbound.sender_user_id,
-        &inbound.sender_name,
-        inbound.reply_to_message_id.as_deref(),
-        &inbound.text,
-    )
-    .await?
-    else {
-        return Ok(IngestOutcome::Duplicate);
-    };
-
-    let row_id = message_row_id.as_str();
+    let channel_id = channel.id.as_str();
+    let message = &inbound;
     let hold = |reason: String| async move {
-        records::mark_inbound(pool, row_id, "held", None, None, Some(&reason)).await?;
-        Ok::<_, rushdino_common::AppError>(IngestOutcome::Held(reason))
+        let inserted =
+            records::record_inbound(pool, channel_id, message, Some(&reason), false).await?;
+        Ok::<_, rushdino_common::AppError>(if inserted.is_some() {
+            IngestOutcome::Held(reason)
+        } else {
+            IngestOutcome::Duplicate
+        })
     };
     if let Err(err) = crate::input_guard::validate_inbound_text(&inbound.text) {
         return hold(err.to_string()).await;
@@ -141,11 +149,26 @@ pub async fn ingest(
     let seats =
         records::seats_with_accounts(pool, channel_platforms, &channel.id, &channel.platform)
             .await?;
-    let Some(chosen) = routing::choose(&seats, &inbound) else {
+    let chosen = routing::choose(&seats, &inbound);
+    let telegram_group = inbound.platform == "telegram" && inbound.kind != ChannelKind::Dm;
+    let another_account_can_speak = telegram_group && seats.iter().any(|s| s.role != "observer");
+    if chosen.is_none() && !another_account_can_speak {
         return hold("no seated bot answers this message".to_owned()).await;
-    };
+    }
     let Some(engine) = runtime.engine_opt() else {
         return hold("RushDino has no connected model provider".to_owned()).await;
+    };
+    let per_account = telegram_group
+        && chosen
+            .as_ref()
+            .is_none_or(|c| c.attention == routing::Attention::Ambient);
+    let Some(message_row_id) =
+        records::record_inbound(pool, channel_id, &inbound, None, per_account).await?
+    else {
+        return Ok(IngestOutcome::Duplicate);
+    };
+    let Some(chosen) = chosen else {
+        return Ok(IngestOutcome::Observed);
     };
     let platform = channel_platforms
         .get(&channel.platform)
@@ -154,34 +177,71 @@ pub async fn ingest(
         platform,
         channel: &channel,
         seats: &seats,
-        bot_id: &chosen.bot_id,
+        bot_id: &chosen.seat.bot_id,
         sender_name: &inbound.sender_name,
         sender_username: inbound.sender_username.as_deref(),
         sender_role: &role,
+        attention: (inbound.kind != ChannelKind::Dm).then_some(chosen.attention),
+        telegram_group: telegram_group.then_some(card::TelegramGroupMessage {
+            message_id: &inbound.message_id,
+            reply_to_message_id: inbound.reply_to_message_id.as_deref(),
+            sender_user_id: &inbound.sender_user_id,
+        }),
     });
-    let agent_message_id = engine
-        .enqueue_channel_turn(ChannelTurnInput {
+    let Some(agent_message_id) = engine
+        .enqueue_channel_turn_once(ChannelTurnInput {
             channel_id: &channel.id,
+            inbound_id: &message_row_id,
             channel_title: &channel.title,
-            bot_id: &chosen.bot_id,
+            bot_id: &chosen.seat.bot_id,
             text: &inbound.text,
             card: &card,
         })
-        .await?;
-    records::mark_inbound(
-        pool,
-        &message_row_id,
-        "routed",
-        Some(&chosen.bot_id),
-        Some(&agent_message_id),
-        None,
-    )
-    .await?;
+        .await?
+    else {
+        return Ok(IngestOutcome::Duplicate);
+    };
     runtime.notify_channel_outbox();
     Ok(IngestOutcome::Routed {
-        bot_id: chosen.bot_id.clone(),
+        bot_id: chosen.seat.bot_id.clone(),
         agent_message_id,
     })
+}
+
+pub(crate) enum GroupMembershipChange {
+    OperatorInvite,
+    Present,
+    Left,
+}
+
+/// Records a bot joining or leaving a group without creating a message or a turn.
+pub(crate) async fn group_membership(
+    runtime: &RuntimeState,
+    bot_id: &str,
+    chat_id: &str,
+    title: &str,
+    change: GroupMembershipChange,
+) -> Result<()> {
+    let pool = runtime.pool();
+    if let GroupMembershipChange::Left = change {
+        remove_group_seats(pool.as_ref(), chat_id, Some(bot_id)).await?;
+    } else {
+        membership::observe_chat(
+            pool.as_ref(),
+            membership::ObservedChat {
+                platform: "telegram",
+                chat_id,
+                thread_id: "",
+                kind: ChannelKind::Group,
+                title,
+            },
+            bot_id,
+            matches!(change, GroupMembershipChange::OperatorInvite),
+        )
+        .await?;
+        runtime.set_has_channels(true);
+    }
+    Ok(())
 }
 
 /// The account usernames `@mentioned` in `text`, lowercased and without `@`.

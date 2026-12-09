@@ -128,7 +128,15 @@ impl HistoryRecall {
 
         // Memory is shared by every member of the workspace (ADR 0047): a teammate recalls from
         // the user conversation it works for, as Main would there.
-        let current = self.recall_conversation(context).await?;
+        if context.operator_chat_id.is_some() && context.delegation_depth > 0 {
+            return Err(AppError::Validation(
+                "delegated turn cannot be an operator conversation".into(),
+            ));
+        }
+        let current = match &context.operator_chat_id {
+            Some(id) => id.clone(),
+            None => self.recall_conversation(context).await?,
+        };
         let current_row = sqlx::query(
             "SELECT source FROM conversations \
              WHERE id=? AND owner_id='local' AND kind='user'",
@@ -139,22 +147,46 @@ impl HistoryRecall {
         .ok_or_else(|| AppError::Validation("user conversation required".into()))?;
         let current_source: String = current_row.get("source");
 
+        // Validate the direct operator surface and find its paired conversations.
+        // Existing delegated and background turns keep their original scope.
+        let operator_related = if context.operator_chat_id.is_some() {
+            Some(
+                crate::operator_chat::related_conversations(
+                    self.pool.as_ref(),
+                    &context.actor_id,
+                    &current,
+                )
+                .await?
+                .ok_or_else(|| AppError::Validation("invalid operator conversation".into()))?,
+            )
+        } else {
+            None
+        };
+        // Main's desktop retains workspace-wide history, including agent sessions.
         let cross = current_source == "desktop";
         let allow_agent_sessions = cross;
-        if !cross
-            && query
+        let related = if cross {
+            None
+        } else {
+            Some(operator_related.unwrap_or_else(|| vec![current.clone()]))
+        };
+        if let Some(related) = &related {
+            if query
                 .conversation_id
                 .as_deref()
-                .is_some_and(|id| id != current)
-        {
-            return Err(AppError::NotFound("conversation not found".into()));
+                .is_some_and(|id| !related.iter().any(|allowed| allowed == id))
+            {
+                return Err(AppError::NotFound("conversation not found".into()));
+            }
         }
-
-        let conversation_scope = if cross {
-            query.conversation_id.as_deref()
-        } else {
+        // JSON is bound as data rather than interpolating identifiers into SQL.
+        let scope_json = related.as_ref().map(|ids| json!(ids).to_string());
+        let dialogue_origin = if context.operator_chat_id.is_some() && !cross {
             Some(current.as_str())
+        } else {
+            None
         };
+        let conversation_scope = query.conversation_id.as_deref();
         if query.action == "read" {
             let target = query.conversation_id.as_deref().unwrap_or_default();
             let exists: bool = sqlx::query_scalar(
@@ -192,8 +224,9 @@ impl HistoryRecall {
                         self.pool.as_ref(),
                         cursor,
                         expression,
-                        conversation_scope,
-                        query.source.as_deref(),
+                        &query,
+                        scope_json.as_deref(),
+                        dialogue_origin,
                         allow_agent_sessions,
                     )
                     .await?
@@ -218,6 +251,9 @@ impl HistoryRecall {
                  WHERE messages_fts MATCH ? AND c.owner_id='local' \
                    AND (c.kind='user' OR (? AND c.kind='agent')) \
                    AND (? IS NULL OR c.id=?) \
+                   AND (? IS NULL OR c.id IN (SELECT value FROM json_each(?))) \
+                   AND (? IS NULL OR c.id=? OR EXISTS \
+                        (SELECT 1 FROM operator_chat_dialogue d WHERE d.position=m.rowid)) \
                    AND (? IS NULL OR c.source=?) \
                    AND (? IS NULL OR bm25(messages_fts)>? \
                         OR (bm25(messages_fts)=? AND \
@@ -230,6 +266,10 @@ impl HistoryRecall {
             .bind(allow_agent_sessions)
             .bind(conversation_scope)
             .bind(conversation_scope)
+            .bind(&scope_json)
+            .bind(&scope_json)
+            .bind(dialogue_origin)
+            .bind(dialogue_origin)
             .bind(&query.source)
             .bind(&query.source)
             .bind(before_rank)
@@ -250,6 +290,9 @@ impl HistoryRecall {
                  WHERE c.owner_id='local' \
                    AND (c.kind='user' OR (? AND c.kind='agent')) \
                    AND (? IS NULL OR c.id=?) \
+                   AND (? IS NULL OR c.id IN (SELECT value FROM json_each(?))) \
+                   AND (? IS NULL OR c.id=? OR EXISTS \
+                        (SELECT 1 FROM operator_chat_dialogue d WHERE d.position=m.rowid)) \
                    AND (? IS NULL OR c.source=?) \
                    AND (? IS NULL OR m.id=?) \
                    AND (? IS NULL OR m.content LIKE ? ESCAPE '#') \
@@ -259,6 +302,10 @@ impl HistoryRecall {
             .bind(allow_agent_sessions)
             .bind(conversation_scope)
             .bind(conversation_scope)
+            .bind(&scope_json)
+            .bind(&scope_json)
+            .bind(dialogue_origin)
+            .bind(dialogue_origin)
             .bind(&query.source)
             .bind(&query.source)
             .bind(&query.message_id)
@@ -396,8 +443,9 @@ async fn lookup_search_cursor_rank(
     pool: &SqlitePool,
     cursor: &HistoryCursor,
     expression: &str,
-    conversation_scope: Option<&str>,
-    source: Option<&str>,
+    query: &Query,
+    scope_json: Option<&str>,
+    dialogue_origin: Option<&str>,
     allow_agent_sessions: bool,
 ) -> Result<Option<f64>> {
     let rank = sqlx::query_scalar(
@@ -408,15 +456,22 @@ async fn lookup_search_cursor_rank(
          WHERE messages_fts MATCH ? AND m.id=? AND c.owner_id='local' \
            AND (c.kind='user' OR (? AND c.kind='agent')) \
            AND (? IS NULL OR c.id=?) \
+           AND (? IS NULL OR c.id IN (SELECT value FROM json_each(?))) \
+           AND (? IS NULL OR c.id=? OR EXISTS \
+                (SELECT 1 FROM operator_chat_dialogue d WHERE d.position=m.rowid)) \
            AND (? IS NULL OR c.source=?)",
     )
     .bind(expression)
     .bind(&cursor.message_id)
     .bind(allow_agent_sessions)
-    .bind(conversation_scope)
-    .bind(conversation_scope)
-    .bind(source)
-    .bind(source)
+    .bind(&query.conversation_id)
+    .bind(&query.conversation_id)
+    .bind(scope_json)
+    .bind(scope_json)
+    .bind(dialogue_origin)
+    .bind(dialogue_origin)
+    .bind(&query.source)
+    .bind(&query.source)
     .fetch_optional(pool)
     .await?;
     Ok(rank)

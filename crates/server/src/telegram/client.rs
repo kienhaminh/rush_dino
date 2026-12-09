@@ -24,10 +24,14 @@ struct TelegramApiResponse<T> {
     error_code: Option<i64>,
     #[serde(default)]
     parameters: Option<TelegramResponseParameters>,
+    #[serde(default)]
+    description: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
 pub(crate) struct TelegramBotIdentity {
+    #[serde(default)]
+    pub id: Option<i64>,
     pub username: Option<String>,
     pub first_name: String,
 }
@@ -36,6 +40,34 @@ pub(crate) struct TelegramBotIdentity {
 pub struct TelegramUpdate {
     pub update_id: i64,
     pub message: Option<TelegramMessage>,
+    #[serde(default)]
+    pub my_chat_member: Option<TelegramChatMemberUpdated>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct TelegramChatMemberUpdated {
+    pub chat: TelegramChat,
+    pub from: Option<TelegramUser>,
+    pub old_chat_member: Option<TelegramChatMember>,
+    pub new_chat_member: TelegramChatMember,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct TelegramChatMember {
+    pub status: String,
+    #[serde(default)]
+    pub is_member: Option<bool>,
+}
+
+impl TelegramChatMember {
+    pub fn is_present(&self) -> Option<bool> {
+        match self.status.as_str() {
+            "creator" | "administrator" | "member" => Some(true),
+            "restricted" => self.is_member,
+            "left" | "kicked" => Some(false),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -48,9 +80,23 @@ pub struct TelegramMessage {
     pub is_topic_message: bool,
     pub chat: TelegramChat,
     pub from: Option<TelegramUser>,
+    #[serde(default)]
+    pub sender_chat: Option<serde_json::Value>,
     pub text: Option<String>,
     #[serde(default)]
     pub reply_to_message: Option<Box<TelegramMessage>>,
+}
+
+impl TelegramMessage {
+    pub(super) fn human_text(&self) -> Option<&str> {
+        if self.sender_chat.is_some() || self.from.as_ref().is_some_and(|sender| sender.is_bot) {
+            return None;
+        }
+        self.text
+            .as_deref()
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -107,7 +153,100 @@ pub(crate) struct TelegramTarget {
     pub reply_to: Option<i64>,
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum MembershipCheck {
+    Present,
+    Absent,
+    DeletedGroup,
+    SkipChat,
+    Backoff,
+}
+
 impl TelegramManager {
+    pub(super) async fn own_membership(
+        &self,
+        token: &str,
+        chat_id: i64,
+        user_id: i64,
+    ) -> MembershipCheck {
+        let base = self.api_base.read().await.clone();
+        let member_request = self
+            .client
+            .post(format!("{base}/bot{token}/getChatMember"))
+            .json(&serde_json::json!({"chat_id": chat_id, "user_id": user_id}));
+        let membership = match Self::check_group_access::<TelegramChatMember>(member_request).await
+        {
+            Ok(member) => match member.is_present() {
+                Some(true) => MembershipCheck::Present,
+                Some(false) => MembershipCheck::Absent,
+                None => MembershipCheck::SkipChat,
+            },
+            Err(outcome @ (MembershipCheck::SkipChat | MembershipCheck::Absent)) => outcome,
+            Err(outcome) => return outcome,
+        };
+        // Telegram can still expose the bot's old member record for a deleted basic group.
+        // Reading its member count checks whether the group is still active.
+        let count_request = self
+            .client
+            .post(format!("{base}/bot{token}/getChatMemberCount"))
+            .json(&serde_json::json!({"chat_id": chat_id}));
+        match Self::check_group_access::<u64>(count_request).await {
+            Ok(_) | Err(MembershipCheck::SkipChat) => membership,
+            Err(outcome) => outcome,
+        }
+    }
+
+    async fn check_group_access<T: serde::de::DeserializeOwned>(
+        request: reqwest::RequestBuilder,
+    ) -> std::result::Result<T, MembershipCheck> {
+        let response = request.send().await.map_err(|_| MembershipCheck::Backoff)?;
+        let status = response.status();
+        if status.as_u16() == 401 || status.as_u16() == 429 || status.is_server_error() {
+            return Err(MembershipCheck::Backoff);
+        }
+        let body = response
+            .json::<TelegramApiResponse<T>>()
+            .await
+            .map_err(|error| {
+                if error.is_decode() {
+                    MembershipCheck::SkipChat
+                } else {
+                    MembershipCheck::Backoff
+                }
+            })?;
+        if status.is_success() && body.ok {
+            return body.result.ok_or(MembershipCheck::SkipChat);
+        }
+        if matches!(body.error_code, Some(401 | 429 | 500..=599)) {
+            return Err(MembershipCheck::Backoff);
+        }
+        // Only specific chat-scoped errors are evidence of removal.
+        if matches!(status.as_u16(), 400 | 403) && matches!(body.error_code, Some(400 | 403)) {
+            let description = body
+                .description
+                .as_deref()
+                .unwrap_or_default()
+                .to_ascii_lowercase();
+            if status == reqwest::StatusCode::FORBIDDEN
+                && body.error_code == Some(403)
+                && description == "forbidden: the group chat was deleted"
+            {
+                return Err(MembershipCheck::DeletedGroup);
+            }
+            if matches!(
+                description.as_str(),
+                "bad request: chat not found"
+                    | "forbidden: bot was kicked from the supergroup chat"
+                    | "forbidden: bot was kicked from the group chat"
+                    | "forbidden: bot is not a member of the supergroup chat"
+                    | "forbidden: bot is not a member of the group chat"
+            ) {
+                return Err(MembershipCheck::Absent);
+            }
+        }
+        Err(MembershipCheck::SkipChat)
+    }
+
     pub(super) async fn get_me(&self, token: &str) -> Result<TelegramBotIdentity> {
         let base = self.api_base.read().await.clone();
         let url = format!("{base}/bot{token}/getMe");
@@ -129,7 +268,7 @@ impl TelegramManager {
         let url = format!("{base}/bot{token}/getUpdates");
         let mut body = serde_json::json!({
             "timeout": timeout_secs,
-            "allowed_updates": ["message"],
+            "allowed_updates": ["message", "my_chat_member"],
         });
         if offset > 0 {
             body["offset"] = serde_json::json!(offset);
@@ -207,6 +346,35 @@ impl TelegramManager {
         Ok(first)
     }
 
+    pub(super) async fn set_reaction(
+        &self,
+        token: &str,
+        chat_id: i64,
+        message_id: i64,
+        emoji: &str,
+    ) -> std::result::Result<(), DeliveryError> {
+        let base = self.api_base.read().await.clone();
+        let response = self
+            .client
+            .post(format!("{base}/bot{token}/setMessageReaction"))
+            .json(&serde_json::json!({
+                "chat_id": chat_id,
+                "message_id": message_id,
+                "reaction": [{ "type": "emoji", "emoji": emoji }],
+                "is_big": false,
+            }))
+            .send()
+            .await
+            .map_err(delivery_request_error)?;
+        let result: bool = parse_delivery_response(response).await?;
+        if !result {
+            return Err(DeliveryError::Permanent(
+                "Telegram could not set the message reaction.".to_owned(),
+            ));
+        }
+        Ok(())
+    }
+
     async fn send_message(
         &self,
         token: &str,
@@ -227,31 +395,33 @@ impl TelegramManager {
             body["reply_parameters"] =
                 serde_json::json!({ "message_id": reply_to, "allow_sending_without_reply": true });
         }
-        let response =
-            self.client
-                .post(url)
-                .json(&body)
-                .send()
-                .await
-                .map_err(|err| {
-                    // Only pure connect failures guarantee the request never left the client.
-                    if err.is_connect() {
-                        DeliveryError::Transient {
-                    message: "Telegram API connection failed. Check network access and try again."
-                        .to_owned(),
-                    retry_after: None,
-                }
-                    } else {
-                        DeliveryError::Permanent(
-                            "Telegram API request failed. Check network access and try again."
-                                .to_owned(),
-                        )
-                    }
-                })?;
+        let response = self
+            .client
+            .post(url)
+            .json(&body)
+            .send()
+            .await
+            .map_err(delivery_request_error)?;
         let sent: serde_json::Value = parse_delivery_response(response).await?;
         Ok(serde_json::from_value::<SentMessage>(sent)
             .map(|sent| sent.message_id)
             .unwrap_or_default())
+    }
+}
+
+// A connect failure guarantees the request never reached Telegram. Other transport failures
+// can happen after delivery. Keep token-bearing request URLs out of both errors.
+fn delivery_request_error(err: reqwest::Error) -> DeliveryError {
+    if err.is_connect() {
+        DeliveryError::Transient {
+            message: "Telegram API connection failed. Check network access and try again."
+                .to_owned(),
+            retry_after: None,
+        }
+    } else {
+        DeliveryError::Permanent(
+            "Telegram API request failed. Check network access and try again.".to_owned(),
+        )
     }
 }
 

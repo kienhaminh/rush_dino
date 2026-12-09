@@ -33,6 +33,8 @@ pub type Requests = Arc<Mutex<Vec<Value>>>;
 type PausedRequest = Arc<Mutex<Option<(String, Arc<ProviderBarrier>)>>>;
 /// Answers a request it recognizes (by its whole body) with this text; others fall through.
 pub type Responder = Arc<dyn Fn(&Value) -> Option<String> + Send + Sync>;
+/// Optional scripted tool response for tests that need a real provider tool call.
+pub type ToolResponder = Arc<dyn Fn(&Value) -> Option<Value> + Send + Sync>;
 
 #[derive(Default)]
 pub struct ProviderBarrier {
@@ -93,6 +95,7 @@ pub struct Llm {
     pub final_replies: Arc<Mutex<std::collections::BTreeMap<String, String>>>,
     /// Consulted first for every request.
     pub responder: Arc<Mutex<Option<Responder>>>,
+    pub tool_responder: Arc<Mutex<Option<ToolResponder>>>,
     pause_request: PausedRequest,
 }
 
@@ -176,6 +179,14 @@ async fn recorded_reply(llm: Llm, body: Value) -> String {
         barrier.matching.fetch_add(1, Ordering::SeqCst);
         barrier.started.notify_waiters();
         barrier.wait_until_released().await;
+    }
+    let scripted_tool = llm.tool_responder.lock().unwrap().clone();
+    if let Some(call) = scripted_tool.and_then(|responder| responder(&body)) {
+        let chunk = json!({"choices": [{"index": 0, "delta": {"tool_calls": [{
+            "index": 0, "id": format!("call_{}", uuid::Uuid::new_v4().simple()),
+            "type": "function", "function": {"name": call["tool"], "arguments": call["args"].to_string()}
+        }]}, "finish_reason": "tool_calls"}]});
+        return format!("data: {chunk}\n\ndata: [DONE]\n\n");
     }
     let responder = llm.responder.lock().unwrap().clone();
     if let Some(reply) = responder.and_then(|responder| responder(&body)) {

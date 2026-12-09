@@ -51,6 +51,18 @@ pub(crate) trait ChannelPlatform: Send + Sync {
         text: &str,
     ) -> std::result::Result<Option<String>, DeliveryError>;
 
+    async fn set_message_reaction(
+        &self,
+        _bot_id: &str,
+        _chat_id: &str,
+        _message_id: &str,
+        _emoji: &str,
+    ) -> std::result::Result<(), DeliveryError> {
+        Err(DeliveryError::Permanent(
+            "message reactions are not supported by this platform".to_owned(),
+        ))
+    }
+
     async fn resolve_bot_usernames(
         &self,
         pool: &SqlitePool,

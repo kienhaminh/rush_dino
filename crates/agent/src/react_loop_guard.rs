@@ -141,12 +141,15 @@ impl TurnGuard {
         }
         let count = self.call_counts.entry(call.name.clone()).or_insert(0);
         if let Some(max) = max_per_turn.filter(|max| *count >= *max) {
+            let hint = if call.name == "web_search" {
+                " Batch every query into one call next time, and use web_fetch to read specific URLs from previous results instead of searching again."
+            } else {
+                ""
+            };
             return Some(Refusal {
                 kind: "turn_limit",
                 message: format!(
-                    "Rate limit: {name} has been called {count} time(s) this turn (max {max}). \
-                     Batch every query into one call next time, and use web_fetch to read \
-                     specific URLs from previous results instead of searching again.",
+                    "Rate limit: {name} has been called {count} time(s) this turn (max {max}).{hint}",
                     name = call.name,
                 ),
             });

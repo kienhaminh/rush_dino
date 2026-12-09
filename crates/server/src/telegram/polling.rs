@@ -11,14 +11,14 @@ use uuid::Uuid;
 
 use rushdino_agent::agent_manager::MAIN_BOT_ID;
 use rushdino_common::{
-    models::{DESKTOP_CONVERSATION_ID, LOCAL_CONVERSATION_OWNER_ID},
+    models::{LOCAL_CONVERSATION_OWNER_ID, TELEGRAM_DM_SOURCE},
     AppError, Result,
 };
 
 use crate::{
     channels::{
-        ingest, mentioned_usernames, ChannelKind, ChannelPlatform, ChannelPlatformRegistry,
-        InboundMessage,
+        group_membership, ingest, mentioned_usernames, ChannelKind, ChannelPlatform,
+        ChannelPlatformRegistry, GroupMembershipChange, InboundMessage,
     },
     runtime_state::RuntimeState,
     state::AppState,
@@ -52,17 +52,20 @@ impl TelegramPollCtx {
 }
 
 impl TelegramManager {
+    pub(super) async fn poll_lock(&self, agent_id: &str) -> Arc<Mutex<()>> {
+        self.poll_locks
+            .lock()
+            .await
+            .entry(agent_id.to_owned())
+            .or_default()
+            .clone()
+    }
+
     async fn poll_once(&self, ctx: &TelegramPollCtx, agent_id: &str) -> Result<usize> {
         let Some(runtime) = ctx.runtime.upgrade() else {
             return Ok(0);
         };
-        let lock = {
-            let mut locks = self.poll_locks.lock().await;
-            locks
-                .entry(agent_id.to_owned())
-                .or_insert_with(|| Arc::new(Mutex::new(())))
-                .clone()
-        };
+        let lock = self.poll_lock(agent_id).await;
         let _guard = lock.lock().await;
         let Some(token) = self.get_bot_token(agent_id)? else {
             return Ok(0);
@@ -115,44 +118,75 @@ impl TelegramManager {
         let cancel = state.workers.cancellation_token();
         let worker_agent_id = agent_id.clone();
         let handle = tokio::spawn(async move {
-            let mut consecutive_failures = 0u32;
-            loop {
-                let Some(manager) = ctx.telegram.upgrade() else {
-                    break;
-                };
-                let Some(runtime) = ctx.runtime.upgrade() else {
-                    break;
-                };
-                let poll_res = tokio::select! {
-                    _ = cancel.cancelled() => break,
-                    res = manager.poll_once(&ctx, &worker_agent_id) => res,
-                };
-                drop(manager);
-                match poll_res {
-                    Ok(_) => {
-                        consecutive_failures = 0;
-                    }
-                    Err(error) => {
-                        consecutive_failures = consecutive_failures.saturating_add(1);
-                        let message = error.to_string();
-                        tracing::warn!(agent_id = %worker_agent_id, error = %message, "telegram poll failed");
-                        let _ =
-                            record_poll_error(runtime.pool().as_ref(), &worker_agent_id, &message)
-                                .await;
-                        drop(runtime);
-                        let backoff_secs = match consecutive_failures {
-                            1 => 2,
-                            2 => 5,
-                            3 => 15,
-                            _ => 30,
-                        };
-                        tokio::select! {
+            let reconciliation = async {
+                let mut start = 0usize;
+                loop {
+                    if let (Some(manager), Some(runtime)) =
+                        (ctx.telegram.upgrade(), ctx.runtime.upgrade())
+                    {
+                        let result = tokio::select! {
                             _ = cancel.cancelled() => break,
-                            _ = tokio::time::sleep(Duration::from_secs(backoff_secs)) => {}
+                            result = manager.reconcile_memberships(&runtime, &worker_agent_id, start) => result,
+                        };
+                        match result {
+                            Ok(next) => start = next,
+                            Err(error) => {
+                                tracing::warn!(agent_id = %worker_agent_id, error = %error, "telegram membership reconciliation failed")
+                            }
+                        }
+                    } else {
+                        break;
+                    }
+                    tokio::select! {
+                        _ = cancel.cancelled() => break,
+                        _ = tokio::time::sleep(Duration::from_secs(3600)) => {}
+                    }
+                }
+            };
+            let polling = async {
+                let mut consecutive_failures = 0u32;
+                loop {
+                    let Some(manager) = ctx.telegram.upgrade() else {
+                        break;
+                    };
+                    let Some(runtime) = ctx.runtime.upgrade() else {
+                        break;
+                    };
+                    let poll_res = tokio::select! {
+                        _ = cancel.cancelled() => break,
+                        res = manager.poll_once(&ctx, &worker_agent_id) => res,
+                    };
+                    drop(manager);
+                    match poll_res {
+                        Ok(_) => {
+                            consecutive_failures = 0;
+                        }
+                        Err(error) => {
+                            consecutive_failures = consecutive_failures.saturating_add(1);
+                            let message = error.to_string();
+                            tracing::warn!(agent_id = %worker_agent_id, error = %message, "telegram poll failed");
+                            let _ = record_poll_error(
+                                runtime.pool().as_ref(),
+                                &worker_agent_id,
+                                &message,
+                            )
+                            .await;
+                            drop(runtime);
+                            let backoff_secs = match consecutive_failures {
+                                1 => 2,
+                                2 => 5,
+                                3 => 15,
+                                _ => 30,
+                            };
+                            tokio::select! {
+                                _ = cancel.cancelled() => break,
+                                _ = tokio::time::sleep(Duration::from_secs(backoff_secs)) => {}
+                            }
                         }
                     }
                 }
-            }
+            };
+            tokio::join!(polling, reconciliation);
         });
         workers.insert(agent_id, handle);
     }
@@ -175,6 +209,47 @@ impl TelegramManager {
         update: TelegramUpdate,
     ) -> Result<()> {
         let pool = runtime.pool();
+        if let Some(membership) = &update.my_chat_member {
+            if matches!(membership.chat.chat_type.as_str(), "group" | "supergroup") {
+                if let Some(is_present) = membership.new_chat_member.is_present() {
+                    let was_present = membership
+                        .old_chat_member
+                        .as_ref()
+                        .and_then(|member| member.is_present());
+                    let change = match (is_present, was_present, membership.from.as_ref()) {
+                        (false, _, _) => GroupMembershipChange::Left,
+                        (true, Some(false), Some(user))
+                            if !user.is_bot
+                                && self
+                                    .is_operator(pool.as_ref(), &user.id.to_string())
+                                    .await? =>
+                        {
+                            GroupMembershipChange::OperatorInvite
+                        }
+                        _ => GroupMembershipChange::Present,
+                    };
+                    group_membership(
+                        runtime,
+                        agent_id,
+                        &membership.chat.id.to_string(),
+                        membership.chat.title.as_deref().unwrap_or_default(),
+                        change,
+                    )
+                    .await?;
+                }
+            }
+        } else if let Some(message) = update
+            .message
+            .as_ref()
+            .filter(|m| matches!(m.chat.chat_type.as_str(), "group" | "supergroup"))
+        {
+            if let Some(text) = message.human_text() {
+                // Acknowledge this account's copy only after its durable receipt or decision.
+                // Re-delivery after an interrupted commit is idempotent per speaking bot.
+                self.ingest_channel_message(ctx, runtime, agent_id, message, text)
+                    .await?;
+            }
+        }
         sqlx::query(
             "UPDATE bot_telegram_connections
              SET last_update_id = MAX(last_update_id, ?2), updated_at = ?3
@@ -186,23 +261,13 @@ impl TelegramManager {
         .execute(pool.as_ref())
         .await?;
 
-        let Some(message) = update.message else {
+        if update.my_chat_member.is_some() {
+            return Ok(());
+        }
+        let Some(message) = update.message.filter(|m| m.chat.chat_type == "private") else {
             return Ok(());
         };
-        // Bots, ours included, are never input (docs/features/channels.md#channels).
-        if message.from.as_ref().is_some_and(|user| user.is_bot) {
-            return Ok(());
-        }
-        let chat_type = message.chat.chat_type.as_str();
-        if !matches!(chat_type, "private" | "group" | "supergroup") {
-            return Ok(());
-        }
-        let Some(text) = message
-            .text
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        else {
+        let Some(text) = message.human_text() else {
             return Ok(());
         };
         let chat_id = message.chat.id;
@@ -215,13 +280,6 @@ impl TelegramManager {
         let Some(row) = fetch_connection_row(pool.as_ref(), agent_id).await? else {
             return Ok(());
         };
-
-        // Every chat but the operator's paired DM is a channel.
-        if chat_type != "private" {
-            return self
-                .ingest_channel_message(ctx, runtime, agent_id, &message, text)
-                .await;
-        }
 
         if self
             .handle_pairing(
@@ -360,6 +418,20 @@ impl TelegramManager {
         let Some(workers) = ctx.workers.upgrade() else {
             return Ok(());
         };
+        // The numeric part identifies the Telegram bot even after its secret rotates.
+        let account_id = token
+            .split_once(':')
+            .and_then(|(id, _)| id.parse::<u64>().ok())
+            .ok_or_else(|| AppError::Validation("Invalid Telegram bot account ID.".into()))?;
+        let conversation_id = format!("telegram-dm:{agent_id}:{account_id}:{chat_id}");
+        rushdino_agent::conversation::ConversationManager::new(runtime.pool())
+            .create_user_conversation_with_id(
+                &conversation_id,
+                &format!("Telegram DM with {agent_id}"),
+                LOCAL_CONVERSATION_OWNER_ID,
+                TELEGRAM_DM_SOURCE,
+            )
+            .await?;
         // Execute paired DM turns off the poller task so `poll_once` never blocks on a 120s run.
         let runtime_weak = ctx.runtime.clone();
         let telegram_weak = ctx.telegram.clone();
@@ -373,12 +445,12 @@ impl TelegramManager {
                         return;
                     };
                     let reply_text = if bot_id == MAIN_BOT_ID {
-                        match run_main_turn(&rt, &engine, &text).await {
+                        match run_main_turn(&engine, &conversation_id, &text).await {
                             Ok(content) => content,
                             Err(error) => format!("Failed to reach Dino: {error}"),
                         }
                     } else {
-                        match run_peer_turn(&rt, &engine, &bot_id, &text).await {
+                        match run_peer_turn(&rt, &engine, &bot_id, &conversation_id, &text).await {
                             Ok(content) => content,
                             Err(error) => format!("Failed to reach {bot_id}: {error}"),
                         }
@@ -461,16 +533,9 @@ impl TelegramManager {
                 .map(str::to_ascii_lowercase),
             reply_to_message_id: reply_to.map(|reply| reply.message_id.to_string()),
         };
-        match ingest(runtime, &platforms, inbound).await {
-            Ok(outcome) => {
-                tracing::debug!(agent_id, ?outcome, "telegram channel message");
-                Ok(())
-            }
-            Err(error) => {
-                tracing::warn!(agent_id, %error, "telegram channel message not routed");
-                Ok(())
-            }
-        }
+        let outcome = ingest(runtime, &platforms, inbound).await?;
+        tracing::debug!(agent_id, ?outcome, "telegram channel message");
+        Ok(())
     }
 }
 
@@ -489,24 +554,13 @@ async fn record_poll_error(pool: &SqlitePool, agent_id: &str, message: &str) -> 
 }
 
 async fn run_main_turn(
-    runtime: &RuntimeState,
     engine: &Arc<rushdino_agent::AgentEngine>,
+    conversation_id: &str,
     text: &str,
 ) -> Result<String> {
-    rushdino_agent::conversation::ConversationManager::new(runtime.pool())
-        .create_user_conversation_with_id("desktop", "Desktop", "local", "desktop")
-        .await?;
-    engine
-        .get_owned_conversation(LOCAL_CONVERSATION_OWNER_ID, DESKTOP_CONVERSATION_ID)
-        .await?;
     let session_id = Uuid::new_v4().to_string();
     let (_run, result_rx) = engine
-        .submit_http_run_with_overrides(
-            &session_id,
-            DESKTOP_CONVERSATION_ID,
-            text,
-            Default::default(),
-        )
+        .submit_http_run_with_overrides(&session_id, conversation_id, text, Default::default())
         .await?;
     let output = result_rx
         .await
@@ -519,15 +573,16 @@ async fn run_peer_turn(
     runtime: &RuntimeState,
     engine: &rushdino_agent::AgentEngine,
     agent_id: &str,
+    conversation_id: &str,
     text: &str,
 ) -> Result<String> {
     let record = engine
-        .assign_work_to_agent(
+        .assign_telegram_dm_to_agent(
             rushdino_agent::AssignWorkInput {
                 agent_id: agent_id.to_owned(),
                 message: text.to_owned(),
             },
-            None,
+            conversation_id,
         )
         .await?;
     let notify = runtime.agent_runtime().inbox_notify();
