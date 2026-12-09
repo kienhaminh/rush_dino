@@ -1,15 +1,19 @@
-//! Settings › Connectors: the operator's MCP servers (`GET /api/mcp/status`), ready-made ones
-//! to add (`GET /api/mcp/presets`), signing in to them in the browser, and which bots besides
-//! Main may use them. A sign-in comes back to a loopback address on this computer, and the
-//! desktop passes it on to the server, which may run elsewhere.
+//! Settings › Connectors: a grid of connectors with the service's logo. Ready-made ones
+//! (`GET /api/mcp/presets`, grouped into packages such as Gmail) carry a + to add them; added
+//! ones (`GET /api/mcp/status`) show their state, and choosing one opens its sign-in, the bots
+//! besides Main that may use it, and removal under the grid. A sign-in comes back to a loopback
+//! address on this computer, and the desktop passes it on to the server, which may run
+//! elsewhere.
 
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, AppContext as _, Context, Entity, IntoElement, ParentElement, Styled, Window, div,
+    AnyElement, App, AppContext as _, Context, ElementId, Entity, FontWeight,
+    InteractiveElement as _, IntoElement, ParentElement, StatefulInteractiveElement as _, Styled,
+    Window, div, px,
 };
 use gpui_component::{
-    Disableable as _, Sizable as _, h_flex,
+    Disableable as _, Icon, Sizable as _, h_flex,
     input::{Input, InputState, TextareaState},
     switch::Switch,
     v_flex,
@@ -19,16 +23,18 @@ use reqwest::Method;
 use serde_json::{Value, json};
 use tokio::sync::oneshot;
 
+use crate::brand_logos::render_provider_logo;
 use crate::client::{ApiClient, ApiError, loopback_redirect::LoopbackRedirect};
 use crate::models::AgentSummary;
 use crate::state::{NavSection, SettingsSectionKind};
 use crate::theme::{
-    RushTheme, TYPE_MICRO, action_icon, destructive_button, field_area, field_control_sm,
-    ghost_button,
+    RADIUS_LG, RushTheme, TYPE_HEADLINE, TYPE_MICRO, action_icon, destructive_button, field_area,
+    field_control_sm, ghost_button,
 };
 
 use super::components::{
-    DotTone, inline_feedback, page_header, settings_group, settings_row, soft_button, status_line,
+    DotTone, inline_feedback, page_header, settings_group, settings_row, settings_row_with_leading,
+    soft_button, status_line,
 };
 use super::{SettingsView, count_noun};
 
@@ -232,6 +238,111 @@ pub fn audience_label(bots: Option<&[String]>, agents: &[AgentSummary]) -> Strin
     }
 }
 
+/// A ready-made connector people add as one thing, such as Gmail: the presets that share a
+/// connector name (Gmail and Gmail (read only)), in the order the server lists them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Package {
+    /// The connector name it is added under; also picks its logo.
+    pub name: String,
+    pub label: String,
+    pub description: String,
+    pub variants: Vec<Preset>,
+}
+
+pub fn packages(presets: &[Preset]) -> Vec<Package> {
+    let mut packages: Vec<Package> = Vec::new();
+    for preset in presets {
+        match packages.iter_mut().find(|p| p.name == preset.name) {
+            Some(package) => package.variants.push(preset.clone()),
+            None => packages.push(Package {
+                name: preset.name.clone(),
+                label: preset.label.clone(),
+                description: preset.description.clone(),
+                variants: vec![preset.clone()],
+            }),
+        }
+    }
+    packages
+}
+
+/// One tile in the Connectors grid.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Tile {
+    /// The connector of this name, already added.
+    Added(String),
+    /// The package of this name, not added yet.
+    Package(String),
+    /// Adds a server by its address.
+    Custom,
+}
+
+/// Packages keep their place whether added or not; connectors added by hand follow, then the
+/// tile that adds one by its address.
+pub fn tiles(list: &[Connector], packages: &[Package]) -> Vec<Tile> {
+    let added = |name: &str| list.iter().any(|c| c.name == name);
+    let mut tiles: Vec<Tile> = packages
+        .iter()
+        .map(|p| {
+            if added(&p.name) {
+                Tile::Added(p.name.clone())
+            } else {
+                Tile::Package(p.name.clone())
+            }
+        })
+        .collect();
+    tiles.extend(
+        list.iter()
+            .filter(|c| !packages.iter().any(|p| p.name == c.name))
+            .map(|c| Tile::Added(c.name.clone())),
+    );
+    tiles.push(Tile::Custom);
+    tiles
+}
+
+/// The package a connector was made from, found by its address; picks its logo.
+pub fn package_of<'a>(connector: &Connector, presets: &'a [Preset]) -> Option<&'a str> {
+    presets
+        .iter()
+        .find(|p| p.url == connector.url)
+        .map(|p| p.name.as_str())
+}
+
+/// What a connector waits for or what went wrong; for a working one, how many tools it brings.
+pub fn connector_detail(connector: &Connector, signing_in: bool) -> Option<String> {
+    if signing_in {
+        return Some("Finish signing in in your browser.".to_owned());
+    }
+    match &connector.state {
+        ConnectorState::Error(message) if !message.trim().is_empty() => Some(message.clone()),
+        ConnectorState::SignInRequired(_) => Some("Sign in to use it.".to_owned()),
+        ConnectorState::Connected => Some(connector.tools_label()),
+        _ => None,
+    }
+}
+
+/// The line under a connector's tile: [`connector_detail`], and who may use a working one.
+pub fn tile_detail(connector: &Connector, signing_in: bool, agents: &[AgentSummary]) -> String {
+    let audience = audience_label(connector.bots.as_deref(), agents);
+    match connector_detail(connector, signing_in) {
+        Some(tools) if connector.state == ConnectorState::Connected && !signing_in => {
+            format!("{tools} · {audience}")
+        }
+        Some(detail) => detail,
+        None => audience,
+    }
+}
+
+/// What the area under the grid shows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Panel {
+    /// Sign-in, bots and removal of the added connector of this name.
+    Connector(String),
+    /// The ways to add the package of this name.
+    Package(String),
+    /// The form that adds a server by its address.
+    Custom,
+}
+
 /// Bots besides Main, in the order the server lists them.
 fn other_bots(agents: &[AgentSummary]) -> Vec<&AgentSummary> {
     agents.iter().filter(|a| a.id != MAIN_BOT).collect()
@@ -254,9 +365,9 @@ pub struct ConnectorsState {
     pub signing_in: Option<String>,
     sign_in_cancel: Option<oneshot::Sender<()>>,
     pub client_form: Option<ClientForm>,
-    pub bots_open: Option<String>,
+    /// `None`: only the grid.
+    pub panel: Option<Panel>,
     pub confirm_remove: Option<String>,
-    pub custom_open: bool,
     pub custom_oauth: bool,
     client_input: Entity<TextareaState>,
     name_input: Entity<InputState>,
@@ -274,9 +385,8 @@ impl ConnectorsState {
             signing_in: None,
             sign_in_cancel: None,
             client_form: None,
-            bots_open: None,
+            panel: None,
             confirm_remove: None,
-            custom_open: false,
             custom_oauth: false,
             client_input: cx.new(|cx| {
                 TextareaState::new(window, cx)
@@ -298,9 +408,14 @@ impl ConnectorsState {
         self.busy = false;
         self.feedback = None;
         self.client_form = None;
-        self.bots_open = None;
+        self.panel = None;
         self.confirm_remove = None;
-        self.custom_open = false;
+    }
+
+    /// Opens `panel` under the grid, or closes it when it is open already.
+    pub fn toggle(&mut self, panel: Panel) {
+        self.confirm_remove = None;
+        self.panel = (self.panel.as_ref() != Some(&panel)).then_some(panel);
     }
 
     fn cancel_sign_in(&mut self) {
@@ -429,6 +544,7 @@ impl SettingsView {
             json!({ "name": preset.name, "url": preset.url, "oauth": true, "scopes": preset.scopes }),
             None,
             move |view, cx| {
+                view.connectors.panel = Some(Panel::Connector(name.clone()));
                 if needs_client {
                     view.connectors.client_form = Some(ClientForm {
                         connector: name,
@@ -469,7 +585,7 @@ impl SettingsView {
             json!({ "name": name, "url": url, "oauth": oauth }),
             (!oauth).then(|| format!("Added {name}.")),
             move |view, cx| {
-                view.connectors.custom_open = false;
+                view.connectors.panel = Some(Panel::Connector(name.clone()));
                 let _ = window.update(cx, |_, window, cx| {
                     for input in inputs {
                         input.update(cx, |input, cx| input.set_value("", window, cx));
@@ -521,6 +637,7 @@ impl SettingsView {
                     }
                     Err(err) if err.code.as_deref() == Some("oauth_client_required") => {
                         let setup_url = view.connectors.setup_url_for(&name);
+                        view.connectors.panel = Some(Panel::Connector(name.clone()));
                         view.connectors.client_form = Some(ClientForm {
                             connector: name,
                             setup_url,
@@ -637,13 +754,18 @@ impl SettingsView {
 
     fn remove_connector(&mut self, name: String, cx: &mut Context<Self>) {
         self.connectors.confirm_remove = None;
+        let path = format!("/api/mcp/servers/{}", segment(&name));
         self.connector_action(
             cx,
             Method::DELETE,
-            format!("/api/mcp/servers/{}", segment(&name)),
+            path,
             json!({}),
             Some("Connector removed.".to_owned()),
-            |_, _| {},
+            move |view, _| {
+                if view.connectors.panel == Some(Panel::Connector(name)) {
+                    view.connectors.panel = None;
+                }
+            },
         );
     }
 
@@ -671,6 +793,9 @@ impl SettingsView {
     }
 }
 
+const TILE_LOGO: f32 = 28.0;
+const ROW_LOGO: f32 = 20.0;
+
 pub fn render_connectors_section(
     view: &SettingsView,
     rush: &RushTheme,
@@ -683,9 +808,11 @@ pub fn render_connectors_section(
     if let Some((message, is_error)) = view.connectors.feedback.as_ref() {
         root = root.child(inline_feedback(message, *is_error, rush));
     }
-    root.child(render_connector_list(view, rush, cx))
-        .child(render_add(view, rush, cx))
-        .into_any_element()
+    root = root.child(render_grid(view, rush, cx));
+    if let Some(panel) = render_panel(view, rush, cx) {
+        root = root.child(panel);
+    }
+    root.into_any_element()
 }
 
 fn note(text: &str, rush: &RushTheme) -> AnyElement {
@@ -697,61 +824,288 @@ fn note(text: &str, rush: &RushTheme) -> AnyElement {
         .into_any_element()
 }
 
-fn render_connector_list(
+/// The service's logo, or a plug for a server added by hand.
+fn connector_logo(package: Option<&str>, size: f32, rush: &RushTheme, cx: &App) -> AnyElement {
+    package
+        .and_then(|name| render_provider_logo(name, size, cx))
+        .unwrap_or_else(|| {
+            Icon::new(KitIcon::Plug)
+                .size(px(size - 4.0))
+                .text_color(rush.icon)
+                .into_any_element()
+        })
+}
+
+fn render_grid(
     view: &SettingsView,
     rush: &RushTheme,
     cx: &mut Context<SettingsView>,
 ) -> AnyElement {
-    let rows: Vec<AnyElement> = match view.connectors.list.as_ref() {
-        None => vec![note("Loading connectors…", rush)],
-        Some(Err(err)) => vec![
-            div()
+    let list = match view.connectors.list.as_ref() {
+        None => return note("Loading connectors…", rush),
+        Some(Err(err)) => {
+            return div()
                 .py_3()
                 .child(inline_feedback(err, true, rush))
-                .into_any_element(),
-        ],
-        Some(Ok(list)) if list.is_empty() => vec![note(
-            "No connectors yet. Add Gmail or Google Drive below.",
-            rush,
-        )],
-        Some(Ok(list)) => {
-            let agents = view.app_state.read(cx).agents.clone();
-            let mut rows = Vec::new();
-            for (idx, connector) in list.iter().enumerate() {
-                rows.push(render_connector_row(
-                    view, idx, connector, &agents, rush, cx,
-                ));
-                if view.connectors.bots_open.as_deref() == Some(connector.name.as_str()) {
-                    rows.extend(render_bot_rows(view, idx, connector, &agents, rush, cx));
-                }
-                if view
-                    .connectors
-                    .client_form
-                    .as_ref()
-                    .is_some_and(|form| form.connector == connector.name)
-                {
-                    rows.push(render_client_form(view, rush, cx));
-                }
-            }
-            rows
+                .into_any_element();
         }
+        Some(Ok(list)) => list,
     };
-    // The page header already says "Connectors".
-    settings_group(
-        None,
-        None,
-        Some("A connector reaches Main and only the bots you turn on for it."),
-        rows,
-        rush,
-    )
-    .into_any_element()
+    let state = &view.connectors;
+    let agents = view.app_state.read(cx).agents.clone();
+    let packages = packages(&state.presets);
+    let mut cells: Vec<AnyElement> = Vec::new();
+    for (idx, tile) in tiles(list, &packages).into_iter().enumerate() {
+        let cell = match tile {
+            Tile::Added(name) => {
+                let Some(connector) = list.iter().find(|c| c.name == name) else {
+                    continue;
+                };
+                let signing_in = state.signing_in.as_deref() == Some(name.as_str());
+                let panel = Panel::Connector(name);
+                TileView {
+                    id: ("connector-tile", idx).into(),
+                    logo: connector_logo(
+                        package_of(connector, &state.presets),
+                        TILE_LOGO,
+                        rush,
+                        cx,
+                    ),
+                    corner: Some(status_line(
+                        connector.state.tone(),
+                        connector.state.label(),
+                        None,
+                        false,
+                        rush,
+                    )),
+                    title: display_name(connector, &state.presets),
+                    detail: tile_detail(connector, signing_in, &agents),
+                    selected: state.panel.as_ref() == Some(&panel),
+                }
+                .render(panel, rush, cx)
+            }
+            Tile::Package(name) => {
+                let Some(package) = packages.iter().find(|p| p.name == name) else {
+                    continue;
+                };
+                let chosen = package.clone();
+                let add = action_icon(
+                    ("connector-add", idx),
+                    KitIcon::Plus,
+                    format!("Add {}", package.label),
+                )
+                .disabled(state.busy)
+                .on_click(
+                    cx.listener(move |this, _, _, cx| match chosen.variants.as_slice() {
+                        [only] => this.add_preset(only.clone(), cx),
+                        _ => {
+                            this.connectors.panel = Some(Panel::Package(chosen.name.clone()));
+                            cx.notify();
+                        }
+                    }),
+                );
+                let panel = Panel::Package(name);
+                TileView {
+                    id: ("connector-tile", idx).into(),
+                    logo: connector_logo(Some(&package.name), TILE_LOGO, rush, cx),
+                    corner: Some(add.into_any_element()),
+                    title: package.label.clone(),
+                    detail: package.description.clone(),
+                    selected: state.panel.as_ref() == Some(&panel),
+                }
+                .render(panel, rush, cx)
+            }
+            Tile::Custom => {
+                let add = action_icon("connector-add-custom", KitIcon::Plus, "Add an MCP server")
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.connectors.panel = Some(Panel::Custom);
+                        cx.notify();
+                    }));
+                TileView {
+                    id: "connector-tile-custom".into(),
+                    logo: connector_logo(None, TILE_LOGO, rush, cx),
+                    corner: Some(add.into_any_element()),
+                    title: "Other MCP server".to_owned(),
+                    detail: "Any server that speaks MCP over HTTP.".to_owned(),
+                    selected: state.panel == Some(Panel::Custom),
+                }
+                .render(Panel::Custom, rush, cx)
+            }
+        };
+        cells.push(cell);
+    }
+    div()
+        .w_full()
+        .grid()
+        .grid_cols(3)
+        .gap_3()
+        .children(cells)
+        .into_any_element()
 }
 
-fn render_connector_row(
+/// One grid tile: logo with its state or a + on top, then the name and one line about it.
+/// Choosing the tile opens its panel under the grid.
+struct TileView {
+    id: ElementId,
+    logo: AnyElement,
+    corner: Option<AnyElement>,
+    title: String,
+    detail: String,
+    selected: bool,
+}
+
+impl TileView {
+    fn render(self, panel: Panel, rush: &RushTheme, cx: &mut Context<SettingsView>) -> AnyElement {
+        let accent = rush.accent;
+        let hover = rush.item_raised;
+        v_flex()
+            .id(self.id)
+            .tab_index(0)
+            .border_1()
+            .border_color(gpui::transparent_black())
+            .focus_visible(move |s| s.border_color(accent))
+            .min_w_0()
+            .p_4()
+            .gap_3()
+            .rounded(RADIUS_LG)
+            .bg(if self.selected {
+                rush.item_raised
+            } else {
+                rush.item
+            })
+            .cursor_pointer()
+            .hover(move |s| s.bg(hover))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.connectors.toggle(panel.clone());
+                cx.notify();
+            }))
+            .child(
+                h_flex()
+                    .h(px(TILE_LOGO))
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(self.logo)
+                    .children(self.corner),
+            )
+            .child(
+                v_flex()
+                    .min_w_0()
+                    .gap_0p5()
+                    .child(
+                        div()
+                            .truncate()
+                            .text_size(TYPE_HEADLINE)
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(rush.text)
+                            .child(self.title),
+                    )
+                    .child(
+                        div()
+                            .text_size(TYPE_MICRO)
+                            .line_height(px(16.0))
+                            .text_color(rush.text_subtle)
+                            .child(self.detail),
+                    ),
+            )
+            .into_any_element()
+    }
+}
+
+fn render_panel(
+    view: &SettingsView,
+    rush: &RushTheme,
+    cx: &mut Context<SettingsView>,
+) -> Option<AnyElement> {
+    match view.connectors.panel.as_ref()? {
+        Panel::Connector(name) => {
+            let list = view.connectors.list.as_ref()?.as_ref().ok()?;
+            let (idx, connector) = list.iter().enumerate().find(|(_, c)| c.name == *name)?;
+            Some(render_manage(view, idx, connector, rush, cx))
+        }
+        Panel::Package(name) => {
+            let package = packages(&view.connectors.presets)
+                .into_iter()
+                .find(|p| p.name == *name)?;
+            Some(render_package(view, &package, rush, cx))
+        }
+        Panel::Custom => Some(
+            settings_group(None, None, None, [render_custom_form(view, rush, cx)], rush)
+                .into_any_element(),
+        ),
+    }
+}
+
+/// The ways to add a package, such as Gmail and Gmail (read only).
+fn render_package(
+    view: &SettingsView,
+    package: &Package,
+    rush: &RushTheme,
+    cx: &mut Context<SettingsView>,
+) -> AnyElement {
+    let busy = view.connectors.busy;
+    let rows: Vec<AnyElement> = package
+        .variants
+        .iter()
+        .enumerate()
+        .map(|(idx, preset)| {
+            let chosen = preset.clone();
+            settings_row_with_leading(
+                Some(connector_logo(Some(&package.name), ROW_LOGO, rush, cx)),
+                preset.label.clone(),
+                None,
+                Some(preset.description.clone()),
+                [soft_button(("connector-add-preset", idx), cx, rush)
+                    .label(format!("Add {}", preset.label))
+                    .disabled(busy)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.add_preset(chosen.clone(), cx);
+                    }))
+                    .into_any_element()],
+                rush,
+            )
+            .into_any_element()
+        })
+        .collect();
+    settings_group(None, None, None, rows, rush).into_any_element()
+}
+
+/// Sign-in and removal of an added connector, then the bots that may use it.
+fn render_manage(
     view: &SettingsView,
     idx: usize,
     connector: &Connector,
-    agents: &[AgentSummary],
+    rush: &RushTheme,
+    cx: &mut Context<SettingsView>,
+) -> AnyElement {
+    let agents = view.app_state.read(cx).agents.clone();
+    let mut rows = vec![render_manage_row(view, idx, connector, rush, cx)];
+    if view
+        .connectors
+        .client_form
+        .as_ref()
+        .is_some_and(|form| form.connector == connector.name)
+    {
+        rows.push(render_client_form(view, rush, cx));
+    }
+    v_flex()
+        .w_full()
+        .gap_4()
+        .child(settings_group(None, None, None, rows, rush))
+        .child(settings_group(
+            Some("Who may use it"),
+            None,
+            None,
+            render_bot_rows(view, idx, connector, &agents, rush, cx),
+            rush,
+        ))
+        .into_any_element()
+}
+
+fn render_manage_row(
+    view: &SettingsView,
+    idx: usize,
+    connector: &Connector,
     rush: &RushTheme,
     cx: &mut Context<SettingsView>,
 ) -> AnyElement {
@@ -804,16 +1158,6 @@ fn render_connector_row(
                     .into_any_element(),
             );
         }
-        let target = name.clone();
-        trailing.push(
-            action_icon(("connector-bots", idx), KitIcon::Users, "Choose bots")
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    let open = this.connectors.bots_open.as_deref() == Some(target.as_str());
-                    this.connectors.bots_open = (!open).then(|| target.clone());
-                    cx.notify();
-                }))
-                .into_any_element(),
-        );
         if connector.oauth && connector.signed_in {
             let target = name.clone();
             trailing.push(
@@ -832,43 +1176,31 @@ fn render_connector_row(
                 "Remove connector",
             )
             .on_click(cx.listener(move |this, _, _, cx| {
-                this.connectors.bots_open = None;
                 this.connectors.confirm_remove = Some(target.clone());
                 cx.notify();
             }))
             .into_any_element(),
         );
     }
-    let detail = if signing_in {
-        "Finish signing in in your browser.".to_owned()
-    } else if confirming {
-        if connector.signed_in {
+    let detail = if confirming {
+        Some(if connector.signed_in {
             "Remove? Its sign-in is revoked and its tools go away.".to_owned()
         } else {
             "Remove? Its tools go away.".to_owned()
-        }
+        })
     } else {
-        match &connector.state {
-            ConnectorState::Error(message) if !message.trim().is_empty() => message.clone(),
-            ConnectorState::SignInRequired(_) => "Sign in to use it.".to_owned(),
-            ConnectorState::Connected => format!(
-                "{} · {}",
-                connector.tools_label(),
-                audience_label(connector.bots.as_deref(), agents)
-            ),
-            _ => audience_label(connector.bots.as_deref(), agents),
-        }
+        connector_detail(connector, signing_in)
     };
-    settings_row(
-        display_name(connector, &state.presets),
-        Some(status_line(
-            connector.state.tone(),
-            connector.state.label(),
-            None,
-            false,
+    settings_row_with_leading(
+        Some(connector_logo(
+            package_of(connector, &state.presets),
+            ROW_LOGO,
             rush,
+            cx,
         )),
-        Some(detail),
+        display_name(connector, &state.presets),
+        None,
+        detail,
         trailing,
         rush,
     )
@@ -981,62 +1313,6 @@ fn render_client_form(
         .into_any_element()
 }
 
-fn render_add(view: &SettingsView, rush: &RushTheme, cx: &mut Context<SettingsView>) -> AnyElement {
-    let busy = view.connectors.busy;
-    let taken: Vec<&str> = view
-        .connectors
-        .list
-        .as_ref()
-        .and_then(|list| list.as_ref().ok())
-        .map(|list| list.iter().map(|c| c.name.as_str()).collect())
-        .unwrap_or_default();
-    let mut rows: Vec<AnyElement> = view
-        .connectors
-        .presets
-        .iter()
-        .enumerate()
-        .filter(|(_, preset)| !taken.contains(&preset.name.as_str()))
-        .map(|(idx, preset)| {
-            let chosen = preset.clone();
-            settings_row(
-                preset.label.clone(),
-                None,
-                Some(preset.description.clone()),
-                [soft_button(("connector-add-preset", idx), cx, rush)
-                    .label(format!("Add {}", preset.label))
-                    .disabled(busy)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.add_preset(chosen.clone(), cx);
-                    }))
-                    .into_any_element()],
-                rush,
-            )
-            .into_any_element()
-        })
-        .collect();
-    if view.connectors.custom_open {
-        rows.push(render_custom_form(view, rush, cx));
-    } else {
-        rows.push(
-            settings_row(
-                "Other MCP server",
-                None,
-                Some("Any server that speaks MCP over HTTP.".to_owned()),
-                [soft_button("connector-add-custom", cx, rush)
-                    .label("Add server")
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.connectors.custom_open = true;
-                        cx.notify();
-                    }))
-                    .into_any_element()],
-                rush,
-            )
-            .into_any_element(),
-        );
-    }
-    settings_group(Some("Add a connector"), None, None, rows, rush).into_any_element()
-}
-
 fn render_custom_form(
     view: &SettingsView,
     rush: &RushTheme,
@@ -1084,7 +1360,7 @@ fn render_custom_form(
                             ghost_button("connector-custom-cancel")
                                 .label("Cancel")
                                 .on_click(cx.listener(|this, _, _, cx| {
-                                    this.connectors.custom_open = false;
+                                    this.connectors.panel = None;
                                     cx.notify();
                                 })),
                         )

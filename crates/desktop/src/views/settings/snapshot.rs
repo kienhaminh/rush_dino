@@ -7,6 +7,8 @@ use serde_json::Value;
 
 use crate::models::{CliProviderStatus, UpdateStatusSnapshot};
 
+pub use super::connectors::Panel as ConnectorPanel;
+
 #[derive(Debug, Clone, Default)]
 pub struct SettingsFixture {
     pub config: Option<Value>,
@@ -15,6 +17,8 @@ pub struct SettingsFixture {
     pub connectors: Option<Result<Value, String>>,
     /// Raw `/api/mcp/presets` body.
     pub connector_presets: Option<Value>,
+    /// What Settings › Connectors shows under its grid.
+    pub connector_panel: Option<ConnectorPanel>,
     /// Seeded `/api/providers/clis` result for `capture_ui`.
     pub cli_providers: Option<Result<Vec<CliProviderStatus>, String>>,
     /// Seeded `/api/version/status` snapshot for `capture_ui`.

@@ -36,7 +36,9 @@ use rushdino_desktop::state::{
     ActiveServerInfo, AppState, NavSection, ServerStatus, SettingsSectionKind,
 };
 use rushdino_desktop::theme::{self, AppearancePreference};
-use rushdino_desktop::views::settings::snapshot::{self as settings_snapshot, SettingsFixture};
+use rushdino_desktop::views::settings::snapshot::{
+    self as settings_snapshot, ConnectorPanel, SettingsFixture,
+};
 use rushdino_desktop::views::{
     channels::snapshot as channels_snapshot, chat::dev::snapshot as dev_snapshot,
     connect::snapshot as connect_snapshot, metrics::snapshot as metrics_snapshot,
@@ -708,8 +710,18 @@ fn scenes() -> Vec<Scene> {
         ),
         scene("settings_connectors", setup_settings_connectors, true),
         scene(
+            "settings_connectors_gmail",
+            setup_settings_connectors_gmail,
+            true,
+        ),
+        scene(
             "settings_connectors_empty",
             setup_settings_connectors_empty,
+            false,
+        ),
+        scene(
+            "settings_connectors_add_gmail",
+            setup_settings_connectors_add_gmail,
             false,
         ),
         scene(
@@ -2666,7 +2678,7 @@ fn setup_settings_connectors(state: &mut AppState) {
     }));
 }
 
-/// No connector yet: Gmail, Gmail (read only) and Google Drive offered ready-made.
+/// No connector yet: Gmail and Google Drive offered ready-made, each with a +.
 fn setup_settings_connectors_empty(state: &mut AppState) {
     setup_settings_general(state);
     state.active_settings_section = SettingsSectionKind::Connectors;
@@ -2674,6 +2686,32 @@ fn setup_settings_connectors_empty(state: &mut AppState) {
         config: Some(settings_config_fixture()),
         connectors: Some(Ok(json!([]))),
         connector_presets: Some(connector_presets_fixture()),
+        ..Default::default()
+    }));
+}
+
+/// Gmail chosen: its sign-in, removal and the bots that may use it under the grid.
+fn setup_settings_connectors_gmail(state: &mut AppState) {
+    setup_settings_general(state);
+    state.active_settings_section = SettingsSectionKind::Connectors;
+    settings_snapshot::set(Some(SettingsFixture {
+        config: Some(settings_config_fixture()),
+        connectors: Some(Ok(connectors_fixture())),
+        connector_presets: Some(connector_presets_fixture()),
+        connector_panel: Some(ConnectorPanel::Connector("gmail".to_owned())),
+        ..Default::default()
+    }));
+}
+
+/// The + on Gmail: full access or read only.
+fn setup_settings_connectors_add_gmail(state: &mut AppState) {
+    setup_settings_general(state);
+    state.active_settings_section = SettingsSectionKind::Connectors;
+    settings_snapshot::set(Some(SettingsFixture {
+        config: Some(settings_config_fixture()),
+        connectors: Some(Ok(json!([]))),
+        connector_presets: Some(connector_presets_fixture()),
+        connector_panel: Some(ConnectorPanel::Package("gmail".to_owned())),
         ..Default::default()
     }));
 }

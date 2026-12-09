@@ -1,7 +1,8 @@
 use serde_json::json;
 
 use super::connectors::{
-    ConnectorState, audience_label, display_name, parse_connectors, parse_presets,
+    ConnectorState, Tile, audience_label, connector_detail, display_name, package_of, packages,
+    parse_connectors, parse_presets, tile_detail, tiles,
 };
 use crate::models::AgentSummary;
 
@@ -146,4 +147,94 @@ fn a_malformed_list_is_an_error_not_an_empty_list() {
     ]))
     .expect("valid list");
     assert!(matches!(list[0].state, ConnectorState::Error(_)));
+}
+
+fn google_presets() -> serde_json::Value {
+    json!([
+        { "id": "gmail", "label": "Gmail", "description": "Read, search, label and draft mail.",
+          "name": "gmail", "url": "https://gmailmcp.googleapis.com/mcp/v1", "scopes": ["a", "b"] },
+        { "id": "gmail_readonly", "label": "Gmail (read only)", "description": "Read and search mail.",
+          "name": "gmail", "url": "https://gmailmcp.googleapis.com/mcp/v1", "scopes": ["a"] },
+        { "id": "drive", "label": "Google Drive", "description": "Search and read your files.",
+          "name": "drive", "url": "https://drivemcp.googleapis.com/mcp/v1", "scopes": ["d"] },
+    ])
+}
+
+#[test]
+fn presets_sharing_a_connector_name_make_one_package() {
+    let packages = packages(&parse_presets(&google_presets()));
+    assert_eq!(packages.len(), 2);
+    assert_eq!(packages[0].name, "gmail");
+    assert_eq!(packages[0].label, "Gmail");
+    assert_eq!(
+        packages[0].description,
+        "Read, search, label and draft mail."
+    );
+    let variants: Vec<&str> = packages[0].variants.iter().map(|p| p.id.as_str()).collect();
+    assert_eq!(variants, ["gmail", "gmail_readonly"]);
+    assert_eq!(packages[1].label, "Google Drive");
+    assert_eq!(packages[1].variants.len(), 1);
+}
+
+#[test]
+fn packages_keep_their_tile_once_added_and_hand_added_servers_follow() {
+    let presets = parse_presets(&google_presets());
+    let packages = packages(&presets);
+    let none = parse_connectors(&json!([])).expect("valid list");
+    assert_eq!(
+        tiles(&none, &packages),
+        [
+            Tile::Package("gmail".to_owned()),
+            Tile::Package("drive".to_owned()),
+            Tile::Custom,
+        ]
+    );
+
+    let list = parse_connectors(&json!([
+        { "name": "wiki", "url": "https://wiki.example.com/mcp", "status": { "kind": "connected" } },
+        { "name": "drive", "url": "https://drivemcp.googleapis.com/mcp/v1", "oauth": true,
+          "status": { "kind": "sign_in_required" } },
+    ]))
+    .expect("valid list");
+    assert_eq!(
+        tiles(&list, &packages),
+        [
+            Tile::Package("gmail".to_owned()),
+            Tile::Added("drive".to_owned()),
+            Tile::Added("wiki".to_owned()),
+            Tile::Custom,
+        ]
+    );
+    // Logos follow the package a connector was made from, found by its address.
+    assert_eq!(package_of(&list[1], &presets), Some("drive"));
+    assert_eq!(package_of(&list[0], &presets), None);
+}
+
+#[test]
+fn a_tile_says_what_its_connector_waits_for_or_who_may_use_it() {
+    let agents = vec![agent("main", "Main"), agent("writer", "Writer")];
+    let list = parse_connectors(&json!([
+        { "name": "gmail", "status": { "kind": "connected" }, "tool_count": 30, "bots": ["writer"] },
+        { "name": "drive", "oauth": true, "status": { "kind": "sign_in_required" }, "bots": [] },
+        { "name": "wiki", "status": { "kind": "error", "message": "Server exited" } },
+        { "name": "slow", "status": { "kind": "connecting" }, "bots": [] },
+    ]))
+    .expect("valid list");
+    assert_eq!(
+        tile_detail(&list[0], false, &agents),
+        "30 tools · Main and Writer"
+    );
+    assert_eq!(tile_detail(&list[1], false, &agents), "Sign in to use it.");
+    assert_eq!(
+        tile_detail(&list[1], true, &agents),
+        "Finish signing in in your browser."
+    );
+    assert_eq!(tile_detail(&list[2], false, &agents), "Server exited");
+    assert_eq!(tile_detail(&list[3], false, &agents), "Main only");
+    // The panel row leaves who may use it to the bot switches under it.
+    assert_eq!(
+        connector_detail(&list[0], false).as_deref(),
+        Some("30 tools")
+    );
+    assert_eq!(connector_detail(&list[3], false), None);
 }
