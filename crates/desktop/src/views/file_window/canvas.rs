@@ -290,16 +290,15 @@ impl FileWindow {
         canvas.drawing = true;
         canvas.images.insert(key.clone(), FrameImage::Drawing);
         let generation = self.board.raster_generation;
-        let html = match kind {
-            FrameKind::Html => content,
-            FrameKind::Svg => crate::frame_render::svg_page(&content, size.width, size.height),
+        let scale = canvas.zoom() * self.board.raster_density.max(1.0);
+        let drawn = match kind {
+            FrameKind::Html => {
+                crate::frame_render::render_html_at_scale(&content, size.width, size.height, scale)
+            }
+            FrameKind::Svg => {
+                crate::frame_render::render_svg_at_scale(&content, size.width, size.height, scale)
+            }
         };
-        let drawn = crate::frame_render::render_html_at_scale(
-            &html,
-            size.width,
-            size.height,
-            canvas.zoom() * self.board.raster_density.max(1.0),
-        );
         cx.spawn(async move |this, cx| {
             // A frame that never finishes drawing must not hold up the others.
             let timeout = cx.background_executor().timer(DRAW_TIMEOUT);

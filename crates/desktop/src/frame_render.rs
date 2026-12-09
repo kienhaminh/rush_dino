@@ -64,6 +64,41 @@ pub fn render_html_at_scale(
     rx
 }
 
+/// Render SVG curves and thin strokes with two samples per axis where the bitmap budget allows.
+/// At display size GPUI's linear sampler averages the four neighboring texels.
+pub fn render_svg_at_scale(
+    svg: &str,
+    width: f64,
+    height: f64,
+    display_scale: f64,
+) -> oneshot::Receiver<Result<Vec<u8>, String>> {
+    let page = svg_page(svg, width, height);
+    let width = width.clamp(1.0, MAX_SNAPSHOT_SIDE);
+    let height = height.clamp(1.0, MAX_SNAPSHOT_SIDE);
+    let (tx, rx) = oneshot::channel();
+    imp::render(
+        &page,
+        width,
+        height,
+        svg_sample_width(width, height, display_scale),
+        tx,
+    );
+    rx
+}
+
+fn svg_sample_width(width: f64, height: f64, scale: f64) -> f64 {
+    // Snap to physical pixels first so the compositor sees a 2:1 texture, even at a fractional zoom.
+    // GPUI's Metal atlas accepts textures up to 16,384 pixels tall.
+    let aspect = height / width;
+    let limit = MAX_SNAPSHOT_PIXELS_WIDE
+        .min((MAX_SNAPSHOT_PIXELS / aspect).sqrt())
+        .min(16_384.0 / aspect)
+        .floor();
+    let displayed = (width * scale).round().clamp(1.0, limit);
+    let doubled = displayed * 2.0;
+    if doubled <= limit { doubled } else { displayed }
+}
+
 /// An SVG frame as the page `render_html` draws: the SVG as a `data:` image, the way the web draws
 /// it, so its scripts never run and it loads nothing outside itself.
 pub fn svg_page(svg: &str, width: f64, height: f64) -> String {
@@ -443,6 +478,17 @@ mod tests {
         assert_eq!(snapshot_width_at_scale(400.0, 300.0, 0.25), 100.0);
         assert_eq!(snapshot_width_at_scale(400.0, 300.0, 0.5), 200.0);
         assert_eq!(snapshot_width_at_scale(1.0, 1.0, 0.1), 1.0);
+    }
+
+    #[test]
+    fn svg_supersampling_matches_the_display_or_falls_back_within_bitmap_limits() {
+        assert_eq!(svg_sample_width(1280.0, 800.0, 0.4), 1024.0);
+        assert_eq!(svg_sample_width(1280.0, 800.0, 0.8), 2048.0);
+        assert_eq!(svg_sample_width(101.0, 100.0, 0.5), 102.0);
+        // Keep the native display resolution if doubling would exceed width, area or atlas height.
+        assert_eq!(svg_sample_width(3000.0, 1000.0, 1.0), 3000.0);
+        assert_eq!(svg_sample_width(2000.0, 3000.0, 1.0), 2000.0);
+        assert_eq!(svg_sample_width(200.0, 6000.0, 2.0), 400.0);
     }
 
     #[test]

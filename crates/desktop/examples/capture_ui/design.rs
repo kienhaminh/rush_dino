@@ -48,9 +48,8 @@ const SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="1280" heigh
 pub fn render_asset(path: std::path::PathBuf, scale: f64) {
     gpui_platform::application().run(move |cx| {
         cx.spawn(async move |cx| {
-            let page = rushdino_desktop::frame_render::svg_page(SVG, 1280.0, 800.0);
             let result =
-                rushdino_desktop::frame_render::render_html_at_scale(&page, 1280.0, 800.0, scale)
+                rushdino_desktop::frame_render::render_svg_at_scale(SVG, 1280.0, 800.0, scale)
                     .await;
             match result {
                 Ok(Ok(png)) => std::fs::write(path, png).expect("write rendered design"),
