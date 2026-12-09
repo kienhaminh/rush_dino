@@ -51,6 +51,7 @@ mod react_loop_guard;
 pub mod recall;
 mod recall_hint;
 pub mod reply_surface;
+pub mod repo_context;
 mod run_recovery;
 mod run_titles;
 pub mod runtime;

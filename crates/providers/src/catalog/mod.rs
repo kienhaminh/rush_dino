@@ -14,7 +14,8 @@ pub const DEFAULT_CONTEXT_CAP: usize = 272_000;
 pub use anthropic::is_adaptive_anthropic_model;
 pub use lookup::{
     context_budget, context_budget_with, context_window_for_model, get_static_models, is_choosable,
-    reasoning_efforts, ContextWindowLookup,
+    reasoning_efforts, turn_output_tokens, ContextWindowLookup, DEFAULT_TURN_OUTPUT_TOKENS,
+    LARGE_TURN_OUTPUT_TOKENS,
 };
 
 pub(super) fn entry(

@@ -87,3 +87,28 @@ fn openai_and_anthropic_catalogs_are_curated() {
     assert!(is_choosable(&Provider::OpenRouter, "openrouter/auto"));
     assert!(is_choosable(&Provider::OpenCode, "unlisted-live-model"));
 }
+
+#[test]
+fn turn_output_cap_is_large_only_for_models_known_to_take_it() {
+    assert_eq!(
+        turn_output_tokens("claude-opus-5-5"),
+        LARGE_TURN_OUTPUT_TOKENS
+    );
+    assert_eq!(
+        turn_output_tokens("claude-sonnet-5-5-20261101"),
+        LARGE_TURN_OUTPUT_TOKENS
+    );
+    assert_eq!(
+        turn_output_tokens(" gpt-6.2-sol "),
+        LARGE_TURN_OUTPUT_TOKENS
+    );
+    assert_eq!(
+        turn_output_tokens("claude-3-5-haiku"),
+        DEFAULT_TURN_OUTPUT_TOKENS
+    );
+    assert_eq!(
+        turn_output_tokens("llama3.3:70b"),
+        DEFAULT_TURN_OUTPUT_TOKENS
+    );
+    assert_eq!(turn_output_tokens(""), DEFAULT_TURN_OUTPUT_TOKENS);
+}

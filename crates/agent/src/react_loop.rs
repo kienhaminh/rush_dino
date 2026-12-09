@@ -598,11 +598,21 @@ fn build_chat_request(
     let defs = session_ctx.active_definitions();
     let tools = if defs.is_empty() { None } else { Some(defs) };
     mark_rolling_cache_breakpoint(&mut messages);
+    let model = config
+        .model_override
+        .as_deref()
+        .or_else(|| {
+            exec_ctx
+                .turn_provider
+                .as_deref()
+                .map(|provider| provider.model())
+        })
+        .unwrap_or_default();
     let mut req = ChatRequest {
         messages,
         tools,
         temperature: Some(0.2),
-        max_tokens: Some(8192),
+        max_tokens: Some(rushdino_providers::catalog::turn_output_tokens(model)),
         model: config.model_override.clone(),
         thinking_level: Some(config.thinking_level.clone()),
         prompt_cache_key: None,

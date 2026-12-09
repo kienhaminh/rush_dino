@@ -52,6 +52,29 @@ async fn sensitive_files_are_denied_for_absolute_and_relative_paths() {
 }
 
 #[tokio::test]
+async fn an_env_template_is_readable_but_a_real_env_file_is_not() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join(".env.example"), "API_KEY=\nPORT=3000\n").unwrap();
+    fs::write(dir.path().join(".env.local"), "API_KEY=sk-real\n").unwrap();
+    let tool = make_tool(dir.path().to_path_buf());
+
+    let template = dir.path().join(".env.example");
+    let text = tool
+        .execute(json!({"path": template.to_str().unwrap()}))
+        .await
+        .expect(".env.example is a template, not a secret");
+    assert!(text.contains("PORT=3000"), "{text}");
+
+    let real = dir.path().join(".env.local");
+    let error = tool
+        .execute(json!({"path": real.to_str().unwrap()}))
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("Access denied"), "{error}");
+}
+
+#[tokio::test]
 async fn relative_traversal_is_rejected() {
     let home = tempfile::tempdir().unwrap();
     let tool = FileReadTool::new(home.path().to_path_buf(), Arc::default());

@@ -216,6 +216,26 @@ fn env_files_are_sensitive_but_environ_is_not() {
 }
 
 #[test]
+fn env_templates_are_not_sensitive_but_a_real_env_file_beside_one_is() {
+    for command in [
+        "cat .env.example",
+        "cat web/.env.sample | grep API",
+        "diff .env.template .env.example",
+        "git diff -- '.env.example'",
+    ] {
+        assert!(!references_sensitive_file(command), "{command}");
+    }
+    for command in [
+        "cp .env.example .env",
+        "cat .env.example .env.local",
+        "cat .env.example.local",
+        "cat .env.examples",
+    ] {
+        assert!(references_sensitive_file(command), "{command}");
+    }
+}
+
+#[test]
 fn long_output_keeps_its_head_and_tail_and_says_what_was_cut() {
     let text: String = (0..50_000)
         .map(|i| char::from(b'a' + (i % 26) as u8))

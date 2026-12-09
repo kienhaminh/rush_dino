@@ -55,6 +55,24 @@ pub fn context_budget_with(
         .map_or(cap, |window| (window as usize).min(cap))
 }
 
+/// Output tokens one chat turn's response may use when its model is not known to allow more.
+pub const DEFAULT_TURN_OUTPUT_TOKENS: u32 = 8_192;
+/// Output tokens for a model known to take far more: room for a whole source file in one
+/// `write`, with adaptive Claude models' thinking, which counts against the same cap, on top.
+pub const LARGE_TURN_OUTPUT_TOKENS: u32 = 32_000;
+
+/// The output cap for one chat turn's response on `model`: [`LARGE_TURN_OUTPUT_TOKENS`] for the
+/// curated OpenAI models and adaptive Claude models, else [`DEFAULT_TURN_OUTPUT_TOKENS`], since an
+/// unknown model (a gateway's, a local server's) may refuse a larger cap.
+pub fn turn_output_tokens(model: &str) -> u32 {
+    let model = model.trim();
+    if super::is_adaptive_anthropic_model(model) || openai_models().iter().any(|m| m.id == model) {
+        LARGE_TURN_OUTPUT_TOKENS
+    } else {
+        DEFAULT_TURN_OUTPUT_TOKENS
+    }
+}
+
 pub fn get_static_models(kind: Provider) -> Vec<ModelInfo> {
     match kind {
         Provider::OpenAI => openai_models(),

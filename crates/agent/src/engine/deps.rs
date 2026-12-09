@@ -152,6 +152,7 @@ pub fn build_engine_deps(
         pool.clone(),
     ));
     let registry = Arc::new(ToolRegistry::new());
+    registry.repo_context().set_runtime_home(home_dir.clone());
     registry.register_contributor(&BuiltinToolContributor {
         home_dir: home_dir.clone(),
         pool: pool.clone(),

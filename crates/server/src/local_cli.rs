@@ -31,25 +31,25 @@ const KNOWN_CLIS: &[CliSpec] = &[
         id: "codex",
         binary: "codex",
         capabilities: &["coding", "images", "dictation"],
-        usage_hint: "Run bounded coding tasks via `codex exec \"<prompt>\"` or `background_process`",
+        usage_hint: "From the repo: `codex exec --cd <repo> --sandbox workspace-write -c approval_policy=\"never\" \"<prompt>\"` (`--sandbox danger-full-access` on macOS); long runs via `background_process`; see the cli-delegation skill",
     },
     CliSpec {
         id: "claude",
         binary: "claude",
         capabilities: &["coding"],
-        usage_hint: "Run bounded coding tasks via `claude -p \"<prompt>\"` or `background_process`",
+        usage_hint: "From the repo: `claude -p \"<prompt>\" --permission-mode acceptEdits --allowedTools \"Bash,Read,Edit,Write,Glob,Grep\" --output-format json`; long runs via `background_process`; see the cli-delegation skill",
     },
     CliSpec {
         id: "agy",
         binary: "agy",
         capabilities: &["coding", "images"],
-        usage_hint: "Run Antigravity CLI workflows via `agy` or `generate_image` (`backend: \"antigravity\"`)",
+        usage_hint: "From the repo: `agy -p \"<prompt>\"`, or `generate_image` (`backend: \"antigravity\"`) for images",
     },
     CliSpec {
         id: "opencode",
         binary: "opencode",
         capabilities: &["coding"],
-        usage_hint: "Run OpenCode CLI coding tasks via `opencode run \"<prompt>\"` or `background_process`",
+        usage_hint: "From the repo: `opencode run --auto \"<prompt>\"`; long runs via `background_process`; see the cli-delegation skill",
     },
 ];
 

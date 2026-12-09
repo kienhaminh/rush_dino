@@ -252,6 +252,20 @@ async fn run_guarded(
         }
     }
 
+    if !is_error {
+        if let Some(note) = registry
+            .repo_context()
+            .note(
+                &invocation.tool_name,
+                &invocation.arguments,
+                &invocation.context,
+            )
+            .await
+        {
+            output.push_str(&note);
+        }
+    }
+
     if let Some(redactor) = redactor {
         output = redactor.redact(&output);
     }

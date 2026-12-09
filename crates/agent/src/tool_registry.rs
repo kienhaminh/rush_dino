@@ -28,6 +28,8 @@ pub struct ToolRegistry {
     cached_external_defs: RwLock<Option<Vec<ToolDefinition>>>,
     /// Recent calls of turns working in a Space folder, shared by every turn's registry.
     activity: Arc<crate::tool_activity::ToolActivityLog>,
+    /// The repository notes bots were given, shared by every turn's registry.
+    repo_context: Arc<crate::repo_context::RepoContextNotes>,
 }
 
 impl ToolRegistry {
@@ -38,7 +40,14 @@ impl ToolRegistry {
             cached_defs: RwLock::new(None),
             cached_external_defs: RwLock::new(None),
             activity: Arc::new(crate::tool_activity::ToolActivityLog::new()),
+            repo_context: Arc::new(crate::repo_context::RepoContextNotes::new()),
         }
+    }
+
+    /// The repository context a tool result carries the first time a bot reaches into a git
+    /// repository in a conversation.
+    pub fn repo_context(&self) -> &Arc<crate::repo_context::RepoContextNotes> {
+        &self.repo_context
     }
 
     /// Recent calls of turns working in a Space folder (a file window's bot cursors).
@@ -433,6 +442,7 @@ impl SessionToolContext {
         let mut scoped = ToolRegistry::new();
         scoped.disabled = registry.disabled.clone();
         scoped.activity = registry.activity.clone();
+        scoped.repo_context = registry.repo_context.clone();
         let external = self
             .external
             .as_ref()
