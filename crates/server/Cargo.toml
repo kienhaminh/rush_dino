@@ -32,7 +32,6 @@ base64.workspace = true
 hex.workspace = true
 ed25519-dalek = { version = "2", default-features = false, features = ["std"] }
 ipnet = { workspace = true }
-image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 sha2.workspace = true
 axum.workspace = true
 chrono.workspace = true
@@ -62,6 +61,10 @@ rushdino-agent = { path = "../agent" }
 rushdino-security = { path = "../security" }
 tempfile = "3"
 rushdino-workspace-hack = { version = "0.1", path = "../workspace-hack" }
+
+# Antigravity image artifacts are decoded only on macOS.
+[target.'cfg(target_os = "macos")'.dependencies]
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 
 [dev-dependencies]
 rushdino-common = { path = "../common", features = ["test-support"] }

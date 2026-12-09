@@ -102,3 +102,7 @@ tokio-rustls = { version = "0.26", default-features = false, features = ["ring",
 futures-sink = { version = "0.3" }
 
 ### END HAKARI SECTION
+
+# hakari lists crates here only to unify their features, so none of them is used in code.
+[lints.cargo]
+unused_dependencies = "allow"

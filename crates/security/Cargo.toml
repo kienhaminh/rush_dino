@@ -7,7 +7,6 @@ license.workspace = true
 [dependencies]
 aho-corasick = "1.1"
 arc-swap.workspace = true
-dirs.workspace = true
 hmac = "0.12"
 sha2.workspace = true
 subtle = "2.6"
