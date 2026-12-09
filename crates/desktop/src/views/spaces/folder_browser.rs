@@ -74,9 +74,7 @@ impl SpacesView {
                 let entity = cx.entity().downgrade();
                 let id = space.id.clone();
                 trail = trail.child(
-                    ghost_button("spaces-ancestors")
-                        .label("…")
-                        .tooltip("Parent folders")
+                    action_icon("spaces-ancestors", KitIcon::Ellipsis, "Parent folders")
                         .dropdown_menu(move |menu, _, _| {
                             ancestors.iter().fold(menu, |menu, (path, name)| {
                                 let (entity, id, path) = (entity.clone(), id.clone(), path.clone());
@@ -434,7 +432,7 @@ impl SpacesView {
                     .child(h_flex().gap_2()
                         .child(secondary_button("spaces-empty-file").label("New file")
                             .on_click(cx.listener(|this, _, window, cx| this.start_new_entry(true, window, cx))))
-                        .child(secondary_button("spaces-empty-folder").label("New folder")
+                        .child(action_icon("spaces-empty-folder", KitIcon::FolderPlus, "New folder")
                             .on_click(cx.listener(|this, _, window, cx| this.start_new_folder(window, cx))))),
             )
         })
@@ -506,7 +504,7 @@ impl SpacesView {
                 if can_filter {
                     header = header.child(self.render_filter_menu(contents.counts.clone(), cx));
                 }
-                header = header.child(self.render_new_menu(space, rush, cx)).child(
+                header = header.child(self.render_new_menu(space, cx)).child(
                     primary_button("spaces-add-files")
                         .label("Add files")
                         .on_click(cx.listener(|this, _, window, cx| this.upload(window, cx))),

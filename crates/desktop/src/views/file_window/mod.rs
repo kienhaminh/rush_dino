@@ -16,7 +16,7 @@ use gpui::{
     Subscription, Task, Window, WindowBounds, WindowOptions, div, prelude::FluentBuilder as _, px,
     size,
 };
-use gpui_component::{Icon, Root, TitleBar, h_flex, v_flex};
+use gpui_component::{Root, TitleBar, h_flex, v_flex};
 use gpui_kit_assets::IconName as KitIcon;
 use serde_json::Value;
 
@@ -34,7 +34,7 @@ use crate::shell::{
 use crate::state::AppState;
 use crate::theme::{
     ActiveRushTheme as _, RADIUS_CONTROL_SM, RushTheme, TYPE_EYEBROW, TYPE_MICRO, TYPE_SECONDARY,
-    secondary_button,
+    action_icon,
 };
 use crate::views::chat::avatar::render_bot_avatar;
 use crate::views::composer::{Composer, ComposerEvent};
@@ -659,9 +659,7 @@ impl FileWindow {
             .child(div().flex_1())
             .child(h_flex().pl(px(6.0)).children(avatars))
             .child(
-                secondary_button("file-reveal")
-                    .label("Open in Finder")
-                    .icon(Icon::new(KitIcon::FolderOpen).size(px(14.0)))
+                action_icon("file-reveal", KitIcon::FolderOpen, "Open in Finder")
                     .on_click(cx.listener(|this, _, _, cx| this.reveal(cx))),
             )
             .into_any_element()

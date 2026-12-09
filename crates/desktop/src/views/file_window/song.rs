@@ -8,13 +8,14 @@ use gpui::{
     ParentElement as _, StatefulInteractiveElement as _, Styled as _, div,
     prelude::FluentBuilder as _, px, relative,
 };
-use gpui_component::{h_flex, v_flex};
+use gpui_component::{Selectable as _, button::Button, h_flex, v_flex};
+use gpui_kit_assets::IconName as KitIcon;
 
 use super::{FileWindow, piece_id, spawn_api};
-use crate::models::song::{Song, clock, part_label};
+use crate::models::song::{Song, Track, clock, part_label};
 use crate::theme::{
     RADIUS_MD, RADIUS_PILL, RADIUS_SM, RADIUS_TRACK, RADIUS_XS, RushTheme, TYPE_BODY, TYPE_MICRO,
-    TYPE_SECONDARY,
+    TYPE_SECONDARY, action_icon,
 };
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -192,6 +193,26 @@ impl FileWindow {
         self.song.line = if same { None } else { line };
         self.sync_composer(cx);
         cx.notify();
+    }
+
+    fn mute_button(
+        &self,
+        prefix: &'static str,
+        ix: usize,
+        track: &Track,
+        cx: &Context<Self>,
+    ) -> Button {
+        let name = part_label(&track.part);
+        let (icon, verb) = if track.mute {
+            (KitIcon::VolumeX, "Unmute")
+        } else {
+            (KitIcon::Volume2, "Mute")
+        };
+        action_icon(piece_id(prefix, ix), icon, format!("{verb} {name} track"))
+            .accessibility_label(format!("Mute {name} track"))
+            .selected(track.mute)
+            .toggled(track.mute)
+            .on_click(cx.listener(move |this, _, _, cx| this.toggle_mute(ix, cx)))
     }
 
     fn toggle_mute(&mut self, track: usize, cx: &mut Context<Self>) {
@@ -439,31 +460,7 @@ impl FileWindow {
                                 .text_color(rush.text)
                                 .child(part_label(&track.part)),
                         )
-                        .child(
-                            div()
-                                .id(piece_id("song-mute", ix))
-                                .size(px(18.0))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .rounded(px(4.0))
-                                .cursor_pointer()
-                                .bg(if track.mute {
-                                    rush.attention_fill
-                                } else {
-                                    rush.fill
-                                })
-                                .text_size(px(10.0))
-                                .text_color(if track.mute {
-                                    rush.on_attention
-                                } else {
-                                    rush.text_muted
-                                })
-                                .on_click(
-                                    cx.listener(move |this, _, _, cx| this.toggle_mute(ix, cx)),
-                                )
-                                .child("M"),
-                        )
+                        .child(self.mute_button("song-mute", ix, track, cx))
                         .child(div().w(px(6.0))),
                 )
                 .child(
@@ -744,29 +741,7 @@ impl FileWindow {
                             .child("Solo"),
                     )
                 })
-                .child(
-                    div()
-                        .id(piece_id("song-mixer-mute", ix))
-                        .h(px(24.0))
-                        .px_2()
-                        .flex()
-                        .items_center()
-                        .rounded(RADIUS_SM)
-                        .cursor_pointer()
-                        .text_size(TYPE_MICRO)
-                        .bg(if track.mute {
-                            rush.attention_fill
-                        } else {
-                            rush.fill
-                        })
-                        .text_color(if track.mute {
-                            rush.on_attention
-                        } else {
-                            rush.text_muted
-                        })
-                        .on_click(cx.listener(move |this, _, _, cx| this.toggle_mute(ix, cx)))
-                        .child(if track.mute { "Muted" } else { "Mute" }),
-                )
+                .child(self.mute_button("song-mixer-mute", ix, track, cx))
         });
         v_flex().gap_1().children(rows).into_any_element()
     }

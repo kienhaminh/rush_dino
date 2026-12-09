@@ -256,9 +256,4 @@ pub fn soft_button(id: impl Into<ElementId>, _cx: &App, _rush: &RushTheme) -> Bu
     theme::secondary_button(id)
 }
 
-/// Destructive button. See [`crate::theme::destructive_button`].
-pub fn destructive_button(id: impl Into<ElementId>, _cx: &App, _rush: &RushTheme) -> Button {
-    theme::destructive_button(id)
-}
-
 pub use crate::theme::segmented_control;

@@ -30,7 +30,8 @@ use crate::fonts::MONO_FONT_FAMILY;
 use crate::state::AppState;
 use crate::theme::{
     ActiveRushTheme as _, RADIUS_SM, RushTheme, TYPE_HEADLINE, TYPE_MICRO, TYPE_SECONDARY,
-    TYPE_TITLE, dialog_entrance, dialog_surface, icon_button, secondary_button, segmented,
+    TYPE_TITLE, action_icon, dialog_entrance, dialog_surface, icon_button, secondary_button,
+    segmented,
 };
 use crate::views::metrics::model::Slot;
 
@@ -299,9 +300,7 @@ impl TraceBrowser {
             .when(self.trace_id != self.origin, |this| {
                 let origin = self.origin.clone();
                 this.child(
-                    secondary_button("trace-back")
-                        .small()
-                        .label("Back to original trace")
+                    action_icon("trace-back", KitIcon::ArrowLeft, "Back to original trace")
                         .on_click(cx.listener(move |b, _, _, cx| b.show_trace(origin.clone(), cx))),
                 )
             })
@@ -318,16 +317,12 @@ impl TraceBrowser {
                 },
             ))
             .child(
-                icon_button("trace-refresh")
-                    .icon(KitIcon::RotateCw)
-                    .tooltip("Refresh traces")
+                action_icon("trace-refresh", KitIcon::RotateCw, "Refresh traces")
                     .disabled(loading)
                     .on_click(cx.listener(|b, _, _, cx| b.refresh(cx))),
             )
             .child(
-                secondary_button("trace-done")
-                    .small()
-                    .label("Done")
+                action_icon("trace-done", KitIcon::X, "Close trace")
                     .on_click(|_, window, cx| window.close_dialog(cx)),
             )
             .into_any_element()
@@ -423,17 +418,13 @@ impl TraceBrowser {
                     .items_center()
                     .justify_between()
                     .child(
-                        secondary_button("trace-prev")
-                            .small()
-                            .label("Previous")
+                        action_icon("trace-prev", KitIcon::ChevronLeft, "Previous traces")
                             .disabled(self.offset == 0)
                             .on_click(cx.listener(|b, _, _, cx| b.page(false, cx))),
                     )
                     .child(muted(label, rush))
                     .child(
-                        secondary_button("trace-next")
-                            .small()
-                            .label("Next")
+                        action_icon("trace-next", KitIcon::ChevronRight, "Next traces")
                             .disabled(self.offset + PAGE >= total)
                             .on_click(cx.listener(|b, _, _, cx| b.page(true, cx))),
                     )

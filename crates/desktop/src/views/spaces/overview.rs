@@ -47,9 +47,6 @@ impl SpacesView {
                     .child(secondary_button("create-space-confirm").label("Create Space").on_click(cx.listener(|this, _, _, cx| this.commit_new_space(cx))))
                     .child(secondary_button("create-space-cancel").label("Cancel").on_click(cx.listener(|this, _, _, cx| { this.new_space = None; this.new_space_subscription = None; cx.notify(); })))
             ))
-            .when(has_spaces && self.new_space.is_none(), |body| body.child(
-                div().child(secondary_button("overview-link-existing").label("Link existing folder")
-                    .on_click(cx.listener(|this, _, window, cx| this.add_space(window, cx)))) ))
             .when(has_spaces, |body| {
                 let searching = !query.trim().is_empty();
                 let (folders, files, more, partial) = if searching {

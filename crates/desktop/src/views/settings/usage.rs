@@ -4,13 +4,14 @@ use gpui::{
     prelude::FluentBuilder as _, px, relative,
 };
 use gpui_component::{Disableable, h_flex, v_flex};
+use gpui_kit_assets::IconName as KitIcon;
 
 use crate::brand_logos::render_provider_logo;
 use crate::models::{QuotaCredits, QuotaWindow, SubscriptionMetrics};
 use crate::theme::{RADIUS_PILL, RushTheme, TYPE_MICRO, TYPE_SECONDARY};
 
 use super::components::{
-    DotTone, neutral_chip, pill_badge, settings_group, settings_row, soft_button, status_line,
+    DotTone, neutral_chip, pill_badge, settings_group, settings_row, status_line,
     using_credits_pill,
 };
 use super::{SettingsView, count_noun};
@@ -250,12 +251,14 @@ pub(crate) fn render_subscriptions_card(
     let app_state = view.app_state.read(cx);
     let subscriptions = app_state.subscriptions.clone();
 
-    let refresh_btn = soft_button("settings-usage-refresh", cx, rush)
-        .label("Refresh quota")
-        .disabled(view.cli_providers_loading || !view.app_state.read(cx).server_status.is_ready())
-        .on_click(cx.listener(|this, _, _, cx| {
-            this.refresh_cli_providers_and_usage(cx);
-        }));
+    let refresh_btn =
+        crate::theme::action_icon("settings-usage-refresh", KitIcon::RotateCw, "Refresh quota")
+            .disabled(
+                view.cli_providers_loading || !view.app_state.read(cx).server_status.is_ready(),
+            )
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.refresh_cli_providers_and_usage(cx);
+            }));
 
     if subscriptions.is_empty() {
         return settings_group(

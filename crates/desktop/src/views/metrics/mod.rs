@@ -742,13 +742,11 @@ impl Render for MetricsPanel {
             move |next, _, cx| entity.update(cx, |panel, cx| panel.set_range(next, cx)),
         )
         .disabled(!ready);
-        let refresh = secondary_button("metrics-refresh")
-            .icon(KitIcon::RotateCw)
-            .label("Refresh")
-            .small()
-            .loading(self.load.loading)
-            .disabled(!ready || self.load.loading)
-            .on_click(cx.listener(|this, _, _, cx| this.reload(cx)));
+        let refresh =
+            crate::theme::action_icon("metrics-refresh", KitIcon::RotateCw, "Refresh metrics")
+                .loading(self.load.loading)
+                .disabled(!ready || self.load.loading)
+                .on_click(cx.listener(|this, _, _, cx| this.reload(cx)));
 
         let header = crate::shell::window_drag(h_flex().id("metrics-header"))
             .w_full()

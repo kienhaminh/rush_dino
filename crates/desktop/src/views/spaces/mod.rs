@@ -33,7 +33,8 @@ use crate::shell::{WINDOW_HEADER_HEIGHT, window_drag};
 use crate::state::{AppState, NavSection};
 use crate::theme::{
     ActiveRushTheme as _, PAGE_SIDEBAR_WIDTH, RADIUS_LG, RADIUS_PILL, RADIUS_SM, RushTheme,
-    TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY, field_control, primary_button, secondary_button,
+    TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY, action_icon, field_control, primary_button,
+    secondary_button,
 };
 use crate::views::chat::avatar::render_bot_avatar;
 use crate::views::composer::kind_icon;
@@ -493,12 +494,7 @@ impl SpacesView {
             .into_any_element()
     }
 
-    fn render_new_menu(
-        &self,
-        space: &FolderSpace,
-        rush: RushTheme,
-        cx: &Context<Self>,
-    ) -> AnyElement {
+    fn render_new_menu(&self, space: &FolderSpace, cx: &Context<Self>) -> AnyElement {
         let entity = cx.entity().downgrade();
         let target = self.target(&space.id);
         let header = if target.is_empty() {
@@ -523,19 +519,7 @@ impl SpacesView {
                     )
             })
         };
-        secondary_button("spaces-new")
-            .child(
-                h_flex()
-                    .gap_1p5()
-                    .items_center()
-                    .child(Icon::new(KitIcon::Plus).size(px(14.0)))
-                    .child("New")
-                    .child(
-                        Icon::new(IconName::ChevronDown)
-                            .size(px(12.0))
-                            .text_color(rush.icon),
-                    ),
-            )
+        action_icon("spaces-new", KitIcon::Plus, "Create a file or folder")
             .dropdown_menu(move |menu, _, _| {
                 let on = |f: fn(&mut SpacesView, &mut Window, &mut Context<SpacesView>)| {
                     let entity = entity.clone();
@@ -658,18 +642,21 @@ impl SpacesView {
                             })),
                     )
                     .child(
-                        secondary_button("spaces-remove-missing")
-                            .label("Remove from RushDino")
-                            .on_click(move |_, window, cx| {
-                                confirm_remove_space(
-                                    app_state.clone(),
-                                    remove_id.clone(),
-                                    &name,
-                                    managed,
-                                    window,
-                                    cx,
-                                );
-                            }),
+                        action_icon(
+                            "spaces-remove-missing",
+                            KitIcon::FolderMinus,
+                            "Remove from RushDino",
+                        )
+                        .on_click(move |_, window, cx| {
+                            confirm_remove_space(
+                                app_state.clone(),
+                                remove_id.clone(),
+                                &name,
+                                managed,
+                                window,
+                                cx,
+                            );
+                        }),
                     ),
             )
             .into_any_element()
@@ -988,6 +975,16 @@ impl Render for SpacesView {
                                 .update(cx, |state, cx| state.refresh_spaces(cx));
                         })),
                 )
+                .when(self.new_space.is_none(), |row| {
+                    row.child(
+                        action_icon(
+                            "overview-link-existing",
+                            KitIcon::FolderSymlink,
+                            "Link existing folder",
+                        )
+                        .on_click(cx.listener(|this, _, window, cx| this.add_space(window, cx))),
+                    )
+                })
                 .child(
                     primary_button("overview-add-folder")
                         .icon(Icon::new(KitIcon::Plus).size(px(14.0)))

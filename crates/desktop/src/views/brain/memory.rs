@@ -7,7 +7,7 @@ use gpui::{
     px,
 };
 use gpui_component::{
-    Icon, IconName, Selectable as _, Sizable as _, h_flex,
+    Icon, IconName, Selectable as _, h_flex,
     menu::{DropdownMenu as _, PopupMenuItem},
     scroll::ScrollableElement as _,
     v_flex,
@@ -22,7 +22,8 @@ use crate::models::brain::{
     recent_change, record_scope_key, record_state, scope_audience, target_bot, uses_label,
 };
 use crate::theme::{
-    ActiveRushTheme as _, RADIUS_MD, RushTheme, TYPE_MICRO, TYPE_SECONDARY, ghost_button,
+    ActiveRushTheme as _, RADIUS_MD, RushTheme, TYPE_MICRO, TYPE_SECONDARY, action_icon,
+    ghost_button,
 };
 use crate::views::chat::avatar::render_bot_avatar;
 
@@ -599,16 +600,14 @@ fn history_row(
 
 /// The History column for Undo / Undoing… / Undone, wide enough for the longest.
 const UNDO_COLUMN: f32 = 72.0;
-/// Inset of the Undone / Undoing… text, so it lines up with the Undo button's label.
+/// Inset of the Undone / Undoing… status text.
 const UNDO_LABEL_PAD: f32 = 6.0;
 
 fn undo_menu(view: &BrainView, change: &BrainChange, place: &'static str) -> AnyElement {
     let app_state = view.app_state.clone();
     let change_id = change.id.clone();
     let id = SharedString::from(format!("brain-undo-{place}-{}", change.id));
-    ghost_button(id)
-        .xsmall()
-        .label("Undo")
+    action_icon(id, KitIcon::Undo2, "Undo change")
         .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
             UNDO_REASONS
                 .iter()

@@ -2,6 +2,7 @@ use gpui::{
     AnyElement, Context, IntoElement, ParentElement, Styled, div, prelude::FluentBuilder as _,
 };
 use gpui_component::{Disableable, Sizable as _, h_flex, switch::Switch, v_flex};
+use gpui_kit_assets::IconName as KitIcon;
 use serde_json::Value;
 
 use crate::brand_logos::render_provider_logo;
@@ -146,11 +147,11 @@ pub fn render_general_section(
             this.app_state.update(cx, |s, cx| s.open_server_connect(cx));
         }));
 
-    let reconnect_btn = soft_button("settings-server-reconnect", cx, rush)
-        .label("Reconnect")
-        .on_click(cx.listener(|this, _, _, cx| {
-            this.app_state.update(cx, |s, cx| s.retry_connect(cx));
-        }));
+    let reconnect_btn =
+        crate::theme::action_icon("settings-server-reconnect", KitIcon::RotateCw, "Reconnect")
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.app_state.update(cx, |s, cx| s.retry_connect(cx));
+            }));
 
     let connection_detail = match (server_mode_label, srv_detail) {
         (Some(mode), Some(err)) => Some(format!("{mode} · {err}")),
@@ -212,12 +213,15 @@ pub fn render_general_section(
     };
 
     // Coding agent CLIs group from GET /api/system/capabilities
-    let refresh_caps_btn = soft_button("settings-refresh-clis", cx, rush)
-        .label("Refresh")
-        .on_click(cx.listener(|this, _, _, cx| {
-            this.app_state
-                .update(cx, |s, cx| s.refresh_capabilities(cx));
-        }));
+    let refresh_caps_btn = crate::theme::action_icon(
+        "settings-refresh-clis",
+        KitIcon::RotateCw,
+        "Refresh coding agent CLIs",
+    )
+    .on_click(cx.listener(|this, _, _, cx| {
+        this.app_state
+            .update(cx, |s, cx| s.refresh_capabilities(cx));
+    }));
 
     let (cli_summary, clis_rows): (Option<String>, Vec<AnyElement>) =
         match state.capabilities.as_ref() {

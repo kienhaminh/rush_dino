@@ -65,12 +65,16 @@ pub fn pair_command(status: &TelegramConnection) -> Option<String> {
         .map(|code| format!("/pair {code}"))
 }
 
-pub fn paired_line(status: &TelegramConnection) -> String {
-    if let Some(user) = status.allowed_username.as_deref().filter(|u| !u.is_empty()) {
-        format!("Paired with @{user}")
-    } else {
-        "Private chat paired".to_owned()
+pub fn paired_chat(status: &TelegramConnection) -> String {
+    if !status.paired {
+        return "Not paired".to_owned();
     }
+    status
+        .allowed_username
+        .as_deref()
+        .filter(|u| !u.trim().is_empty())
+        .map(|u| format!("@{u}"))
+        .unwrap_or_else(|| "Paired".to_owned())
 }
 
 pub fn submit_label(token_configured: bool, pending: bool) -> &'static str {

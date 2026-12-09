@@ -17,6 +17,8 @@ use gpui_component::{
     v_flex,
 };
 
+use gpui_kit_assets::IconName as KitIcon;
+
 use super::model::{
     COMPACT_HINT, ContextReading, ContextSnapshot, HOST_MEASURING, HOST_PATH, HOST_REFRESH_MS,
     HostMetrics, NOT_MEASURED, REFRESHED, SNAPSHOT_EMPTY, SNAPSHOT_FOOTER, SNAPSHOT_MISSING,
@@ -30,7 +32,7 @@ use crate::models::ConversationMetrics;
 use crate::state::{AppState, NavSection};
 use crate::theme::{
     ActiveRushTheme as _, RADIUS_PILL, RADIUS_SM, RushTheme, TYPE_MICRO, TYPE_SECONDARY,
-    dialog_entrance, dialog_surface, ghost_button, secondary_button, segmented,
+    action_icon, dialog_entrance, dialog_surface, ghost_button, secondary_button, segmented,
 };
 use crate::views::metrics::model::Slot;
 
@@ -541,9 +543,7 @@ impl DevPanel {
                     )
                     .when_some(snapshot, |this, (trace, span, excerpt)| {
                         this.child(
-                            ghost_button("context-view")
-                                .small()
-                                .label("View context")
+                            action_icon("context-view", KitIcon::FileText, "View context")
                                 .on_click(move |_, window, cx| {
                                     open_context(
                                         app_state.clone(),

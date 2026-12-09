@@ -3,11 +3,11 @@ use gpui::{
     StatefulInteractiveElement as _, Styled, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{Icon, IconName, Sizable, h_flex, spinner::Spinner, tooltip::Tooltip, v_flex};
+use gpui_kit_assets::IconName as KitIcon;
 
 use crate::state::{AppState, ServerStatus};
 use crate::theme::{
-    ActiveRushTheme, RADIUS_LG, TYPE_MICRO, TYPE_SECONDARY, ghost_button, icon_button,
-    secondary_button,
+    ActiveRushTheme, RADIUS_LG, TYPE_MICRO, TYPE_SECONDARY, action_icon, secondary_button,
 };
 
 use super::rail::RAIL_WIDTH;
@@ -109,9 +109,7 @@ pub fn render_status_banner(app_state: &Entity<AppState>, cx: &App) -> Option<An
         .when(is_api_error, |this| {
             let state = app_state.clone();
             this.child(
-                icon_button("status-banner-dismiss")
-                    .icon(IconName::Close)
-                    .tooltip("Dismiss")
+                action_icon("status-banner-dismiss", KitIcon::X, "Dismiss error")
                     .on_click(move |_, _, cx| state.update(cx, |s, cx| s.clear_last_error(cx))),
             )
         });
@@ -164,11 +162,14 @@ pub fn render_status_banner(app_state: &Entity<AppState>, cx: &App) -> Option<An
                 )
                 .when(can_switch_server, |this| {
                     this.child(
-                        ghost_button("status-banner-switch-server")
-                            .label("Switch server")
-                            .on_click(move |_, _, cx| {
-                                state_for_switch.update(cx, |s, cx| s.open_server_connect(cx))
-                            }),
+                        action_icon(
+                            "status-banner-switch-server",
+                            KitIcon::ServerCog,
+                            "Switch server",
+                        )
+                        .on_click(move |_, _, cx| {
+                            state_for_switch.update(cx, |s, cx| s.open_server_connect(cx))
+                        }),
                     )
                 }),
         );

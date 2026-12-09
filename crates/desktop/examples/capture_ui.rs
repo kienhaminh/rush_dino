@@ -71,6 +71,8 @@ struct Scene {
     setup: fn(&mut AppState),
     /// Also capture at [`SMALL`].
     small: bool,
+    /// Hover after all interaction steps, to capture a tooltip.
+    final_hover: Option<ClickAt>,
     /// Simulated click that opens view-local UI (drawer, overlay) before the capture.
     click: Option<ClickAt>,
     /// Further clicks after the first, each settled before the next.
@@ -86,6 +88,7 @@ const fn scene(name: &'static str, setup: fn(&mut AppState), small: bool) -> Sce
         name,
         setup,
         small,
+        final_hover: None,
         click: None,
         more_clicks: &[],
         keys: None,
@@ -98,6 +101,7 @@ const fn click_scene(name: &'static str, setup: fn(&mut AppState), click: ClickA
         name,
         setup,
         small: false,
+        final_hover: None,
         click: Some(click),
         more_clicks: &[],
         keys: None,
@@ -117,6 +121,7 @@ const fn steps_scene(
         name,
         setup,
         small: false,
+        final_hover: None,
         click,
         more_clicks,
         keys,
@@ -473,7 +478,7 @@ fn scenes() -> Vec<Scene> {
             "spaces_subfolder_new",
             setup_spaces,
             Some(|_, _| (170.0, 159.0)),
-            &[|w, _| (w - 145.0, 82.0)],
+            &[|w, _| (w - 116.0, 82.0)],
             None,
         ),
         scene("spaces_empty_folder", setup_spaces_empty_folder, false),
@@ -487,13 +492,13 @@ fn scenes() -> Vec<Scene> {
         ),
         scene("spaces_missing_folder", setup_spaces_missing_folder, true),
         // "New" opens the menu of folder, canvas, song, doc and upload.
-        click_scene("spaces_new_menu", setup_spaces, |w, _| (w - 145.0, 82.0)),
+        click_scene("spaces_new_menu", setup_spaces, |w, _| (w - 116.0, 82.0)),
         click_scene("spaces_all_folders", setup_spaces, |_, _| (110.0, 82.0)),
         steps_scene(
             "spaces_filtered",
             setup_spaces,
-            Some(|w, _| (w - 218.0, 82.0)),
-            &[|w, _| (w - 218.0, 173.0)],
+            Some(|w, _| (w - 176.0, 82.0)),
+            &[|w, _| (w - 176.0, 173.0)],
             None,
         ),
         // Bot Info dialogs: Telegram (Connect) and routines (Create a routine).
@@ -507,11 +512,27 @@ fn scenes() -> Vec<Scene> {
             setup_telegram_pairing,
             TELEGRAM_CONNECT,
         ),
+        Scene {
+            final_hover: Some(|w, h| (w / 2.0 + 139.0, h / 2.0 + 7.0)),
+            ..click_scene(
+                "telegram_dialog_pairing_tooltip_renew",
+                setup_telegram_pairing,
+                TELEGRAM_CONNECT,
+            )
+        },
         click_scene(
             "telegram_dialog_connected",
             setup_telegram_connected,
             TELEGRAM_CONNECT,
         ),
+        Scene {
+            final_hover: Some(TELEGRAM_REPLACE),
+            ..click_scene(
+                "telegram_dialog_connected_tooltip_replace",
+                setup_telegram_connected,
+                TELEGRAM_CONNECT,
+            )
+        },
         // A request in flight: Escape must not close the dialog.
         steps_scene(
             "telegram_dialog_busy_escape",
@@ -526,31 +547,31 @@ fn scenes() -> Vec<Scene> {
             TELEGRAM_CONNECT,
         ),
         steps_scene(
-            "telegram_dialog_manage_menu",
-            setup_telegram_connected,
-            Some(TELEGRAM_CONNECT),
-            &[TELEGRAM_MANAGE],
-            None,
-        ),
-        steps_scene(
             "telegram_dialog_disconnect_confirm",
             setup_telegram_connected,
             Some(TELEGRAM_CONNECT),
-            &[TELEGRAM_MANAGE, TELEGRAM_DISCONNECT],
+            &[TELEGRAM_DISCONNECT],
+            None,
+        ),
+        steps_scene(
+            "telegram_dialog_disconnect_cancel",
+            setup_telegram_connected,
+            Some(TELEGRAM_CONNECT),
+            &[TELEGRAM_DISCONNECT, TELEGRAM_DISCONNECT_CANCEL],
             None,
         ),
         steps_scene(
             "telegram_dialog_replace",
             setup_telegram_connected,
             Some(TELEGRAM_CONNECT),
-            &[TELEGRAM_MANAGE, TELEGRAM_REPLACE],
+            &[TELEGRAM_REPLACE],
             None,
         ),
         steps_scene(
             "telegram_dialog_replace_cancel",
             setup_telegram_connected,
             Some(TELEGRAM_CONNECT),
-            &[TELEGRAM_MANAGE, TELEGRAM_REPLACE, TELEGRAM_CANCEL],
+            &[TELEGRAM_REPLACE, TELEGRAM_CANCEL],
             None,
         ),
         click_scene(
@@ -828,6 +849,7 @@ fn capture_scene(
     path: &Path,
 ) -> bool {
     cx.update(|app| {
+        app.set_reduce_motion(scene.final_hover.is_some());
         app_state.update(app, |s, cx| {
             apply_base_fixture(s);
             (scene.setup)(s);
@@ -888,6 +910,18 @@ fn capture_scene(
             .capture_screenshot(window)
             .expect("Metal offscreen capture_screenshot");
         effective &= before.as_raw() != after.as_raw();
+    }
+
+    if let Some(hover) = scene.final_hover {
+        cx.simulate_mouse_move(
+            window,
+            window_point(hover, width, height),
+            None,
+            Modifiers::default(),
+        );
+        settle(cx);
+        cx.advance_clock(std::time::Duration::from_secs(1));
+        settle(cx);
     }
 
     let image = cx
@@ -2105,10 +2139,10 @@ fn setup_telegram_pairing(_: &mut AppState) {
     })));
 }
 
-// Dialog menu and footer targets, relative to the 420 px centered dialog.
-const TELEGRAM_MANAGE: ClickAt = |w, h| (w / 2.0 - 125.0, h / 2.0 + 41.0);
-const TELEGRAM_REPLACE: ClickAt = |w, h| (w / 2.0 - 120.0, h / 2.0 + 74.0);
-const TELEGRAM_DISCONNECT: ClickAt = |w, h| (w / 2.0 - 120.0, h / 2.0 + 138.0);
+// Direct actions in the 420 px centered dialog.
+const TELEGRAM_REPLACE: ClickAt = |w, h| (w / 2.0 + 177.0, h / 2.0 - 21.0);
+const TELEGRAM_DISCONNECT: ClickAt = |w, h| (w / 2.0 + 87.0, h / 2.0 + 49.0);
+const TELEGRAM_DISCONNECT_CANCEL: ClickAt = |w, h| (w / 2.0 + 62.0, h / 2.0 + 40.0);
 const TELEGRAM_CANCEL: ClickAt = |w, h| (w / 2.0 + 80.0, h / 2.0 + 59.0);
 
 fn setup_telegram_pairing_expired(_: &mut AppState) {

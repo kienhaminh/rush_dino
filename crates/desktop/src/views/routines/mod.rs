@@ -43,6 +43,7 @@ use gpui_component::{
     menu::{DropdownMenu as _, PopupMenuItem},
     v_flex,
 };
+use gpui_kit_assets::IconName as KitIcon;
 use reqwest::Method;
 use serde_json::Value;
 
@@ -50,9 +51,9 @@ use crate::client::{ApiClient, ApiError};
 use crate::fonts::MONO_FONT_FAMILY;
 use crate::state::AppState;
 use crate::theme::{
-    ActiveRushTheme, RADIUS_MD, RushTheme, TYPE_MICRO, TYPE_SECONDARY, destructive_button,
-    dialog_entrance, dialog_surface, field_area, field_control, ghost_button, primary_button,
-    secondary_button, segmented_control,
+    ActiveRushTheme, RADIUS_MD, RushTheme, TYPE_MICRO, TYPE_SECONDARY, action_icon,
+    destructive_button, dialog_entrance, dialog_surface, field_area, field_control, ghost_button,
+    primary_button, secondary_button, segmented_control,
 };
 
 use self::model::{
@@ -705,9 +706,7 @@ impl RoutinesDialog {
         );
         actions = actions
             .child(
-                ghost_button(("routine-edit", ix))
-                    .small()
-                    .label("Edit")
+                action_icon(("routine-edit", ix), KitIcon::Pencil, "Edit routine")
                     .disabled(busy)
                     .on_click(cx.listener({
                         let id = id.clone();
@@ -717,39 +716,51 @@ impl RoutinesDialog {
                     })),
             )
             .child(
-                ghost_button(("routine-toggle", ix))
-                    .small()
-                    .label(if enabled { "Disable" } else { "Enable" })
-                    .disabled(busy)
-                    .on_click(cx.listener({
-                        let id = id.clone();
-                        move |this, _, _, cx| {
-                            this.act(
-                                id.clone(),
-                                Method::PATCH,
-                                "",
-                                Some(serde_json::json!({ "enabled": !enabled })),
-                                cx,
-                            )
-                        }
-                    })),
+                action_icon(
+                    ("routine-toggle", ix),
+                    if enabled {
+                        KitIcon::Pause
+                    } else {
+                        KitIcon::Play
+                    },
+                    if enabled {
+                        "Disable routine"
+                    } else {
+                        "Enable routine"
+                    },
+                )
+                .disabled(busy)
+                .on_click(cx.listener({
+                    let id = id.clone();
+                    move |this, _, _, cx| {
+                        this.act(
+                            id.clone(),
+                            Method::PATCH,
+                            "",
+                            Some(serde_json::json!({ "enabled": !enabled })),
+                            cx,
+                        )
+                    }
+                })),
             )
             .child(
-                ghost_button(("routine-history", ix))
-                    .small()
-                    .label(if history { "Hide runs" } else { "Runs" })
-                    .on_click(cx.listener({
-                        let id = id.clone();
-                        move |this, _, _, cx| {
-                            if this.history_open.as_deref() == Some(id.as_str()) {
-                                this.history_open = None;
-                            } else {
-                                this.history_open = Some(id.clone());
-                                this.load_runs(id.clone(), cx);
-                            }
-                            cx.notify();
+                action_icon(
+                    ("routine-history", ix),
+                    KitIcon::ClockArrowLeft,
+                    if history { "Hide runs" } else { "Show runs" },
+                )
+                .on_click(cx.listener({
+                    let id = id.clone();
+                    move |this, _, _, cx| {
+                        if this.history_open.as_deref() == Some(id.as_str()) {
+                            this.history_open = None;
+                        } else {
+                            this.history_open = Some(id.clone());
+                            this.load_runs(id.clone(), cx);
                         }
-                    })),
+                        cx.notify();
+                    }
+                })),
             );
         actions = if confirming {
             actions
@@ -774,9 +785,7 @@ impl RoutinesDialog {
                 )
         } else {
             actions.child(
-                ghost_button(("routine-delete", ix))
-                    .small()
-                    .label("Delete")
+                action_icon(("routine-delete", ix), KitIcon::Trash, "Delete routine")
                     .disabled(busy)
                     .on_click(cx.listener({
                         let id = id.clone();

@@ -14,6 +14,8 @@ use gpui_component::{
     v_flex,
 };
 
+use gpui_kit_assets::IconName as KitIcon;
+
 use crate::client::pairing::{self, ActivePairing, PairingPollResult};
 use crate::client::profiles::{ServerKind, ServerProfile, normalize_server_url};
 use crate::fonts::MONO_FONT_FAMILY;
@@ -716,8 +718,7 @@ fn render_saved_group(
             );
         }
         actions = actions.child(
-            ghost_button(("server-remove", idx))
-                .label("Remove")
+            crate::theme::action_icon(("server-remove", idx), KitIcon::Trash, "Remove server")
                 .on_click(move |_, _, cx| {
                     app_remove.update(cx, |s, cx| {
                         s.remove_server_profile(&profile_id_remove, cx);

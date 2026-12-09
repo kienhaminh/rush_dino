@@ -1103,6 +1103,19 @@ pub fn icon_button(id: impl Into<ElementId>) -> Button {
     Button::new(id).ghost().small().rounded(RADIUS_CONTROL_SM)
 }
 
+/// A compact action with the same description on hover and for screen readers.
+pub fn action_icon(
+    id: impl Into<ElementId>,
+    icon: gpui_kit_assets::IconName,
+    label: impl Into<SharedString>,
+) -> Button {
+    let label = label.into();
+    icon_button(id)
+        .icon(icon)
+        .tooltip(label.clone())
+        .accessibility_label(label)
+}
+
 /// Section label above a grouped list: Secondary 13/18, `textSubtle`, sentence case.
 pub fn section_label(text: impl Into<SharedString>, rush: &RushTheme) -> Div {
     div()

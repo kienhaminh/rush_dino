@@ -1,17 +1,20 @@
 use gpui::{
-    AnyElement, ClipboardItem, Context, IntoElement, ParentElement, Styled, div,
+    AnyElement, ClipboardItem, Context, IntoElement, ParentElement, SharedString, Styled, div,
     prelude::FluentBuilder as _, px,
 };
 use gpui_component::{Disableable, IconName, h_flex, input::Input, v_flex};
+use gpui_kit_assets::IconName as KitIcon;
 use serde_json::Value;
 
 use crate::brand_logos::render_provider_logo;
 use crate::models::CliProviderStatus;
-use crate::theme::{RushTheme, TYPE_MICRO, field_control, ghost_button};
+use crate::theme::{
+    RushTheme, TYPE_MICRO, action_icon, destructive_icon_button, field_control, ghost_button,
+};
 
 use super::components::{
-    DotTone, destructive_button, inline_feedback, neutral_chip, page_header, settings_group,
-    settings_row, settings_row_with_leading, soft_button, status_line,
+    DotTone, inline_feedback, neutral_chip, page_header, settings_group, settings_row,
+    settings_row_with_leading, soft_button, status_line,
 };
 use super::{SettingsView, count_noun};
 
@@ -114,16 +117,20 @@ fn render_cli_providers_group(
     cx: &mut Context<SettingsView>,
 ) -> gpui::Div {
     let server_ready = view.app_state.read(cx).server_status.is_ready();
-    let refresh_btn = soft_button("settings-cli-providers-refresh", cx, rush)
-        .label(if view.cli_providers_loading {
-            "Checking…"
+    let refresh_btn = action_icon(
+        "settings-cli-providers-refresh",
+        KitIcon::RotateCw,
+        if view.cli_providers_loading {
+            "Checking providers…"
         } else {
-            "Refresh"
-        })
-        .disabled(view.cli_providers_loading || !server_ready)
-        .on_click(cx.listener(|this, _, _, cx| {
-            this.refresh_cli_providers_and_usage(cx);
-        }));
+            "Refresh providers"
+        },
+    )
+    .loading(view.cli_providers_loading)
+    .disabled(view.cli_providers_loading || !server_ready)
+    .on_click(cx.listener(|this, _, _, cx| {
+        this.refresh_cli_providers_and_usage(cx);
+    }));
 
     let (ready_count_label, rows): (Option<String>, Vec<AnyElement>) = match &view.cli_providers {
         None => (
@@ -210,14 +217,17 @@ fn render_cli_provider_row(
     } else if cli.auth_state == "needs_login" {
         let cmd = cli.login_command.clone();
         actions.push(
-            soft_button(("cli-copy-login", idx), cx, rush)
-                .label("Copy command")
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    cx.write_to_clipboard(ClipboardItem::new_string(cmd.clone()));
-                    this.cli_providers_feedback = Some((format!("Copied `{cmd}`."), false));
-                    cx.notify();
-                }))
-                .into_any_element(),
+            action_icon(
+                ("cli-copy-login", idx),
+                KitIcon::Copy,
+                format!("Copy {} sign-in command", cli.name),
+            )
+            .on_click(cx.listener(move |this, _, _, cx| {
+                cx.write_to_clipboard(ClipboardItem::new_string(cmd.clone()));
+                this.cli_providers_feedback = Some((format!("Copied `{cmd}`."), false));
+                cx.notify();
+            }))
+            .into_any_element(),
         );
     }
 
@@ -329,12 +339,15 @@ fn render_credentials_group(
         let field_clear = field.to_owned();
 
         let server_ready = view.app_state.read(cx).server_status.is_ready();
-        let save_btn = soft_button(("cred-save", idx), cx, rush)
-            .label("Save")
-            .disabled(view.saving_credentials || !server_ready)
-            .on_click(cx.listener(move |this, _, window, cx| {
-                this.save_credential_field(&field_save, false, Some(window), cx);
-            }));
+        let save_btn = action_icon(
+            ("cred-save", idx),
+            KitIcon::Save,
+            format!("Save {label} API key"),
+        )
+        .disabled(view.saving_credentials || !server_ready)
+        .on_click(cx.listener(move |this, _, window, cx| {
+            this.save_credential_field(&field_save, false, Some(window), cx);
+        }));
 
         let mut trailing = vec![
             div()
@@ -345,9 +358,12 @@ fn render_credentials_group(
         ];
 
         if is_set {
+            let clear_label = SharedString::from(format!("Clear saved {label} API key"));
             trailing.push(
-                destructive_button(("cred-clear", idx), cx, rush)
-                    .label("Clear")
+                destructive_icon_button(("cred-clear", idx))
+                    .icon(KitIcon::Trash)
+                    .tooltip(clear_label.clone())
+                    .accessibility_label(clear_label)
                     .disabled(view.saving_credentials || !server_ready)
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.save_credential_field(&field_clear, true, Some(window), cx);

@@ -1,7 +1,7 @@
 use serde_json::json;
 
 use super::model::{
-    TelegramConnection, bot_link, pair_command, pair_label, paired_line, submit_label,
+    TelegramConnection, bot_link, pair_command, pair_label, paired_chat, submit_label,
     validate_token,
 };
 
@@ -41,13 +41,15 @@ fn token_is_trimmed_and_required() {
 }
 
 #[test]
-fn paired_line_names_the_user_without_exposing_a_chat_id() {
+fn private_chat_identifies_only_the_paired_account() {
     let mut s = status(
         json!({ "state": "connected", "paired": true, "tokenConfigured": true, "allowedChatId": 42 }),
     );
-    assert_eq!(paired_line(&s), "Private chat paired");
+    assert_eq!(paired_chat(&s), "Paired");
     s.allowed_username = Some("operator".to_owned());
-    assert_eq!(paired_line(&s), "Paired with @operator");
+    assert_eq!(paired_chat(&s), "@operator");
+    s.paired = false;
+    assert_eq!(paired_chat(&s), "Not paired");
 }
 
 #[test]
