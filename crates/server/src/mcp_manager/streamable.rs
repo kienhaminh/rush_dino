@@ -17,6 +17,7 @@ use tracing::debug;
 use super::{
     auth::{AuthError, McpAuth, SignInRequired},
     client::{CLIENT_NAME, MAX_LIST_PAGES, MCP_POST_TIMEOUT},
+    elicitation::Retry,
     sse::SseReader,
     tool_headers::{encode_value, param_headers, HeaderParam},
 };
@@ -279,12 +280,14 @@ impl StreamableClient {
         Ok((tools, ttl_ms))
     }
 
-    /// `tools/call`, returning the JSON-RPC `result`.
+    /// `tools/call`, returning the JSON-RPC `result`. A retry carries the answers to what the
+    /// server asked and echoes its state; the name and arguments stay the same.
     pub(super) async fn call_tool(
         &self,
         name: &str,
         headers: &[HeaderParam],
         arguments: Value,
+        retry: Option<&Retry>,
         timeout: Duration,
     ) -> Result<Value, RpcError> {
         let extra = if self.is_modern() {
@@ -292,14 +295,12 @@ impl StreamableClient {
         } else {
             Vec::new()
         };
-        self.request(
-            "tools/call",
-            Some(name),
-            json!({ "name": name, "arguments": arguments }),
-            &extra,
-            timeout,
-        )
-        .await
+        let mut params = json!({ "name": name, "arguments": arguments });
+        if let Some(retry) = retry {
+            retry.add_to(&mut params);
+        }
+        self.request("tools/call", Some(name), params, &extra, timeout)
+            .await
     }
 
     /// Opens the stream that carries `notifications/tools/list_changed`: `subscriptions/listen`
@@ -524,7 +525,8 @@ impl StreamableClient {
                     "name": CLIENT_NAME,
                     "version": env!("CARGO_PKG_VERSION"),
                 },
-                "io.modelcontextprotocol/clientCapabilities": {},
+                // Form questions reach the operator as cards (see `elicitation`).
+                "io.modelcontextprotocol/clientCapabilities": { "elicitation": { "form": {} } },
             });
             if let Some(object) = params.as_object_mut() {
                 object.insert("_meta".to_owned(), meta);

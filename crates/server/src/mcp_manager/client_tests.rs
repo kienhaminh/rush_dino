@@ -24,8 +24,20 @@ use rushdino_common::McpServerConfig;
 use serde_json::{json, Value};
 use tokio::sync::mpsc;
 
-use super::{call_once, connect, relist_after, tool_call_text, ChangeWatch, Era, McpClient};
-use crate::mcp_manager::{auth::McpAuth, legacy_sse::SessionCallError, streamable::RpcError};
+use super::{
+    call_once, connect, relist_after, tool_call_text, CallOutcome, ChangeWatch, Era, McpClient,
+};
+use crate::mcp_manager::{
+    auth::McpAuth, elicitation::Retry, legacy_sse::SessionCallError, streamable::RpcError,
+};
+
+/// The text of a finished call.
+fn done(outcome: CallOutcome) -> String {
+    match outcome {
+        CallOutcome::Done(text) => text,
+        CallOutcome::NeedsInput(needed) => panic!("asked for input: {needed:?}"),
+    }
+}
 
 async fn serve(router: Router) -> String {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -141,6 +153,26 @@ async fn modern_post(
                            header(&headers, "mcp-param-region").unwrap_or_default()
                        )}]}}),
             ]),
+            // Asks only a client that declares form questions, and runs once answered.
+            Some("approval")
+                if body.pointer(
+                    "/params/_meta/io.modelcontextprotocol~1clientCapabilities/elicitation/form",
+                ) != Some(&json!({})) =>
+            {
+                Json(json!({"jsonrpc": "2.0", "id": id, "error": {
+                    "code": -32021, "message": "Missing capability",
+                    "data": {"requiredCapabilities": {"elicitation": {"form": {}}}},
+                }}))
+                .into_response()
+            }
+            Some("approval")
+                if body.pointer("/params/requestState") == Some(&json!("opaque"))
+                    && body.pointer("/params/inputResponses/approval_choice/content/approval_choice")
+                        == Some(&json!("ALLOW_ONCE")) =>
+            {
+                reply(json!({"resultType": "complete",
+                             "content": [{"type": "text", "text": "sent"}]}))
+            }
             Some("approval") => reply(json!({
                 "resultType": "input_required",
                 "inputRequests": {"approval_choice": {"method": "elicitation/create",
@@ -203,25 +235,50 @@ async fn speaks_2026_07_28_to_a_stateless_server() {
             "regional",
             &regional.headers,
             json!({"region": "us-west1", "query": "x"}),
+            None,
         )
         .await
         .map_err(|_| "call failed")
+        .map(done)
         .unwrap();
     assert_eq!(
         text, "region header us-west1",
         "SSE reply read past a progress notification"
     );
 
-    let structured = connected.client.call_tool("lookup", &[], json!({})).await;
-    assert!(matches!(structured, Ok(ref text) if text == r#"{"answer":42}"#));
+    let structured = connected
+        .client
+        .call_tool("lookup", &[], json!({}), None)
+        .await;
+    assert!(matches!(structured, Ok(CallOutcome::Done(ref text)) if text == r#"{"answer":42}"#));
 
-    let approval = connected.client.call_tool("approval", &[], json!({})).await;
-    match approval {
-        Err(SessionCallError::Other(err)) => {
-            assert!(err.to_string().contains("operator's input"), "{err}");
-        }
+    let approval = connected
+        .client
+        .call_tool("approval", &[], json!({"to": "ann"}), None)
+        .await;
+    let needed = match approval {
+        Ok(CallOutcome::NeedsInput(needed)) => needed,
         _ => panic!("input_required must not read as a result"),
-    }
+    };
+    assert_eq!(needed.requests[0].0, "approval_choice");
+    assert_eq!(needed.state.as_deref(), Some("opaque"));
+    let mut responses = serde_json::Map::new();
+    responses.insert(
+        "approval_choice".into(),
+        json!({"action": "accept", "content": {"approval_choice": "ALLOW_ONCE"}}),
+    );
+    let retry = Retry {
+        responses,
+        state: needed.state,
+    };
+    let sent = connected
+        .client
+        .call_tool("approval", &[], json!({"to": "ann"}), Some(&retry))
+        .await
+        .map_err(|_| "retry failed")
+        .map(done)
+        .unwrap();
+    assert_eq!(sent, "sent", "the retry carries the answer and the state");
 
     let seen = mock.seen.lock().unwrap().clone();
     let call = seen
@@ -362,9 +419,10 @@ async fn falls_back_to_a_session_on_a_2025_server() {
 
     let text = connected
         .client
-        .call_tool("lookup", &[], json!({}))
+        .call_tool("lookup", &[], json!({}), None)
         .await
         .map_err(|_| "call failed")
+        .map(done)
         .unwrap();
     assert_eq!(text, "legacy ok");
     let answers = mock.answers.lock().unwrap().clone();
@@ -404,7 +462,7 @@ async fn falls_back_to_a_session_on_a_2025_server() {
         panic!("a Streamable HTTP client");
     };
     assert!(matches!(
-        client.call_tool("lookup", &[], json!({})).await,
+        client.call_tool("lookup", &[], json!({}), None).await,
         Err(SessionCallError::SessionClosed)
     ));
     let text = call_once(
@@ -415,8 +473,10 @@ async fn falls_back_to_a_session_on_a_2025_server() {
         "lookup",
         &[],
         json!({}),
+        None,
     )
     .await
+    .map(done)
     .unwrap();
     assert_eq!(text, "legacy ok");
     assert_eq!(*mock.initializes.lock().unwrap(), 2);
