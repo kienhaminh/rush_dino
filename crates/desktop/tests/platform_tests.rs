@@ -468,9 +468,23 @@ fn backend_starts_and_fetches_live_endpoints_with_a_retired_web_section() {
 
     let rt = tokio::runtime::Runtime::new().unwrap();
     rt.block_on(async {
-        let (mut backend, health) = BackendProcess::start()
-            .await
-            .expect("managed backend should start with an old [web] section on a busy port");
+        // `BackendProcess::free_port` releases its port before the server binds it, so on a busy
+        // machine another process can take it in between; only that bind failure is retried.
+        let mut attempts = 0;
+        let (mut backend, health) = loop {
+            attempts += 1;
+            match BackendProcess::start().await {
+                Ok(started) => break started,
+                Err(err)
+                    if attempts < 3 && format!("{err:#}").contains("Address already in use") =>
+                {
+                    eprintln!("retrying backend start after a port race: {err:#}");
+                }
+                Err(err) => panic!(
+                    "managed backend should start with an old [web] section on a busy port: {err:#}"
+                ),
+            }
+        };
         assert_eq!(health.status, "ok");
 
         let api = ApiClient::new(backend.base_url.clone(), &backend.secret_hex)

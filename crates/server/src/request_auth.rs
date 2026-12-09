@@ -84,7 +84,7 @@ pub async fn auth_middleware(
         let (parts, body) = request.into_parts();
         let body_bytes = match read_bounded_body(body).await {
             Ok(bytes) => bytes,
-            Err(response) => return response,
+            Err(response) => return *response,
         };
         return next
             .run(Request::from_parts(
@@ -107,7 +107,7 @@ pub async fn auth_middleware(
     let (mut parts, body) = request.into_parts();
     let body_bytes = match read_bounded_body(body).await {
         Ok(bytes) => bytes,
-        Err(response) => return response,
+        Err(response) => return *response,
     };
     let result = verify_request(
         &auth_value,

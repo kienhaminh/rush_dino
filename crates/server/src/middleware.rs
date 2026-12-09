@@ -19,7 +19,8 @@ pub const BODY_MAX_BYTES: usize = 2 * 1024 * 1024;
 const BODY_DRAIN_MAX_BYTES: usize = 16 * BODY_MAX_BYTES;
 
 /// Buffers bodies up to [`BODY_MAX_BYTES`]; oversized bodies drain up to [`BODY_DRAIN_MAX_BYTES`] before returning 413.
-pub(crate) async fn read_bounded_body(body: Body) -> Result<Bytes, Response> {
+/// The error is the response to send, boxed because `Response` is large.
+pub(crate) async fn read_bounded_body(body: Body) -> Result<Bytes, Box<Response>> {
     use axum::body::HttpBody;
     let hint = body.size_hint();
     if hint.exact() == Some(0) {
@@ -40,10 +41,10 @@ pub(crate) async fn read_bounded_body(body: Body) -> Result<Bytes, Response> {
     let mut seen = 0usize;
     while let Some(chunk) = stream.next().await {
         let Ok(chunk) = chunk else {
-            return Err(
+            return Err(Box::new(
                 ApiErrorEnvelope::new("bad_request", "failed to read request body", false)
                     .into_response(StatusCode::BAD_REQUEST),
-            );
+            ));
         };
         seen += chunk.len();
         if seen <= BODY_MAX_BYTES {
@@ -53,12 +54,14 @@ pub(crate) async fn read_bounded_body(body: Body) -> Result<Bytes, Response> {
         }
     }
     if seen > BODY_MAX_BYTES {
-        return Err(ApiErrorEnvelope::new(
-            "payload_too_large",
-            format!("request body exceeds {BODY_MAX_BYTES} bytes"),
-            false,
-        )
-        .into_response(StatusCode::PAYLOAD_TOO_LARGE));
+        return Err(Box::new(
+            ApiErrorEnvelope::new(
+                "payload_too_large",
+                format!("request body exceeds {BODY_MAX_BYTES} bytes"),
+                false,
+            )
+            .into_response(StatusCode::PAYLOAD_TOO_LARGE),
+        ));
     }
     Ok(Bytes::from(buffered))
 }
