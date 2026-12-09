@@ -1,0 +1,477 @@
+//! Native Design workspace fixture and interaction checks.
+use super::{apply_base_fixture, settle};
+use gpui::{
+    AnyWindowHandle, AppContext as _, Entity, Modifiers, VisualTestAppContext, point, px, size,
+};
+use gpui_component::Root;
+use rushdino_desktop::{
+    models::{
+        canvas::{
+            CanvasDetail, CanvasFrame, CanvasPage, CanvasState, FrameContent, FrameImage,
+            FrameKind, frame_key, parse_frame,
+        },
+        canvas_cursors::CursorBoard,
+        spaces::{FileDetail, FolderSpace},
+    },
+    state::AppState,
+    theme::AppearancePreference,
+    views::file_window::{FileWindow, snapshot as file_window_snapshot},
+};
+use serde_json::json;
+use std::{cell::RefCell, path::Path, rc::Rc, sync::Arc};
+
+pub const SCENE: &str = "file_design_workspace";
+const SPACE: &str = "space-design";
+const PATH: &str = "Launch.canvas";
+
+// Real renderer output keeps this capture faithful to the application's SVG boundary.
+const SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="800" viewBox="0 0 1280 800">
+<defs><clipPath id="artwork-bounds"><rect x="760" y="180" width="452" height="492"/></clipPath></defs>
+<rect id="background" data-name="Background" x="0" y="0" width="1280" height="800" fill="#f6f3eb"/>
+<text id="wordmark" x="68" y="74" font-family="Georgia,serif" font-size="32" fill="#172923">north / studio</text>
+<text id="navigation" x="874" y="70" font-family="Arial,sans-serif" font-size="19" fill="#43544a">WORK     APPROACH     ABOUT</text>
+<rect id="rule" x="68" y="104" width="1144" height="2" fill="#a8b2a7"/>
+<text id="eyebrow" x="68" y="206" font-family="Arial,sans-serif" font-size="18" fill="#65786b">INDEPENDENT CREATIVE PRACTICE  /  2026</text>
+<text id="headline-one" x="68" y="302" font-family="Georgia,serif" font-size="76" fill="#172923">Make space</text>
+<text id="headline-two" x="68" y="392" font-family="Georgia,serif" font-size="76" fill="#172923">for good ideas.</text>
+<text id="description" x="70" y="463" font-family="Arial,sans-serif" font-size="23" fill="#52665a">Thoughtful identities and digital places</text>
+<text id="description-two" x="70" y="498" font-family="Arial,sans-serif" font-size="23" fill="#52665a">for a more considered world.</text>
+<rect id="cta" data-name="Get started" x="68" y="555" width="220" height="62" rx="4" fill="#245942"/>
+<text id="cta-label" x="99" y="594" font-family="Arial,sans-serif" font-size="19" fill="#ffffff">Start a project  →</text>
+<rect id="art-background" data-name="Artwork" x="760" y="180" width="452" height="492" fill="#d9dfcc"/>
+<ellipse id="sun" data-name="Sun" cx="986" cy="360" rx="133" ry="133" fill="#d09e67"/>
+<rect id="horizon" data-name="Horizon" x="760" y="470" width="452" height="202" fill="#466f5a"/>
+<ellipse id="hill" data-name="Hill" clip-path="url(#artwork-bounds)" cx="969" cy="674" rx="210" ry="155" fill="#263f33"/>
+<text id="caption" x="762" y="720" font-family="Arial,sans-serif" font-size="16" fill="#52665a">A QUIETER WAY TO STAND OUT  /  01</text>
+</svg>"##;
+
+pub fn render_asset(path: std::path::PathBuf, scale: f64) {
+    gpui_platform::application().run(move |cx| {
+        cx.spawn(async move |cx| {
+            let page = rushdino_desktop::frame_render::svg_page(SVG, 1280.0, 800.0);
+            let result =
+                rushdino_desktop::frame_render::render_html_at_scale(&page, 1280.0, 800.0, scale)
+                    .await;
+            match result {
+                Ok(Ok(png)) => std::fs::write(path, png).expect("write rendered design"),
+                other => panic!("render design SVG: {other:?}"),
+            }
+            cx.update(|cx| cx.quit());
+        })
+        .detach();
+    });
+}
+
+pub fn artwork(scale: f64) -> Vec<u8> {
+    let path = std::env::temp_dir().join(format!(
+        "rushdino-design-fixture-{}.png",
+        std::process::id()
+    ));
+    let status = std::process::Command::new(std::env::current_exe().expect("capture executable"))
+        .arg("--render-design-asset")
+        .arg(&path)
+        .arg(scale.to_string())
+        .status()
+        .expect("launch SVG renderer");
+    assert!(status.success(), "SVG renderer failed: {status}");
+    let png = std::fs::read(&path).expect("read rendered design");
+    std::fs::remove_file(path).expect("remove temporary design image");
+    png
+}
+
+pub fn capture(
+    cx: &mut VisualTestAppContext,
+    app_state: &Entity<AppState>,
+    pref: AppearancePreference,
+    mode: &str,
+    dir: &Path,
+) -> Vec<String> {
+    let mut files = Vec::new();
+    let mut artwork: Option<(f64, Vec<u8>)> = None;
+    for (width, height, suffix, save) in [
+        (860.0, 520.0, "_small", true),
+        (1039.0, 620.0, "_1039", false),
+        (1040.0, 620.0, "_1040", true),
+        (1099.0, 700.0, "_1099", false),
+        (1100.0, 700.0, "_1100", true),
+        (1280.0, 800.0, "_1280", false),
+        (1240.0, 820.0, "", true),
+    ] {
+        let path = if width == 1040.0 {
+            "A very long campaign direction and editorial exploration.canvas"
+        } else {
+            PATH
+        };
+        let space_name = if width == 1040.0 {
+            "A remarkably long creative workspace name"
+        } else {
+            "Launch"
+        };
+        let svg = SVG.to_owned();
+        let frame = CanvasFrame {
+            path: format!("{path}/Home/Hero.svg"),
+            page: "Home".into(),
+            name: "Hero".into(),
+            kind: FrameKind::Svg,
+            bytes: svg.len() as u64,
+            modified_at: Some("2026-12-07T09:00:00Z".into()),
+        };
+        let key = frame_key(&frame);
+        let mut canvas = CanvasState {
+            selected_frame: Some(frame.path.clone()),
+            detail: Some(CanvasDetail {
+                path: path.into(),
+                pages: vec![CanvasPage {
+                    folder: "Home".into(),
+                    name: "Home".into(),
+                    frames: vec![frame],
+                }],
+            }),
+            ..CanvasState::default()
+        };
+        canvas.frames.insert(
+            key.clone(),
+            FrameContent::Ready {
+                parsed: parse_frame(&svg, FrameKind::Svg),
+                content: svg,
+            },
+        );
+        let detail: FileDetail = serde_json::from_value(json!({"file":{"id":"design-1", "spaceId":SPACE, "path":path, "kind":"canvas", "conversationId":"design-chat"}, "teamMessages":[{"id":"t1", "from_agent":"main", "to_agent":"builder", "kind":"request", "state":"done", "content":"Please make the call to action stand out.", "created_at":"2026-12-07T09:00:00Z"}]})).expect("design fixture");
+        cx.update(|app| {
+            app.set_reduce_motion(true);
+            app_state.update(app, |state, cx| {
+                apply_base_fixture(state);
+                state.spaces.list = vec![FolderSpace {
+                    id: SPACE.into(),
+                    name: space_name.into(),
+                    path: "/tmp/design-fixture".into(),
+                    managed: false,
+                    created_at: String::new(),
+                    updated_at: String::new(),
+                }];
+                state.set_appearance(pref, None, cx);
+                cx.notify();
+            });
+        });
+        let saved_view: Rc<RefCell<Option<Entity<FileWindow>>>> = Rc::new(RefCell::new(None));
+        let handle = saved_view.clone();
+        let window: AnyWindowHandle = cx
+            .open_offscreen_window(size(px(width), px(height)), |window, app| {
+                let scale = f64::from(window.scale_factor()).max(1.0) * canvas.zoom();
+                if artwork
+                    .as_ref()
+                    .is_none_or(|(cached_scale, _)| *cached_scale != scale)
+                {
+                    artwork = Some((scale, self::artwork(scale)));
+                }
+                canvas.images.insert(
+                    key,
+                    FrameImage::Ready(Arc::new(gpui::Image::from_bytes(
+                        gpui::ImageFormat::Png,
+                        artwork.as_ref().expect("rasterized fixture").1.clone(),
+                    ))),
+                );
+                let view = file_window_snapshot::canvas_window(
+                    app_state.clone(),
+                    (SPACE, path),
+                    detail,
+                    canvas,
+                    CursorBoard::default(),
+                    window,
+                    app,
+                );
+                *handle.borrow_mut() = Some(view.clone());
+                app.new(|cx| Root::new(view, window, cx))
+            })
+            .expect("open design window")
+            .into();
+        cx.update_window(window, |_, window, app| window.simulate_next_frame(app))
+            .expect("initial design frame");
+        settle(cx);
+        let view = saved_view.borrow().as_ref().expect("design view").clone();
+        let state = |cx: &mut VisualTestAppContext| {
+            cx.update(|app| file_window_snapshot::canvas_state(&view, app))
+        };
+        let panel = |cx: &mut VisualTestAppContext| {
+            cx.update(|app| file_window_snapshot::canvas_panel(&view, app))
+        };
+        if save {
+            let file = format!("{SCENE}_{mode}{suffix}.png");
+            cx.capture_screenshot(window)
+                .expect("capture design")
+                .save(dir.join(&file))
+                .expect("save design");
+            println!("captured {}", dir.join(&file).display());
+            files.push(file);
+        }
+        assert_eq!(
+            panel(cx),
+            if width >= 1040.0 {
+                Some("Design")
+            } else {
+                None
+            }
+        );
+        let at = point(px(if width >= 1100.0 { 674.0 } else { 454.0 }), px(310.0));
+        cx.simulate_mouse_move(window, at, None, Modifiers::default());
+        cx.simulate_mouse_down(window, at, gpui::MouseButton::Left, Modifiers::default());
+        cx.simulate_mouse_up(window, at, gpui::MouseButton::Left, Modifiers::default());
+        settle(cx);
+        assert_eq!(
+            state(cx).selected_layer.as_deref(),
+            Some("12"),
+            "canvas click selects the sun layer"
+        );
+        assert_eq!(
+            svg_source(&state(cx)),
+            SVG,
+            "clicking a layer must not move it"
+        );
+        if suffix.is_empty() && mode == "light" {
+            let message = "Change only the selected layer’s fill to #ff5500. Keep everything else in the SVG unchanged.".to_owned();
+            let request =
+                cx.update(|app| file_window_snapshot::canvas_request(&view, message, app));
+            let selection = request
+                .selection
+                .as_deref()
+                .expect("selected layer context");
+            assert!(
+                selection.contains("Launch.canvas/Home/Hero.svg")
+                    && selection.contains(r#"id="sun", outline 12"#),
+                "request identifies the clicked SVG element: {selection}"
+            );
+        }
+        if width < 1040.0 {
+            click(cx, window, width - 88.0, 22.0);
+        }
+        assert_eq!(panel(cx), Some("Design"), "properties panel is reachable");
+        assert_eq!(
+            svg_source(&state(cx)),
+            SVG,
+            "opening properties must not move the selected layer"
+        );
+        assert_board_bounds(cx, &view, width, height, 272.0);
+        if save {
+            let selected = format!("{SCENE}_selected_{mode}{suffix}.png");
+            cx.capture_screenshot(window)
+                .expect("capture selected design")
+                .save(dir.join(&selected))
+                .expect("save selected design");
+            files.push(selected);
+        }
+        if suffix.is_empty() {
+            let source = |cx: &mut VisualTestAppContext| {
+                let canvas = state(cx);
+                let frame = &canvas.page().expect("page").frames[0];
+                match canvas.frames.get(&frame_key(frame)).expect("frame source") {
+                    FrameContent::Ready { content, .. } => content.clone(),
+                    _ => panic!("frame source not ready"),
+                }
+            };
+            let original = source(cx);
+            let original_shape = rushdino_desktop::models::canvas::edit::inspect(&original, "12")
+                .expect("original sun");
+            drag(cx, window, (727.0, 362.0), (739.0, 370.0));
+            let resized = source(cx);
+            let resized_shape = rushdino_desktop::models::canvas::edit::inspect(&resized, "12")
+                .expect("resized sun");
+            assert!(
+                resized_shape.width > original_shape.width
+                    && resized_shape.height > original_shape.height,
+                "corner drag resizes the selected layer"
+            );
+            assert!(
+                (resized_shape.x.unwrap() - original_shape.x.unwrap()).abs() < 0.01
+                    && (resized_shape.y.unwrap() - original_shape.y.unwrap()).abs() < 0.01,
+                "resize keeps the opposite corner fixed"
+            );
+            click(cx, window, 807.0, 65.0);
+            assert_eq!(
+                source(cx),
+                original,
+                "undo restores the SVG before resizing"
+            );
+            drag(cx, window, (674.0, 310.0), (686.0, 318.0));
+            let moved = source(cx);
+            let moved_shape =
+                rushdino_desktop::models::canvas::edit::inspect(&moved, "12").expect("moved sun");
+            assert!(
+                moved_shape.x > original_shape.x && moved_shape.y > original_shape.y,
+                "drag moves the selected layer"
+            );
+            click(cx, window, 807.0, 65.0);
+            assert_eq!(
+                source(cx),
+                original,
+                "undo restores the SVG before dragging"
+            );
+            click(cx, window, 1090.0, 136.0);
+            cx.simulate_keystrokes(window, "cmd-a");
+            cx.simulate_input(window, "900");
+            cx.simulate_keystrokes(window, "enter");
+            settle(cx);
+            let edited = source(cx);
+            assert!(
+                edited.contains("id=\"sun\" data-name=\"Sun\" cx=\"1033\""),
+                "changing X updates the selected ellipse in SVG: {edited}"
+            );
+            click(cx, window, 296.0, 65.0);
+            let inserted = source(cx);
+            assert_ne!(inserted, edited, "inserting a rectangle changes the SVG");
+            assert_eq!(
+                inserted.matches("<rect").count(),
+                edited.matches("<rect").count() + 1,
+                "one rectangle was inserted"
+            );
+            click(cx, window, 807.0, 65.0);
+            assert_eq!(
+                source(cx),
+                edited,
+                "undo restores the exact SVG before insertion"
+            );
+            click(cx, window, 835.0, 65.0);
+            assert_eq!(source(cx), inserted, "redo restores the inserted rectangle");
+        }
+        let before_team = svg_source(&state(cx));
+        click(cx, window, width - 56.0, 22.0);
+        assert_eq!(
+            panel(cx),
+            Some("Team"),
+            "team panel is reachable with a selected layer"
+        );
+        assert!(
+            state(cx).selected_layer.is_some(),
+            "switching panels keeps selection"
+        );
+        assert_eq!(
+            svg_source(&state(cx)),
+            before_team,
+            "switching panels must not move the selected layer"
+        );
+        assert_board_bounds(cx, &view, width, height, 340.0);
+        if save {
+            let team = format!("{SCENE}_team_{mode}{suffix}.png");
+            cx.capture_screenshot(window)
+                .expect("capture design team")
+                .save(dir.join(&team))
+                .expect("save design team");
+            files.push(team);
+        }
+        click(cx, window, width - 88.0, 22.0);
+        assert_eq!(
+            panel(cx),
+            Some("Design"),
+            "Design header button remains reachable"
+        );
+        click(cx, window, width - 56.0, 22.0);
+        assert_eq!(
+            panel(cx),
+            Some("Team"),
+            "Team header button remains reachable"
+        );
+        let board = cx.update(|app| file_window_snapshot::canvas_board_bounds(&view, app));
+        let board_left: f32 = board.origin.x.into();
+        let board_width: f32 = board.size.width.into();
+        let zoom_before = state(cx).zoom();
+        click(cx, window, board_left + board_width - 20.0, 65.0);
+        assert!(
+            state(cx).zoom() > zoom_before,
+            "zoom in is reachable at {width} × {height}"
+        );
+        let before_layers = cx.update(|app| file_window_snapshot::canvas_board_bounds(&view, app));
+        click(cx, window, board_left + 20.0, 65.0);
+        let after_layers = cx.update(|app| file_window_snapshot::canvas_board_bounds(&view, app));
+        assert_ne!(
+            before_layers.origin.x, after_layers.origin.x,
+            "layers control changes visible board origin at {width} × {height}"
+        );
+        assert!(
+            f32::from(after_layers.size.width) >= 440.0,
+            "board remains usable after toggling layers"
+        );
+        if width == 860.0 {
+            assert!(
+                f32::from(after_layers.origin.x) > 200.0,
+                "layers list opens at the short viewport"
+            );
+            let before = cx
+                .capture_screenshot(window)
+                .expect("capture layers before scroll");
+            cx.simulate_event(
+                window,
+                gpui::ScrollEvent {
+                    position: point(px(100.0), px(400.0)),
+                    delta: gpui::ScrollDelta::Pixels(point(px(0.0), px(-300.0))),
+                    ..Default::default()
+                },
+            );
+            settle(cx);
+            let after = cx
+                .capture_screenshot(window)
+                .expect("capture layers after scroll");
+            assert_ne!(
+                before.as_raw(),
+                after.as_raw(),
+                "layers can scroll in a 520px-tall window"
+            );
+        }
+        println!("responsive {mode} {width}x{height}: properties, team, zoom, layers passed");
+        cx.update_window(window, |_, window, _| window.remove_window())
+            .expect("close design window");
+        cx.run_until_parked();
+    }
+    files
+}
+
+fn svg_source(canvas: &CanvasState) -> String {
+    let frame = &canvas.page().expect("page").frames[0];
+    match canvas.frames.get(&frame_key(frame)).expect("frame source") {
+        FrameContent::Ready { content, .. } => content.clone(),
+        _ => panic!("frame source not ready"),
+    }
+}
+
+fn assert_board_bounds(
+    cx: &mut VisualTestAppContext,
+    view: &Entity<FileWindow>,
+    width: f32,
+    height: f32,
+    panel_width: f32,
+) {
+    let bounds = cx.update(|app| file_window_snapshot::canvas_board_bounds(view, app));
+    let x: f32 = bounds.origin.x.into();
+    let y: f32 = bounds.origin.y.into();
+    let w: f32 = bounds.size.width.into();
+    let h: f32 = bounds.size.height.into();
+    assert!(
+        x >= 0.0 && (x + w - (width - panel_width)).abs() < 1.0,
+        "board and panel must not overlap at {width} × {height}: {bounds:?}"
+    );
+    assert!(
+        y >= 80.0 && (y + h - height).abs() < 1.0 && w >= 440.0,
+        "toolbar and board remain within window at {width} × {height}: {bounds:?}"
+    );
+}
+
+fn drag(cx: &mut VisualTestAppContext, window: AnyWindowHandle, from: (f32, f32), to: (f32, f32)) {
+    let from = point(px(from.0), px(from.1));
+    let to = point(px(to.0), px(to.1));
+    cx.simulate_mouse_move(window, from, None, Modifiers::default());
+    cx.simulate_mouse_down(window, from, gpui::MouseButton::Left, Modifiers::default());
+    cx.simulate_mouse_move(
+        window,
+        to,
+        Some(gpui::MouseButton::Left),
+        Modifiers::default(),
+    );
+    cx.simulate_mouse_up(window, to, gpui::MouseButton::Left, Modifiers::default());
+    settle(cx);
+}
+
+#[allow(dead_code)]
+fn click(cx: &mut VisualTestAppContext, window: AnyWindowHandle, x: f32, y: f32) {
+    let at = point(px(x), px(y));
+    cx.simulate_mouse_move(window, at, None, Modifiers::default());
+    cx.simulate_click(window, at, Modifiers::default());
+    settle(cx);
+}

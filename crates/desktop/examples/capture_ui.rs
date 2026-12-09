@@ -44,6 +44,9 @@ use rushdino_desktop::views::{
 };
 use rushdino_desktop::{dev_state, fonts, fonts::UI_FONT_FAMILY};
 
+#[path = "capture_ui/design.rs"]
+mod design;
+
 const LARGE: (f32, f32) = (1240.0, 820.0);
 const TALL: (f32, f32) = (1240.0, 1200.0);
 const SMALL: (f32, f32) = (960.0, 680.0);
@@ -757,6 +760,17 @@ fn scenes() -> Vec<Scene> {
 }
 
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("--render-design-asset") {
+        design::render_asset(
+            PathBuf::from(std::env::args().nth(2).expect("asset path")),
+            std::env::args()
+                .nth(3)
+                .expect("raster scale")
+                .parse()
+                .expect("valid raster scale"),
+        );
+        return;
+    }
     // Never write the operator's dev session state from a snapshot run.
     // SAFETY: single-threaded at this point; no other thread reads the environment yet.
     unsafe { std::env::remove_var(dev_state::DEV_STATE_ENV) };
@@ -833,6 +847,14 @@ fn main() {
             let file = format!("{CANVAS_SCENE}_{mode}.png");
             capture_canvas_cursors(&mut cx, &app_state, pref, &out_dir.join(&file));
             saved.push(file);
+        }
+        // The Design scene captures the same native WebKit renderer used by the editor.
+        if cfg!(target_os = "macos")
+            && only
+                .as_deref()
+                .is_none_or(|prefix| design::SCENE.starts_with(prefix))
+        {
+            saved.extend(design::capture(&mut cx, &app_state, pref, mode, &out_dir));
         }
     }
 

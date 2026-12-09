@@ -4,6 +4,8 @@
 //! Frame markup is written by bots, so it is read by a small tokenizer that never runs it, never
 //! recurses on the input, and stops at fixed bounds.
 
+pub mod edit;
+
 use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
@@ -19,7 +21,7 @@ pub const FRAME_GAP: f64 = 120.0;
 pub const ZOOM_LEVELS: [f64; 6] = [0.1, 0.25, 0.4, 0.5, 0.75, 1.0];
 pub const DEFAULT_ZOOM: f64 = 0.4;
 /// Frames over this size are listed but never drawn.
-pub const MAX_FRAME_BYTES: u64 = 2 * 1024 * 1024;
+pub const MAX_FRAME_BYTES: u64 = 1024 * 1024;
 /// Layers below this depth are not listed.
 pub const MAX_DEPTH: usize = 6;
 /// At most this many layers are listed per frame.
@@ -103,6 +105,8 @@ pub struct Layer {
     pub id: String,
     pub name: String,
     pub tag: String,
+    /// The literal markup ID, when present, independent of the layer display name.
+    pub element_id: Option<String>,
     pub kind: LayerKind,
     pub children: Vec<Layer>,
     pub props: LayerProps,
@@ -664,11 +668,26 @@ fn svg_props(doc: &Doc, ix: usize) -> LayerProps {
     }
     let attr = |name: &str| doc.attr(ix, name);
     let r = num(attr("r"));
+    let rect = doc.elements[ix].tag == "rect";
+    let rx = if doc.elements[ix].tag == "ellipse" {
+        num(attr("rx"))
+    } else {
+        r
+    };
+    let ry = if doc.elements[ix].tag == "ellipse" {
+        num(attr("ry"))
+    } else {
+        r
+    };
     LayerProps {
-        x: num(attr("x")).or_else(|| r.map(|r| num(attr("cx")).unwrap_or(0.0) - r)),
-        y: num(attr("y")).or_else(|| r.map(|r| num(attr("cy")).unwrap_or(0.0) - r)),
-        width: num(attr("width")).or(r.map(|r| r * 2.0)),
-        height: num(attr("height")).or(r.map(|r| r * 2.0)),
+        x: num(attr("x"))
+            .or_else(|| rx.map(|r| num(attr("cx")).unwrap_or(0.0) - r))
+            .or_else(|| (rect && attr("x").is_none()).then_some(0.0)),
+        y: num(attr("y"))
+            .or_else(|| ry.map(|r| num(attr("cy")).unwrap_or(0.0) - r))
+            .or_else(|| (rect && attr("y").is_none()).then_some(0.0)),
+        width: num(attr("width")).or(rx.map(|r| r * 2.0)),
+        height: num(attr("height")).or(ry.map(|r| r * 2.0)),
     }
 }
 
@@ -704,6 +723,10 @@ fn walk(
         };
         layers.push(Layer {
             name: layer_name(doc, ix),
+            element_id: doc
+                .attr(ix, "id")
+                .filter(|id| !id.is_empty())
+                .map(str::to_owned),
             tag: tag.clone(),
             kind: layer_kind(tag, !children.is_empty()),
             props: svg_props(doc, ix),
