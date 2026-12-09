@@ -76,6 +76,14 @@ Why: one shared `ImageGenerator` keeps backend fallback and billing attribution 
 
 Why: a bot that can only fetch pages cannot work on sites behind the operator's sign-in. Attaching to the operator's running Chrome costs only a tab instead of a second browser's memory. That same Chrome holds the operator's sessions, so even opening a site is the operator's call, asked where they already are: a page the bot opens is signed in, and its address alone could carry data out.
 
+### MCP servers
+
+- **Any MCP revision at one URL.** An `[[mcp_servers]]` entry names a URL and an optional `auth_header`. RushDino first speaks the stateless 2026-07-28 protocol (`server/discover`, `_meta` and the `MCP-Protocol-Version`, `Mcp-Method`, `Mcp-Name` and `Mcp-Param-*` headers on every request). A 400, 404 or 405 without a 2026-07-28 error, or a refused `server/discover`, makes it open a 2025-03-26 to 2025-11-25 session (`initialize`, `Mcp-Session-Id`), and a 400, 404 or 405 to that makes it use the deprecated HTTP+SSE stream (2024-11-05). The transport that answered is tried first on the next reconnect. `/api/mcp/status` reports each server's `protocol_version`.
+- **Tools stay current.** Every page of `tools/list` is read. A server that announces tool changes is followed on `subscriptions/listen` (2026-07-28), the session's GET stream or the HTTP+SSE stream; one that does not is listed again every half hour, or after its `ttlMs` when that is longer (at most six hours). A tool whose `x-mcp-header` annotation breaks the spec is left out.
+- **A request for input is not a result.** A `tools/call` that answers `input_required` (an approval a server such as Gmail asks for) reaches the model as a tool error; RushDino declares no client capabilities yet.
+
+Why: hosted servers such as Gmail and Google Drive speak 2026-07-28 and refuse the old transport's approvals, while servers on earlier revisions keep working without a config change.
+
 ### File tools
 
 - **Nothing is cut silently.** `read` returns numbered lines and, for a long file, where to continue. Binary and non-UTF-8 files are refused.
@@ -126,4 +134,5 @@ Why: a coding agent that cannot keep a dev server or watcher running cannot try 
 | `crates/agent/src/images.rs` | Image generation |
 | `crates/server/src/local_cli.rs` | Coding agent CLI binary probe (`codex`, `claude`, `agy`, `opencode`) |
 | `crates/server/src/routes/system.rs` | `GET /api/system/capabilities` and system inspection HTTP adapters |
+| `crates/server/src/mcp_manager/` | Operator MCP servers: era detection, Streamable HTTP and HTTP+SSE clients, tool discovery and calls |
 | `crates/cli/src/commands/capabilities.rs` | `rushdino capabilities [--json]` command |
