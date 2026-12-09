@@ -51,27 +51,37 @@ case "${TAILSCALE_ENABLED}" in
       exit 1
     fi
 
-    if [ -s "${TAILSCALE_STATE_DIR}/tailscaled.state" ]; then
-      if ! /usr/local/bin/tailscale --socket="${TAILSCALE_SOCKET}" up \
-        --hostname="${TS_HOSTNAME}" \
-        --accept-dns=false; then
-        if [ -n "${TS_AUTHKEY:-}" ]; then
-          /usr/local/bin/tailscale --socket="${TAILSCALE_SOCKET}" up \
-            --authkey="${TS_AUTHKEY}" \
-            --hostname="${TS_HOSTNAME}" \
-            --accept-dns=false
-        else
-          exit 1
-        fi
+    # tailscaled writes its state file as soon as it starts, before any login, so whether the
+    # node still has to log in comes from its backend state, not from that file.
+    TS_BACKEND_STATE=""
+    for _ in $(seq 1 60); do
+      TS_BACKEND_STATE="$(
+        /usr/local/bin/tailscale --socket="${TAILSCALE_SOCKET}" status --json 2>/dev/null \
+          | sed -n 's/.*"BackendState"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' \
+          | head -n 1
+      )"
+      case "${TS_BACKEND_STATE}" in
+        ""|NoState) sleep 0.25 ;;
+        *) break ;;
+      esac
+    done
+
+    if [ "${TS_BACKEND_STATE}" = "NeedsLogin" ]; then
+      if [ -z "${TS_AUTHKEY:-}" ]; then
+        echo "This node is not logged in to a tailnet: set TS_AUTHKEY (a Tailscale auth key) and redeploy." >&2
+        exit 1
       fi
-    elif [ -n "${TS_AUTHKEY:-}" ]; then
       /usr/local/bin/tailscale --socket="${TAILSCALE_SOCKET}" up \
         --authkey="${TS_AUTHKEY}" \
         --hostname="${TS_HOSTNAME}" \
-        --accept-dns=false
+        --accept-dns=false \
+        --timeout=120s
     else
-      echo "TS_AUTHKEY is required on first boot when ${TAILSCALE_STATE_DIR}/tailscaled.state is absent." >&2
-      exit 1
+      # Logged in on an earlier boot (state on the volume): the auth key is not needed again.
+      /usr/local/bin/tailscale --socket="${TAILSCALE_SOCKET}" up \
+        --hostname="${TS_HOSTNAME}" \
+        --accept-dns=false \
+        --timeout=120s
     fi
 
     # Publish only the HMAC-authenticated API listener over Tailscale Serve on HTTPS 443.
