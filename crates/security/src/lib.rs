@@ -4,6 +4,7 @@ pub mod glob;
 pub mod guardrail;
 pub mod pairing;
 pub mod rate_limit;
+pub mod shell_guard;
 pub mod taint;
 pub mod validation;
 

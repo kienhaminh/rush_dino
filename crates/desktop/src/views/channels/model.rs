@@ -47,6 +47,38 @@ impl ChannelState {
     }
 }
 
+/// What the bots may use in a chat's turns (docs/features/channels.md#channel-turns).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChannelTools {
+    /// Talking in the chat, asking teammates and the operator, and the web.
+    #[default]
+    Restricted,
+    /// Every tool the bots have.
+    Full,
+}
+
+impl ChannelTools {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Restricted => "restricted",
+            Self::Full => "full",
+        }
+    }
+
+    /// What the bots can do here, under the switch.
+    pub fn description(self) -> &'static str {
+        match self {
+            Self::Restricted => {
+                "Bots here only talk, ask teammates or you, and search the web. Work they hand to a teammate stays limited too."
+            }
+            Self::Full => {
+                "Bots here can run commands and read and change files on this computer, following messages from people you don't control."
+            }
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SeatRole {
@@ -105,6 +137,9 @@ pub struct Channel {
     /// Incoming messages held while the chat is not active.
     #[serde(default)]
     pub held_count: u64,
+    /// What the bots may use in this chat's turns.
+    #[serde(default)]
+    pub tools: ChannelTools,
 }
 
 /// An incoming or outgoing message; the page shows only a pending chat's held ones.
@@ -538,6 +573,15 @@ pub fn state_body(state: ChannelState) -> Value {
     json!({ "state": state.as_str() })
 }
 
+/// Giving a chat full tools asks first; limiting it again saves at once.
+pub fn tools_need_confirmation(current: ChannelTools, next: ChannelTools) -> bool {
+    next == ChannelTools::Full && current != ChannelTools::Full
+}
+
+pub fn tools_body(tools: ChannelTools) -> Value {
+    json!({ "tools": tools.as_str() })
+}
+
 /// The notes to send, or why they cannot be saved.
 pub fn notes_body(notes: &str) -> Result<Value, String> {
     let count = notes.chars().count();
@@ -577,6 +621,7 @@ pub fn people_path(id: &str) -> String {
 pub enum ChannelChange {
     State,
     Notes,
+    Tools,
 }
 
 impl ChannelChange {

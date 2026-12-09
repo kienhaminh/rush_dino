@@ -2,17 +2,8 @@ use std::path::{Path, PathBuf};
 
 use rushdino_common::{AppError, Result};
 
-const PROTECTED_READ_STATE: [&str; 7] = [
-    "credentials.toml",
-    "data.db",
-    "data.db-wal",
-    "data.db-shm",
-    "data.db-journal",
-    ".locks",
-    // The managed launcher's update state: staged binaries, receipts, markers and full
-    // database copies. Only the operator and the launcher touch it.
-    "updates",
-];
+/// The same names the OS guard on bot shells hides (`rushdino_security::shell_guard`).
+const PROTECTED_READ_STATE: [&str; 7] = rushdino_security::shell_guard::RUNTIME_PRIVATE;
 
 /// Files holding private credentials: `read` refuses them, so `edit` and
 /// `write` need no prior read and never echo their content.

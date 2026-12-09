@@ -77,12 +77,61 @@ pub(super) fn tool_dirs(home: Option<&Path>) -> Vec<PathBuf> {
     dirs
 }
 
+/// `sh -c command` for a shell a bot starts. With `runtime_home`, on macOS it runs under the OS
+/// guard that keeps the runtime home's private state out of reach
+/// (`rushdino_security::shell_guard`); a guard that cannot be built refuses the command. Other
+/// platforms have no such guard and run plain `sh`, as does a Mac without `sandbox-exec`.
+pub fn guarded_shell(command: &str, runtime_home: Option<&Path>) -> Result<Command> {
+    #[cfg(target_os = "macos")]
+    if let Some(home) = runtime_home {
+        use rushdino_security::confinement::SANDBOX_EXEC;
+        if Path::new(SANDBOX_EXEC).is_file() {
+            let user_home = std::env::var_os("HOME").map(PathBuf::from);
+            let profile = rushdino_security::shell_guard::profile(home, user_home.as_deref())
+                .map_err(|error| {
+                    AppError::Agent(format!("the shell guard could not be set up: {error}"))
+                })?;
+            let mut command_line = Command::new(SANDBOX_EXEC);
+            command_line
+                .arg("-p")
+                .arg(profile)
+                .args(["/bin/sh", "-c", command]);
+            return Ok(command_line);
+        }
+        static WARNED: std::sync::Once = std::sync::Once::new();
+        WARNED.call_once(|| {
+            tracing::warn!("{SANDBOX_EXEC} is missing; bot shells run without the OS guard");
+        });
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = runtime_home;
+    // Windows has no `/bin`; its `sh` comes from `PATH` (Git for Windows).
+    let mut command_line = Command::new(if cfg!(windows) { "sh" } else { "/bin/sh" });
+    command_line.args(["-c", command]);
+    Ok(command_line)
+}
+
+/// Output that shows a command tried to start a Seatbelt sandbox inside the shell guard.
+pub const NESTED_SANDBOX: &str = "sandbox_apply: Operation not permitted";
+
+/// What a bot is told when a command's own macOS sandbox could not start inside the guard.
+pub const NESTED_SANDBOX_HINT: &str = "hint: this command tried to start its own macOS sandbox, \
+     which cannot start inside RushDino's shell guard. Run it with its option to skip its own \
+     sandbox, for example `swift build --disable-sandbox`, Chrome or Chromium with \
+     `--no-sandbox`, or `codex exec --sandbox danger-full-access`; the guard still keeps \
+     RushDino's private state out of reach.";
+
 /// Runs `sh -c command` in `cwd` with the operator API secret stripped, the managed toolchain
-/// `PATH`, and a dedicated Unix process group killed on timeout or future cancellation.
-pub async fn run_shell(command: &str, cwd: &Path, timeout: Duration) -> Result<Output> {
-    let mut child = Command::new("sh");
+/// `PATH`, and a dedicated Unix process group killed on timeout or future cancellation; with
+/// `runtime_home`, under the OS guard on bot shells ([`guarded_shell`]).
+pub async fn run_shell(
+    command: &str,
+    cwd: &Path,
+    timeout: Duration,
+    runtime_home: Option<&Path>,
+) -> Result<Output> {
+    let mut child = guarded_shell(command, runtime_home)?;
     child
-        .args(["-c", command])
         .current_dir(cwd)
         .env_remove(rushdino_common::config::API_SECRET_ENV)
         .env("PATH", shell_path())

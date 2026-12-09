@@ -23,6 +23,9 @@ pub struct ShellExecRequest {
     pub run_id: Option<String>,
     /// The agent the command runs for; its shell gets a caller token bound to it (ADR 0061).
     pub caller: Option<crate::caller::Caller>,
+    /// Run under the OS guard on bot shells (`crate::shell_runner::guarded_shell`). Only a
+    /// command the operator allowed to run once without it sets this to `false`.
+    pub os_guard: bool,
 }
 
 /// Resolved working directory for a `ShellExecRequest`.

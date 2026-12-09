@@ -116,6 +116,7 @@ async fn start_env(
     support::signed::OwnedServer,
     support::signed::OwnedServer,
     support::signed::OwnedServer,
+    support::tool_llm::Llm,
 ) {
     rushdino_common::init::ensure_rushdino_dir_at(home).expect("home");
     let (llm_handle, llm_server) = support::tool_llm::serve_llm().await;
@@ -164,13 +165,46 @@ async fn start_env(
 
     let server = support::signed::OwnedServer::start(app).await;
     let api = Signed::new(server.base.clone(), SECRET);
-    (api, state, tg_state, server, llm_server, tg_server)
+    (
+        api, state, tg_state, server, llm_server, tg_server, llm_handle,
+    )
+}
+
+/// The tool names offered to the model in the requests whose last message contains `marker`.
+fn tools_offered(llm: &support::tool_llm::Llm, marker: &str) -> Vec<Vec<String>> {
+    llm.requests
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|body| {
+            body["messages"]
+                .as_array()
+                .and_then(|messages| messages.last())
+                .is_some_and(|last| last.to_string().contains(marker))
+        })
+        .map(|body| {
+            body["tools"]
+                .as_array()
+                .map(|tools| {
+                    tools
+                        .iter()
+                        .filter_map(|tool| {
+                            tool["function"]["name"]
+                                .as_str()
+                                .or_else(|| tool["name"].as_str())
+                                .map(str::to_owned)
+                        })
+                        .collect()
+                })
+                .unwrap_or_default()
+        })
+        .collect()
 }
 
 #[tokio::test]
 async fn per_bot_telegram_connects_pairs_private_dm_and_routes_messages() {
     let home = tempfile::tempdir().expect("home");
-    let (api, state, tg, _server, _llm, _tg_server) = start_env(home.path()).await;
+    let (api, state, tg, _server, _llm, _tg_server, _llm_handle) = start_env(home.path()).await;
 
     // 1. Rejected token returns 400 without leaking the raw secret token.
     let (status, bad_res) = api
@@ -376,7 +410,7 @@ fn group_update(update_id: i64, message_id: i64, from: Value, text: &str) -> Val
 #[tokio::test]
 async fn a_group_waits_for_review_then_the_lead_bot_answers_it_with_its_own_account() {
     let home = tempfile::tempdir().expect("home");
-    let (api, state, tg, _server, _llm, _tg_server) = start_env(home.path()).await;
+    let (api, state, tg, _server, _llm, _tg_server, llm) = start_env(home.path()).await;
     connect_and_pair_main(&api, &tg).await;
     let sent_before = tg.sent_messages.lock().unwrap().len();
     let customer = json!({ "id": 55, "is_bot": false, "username": "anna", "first_name": "Anna" });
@@ -444,6 +478,18 @@ async fn a_group_waits_for_review_then_the_lead_bot_answers_it_with_its_own_acco
     )
     .await;
     assert_eq!(replies, [(-500, "Hello back from Dino".to_owned())]);
+    assert_eq!(channels[0]["tools"], "restricted");
+    let offered = tools_offered(&llm, "hello from telegram again");
+    assert!(!offered.is_empty(), "the channel turn reached the model");
+    for tools in &offered {
+        assert!(
+            tools
+                .iter()
+                .all(|tool| rushdino_agent::channel_turn::RESTRICTED_TOOLS.contains(&tool.as_str())),
+            "a restricted channel turn offered {tools:?}"
+        );
+        assert!(tools.iter().any(|tool| tool == "channel_send"), "{tools:?}");
+    }
 
     // 3. The turn was untrusted, carried the card, and ran on the channel's own conversation.
     let pool = state.pool();
@@ -581,12 +627,59 @@ async fn a_group_waits_for_review_then_the_lead_bot_answers_it_with_its_own_acco
         1,
         "a reply is sent once"
     );
+
+    // 6. Only `restricted` or `full` is accepted, and full tools reach the next turn.
+    let (status, refused) = api
+        .call(
+            Method::PATCH,
+            &format!("/api/channels/{channel_id}"),
+            Some(json!({ "tools": "everything" })),
+        )
+        .await;
+    assert!(status.is_client_error(), "{status} {refused}");
+    let (status, widened) = api
+        .call(
+            Method::PATCH,
+            &format!("/api/channels/{channel_id}"),
+            Some(json!({ "tools": "full" })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{widened}");
+    assert_eq!(widened["tools"], "full", "{widened}");
+    tg.updates.lock().unwrap().push(group_update(
+        5,
+        13,
+        customer.clone(),
+        "hello from telegram with full tools",
+    ));
+    support::eventually(
+        || {
+            let tg = tg.clone();
+            async move {
+                tg.sent_messages
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .filter(|(chat, _)| *chat == -500)
+                    .count()
+            }
+        },
+        |sent| *sent >= 2,
+    )
+    .await;
+    let offered = tools_offered(&llm, "hello from telegram with full tools");
+    assert!(
+        offered
+            .iter()
+            .any(|tools| tools.iter().any(|tool| tool == "bash")),
+        "a channel with full tools offers the shell: {offered:?}"
+    );
 }
 
 #[tokio::test]
 async fn a_teammate_answers_a_channel_on_its_own_lane() {
     let home = tempfile::tempdir().expect("home");
-    let (api, state, tg, _server, _llm, _tg_server) = start_env(home.path()).await;
+    let (api, state, tg, _server, _llm, _tg_server, llm) = start_env(home.path()).await;
     let (status, body) = api
         .call(
             Method::POST,
@@ -654,6 +747,17 @@ async fn a_teammate_answers_a_channel_on_its_own_lane() {
     )
     .await;
     assert_eq!(replies, ["Hello back from Dino"]);
+    let offered = tools_offered(&llm, "hello from telegram, sales?");
+    assert!(
+        !offered.is_empty(),
+        "the teammate's channel turn reached the model"
+    );
+    for tools in &offered {
+        assert!(
+            !tools.iter().any(|tool| tool == "bash" || tool == "read"),
+            "a teammate's turn for a restricted channel offered {tools:?}"
+        );
+    }
     let lane: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM conversations WHERE id = ?1)")
         .bind(format!("inbox-sales@channel-{channel_id}"))
         .fetch_one(state.pool().as_ref())

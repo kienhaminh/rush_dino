@@ -59,7 +59,7 @@ impl InboxDispatcher {
 
         let allowed = parse_tool_list(&template.tools);
         let refs: Vec<&str> = allowed.iter().map(String::as_str).collect();
-        let scoped_ctx = Arc::new(session_ctx.for_teammate(&refs));
+        let mut scoped_ctx = session_ctx.for_teammate(&refs);
 
         let (provider, child_config, identity) =
             self.resolve_teammate_model(&template, &message).await?;
@@ -76,6 +76,23 @@ impl InboxDispatcher {
             || crate::channel_turn::channel_of_conversation(&conv_id).is_some();
         let from_trigger = crate::event_triggers::trigger_of_sender(&message.from_agent).is_some()
             || crate::event_triggers::trigger_of_conversation(&conv_id).is_some();
+        // A turn for an outside channel, also one a teammate took on from it, keeps the
+        // channel's tools; its prompt names only those (the react loop enforces them).
+        let channel = message
+            .root_chat_conversation_id
+            .as_deref()
+            .and_then(crate::channel_turn::channel_of_conversation)
+            .or_else(|| crate::channel_turn::channel_of_conversation(&conv_id))
+            .or_else(|| crate::channel_turn::channel_of_sender(&message.from_agent));
+        if let Some(channel) = channel {
+            let pool = self.turn.conversation.pool();
+            if crate::channel_turn::channel_tools(Some(pool.as_ref()), channel).await
+                == crate::channel_turn::ChannelTools::Restricted
+            {
+                scoped_ctx = crate::channel_turn::restrict(&scoped_ctx);
+            }
+        }
+        let scoped_ctx = Arc::new(scoped_ctx);
 
         let provider_label = provider.label().to_owned();
         let active_model = child_config

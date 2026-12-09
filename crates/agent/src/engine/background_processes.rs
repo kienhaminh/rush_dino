@@ -80,6 +80,7 @@ impl ProcessLauncher {
                         idle_timeout,
                         owner: None,
                         tracer: self.tracer.clone(),
+                        guard_home: None,
                     })
                 })
                 .await;
@@ -101,6 +102,8 @@ impl ProcessLauncher {
             conversation_id: caller.conversation.clone(),
             run_id: caller.run.clone(),
             caller: Some(caller.clone()),
+            // Only resolves the working folder; the launch below sets its own guard.
+            os_guard: true,
         };
         let launch = self.broker.prepare_shell(&shell).await?;
         self.safety
@@ -115,6 +118,7 @@ impl ProcessLauncher {
                     idle_timeout,
                     owner: Some(caller.clone()),
                     tracer: self.tracer.clone(),
+                    guard_home: Some(self.home.clone()),
                 })
             })
             .await

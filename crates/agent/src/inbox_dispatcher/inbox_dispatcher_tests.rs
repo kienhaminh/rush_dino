@@ -556,6 +556,7 @@ async fn delegation_turn_stops_own_background_processes_without_touching_main() 
                 ..Default::default()
             }),
             tracer: None,
+            guard_home: None,
         })
         .unwrap();
 
@@ -573,6 +574,7 @@ async fn delegation_turn_stops_own_background_processes_without_touching_main() 
                 ..Default::default()
             }),
             tracer: None,
+            guard_home: None,
         })
         .unwrap();
 

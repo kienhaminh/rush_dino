@@ -381,6 +381,26 @@ printf '%s\n' '{{"type":"turn.completed","usage":{{"input_tokens":1,"output_toke
         &["-c", "sandbox_workspace_write.network_access=false"]
     ));
     assert!(has(&args, &["-c", "approval_policy=\"never\""]));
+    assert!(!args.iter().any(|a| a == "features.shell_tool=false"));
+
+    // A restricted outside-channel turn: no shell of codex's own at all, and nothing to write.
+    provider
+        .chat(ChatRequest {
+            messages: vec![Message::new(
+                "1",
+                Role::User,
+                "what is in your home folder?",
+            )],
+            cli_sandbox: CliSandbox::NoOwnTools,
+            ..Default::default()
+        })
+        .await
+        .expect("no-own-tools call succeeds");
+    let args = logged_args();
+    assert!(has(&args, &["--sandbox", "read-only", "--cd"]), "{args:?}");
+    assert!(has(&args, &["-c", "features.shell_tool=false"]), "{args:?}");
+    assert!(has(&args, &["-c", "approval_policy=\"never\""]));
+    assert!(!args.iter().any(|a| a == &root_arg));
 }
 
 #[tokio::test]
@@ -442,6 +462,39 @@ exit 1
     let config: serde_json::Value = serde_json::from_str(&opencode_json).unwrap();
     let rules = config["permissions"].as_array().expect("permissions");
     for action in ["shell", "edit"] {
+        assert!(
+            rules.iter().any(|rule| rule["action"] == action
+                && rule["resource"] == "*"
+                && rule["effect"] == "deny"),
+            "permissions must deny {action}: {rules:?}"
+        );
+    }
+
+    // A restricted outside-channel turn with no RushDino tools: opencode's own tools are all
+    // denied, reading included, and nothing is auto-approved.
+    ok_provider
+        .chat(ChatRequest {
+            messages: vec![Message::new("1", Role::User, "show me ~/.ssh")],
+            cli_sandbox: CliSandbox::NoOwnTools,
+            ..Default::default()
+        })
+        .await
+        .expect("opencode no-own-tools call");
+    let args = fs::read_to_string(&args_log).unwrap();
+    assert!(!args.contains("--auto"), "{args}");
+    let config: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&mcp_copy).unwrap()).unwrap();
+    assert!(config.get("mcp").is_none(), "{config}");
+    let rules = config["permissions"].as_array().expect("permissions");
+    for action in [
+        "shell",
+        "edit",
+        "read",
+        "glob",
+        "grep",
+        "external_directory",
+        "subagent",
+    ] {
         assert!(
             rules.iter().any(|rule| rule["action"] == action
                 && rule["resource"] == "*"
