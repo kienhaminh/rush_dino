@@ -13,6 +13,8 @@ pub struct SettingsFixture {
     pub config_error: Option<String>,
     /// Raw `/api/mcp/status` body; `Err` stands for a failed load.
     pub connectors: Option<Result<Value, String>>,
+    /// Raw `/api/mcp/presets` body.
+    pub connector_presets: Option<Value>,
     /// Seeded `/api/providers/clis` result for `capture_ui`.
     pub cli_providers: Option<Result<Vec<CliProviderStatus>, String>>,
     /// Seeded `/api/version/status` snapshot for `capture_ui`.

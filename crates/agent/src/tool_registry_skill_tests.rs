@@ -12,6 +12,8 @@ struct FakeTool {
     name: &'static str,
     availability: ToolAvailability,
     source: ToolSource,
+    /// Bots besides Main the tool is open to; `None`: every bot.
+    audience: Option<&'static [&'static str]>,
 }
 
 impl FakeTool {
@@ -20,6 +22,7 @@ impl FakeTool {
             name,
             availability: ToolAvailability::BaseBot,
             source: ToolSource::BuiltIn,
+            audience: None,
         })
     }
 
@@ -28,6 +31,7 @@ impl FakeTool {
             name,
             availability: ToolAvailability::FullWorkspace,
             source: ToolSource::BuiltIn,
+            audience: None,
         })
     }
 
@@ -36,6 +40,7 @@ impl FakeTool {
             name,
             availability: ToolAvailability::BaseBot,
             source: ToolSource::ServerCore,
+            audience: None,
         })
     }
 
@@ -44,6 +49,16 @@ impl FakeTool {
             name,
             availability: ToolAvailability::Contextual,
             source: ToolSource::Mcp(server.to_owned()),
+            audience: None,
+        })
+    }
+
+    fn connector(server: &str, name: &'static str, bots: &'static [&'static str]) -> Arc<dyn Tool> {
+        Arc::new(Self {
+            name,
+            availability: ToolAvailability::Contextual,
+            source: ToolSource::Mcp(server.to_owned()),
+            audience: Some(bots),
         })
     }
 
@@ -52,6 +67,7 @@ impl FakeTool {
             name,
             availability: ToolAvailability::Contextual,
             source: ToolSource::BuiltIn,
+            audience: None,
         })
     }
 }
@@ -68,6 +84,11 @@ impl Tool for FakeTool {
 
     fn parameters(&self) -> Value {
         json!({"type":"object","properties":{}})
+    }
+
+    fn open_to(&self, bot: &str) -> bool {
+        self.audience
+            .is_none_or(|bots| bot == "main" || bots.contains(&bot))
     }
 
     fn metadata(&self) -> ToolMetadata {
@@ -119,7 +140,8 @@ fn team_agents_get_only_basic_tools_and_bash_for_the_cli() {
     ];
     let context = SessionToolContext::new(pool);
 
-    let teammate = context.for_teammate(&["write", "glob", "agent_inbox", "fixture_tool"]);
+    let teammate =
+        context.for_teammate("helper", &["write", "glob", "agent_inbox", "fixture_tool"]);
     assert_eq!(
         names(&teammate),
         [
@@ -133,16 +155,52 @@ fn team_agents_get_only_basic_tools_and_bash_for_the_cli() {
         ]
     );
 
-    let unrestricted = context.for_teammate(&[]);
+    let unrestricted = context.for_teammate("helper", &[]);
     assert!(names(&unrestricted).contains(&"message_agent".to_owned()));
     assert!(names(&unrestricted).contains(&"web_fetch".to_owned()));
 
-    let messaging = context.for_teammate(&["read", "message_agent"]);
+    let messaging = context.for_teammate("helper", &["read", "message_agent"]);
     assert!(names(&messaging).contains(&"message_agent".to_owned()));
     assert!(names(&messaging).contains(&"bash".to_owned()));
 
-    let none = context.for_teammate(&["__no_tools__"]);
+    let none = context.for_teammate("helper", &["__no_tools__"]);
     assert!(names(&none).is_empty());
+}
+
+#[test]
+fn a_connector_reaches_main_and_the_bots_it_is_open_to() {
+    let registry = Arc::new(ToolRegistry::new());
+    registry.replace_source(
+        ToolSource::Mcp("gmail".into()),
+        vec![FakeTool::connector(
+            "gmail",
+            "gmail__search_threads",
+            &["writer"],
+        )],
+    );
+    registry.replace_source(
+        ToolSource::Mcp("legacy".into()),
+        vec![FakeTool::mcp("legacy", "legacy__lookup")],
+    );
+    let ctx = SessionToolContext::with_external(Vec::new(), registry);
+
+    assert_eq!(
+        names(&ctx.for_main()),
+        ["gmail__search_threads", "legacy__lookup"]
+    );
+    assert_eq!(
+        names(&ctx.for_teammate("writer", &[])),
+        ["gmail__search_threads", "legacy__lookup"]
+    );
+    assert_eq!(
+        names(&ctx.for_teammate("helper", &[])),
+        ["legacy__lookup"],
+        "a bot the operator did not turn it on for never sees it"
+    );
+    assert!(
+        names(&ctx.for_teammate("helper", &["gmail__search_threads"])).is_empty(),
+        "naming the tool in a bot's list does not open it"
+    );
 }
 
 #[test]
@@ -183,7 +241,7 @@ fn main_and_teammates_receive_enabled_mcp_tools_unless_no_tools() {
     assert!(!main_names.contains(&"github_admin".to_owned()));
     assert!(!main_names.contains(&"message".to_owned()));
 
-    let teammate_names = names(&ctx.for_teammate(&["read", "message_agent"]));
+    let teammate_names = names(&ctx.for_teammate("helper", &["read", "message_agent"]));
     assert!(teammate_names.contains(&"capabilities".to_owned()));
     assert!(teammate_names.contains(&"request_user_input".to_owned()));
     assert!(teammate_names.contains(&"send_user".to_owned()));
@@ -192,8 +250,10 @@ fn main_and_teammates_receive_enabled_mcp_tools_unless_no_tools() {
     assert!(!teammate_names.contains(&"github_issue".to_owned()));
     assert!(!teammate_names.contains(&"write".to_owned()));
 
-    let teammate_with_mcp =
-        names(&ctx.for_teammate(&["read", "github_issue", "github_issue", "github_admin"]));
+    let teammate_with_mcp = names(&ctx.for_teammate(
+        "helper",
+        &["read", "github_issue", "github_issue", "github_admin"],
+    ));
     assert_eq!(
         teammate_with_mcp
             .iter()
@@ -203,7 +263,7 @@ fn main_and_teammates_receive_enabled_mcp_tools_unless_no_tools() {
     );
     assert!(!teammate_with_mcp.contains(&"github_admin".to_owned()));
 
-    let unrestricted_names = names(&ctx.for_teammate(&[]));
+    let unrestricted_names = names(&ctx.for_teammate("helper", &[]));
     assert_eq!(unrestricted_names, main_names);
     for expected in [
         "bash",
@@ -227,7 +287,7 @@ fn main_and_teammates_receive_enabled_mcp_tools_unless_no_tools() {
     }
     assert!(!unrestricted_names.contains(&"github_admin".to_owned()));
 
-    let no_tools = names(&ctx.for_teammate(&["__no_tools__"]));
+    let no_tools = names(&ctx.for_teammate("helper", &["__no_tools__"]));
     assert!(no_tools.is_empty());
 }
 
@@ -273,9 +333,9 @@ fn colliding_tool_names_are_deduplicated_across_builtin_and_mcp_sources() {
 
     let ctx = SessionToolContext::with_external(registry.enabled_tools(), registry.clone());
     assert_unique(names(&ctx.for_main()), "for_main");
-    assert_unique(names(&ctx.for_teammate(&[])), "for_teammate([])");
+    assert_unique(names(&ctx.for_teammate("helper", &[])), "for_teammate([])");
     assert_unique(
-        names(&ctx.for_teammate(&["read", "shared_ext", "github_issue"])),
+        names(&ctx.for_teammate("helper", &["read", "shared_ext", "github_issue"])),
         "for_teammate(explicit)",
     );
 }

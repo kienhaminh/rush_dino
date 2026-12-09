@@ -12,10 +12,11 @@ use rushdino_agent::tool_registry::Tool;
 use rushdino_common::{AppError, ProviderFailure, Result};
 
 use super::{
+    auth::SignInRequired,
     client::{call_once, McpDiscoveredTool},
     legacy_sse::SessionCallError,
     tool_headers::HeaderParam,
-    McpServerState,
+    McpConnectionStatus, McpServerState,
 };
 
 pub(super) fn mcp_tools(
@@ -60,6 +61,11 @@ struct McpTool {
 }
 
 fn map_mcp_error(full_name: &str, err: anyhow::Error) -> AppError {
+    if let Some(reason) = err.downcast_ref::<SignInRequired>() {
+        return AppError::Agent(format!(
+            "mcp tool '{full_name}' cannot run until the operator signs in again ({reason}); ask them to sign in under Settings › Connectors"
+        ));
+    }
     match err.downcast::<AppError>() {
         Ok(failure) => failure,
         Err(e) => match e.downcast_ref::<reqwest::Error>() {
@@ -89,12 +95,20 @@ impl Tool for McpTool {
         rushdino_agent::ToolMetadata::mcp(&self.server_name, self.full_name.clone())
     }
 
+    fn open_to(&self, bot: &str) -> bool {
+        self.state
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&self.server_name)
+            .is_some_and(|entry| entry.config.open_to(bot))
+    }
+
     async fn execute_with_context(
         &self,
-        _ctx: &rushdino_agent::ToolContext,
+        ctx: &rushdino_agent::ToolContext,
         args: Value,
     ) -> Result<String> {
-        let (client, config, era) = {
+        let (client, config, era, auth) = {
             let guard = self.state.read().unwrap_or_else(|e| e.into_inner());
             let Some(entry) = guard.get(&self.server_name) else {
                 return Err(AppError::Agent(format!(
@@ -102,7 +116,18 @@ impl Tool for McpTool {
                     self.server_name
                 )));
             };
-            (entry.client.clone(), entry.config.clone(), entry.era)
+            if !entry.config.open_to(ctx.actor_or_main()) {
+                return Err(AppError::Agent(format!(
+                    "the operator has not turned on '{}' for this bot",
+                    self.server_name
+                )));
+            }
+            (
+                entry.client.clone(),
+                entry.config.clone(),
+                entry.era,
+                entry.auth.clone(),
+            )
         };
         if let Some(client) = client {
             match client
@@ -111,6 +136,7 @@ impl Tool for McpTool {
             {
                 Ok(text) => return Ok(text),
                 Err(SessionCallError::Other(err)) => {
+                    self.note_sign_in_required(&err);
                     return Err(map_mcp_error(&self.full_name, err));
                 }
                 Err(SessionCallError::SessionClosed) => {}
@@ -119,12 +145,35 @@ impl Tool for McpTool {
         call_once(
             &self.http,
             &config,
+            &auth,
             era,
             &self.tool_name,
             &self.headers,
             args,
         )
         .await
-        .map_err(|err| map_mcp_error(&self.full_name, err))
+        .map_err(|err| {
+            self.note_sign_in_required(&err);
+            map_mcp_error(&self.full_name, err)
+        })
+    }
+}
+
+impl McpTool {
+    /// A call that found the sign-in gone shows it on the server's status at once.
+    fn note_sign_in_required(&self, err: &anyhow::Error) {
+        let Some(reason) = err.downcast_ref::<SignInRequired>() else {
+            return;
+        };
+        if let Some(entry) = self
+            .state
+            .write()
+            .unwrap_or_else(|e| e.into_inner())
+            .get_mut(&self.server_name)
+        {
+            entry.status = McpConnectionStatus::SignInRequired {
+                message: reason.to_string(),
+            };
+        }
     }
 }

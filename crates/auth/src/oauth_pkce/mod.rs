@@ -10,7 +10,7 @@ use reqwest::Client;
 
 use rushdino_common::{AppError, Result};
 
-use pkce::{generate_pkce, random_state};
+pub use pkce::{generate_pkce, random_state};
 use token::exchange_code;
 pub(crate) use token::{refresh_access_token, OAuthTokens};
 

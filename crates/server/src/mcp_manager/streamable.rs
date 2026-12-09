@@ -15,6 +15,7 @@ use serde_json::{json, Value};
 use tracing::debug;
 
 use super::{
+    auth::{AuthError, McpAuth, SignInRequired},
     client::{CLIENT_NAME, MAX_LIST_PAGES, MCP_POST_TIMEOUT},
     sse::SseReader,
     tool_headers::{encode_value, param_headers, HeaderParam},
@@ -48,6 +49,8 @@ pub(super) enum RpcError {
     Http { status: StatusCode, body: String },
     /// A legacy server no longer knows the session (404 on a request that carried it).
     SessionExpired,
+    /// The operator has to sign in (again) before the server can be reached.
+    SignInRequired(SignInRequired),
     /// The request never got an answer: transport failure, timeout or a malformed reply.
     Other(anyhow::Error),
 }
@@ -55,6 +58,13 @@ pub(super) enum RpcError {
 impl RpcError {
     fn other(err: impl Into<anyhow::Error>) -> Self {
         Self::Other(err.into())
+    }
+
+    fn from_auth(err: AuthError) -> Self {
+        match err {
+            AuthError::SignInRequired(reason) => Self::SignInRequired(reason),
+            AuthError::Other(err) => Self::Other(err),
+        }
     }
 
     /// A JSON-RPC error only a 2026-07-28 server sends.
@@ -77,7 +87,7 @@ impl RpcError {
                 status.is_success() || *code == METHOD_NOT_FOUND || is_fallback_status(*status)
             }
             Self::Http { status, .. } => is_fallback_status(*status),
-            Self::SessionExpired | Self::Other(_) => false,
+            Self::SessionExpired | Self::SignInRequired(_) | Self::Other(_) => false,
         }
     }
 
@@ -86,7 +96,7 @@ impl RpcError {
         match self {
             _ if self.is_modern() => false,
             Self::Rpc { status, .. } | Self::Http { status, .. } => is_fallback_status(*status),
-            Self::SessionExpired | Self::Other(_) => false,
+            Self::SessionExpired | Self::SignInRequired(_) | Self::Other(_) => false,
         }
     }
 
@@ -135,17 +145,17 @@ enum Era {
 pub(super) struct StreamableClient {
     http: reqwest::Client,
     url: String,
-    auth_header: Option<String>,
+    auth: McpAuth,
     era: Era,
     next_id: AtomicU64,
 }
 
 impl StreamableClient {
-    fn new(http: reqwest::Client, url: &str, auth_header: Option<&str>, era: Era) -> Self {
+    fn new(http: reqwest::Client, url: &str, auth: &McpAuth, era: Era) -> Self {
         Self {
             http,
             url: url.to_owned(),
-            auth_header: auth_header.map(str::to_owned),
+            auth: auth.clone(),
             era,
             next_id: AtomicU64::new(1),
         }
@@ -156,9 +166,9 @@ impl StreamableClient {
     pub(super) async fn discover(
         http: &reqwest::Client,
         url: &str,
-        auth_header: Option<&str>,
+        auth: &McpAuth,
     ) -> Result<(Arc<Self>, Value), RpcError> {
-        let client = Arc::new(Self::new(http.clone(), url, auth_header, Era::Modern));
+        let client = Arc::new(Self::new(http.clone(), url, auth, Era::Modern));
         let result = client
             .request("server/discover", None, json!({}), &[], MCP_POST_TIMEOUT)
             .await?;
@@ -170,13 +180,13 @@ impl StreamableClient {
     pub(super) async fn initialize(
         http: &reqwest::Client,
         url: &str,
-        auth_header: Option<&str>,
+        auth: &McpAuth,
         version: Option<&str>,
     ) -> Result<(Arc<Self>, Value), RpcError> {
         let client = Arc::new(Self::new(
             http.clone(),
             url,
-            auth_header,
+            auth,
             Era::Legacy {
                 version: Mutex::new(None),
                 session: Mutex::new(None),
@@ -195,11 +205,8 @@ impl StreamableClient {
         });
         let result = tokio::time::timeout(MCP_POST_TIMEOUT, async {
             let response = client
-                .post("initialize", None, &[])
-                .json(&body)
-                .send()
-                .await
-                .map_err(RpcError::other)?;
+                .send(|auth| client.post(auth, "initialize", None, &[]).json(&body))
+                .await?;
             let session = response
                 .headers()
                 .get("mcp-session-id")
@@ -314,13 +321,13 @@ impl StreamableClient {
         );
         let response = tokio::time::timeout(
             MCP_POST_TIMEOUT,
-            self.post("subscriptions/listen", None, &[])
-                .json(&body)
-                .send(),
+            self.send(|auth| {
+                self.post(auth, "subscriptions/listen", None, &[])
+                    .json(&body)
+            }),
         )
         .await
-        .map_err(|_| timed_out("subscriptions/listen", MCP_POST_TIMEOUT))?
-        .map_err(RpcError::other)?;
+        .map_err(|_| timed_out("subscriptions/listen", MCP_POST_TIMEOUT))??;
         if !response.status().is_success() {
             return Err(error_from_status(response).await);
         }
@@ -358,14 +365,13 @@ impl StreamableClient {
     }
 
     async fn open_legacy_stream(&self) -> Result<Option<ChangeStream>, RpcError> {
-        let mut request = self
-            .authorized(self.http.get(&self.url))
-            .header(header::ACCEPT, "text/event-stream");
-        request = self.with_session(request);
-        let response = tokio::time::timeout(MCP_POST_TIMEOUT, request.send())
+        let request = |auth: Option<&str>| {
+            self.with_session(authorized(self.http.get(&self.url), auth))
+                .header(header::ACCEPT, "text/event-stream")
+        };
+        let response = tokio::time::timeout(MCP_POST_TIMEOUT, self.send(request))
             .await
-            .map_err(|_| timed_out("GET stream", MCP_POST_TIMEOUT))?
-            .map_err(RpcError::other)?;
+            .map_err(|_| timed_out("GET stream", MCP_POST_TIMEOUT))??;
         let status = response.status();
         if status == StatusCode::METHOD_NOT_ALLOWED {
             return Ok(None);
@@ -422,11 +428,8 @@ impl StreamableClient {
         let body = self.envelope(id, method, params);
         tokio::time::timeout(timeout, async {
             let response = self
-                .post(method, name, extra_headers)
-                .json(&body)
-                .send()
-                .await
-                .map_err(RpcError::other)?;
+                .send(|auth| self.post(auth, method, name, extra_headers).json(&body))
+                .await?;
             self.read_response(response, id).await
         })
         .await
@@ -437,11 +440,10 @@ impl StreamableClient {
         let body = json!({ "jsonrpc": "2.0", "method": method });
         let response = tokio::time::timeout(
             MCP_POST_TIMEOUT,
-            self.post(method, None, &[]).json(&body).send(),
+            self.send(|auth| self.post(auth, method, None, &[]).json(&body)),
         )
         .await
-        .map_err(|_| timed_out(method, MCP_POST_TIMEOUT))?
-        .map_err(RpcError::other)?;
+        .map_err(|_| timed_out(method, MCP_POST_TIMEOUT))??;
         if response.status().is_success() {
             Ok(())
         } else {
@@ -501,7 +503,7 @@ impl StreamableClient {
         };
         let sent = tokio::time::timeout(
             MCP_POST_TIMEOUT,
-            self.post("", None, &[]).json(&reply).send(),
+            self.send(|auth| self.post(auth, "", None, &[]).json(&reply)),
         )
         .await;
         if !matches!(sent, Ok(Ok(ref response)) if response.status().is_success()) {
@@ -531,9 +533,49 @@ impl StreamableClient {
         json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params })
     }
 
-    fn post(&self, method: &str, name: Option<&str>, extra: &[(String, String)]) -> RequestBuilder {
-        let mut request = self
-            .authorized(self.http.post(&self.url))
+    /// Sends the request `build` makes with an `Authorization` header. When the server turns
+    /// an OAuth token down, renews it and tries once more.
+    async fn send(
+        &self,
+        build: impl Fn(Option<&str>) -> RequestBuilder,
+    ) -> Result<Response, RpcError> {
+        let header = self.auth.header().await.map_err(RpcError::from_auth)?;
+        let response = build(header.as_deref())
+            .send()
+            .await
+            .map_err(RpcError::other)?;
+        if response.status() != StatusCode::UNAUTHORIZED {
+            return Ok(response);
+        }
+        let Some(renewed) = self
+            .auth
+            .after_rejection(header.as_deref())
+            .await
+            .map_err(RpcError::from_auth)?
+        else {
+            return Ok(response);
+        };
+        let response = build(Some(&renewed))
+            .send()
+            .await
+            .map_err(RpcError::other)?;
+        if response.status() == StatusCode::UNAUTHORIZED {
+            return Err(RpcError::SignInRequired(SignInRequired(format!(
+                "{} turned down the sign-in: sign in again",
+                self.url
+            ))));
+        }
+        Ok(response)
+    }
+
+    fn post(
+        &self,
+        auth: Option<&str>,
+        method: &str,
+        name: Option<&str>,
+        extra: &[(String, String)],
+    ) -> RequestBuilder {
+        let mut request = authorized(self.http.post(&self.url), auth)
             .header(header::ACCEPT, "application/json, text/event-stream");
         if self.is_modern() {
             request = request
@@ -548,13 +590,6 @@ impl StreamableClient {
             request
         } else {
             self.with_session(request)
-        }
-    }
-
-    fn authorized(&self, request: RequestBuilder) -> RequestBuilder {
-        match &self.auth_header {
-            Some(auth) => request.header(header::AUTHORIZATION, auth),
-            None => request,
         }
     }
 
@@ -583,6 +618,13 @@ pub(super) struct ChangeStream {
     sse: SseReader,
     /// The `subscriptions/listen` request ID; its response means the server ended it.
     listen_id: Option<u64>,
+}
+
+fn authorized(request: RequestBuilder, auth: Option<&str>) -> RequestBuilder {
+    match auth {
+        Some(auth) => request.header(header::AUTHORIZATION, auth),
+        None => request,
+    }
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {

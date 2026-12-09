@@ -126,6 +126,7 @@ async fn mcp_failures_reach_the_model_with_their_kind() {
             name: "probe".to_owned(),
             url: format!("{base}/sse"),
             auth_header: None,
+            ..Default::default()
         }];
     })
     .await;

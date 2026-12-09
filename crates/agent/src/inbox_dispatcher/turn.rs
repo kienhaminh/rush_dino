@@ -59,7 +59,7 @@ impl InboxDispatcher {
 
         let allowed = parse_tool_list(&template.tools);
         let refs: Vec<&str> = allowed.iter().map(String::as_str).collect();
-        let mut scoped_ctx = session_ctx.for_teammate(&refs);
+        let mut scoped_ctx = session_ctx.for_teammate(agent_name, &refs);
 
         let (provider, child_config, identity) =
             self.resolve_teammate_model(&template, &message).await?;

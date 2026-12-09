@@ -1,23 +1,48 @@
-//! Settings › General › Connectors: the read-only MCP connector list (`GET /api/mcp/status`),
-//! refreshed every 10 s while General is open (web `ConnectorsSection`).
+//! Settings › Connectors: the operator's MCP servers (`GET /api/mcp/status`), ready-made ones
+//! to add (`GET /api/mcp/presets`), signing in to them in the browser, and which bots besides
+//! Main may use them. A sign-in comes back to a loopback address on this computer, and the
+//! desktop passes it on to the server, which may run elsewhere.
 
 use std::time::Duration;
 
-use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, div};
-use serde_json::Value;
+use gpui::{
+    AnyElement, AppContext as _, Context, Entity, IntoElement, ParentElement, Styled, Window, div,
+};
+use gpui_component::{
+    Disableable as _, Sizable as _, h_flex,
+    input::{Input, InputState, TextareaState},
+    switch::Switch,
+    v_flex,
+};
+use gpui_kit_assets::IconName as KitIcon;
+use reqwest::Method;
+use serde_json::{Value, json};
+use tokio::sync::oneshot;
 
+use crate::client::{ApiClient, ApiError, loopback_redirect::LoopbackRedirect};
+use crate::models::AgentSummary;
 use crate::state::{NavSection, SettingsSectionKind};
-use crate::theme::{RushTheme, TYPE_MICRO};
+use crate::theme::{
+    RushTheme, TYPE_MICRO, action_icon, destructive_button, field_area, field_control_sm,
+    ghost_button,
+};
 
-use super::components::{DotTone, inline_feedback, settings_group, settings_row, status_line};
+use super::components::{
+    DotTone, inline_feedback, page_header, settings_group, settings_row, soft_button, status_line,
+};
 use super::{SettingsView, count_noun};
 
 pub const CONNECTORS_REFRESH: Duration = Duration::from_secs(10);
+/// How long the browser has to come back from a sign-in.
+const SIGN_IN_TIMEOUT: Duration = Duration::from_secs(10 * 60);
+const MAIN_BOT: &str = "main";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ConnectorState {
     Connecting,
     Connected,
+    /// Waits for the operator to sign in; the server's reason.
+    SignInRequired(String),
     /// The server's reason, possibly empty.
     Error(String),
 }
@@ -27,6 +52,7 @@ impl ConnectorState {
         match self {
             Self::Connecting => "Connecting…",
             Self::Connected => "Connected",
+            Self::SignInRequired(_) => "Sign-in needed",
             Self::Error(_) => "Unavailable",
         }
     }
@@ -35,6 +61,7 @@ impl ConnectorState {
         match self {
             Self::Connecting => DotTone::Live,
             Self::Connected => DotTone::Ok,
+            Self::SignInRequired(_) => DotTone::Idle,
             Self::Error(_) => DotTone::Bad,
         }
     }
@@ -43,14 +70,63 @@ impl ConnectorState {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Connector {
     pub name: String,
+    pub url: String,
     pub state: ConnectorState,
     pub tool_count: u64,
+    pub oauth: bool,
+    pub signed_in: bool,
+    pub scopes: Vec<String>,
+    /// Bots besides Main that may use it; `None`: every bot.
+    pub bots: Option<Vec<String>>,
 }
 
 impl Connector {
     pub fn tools_label(&self) -> String {
         count_noun(self.tool_count as usize, "tool", "tools")
     }
+
+    /// Whether bot `bot` may use it.
+    pub fn open_to(&self, bot: &str) -> bool {
+        bot == MAIN_BOT
+            || self
+                .bots
+                .as_ref()
+                .is_none_or(|bots| bots.iter().any(|b| b == bot))
+    }
+}
+
+/// A connector the server offers ready-made.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Preset {
+    pub id: String,
+    pub label: String,
+    pub description: String,
+    pub name: String,
+    pub url: String,
+    pub scopes: Vec<String>,
+    /// Where to make the OAuth client its sign-in needs, unless one is saved already.
+    pub client_setup_url: Option<String>,
+    pub client_saved: bool,
+}
+
+fn strings(value: Option<&Value>) -> Vec<String> {
+    value
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn text(item: &Value, key: &str) -> String {
+    item.get(key)
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_owned()
 }
 
 pub fn parse_connectors(value: &Value) -> Result<Vec<Connector>, String> {
@@ -73,6 +149,7 @@ pub fn parse_connectors(value: &Value) -> Result<Vec<Connector>, String> {
             let state = match kind {
                 "connecting" => ConnectorState::Connecting,
                 "connected" => ConnectorState::Connected,
+                "sign_in_required" => ConnectorState::SignInRequired(message),
                 _ => ConnectorState::Error(message),
             };
             Connector {
@@ -81,11 +158,176 @@ pub fn parse_connectors(value: &Value) -> Result<Vec<Connector>, String> {
                     .and_then(Value::as_str)
                     .unwrap_or("Unnamed connector")
                     .to_owned(),
+                url: text(item, "url"),
                 state,
                 tool_count: item.get("tool_count").and_then(Value::as_u64).unwrap_or(0),
+                oauth: item.get("oauth").and_then(Value::as_bool).unwrap_or(false),
+                signed_in: item
+                    .get("signed_in")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false),
+                scopes: strings(item.get("scopes")),
+                bots: item
+                    .get("bots")
+                    .filter(|bots| bots.is_array())
+                    .map(|bots| strings(Some(bots))),
             }
         })
         .collect())
+}
+
+pub fn parse_presets(value: &Value) -> Vec<Preset> {
+    value
+        .as_array()
+        .map(|items| {
+            items
+                .iter()
+                .filter(|item| item.get("id").and_then(Value::as_str).is_some())
+                .map(|item| {
+                    let setup = item.get("client_setup").filter(|s| s.is_object());
+                    Preset {
+                        id: text(item, "id"),
+                        label: text(item, "label"),
+                        description: text(item, "description"),
+                        name: text(item, "name"),
+                        url: text(item, "url"),
+                        scopes: strings(item.get("scopes")),
+                        client_setup_url: setup
+                            .and_then(|s| s.get("url"))
+                            .and_then(Value::as_str)
+                            .map(str::to_owned),
+                        client_saved: setup
+                            .and_then(|s| s.get("client_saved"))
+                            .and_then(Value::as_bool)
+                            .unwrap_or(true),
+                    }
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// The name people know a connector by: its preset's label, else its own name.
+pub fn display_name(connector: &Connector, presets: &[Preset]) -> String {
+    presets
+        .iter()
+        .find(|p| p.url == connector.url && p.scopes == connector.scopes)
+        .map(|p| p.label.clone())
+        .unwrap_or_else(|| connector.name.clone())
+}
+
+/// Who may use a connector: "Main only", "Main and Writer", "Main and 3 bots", "Every bot".
+pub fn audience_label(bots: Option<&[String]>, agents: &[AgentSummary]) -> String {
+    match bots {
+        None => "Every bot".to_owned(),
+        Some([]) => "Main only".to_owned(),
+        Some([bot]) => {
+            let name = agents
+                .iter()
+                .find(|a| a.id == *bot)
+                .map_or(bot.as_str(), |a| a.name.as_str());
+            format!("Main and {name}")
+        }
+        Some(bots) => format!("Main and {} bots", bots.len()),
+    }
+}
+
+/// Bots besides Main, in the order the server lists them.
+fn other_bots(agents: &[AgentSummary]) -> Vec<&AgentSummary> {
+    agents.iter().filter(|a| a.id != MAIN_BOT).collect()
+}
+
+/// The connector's OAuth client is asked for.
+pub struct ClientForm {
+    pub connector: String,
+    pub setup_url: Option<String>,
+}
+
+pub struct ConnectorsState {
+    /// `None` until the first load.
+    pub list: Option<Result<Vec<Connector>, String>>,
+    pub presets: Vec<Preset>,
+    pub loading: bool,
+    pub busy: bool,
+    pub feedback: Option<(String, bool)>,
+    /// The connector whose sign-in waits for the browser.
+    pub signing_in: Option<String>,
+    sign_in_cancel: Option<oneshot::Sender<()>>,
+    pub client_form: Option<ClientForm>,
+    pub bots_open: Option<String>,
+    pub confirm_remove: Option<String>,
+    pub custom_open: bool,
+    pub custom_oauth: bool,
+    client_input: Entity<TextareaState>,
+    name_input: Entity<InputState>,
+    url_input: Entity<InputState>,
+}
+
+impl ConnectorsState {
+    pub fn new(window: &mut Window, cx: &mut Context<SettingsView>) -> Self {
+        Self {
+            list: None,
+            presets: Vec::new(),
+            loading: false,
+            busy: false,
+            feedback: None,
+            signing_in: None,
+            sign_in_cancel: None,
+            client_form: None,
+            bots_open: None,
+            confirm_remove: None,
+            custom_open: false,
+            custom_oauth: false,
+            client_input: cx.new(|cx| {
+                TextareaState::new(window, cx)
+                    .auto_grow(3, 6)
+                    .placeholder("Paste the client file (JSON) or the client ID")
+            }),
+            name_input: cx.new(|cx| InputState::new(window, cx).placeholder("Name, such as wiki")),
+            url_input: cx
+                .new(|cx| InputState::new(window, cx).placeholder("https://example.com/mcp")),
+        }
+    }
+
+    /// Forgets what the last server said, keeping the inputs.
+    pub fn reset(&mut self) {
+        self.cancel_sign_in();
+        self.list = None;
+        self.presets.clear();
+        self.loading = false;
+        self.busy = false;
+        self.feedback = None;
+        self.client_form = None;
+        self.bots_open = None;
+        self.confirm_remove = None;
+        self.custom_open = false;
+    }
+
+    fn cancel_sign_in(&mut self) {
+        self.signing_in = None;
+        if let Some(cancel) = self.sign_in_cancel.take() {
+            let _ = cancel.send(());
+        }
+    }
+
+    fn connector(&self, name: &str) -> Option<&Connector> {
+        self.list
+            .as_ref()
+            .and_then(|list| list.as_ref().ok())
+            .and_then(|list| list.iter().find(|c| c.name == name))
+    }
+
+    fn setup_url_for(&self, connector: &str) -> Option<String> {
+        let found = self.connector(connector)?;
+        self.presets
+            .iter()
+            .find(|p| p.url == found.url)
+            .and_then(|p| p.client_setup_url.clone())
+    }
+}
+
+fn segment(name: &str) -> String {
+    ApiClient::path_segment(name)
 }
 
 impl SettingsView {
@@ -93,25 +335,33 @@ impl SettingsView {
         let Some(api) = self.app_state.read(cx).api.clone() else {
             return;
         };
-        if self.connectors_loading {
+        if self.connectors.loading {
             return;
         }
-        self.connectors_loading = true;
+        self.connectors.loading = true;
         self.spawn_api(
             cx,
-            async move { api.get_json("/api/mcp/status").await },
-            |view, result, _| {
-                view.connectors_loading = false;
-                view.connectors = Some(
-                    result
+            async move {
+                tokio::join!(
+                    api.get_json("/api/mcp/status"),
+                    api.get_json("/api/mcp/presets")
+                )
+            },
+            |view, (status, presets), _| {
+                view.connectors.loading = false;
+                view.connectors.list = Some(
+                    status
                         .map_err(|err| err.message)
                         .and_then(|value| parse_connectors(&value)),
                 );
+                if let Ok(presets) = presets {
+                    view.connectors.presets = parse_presets(&presets);
+                }
             },
         );
     }
 
-    /// Re-polls connectors every [`CONNECTORS_REFRESH`] while Settings › General is open.
+    /// Re-polls connectors every [`CONNECTORS_REFRESH`] while Settings › Connectors is open.
     pub(crate) fn start_connectors_refresh(&mut self, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             loop {
@@ -120,7 +370,7 @@ impl SettingsView {
                     let state = view.app_state.read(cx);
                     let visible = state.server_status.is_ready()
                         && state.active_section == NavSection::Settings
-                        && state.active_settings_section == SettingsSectionKind::General;
+                        && state.active_settings_section == SettingsSectionKind::Connectors;
                     if visible {
                         view.refresh_connectors(cx);
                     }
@@ -132,51 +382,720 @@ impl SettingsView {
         })
         .detach();
     }
+
+    /// Runs one connector change, then re-reads the list. `then` runs after a success.
+    fn connector_action(
+        &mut self,
+        cx: &mut Context<Self>,
+        method: Method,
+        path: String,
+        body: Value,
+        done: Option<String>,
+        then: impl FnOnce(&mut Self, &mut Context<Self>) + 'static,
+    ) {
+        let Some(api) = self.app_state.read(cx).api.clone() else {
+            return;
+        };
+        if self.connectors.busy {
+            return;
+        }
+        self.connectors.busy = true;
+        self.connectors.feedback = None;
+        self.spawn_api(
+            cx,
+            async move { api.send_json::<Value>(method, &path, Some(&body)).await },
+            move |view, result, cx| {
+                view.connectors.busy = false;
+                match result {
+                    Ok(_) => {
+                        view.connectors.feedback = done.map(|done| (done, false));
+                        then(view, cx);
+                    }
+                    Err(err) => view.connectors.feedback = Some((err.message, true)),
+                }
+                view.refresh_connectors(cx);
+            },
+        );
+    }
+
+    fn add_preset(&mut self, preset: Preset, cx: &mut Context<Self>) {
+        let name = preset.name.clone();
+        let needs_client = preset.client_setup_url.is_some() && !preset.client_saved;
+        let setup_url = preset.client_setup_url.clone();
+        self.connector_action(
+            cx,
+            Method::POST,
+            "/api/mcp/servers".to_owned(),
+            json!({ "name": preset.name, "url": preset.url, "oauth": true, "scopes": preset.scopes }),
+            None,
+            move |view, cx| {
+                if needs_client {
+                    view.connectors.client_form = Some(ClientForm {
+                        connector: name,
+                        setup_url,
+                    });
+                    cx.notify();
+                } else {
+                    view.sign_in_connector(name, cx);
+                }
+            },
+        );
+    }
+
+    fn add_custom(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let name = self
+            .connectors
+            .name_input
+            .read(cx)
+            .value()
+            .trim()
+            .to_owned();
+        let url = self.connectors.url_input.read(cx).value().trim().to_owned();
+        if name.is_empty() || url.is_empty() {
+            self.connectors.feedback = Some(("Enter a name and an address.".to_owned(), true));
+            cx.notify();
+            return;
+        }
+        let oauth = self.connectors.custom_oauth;
+        let inputs = [
+            self.connectors.name_input.clone(),
+            self.connectors.url_input.clone(),
+        ];
+        let window = window.window_handle();
+        self.connector_action(
+            cx,
+            Method::POST,
+            "/api/mcp/servers".to_owned(),
+            json!({ "name": name, "url": url, "oauth": oauth }),
+            (!oauth).then(|| format!("Added {name}.")),
+            move |view, cx| {
+                view.connectors.custom_open = false;
+                let _ = window.update(cx, |_, window, cx| {
+                    for input in inputs {
+                        input.update(cx, |input, cx| input.set_value("", window, cx));
+                    }
+                });
+                if oauth {
+                    view.sign_in_connector(name, cx);
+                }
+            },
+        );
+    }
+
+    /// Opens the browser to sign in to `name`; the answer comes back to this computer.
+    fn sign_in_connector(&mut self, name: String, cx: &mut Context<Self>) {
+        let Some(api) = self.app_state.read(cx).api.clone() else {
+            return;
+        };
+        self.connectors.cancel_sign_in();
+        self.connectors.busy = true;
+        self.connectors.feedback = None;
+        let path = format!("/api/mcp/servers/{}/sign-in", segment(&name));
+        self.spawn_api(
+            cx,
+            async move {
+                let listener = LoopbackRedirect::bind().await?;
+                let started: Value = api
+                    .post_json(
+                        &path,
+                        Some(&json!({ "redirect_uri": listener.redirect_uri() })),
+                    )
+                    .await?;
+                Ok::<_, ApiError>((listener, started))
+            },
+            move |view, result, cx| {
+                view.connectors.busy = false;
+                match result {
+                    Ok((listener, started)) => {
+                        let session = started.get("session_id").and_then(Value::as_str);
+                        let url = started.get("auth_url").and_then(Value::as_str);
+                        let (Some(session), Some(url)) = (session, url) else {
+                            view.connectors.feedback =
+                                Some(("The server sent no sign-in address.".to_owned(), true));
+                            return;
+                        };
+                        view.app_state.update(cx, |s, _| s.open_external_url(url));
+                        view.connectors.client_form = None;
+                        view.connectors.signing_in = Some(name.clone());
+                        view.wait_for_sign_in(name, listener, session.to_owned(), cx);
+                    }
+                    Err(err) if err.code.as_deref() == Some("oauth_client_required") => {
+                        let setup_url = view.connectors.setup_url_for(&name);
+                        view.connectors.client_form = Some(ClientForm {
+                            connector: name,
+                            setup_url,
+                        });
+                    }
+                    Err(err) => view.connectors.feedback = Some((err.message, true)),
+                }
+            },
+        );
+    }
+
+    fn wait_for_sign_in(
+        &mut self,
+        name: String,
+        listener: LoopbackRedirect,
+        session_id: String,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(api) = self.app_state.read(cx).api.clone() else {
+            return;
+        };
+        let (cancel_tx, cancel_rx) = oneshot::channel();
+        self.connectors.sign_in_cancel = Some(cancel_tx);
+        let path = format!("/api/mcp/servers/{}/sign-in/complete", segment(&name));
+        self.spawn_api(
+            cx,
+            async move {
+                let Some(redirect_url) = listener.wait(cancel_rx, SIGN_IN_TIMEOUT).await? else {
+                    return Ok(None);
+                };
+                let status: Value = api
+                    .post_json(
+                        &path,
+                        Some(&json!({ "session_id": session_id, "redirect_url": redirect_url })),
+                    )
+                    .await?;
+                Ok::<_, ApiError>(Some(status))
+            },
+            move |view, result, cx| {
+                if view.connectors.signing_in.as_deref() == Some(name.as_str()) {
+                    view.connectors.signing_in = None;
+                    view.connectors.sign_in_cancel = None;
+                }
+                match result {
+                    Ok(None) => {}
+                    Ok(Some(_)) => {
+                        let label = view
+                            .connectors
+                            .connector(&name)
+                            .map(|c| display_name(c, &view.connectors.presets))
+                            .unwrap_or_else(|| name.clone());
+                        view.connectors.feedback = Some((format!("Signed in to {label}."), false));
+                    }
+                    Err(err) => view.connectors.feedback = Some((err.message, true)),
+                }
+                view.refresh_connectors(cx);
+            },
+        );
+    }
+
+    fn save_client_and_sign_in(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(form) = self.connectors.client_form.as_ref() else {
+            return;
+        };
+        let name = form.connector.clone();
+        let pasted = self
+            .connectors
+            .client_input
+            .read(cx)
+            .value()
+            .trim()
+            .to_owned();
+        if pasted.is_empty() {
+            self.connectors.feedback = Some((
+                "Paste the client file or the client ID first.".to_owned(),
+                true,
+            ));
+            cx.notify();
+            return;
+        }
+        let body = if pasted.starts_with('{') {
+            json!({ "client_json": pasted })
+        } else {
+            json!({ "client_id": pasted })
+        };
+        let input = self.connectors.client_input.clone();
+        let window = window.window_handle();
+        self.connector_action(
+            cx,
+            Method::PUT,
+            format!("/api/mcp/servers/{}/oauth-client", segment(&name)),
+            body,
+            None,
+            move |view, cx| {
+                let _ = window.update(cx, |_, window, cx| {
+                    input.update(cx, |input, cx| input.set_value("", window, cx));
+                });
+                view.connectors.client_form = None;
+                view.sign_in_connector(name, cx);
+            },
+        );
+    }
+
+    fn sign_out_connector(&mut self, name: String, cx: &mut Context<Self>) {
+        self.connector_action(
+            cx,
+            Method::POST,
+            format!("/api/mcp/servers/{}/sign-out", segment(&name)),
+            json!({}),
+            Some("Signed out. The sign-in was revoked.".to_owned()),
+            |_, _| {},
+        );
+    }
+
+    fn remove_connector(&mut self, name: String, cx: &mut Context<Self>) {
+        self.connectors.confirm_remove = None;
+        self.connector_action(
+            cx,
+            Method::DELETE,
+            format!("/api/mcp/servers/{}", segment(&name)),
+            json!({}),
+            Some("Connector removed.".to_owned()),
+            |_, _| {},
+        );
+    }
+
+    fn set_connector_bot(&mut self, name: String, bot: String, on: bool, cx: &mut Context<Self>) {
+        let agents = self.app_state.read(cx).agents.clone();
+        let Some(connector) = self.connectors.connector(&name) else {
+            return;
+        };
+        let mut bots: Vec<String> = match &connector.bots {
+            Some(bots) => bots.clone(),
+            None => other_bots(&agents).iter().map(|a| a.id.clone()).collect(),
+        };
+        bots.retain(|b| *b != bot);
+        if on {
+            bots.push(bot);
+        }
+        self.connector_action(
+            cx,
+            Method::PATCH,
+            format!("/api/mcp/servers/{}", segment(&name)),
+            json!({ "bots": bots }),
+            None,
+            |_, _| {},
+        );
+    }
 }
 
-pub fn render_connectors_group(view: &SettingsView, rush: &RushTheme) -> AnyElement {
-    let rows: Vec<AnyElement> = match view.connectors.as_ref() {
-        None => vec![note_row("Loading connectors…", rush)],
+pub fn render_connectors_section(
+    view: &SettingsView,
+    rush: &RushTheme,
+    cx: &mut Context<SettingsView>,
+) -> AnyElement {
+    let mut root = v_flex()
+        .w_full()
+        .gap_6()
+        .child(page_header("Connectors", rush));
+    if let Some((message, is_error)) = view.connectors.feedback.as_ref() {
+        root = root.child(inline_feedback(message, *is_error, rush));
+    }
+    root.child(render_connector_list(view, rush, cx))
+        .child(render_add(view, rush, cx))
+        .into_any_element()
+}
+
+fn note(text: &str, rush: &RushTheme) -> AnyElement {
+    div()
+        .py_4()
+        .text_size(TYPE_MICRO)
+        .text_color(rush.text_muted)
+        .child(text.to_owned())
+        .into_any_element()
+}
+
+fn render_connector_list(
+    view: &SettingsView,
+    rush: &RushTheme,
+    cx: &mut Context<SettingsView>,
+) -> AnyElement {
+    let rows: Vec<AnyElement> = match view.connectors.list.as_ref() {
+        None => vec![note("Loading connectors…", rush)],
         Some(Err(err)) => vec![
             div()
                 .py_3()
                 .child(inline_feedback(err, true, rush))
                 .into_any_element(),
         ],
-        Some(Ok(list)) if list.is_empty() => vec![note_row("No MCP connectors configured.", rush)],
-        Some(Ok(list)) => list
-            .iter()
-            .map(|connector| {
-                // An unavailable connector says why; the others say how many tools they offer.
-                let detail = match &connector.state {
-                    ConnectorState::Error(message) if !message.trim().is_empty() => message.clone(),
-                    _ => connector.tools_label(),
-                };
-                settings_row(
-                    connector.name.clone(),
-                    None,
-                    Some(detail),
-                    [status_line(
-                        connector.state.tone(),
-                        connector.state.label(),
-                        None,
-                        false,
-                        rush,
-                    )],
-                    rush,
-                )
-                .into_any_element()
-            })
-            .collect(),
+        Some(Ok(list)) if list.is_empty() => vec![note(
+            "No connectors yet. Add Gmail or Google Drive below.",
+            rush,
+        )],
+        Some(Ok(list)) => {
+            let agents = view.app_state.read(cx).agents.clone();
+            let mut rows = Vec::new();
+            for (idx, connector) in list.iter().enumerate() {
+                rows.push(render_connector_row(
+                    view, idx, connector, &agents, rush, cx,
+                ));
+                if view.connectors.bots_open.as_deref() == Some(connector.name.as_str()) {
+                    rows.extend(render_bot_rows(view, idx, connector, &agents, rush, cx));
+                }
+                if view
+                    .connectors
+                    .client_form
+                    .as_ref()
+                    .is_some_and(|form| form.connector == connector.name)
+                {
+                    rows.push(render_client_form(view, rush, cx));
+                }
+            }
+            rows
+        }
     };
-    settings_group(Some("Connectors"), None, None, rows, rush).into_any_element()
+    settings_group(
+        Some("Connectors"),
+        None,
+        Some("A connector reaches Main and only the bots you turn on for it."),
+        rows,
+        rush,
+    )
+    .into_any_element()
 }
 
-fn note_row(text: &'static str, rush: &RushTheme) -> AnyElement {
-    div()
-        .py_4()
-        .text_size(TYPE_MICRO)
-        .text_color(rush.text_muted)
-        .child(text)
+fn render_connector_row(
+    view: &SettingsView,
+    idx: usize,
+    connector: &Connector,
+    agents: &[AgentSummary],
+    rush: &RushTheme,
+    cx: &mut Context<SettingsView>,
+) -> AnyElement {
+    let state = &view.connectors;
+    let busy = state.busy;
+    let name = connector.name.clone();
+    let signing_in = state.signing_in.as_deref() == Some(connector.name.as_str());
+    let confirming = state.confirm_remove.as_deref() == Some(connector.name.as_str());
+    let mut trailing: Vec<AnyElement> = Vec::new();
+    if signing_in {
+        trailing.push(
+            ghost_button(("connector-sign-in-cancel", idx))
+                .label("Cancel")
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.connectors.cancel_sign_in();
+                    cx.notify();
+                }))
+                .into_any_element(),
+        );
+    } else if confirming {
+        trailing.push(
+            ghost_button(("connector-remove-cancel", idx))
+                .label("Cancel")
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.connectors.confirm_remove = None;
+                    cx.notify();
+                }))
+                .into_any_element(),
+        );
+        let target = name.clone();
+        trailing.push(
+            destructive_button(("connector-remove-confirm", idx))
+                .label("Remove connector")
+                .disabled(busy)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.remove_connector(target.clone(), cx);
+                }))
+                .into_any_element(),
+        );
+    } else {
+        if connector.oauth && !connector.signed_in {
+            let target = name.clone();
+            trailing.push(
+                soft_button(("connector-sign-in", idx), cx, rush)
+                    .label("Sign in")
+                    .disabled(busy)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.sign_in_connector(target.clone(), cx);
+                    }))
+                    .into_any_element(),
+            );
+        }
+        let target = name.clone();
+        trailing.push(
+            action_icon(("connector-bots", idx), KitIcon::Users, "Choose bots")
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    let open = this.connectors.bots_open.as_deref() == Some(target.as_str());
+                    this.connectors.bots_open = (!open).then(|| target.clone());
+                    cx.notify();
+                }))
+                .into_any_element(),
+        );
+        if connector.oauth && connector.signed_in {
+            let target = name.clone();
+            trailing.push(
+                action_icon(("connector-sign-out", idx), KitIcon::LogOut, "Sign out")
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.sign_out_connector(target.clone(), cx);
+                    }))
+                    .into_any_element(),
+            );
+        }
+        let target = name.clone();
+        trailing.push(
+            action_icon(
+                ("connector-remove", idx),
+                KitIcon::Trash,
+                "Remove connector",
+            )
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.connectors.bots_open = None;
+                this.connectors.confirm_remove = Some(target.clone());
+                cx.notify();
+            }))
+            .into_any_element(),
+        );
+    }
+    let detail = if signing_in {
+        "Finish signing in in your browser.".to_owned()
+    } else if confirming {
+        if connector.signed_in {
+            "Remove? Its sign-in is revoked and its tools go away.".to_owned()
+        } else {
+            "Remove? Its tools go away.".to_owned()
+        }
+    } else {
+        match &connector.state {
+            ConnectorState::Error(message) if !message.trim().is_empty() => message.clone(),
+            ConnectorState::SignInRequired(_) => "Sign in to use it.".to_owned(),
+            ConnectorState::Connected => format!(
+                "{} · {}",
+                connector.tools_label(),
+                audience_label(connector.bots.as_deref(), agents)
+            ),
+            _ => audience_label(connector.bots.as_deref(), agents),
+        }
+    };
+    settings_row(
+        display_name(connector, &state.presets),
+        Some(status_line(
+            connector.state.tone(),
+            connector.state.label(),
+            None,
+            false,
+            rush,
+        )),
+        Some(detail),
+        trailing,
+        rush,
+    )
+    .into_any_element()
+}
+
+fn render_bot_rows(
+    view: &SettingsView,
+    idx: usize,
+    connector: &Connector,
+    agents: &[AgentSummary],
+    rush: &RushTheme,
+    cx: &mut Context<SettingsView>,
+) -> Vec<AnyElement> {
+    let busy = view.connectors.busy;
+    let mut rows = vec![
+        settings_row(
+            "Main",
+            None,
+            Some("Main can always use it.".to_owned()),
+            [Switch::new(("connector-bot-main", idx))
+                .checked(true)
+                .small()
+                .color(rush.accent)
+                .disabled(true)
+                .into_any_element()],
+            rush,
+        )
+        .into_any_element(),
+    ];
+    for (bot_idx, agent) in other_bots(agents).into_iter().enumerate() {
+        let (name, bot) = (connector.name.clone(), agent.id.clone());
+        rows.push(
+            settings_row(
+                agent.name.clone(),
+                None,
+                None,
+                [Switch::new(("connector-bot", idx * 1000 + bot_idx))
+                    .checked(connector.open_to(&agent.id))
+                    .small()
+                    .color(rush.accent)
+                    .disabled(busy)
+                    .on_change(cx.listener(move |this, checked: &bool, _, cx| {
+                        this.set_connector_bot(name.clone(), bot.clone(), *checked, cx);
+                    }))
+                    .into_any_element()],
+                rush,
+            )
+            .into_any_element(),
+        );
+    }
+    rows
+}
+
+fn render_client_form(
+    view: &SettingsView,
+    rush: &RushTheme,
+    cx: &mut Context<SettingsView>,
+) -> AnyElement {
+    let busy = view.connectors.busy;
+    let setup_url = view
+        .connectors
+        .client_form
+        .as_ref()
+        .and_then(|form| form.setup_url.clone());
+    let explain = if setup_url.is_some() {
+        "Google asks for an OAuth client of your own. Make one in Google Cloud (it opens set up for a desktop app), download its JSON file, and paste it here."
+    } else {
+        "This server does not register apps by itself. Paste the OAuth client ID (or client file) you made for RushDino there."
+    };
+    let mut actions = h_flex().w_full().items_center().justify_end().gap_2();
+    if let Some(url) = setup_url {
+        actions = actions.child(
+            ghost_button("connector-client-setup")
+                .label("Open Google Cloud")
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.app_state.update(cx, |s, _| s.open_external_url(&url));
+                })),
+        );
+    }
+    actions = actions
+        .child(
+            ghost_button("connector-client-cancel")
+                .label("Cancel")
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.connectors.client_form = None;
+                    cx.notify();
+                })),
+        )
+        .child(
+            soft_button("connector-client-save", cx, rush)
+                .label("Save and sign in")
+                .disabled(busy)
+                .on_click(
+                    cx.listener(|this, _, window, cx| this.save_client_and_sign_in(window, cx)),
+                ),
+        );
+    v_flex()
+        .w_full()
+        .py_2p5()
+        .gap_2()
+        .child(
+            div()
+                .text_size(TYPE_MICRO)
+                .text_color(rush.text_subtle)
+                .child(explain),
+        )
+        .child(field_area(&view.connectors.client_input))
+        .child(actions)
+        .into_any_element()
+}
+
+fn render_add(view: &SettingsView, rush: &RushTheme, cx: &mut Context<SettingsView>) -> AnyElement {
+    let busy = view.connectors.busy;
+    let taken: Vec<&str> = view
+        .connectors
+        .list
+        .as_ref()
+        .and_then(|list| list.as_ref().ok())
+        .map(|list| list.iter().map(|c| c.name.as_str()).collect())
+        .unwrap_or_default();
+    let mut rows: Vec<AnyElement> = view
+        .connectors
+        .presets
+        .iter()
+        .enumerate()
+        .filter(|(_, preset)| !taken.contains(&preset.name.as_str()))
+        .map(|(idx, preset)| {
+            let chosen = preset.clone();
+            settings_row(
+                preset.label.clone(),
+                None,
+                Some(preset.description.clone()),
+                [soft_button(("connector-add-preset", idx), cx, rush)
+                    .label(format!("Add {}", preset.label))
+                    .disabled(busy)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.add_preset(chosen.clone(), cx);
+                    }))
+                    .into_any_element()],
+                rush,
+            )
+            .into_any_element()
+        })
+        .collect();
+    if view.connectors.custom_open {
+        rows.push(render_custom_form(view, rush, cx));
+    } else {
+        rows.push(
+            settings_row(
+                "Other MCP server",
+                None,
+                Some("Any server that speaks MCP over HTTP.".to_owned()),
+                [ghost_button("connector-add-custom")
+                    .label("Add server")
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.connectors.custom_open = true;
+                        cx.notify();
+                    }))
+                    .into_any_element()],
+                rush,
+            )
+            .into_any_element(),
+        );
+    }
+    settings_group(Some("Add a connector"), None, None, rows, rush).into_any_element()
+}
+
+fn render_custom_form(
+    view: &SettingsView,
+    rush: &RushTheme,
+    cx: &mut Context<SettingsView>,
+) -> AnyElement {
+    let busy = view.connectors.busy;
+    v_flex()
+        .w_full()
+        .py_2p5()
+        .gap_2()
+        .child(field_control_sm(Input::new(&view.connectors.name_input)))
+        .child(field_control_sm(Input::new(&view.connectors.url_input)))
+        .child(
+            h_flex()
+                .w_full()
+                .items_center()
+                .justify_between()
+                .gap_3()
+                .child(
+                    h_flex()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            Switch::new("connector-custom-oauth")
+                                .checked(view.connectors.custom_oauth)
+                                .small()
+                                .color(rush.accent)
+                                .on_change(cx.listener(|this, checked: &bool, _, cx| {
+                                    this.connectors.custom_oauth = *checked;
+                                    cx.notify();
+                                })),
+                        )
+                        .child(
+                            div()
+                                .text_size(TYPE_MICRO)
+                                .text_color(rush.text_muted)
+                                .child("Sign in with OAuth"),
+                        ),
+                )
+                .child(
+                    h_flex()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            ghost_button("connector-custom-cancel")
+                                .label("Cancel")
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.connectors.custom_open = false;
+                                    cx.notify();
+                                })),
+                        )
+                        .child(
+                            soft_button("connector-custom-add", cx, rush)
+                                .label("Add server")
+                                .disabled(busy)
+                                .on_click(
+                                    cx.listener(|this, _, window, cx| this.add_custom(window, cx)),
+                                ),
+                        ),
+                ),
+        )
         .into_any_element()
 }
