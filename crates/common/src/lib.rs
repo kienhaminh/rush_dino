@@ -1,3 +1,7 @@
+// cargo hakari's workspace-hack only unifies dependency features; naming it here
+// keeps Cargo's unused_dependencies lint from flagging it.
+use rushdino_workspace_hack as _;
+
 pub mod asset_sync;
 pub mod config;
 pub mod connect_code;
