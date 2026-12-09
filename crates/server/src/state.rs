@@ -52,6 +52,8 @@ pub struct AppState {
     /// Desktops that sign with their own key, and the connect codes that register them.
     pub(crate) devices: Arc<crate::devices::DeviceRegistry>,
     pub(crate) uploads: Arc<crate::uploads::UploadRegistry>,
+    /// Coding agent CLI installs and sign-ins a desktop started on this machine.
+    pub(crate) cli_setup: Arc<crate::cli_setup::CliSetupRegistry>,
     /// Serializes operator-initiated release checks via `POST /api/version/check`.
     pub(crate) update_check_lock: Arc<tokio::sync::Mutex<()>>,
 }
@@ -106,6 +108,7 @@ impl AppState {
             pairing: Arc::new(PairingStore::default()),
             devices: cfg.devices,
             uploads: Arc::default(),
+            cli_setup: Arc::default(),
             update_check_lock: Arc::new(tokio::sync::Mutex::new(())),
         }
     }

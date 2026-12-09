@@ -480,6 +480,19 @@ api_routes! {
     "/api/providers/clis/refresh" {
         POST routes::providers::refresh_cli_providers => "Re-probe local provider CLIs and refresh their subscription quotas",
     }
+    "/api/providers/clis/:cli/install" {
+        POST routes::providers::cli_setup::install => "Install a coding agent CLI on the server's machine with its vendor's install script",
+    }
+    "/api/providers/clis/:cli/sign-in" {
+        POST routes::providers::cli_setup::sign_in => "Start a coding agent CLI's sign-in on the server's machine and read the page to open",
+    }
+    "/api/providers/clis/setup/:id" {
+        GET routes::providers::cli_setup::session => "Read how a CLI install or sign-in is going",
+        DELETE routes::providers::cli_setup::cancel => "Stop a CLI install or sign-in",
+    }
+    "/api/providers/clis/setup/:id/code" {
+        POST routes::providers::cli_setup::send_code [body crate::cli_setup::SendCodeBody] => "Pass the code a sign-in page showed to the CLI waiting for it",
+    }
     "/api/providers/:profile_id/connect-oauth/start" {
         POST routes::providers::connect_profile_oauth_start => "Start OAuth for a provider profile",
     }

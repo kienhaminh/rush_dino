@@ -39,6 +39,7 @@ A server on another machine (a VPS, Railway) cannot read this computer's paths, 
 - **Add files and drops upload into the Space.** The same pieces land in the chosen Space folder, with the Space's import rules (no links, no `.git`, at most 10,000 files and 4 GB per upload).
 - **Images, PDFs and audio come down to open.** Opening one downloads it to a temporary copy that opens in this computer's viewer; other kinds are never fetched or run. Show in Finder and Open in Finder are hidden.
 - **Link existing folder browses the server.** A dialog lists the server's folders (from its user's home), adds the one shown, or clones a git repository (`https://`, `ssh://` or `user@host:path`) into it and adds the clone. The clone runs on the server with its own git credentials, without prompts, hooks or submodules, for at most 10 minutes.
+- **Coding agent CLIs install and sign in on the server.** Settings › Providers lists the server's CLIs. A missing one has **Install on server**, which runs the vendor's own install script (`codex`, `claude`, `agy`, `opencode`) into the server's home (on Railway, the `/data` volume) for at most 10 minutes. Codex and Claude Code have **Sign in**: the server runs `codex login --device-auth` or `claude auth login --claudeai`, and an *On the server* card shows the page to open on this computer with Codex's one-time code, or a field for the code Claude's page shows, which goes back to the waiting CLI. A sign-in waits at most 15 minutes; Cancel stops it. Antigravity and OpenCode name the command to run in a terminal on the server.
 - **Settings says where the server runs.** General shows the server's name, system, platform (Railway or Docker) and version, and how the app reaches it (Tailscale for a `*.ts.net` address, else private network); the Developer panel's host numbers are titled *Server activity*.
 
 Why: the app and the server are separate machines once the server lives in the cloud; sending bytes through the signed API keeps every rule of the local setup (one operator, signed requests, no public port) without a file-sharing side channel.
@@ -150,6 +151,8 @@ Related: [Display feed](chat.md#display-feed).
 | `crates/desktop/src/client/credential.rs` | Operator secret and device-key signing, and their keychain form |
 | `crates/desktop/src/client/pairing.rs` | Connect codes, pairing and moving old profiles to a device key |
 | `crates/desktop/src/client/discovery.rs` | Finding RushDino servers on the tailnet |
+| `crates/desktop/src/views/settings/cli_setup.rs` | Installing and signing in to a server's coding agent CLIs from Settings › Providers |
+| `crates/server/src/cli_setup.rs` | Running vendor install scripts and CLI sign-ins on the server's machine |
 | `crates/desktop/src/models` | Client-side models and rules for each screen |
 | `crates/desktop/src/theme.rs` | Design tokens |
 | `crates/desktop/src/app_menu.rs` | The macOS menus and shortcuts |

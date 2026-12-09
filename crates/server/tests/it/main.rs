@@ -15,6 +15,7 @@ mod brain;
 mod bundled_skills;
 mod capabilities;
 mod cli_providers;
+mod cli_setup;
 #[cfg(target_os = "macos")]
 mod codex_images;
 mod config_concurrency;

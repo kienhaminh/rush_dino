@@ -692,6 +692,11 @@ fn scenes() -> Vec<Scene> {
         scene("settings_general", setup_settings_general, true),
         scene("settings_providers", setup_settings_providers, true),
         scene(
+            "settings_providers_server_sign_in",
+            setup_settings_providers_server_sign_in,
+            false,
+        ),
+        scene(
             "settings_general_devmode",
             setup_settings_general_devmode,
             true,
@@ -2140,6 +2145,46 @@ fn setup_settings_providers(state: &mut AppState) {
     });
     settings_snapshot::set(Some(SettingsFixture {
         cli_providers: Some(Ok(cli_providers_fixture())),
+        ..Default::default()
+    }));
+}
+
+/// Settings › Providers on a server elsewhere: Codex waits for its one-time code, Claude Code is
+/// not installed there yet.
+fn setup_settings_providers_server_sign_in(state: &mut AppState) {
+    setup_settings_providers(state);
+    state.active_server = Some(ActiveServerInfo {
+        profile_id: Some("remote-1".to_owned()),
+        name: "Railway Studio".to_owned(),
+        kind: ServerKind::Remote,
+        api_url: Some("https://rushdino-cloud.tailnet.ts.net".to_owned()),
+        from_env: false,
+    });
+    let mut clis = cli_providers_fixture();
+    for cli in &mut clis {
+        match cli.id.as_str() {
+            "codex" => {
+                cli.auth_state = "needs_login".to_owned();
+                cli.models.clear();
+            }
+            "claude" => {
+                cli.auth_state = "not_installed".to_owned();
+                cli.installed = false;
+                cli.path = None;
+            }
+            _ => {}
+        }
+    }
+    settings_snapshot::set(Some(SettingsFixture {
+        cli_providers: Some(Ok(clis)),
+        cli_setup: Some((
+            serde_json::json!({
+                "id": "s1", "cli": "codex", "kind": "sign_in", "state": "waiting",
+                "url": "https://auth.openai.com/codex/device", "code": "WXYZ-12345",
+                "asksForCode": false
+            }),
+            "OpenAI Codex".to_owned(),
+        )),
         ..Default::default()
     }));
 }
