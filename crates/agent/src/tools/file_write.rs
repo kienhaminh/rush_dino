@@ -29,6 +29,8 @@ pub struct FileWriteTool {
     states: Arc<FileStateStore>,
     /// Set in the app so a write in another bot's work area carries a heads-up.
     pool: Option<Arc<sqlx::SqlitePool>>,
+    /// Relative paths of a bot without a workspace of its own start in the `work` folder.
+    start_in_work: bool,
 }
 
 impl FileWriteTool {
@@ -37,6 +39,26 @@ impl FileWriteTool {
             workspace,
             states,
             pool: None,
+            start_in_work: false,
+        }
+    }
+
+    /// Resolves relative paths from the workspace's `work` folder when the turn has no
+    /// workspace of its own (`rushdino_common::init::WORK_DIR`).
+    pub fn starting_in_work(mut self) -> Self {
+        self.start_in_work = true;
+        self
+    }
+
+    /// Where relative paths start and the root they must stay under.
+    fn base_and_root(&self, ctx: &ToolContext) -> (PathBuf, PathBuf) {
+        match &ctx.workspace_override {
+            Some(workspace) => (workspace.clone(), workspace.clone()),
+            None if self.start_in_work => (
+                rushdino_common::init::work_dir(&self.workspace),
+                self.workspace.clone(),
+            ),
+            None => (self.workspace.clone(), self.workspace.clone()),
         }
     }
 
@@ -67,14 +89,16 @@ impl FileWriteTool {
     }
 }
 
-fn resolve_write_target(workspace: &Path, path_str: &str) -> Result<PathBuf> {
+/// The file `path_str` names: relative to `base`, and under `workspace` either way.
+fn resolve_write_target(workspace: &Path, base: &Path, path_str: &str) -> Result<PathBuf> {
     let canonical_workspace = workspace.canonicalize().map_err(AppError::Io)?;
+    let canonical_base = base.canonicalize().map_err(AppError::Io)?;
     let input_path = Path::new(path_str);
 
     let mut target = if input_path.is_absolute() {
         PathBuf::new()
     } else {
-        canonical_workspace.clone()
+        canonical_base
     };
 
     for component in input_path.components() {
@@ -166,12 +190,9 @@ impl TypedTool for FileWriteTool {
     }
 
     async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Self::Output> {
-        let effective_workspace = ctx
-            .workspace_override
-            .clone()
-            .unwrap_or_else(|| self.workspace.clone());
+        let (base, effective_workspace) = self.base_and_root(ctx);
 
-        let target = resolve_write_target(&effective_workspace, &args.path)?;
+        let target = resolve_write_target(&effective_workspace, &base, &args.path)?;
         file_edit_ops::protect_runtime_config(&target, &self.workspace)?;
 
         // Checked last, after any approval wait, so the target is judged as it is when written.

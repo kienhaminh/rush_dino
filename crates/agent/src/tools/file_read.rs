@@ -56,15 +56,19 @@ impl FileReadTool {
     }
 }
 
-/// The root a relative `read` path resolves from: the agent's workspace when the
-/// file exists there, so it reads what `edit` and `write` would change, else the
-/// home, so memory and Documents paths do not shift with the workspace.
+/// The root a relative `read` path resolves from: where `edit` and `write` start (the agent's
+/// workspace, or the home's `work` folder without one) when the file exists there, so it reads
+/// what they would change, else the home, so memory and Documents paths do not shift with it.
 pub(crate) fn read_root(ctx: &ToolContext, home: &Path, relative: &str) -> PathBuf {
-    ctx.workspace_override
-        .as_ref()
-        .filter(|workspace| workspace.join(relative).exists())
-        .cloned()
-        .unwrap_or_else(|| home.to_path_buf())
+    let start = ctx
+        .workspace_override
+        .clone()
+        .unwrap_or_else(|| home.join(rushdino_common::init::WORK_DIR));
+    if start.join(relative).exists() {
+        start
+    } else {
+        home.to_path_buf()
+    }
 }
 
 #[async_trait]

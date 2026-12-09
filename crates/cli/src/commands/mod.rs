@@ -4,6 +4,7 @@ pub mod channels;
 pub mod config;
 pub mod configure;
 pub mod doctor;
+pub mod doctor_remote;
 pub mod downgrade;
 pub mod health;
 pub mod images;

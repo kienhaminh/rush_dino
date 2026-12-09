@@ -1648,3 +1648,55 @@ async fn retired_space_skills_leave_bots_skill_lists() {
     assert_eq!(skills("plain").await.as_deref(), Some("cli-delegation"));
     assert_eq!(skills("none").await, None);
 }
+
+#[tokio::test]
+async fn pending_migrations_are_copied_aside_and_old_copies_pruned() {
+    let home = tempfile::tempdir().unwrap();
+    let path = home.path().join("data.db");
+    let pool = open_and_migrate_with(&path, true).await.unwrap();
+    // Up to date: nothing to copy.
+    assert!(backup_before_pending_migrations(&pool, &path)
+        .await
+        .unwrap()
+        .is_none());
+
+    for stamp in ["20200101000000", "20200102000000", "20200103000000"] {
+        std::fs::write(
+            home.path().join(format!("data.db.pre-migrate-{stamp}")),
+            b"old",
+        )
+        .unwrap();
+    }
+    sqlx::query(
+        "DELETE FROM _sqlx_migrations WHERE version = (SELECT MAX(version) FROM _sqlx_migrations)",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let backup = backup_before_pending_migrations(&pool, &path)
+        .await
+        .unwrap()
+        .expect("a pending migration takes a copy");
+
+    let copy = init_pool(&backup).await.unwrap();
+    let tables: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table'")
+        .fetch_one(&copy)
+        .await
+        .unwrap();
+    assert!(tables > 0, "the copy holds the schema");
+
+    let mut left: Vec<String> = std::fs::read_dir(home.path())
+        .unwrap()
+        .flatten()
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .filter(|name| {
+            name.starts_with("data.db.pre-migrate-")
+                && !name.ends_with("-wal")
+                && !name.ends_with("-shm")
+        })
+        .collect();
+    left.sort();
+    assert_eq!(left.len(), 3, "{left:?}");
+    assert!(!left.contains(&"data.db.pre-migrate-20200101000000".to_owned()));
+    assert_eq!(backup.file_name().unwrap().to_string_lossy(), left[2]);
+}

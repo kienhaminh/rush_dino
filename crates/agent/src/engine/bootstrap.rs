@@ -104,9 +104,10 @@ pub fn system_prompt_params(
     main_bot: Option<&AgentTemplate>,
     agents: &[AgentTemplate],
 ) -> SystemPromptParams {
+    // A bot without a workspace of its own starts in the home's `work` folder.
     bot_system_prompt_params(
         &config.system_prompt,
-        home_dir,
+        &home_dir.join(rushdino_common::init::WORK_DIR),
         skills,
         tool_defs,
         main_bot,

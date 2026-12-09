@@ -9,7 +9,8 @@ use serde_json::json;
 #[test]
 fn rejects_relative_traversal_outside_workspace() {
     let workspace = tempdir().unwrap();
-    let err = resolve_write_target(workspace.path(), "../escape.txt").unwrap_err();
+    let err =
+        resolve_write_target(workspace.path(), workspace.path(), "../escape.txt").unwrap_err();
     assert!(format!("{err}").contains("path traversal attempt detected"));
 }
 
@@ -51,7 +52,7 @@ fn rejects_symlink_inside_workspace_that_escapes_it() {
     std::fs::create_dir(&outside).unwrap();
     symlink(&outside, workspace.join("escape")).unwrap();
 
-    let err = resolve_write_target(&workspace, "escape/file.txt").unwrap_err();
+    let err = resolve_write_target(&workspace, &workspace, "escape/file.txt").unwrap_err();
     assert!(format!("{err}").contains("not under an allowed root"));
 }
 
@@ -62,6 +63,6 @@ fn rejects_dangling_symlink_target() {
     std::fs::create_dir(&workspace).unwrap();
     symlink(root.path().join("missing.txt"), workspace.join("dangling")).unwrap();
 
-    let err = resolve_write_target(&workspace, "dangling").unwrap_err();
+    let err = resolve_write_target(&workspace, &workspace, "dangling").unwrap_err();
     assert!(format!("{err}").contains("dangling symlink"));
 }

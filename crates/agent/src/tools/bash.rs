@@ -39,7 +39,8 @@ pub struct ShellExecTool {
 }
 
 impl ShellExecTool {
-    /// `home` is the runtime home, the workspace of an agent that has none of its own.
+    /// `home` is the runtime home; an agent with no workspace of its own starts in its `work`
+    /// folder.
     pub fn new(timeout_secs: u64, broker: SharedShellExecutor, home: PathBuf) -> Self {
         Self {
             timeout_secs,
@@ -214,7 +215,7 @@ impl TypedTool for ShellExecTool {
         let workspace = ctx
             .workspace_override
             .clone()
-            .unwrap_or_else(|| self.home.clone());
+            .unwrap_or_else(|| rushdino_common::init::work_dir(&self.home));
 
         guard_sensitive_file(&args.command)?;
         let request = ShellExecRequest {

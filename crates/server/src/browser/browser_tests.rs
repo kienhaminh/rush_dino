@@ -101,8 +101,10 @@ fn rig(answer: Option<&'static str>, configure: impl FnOnce(&mut BrowserConfig))
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
+    // The default mode differs by platform (headless on Linux); these tests pin Chrome.
     let mut config = BrowserConfig {
         binary: Some(binary),
+        mode: BrowserMode::Chrome,
         ..BrowserConfig::default()
     };
     configure(&mut config);

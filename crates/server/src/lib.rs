@@ -208,6 +208,9 @@ async fn run_server_with_state(
     let credentials = Arc::new(credentials);
 
     let pool = Arc::new(db::open_and_migrate(&config.db_path).await?);
+    // Logs once whether bot shells get the Landlock guard, so a host that blocks it shows.
+    #[cfg(target_os = "linux")]
+    tokio::task::spawn_blocking(rushdino_security::landlock_guard::available);
 
     let addr = format!("{}:{}", config.host, config.port);
     let listener = TcpListener::bind(&addr).await?;

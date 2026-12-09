@@ -151,16 +151,26 @@ impl Default for LocalClisConfig {
     }
 }
 
-/// Which browser the `browser` tool drives.
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+/// Which browser the `browser` tool drives. The default is `chrome` on macOS and Windows and
+/// `headless` on Linux, where RushDino runs as a server with no desktop Chrome to attach to.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum BrowserMode {
     /// The operator's own running Chrome (144 or newer, with remote debugging turned on at
     /// `chrome://inspect/#remote-debugging`): no second browser, each bot works in its own tab.
-    #[default]
     Chrome,
     /// A separate headless browser, for a server with no desktop Chrome to attach to.
     Headless,
+}
+
+impl Default for BrowserMode {
+    fn default() -> Self {
+        if cfg!(target_os = "linux") {
+            Self::Headless
+        } else {
+            Self::Chrome
+        }
+    }
 }
 
 /// The `browser` tool: bots drive a browser through agent-browser, one tab per bot.

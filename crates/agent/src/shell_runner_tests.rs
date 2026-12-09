@@ -107,16 +107,65 @@ async fn noisy_command_output_is_bounded_and_preserves_head_and_tail() {
     );
 }
 
-// Failure case: a platform without the OS guard runs something other than a plain `sh -c`.
-#[cfg(all(unix, not(target_os = "macos")))]
-#[test]
-fn without_the_os_guard_a_bot_shell_is_plain_sh() {
+// Failure cases: on Linux a bot shell reads the operator's credentials or the database, a guard
+// that cannot be built lets the command run unguarded, or the guard stops ordinary work below the
+// home. Landlock cannot let a command add entries right inside the runtime home (it holds the
+// private files), so ordinary work happens in a folder below it.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_bot_shell_on_linux_cannot_read_the_runtime_secrets() {
+    if !rushdino_security::landlock_guard::available() {
+        eprintln!("Landlock is unavailable here; skipping");
+        return;
+    }
     let home = tempfile::tempdir().expect("runtime home");
-    let command = super::guarded_shell("echo hi", Some(home.path())).expect("shell");
-    let command = command.as_std();
-    assert_eq!(command.get_program(), "/bin/sh");
-    let args: Vec<_> = command.get_args().collect();
-    assert_eq!(args, ["-c", "echo hi"]);
+    let home = home.path().canonicalize().expect("real home");
+    std::fs::write(
+        home.join("credentials.toml"),
+        "api_secret = \"SECRET_MARKER\"",
+    )
+    .unwrap();
+    std::fs::write(home.join("data.db"), "DB_MARKER").unwrap();
+    std::fs::create_dir(home.join("work")).unwrap();
+    std::fs::write(home.join("work/notes.md"), "NOTES_MARKER").unwrap();
+    let work = home.join("work");
+
+    let secret = run_shell(
+        "cat ../credentials.toml ../data.db",
+        &work,
+        Duration::from_secs(10),
+        Some(&home),
+    )
+    .await
+    .expect("shell");
+    assert!(
+        !secret.stdout.contains("SECRET_MARKER"),
+        "{}",
+        secret.stdout
+    );
+    assert!(!secret.stdout.contains("DB_MARKER"), "{}", secret.stdout);
+    assert_ne!(secret.status, "exit status: 0");
+
+    let notes = run_shell(
+        "cat notes.md && echo made > made.txt && cat made.txt",
+        &work,
+        Duration::from_secs(10),
+        Some(&home),
+    )
+    .await
+    .expect("shell");
+    assert_eq!(notes.status, "exit status: 0", "{}", notes.stderr);
+    assert!(notes.stdout.contains("NOTES_MARKER"));
+    assert!(notes.stdout.contains("made"));
+
+    let unguarded = run_shell(
+        "true",
+        &work,
+        Duration::from_secs(10),
+        Some(std::path::Path::new("/")),
+    )
+    .await;
+    assert!(unguarded.is_err(), "a guard for / must refuse the command");
 }
 
 // Failure cases: a bot shell reads the operator's credentials or the database, a guard that

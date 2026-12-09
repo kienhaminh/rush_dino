@@ -46,6 +46,8 @@ pub struct FileEditTool {
     states: Arc<FileStateStore>,
     /// Set in the app so a write in another bot's work area carries a heads-up.
     pool: Option<Arc<sqlx::SqlitePool>>,
+    /// Relative paths of a bot without a workspace of its own start in the `work` folder.
+    start_in_work: bool,
 }
 
 impl FileEditTool {
@@ -54,6 +56,26 @@ impl FileEditTool {
             workspace,
             states,
             pool: None,
+            start_in_work: false,
+        }
+    }
+
+    /// Resolves relative paths from the workspace's `work` folder when the turn has no
+    /// workspace of its own (`rushdino_common::init::WORK_DIR`).
+    pub fn starting_in_work(mut self) -> Self {
+        self.start_in_work = true;
+        self
+    }
+
+    /// Where relative paths start and the root they must stay under.
+    fn base_and_root(&self, ctx: &ToolContext) -> (PathBuf, PathBuf) {
+        match &ctx.workspace_override {
+            Some(workspace) => (workspace.clone(), workspace.clone()),
+            None if self.start_in_work => (
+                rushdino_common::init::work_dir(&self.workspace),
+                self.workspace.clone(),
+            ),
+            None => (self.workspace.clone(), self.workspace.clone()),
         }
     }
 
@@ -142,15 +164,12 @@ impl TypedTool for FileEditTool {
     async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Self::Output> {
         let edits = resolve_edits(args.edits, args.old_text, args.new_text, args.replace_all)?;
 
-        let effective_workspace = ctx
-            .workspace_override
-            .clone()
-            .unwrap_or_else(|| self.workspace.clone());
+        let (base, effective_workspace) = self.base_and_root(ctx);
 
         let raw = if std::path::Path::new(&args.path).is_absolute() {
             PathBuf::from(&args.path)
         } else {
-            effective_workspace.join(&args.path)
+            base.join(&args.path)
         };
 
         let target = validate_path(&raw, std::slice::from_ref(&effective_workspace))

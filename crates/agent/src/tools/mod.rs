@@ -109,14 +109,16 @@ impl ToolContributor for BuiltinToolContributor {
             )),
             Arc::new(
                 FileWriteTool::new(self.home_dir.clone(), self.file_states.clone())
+                    .starting_in_work()
                     .with_pool(self.pool.clone()),
             ),
             Arc::new(
                 FileEditTool::new(self.home_dir.clone(), self.file_states.clone())
+                    .starting_in_work()
                     .with_pool(self.pool.clone()),
             ),
-            Arc::new(GlobSearchTool::new(self.home_dir.clone())),
-            Arc::new(GrepSearchTool::new(self.home_dir.clone())),
+            Arc::new(GlobSearchTool::new(self.home_dir.clone()).starting_in_work()),
+            Arc::new(GrepSearchTool::new(self.home_dir.clone()).starting_in_work()),
             Arc::new(
                 ShellExecTool::new(
                     self.tool_timeout_secs,
