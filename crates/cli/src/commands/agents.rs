@@ -27,7 +27,7 @@ pub enum AgentsAction {
     },
     /// Persist a new or edited teammate on this machine
     Create(Box<CreateAgentArgs>),
-    /// Update an existing bot (rename, edit prompt, tools, skills, model, or settings)
+    /// Update an existing bot (rename, edit prompt, skills, model, or settings)
     #[command(aliases = ["edit", "rename"])]
     Update(Box<UpdateAgentArgs>),
     /// Assign work to a named teammate
@@ -61,8 +61,6 @@ pub struct CreateAgentArgs {
     pub rules: Option<String>,
     #[arg(long)]
     pub icon: Option<String>,
-    #[arg(long)]
-    pub tools: Option<String>,
     /// Installed skills to attach, comma-separated
     #[arg(long)]
     pub skills: Option<String>,
@@ -101,8 +99,6 @@ pub struct UpdateAgentArgs {
     pub rules: Option<String>,
     #[arg(long)]
     pub skills: Option<String>,
-    #[arg(long)]
-    pub tools: Option<String>,
     #[arg(long)]
     pub icon: Option<String>,
     #[arg(long)]
@@ -162,7 +158,6 @@ pub async fn run(args: AgentsArgs) -> Result<()> {
                 prompt,
                 rules,
                 icon,
-                tools,
                 skills,
                 temperament,
                 profile,
@@ -189,9 +184,6 @@ pub async fn run(args: AgentsArgs) -> Result<()> {
             }
             if let Some(icon) = icon {
                 body["icon"] = json!(icon);
-            }
-            if let Some(tools) = tools {
-                body["tools"] = json!(tools);
             }
             if let Some(profile) = profile {
                 body["profileId"] = json!(profile);
@@ -223,7 +215,6 @@ pub async fn run(args: AgentsArgs) -> Result<()> {
                 system_prompt,
                 rules,
                 skills,
-                tools,
                 icon,
                 color,
                 claim_tags,
@@ -241,7 +232,6 @@ pub async fn run(args: AgentsArgs) -> Result<()> {
                 ("systemPrompt", system_prompt),
                 ("rules", rules),
                 ("skills", skills),
-                ("tools", tools),
                 ("icon", icon),
                 ("color", color),
                 ("claimTags", claim_tags),

@@ -233,8 +233,6 @@ async fn domain_commands_drive_skills_config_and_runs() {
         "probe",
         "--description",
         "probe",
-        "--tools",
-        "read, bash",
         "--json"
     ]);
     call!(&[
@@ -244,8 +242,6 @@ async fn domain_commands_drive_skills_config_and_runs() {
         "sender",
         "--description",
         "sender",
-        "--tools",
-        "read, bash",
         "--json"
     ]);
     // `agent get` reads SQLite `bots` for both peer bots and `main`.
