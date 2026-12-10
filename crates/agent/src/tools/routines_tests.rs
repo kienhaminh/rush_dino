@@ -1,7 +1,9 @@
 use super::*;
+use crate::caller::Turn;
 use crate::{
     agent_manager::AgentTemplate, runtime_context::ToolExecutionContext, tool_contract::Tool,
 };
+use rushdino_common::{error::RefusalKind, AppError};
 use serde_json::Value;
 
 async fn setup_routines_tool() -> (

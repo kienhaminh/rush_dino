@@ -1,20 +1,16 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use chrono::Utc;
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::json;
 use sqlx::SqlitePool;
 
-use rushdino_common::{error::RefusalKind, AppError, Result};
+use rushdino_common::Result;
 
-use super::require_non_empty;
 use crate::{
-    agent_loops::{AgentLoop, AgentLoopStore, CreateAgentLoopInput, UpdateAgentLoopInput},
-    agent_manager::{AgentManager, MAIN_BOT_ID},
-    caller::{Caller, Turn},
-    team_ops::normalize_agent_name,
+    agent_loops::{AgentLoopStore, BotRoutines, NewRoutine, UpdateAgentLoopInput},
+    agent_manager::AgentManager,
     tool_contract::{ToolCategory, ToolContext, ToolMetadata, TypedTool},
 };
 
@@ -74,29 +70,6 @@ impl RoutinesTool {
             agent_manager,
         }
     }
-
-    async fn load_checked(&self, id: &str, actor_id: &str, is_main: bool) -> Result<AgentLoop> {
-        let existing = self
-            .store
-            .get(id)
-            .await?
-            .ok_or_else(|| AppError::NotFound(format!("unknown routine: {id}")))?;
-        if !is_main && existing.agent_id != actor_id {
-            return Err(forbidden(
-                "routine_not_yours",
-                "peer bots may only manage their own routines",
-            ));
-        }
-        Ok(existing)
-    }
-}
-
-fn forbidden(code: &'static str, message: impl Into<String>) -> AppError {
-    AppError::Refused {
-        kind: RefusalKind::Forbidden,
-        code,
-        message: message.into(),
-    }
 }
 
 #[async_trait]
@@ -125,102 +98,36 @@ impl TypedTool for RoutinesTool {
     }
 
     async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Self::Output> {
-        let actor_id = normalize_agent_name(ctx.actor_or_main());
-        let actor_id = if actor_id.is_empty() {
-            MAIN_BOT_ID.to_owned()
-        } else {
-            actor_id
-        };
-        let in_channel = crate::channel_turn::channel_of_context(ctx).is_some();
-        let is_main = Caller::from_context(ctx)
-            .as_ref()
-            .is_some_and(Caller::is_main)
-            && !in_channel;
-        let is_mutating = matches!(
-            args.action,
-            RoutineAction::Create | RoutineAction::Update | RoutineAction::Delete
-        );
-
-        if ctx.turn == Turn::Background && is_mutating {
-            return Err(forbidden(
-                "background_turn_read_only",
-                "routines cannot be modified in read-only background turns",
-            ));
-        }
-        if in_channel && is_mutating {
-            return Err(forbidden(
-                "channel_turn_forbidden",
-                "a turn from an outside channel cannot create, update, or delete routines",
-            ));
-        }
-
-        let now = Utc::now();
-        match args.action {
+        let routines = BotRoutines::for_turn(&self.store, &self.agent_manager, ctx);
+        Ok(match args.action {
             RoutineAction::List => {
-                let requested = args
-                    .agent_id
-                    .as_deref()
-                    .map(normalize_agent_name)
-                    .filter(|s| !s.is_empty());
-                let filter = if is_main { requested } else { Some(actor_id) };
-                let items = self.store.list(filter.as_deref()).await?;
-                Ok(json!({ "items": items }).to_string())
+                let items = routines.list(args.agent_id.as_deref()).await?;
+                json!({ "items": items })
             }
-            RoutineAction::Get => {
-                let id = require_non_empty(args.id, "id")?;
-                let item = self.load_checked(&id, &actor_id, is_main).await?;
-                Ok(json!(item).to_string())
-            }
+            RoutineAction::Get => json!(routines.get(args.id).await?),
             RoutineAction::ListRuns => {
-                let id = require_non_empty(args.id, "id")?;
-                let _ = self.load_checked(&id, &actor_id, is_main).await?;
-                let limit = args.limit.unwrap_or(20);
-                let items = self.store.list_runs(&id, limit).await?;
-                Ok(json!({ "items": items }).to_string())
+                let items = routines.list_runs(args.id, args.limit).await?;
+                json!({ "items": items })
             }
-            RoutineAction::Create => {
-                let requested = args
-                    .agent_id
-                    .as_deref()
-                    .map(normalize_agent_name)
-                    .filter(|s| !s.is_empty());
-                let target_agent = match requested {
-                    Some(id) if !is_main && id != actor_id => {
-                        return Err(forbidden(
-                            "routine_not_yours",
-                            "peer bots may only create routines for themselves",
-                        ));
-                    }
-                    Some(id) => id,
-                    None => actor_id,
-                };
-                let created = self
-                    .store
-                    .create(
-                        &self.agent_manager,
-                        CreateAgentLoopInput {
-                            agent_id: target_agent,
-                            name: require_non_empty(args.name, "name")?,
-                            prompt: require_non_empty(args.prompt, "prompt")?,
-                            interval_secs: args.interval_secs.flatten(),
-                            cron_expr: args.cron_expr.flatten(),
-                            enabled: args.enabled,
-                            model_tier: args.model_tier.flatten(),
-                            timezone: args.timezone.flatten(),
-                            quiet_if_empty: args.quiet_if_empty,
-                        },
-                        now,
-                    )
-                    .await?;
-                Ok(json!(created).to_string())
-            }
-            RoutineAction::Update => {
-                let id = require_non_empty(args.id, "id")?;
-                let _ = self.load_checked(&id, &actor_id, is_main).await?;
-                let updated = self
-                    .store
+            RoutineAction::Create => json!(
+                routines
+                    .create(NewRoutine {
+                        agent_id: args.agent_id,
+                        name: args.name,
+                        prompt: args.prompt,
+                        interval_secs: args.interval_secs.flatten(),
+                        cron_expr: args.cron_expr.flatten(),
+                        enabled: args.enabled,
+                        model_tier: args.model_tier.flatten(),
+                        timezone: args.timezone.flatten(),
+                        quiet_if_empty: args.quiet_if_empty,
+                    })
+                    .await?
+            ),
+            RoutineAction::Update => json!(
+                routines
                     .update(
-                        &id,
+                        args.id,
                         UpdateAgentLoopInput {
                             name: args.name,
                             prompt: args.prompt,
@@ -231,18 +138,15 @@ impl TypedTool for RoutinesTool {
                             timezone: args.timezone,
                             quiet_if_empty: args.quiet_if_empty,
                         },
-                        now,
                     )
-                    .await?;
-                Ok(json!(updated).to_string())
-            }
+                    .await?
+            ),
             RoutineAction::Delete => {
-                let id = require_non_empty(args.id, "id")?;
-                let _ = self.load_checked(&id, &actor_id, is_main).await?;
-                self.store.delete(&id).await?;
-                Ok(json!({ "deleted": true, "id": id }).to_string())
+                let id = routines.delete(args.id).await?;
+                json!({ "deleted": true, "id": id })
             }
         }
+        .to_string())
     }
 }
 

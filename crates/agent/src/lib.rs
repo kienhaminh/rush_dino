@@ -12,6 +12,7 @@ mod background_scope;
 pub mod bot_greeting;
 mod bot_identity;
 mod bot_messages;
+mod bot_self;
 mod bot_tasks;
 pub mod caller;
 mod channel_discussion;
