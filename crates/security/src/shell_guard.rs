@@ -11,7 +11,7 @@ use crate::confinement::sbpl_string;
 
 /// Runtime-home entries that hold credentials or runtime state. No bot tool reads or writes
 /// them; the in-process file tools refuse the same names.
-pub const RUNTIME_PRIVATE: [&str; 7] = [
+pub const RUNTIME_PRIVATE: [&str; 8] = [
     "credentials.toml",
     "data.db",
     "data.db-wal",
@@ -21,6 +21,9 @@ pub const RUNTIME_PRIVATE: [&str; 7] = [
     // The managed launcher's update state: staged binaries, receipts, markers and full
     // database copies. Only the operator and the launcher touch it.
     "updates",
+    // State bundles: exports, staged imports and the state an import replaced, secrets and
+    // database included.
+    "state-transfer",
 ];
 
 /// Runtime-home entries a bot's shell must not reach at all beyond [`RUNTIME_PRIVATE`]: the

@@ -395,6 +395,50 @@ async fn historical_migrator(pool: &SqlitePool) -> Result<Option<sqlx::migrate::
     }))
 }
 
+/// The newest migration this build has: a database that ran a newer one came from a newer
+/// version, which this one cannot open.
+pub fn latest_schema_version() -> i64 {
+    MIGRATOR
+        .iter()
+        .map(|migration| migration.version)
+        .max()
+        .unwrap_or(BASELINE_VERSION)
+}
+
+/// Brings a copy of a database (a state bundle's) to the current schema, keeping its data, and
+/// leaves it as one file. Unlike [`open_and_migrate`] it never starts a new database: a copy
+/// older than the legacy history, or from a newer version, is refused.
+pub async fn migrate_copy(db_path: &Path) -> Result<()> {
+    let pool = init_pool(db_path).await?;
+    let result = migrate_copy_with(&pool).await;
+    if result.is_ok() {
+        sqlx::query("PRAGMA wal_checkpoint(TRUNCATE)")
+            .execute(&pool)
+            .await?;
+    }
+    pool.close().await;
+    result
+}
+
+async fn migrate_copy_with(pool: &SqlitePool) -> Result<()> {
+    if !migrations_tracked(pool).await? || predates_baseline(pool).await? {
+        return Err(crate::AppError::Validation(
+            "the database is older than this version can upgrade".into(),
+        ));
+    }
+    let newest: Option<i64> =
+        sqlx::query_scalar("SELECT MAX(version) FROM _sqlx_migrations WHERE success = 1")
+            .fetch_one(pool)
+            .await?;
+    if newest.is_some_and(|newest| newest > latest_schema_version()) {
+        return Err(crate::AppError::Validation(format!(
+            "the database comes from a newer RushDino (schema {}); update this server first",
+            newest.unwrap_or_default()
+        )));
+    }
+    run_migrations(pool).await
+}
+
 /// Set to `1` in the server container image. A container has no launcher to copy the database
 /// aside before a new version migrates it, so the server keeps that copy itself.
 pub const BACKUP_BEFORE_MIGRATIONS_ENV: &str = "RUSHDINO_BACKUP_BEFORE_MIGRATIONS";

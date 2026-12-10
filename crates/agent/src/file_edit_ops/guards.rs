@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use rushdino_common::{AppError, Result};
 
 /// The same names the OS guard on bot shells hides (`rushdino_security::shell_guard`).
-const PROTECTED_READ_STATE: [&str; 7] = rushdino_security::shell_guard::RUNTIME_PRIVATE;
+const PROTECTED_READ_STATE: [&str; 8] = rushdino_security::shell_guard::RUNTIME_PRIVATE;
 
 /// Files holding private credentials: `read` refuses them, so `edit` and
 /// `write` need no prior read and never echo their content. An env template a
@@ -83,9 +83,14 @@ pub(crate) fn protect_runtime_config(path: &Path, runtime_home: &Path) -> Result
     let home = runtime_home
         .canonicalize()
         .unwrap_or_else(|_| runtime_home.to_path_buf());
-    if is_update_state(path, &home) {
+    if is_operator_state(path, &home, "updates") {
         return Err(AppError::Validation(
             "the managed launcher's update state is operator-owned".to_owned(),
+        ));
+    }
+    if is_operator_state(path, &home, "state-transfer") {
+        return Err(AppError::Validation(
+            "state bundles and backups are operator-owned".to_owned(),
         ));
     }
     for name in [
@@ -109,15 +114,16 @@ pub(crate) fn protect_runtime_config(path: &Path, runtime_home: &Path) -> Result
     Ok(())
 }
 
-/// Whether `path` is inside the runtime home's `updates/` directory, by any spelling.
-fn is_update_state(path: &Path, home: &Path) -> bool {
-    let updates = home.join("updates");
-    if path.starts_with(&updates) {
+/// Whether `path` is inside the runtime home's folder `name` (`updates/`, `state-transfer/`),
+/// by any spelling.
+fn is_operator_state(path: &Path, home: &Path, name: &str) -> bool {
+    let folder = home.join(name);
+    if path.starts_with(&folder) {
         return true;
     }
     let resolved = resolve_with_existing_ancestor(path);
-    let updates = resolve_with_existing_ancestor(&updates);
-    resolved.starts_with(updates)
+    let folder = resolve_with_existing_ancestor(&folder);
+    resolved.starts_with(folder)
 }
 
 #[cfg(unix)]

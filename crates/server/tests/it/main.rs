@@ -77,6 +77,7 @@ mod service_metrics;
 mod session_reset;
 mod space_cursors;
 mod space_file_fence;
+mod state_transfer;
 mod streamed_reply;
 mod subscription_metrics;
 mod system_smoke;

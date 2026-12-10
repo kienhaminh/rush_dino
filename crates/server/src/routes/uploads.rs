@@ -39,6 +39,11 @@ pub async fn write_piece(
 }
 
 pub async fn finish(State(state): State<AppState>, Path(id): Path<String>) -> Result<Json<Value>> {
+    if state.uploads.is_state_import(&id).await? {
+        return Err(rushdino_common::AppError::Validation(
+            "a state bundle upload is finished by POST /api/state/imports".into(),
+        ));
+    }
     let finished = state.uploads.finish(&id).await?;
     let placed = match finished.target {
         Target::Chat => {
@@ -47,6 +52,9 @@ pub async fn finish(State(state): State<AppState>, Path(id): Path<String>) -> Re
                 .await
                 .map(|paths| json!({ "paths": paths }))
         }
+        Target::StateImport => Err(rushdino_common::AppError::Validation(
+            "a state bundle upload is finished by POST /api/state/imports".into(),
+        )),
         Target::Space { id, parent } => state
             .space_store()
             .import_staged(&id, &parent, finished.staged)
