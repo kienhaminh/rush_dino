@@ -1,6 +1,7 @@
 //! `rushdino state`: move this server's whole state to another one. `export` writes an
 //! encrypted bundle, `import --replace` stages one to replace this server's state at its next
-//! start (the running server restarts for it), `undo` brings back the state an import replaced.
+//! start (the running server restarts for it) and `import --merge` one to add what this server
+//! lacks, `undo` brings back the state an import changed.
 //! The work itself lives in `rushdino_server::state_transfer`.
 use std::{
     io::IsTerminal,
@@ -11,7 +12,9 @@ use clap::{Args, Subcommand};
 use colored::Colorize;
 use reqwest::Method;
 use rushdino_common::{db, AppConfig, AppError, Result};
-use rushdino_server::state_transfer::{self, BundleKey, ExportOptions, LinkedMode, Manifest};
+use rushdino_server::state_transfer::{
+    self, BundleKey, ExportOptions, ImportMode, ImportTarget, LinkedMode, Manifest,
+};
 use serde_json::json;
 
 use crate::api_client::ApiClient;
@@ -51,18 +54,22 @@ pub enum StateCommand {
         #[arg(long)]
         json: bool,
     },
-    /// Replace this server's state with a bundle's; the current state is kept for `undo`
+    /// Replace this server's state with a bundle's, or merge the bundle into it; the current
+    /// state is kept for `undo`
     Import {
         /// The bundle
         file: PathBuf,
-        /// Replace everything this server has (the only mode for now)
-        #[arg(long, required = true)]
+        /// Replace everything this server has
+        #[arg(long, required_unless_present = "merge", conflicts_with = "merge")]
         replace: bool,
+        /// Add what this server lacks; nothing it has changes
+        #[arg(long)]
+        merge: bool,
         /// Skip the confirmation
         #[arg(long)]
         yes: bool,
     },
-    /// Bring back the state the last import (or undo) replaced
+    /// Bring back the state from before the last import, merge or undo
     Undo {
         /// Skip the confirmation
         #[arg(long)]
@@ -96,7 +103,16 @@ pub async fn run(args: StateArgs) -> Result<()> {
             .await
         }
         StateCommand::Inspect { file, json } => inspect(&file, json),
-        StateCommand::Import { file, yes, .. } => import(&file, yes).await,
+        StateCommand::Import {
+            file, merge, yes, ..
+        } => {
+            let mode = if merge {
+                ImportMode::Merge
+            } else {
+                ImportMode::Replace
+            };
+            import(&file, mode, yes).await
+        }
         StateCommand::Undo { yes } => undo(yes).await,
         StateCommand::Status { json } => status(json),
     }
@@ -224,8 +240,9 @@ async fn export(
     print_manifest(&manifest);
     println!(
         "\nThis copy keeps Telegram and routines off, so this server goes on running them. On \
-         the other server: {}",
-        format!("rushdino state import {} --replace", out.display()).bold()
+         the other server: {} (or {} to add it to what that server has)",
+        format!("rushdino state import {} --replace", out.display()).bold(),
+        "--merge".bold()
     );
     Ok(())
 }
@@ -297,7 +314,7 @@ fn size(bytes: u64) -> String {
     }
 }
 
-async fn import(file: &Path, yes: bool) -> Result<()> {
+async fn import(file: &Path, mode: ImportMode, yes: bool) -> Result<()> {
     let config = AppConfig::load()?;
     let home = home(&config)?;
     let manifest = state_transfer::inspect(file)?;
@@ -311,13 +328,26 @@ async fn import(file: &Path, yes: bool) -> Result<()> {
     println!("{}", "This bundle:".bold());
     print_manifest(&manifest);
     super::confirm_destructive(
-        "Replace everything on this server with it? What it has now is kept, and `rushdino \
-         state undo` brings it back.",
+        match mode {
+            ImportMode::Replace => {
+                "Replace everything on this server with it? What it has now is kept, and \
+                 `rushdino state undo` brings it back."
+            }
+            ImportMode::Merge => {
+                "Merge it into this server? It adds what this server lacks and changes nothing \
+                 it has; `rushdino state undo` takes the merge back out."
+            }
+        },
         yes,
     )?;
     let key = BundleKey::Passphrase(passphrase(false)?);
     println!("Checking and unpacking…");
-    let staged = state_transfer::stage_import(&home, file, key).await?;
+    let target = ImportTarget {
+        home: &home,
+        database: &config.db_path,
+        mode,
+    };
+    let staged = state_transfer::stage_import(target, file, key).await?;
     println!("{} The bundle checked out.", "✔".green());
     for note in &staged.notes {
         println!("  {} {note}", "•".dimmed());
@@ -329,8 +359,8 @@ async fn undo(yes: bool) -> Result<()> {
     let config = AppConfig::load()?;
     let home = home(&config)?;
     super::confirm_destructive(
-        "Bring back the state from before the last import? What this server has now is kept the \
-         same way.",
+        "Bring back the state from before the last import or merge? What this server has now is \
+         kept the same way.",
         yes,
     )?;
     let backup = state_transfer::stage_undo(&home)?;
@@ -387,10 +417,10 @@ fn status(raw: bool) -> Result<()> {
     match last {
         None => println!("No import has been applied on this server."),
         Some(last) => {
-            let what = if last.kind == "undo" {
-                "Undo"
-            } else {
-                "Import"
+            let what = match last.kind.as_str() {
+                "undo" => "Undo",
+                "merge" => "Merge",
+                _ => "Import",
             };
             if last.ok {
                 println!("{} {what} applied at {}.", "✔".green(), last.at);
@@ -410,7 +440,7 @@ fn status(raw: bool) -> Result<()> {
             }
             if let Some(backup) = last.backup.filter(|_| last.ok) {
                 println!(
-                    "  The state it replaced is kept ({backup}); {} brings it back.",
+                    "  The state from before it is kept ({backup}); {} brings it back.",
                     "rushdino state undo".bold()
                 );
             }

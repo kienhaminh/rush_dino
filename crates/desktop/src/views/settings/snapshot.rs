@@ -46,6 +46,7 @@ pub struct MoveDataFixture {
     pub servers: Vec<TransferServer>,
     pub linked: Vec<LinkedSpace>,
     pub hand_over: bool,
+    pub merge: bool,
     pub shown: MoveDataShown,
 }
 

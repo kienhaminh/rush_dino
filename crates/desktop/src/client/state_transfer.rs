@@ -169,6 +169,9 @@ pub struct MoveOptions {
     pub hand_over: bool,
     /// What to do with each linked Space, by id.
     pub linked: BTreeMap<String, LinkedMode>,
+    /// The target adds what it lacks and keeps all it has, rather than taking the source's
+    /// data in place of its own.
+    pub merge: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -383,8 +386,8 @@ impl ApiClient {
     }
 }
 
-/// Moves `source`'s state onto `target`, replacing the target's data (the target backs it up
-/// first). Calls `progress` as it goes.
+/// Moves `source`'s state onto `target`, replacing the target's data or merging into it (the
+/// target backs its data up first either way). Calls `progress` as it goes.
 pub async fn move_state(
     source: &ApiClient,
     target: &ApiClient,
@@ -425,11 +428,15 @@ pub async fn move_state(
         .await?;
     let export_route = format!("/api/state/exports/{}", ApiClient::path_segment(&export.id));
 
+    let import = json!({
+        "key": key,
+        "mode": if options.merge { "merge" } else { "replace" },
+    });
     let carried = carry(
         source,
         target,
         &export,
-        &key,
+        &import,
         applied_before.as_deref(),
         target_name,
         progress,
@@ -485,11 +492,12 @@ fn unreachable_server(name: &str, error: ApiError) -> MoveFailure {
 }
 
 /// Waits for the export, carries it to the target and waits until the target applied it.
+/// `import` is the import's request without its upload.
 async fn carry(
     source: &ApiClient,
     target: &ApiClient,
     export: &Job,
-    key: &str,
+    import: &Value,
     applied_before: Option<&str>,
     target_name: &str,
     progress: &(dyn Fn(Progress) + Send + Sync),
@@ -533,12 +541,9 @@ async fn carry(
     drop(carried);
 
     progress(Progress::at(Step::Applying));
-    let started: Result<Job, ApiError> = target
-        .post_json(
-            "/api/state/imports",
-            Some(&json!({ "uploadId": upload_id, "key": key })),
-        )
-        .await;
+    let mut body = import.clone();
+    body["uploadId"] = json!(upload_id);
+    let started: Result<Job, ApiError> = target.post_json("/api/state/imports", Some(&body)).await;
     let import = match started {
         Ok(import) => import,
         Err(error) => {
