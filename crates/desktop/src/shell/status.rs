@@ -6,7 +6,7 @@ use gpui_component::{Icon, IconName, Sizable, h_flex, spinner::Spinner, tooltip:
 use gpui_kit_assets::IconName as KitIcon;
 
 use crate::client::state_transfer::HandOverState;
-use crate::state::{AppState, ServerStatus};
+use crate::state::{AppState, NavSection, ServerStatus, SettingsSectionKind};
 use crate::theme::{
     ActiveRushTheme, RADIUS_LG, TYPE_MICRO, TYPE_SECONDARY, action_icon, secondary_button,
 };
@@ -34,6 +34,8 @@ pub fn render_status_banner(app_state: &Entity<AppState>, cx: &App) -> Option<An
         ApiError(&'a str),
         /// Chat attachments still going up to a server elsewhere.
         Sending,
+        /// The server has no subscription or signed-in coding CLI to chat with (a fresh install).
+        NeedsProvider,
         /// This server's outside work stopped for a move: done (to the named server) or not.
         HandedOver(Option<&'a str>),
     }
@@ -44,6 +46,7 @@ pub fn render_status_banner(app_state: &Entity<AppState>, cx: &App) -> Option<An
         Reconnect,
         Refresh,
         Resume,
+        OpenProviders,
     }
 
     let kind = match &state.server_status {
@@ -58,6 +61,11 @@ pub fn render_status_banner(app_state: &Entity<AppState>, cx: &App) -> Option<An
                 BannerKind::ApiError(err)
             } else if state.sending_files > 0 {
                 BannerKind::Sending
+            } else if state.needs_model_provider()
+                && !(state.active_section == NavSection::Settings
+                    && state.active_settings_section == SettingsSectionKind::Providers)
+            {
+                BannerKind::NeedsProvider
             } else {
                 let hand_over = state.hand_over.as_ref()?;
                 BannerKind::HandedOver(match hand_over.state {
@@ -73,7 +81,7 @@ pub fn render_status_banner(app_state: &Entity<AppState>, cx: &App) -> Option<An
     let can_switch_server = matches!(kind, BannerKind::Error(_) | BannerKind::Stopped);
     let is_starting = matches!(kind, BannerKind::Starting | BannerKind::Sending);
     let is_api_error = matches!(kind, BannerKind::ApiError(_));
-    let is_note = matches!(kind, BannerKind::HandedOver(_));
+    let is_note = matches!(kind, BannerKind::HandedOver(_) | BannerKind::NeedsProvider);
     let (tone, label, raw, action): (_, String, _, Option<(&str, CardAction)>) = match kind {
         BannerKind::Starting => (rush.icon, "Connecting to the server…".into(), None, None),
         BannerKind::Error(err) => (
@@ -105,6 +113,12 @@ pub fn render_status_banner(app_state: &Entity<AppState>, cx: &App) -> Option<An
             "Sending attachments to the server…".into(),
             None,
             None,
+        ),
+        BannerKind::NeedsProvider => (
+            rush.icon,
+            "Connect a model to chat".into(),
+            Some("Sign in to OpenAI or Anthropic, or to a coding CLI like Claude Code or Codex."),
+            Some(("Connect provider", CardAction::OpenProviders)),
         ),
         BannerKind::HandedOver(target) => (
             rush.icon,
@@ -201,6 +215,9 @@ pub fn render_status_banner(app_state: &Entity<AppState>, cx: &App) -> Option<An
                                 }
                                 CardAction::Reconnect => s.retry_connect(cx),
                                 CardAction::Resume => s.resume_hand_over(cx),
+                                CardAction::OpenProviders => {
+                                    s.navigate_settings(SettingsSectionKind::Providers, cx)
+                                }
                             });
                         }),
                 )
