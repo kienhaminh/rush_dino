@@ -984,9 +984,13 @@ async fn context_backup_restores_exact_bytes_and_keeps_post_backup_withdrawals()
     let bundle = export(&home, &key, ExportOptions::default()).await;
     // A fresh runtime gets the pinned bytes.
     let dest = Server::new();
-    stage_import(&dest.home, &bundle, BundleKey::Raw(key))
-        .await
-        .unwrap();
+    stage_import(
+        dest.import(ImportMode::Replace),
+        &bundle,
+        BundleKey::Raw(key),
+    )
+    .await
+    .unwrap();
     apply_pending(&dest.home, &dest.db()).await.unwrap();
     let pool = dest.pool().await;
     assert_eq!(
@@ -999,9 +1003,13 @@ async fn context_backup_restores_exact_bytes_and_keeps_post_backup_withdrawals()
     );
     pool.close().await;
     // On the same server a later withdrawal must survive restoring the older bundle.
-    stage_import(&dest.home, &bundle, BundleKey::Raw(key))
-        .await
-        .unwrap();
+    stage_import(
+        dest.import(ImportMode::Replace),
+        &bundle,
+        BundleKey::Raw(key),
+    )
+    .await
+    .unwrap();
     let pool = dest.pool().await;
     sqlx::query(
         "UPDATE context_handoff_source_grants SET revoked_at=CURRENT_TIMESTAMP WHERE id='review'",
@@ -1042,8 +1050,12 @@ async fn context_backup_restores_exact_bytes_and_keeps_post_backup_withdrawals()
         .unwrap();
     pool.close().await;
     let corrupt = export(&home, &key, ExportOptions::default()).await;
-    assert!(stage_import(&dest.home, &corrupt, BundleKey::Raw(key))
-        .await
-        .is_err());
+    assert!(stage_import(
+        dest.import(ImportMode::Replace),
+        &corrupt,
+        BundleKey::Raw(key)
+    )
+    .await
+    .is_err());
     assert!(!is_pending(&dest.home));
 }
