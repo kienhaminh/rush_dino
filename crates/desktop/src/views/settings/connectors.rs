@@ -8,7 +8,7 @@
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, App, AppContext as _, Context, ElementId, Entity, FontWeight,
+    Anchor, AnyElement, App, AppContext as _, Context, ElementId, Entity, FontWeight,
     InteractiveElement as _, IntoElement, ParentElement, StatefulInteractiveElement as _, Styled,
     Subscription, Window, div, px,
 };
@@ -966,13 +966,15 @@ fn connector_row(
     let view_entity = cx.entity();
     let target = connector.name.clone();
     let can_sign_out = connector.oauth && connector.signed_in;
+    let danger = rush.danger;
     actions.push(
         action_icon(
             ("connector-more", idx),
             KitIcon::Ellipsis,
             format!("More for {title}"),
         )
-        .dropdown_menu(move |menu, _, _| {
+        // Opens leftward from the ⋯, so the menu stays over its own column.
+        .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
             let mut menu = menu.min_w(px(160.0));
             if can_sign_out {
                 let (entity, name) = (view_entity.clone(), target.clone());
@@ -983,7 +985,10 @@ fn connector_row(
             }
             let (entity, name) = (view_entity.clone(), target.clone());
             menu.item(
-                PopupMenuItem::new("Remove connector").on_click(move |_, _, cx| {
+                PopupMenuItem::element(move |_, _| {
+                    div().text_color(danger).child("Remove connector")
+                })
+                .on_click(move |_, _, cx| {
                     let name = name.clone();
                     entity.update(cx, |this, cx| {
                         this.connectors.panel = None;
