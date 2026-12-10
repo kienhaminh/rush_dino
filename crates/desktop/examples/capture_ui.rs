@@ -710,8 +710,8 @@ fn scenes() -> Vec<Scene> {
         ),
         scene("settings_connectors", setup_settings_connectors, true),
         scene(
-            "settings_connectors_gmail",
-            setup_settings_connectors_gmail,
+            "settings_connectors_remove_gmail",
+            setup_settings_connectors_remove_gmail,
             true,
         ),
         scene(
@@ -2722,15 +2722,15 @@ fn setup_settings_connectors_many(state: &mut AppState) {
     }));
 }
 
-/// Gmail chosen: its sign-out and removal under the list.
-fn setup_settings_connectors_gmail(state: &mut AppState) {
+/// Remove on Gmail's menu: the confirmation under Your connectors.
+fn setup_settings_connectors_remove_gmail(state: &mut AppState) {
     setup_settings_general(state);
     state.active_settings_section = SettingsSectionKind::Connectors;
     settings_snapshot::set(Some(SettingsFixture {
         config: Some(settings_config_fixture()),
         connectors: Some(Ok(connectors_fixture())),
         connector_presets: Some(connector_presets_fixture()),
-        connector_panel: Some(ConnectorPanel::Connector("gmail".to_owned())),
+        connector_removing: Some("gmail".to_owned()),
         ..Default::default()
     }));
 }

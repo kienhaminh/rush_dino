@@ -17,8 +17,10 @@ pub struct SettingsFixture {
     pub connectors: Option<Result<Value, String>>,
     /// Raw `/api/mcp/presets` body.
     pub connector_presets: Option<Value>,
-    /// What Settings › Connectors shows under its grid.
+    /// What Settings › Connectors shows under Available.
     pub connector_panel: Option<ConnectorPanel>,
+    /// The connector whose removal waits to be confirmed.
+    pub connector_removing: Option<String>,
     /// Seeded `/api/providers/clis` result for `capture_ui`.
     pub cli_providers: Option<Result<Vec<CliProviderStatus>, String>>,
     /// Seeded `/api/version/status` snapshot for `capture_ui`.

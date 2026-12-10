@@ -1,6 +1,6 @@
 //! Settings › Connectors: two compact lists, each row the service's logo, its name and one line.
-//! Your connectors (`GET /api/mcp/status`) show their state, and choosing one opens its
-//! sign-in and removal under the list. Available ones (`GET /api/mcp/presets`, grouped into
+//! Your connectors (`GET /api/mcp/status`) show their state, a Sign in button when one is
+//! needed and a ⋯ menu (Sign out, Remove connector). Available ones (`GET /api/mcp/presets`, grouped into
 //! packages such as Gmail) carry a + to add them. A search field shows once the lists grow.
 //! Connected tools are available to every bot. A sign-in comes back to a loopback address on
 //! this computer, and the desktop passes it on to the server, which may run elsewhere.
@@ -15,6 +15,7 @@ use gpui::{
 use gpui_component::{
     Disableable as _, Icon, Sizable as _, h_flex,
     input::{Input, InputEvent, InputState, TextareaState},
+    menu::{DropdownMenu as _, PopupMenuItem},
     switch::Switch,
     v_flex,
 };
@@ -285,11 +286,10 @@ pub fn row_detail(connector: &Connector, signing_in: bool) -> String {
     connector_detail(connector, signing_in).unwrap_or_else(|| connector.state.label().to_owned())
 }
 
-/// The panel under a list: what its chosen row offers.
+/// The panel under Available: what its chosen row offers. Your connectors get a panel only
+/// while a removal waits to be confirmed or an OAuth client is asked for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Panel {
-    /// Sign-in and removal of the added connector of this name.
-    Connector(String),
     /// The ways to add the package of this name.
     Package(String),
     /// The form that adds a server by its address.
@@ -522,7 +522,7 @@ impl SettingsView {
             json!({ "name": preset.name, "url": preset.url, "oauth": true, "scopes": preset.scopes }),
             None,
             move |view, cx| {
-                view.connectors.panel = Some(Panel::Connector(name.clone()));
+                view.connectors.panel = None;
                 if needs_client {
                     view.connectors.client_form = Some(ClientForm {
                         connector: name,
@@ -563,7 +563,7 @@ impl SettingsView {
             json!({ "name": name, "url": url, "oauth": oauth }),
             (!oauth).then(|| format!("Added {name}.")),
             move |view, cx| {
-                view.connectors.panel = Some(Panel::Connector(name.clone()));
+                view.connectors.panel = None;
                 let _ = window.update(cx, |_, window, cx| {
                     for input in inputs {
                         input.update(cx, |input, cx| input.set_value("", window, cx));
@@ -615,7 +615,6 @@ impl SettingsView {
                     }
                     Err(err) if err.code.as_deref() == Some("oauth_client_required") => {
                         let setup_url = view.connectors.setup_url_for(&name);
-                        view.connectors.panel = Some(Panel::Connector(name.clone()));
                         view.connectors.client_form = Some(ClientForm {
                             connector: name,
                             setup_url,
@@ -739,11 +738,7 @@ impl SettingsView {
             path,
             json!({}),
             Some("Connector removed.".to_owned()),
-            move |view, _| {
-                if view.connectors.panel == Some(Panel::Connector(name)) {
-                    view.connectors.panel = None;
-                }
-            },
+            |_, _| {},
         );
     }
 }
@@ -868,9 +863,7 @@ fn render_lists(
         .map(|(idx, connector)| connector_row(view, idx, connector, rush, cx))
         .collect();
     if !added.is_empty() {
-        let panel = matches!(state.panel, Some(Panel::Connector(_)))
-            .then(|| render_panel(view, rush, cx))
-            .flatten();
+        let panel = render_connector_panel(view, rush, cx);
         sections.push(section("Your connectors", added, panel, rush));
     }
 
@@ -929,6 +922,14 @@ fn section(
         .into_any_element()
 }
 
+/// The connector a removal or an OAuth client form is open for.
+fn connector_in_panel(state: &ConnectorsState) -> Option<&str> {
+    state.confirm_remove.as_deref().or(state
+        .client_form
+        .as_ref()
+        .map(|form| form.connector.as_str()))
+}
+
 fn connector_row(
     view: &SettingsView,
     idx: usize,
@@ -939,27 +940,71 @@ fn connector_row(
     let state = &view.connectors;
     let title = shown_name(connector, &state.presets);
     let signing_in = state.signing_in.as_deref() == Some(connector.name.as_str());
-    let panel = Panel::Connector(connector.name.clone());
-    let chosen = panel.clone();
-    let manage = action_icon(
-        ("connector-manage", idx),
-        KitIcon::Ellipsis,
-        format!("Manage {title}"),
-    )
-    .on_click(cx.listener(move |this, _, _, cx| {
-        this.connectors.toggle(chosen.clone());
-        cx.notify();
-    }));
+    let mut actions: Vec<AnyElement> = Vec::new();
+    if signing_in {
+        actions.push(
+            ghost_button(("connector-sign-in-cancel", idx))
+                .label("Cancel")
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.connectors.cancel_sign_in();
+                    cx.notify();
+                }))
+                .into_any_element(),
+        );
+    } else if connector.oauth && !connector.signed_in {
+        let target = connector.name.clone();
+        actions.push(
+            soft_button(("connector-sign-in", idx), cx, rush)
+                .label("Sign in")
+                .disabled(state.busy)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.sign_in_connector(target.clone(), cx);
+                }))
+                .into_any_element(),
+        );
+    }
+    let view_entity = cx.entity();
+    let target = connector.name.clone();
+    let can_sign_out = connector.oauth && connector.signed_in;
+    actions.push(
+        action_icon(
+            ("connector-more", idx),
+            KitIcon::Ellipsis,
+            format!("More for {title}"),
+        )
+        .dropdown_menu(move |menu, _, _| {
+            let mut menu = menu.min_w(px(160.0));
+            if can_sign_out {
+                let (entity, name) = (view_entity.clone(), target.clone());
+                menu = menu.item(PopupMenuItem::new("Sign out").on_click(move |_, _, cx| {
+                    let name = name.clone();
+                    entity.update(cx, |this, cx| this.sign_out_connector(name, cx));
+                }));
+            }
+            let (entity, name) = (view_entity.clone(), target.clone());
+            menu.item(
+                PopupMenuItem::new("Remove connector").on_click(move |_, _, cx| {
+                    let name = name.clone();
+                    entity.update(cx, |this, cx| {
+                        this.connectors.panel = None;
+                        this.connectors.confirm_remove = Some(name);
+                        cx.notify();
+                    });
+                }),
+            )
+        })
+        .into_any_element(),
+    );
     RowView {
         id: ("connector-row", idx).into(),
         logo: connector_mark(connector, &state.presets, ROW_LOGO, rush, cx),
         tone: Some(connector.state.tone()),
         detail: row_detail(connector, signing_in),
         title,
-        action: manage.into_any_element(),
-        selected: state.panel.as_ref() == Some(&panel),
+        actions,
+        selected: connector_in_panel(state) == Some(connector.name.as_str()),
     }
-    .render(panel, rush, cx)
+    .render(None, rush, cx)
 }
 
 fn package_row(
@@ -993,10 +1038,10 @@ fn package_row(
         tone: None,
         detail: package.description.clone(),
         title: package.label.clone(),
-        action: add.into_any_element(),
+        actions: vec![add.into_any_element()],
         selected: state.panel.as_ref() == Some(&panel),
     }
-    .render(panel, rush, cx)
+    .render(Some(panel), rush, cx)
 }
 
 fn custom_row(view: &SettingsView, rush: &RushTheme, cx: &mut Context<SettingsView>) -> AnyElement {
@@ -1012,10 +1057,10 @@ fn custom_row(view: &SettingsView, rush: &RushTheme, cx: &mut Context<SettingsVi
         tone: None,
         detail: CUSTOM_DETAIL.to_owned(),
         title: CUSTOM_TITLE.to_owned(),
-        action: add.into_any_element(),
+        actions: vec![add.into_any_element()],
         selected: view.connectors.panel == Some(Panel::Custom),
     }
-    .render(Panel::Custom, rush, cx)
+    .render(Some(Panel::Custom), rush, cx)
 }
 
 /// The logo of the service a connector was made from, else the first letter of its name.
@@ -1069,8 +1114,8 @@ fn state_dot(tone: DotTone, rush: &RushTheme) -> AnyElement {
 }
 
 /// One row of a list: the logo, the name with one line under it (an added connector's state,
-/// else what it does), and an action at the end. Choosing the row opens its panel under the
-/// list.
+/// else what it does), and actions at the end. Choosing an Available row opens its panel
+/// under the list; an added connector's row is only its actions.
 struct RowView {
     id: ElementId,
     logo: AnyElement,
@@ -1078,26 +1123,25 @@ struct RowView {
     /// The dot before the line, for an added connector.
     tone: Option<DotTone>,
     detail: String,
-    action: AnyElement,
+    actions: Vec<AnyElement>,
     selected: bool,
 }
 
 impl RowView {
-    fn render(self, panel: Panel, rush: &RushTheme, cx: &mut Context<SettingsView>) -> AnyElement {
+    fn render(
+        self,
+        panel: Option<Panel>,
+        rush: &RushTheme,
+        cx: &mut Context<SettingsView>,
+    ) -> AnyElement {
         let accent = rush.accent;
         let rest = if self.selected {
             rush.selection
         } else {
             gpui::transparent_black()
         };
-        let hover = if self.selected {
-            rush.selection
-        } else {
-            rush.item
-        };
-        h_flex()
+        let mut row = h_flex()
             .id(self.id)
-            .tab_index(0)
             .min_w_0()
             .h(px(ROW_HEIGHT))
             .px(px(ROW_INSET))
@@ -1106,15 +1150,24 @@ impl RowView {
             .rounded(RADIUS_MD)
             .border_1()
             .border_color(gpui::transparent_black())
-            .focus_visible(move |s| s.border_color(accent))
-            .bg(rest)
-            .hover(move |s| s.bg(hover))
-            .cursor_pointer()
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.connectors.toggle(panel.clone());
-                cx.notify();
-            }))
-            .child(self.logo)
+            .bg(rest);
+        if let Some(panel) = panel {
+            let hover = if self.selected {
+                rush.selection
+            } else {
+                rush.item
+            };
+            row = row
+                .tab_index(0)
+                .focus_visible(move |s| s.border_color(accent))
+                .hover(move |s| s.bg(hover))
+                .cursor_pointer()
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.connectors.toggle(panel.clone());
+                    cx.notify();
+                }));
+        }
+        row.child(self.logo)
             .child(
                 v_flex()
                     .flex_1()
@@ -1147,7 +1200,13 @@ impl RowView {
                             ),
                     ),
             )
-            .child(self.action)
+            .child(
+                h_flex()
+                    .flex_shrink_0()
+                    .items_center()
+                    .gap_1()
+                    .children(self.actions),
+            )
             .into_any_element()
     }
 }
@@ -1158,11 +1217,6 @@ fn render_panel(
     cx: &mut Context<SettingsView>,
 ) -> Option<AnyElement> {
     let parts = match view.connectors.panel.as_ref()? {
-        Panel::Connector(name) => {
-            let list = view.connectors.list.as_ref()?.as_ref().ok()?;
-            let (idx, connector) = list.iter().enumerate().find(|(_, c)| c.name == *name)?;
-            render_manage(view, idx, connector, rush, cx)
-        }
         Panel::Package(name) => {
             let package = packages(&view.connectors.presets)
                 .into_iter()
@@ -1266,130 +1320,65 @@ fn render_package(
         .collect()
 }
 
-/// What a connector's panel says under its address: what it waits for, what went wrong in
-/// full, or that it is signed in. The tool count is on its row already.
-pub fn panel_detail(connector: &Connector, signing_in: bool) -> Option<String> {
-    match &connector.state {
-        ConnectorState::Connected if !signing_in => {
-            (connector.oauth && connector.signed_in).then(|| "Signed in.".to_owned())
-        }
-        _ => connector_detail(connector, signing_in),
-    }
-}
-
-/// Sign-in and removal of an added connector, and its OAuth client when one is asked for.
-fn render_manage(
+/// The panel under Your connectors: the confirmation of a removal, or the OAuth client a
+/// sign-in asks for.
+fn render_connector_panel(
     view: &SettingsView,
-    idx: usize,
-    connector: &Connector,
     rush: &RushTheme,
     cx: &mut Context<SettingsView>,
-) -> Vec<AnyElement> {
-    let mut parts = vec![render_manage_line(view, idx, connector, rush, cx)];
-    if view
-        .connectors
+) -> Option<AnyElement> {
+    let state = &view.connectors;
+    let list = state.list.as_ref()?.as_ref().ok()?;
+    let mut parts = Vec::new();
+    if let Some(connector) = state
+        .confirm_remove
+        .as_deref()
+        .and_then(|name| list.iter().find(|c| c.name == name))
+    {
+        parts.push(render_remove_confirm(view, connector, rush, cx));
+    }
+    if state
         .client_form
         .as_ref()
-        .is_some_and(|form| form.connector == connector.name)
+        .is_some_and(|form| list.iter().any(|c| c.name == form.connector))
     {
         parts.push(render_client_form(view, rush, cx));
     }
-    parts
+    (!parts.is_empty()).then(|| panel_box(parts, rush))
 }
 
-fn render_manage_line(
+fn render_remove_confirm(
     view: &SettingsView,
-    idx: usize,
     connector: &Connector,
     rush: &RushTheme,
     cx: &mut Context<SettingsView>,
 ) -> AnyElement {
-    let state = &view.connectors;
-    let busy = state.busy;
-    let name = connector.name.clone();
-    let signing_in = state.signing_in.as_deref() == Some(connector.name.as_str());
-    let confirming = state.confirm_remove.as_deref() == Some(connector.name.as_str());
-    let mut trailing: Vec<AnyElement> = Vec::new();
-    if signing_in {
-        trailing.push(
-            ghost_button(("connector-sign-in-cancel", idx))
-                .label("Cancel")
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.connectors.cancel_sign_in();
-                    cx.notify();
-                }))
-                .into_any_element(),
-        );
-    } else if confirming {
-        trailing.push(
-            ghost_button(("connector-remove-cancel", idx))
-                .label("Cancel")
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.connectors.confirm_remove = None;
-                    cx.notify();
-                }))
-                .into_any_element(),
-        );
-        let target = name.clone();
-        trailing.push(
-            destructive_button(("connector-remove-confirm", idx))
-                .label("Remove connector")
-                .disabled(busy)
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.remove_connector(target.clone(), cx);
-                }))
-                .into_any_element(),
-        );
-    } else {
-        if connector.oauth && !connector.signed_in {
-            let target = name.clone();
-            trailing.push(
-                soft_button(("connector-sign-in", idx), cx, rush)
-                    .label("Sign in")
-                    .disabled(busy)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.sign_in_connector(target.clone(), cx);
-                    }))
-                    .into_any_element(),
-            );
-        }
-        if connector.oauth && connector.signed_in {
-            let target = name.clone();
-            trailing.push(
-                action_icon(("connector-sign-out", idx), KitIcon::LogOut, "Sign out")
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.sign_out_connector(target.clone(), cx);
-                    }))
-                    .into_any_element(),
-            );
-        }
-        let target = name.clone();
-        trailing.push(
-            action_icon(
-                ("connector-remove", idx),
-                KitIcon::Trash,
-                "Remove connector",
-            )
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.connectors.confirm_remove = Some(target.clone());
-                cx.notify();
-            }))
-            .into_any_element(),
-        );
-    }
-    let (title, detail) = if confirming {
-        (
-            format!("Remove {}?", shown_name(connector, &state.presets)),
-            Some(if connector.signed_in {
-                "Its sign-in is revoked and its tools go away.".to_owned()
-            } else {
-                "Its tools go away.".to_owned()
-            }),
-        )
-    } else {
-        (connector.url.clone(), panel_detail(connector, signing_in))
-    };
-    panel_line(title, detail, trailing, rush)
+    let target = connector.name.clone();
+    let cancel = ghost_button("connector-remove-cancel")
+        .label("Cancel")
+        .on_click(cx.listener(|this, _, _, cx| {
+            this.connectors.confirm_remove = None;
+            cx.notify();
+        }));
+    let remove = destructive_button("connector-remove-confirm")
+        .label("Remove connector")
+        .disabled(view.connectors.busy)
+        .on_click(cx.listener(move |this, _, _, cx| {
+            this.remove_connector(target.clone(), cx);
+        }));
+    panel_line(
+        format!(
+            "Remove {}?",
+            shown_name(connector, &view.connectors.presets)
+        ),
+        Some(if connector.signed_in {
+            "Its sign-in is revoked and its tools go away.".to_owned()
+        } else {
+            "Its tools go away.".to_owned()
+        }),
+        vec![cancel.into_any_element(), remove.into_any_element()],
+        rush,
+    )
 }
 
 fn render_client_form(
