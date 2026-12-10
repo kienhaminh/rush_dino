@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use rushdino_common::{db, init, CredentialsConfig};
+use rushdino_common::{bot_service_identity, db, init, CredentialsConfig};
 use sqlx::SqlitePool;
 
 use super::{bundle::*, *};
@@ -76,6 +76,38 @@ async fn count(pool: &SqlitePool, sql: &str) -> i64 {
 
 /// A source server with a bot, a chat, a managed Space, a paired desktop, a Telegram
 /// connection, a routine, a trace, files and settings.
+async fn assert_imported_bot_data(source: &Server, pool: &SqlitePool, expected_traces: i64) {
+    assert_eq!(
+        count(
+            pool,
+            "SELECT COUNT(*) FROM trace_bot_services WHERE trace_id='t1'"
+        )
+        .await,
+        expected_traces
+    );
+    let source_pool = source.pool().await;
+    let expected = bot_service_identity::list_for_bot(&source_pool, "scout")
+        .await
+        .unwrap();
+    assert_eq!(expected.items.len(), 1);
+    assert_eq!(
+        bot_service_identity::list_for_bot(pool, "scout")
+            .await
+            .unwrap()
+            .items,
+        expected.items
+    );
+    source_pool.close().await;
+    assert_eq!(
+        scalar(
+            pool,
+            "SELECT lesson FROM bot_personal_lessons WHERE bot_id='scout'"
+        )
+        .await,
+        "Test a sample"
+    );
+}
+
 async fn source() -> Server {
     let server = Server::new();
     let pool = server.pool().await;
@@ -105,6 +137,14 @@ async fn source() -> Server {
     ] {
         sqlx::query(&sql).execute(&pool).await.unwrap();
     }
+    let identity = bot_service_identity::resolve(&pool, "scout", "telegram")
+        .await
+        .unwrap();
+    bot_service_identity::record_trace(&pool, "t1", &identity)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO bot_personal_lessons (bot_id, lesson, search_text, created_at) VALUES ('scout','Test a sample','test a sample','2026-12-01')")
+        .execute(&pool).await.unwrap();
     pool.close().await;
     server.write("work/notes.md", "from the source");
     server.write("space-files/s1/a.txt", "space file");
@@ -420,6 +460,7 @@ async fn an_import_replaces_the_state_keeps_the_servers_identity_and_undo_brings
     );
     assert_eq!(count(&pool, "SELECT enabled FROM agent_loops").await, 0);
     assert_eq!(count(&pool, "SELECT COUNT(*) FROM trace_spans").await, 1);
+    assert_imported_bot_data(&source, &pool, 1).await;
     assert_eq!(
         scalar(&pool, "SELECT title FROM conversations WHERE id = 'c1'").await,
         "Plan"
@@ -506,6 +547,7 @@ async fn a_bundle_without_secrets_or_traces_leaves_them_out() {
     apply_pending(&target.home, &target.db()).await.unwrap();
     let pool = target.pool().await;
     assert_eq!(count(&pool, "SELECT COUNT(*) FROM trace_spans").await, 0);
+    assert_imported_bot_data(&source, &pool, 0).await;
     pool.close().await;
     let credentials =
         CredentialsConfig::load_from_path(&target.home.join("credentials.toml")).unwrap();

@@ -72,14 +72,18 @@ pub async fn collect(conn: &mut SqliteConnection, since: &str) -> Result<CacheMe
     .await?;
 
     let mut metrics = CacheMetrics::default();
-    let mut agents: BTreeMap<String, CacheUsage> = BTreeMap::new();
+    let mut agents: BTreeMap<Option<String>, CacheUsage> = BTreeMap::new();
     let mut models: BTreeMap<String, CacheUsage> = BTreeMap::new();
     for row in rows {
         let (calls, prompt, cache_read): (i64, i64, i64) =
             (row.get("calls"), row.get("prompt"), row.get("cache_read"));
         metrics.total.add(calls, prompt, cache_read);
+        // Old Main spans have an empty agent ID, newer ones carry its explicit trace actor.
+        // Both belong to the main conversation bucket in the metrics API.
+        let bot_id =
+            Some(row.get::<String, _>("agent_id")).filter(|id| !id.is_empty() && id != "main");
         agents
-            .entry(row.get("agent_id"))
+            .entry(bot_id)
             .or_default()
             .add(calls, prompt, cache_read);
         models
@@ -89,10 +93,7 @@ pub async fn collect(conn: &mut SqliteConnection, since: &str) -> Result<CacheMe
     }
     metrics.agents = agents
         .into_iter()
-        .map(|(bot_id, usage)| AgentCacheUsage {
-            bot_id: Some(bot_id).filter(|id| !id.is_empty()),
-            usage,
-        })
+        .map(|(bot_id, usage)| AgentCacheUsage { bot_id, usage })
         .collect();
     metrics.models = models
         .into_iter()

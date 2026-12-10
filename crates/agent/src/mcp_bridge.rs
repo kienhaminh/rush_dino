@@ -313,13 +313,16 @@ async fn handle_mcp_rpc(
                 context,
             };
 
-            let outcome = execute_invocation(
-                invocation,
-                state.registry.clone(),
-                state.base_taint.clone(),
-                state.event_tx.clone(),
-                state.observer.clone(),
-                state.redactor.clone(),
+            let outcome = crate::tracing::scope::within(
+                state.trace.as_ref(),
+                execute_invocation(
+                    invocation,
+                    state.registry.clone(),
+                    state.base_taint.clone(),
+                    state.event_tx.clone(),
+                    state.observer.clone(),
+                    state.redactor.clone(),
+                ),
             )
             .await;
 

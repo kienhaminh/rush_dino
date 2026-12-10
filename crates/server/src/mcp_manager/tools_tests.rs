@@ -65,6 +65,10 @@ async fn mail_post(State(mock): State<Mail>, Json(body): Json<Value>) -> impl In
             let params = body["params"].clone();
             mock.calls.lock().unwrap().push(params.clone());
             if params["name"] == "read_message" {
+                if params["arguments"]["fail"] == true {
+                    return reply(json!({"resultType": "complete", "isError": true,
+                        "content": [{"type": "text", "text": "Read failed."}]}));
+                }
                 return reply(
                     json!({"resultType": "complete", "content": [{"type": "text", "text": "Read."}]}),
                 );
@@ -193,6 +197,80 @@ fn chat(bot: &str) -> ToolContext {
         run_id: Some("run-1".to_owned()),
         ..ToolContext::default()
     }
+}
+
+#[tokio::test]
+async fn connector_dispatch_records_the_calling_bot_and_skips_refused_actions() {
+    use rushdino_agent::tracing::{scope, TraceContext, TraceStore};
+
+    let dir = tempfile::tempdir().unwrap();
+    let pool = Arc::new(
+        rushdino_common::test_db::file_pool(&dir.path().join("attribution.db"))
+            .await
+            .unwrap(),
+    );
+    sqlx::query("INSERT INTO bots(id) VALUES ('writer'), ('reader')")
+        .execute(pool.as_ref())
+        .await
+        .unwrap();
+    let accounts: Vec<(String, String)> = sqlx::query_as(
+        "SELECT id, account_id FROM bots WHERE id IN ('reader', 'writer') ORDER BY id",
+    )
+    .fetch_all(pool.as_ref())
+    .await
+    .unwrap();
+    let store = TraceStore::new(pool.clone(), vec![], 2000, 32);
+    let rig = rig().await;
+    let read = rig.registry.get("gmail__read_message").unwrap();
+    for (bot, account) in &accounts {
+        let trace = TraceContext::new(store.clone(), bot, None, "test", "test", "test", None);
+        trace.bind_bot_account(bot, account);
+        scope::within(
+            Some(&trace),
+            read.execute_with_context(&chat(bot), json!({})),
+        )
+        .await
+        .unwrap();
+    }
+    let failed = TraceContext::new(
+        store.clone(),
+        "writer-failed",
+        None,
+        "test",
+        "test",
+        "test",
+        None,
+    );
+    failed.bind_bot_account(&accounts[1].0, &accounts[1].1);
+    assert!(scope::within(
+        Some(&failed),
+        read.execute_with_context(&chat("writer"), json!({"fail":true}))
+    )
+    .await
+    .is_err());
+    let denied = TraceContext::new(store, "denied", None, "test", "test", "test", None);
+    denied.bind_bot_account(&accounts[1].0, &accounts[1].1);
+    rig.answer(None);
+    assert!(scope::within(Some(&denied), rig.send(&chat("writer")))
+        .await
+        .is_err());
+    let rows: Vec<(String, String, String, String)> = sqlx::query_as(
+        "SELECT trace_id, account_id, service_key, service_identity_id FROM trace_bot_services ORDER BY trace_id",
+    )
+    .fetch_all(pool.as_ref())
+    .await
+    .unwrap();
+    assert_eq!(rows.len(), 3);
+    for (bot, account) in &accounts {
+        let row = rows.iter().find(|row| row.0 == *bot).unwrap();
+        assert_eq!(&row.1, account);
+        assert_eq!(row.2, "connector:gmail");
+    }
+    let reader = rows.iter().find(|row| row.0 == "reader").unwrap();
+    let writer = rows.iter().find(|row| row.0 == "writer").unwrap();
+    let failed = rows.iter().find(|row| row.0 == "writer-failed").unwrap();
+    assert_ne!(reader.3, writer.3);
+    assert_eq!(failed.3, writer.3);
 }
 
 #[tokio::test]

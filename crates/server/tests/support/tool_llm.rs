@@ -193,6 +193,12 @@ async fn recorded_reply(llm: Llm, body: Value) -> String {
         return text(&reply);
     }
     if body["tools"].as_array().is_none_or(Vec::is_empty) {
+        if messages
+            .first()
+            .is_some_and(|system| super::text_of(system).starts_with("[dreaming:experience]"))
+        {
+            return text(r#"{"lesson":null}"#);
+        }
         return text(
             llm.no_tools_reply
                 .lock()

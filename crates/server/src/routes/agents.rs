@@ -5,7 +5,10 @@ use axum::{
 use serde::Deserialize;
 
 use rushdino_agent::{AssignmentRecord, PersistTeammateInput};
-use rushdino_common::Result;
+use rushdino_common::{
+    bot_service_identity::{self, BotAccountServices},
+    Result,
+};
 
 use crate::{
     agent_workspace_service::{self, AgentListItem, AgentRuntimeResponse},
@@ -16,6 +19,15 @@ use crate::{
 pub async fn list_agents(State(state): State<AppState>) -> Result<Json<serde_json::Value>> {
     let items = agent_workspace_service::list_agents(&state).await?;
     Ok(Json(serde_json::json!({ "items": items })))
+}
+
+pub async fn list_service_identities(
+    Path(id): Path<String>,
+    State(state): State<AppState>,
+) -> Result<Json<BotAccountServices>> {
+    Ok(Json(
+        bot_service_identity::list_for_bot(state.pool().as_ref(), &id).await?,
+    ))
 }
 
 /// GET /api/agents/main — return the primary `main` (`Dino`) bot from SQLite `bots`.

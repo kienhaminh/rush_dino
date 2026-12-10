@@ -199,6 +199,7 @@ impl ImageGenerator {
         filename: &str,
         destination: &ImageDestination,
     ) -> Result<GeneratedImage> {
+        let trace = crate::tracing::scope::current();
         let mut image_config = json!({ "imageSize": resolution });
         if let Some(ratio) = aspect_ratio {
             image_config["aspectRatio"] = json!(ratio);
@@ -219,6 +220,9 @@ impl ImageGenerator {
             .json(&body)
             .send()
             .await;
+        if let Some(trace) = trace {
+            trace.record_bot_service("provider:google").await;
+        }
         let response = match response {
             Ok(response) => response,
             Err(error) => {

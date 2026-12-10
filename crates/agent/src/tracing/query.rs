@@ -1,7 +1,8 @@
 use serde::{Deserialize, Serialize};
-use sqlx::{Row, SqlitePool};
+use sqlx::{QueryBuilder, Row, Sqlite, SqlitePool};
+use std::collections::HashMap;
 
-use rushdino_common::Result;
+use rushdino_common::{bot_service_identity::BotServiceIdentity, Result};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -62,6 +63,7 @@ pub struct TraceRootDto {
     pub started_at: String,
     pub ended_at: Option<String>,
     pub span_count: i64,
+    pub bot_services: Vec<BotServiceIdentity>,
 }
 
 // Runtime lifecycle is durable; trace writes can be lost across approval recovery.
@@ -90,6 +92,8 @@ pub struct TraceListFilter {
     pub status: Option<String>,
     pub conversation_id: Option<String>,
     pub agent_id: Option<String>,
+    pub service_identity_id: Option<String>,
+    pub service_key: Option<String>,
     pub from: Option<String>,
     pub to: Option<String>,
     pub limit: i64,
@@ -155,14 +159,20 @@ pub async fn list_roots(
            AND (?3 IS NULL OR r.agent_id = ?3) \
            AND (?4 IS NULL OR r.started_at >= ?4) \
            AND (?5 IS NULL OR r.started_at < ?5) \
+           AND ((?6 IS NULL AND ?7 IS NULL) OR EXISTS ( \
+               SELECT 1 FROM trace_bot_services b WHERE b.trace_id = r.trace_id \
+               AND (?6 IS NULL OR b.service_identity_id = ?6) \
+               AND (?7 IS NULL OR b.service_key = ?7))) \
          ORDER BY r.created_at DESC, r.span_id DESC \
-         LIMIT ?6 OFFSET ?7",
+         LIMIT ?8 OFFSET ?9",
     ))
     .bind(filter.status.as_deref())
     .bind(filter.conversation_id.as_deref())
     .bind(filter.agent_id.as_deref())
     .bind(filter.from.as_deref())
     .bind(filter.to.as_deref())
+    .bind(filter.service_identity_id.as_deref())
+    .bind(filter.service_key.as_deref())
     .bind(limit)
     .bind(offset)
     .fetch_all(pool)
@@ -175,15 +185,23 @@ pub async fn list_roots(
            AND (?2 IS NULL OR r.conversation_id = ?2) \
            AND (?3 IS NULL OR r.agent_id = ?3) \
            AND (?4 IS NULL OR r.started_at >= ?4) \
-           AND (?5 IS NULL OR r.started_at < ?5)",
+           AND (?5 IS NULL OR r.started_at < ?5) \
+           AND ((?6 IS NULL AND ?7 IS NULL) OR EXISTS ( \
+               SELECT 1 FROM trace_bot_services b WHERE b.trace_id = r.trace_id \
+               AND (?6 IS NULL OR b.service_identity_id = ?6) \
+               AND (?7 IS NULL OR b.service_key = ?7)))",
     ))
     .bind(filter.status.as_deref())
     .bind(filter.conversation_id.as_deref())
     .bind(filter.agent_id.as_deref())
     .bind(filter.from.as_deref())
     .bind(filter.to.as_deref())
+    .bind(filter.service_identity_id.as_deref())
+    .bind(filter.service_key.as_deref())
     .fetch_one(pool)
     .await?;
+    let trace_ids: Vec<String> = rows.iter().map(|row| row.get("trace_id")).collect();
+    let services = get_bot_services_batch(pool, &trace_ids).await?;
     let items = rows
         .iter()
         .map(|row| TraceRootDto {
@@ -206,9 +224,52 @@ pub async fn list_roots(
             started_at: row.get("started_at"),
             ended_at: row.get("ended_at"),
             span_count: row.get("span_count"),
+            bot_services: services
+                .get(row.get::<&str, _>("trace_id"))
+                .cloned()
+                .unwrap_or_default(),
         })
         .collect();
     Ok((items, total))
+}
+
+async fn get_bot_services_batch(
+    pool: &SqlitePool,
+    trace_ids: &[String],
+) -> Result<HashMap<String, Vec<BotServiceIdentity>>> {
+    let mut services: HashMap<String, Vec<BotServiceIdentity>> = HashMap::new();
+    if trace_ids.is_empty() {
+        return Ok(services);
+    }
+    let mut query = QueryBuilder::<Sqlite>::new(
+        "SELECT trace_id, account_id, service_key, service_identity_id FROM trace_bot_services WHERE trace_id IN (",
+    );
+    let mut ids = query.separated(", ");
+    for trace_id in trace_ids {
+        ids.push_bind(trace_id);
+    }
+    ids.push_unseparated(") ORDER BY trace_id, service_key, service_identity_id");
+    for row in query.build().fetch_all(pool).await? {
+        services
+            .entry(row.get("trace_id"))
+            .or_default()
+            .push(BotServiceIdentity {
+                account_id: row.get("account_id"),
+                service_key: row.get("service_key"),
+                service_identity_id: row.get("service_identity_id"),
+            });
+    }
+    Ok(services)
+}
+
+pub async fn get_bot_services(
+    pool: &SqlitePool,
+    trace_id: &str,
+) -> Result<Vec<BotServiceIdentity>> {
+    Ok(get_bot_services_batch(pool, &[trace_id.to_owned()])
+        .await?
+        .remove(trace_id)
+        .unwrap_or_default())
 }
 
 pub async fn get_spans(pool: &SqlitePool, trace_id: &str) -> Result<Vec<SpanDto>> {

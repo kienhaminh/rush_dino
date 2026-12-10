@@ -171,6 +171,9 @@ pub(super) async fn generate(
     })
     .map_err(|_| error("could not launch its confined worker"))?;
 
+    if let Some(trace) = rushdino_agent::tracing::scope::current() {
+        trace.record_bot_service("provider:antigravity").await;
+    }
     let stdout = process
         .take_stdout()
         .ok_or_else(|| error("could not read its worker"))?;

@@ -138,6 +138,7 @@ impl WebSearchTool {
         query: &str,
         max_results: usize,
     ) -> Result<Value> {
+        let trace = crate::tracing::scope::current();
         {
             let mut last = self.last_request.lock().await;
             if let Some(previous) = *last {
@@ -156,6 +157,10 @@ impl WebSearchTool {
             .query(&[("query", query)])
             .send()
             .await;
+
+        if let Some(trace) = trace {
+            trace.record_bot_service("service:tinyfish").await;
+        }
 
         let response = match response {
             Ok(response) if response.status().is_success() => {

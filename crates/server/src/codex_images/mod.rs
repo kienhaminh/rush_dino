@@ -243,6 +243,9 @@ async fn run_protocol(
     }
     request.push_str("\n\nImage prompt:\n");
     request.push_str(prompt);
+    if let Some(trace) = rushdino_agent::tracing::scope::current() {
+        trace.record_bot_service("provider:openai").await;
+    }
     let turn = protocol
         .request(
             "turn/start",

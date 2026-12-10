@@ -22,6 +22,8 @@ use crate::support::{self, signed::Signed};
 
 #[path = "telegram_cards.rs"]
 mod cards;
+#[path = "telegram_experience.rs"]
+mod experience;
 
 const SECRET: &str = "telegram-it-operator-secret";
 const VALID_TOKEN: &str = "987654:TEST_TELEGRAM_BOT_TOKEN_12345";
@@ -2546,6 +2548,19 @@ async fn operator_group_greeting_reaches_each_speaking_seat_once() {
         })
         .collect();
     assert_eq!(turns.len(), 2, "expected one provider turn per seat");
+    let main_services = api.get("/api/agents/main/service-identities").await;
+    let peer_services = api.get("/api/agents/sales/service-identities").await;
+    let main_id = experience::service_id(&main_services, "telegram");
+    let peer_id = experience::service_id(&peer_services, "telegram");
+    assert_ne!(main_id, peer_id);
+    for (bot, service_id) in [("main", main_id), ("sales", peer_id)] {
+        let traces = api
+            .get(&format!("/api/traces?serviceIdentityId={service_id}"))
+            .await;
+        let items = traces["items"].as_array().unwrap();
+        assert!(!items.is_empty(), "{traces}");
+        assert!(items.iter().all(|item| item["agentId"] == bot), "{traces}");
+    }
     for turn in &turns {
         assert!(turn["messages"].as_array().unwrap().iter().any(|message| {
             matches!(message["role"].as_str(), Some("system" | "developer"))

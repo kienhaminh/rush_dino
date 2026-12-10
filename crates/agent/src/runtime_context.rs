@@ -111,7 +111,7 @@ pub(crate) fn system_time_zone() -> Option<(String, Tz)> {
 
 /// Deterministic timestamp header derived from a user message's persisted `created_at` so
 /// cross-turn model prefixes stay byte-identical without mutating stored display text.
-pub(crate) fn format_user_turn_time(now: chrono::DateTime<Utc>) -> String {
+fn format_user_turn_time(now: chrono::DateTime<Utc>, message_id: &str) -> String {
     let (name, local) = match system_time_zone() {
         Some((name, zone)) => (name, now.with_timezone(&zone).fixed_offset()),
         None => {
@@ -119,11 +119,18 @@ pub(crate) fn format_user_turn_time(now: chrono::DateTime<Utc>) -> String {
             (format!("UTC{}", local.offset()), local)
         }
     };
-    format!(
-        "[sent {} | {}]\n",
-        local.to_rfc3339_opts(SecondsFormat::Secs, false),
-        name,
-    )
+    let timestamp = local.to_rfc3339_opts(SecondsFormat::Secs, false);
+    let receipt = message_id.strip_prefix("inbox-user:").unwrap_or(message_id);
+    if !receipt.is_empty()
+        && receipt.len() <= 160
+        && receipt
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b':'))
+    {
+        format!("[sent {timestamp} | {name} | request {receipt}]\n")
+    } else {
+        format!("[sent {timestamp} | {name}]\n")
+    }
 }
 
 /// Stamps every persisted (non-ephemeral) user message in `request` with `[sent ...]` if not
@@ -135,10 +142,11 @@ pub(crate) fn stamp_user_message_times(request: &mut ChatRequest) {
         if msg.role == Role::User
             && msg.is_ephemeral != Some(true)
             && crate::compaction::summary_of(msg).is_none()
-            && !msg.content.starts_with("[sent ")
         {
-            let prefix = format_user_turn_time(msg.created_at);
-            msg.content = format!("{prefix}{}", msg.content);
+            let prefix = format_user_turn_time(msg.created_at, &msg.id);
+            if !msg.content.starts_with(&prefix) {
+                msg.content = format!("{prefix}{}", msg.content);
+            }
         }
     }
 }
