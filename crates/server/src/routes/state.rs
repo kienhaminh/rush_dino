@@ -30,6 +30,35 @@ pub struct ExportRequest {
     /// Carry traces and logs.
     #[serde(default = "yes")]
     pub traces: bool,
+    /// Hand this server's work over: it stops Telegram, routines, event triggers and scheduled
+    /// Dreaming now, and the bundle carries them on with the OpenAI and Anthropic sign-ins.
+    /// Finish with `POST /api/state/hand-over` (`complete` once the target took it, `resume`
+    /// if it did not).
+    #[serde(default)]
+    pub hand_over: bool,
+    /// What to do with each linked Space (a folder outside the runtime home), by Space id:
+    /// `clone`, `copy` or `leave`. A Space not named is cloned when it has a remote, else
+    /// copied.
+    #[serde(default)]
+    pub linked_spaces: std::collections::BTreeMap<String, state_transfer::LinkedMode>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum HandOverAction {
+    /// The target took the state: give up the sign-ins it now holds.
+    Complete,
+    /// Turn the paused work back on here.
+    Resume,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct HandOverRequest {
+    pub action: HandOverAction,
+    /// The server that took the state, for `complete`.
+    #[serde(default)]
+    pub target: Option<String>,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -52,6 +81,7 @@ pub async fn status(State(state): State<AppState>) -> Result<Json<Value>> {
         "format": state_transfer::FORMAT,
         "schemaVersion": rushdino_common::db::latest_schema_version(),
         "pending": state_transfer::is_pending(&home),
+        "handOver": state_transfer::current_hand_over(&home),
         "lastResult": state_transfer::last_result(&home),
     })))
 }
@@ -62,16 +92,61 @@ pub async fn start_export(
 ) -> Result<Json<state_transfer::Job>> {
     let key = key(&request.key)?;
     let home = state_transfer::transfer_home(state.config_path(), &state.config().data_dir)?;
-    Ok(Json(state.transfers.start_export(
-        home,
+    let hand_over = if request.hand_over {
+        Some(state_transfer::pause_hand_over(&state, &home).await?)
+    } else {
+        None
+    };
+    let started = state.transfers.start_export(
+        home.clone(),
         state.pool(),
         key,
         ExportOptions {
             secrets: request.secrets,
             traces: request.traces,
+            hand_over,
+            linked: request.linked_spaces,
         },
         state_transfer::server_name(),
-    )?))
+    );
+    if started.is_err() && request.hand_over {
+        // Another transfer is running: nothing was exported, so nothing stays paused.
+        let _ = state_transfer::resume_hand_over(&state, &home).await;
+    }
+    Ok(Json(started?))
+}
+
+/// The linked Spaces an export would clone, copy or leave out, with their size and remote.
+pub async fn linked_spaces(State(state): State<AppState>) -> Result<Json<Value>> {
+    let home = state_transfer::transfer_home(state.config_path(), &state.config().data_dir)?;
+    let spaces = state_transfer::linked_spaces(&home, state.pool().as_ref()).await?;
+    Ok(Json(json!({ "spaces": spaces })))
+}
+
+/// Finishes a hand-over: `complete` once the target took the state, `resume` to run the work
+/// here again (after a failed move, or to take it back later).
+pub async fn hand_over(
+    State(state): State<AppState>,
+    Json(request): Json<HandOverRequest>,
+) -> Result<Json<Value>> {
+    let home = state_transfer::transfer_home(state.config_path(), &state.config().data_dir)?;
+    let hand_over = match request.action {
+        HandOverAction::Complete => {
+            let target = request
+                .target
+                .map(|target| target.trim().to_owned())
+                .filter(|target| !target.is_empty() && target.len() <= 200)
+                .ok_or_else(|| {
+                    AppError::Validation("name the server that took the state".into())
+                })?;
+            Some(state_transfer::complete_hand_over(&state, &home, target).await?)
+        }
+        HandOverAction::Resume => {
+            state_transfer::resume_hand_over(&state, &home).await?;
+            None
+        }
+    };
+    Ok(Json(json!({ "handOver": hand_over })))
 }
 
 pub async fn get_job(

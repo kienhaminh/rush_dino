@@ -11,7 +11,7 @@ use clap::{Args, Subcommand};
 use colored::Colorize;
 use reqwest::Method;
 use rushdino_common::{db, AppConfig, AppError, Result};
-use rushdino_server::state_transfer::{self, BundleKey, ExportOptions, Manifest};
+use rushdino_server::state_transfer::{self, BundleKey, ExportOptions, LinkedMode, Manifest};
 use serde_json::json;
 
 use crate::api_client::ApiClient;
@@ -38,6 +38,10 @@ pub enum StateCommand {
         /// Leave out traces and logs
         #[arg(long)]
         skip_traces: bool,
+        /// Leave out Spaces linked to folders outside the RushDino home (by default one with a
+        /// git remote is cloned again on the other server, any other is copied)
+        #[arg(long)]
+        leave_linked: bool,
     },
     /// Show what a bundle holds, without its passphrase
     Inspect {
@@ -78,13 +82,16 @@ pub async fn run(args: StateArgs) -> Result<()> {
             out,
             no_secrets,
             skip_traces,
+            leave_linked,
         } => {
             export(
                 out,
                 ExportOptions {
                     secrets: !no_secrets,
                     traces: !skip_traces,
+                    ..ExportOptions::default()
                 },
+                leave_linked,
             )
             .await
         }
@@ -126,7 +133,11 @@ fn passphrase(confirm: bool) -> Result<String> {
         .map_err(|error| AppError::Validation(format!("cannot read the passphrase: {error}")))
 }
 
-async fn export(out: Option<PathBuf>, options: ExportOptions) -> Result<()> {
+async fn export(
+    out: Option<PathBuf>,
+    mut options: ExportOptions,
+    leave_linked: bool,
+) -> Result<()> {
     let config = AppConfig::load()?;
     let home = home(&config)?;
     if !config.db_path.is_file() {
@@ -155,11 +166,49 @@ async fn export(out: Option<PathBuf>, options: ExportOptions) -> Result<()> {
             "everything but API keys, bot tokens and connector sign-ins"
         }
     );
-    let key = BundleKey::Passphrase(passphrase(true)?);
-    println!("Exporting…");
     // A pool of its own on the live database: VACUUM INTO reads one consistent snapshot even
     // while the server writes.
     let pool = db::init_pool(&config.db_path).await?;
+    let linked = match state_transfer::linked_spaces(&home, &pool).await {
+        Ok(linked) => linked,
+        Err(error) => {
+            pool.close().await;
+            return Err(error);
+        }
+    };
+    if !linked.is_empty() {
+        println!("Spaces linked to folders outside the RushDino home:");
+    }
+    for space in &linked {
+        let mode = if leave_linked {
+            LinkedMode::Leave
+        } else {
+            space.suggested
+        };
+        options.linked.insert(space.id.clone(), mode);
+        let what = match mode {
+            LinkedMode::Clone => format!(
+                "cloned again from {}{}",
+                space.remote.as_deref().unwrap_or_default(),
+                if space.dirty {
+                    " (changes not committed and pushed stay here)"
+                } else {
+                    ""
+                }
+            ),
+            LinkedMode::Copy => format!("copied, {} files ({})", space.files, size(space.bytes)),
+            LinkedMode::Leave => "left out".to_owned(),
+        };
+        println!("  {} ({}): {what}", space.name.bold(), space.path);
+    }
+    let key = match passphrase(true) {
+        Ok(passphrase) => BundleKey::Passphrase(passphrase),
+        Err(error) => {
+            pool.close().await;
+            return Err(error);
+        }
+    };
+    println!("Exporting…");
     let result = state_transfer::export_bundle(
         &home,
         &pool,

@@ -5,6 +5,13 @@ pub(crate) mod cursors;
 mod files;
 mod folders;
 mod git;
+
+pub(crate) use git::{clone as git_clone, clone_name, git};
+
+/// Runs a hardened `git` command; its output when it succeeded.
+pub(crate) async fn git_run(command: tokio::process::Command) -> Option<Vec<u8>> {
+    git::run(command).await.ok().map(|output| output.stdout)
+}
 pub(crate) mod kinds;
 mod legacy;
 pub(crate) mod safe_fs;

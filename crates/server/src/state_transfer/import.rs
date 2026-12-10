@@ -18,7 +18,7 @@ use super::{
         open_copy, parse_table, portable_config, tables, Meta, BROWSER_MACHINE_KEYS, CONFIG_PATH,
         CREDENTIALS_PATH, DATABASE_PATH, HOME_PREFIX, MACHINE_KEYS, META_PATH,
     },
-    transfer_dir, Manifest, DIR,
+    linked, transfer_dir, Manifest, DIR,
 };
 
 /// Backups of replaced state that are kept; older ones are deleted.
@@ -132,10 +132,22 @@ fn check_schema(version: i64) -> Result<()> {
 /// database to this version's schema and moves its paths to `home`. The server applies it when
 /// it next starts; nothing it runs on changes before then. A bundle staged earlier and not yet
 /// applied is replaced.
+/// Linked Spaces the bundle copies or clones land in the user's home folder.
 pub async fn stage_import(home: &Path, bundle_path: &Path, key: BundleKey) -> Result<StagedImport> {
+    let user_home = dirs::home_dir().and_then(|home| home.canonicalize().ok());
+    stage_import_with(home, bundle_path, key, user_home.as_deref()).await
+}
+
+/// [`stage_import`], putting linked Spaces in `linked_parent`.
+pub(super) async fn stage_import_with(
+    home: &Path,
+    bundle_path: &Path,
+    key: BundleKey,
+    linked_parent: Option<&Path>,
+) -> Result<StagedImport> {
     let staging = staging_dir(home)?;
     let incoming = staging.join(format!("incoming-{}", uuid::Uuid::new_v4().simple()));
-    let result = stage_into(home, bundle_path, key, &incoming).await;
+    let result = stage_into(home, bundle_path, key, &incoming, linked_parent).await;
     match result {
         Ok(staged) => {
             let ready = staging.join(READY);
@@ -156,25 +168,13 @@ async fn stage_into(
     bundle_path: &Path,
     key: BundleKey,
     incoming: &Path,
+    linked_parent: Option<&Path>,
 ) -> Result<StagedImport> {
     let source = bundle_path.to_path_buf();
     let dest = incoming.to_path_buf();
     let (manifest, meta) = tokio::task::spawn_blocking(move || unpack(&source, key, &dest))
         .await
         .map_err(|error| AppError::Agent(error.to_string()))??;
-
-    let database = incoming.join(DATABASE_PATH);
-    rushdino_common::db::migrate_copy(&database).await?;
-    let target_home = home.canonicalize().unwrap_or_else(|_| home.to_path_buf());
-    let mut conn = open_copy(&database).await?;
-    rewrite_paths(
-        &mut conn,
-        &meta.source_homes,
-        &target_home.to_string_lossy(),
-    )
-    .await?;
-    let missing = missing_linked_folders(&mut conn).await?;
-    conn.close().await?;
 
     // The settings must load on this server, merged with its own machine settings.
     let live = std::fs::read_to_string(home.join("config.toml")).unwrap_or_default();
@@ -189,7 +189,29 @@ async fn stage_into(
         CredentialsConfig::load_from_path(&credentials)?;
     }
 
-    let mut notes = Vec::new();
+    let database = incoming.join(DATABASE_PATH);
+    rushdino_common::db::migrate_copy(&database).await?;
+    let target_home = home.canonicalize().unwrap_or_else(|_| home.to_path_buf());
+    let mut conn = open_copy(&database).await?;
+    rewrite_paths(
+        &mut conn,
+        &meta.source_homes,
+        &target_home.to_string_lossy(),
+    )
+    .await?;
+    // Last, as it makes folders outside the staging: nothing after it refuses the bundle.
+    let (linked_notes, _made) = linked::place(
+        incoming,
+        &meta.linked,
+        linked_parent,
+        &target_home,
+        &mut conn,
+    )
+    .await?;
+    let missing = missing_linked_folders(&mut conn).await?;
+    conn.close().await?;
+
+    let mut notes = linked_notes;
     if !manifest.hand_over {
         notes.push(
             "Telegram connections and routines start turned off here, because the source keeps \
@@ -201,6 +223,12 @@ async fn stage_into(
              them."
                 .to_owned(),
         );
+    } else {
+        notes.push(format!(
+            "{} handed its work over: Telegram, routines, event triggers, scheduled Dreaming and \
+             the OpenAI and Anthropic sign-ins run here now.",
+            manifest.server_name
+        ));
     }
     if !manifest.secrets {
         notes.push("The bundle carries no secrets; this server keeps its own.".to_owned());
@@ -301,7 +329,9 @@ fn unpack(bundle_path: &Path, key: BundleKey, dest: &Path) -> Result<(Manifest, 
 }
 
 fn allowed_in_bundle(path: &str) -> bool {
-    if [META_PATH, DATABASE_PATH, CONFIG_PATH, CREDENTIALS_PATH].contains(&path) {
+    if [META_PATH, DATABASE_PATH, CONFIG_PATH, CREDENTIALS_PATH].contains(&path)
+        || linked::allowed(path)
+    {
         return true;
     }
     let mut steps = path.split('/');
@@ -340,6 +370,15 @@ async fn rewrite_paths(
         }
     }
     Ok(())
+}
+
+/// Moves every path at or under `old` to the same place under `new`.
+pub(super) async fn rewrite_prefix(
+    conn: &mut sqlx::SqliteConnection,
+    old: &str,
+    new: &str,
+) -> Result<()> {
+    rewrite_paths(conn, &[old.to_owned()], new).await
 }
 
 /// Linked Spaces whose folder this machine does not have.

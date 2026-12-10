@@ -172,3 +172,57 @@ async fn a_server_moves_its_state_to_another_through_the_api() {
     assert_eq!(status["pending"], false);
     assert_eq!(status["lastResult"]["ok"], true, "{status}");
 }
+
+#[tokio::test]
+async fn a_hand_over_stays_paused_until_it_completes_or_resumes() {
+    let home = tempfile::tempdir().unwrap();
+    let (server, _state, secret) = serve_home(home.path()).await;
+    let api = Signed::new(server.base.clone(), &secret);
+    let key = base64::engine::general_purpose::STANDARD.encode([9u8; 32]);
+
+    let started = api
+        .post(
+            "/api/state/exports",
+            json!({ "key": key, "handOver": true }),
+        )
+        .await;
+    let export = job_done(
+        &api,
+        &format!("/api/state/exports/{}", started["id"].as_str().unwrap()),
+    )
+    .await;
+    assert_eq!(export["status"], "ready", "{export}");
+    assert_eq!(export["manifest"]["handOver"], true);
+    assert_eq!(api.get("/api/state").await["handOver"]["state"], "paused");
+
+    // Completing names the server that took the state.
+    let (status, body) = api
+        .call(
+            Method::POST,
+            "/api/state/hand-over",
+            Some(json!({ "action": "complete" })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    let done = api
+        .post(
+            "/api/state/hand-over",
+            json!({ "action": "complete", "target": "railway" }),
+        )
+        .await;
+    assert_eq!(done["handOver"]["state"], "moved", "{done}");
+    assert_eq!(done["handOver"]["target"], "railway");
+
+    // A server that handed its work over resumes before it hands it over again.
+    let (status, body) = api
+        .call(
+            Method::POST,
+            "/api/state/exports",
+            Some(json!({ "key": key, "handOver": true })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    api.post("/api/state/hand-over", json!({ "action": "resume" }))
+        .await;
+    assert!(api.get("/api/state").await["handOver"].is_null());
+}

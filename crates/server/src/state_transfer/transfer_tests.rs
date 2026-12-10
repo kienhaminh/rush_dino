@@ -293,6 +293,8 @@ async fn a_bundle_without_secrets_or_traces_leaves_them_out() {
         ExportOptions {
             secrets: false,
             traces: false,
+            hand_over: None,
+            linked: Default::default(),
         },
     )
     .await;
@@ -450,4 +452,229 @@ fn write_raw_bundle(path: &Path, manifest: Manifest, key: &[u8; 32], files: &[(&
         .unwrap();
     sealing.write_all(trailer.as_bytes()).unwrap();
     std::fs::write(path, sealing.finish().unwrap()).unwrap();
+}
+
+#[tokio::test]
+async fn a_hand_over_pauses_the_source_carries_its_work_on_and_resume_turns_it_back_on() {
+    let source = source().await;
+    let target = target().await;
+    let key = random_key();
+    let enabled = "SELECT (SELECT COUNT(*) FROM bot_telegram_connections WHERE enabled = 1) \
+                   + (SELECT COUNT(*) FROM agent_loops WHERE enabled = 1)";
+    let pool = source.pool().await;
+    sqlx::query("UPDATE agent_loops SET enabled = 1")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let paused = hand_over::pause(&source.home, &pool, true).await.unwrap();
+    assert_eq!(
+        (paused.telegram.clone(), paused.routines.clone()),
+        (vec!["scout".to_owned()], vec!["r1".to_owned()])
+    );
+    assert_eq!(count(&pool, enabled).await, 0, "the source stops the work");
+    // Pausing again is the same pause.
+    assert_eq!(
+        hand_over::pause(&source.home, &pool, false).await.unwrap(),
+        paused
+    );
+    pool.close().await;
+
+    let bundle = export(
+        &source,
+        &key,
+        ExportOptions {
+            hand_over: Some(paused),
+            ..ExportOptions::default()
+        },
+    )
+    .await;
+    assert!(inspect(&bundle).unwrap().hand_over);
+    let staged = stage_import(&target.home, &bundle, BundleKey::Raw(key))
+        .await
+        .unwrap();
+    assert!(
+        staged
+            .notes
+            .iter()
+            .any(|note| note.contains("handed its work over")),
+        "{:?}",
+        staged.notes
+    );
+    apply_pending(&target.home, &target.db()).await.unwrap();
+    let pool = target.pool().await;
+    assert_eq!(count(&pool, enabled).await, 2, "the target runs the work");
+    pool.close().await;
+    let credentials =
+        CredentialsConfig::load_from_path(&target.home.join("credentials.toml")).unwrap();
+    assert_eq!(
+        credentials.profiles["signed-in"].refresh_token.as_deref(),
+        Some("ref")
+    );
+    assert_eq!(credentials.api_secret.as_deref(), Some("target-secret"));
+    let config = target.read("config.toml").unwrap();
+    assert!(config.contains("scheduled = true"), "{config}");
+
+    // The target took it: the source gives up the sign-ins and cannot pause again.
+    let moved = hand_over::complete(&source.home, "railway".into()).unwrap();
+    assert_eq!(
+        (moved.state, moved.target.as_deref()),
+        (HandOverState::Moved, Some("railway"))
+    );
+    let mut credentials =
+        CredentialsConfig::load_from_path(&source.home.join("credentials.toml")).unwrap();
+    assert!(hand_over::drop_sign_ins(&mut credentials));
+    assert!(!credentials.profiles.contains_key("signed-in"));
+    assert!(credentials.profiles.contains_key("keyed"));
+    let pool = source.pool().await;
+    assert!(hand_over::pause(&source.home, &pool, false).await.is_err());
+
+    // "Resume here" turns the work back on.
+    let resumed = hand_over::resume(&source.home, &pool)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(resumed.dreaming_scheduled);
+    assert_eq!(count(&pool, enabled).await, 2);
+    assert!(hand_over::current(&source.home).is_none());
+    assert!(hand_over::resume(&source.home, &pool)
+        .await
+        .unwrap()
+        .is_none());
+    pool.close().await;
+}
+
+fn git_in(repo: &Path, args: &[&str]) {
+    let status = std::process::Command::new("git")
+        .arg("-C")
+        .arg(repo)
+        .args(args)
+        .status()
+        .unwrap();
+    assert!(status.success(), "git {args:?}");
+}
+
+#[tokio::test]
+async fn linked_spaces_are_copied_without_ignored_files_or_left_out() {
+    // Space git runs pass `--no-lazy-fetch`, which git learned in 2.44.
+    let modern_git = std::process::Command::new("git")
+        .args(["--no-lazy-fetch", "version"])
+        .output()
+        .is_ok_and(|output| output.status.success());
+    if !modern_git {
+        eprintln!("skipped: this git is older than 2.44");
+        return;
+    }
+    let source = source().await;
+    let target = target().await;
+    let key = random_key();
+    let outside = tempfile::tempdir().unwrap();
+    let outside_path = outside.path().canonicalize().unwrap();
+    let plain = outside_path.join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    std::fs::write(plain.join("a.txt"), "plain file").unwrap();
+    let repo = outside_path.join("repo");
+    std::fs::create_dir_all(repo.join("build")).unwrap();
+    git_in(&repo, &["init", "-q"]);
+    std::fs::write(repo.join(".gitignore"), "build/\n").unwrap();
+    std::fs::write(repo.join("main.rs"), "fn main() {}").unwrap();
+    std::fs::write(repo.join("build/out.bin"), "ignored").unwrap();
+    let gone = outside_path.join("gone");
+    let pool = source.pool().await;
+    for (id, name, path) in [
+        ("l1", "Plain", &plain),
+        ("l2", "Repo", &repo),
+        ("l3", "Gone", &gone),
+    ] {
+        sqlx::query("INSERT INTO spaces (id, name, path, managed) VALUES (?1, ?2, ?3, 0)")
+            .bind(id)
+            .bind(name)
+            .bind(path.to_string_lossy().into_owned())
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+    sqlx::query("INSERT INTO mission_folders (mission_id, folder) VALUES ('m2', ?1)")
+        .bind(plain.join("docs").to_string_lossy().into_owned())
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let listed = linked_spaces(&source.home, &pool).await.unwrap();
+    let by_id = |id: &str| listed.iter().find(|space| space.id == id).unwrap();
+    assert_eq!(listed.len(), 3, "the managed Space is not linked");
+    assert_eq!(by_id("l1").suggested, LinkedMode::Copy);
+    assert_eq!(by_id("l3").suggested, LinkedMode::Leave);
+    let repo_space = by_id("l2");
+    assert_eq!(
+        (repo_space.suggested, repo_space.remote.as_deref()),
+        (LinkedMode::Copy, None)
+    );
+    // .gitignore, main.rs and the repository's history; not build/out.bin.
+    assert!(repo_space.files >= 3, "{repo_space:?}");
+
+    // Cloning needs a remote.
+    let refused = export_bundle(
+        &source.home,
+        &pool,
+        &source.home.join("refused.rdstate"),
+        BundleKey::Raw(key),
+        ExportOptions {
+            linked: [("l2".to_owned(), LinkedMode::Clone)].into(),
+            ..ExportOptions::default()
+        },
+        "mac".into(),
+    )
+    .await;
+    assert!(refused.is_err());
+    pool.close().await;
+
+    let bundle = export(&source, &key, ExportOptions::default()).await;
+    let parent = tempfile::tempdir().unwrap();
+    let parent_path = parent.path().canonicalize().unwrap();
+    // Taken: the copy gets another name.
+    std::fs::create_dir_all(parent_path.join("plain")).unwrap();
+    let staged = import::stage_import_with(
+        &target.home,
+        &bundle,
+        BundleKey::Raw(key),
+        Some(&parent_path),
+    )
+    .await
+    .unwrap();
+    let placed_plain = parent_path.join("plain 2");
+    assert_eq!(
+        std::fs::read_to_string(placed_plain.join("a.txt")).unwrap(),
+        "plain file",
+        "{:?}",
+        staged.notes
+    );
+    let placed_repo = parent_path.join("repo");
+    assert!(placed_repo.join("main.rs").is_file());
+    assert!(placed_repo.join(".git/HEAD").is_file());
+    assert!(!placed_repo.join("build/out.bin").exists());
+    assert!(
+        staged.notes.iter().any(|note| note.contains("\"Gone\"")),
+        "{:?}",
+        staged.notes
+    );
+
+    apply_pending(&target.home, &target.db()).await.unwrap();
+    let pool = target.pool().await;
+    assert_eq!(
+        scalar(&pool, "SELECT path FROM spaces WHERE id = 'l1'").await,
+        placed_plain.to_string_lossy()
+    );
+    assert_eq!(
+        scalar(
+            &pool,
+            "SELECT folder FROM mission_folders WHERE mission_id = 'm2'"
+        )
+        .await,
+        placed_plain.join("docs").to_string_lossy()
+    );
+    assert_eq!(
+        scalar(&pool, "SELECT path FROM spaces WHERE id = 'l3'").await,
+        gone.to_string_lossy()
+    );
+    pool.close().await;
 }

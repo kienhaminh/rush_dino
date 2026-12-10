@@ -15,16 +15,23 @@ use sqlx::{
 use super::{
     bundle::{self, BundleKey, EntryWriter, SealingWriter},
     classify::{self, TableClass},
+    hand_over::{self, HandOver},
+    linked::{self, LinkedMode, LinkedRecord},
     transfer_dir, Manifest,
 };
 
-/// What an export leaves out.
-#[derive(Debug, Clone, Copy)]
+/// What an export leaves out, and whether the source hands its work over.
+#[derive(Debug, Clone)]
 pub struct ExportOptions {
     /// Carry API keys, bot tokens and connector sign-ins.
     pub secrets: bool,
     /// Carry traces and logs.
     pub traces: bool,
+    /// The pause this export hands over: the bundle carries the work it stopped switched on,
+    /// and the OpenAI and Anthropic sign-ins. Without one the copy starts with that work off.
+    pub hand_over: Option<HandOver>,
+    /// What to do with each linked Space, by id; one not named gets its suggestion.
+    pub linked: BTreeMap<String, LinkedMode>,
 }
 
 impl Default for ExportOptions {
@@ -32,6 +39,8 @@ impl Default for ExportOptions {
         Self {
             secrets: true,
             traces: true,
+            hand_over: None,
+            linked: BTreeMap::new(),
         }
     }
 }
@@ -66,6 +75,9 @@ pub(super) const HOME_PREFIX: &str = "home";
 pub(super) struct Meta {
     pub source_homes: Vec<String>,
     pub skipped_links: u64,
+    /// The linked Spaces, and whether each is cloned, copied or left out.
+    #[serde(default)]
+    pub linked: Vec<LinkedRecord>,
 }
 
 /// Writes a bundle of the state in `home`, whose database `live` is open, to `out`, and
@@ -86,14 +98,27 @@ pub async fn export_bundle(
         .bind(snapshot.to_string_lossy().into_owned())
         .execute(live)
         .await?;
-    let prepared = prepare_snapshot(&snapshot, options).await?;
+    let prepared = prepare_snapshot(&snapshot, &options).await?;
 
     let config = std::fs::read_to_string(home.join("config.toml")).unwrap_or_default();
-    let config = toml::to_string(&portable_config(parse_table(&config)?))
+    let mut config = portable_config(parse_table(&config)?);
+    if let Some(paused) = &options.hand_over {
+        // The pause turned the schedule off here; the target takes it as it was.
+        let dreaming = config
+            .entry("dreaming")
+            .or_insert_with(|| toml::Value::Table(toml::Table::new()));
+        if let Some(dreaming) = dreaming.as_table_mut() {
+            dreaming.insert(
+                "scheduled".into(),
+                toml::Value::Boolean(paused.dreaming_scheduled),
+            );
+        }
+    }
+    let config = toml::to_string(&config)
         .map_err(|error| AppError::Validation(format!("cannot write the settings: {error}")))?;
     let credentials = if options.secrets {
         let mut credentials = CredentialsConfig::load_from_path(&home.join("credentials.toml"))?;
-        strip_server_secrets(&mut credentials, false);
+        strip_server_secrets(&mut credentials, options.hand_over.is_some());
         Some(
             toml::to_string(&credentials).map_err(|error| {
                 AppError::Validation(format!("cannot write the secrets: {error}"))
@@ -103,10 +128,12 @@ pub async fn export_bundle(
         None
     };
 
+    let (linked, linked_items) = linked::plan(home, live, &options.linked).await?;
     let home = home.to_path_buf();
     let out = out.to_path_buf();
     let manifest = tokio::task::spawn_blocking(move || -> Result<Manifest> {
-        let (files, skipped_links) = carried_files(&home)?;
+        let (mut files, skipped_links) = carried_files(&home)?;
+        files.extend(linked_items);
         let mut source_homes = vec![home.to_string_lossy().into_owned()];
         if let Ok(real) = home.canonicalize() {
             let real = real.to_string_lossy().into_owned();
@@ -117,6 +144,7 @@ pub async fn export_bundle(
         let meta = serde_json::to_vec(&Meta {
             source_homes,
             skipped_links,
+            linked,
         })
         .map_err(|error| AppError::Agent(error.to_string()))?;
         let database_bytes = std::fs::metadata(&snapshot)?.len();
@@ -127,7 +155,7 @@ pub async fn export_bundle(
             created_at: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
             secrets: credentials.is_some(),
             traces: options.traces,
-            hand_over: false,
+            hand_over: options.hand_over.is_some(),
             files: files.iter().filter(|item| item.source.is_some()).count() as u64,
             file_bytes: files.iter().map(|item| item.size).sum(),
             database_bytes,
@@ -231,11 +259,23 @@ fn put_file(
 }
 
 /// One entry of a carried folder: a folder (`source` is `None`) or a file.
-struct Item {
+pub(super) struct Item {
     path: String,
     source: Option<PathBuf>,
     mode: u32,
-    size: u64,
+    pub size: u64,
+}
+
+impl Item {
+    /// The file at `source`, carried at `path`.
+    pub(super) fn file(path: String, source: PathBuf, meta: &std::fs::Metadata) -> Self {
+        Self {
+            path,
+            source: Some(source),
+            mode: file_mode(meta),
+            size: meta.len(),
+        }
+    }
 }
 
 /// Every folder and file under the carried folders of `home`, and how many symbolic links were
@@ -329,17 +369,7 @@ pub(super) fn portable_config(mut config: toml::Table) -> toml::Table {
 pub(super) fn strip_server_secrets(credentials: &mut CredentialsConfig, hand_over: bool) {
     credentials.api_secret = None;
     if !hand_over {
-        for secrets in credentials.profiles.values_mut() {
-            secrets.access_token = None;
-            secrets.refresh_token = None;
-            secrets.token_expires_at = None;
-        }
-        credentials.profiles.retain(|_, secrets| {
-            secrets
-                .api_key
-                .as_deref()
-                .is_some_and(|key| !key.trim().is_empty())
-        });
+        hand_over::drop_sign_ins(credentials);
     }
 }
 
@@ -380,7 +410,7 @@ pub(super) async fn tables(conn: &mut SqliteConnection) -> Result<Vec<String>> {
 
 /// Takes out of the copy what stays behind, turns off the work only one server may do (this
 /// source keeps running), counts what is left and compacts it.
-async fn prepare_snapshot(path: &Path, options: ExportOptions) -> Result<Prepared> {
+async fn prepare_snapshot(path: &Path, options: &ExportOptions) -> Result<Prepared> {
     let mut conn = open_copy(path).await?;
     let present = tables(&mut conn).await?;
     for table in &present {
@@ -395,23 +425,28 @@ async fn prepare_snapshot(path: &Path, options: ExportOptions) -> Result<Prepare
                 .await?;
         }
     }
-    // Two servers polling one Telegram bot take each other's updates, and a routine would run
-    // twice: the copy starts with both off.
-    if present
-        .iter()
-        .any(|table| table == "bot_telegram_connections")
-    {
-        sqlx::query(
-            "UPDATE bot_telegram_connections SET enabled = 0, state = 'disconnected', \
-             pairing_code = NULL, pairing_expires_at = NULL",
-        )
-        .execute(&mut conn)
-        .await?;
-    }
-    if present.iter().any(|table| table == "agent_loops") {
-        sqlx::query("UPDATE agent_loops SET enabled = 0")
+    if let Some(paused) = &options.hand_over {
+        // The source stopped this work for the move; the target runs it.
+        hand_over::restore_in_copy(&mut conn, paused).await?;
+    } else {
+        // Two servers polling one Telegram bot take each other's updates, and a routine would
+        // run twice: a copy starts with both off.
+        if present
+            .iter()
+            .any(|table| table == "bot_telegram_connections")
+        {
+            sqlx::query(
+                "UPDATE bot_telegram_connections SET enabled = 0, state = 'disconnected', \
+                 pairing_code = NULL, pairing_expires_at = NULL",
+            )
             .execute(&mut conn)
             .await?;
+        }
+        if present.iter().any(|table| table == "agent_loops") {
+            sqlx::query("UPDATE agent_loops SET enabled = 0")
+                .execute(&mut conn)
+                .await?;
+        }
     }
     let mut counts = BTreeMap::new();
     for (label, table) in COUNTED {
