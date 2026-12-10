@@ -1057,7 +1057,7 @@ impl AppState {
     }
 
     /// The connected server can't chat yet: no subscription or signed-in coding CLI. A fresh
-    /// install starts here, so the status card points to Settings › Providers.
+    /// install starts here, so the chat box gives way to a link to Settings › Providers.
     pub fn needs_model_provider(&self) -> bool {
         self.server_status.is_ready()
             && self
@@ -1528,7 +1528,7 @@ impl AppState {
                         state.refresh_window_presence(cx);
                     }
                     if state.needs_model_provider() {
-                        // The provider card goes away once a sign-in lets the server chat.
+                        // The chat box comes back once a sign-in lets the server chat.
                         state.refresh_health(cx);
                     }
                 });
@@ -1766,7 +1766,7 @@ impl AppState {
             },
             |state, result, cx| {
                 if let Err(err) = result {
-                    // No model to run on: the provider card says so, not an error card.
+                    // No model to run on: the connect panel in place of the chat box says so, not an error card.
                     if err.code.as_deref() == Some("provider_error") {
                         state.refresh_health(cx);
                         if state.needs_model_provider() {
