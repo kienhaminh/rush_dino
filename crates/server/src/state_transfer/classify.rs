@@ -127,6 +127,8 @@ pub(crate) const TABLES: &[(&str, TableClass)] = &[
     ("runtime_run_command_admissions", TableClass::RuntimeOnly),
     ("runtime_run_events", TableClass::Trace),
     ("runtime_runs", TableClass::Carry),
+    // Folders and hosts the sandbox let a bot reach on this machine: paths name this disk.
+    ("sandbox_grants", TableClass::ServerIdentity),
     // Each server keeps its own append-only security log and what its watcher last saw.
     ("security_log", TableClass::ServerIdentity),
     ("security_watch_state", TableClass::ServerIdentity),

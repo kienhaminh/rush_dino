@@ -1,8 +1,13 @@
 //! A small HTTP proxy on 127.0.0.1: `CONNECT host:port` tunnels (HTTPS, and anything else a
-//! client tunnels) and plain `http://` requests. It connects where the client asks, records the
-//! host, and copies bytes both ways; it never reads inside a tunnel and never refuses a host.
+//! client tunnels) and plain `http://` requests. It resolves the host, decides whether the bot
+//! may reach it ([`decide`]), connects to the addresses it checked, records the host, and copies
+//! bytes both ways; it never reads inside a tunnel.
 
-use std::{net::IpAddr, sync::Arc, time::Duration};
+use std::{
+    net::{IpAddr, SocketAddr},
+    sync::Arc,
+    time::Duration,
+};
 
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -10,7 +15,10 @@ use tokio::{
 };
 use tokio_util::sync::CancellationToken;
 
-use super::{recorder::Recorder, verdict};
+use super::{
+    recorder::Recorder,
+    verdict::{self, Verdict},
+};
 
 /// The longest request head a client may send before its body or tunnel.
 const MAX_HEAD: usize = 64 * 1024;
@@ -67,23 +75,32 @@ async fn handle(mut client: TcpStream, bot: &str, recorder: &Recorder) {
             return;
         }
     };
-    let connected = tokio::time::timeout(SETUP_TIMEOUT, connect(&target.host, target.port)).await;
-    let (mut upstream, addresses) = match connected {
-        Ok(Ok(connected)) => connected,
+    let host = verdict::normalize(&target.host);
+    let resolved = tokio::time::timeout(SETUP_TIMEOUT, resolve(&host, target.port)).await;
+    let Ok(Ok(addresses)) = resolved else {
+        let _ = client.write_all(response(502)).await;
+        return;
+    };
+    let ips: Vec<IpAddr> = addresses.iter().map(|address| address.ip()).collect();
+    let verdict = match decide(recorder.pool(), bot, &host, &ips).await {
+        Decision::Allow(verdict) => verdict,
+        Decision::Refuse(why) => {
+            recorder.refused(bot, &host, target.port, why).await;
+            let _ = client.write_all(&refusal(&host, why)).await;
+            return;
+        }
+    };
+    // The addresses checked above, so a second lookup cannot lead elsewhere.
+    let connected =
+        tokio::time::timeout(SETUP_TIMEOUT, TcpStream::connect(addresses.as_slice())).await;
+    let mut upstream = match connected {
+        Ok(Ok(upstream)) => upstream,
         _ => {
             let _ = client.write_all(response(502)).await;
             return;
         }
     };
-    let host = verdict::normalize(&target.host);
-    recorder
-        .connected(
-            bot,
-            &host,
-            target.port,
-            verdict::classify(&host, &addresses),
-        )
-        .await;
+    recorder.connected(bot, &host, target.port, verdict).await;
     let sent = if request.method.eq_ignore_ascii_case("CONNECT") {
         match client
             .write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n")
@@ -131,17 +148,81 @@ fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
         .position(|window| window == needle)
 }
 
-/// Resolves `host` and connects to the first address that answers.
-async fn connect(host: &str, port: u16) -> std::io::Result<(TcpStream, Vec<IpAddr>)> {
-    let name = verdict::normalize(host);
-    let addresses: Vec<std::net::SocketAddr> = tokio::net::lookup_host((name.as_str(), port))
-        .await?
-        .collect();
-    let stream = TcpStream::connect(addresses.as_slice()).await?;
-    Ok((
-        stream,
-        addresses.iter().map(|address| address.ip()).collect(),
-    ))
+/// The addresses `host` resolves to.
+async fn resolve(host: &str, port: u16) -> std::io::Result<Vec<SocketAddr>> {
+    Ok(tokio::net::lookup_host((host, port)).await?.collect())
+}
+
+/// Whether a bot may reach a host.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Decision {
+    Allow(verdict::Verdict),
+    /// Refused, and why, as the bot is told.
+    Refuse(&'static str),
+}
+
+/// What the proxy does with `bot`'s connection to `host`, which resolved to `addresses`: hosts
+/// made for receiving data and private or cloud metadata addresses are refused whatever was
+/// granted; the machine itself, known hosts and hosts granted to the bot are reached.
+pub(super) async fn decide(
+    pool: &sqlx::SqlitePool,
+    bot: &str,
+    host: &str,
+    addresses: &[IpAddr],
+) -> Decision {
+    let verdict = verdict::classify(host, addresses);
+    match verdict {
+        Verdict::Denylisted => Decision::Refuse(
+            "it is a service made for receiving data sent out of a machine, which stays blocked",
+        ),
+        Verdict::Private => {
+            let literal = host.parse::<IpAddr>().ok();
+            let all_loopback = !addresses.is_empty()
+                && literal
+                    .into_iter()
+                    .chain(addresses.iter().copied())
+                    .all(|address| address.is_loopback());
+            if all_loopback {
+                Decision::Allow(verdict)
+            } else {
+                Decision::Refuse(
+                    "it is a private network or cloud metadata address, which stays blocked",
+                )
+            }
+        }
+        Verdict::Known => Decision::Allow(verdict),
+        Verdict::New => match rushdino_common::sandbox_grants::host_grant(pool, bot, host).await {
+            Ok(Some(grant)) => {
+                let _ = rushdino_common::sandbox_grants::touch(
+                    pool,
+                    bot,
+                    rushdino_common::sandbox_grants::GrantKind::Host,
+                    &grant,
+                )
+                .await;
+                Decision::Allow(verdict)
+            }
+            Ok(None) => Decision::Refuse("it is not on this bot's list of allowed hosts yet"),
+            Err(error) => {
+                tracing::warn!(%error, bot, host, "egress grants unreadable; refusing");
+                Decision::Refuse("the list of allowed hosts could not be read")
+            }
+        },
+    }
+}
+
+/// The answer to a refused request: 403 with a body that says what to do.
+fn refusal(host: &str, why: &str) -> Vec<u8> {
+    let body = format!(
+        "RushDino's sandbox refused {host}: {why}. If the operator's task needs this host, run \
+         the command again with bash `widen` (`hosts: [\"{host}\"]`, and the reason).\n"
+    );
+    format!(
+        "HTTP/1.1 403 Forbidden\r\nContent-Type: text/plain; charset=utf-8\r\n\
+         X-RushDino-Refused: {host}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    )
+    .into_bytes()
 }
 
 fn response(status: u16) -> &'static [u8] {

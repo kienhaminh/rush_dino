@@ -1,19 +1,25 @@
 //! The OS guard on the shells bots start, on Linux: the promise of the macOS profile in
-//! [`crate::shell_guard`] (everything is allowed except the runtime home's private state and the
-//! operator's credential stores, and the configuration stays read-only) built from Landlock
-//! rules.
+//! [`crate::shell_guard`] built from Landlock rules. A command's [`Fence`] decides what it may
+//! write; reading stays open everywhere except the runtime home's private state and the
+//! operator's credential stores, and the configuration stays read-only.
 //!
-//! Landlock only grants, so "everything but the private paths" is granted piecewise: a folder
-//! that holds a private path (the runtime home and every folder above it) gets no rule of its
-//! own; each of its entries gets one, except the private ones. The same goes for the folders
-//! that hold a credential store (`~/.aws`, a browser profile). What follows from that:
-//! - an entry created later right inside such a folder has no rights for the command that runs
+//! Landlock only grants, so a path that must get less than the folder around it (a private file
+//! in the runtime home, a credential store, a CLI's settings inside its writable state folder)
+//! is carved out by splitting: the folders above it get no rule of their own, each of their
+//! entries gets one, except the carved-out path. What follows from that:
+//! - an entry created later right inside a split folder has no rights for the command that runs
 //!   then: bots cannot add files at the top of the runtime home or of the folders above it, and
 //!   nothing can move or replace the runtime home;
 //! - folder names can still be listed everywhere (listing is granted beneath `/`), so a bot sees
 //!   the names inside `updates/` but cannot open them;
 //! - before Linux 6.2 (Landlock ABI 2) the guard cannot stop `truncate(2)` on a private file;
 //! - commands run with `no_new_privs`, so set-user-ID programs such as `sudo` do not elevate.
+//!
+//! Network: with Landlock ABI 4 and a fence that sends traffic through the egress proxy, TCP
+//! connections are allowed only to unprivileged ports (1024 and up), where the proxy and local
+//! servers listen; HTTP, HTTPS and SSH to other machines must go through the proxy. Landlock
+//! filters by port only, so a server elsewhere listening on a high port stays reachable, and
+//! UDP (DNS) is not filtered.
 use std::{
     io,
     os::fd::{AsRawFd, OwnedFd},
@@ -24,11 +30,14 @@ use std::{
 };
 
 use landlock::{
-    Access, AccessFs, BitFlags, CompatLevel, Compatible, PathBeneath, PathFd, Ruleset, RulesetAttr,
-    RulesetCreated, RulesetCreatedAttr, ABI,
+    Access, AccessFs, AccessNet, BitFlags, CompatLevel, Compatible, NetPort, PathBeneath, PathFd,
+    Ruleset, RulesetAttr, RulesetCreated, RulesetCreatedAttr, ABI,
 };
 
-use crate::shell_guard::{RUNTIME_PRIVATE, SHELL_PRIVATE, SHELL_READ_ONLY};
+use crate::{
+    fence::Fence,
+    shell_guard::{RUNTIME_PRIVATE, SHELL_PRIVATE, SHELL_READ_ONLY},
+};
 
 /// Without ABI 2 every rename across folders is refused, which breaks ordinary commands.
 const ABI_REQUIRED: ABI = ABI::V2;
@@ -45,13 +54,14 @@ pub enum Grant {
     ReadOnly,
 }
 
-/// The rules for a bot's shell under `runtime_home`, outermost first: each path that gets a rule
-/// and what it gets. `user_home` is the operator's home, whose credential stores
-/// ([`crate::shell_guard::credential_stores`]) get no rule either. Paths are real (symlinks
-/// resolved), since Landlock checks real paths.
+/// The rules for a bot's shell under `runtime_home` held to `fence`, outermost first: each path
+/// that gets a rule and what it gets. `user_home` is the operator's home, whose credential stores
+/// ([`crate::shell_guard::credential_stores`]) get no rule and whose coding CLIs' settings stay
+/// read-only. Paths are real (symlinks resolved), since Landlock checks real paths.
 pub fn plan(
     runtime_home: &Path,
     user_home: Option<&Path>,
+    fence: &Fence,
 ) -> Result<Vec<(PathBuf, Grant)>, String> {
     let home = runtime_home
         .canonicalize()
@@ -61,75 +71,134 @@ pub fn plan(
     }
     // A store that does not exist holds nothing, and a bot cannot create it: the folder it
     // would go in is split, and new entries in a split folder get no rights.
-    let closed = user_home
+    let mut closed: Vec<PathBuf> = user_home
         .map(crate::shell_guard::credential_stores)
         .unwrap_or_default()
         .into_iter()
         .filter_map(|store| store.canonicalize().ok())
         .filter(|store| store.parent().is_some())
         .collect();
-    let targets = Targets { home, closed };
-    let mut rules = Vec::new();
-    split(Path::new("/"), &targets, &mut rules);
-    Ok(rules)
-}
-
-/// The paths a plan keeps from bot shells.
-struct Targets {
-    /// The runtime home, whose private entries get no rule and whose configuration is read-only.
-    home: PathBuf,
-    /// Credential stores outside it, which get no rule.
-    closed: Vec<PathBuf>,
-}
-
-impl Targets {
-    /// What `path` gets when it is one of the targets themselves.
-    fn grant(&self, path: &Path) -> Option<Option<Grant>> {
-        if self.closed.iter().any(|store| store == path) {
-            return Some(None);
-        }
-        if path.parent() != Some(self.home.as_path()) {
-            return None;
-        }
-        let name = path.file_name()?.to_string_lossy();
-        // The database by any of its names: the WAL, shared memory, journal and backups.
+    // The runtime home's private entries, the database by any of its names (the WAL, shared
+    // memory, journal and backups) included.
+    let mut read_only = Vec::new();
+    for entry in std::fs::read_dir(&home).into_iter().flatten().flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
         if name.starts_with("data.db")
             || RUNTIME_PRIVATE
                 .iter()
                 .chain(&SHELL_PRIVATE)
                 .any(|private| *private == name)
         {
-            return Some(None);
+            closed.push(entry.path());
+        } else if SHELL_READ_ONLY.contains(&name.as_str()) {
+            read_only.push(entry.path());
         }
-        SHELL_READ_ONLY
-            .contains(&name.as_ref())
-            .then_some(Some(Grant::ReadOnly))
     }
-
-    /// Whether a target lies inside `path` (or is the runtime home itself), so `path` is split.
-    fn below(&self, path: &Path) -> bool {
-        self.home.starts_with(path) || self.closed.iter().any(|store| store.starts_with(path))
+    if let Some(user_home) = user_home {
+        read_only.extend(
+            crate::fence::cli_config(user_home)
+                .iter()
+                .filter_map(|path| path.canonicalize().ok()),
+        );
     }
+    let mut writable: Vec<PathBuf> = fence
+        .writable
+        .iter()
+        .filter_map(|root| root.canonicalize().ok())
+        .collect();
+    if !fence.writes_anywhere() {
+        writable.push(PathBuf::from("/dev"));
+    }
+    let targets = Targets {
+        home,
+        closed,
+        read_only,
+        writable,
+    };
+    let mut rules = Vec::new();
+    targets.visit(Path::new("/"), &mut rules);
+    Ok(rules)
 }
 
-/// Grants each entry of `folder`, a folder that holds a target.
-fn split(folder: &Path, targets: &Targets, rules: &mut Vec<(PathBuf, Grant)>) {
-    let Ok(entries) = std::fs::read_dir(folder) else {
-        return;
-    };
-    let mut entries: Vec<_> = entries.flatten().collect();
-    entries.sort_by_key(|entry| entry.file_name());
-    for entry in entries {
-        // A symlink needs no rule: Landlock checks the path it resolves to.
-        if entry.file_type().is_ok_and(|kind| kind.is_symlink()) {
-            continue;
+/// What a plan gives each path, by the most specific rule: closed paths nothing, read-only
+/// exceptions reading, writable roots everything, the rest reading.
+struct Targets {
+    /// The runtime home, which no command may move or add entries to.
+    home: PathBuf,
+    /// Paths that get no rights: the runtime home's private state, credential stores.
+    closed: Vec<PathBuf>,
+    /// Paths that stay read-only even inside a writable root.
+    read_only: Vec<PathBuf>,
+    /// The fence's writable roots that exist.
+    writable: Vec<PathBuf>,
+}
+
+impl Targets {
+    fn want(&self, path: &Path) -> Option<Grant> {
+        if self.closed.iter().any(|closed| path.starts_with(closed)) {
+            return None;
         }
-        let path = entry.path();
-        match targets.grant(&path) {
-            Some(Some(grant)) => rules.push((path, grant)),
-            Some(None) => {}
-            None if targets.below(&path) => split(&path, targets, rules),
-            None => rules.push((path, Grant::Full)),
+        if self
+            .read_only
+            .iter()
+            .any(|exception| path.starts_with(exception))
+        {
+            return Some(Grant::ReadOnly);
+        }
+        if self.writable.iter().any(|root| path.starts_with(root)) {
+            return Some(Grant::Full);
+        }
+        Some(Grant::ReadOnly)
+    }
+
+    /// Whether a path below `path` must get less than `grant`, so `path` gets no rule of its
+    /// own and its entries are granted one by one. The runtime home and the folders above it
+    /// are always split, so nothing can replace them.
+    fn split_needed(&self, path: &Path, grant: Grant) -> bool {
+        let below = |target: &PathBuf| target.starts_with(path) && target != path;
+        self.home.starts_with(path)
+            || self.closed.iter().any(below)
+            || (grant == Grant::Full && self.read_only.iter().any(below))
+    }
+
+    fn visit(&self, path: &Path, rules: &mut Vec<(PathBuf, Grant)>) {
+        let Some(grant) = self.want(path) else {
+            return;
+        };
+        if self.split_needed(path, grant) {
+            let Ok(entries) = std::fs::read_dir(path) else {
+                return;
+            };
+            let mut entries: Vec<_> = entries.flatten().collect();
+            entries.sort_by_key(|entry| entry.file_name());
+            for entry in entries {
+                // A symlink needs no rule: Landlock checks the path it resolves to.
+                if entry.file_type().is_ok_and(|kind| kind.is_symlink()) {
+                    continue;
+                }
+                self.visit(&entry.path(), rules);
+            }
+            return;
+        }
+        rules.push((path.to_path_buf(), grant));
+        if grant == Grant::ReadOnly {
+            // Writable roots inside a read-only folder get their own, wider rule.
+            let mut inner: Vec<&PathBuf> = self
+                .writable
+                .iter()
+                .filter(|root| root.starts_with(path) && root.as_path() != path)
+                .collect();
+            inner.sort();
+            let mut last: Option<&PathBuf> = None;
+            for root in inner {
+                if last.is_some_and(|outer| root.starts_with(outer)) {
+                    continue;
+                }
+                if self.want(root) == Some(Grant::Full) {
+                    self.visit(root, rules);
+                }
+                last = Some(root);
+            }
         }
     }
 }
@@ -153,7 +222,7 @@ pub fn kernel_abi() -> i64 {
 pub fn available() -> bool {
     static AVAILABLE: OnceLock<bool> = OnceLock::new();
     *AVAILABLE.get_or_init(|| {
-        let applies = ruleset_for(&[(PathBuf::from("/"), Grant::Full)])
+        let applies = ruleset_for(&[(PathBuf::from("/"), Grant::Full)], false)
             .map(|ruleset| {
                 let mut probe = std::process::Command::new("/bin/sh");
                 probe
@@ -194,26 +263,44 @@ pub fn available() -> bool {
 }
 
 /// The Landlock ruleset for a bot's shell under `runtime_home`, with the operator's home
-/// `user_home` (see [`plan`]), ready for [`restrict_self`].
-pub fn ruleset(runtime_home: &Path, user_home: Option<&Path>) -> Result<OwnedFd, String> {
-    ruleset_for(&plan(runtime_home, user_home)?)
+/// `user_home`, held to `fence` (see [`plan`]), ready for [`restrict_self`].
+pub fn ruleset(
+    runtime_home: &Path,
+    user_home: Option<&Path>,
+    fence: &Fence,
+) -> Result<OwnedFd, String> {
+    ruleset_for(
+        &plan(runtime_home, user_home, fence)?,
+        fence.proxied_network,
+    )
 }
 
-fn handled() -> Result<RulesetCreated, String> {
-    Ruleset::default()
+/// The lowest TCP port a fenced command may connect to directly: the egress proxy and local
+/// servers listen above it, HTTP, HTTPS and SSH below.
+pub const FIRST_DIRECT_PORT: u16 = 1024;
+
+fn handled(network: bool) -> Result<RulesetCreated, String> {
+    let ruleset = Ruleset::default()
         .set_compatibility(CompatLevel::HardRequirement)
         .handle_access(AccessFs::from_all(ABI_REQUIRED))
         .and_then(|ruleset| {
             ruleset
                 .set_compatibility(CompatLevel::BestEffort)
                 .handle_access(AccessFs::from_all(ABI_TARGET))
-        })
+        });
+    let ruleset = if network {
+        // Best effort: a kernel before ABI 4 keeps TCP open, as the module notes say.
+        ruleset.and_then(|ruleset| ruleset.handle_access(AccessNet::ConnectTcp))
+    } else {
+        ruleset
+    };
+    ruleset
         .and_then(|ruleset| ruleset.create())
         .map_err(|error| format!("Landlock: {error}"))
 }
 
-fn ruleset_for(rules: &[(PathBuf, Grant)]) -> Result<OwnedFd, String> {
-    let mut ruleset = handled()?;
+fn ruleset_for(rules: &[(PathBuf, Grant)], network: bool) -> Result<OwnedFd, String> {
+    let mut ruleset = handled(network)?;
     let all = AccessFs::from_all(ABI_TARGET);
     // Listing is granted everywhere: the split folders hold entries the command must find.
     add(&mut ruleset, Path::new("/"), AccessFs::ReadDir.into());
@@ -223,6 +310,12 @@ fn ruleset_for(rules: &[(PathBuf, Grant)]) -> Result<OwnedFd, String> {
             Grant::ReadOnly => AccessFs::from_read(ABI_TARGET),
         };
         add(&mut ruleset, path, access);
+    }
+    if network && kernel_abi() >= 4 {
+        for port in FIRST_DIRECT_PORT..=u16::MAX {
+            RulesetCreatedAttr::add_rule(&mut ruleset, NetPort::new(port, AccessNet::ConnectTcp))
+                .map_err(|error| format!("Landlock: {error}"))?;
+        }
     }
     Option::<OwnedFd>::from(ruleset).ok_or_else(|| "Landlock is not enforced".to_owned())
 }

@@ -6,6 +6,7 @@ pub mod auth_hmac;
 pub mod bot_env;
 pub mod confinement;
 pub mod device_auth;
+pub mod fence;
 pub mod glob;
 pub mod guardrail;
 #[cfg(target_os = "linux")]

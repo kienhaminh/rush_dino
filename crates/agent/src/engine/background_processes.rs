@@ -81,7 +81,7 @@ impl ProcessLauncher {
                             idle_timeout,
                             owner: None,
                             tracer: self.tracer.clone(),
-                            guard_home: None,
+                            guard: None,
                         })
                         .await
                 })
@@ -121,7 +121,10 @@ impl ProcessLauncher {
                         idle_timeout,
                         owner: Some(caller.clone()),
                         tracer: self.tracer.clone(),
-                        guard_home: Some(self.home.clone()),
+                        guard: Some(crate::shell_runner::ShellGuard {
+                            home: self.home.clone(),
+                            fence: launch.fence,
+                        }),
                     })
                     .await
             })

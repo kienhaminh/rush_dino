@@ -1,0 +1,105 @@
+//! The boundary reviewer (sandbox plan GĐ3): a separate, tool-free model call that compares an
+//! action a bot wants beyond its boundary with the operator's request. Connector actions and
+//! requests to widen a command's sandbox both go through it. It answers ALLOW, DENY with a
+//! reason the bot is given, or UNCERTAIN, which asks the operator; a missing request or model,
+//! a CLI model (which may run its own tools), anything that looks like a secret, an error and a
+//! timeout all count as UNCERTAIN.
+use std::time::Duration;
+
+use rushdino_common::models::{Message, Role};
+use rushdino_providers::{
+    types::{ChatRequest, ThinkingLevel},
+    Provider,
+};
+use serde_json::Value;
+
+use crate::tool_contract::ToolContext;
+
+/// What the reviewer decided.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Review {
+    Allow,
+    /// Refused, with the reviewer's reason for the bot (may be empty).
+    Deny(String),
+    Uncertain,
+}
+
+/// The largest review input sent to the model; a larger one is not reviewed.
+const MAX_INPUT: usize = 8192;
+/// How long the reviewer has to answer.
+const TIMEOUT: Duration = Duration::from_secs(20);
+/// The longest reason passed back to the bot.
+const MAX_REASON: usize = 300;
+
+/// Reviews `action` (the exact thing the bot wants, as JSON) against the request that started
+/// `ctx`'s turn, under `system`, the reviewer's instructions for this kind of boundary.
+/// `max_tokens` bounds the answer: a bare verdict needs few, a reason more.
+pub async fn review(ctx: &ToolContext, system: &str, action: Value, max_tokens: u32) -> Review {
+    let Some(request) = ctx
+        .action_request
+        .as_deref()
+        .filter(|request| !request.trim().is_empty())
+    else {
+        return Review::Uncertain;
+    };
+    let Some(provider) = ctx.turn_provider.as_ref() else {
+        return Review::Uncertain;
+    };
+    // CLI agents may invoke their own tools even when no tools are supplied.
+    if matches!(provider.as_ref(), Provider::CliHeadless(_)) || holds_secret(request) {
+        return Review::Uncertain;
+    }
+    let input = serde_json::json!({ "human_request": request, "action": action }).to_string();
+    if input.len() > MAX_INPUT || holds_secret(&input) {
+        return Review::Uncertain;
+    }
+    let review = ChatRequest {
+        messages: vec![
+            Message::new(
+                uuid::Uuid::new_v4().to_string(),
+                Role::System,
+                system.to_owned(),
+            ),
+            Message::new(uuid::Uuid::new_v4().to_string(), Role::User, input),
+        ],
+        tools: None,
+        temperature: Some(0.0),
+        max_tokens: Some(max_tokens),
+        thinking_level: Some(ThinkingLevel::Off),
+        ..Default::default()
+    };
+    match tokio::time::timeout(TIMEOUT, provider.chat(review)).await {
+        Ok(Ok(response)) if response.tool_calls.is_empty() => parse(&response.content),
+        _ => Review::Uncertain,
+    }
+}
+
+/// The verdict on the answer's first word; after DENY, the rest is the reason.
+pub fn parse(answer: &str) -> Review {
+    let answer = answer.trim();
+    let (word, rest) = answer
+        .split_once(|c: char| c.is_whitespace() || c == ':' || c == '.' || c == '-')
+        .unwrap_or((answer, ""));
+    match word {
+        "ALLOW" if rest.trim().is_empty() || !rest.contains("DENY") => Review::Allow,
+        "DENY" => {
+            let reason: String = rest
+                .trim_start_matches([':', '.', '-', ' ', '\n'])
+                .trim()
+                .chars()
+                .take(MAX_REASON)
+                .collect();
+            Review::Deny(reason)
+        }
+        _ => Review::Uncertain,
+    }
+}
+
+/// Whether `text` looks like it holds a credential, which is never sent to a reviewer.
+pub fn holds_secret(text: &str) -> bool {
+    rushdino_security::validation::screen_agent_output(text.as_bytes(), None).is_err()
+}
+
+#[cfg(test)]
+#[path = "boundary_review_tests.rs"]
+mod tests;

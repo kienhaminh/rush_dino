@@ -28,13 +28,15 @@ pub struct ShellExecRequest {
     pub os_guard: bool,
 }
 
-/// Resolved working directory for a `ShellExecRequest`, and what the server adds to its
-/// environment (for a bot's command: the network proxy that logs where it connects).
+/// Resolved working directory for a `ShellExecRequest`, what the server adds to its
+/// environment (for a bot's command: the egress proxy it connects through), and the fence its
+/// OS guard holds it to (`crate::sandbox::fence_for`).
 #[derive(Debug)]
 pub struct ShellLaunch {
     pub workspace: PathBuf,
     pub cwd: PathBuf,
     pub env: Vec<(String, String)>,
+    pub fence: rushdino_security::fence::Fence,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -46,6 +48,8 @@ pub struct ShellExecResult {
     /// Indicates where the command output originated, used by the guardrail
     /// pipeline to determine whether PromptShield scanning is warranted.
     pub source_tag: SourceTag,
+    /// What the sandbox refused the command.
+    pub blocked: crate::sandbox::Blocked,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]

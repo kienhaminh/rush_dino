@@ -256,7 +256,7 @@ impl BackgroundProcesses {
         }
 
         let mut command =
-            crate::shell_runner::guarded_shell(&launch.command, launch.guard_home.as_deref())?;
+            crate::shell_runner::guarded_shell(&launch.command, launch.guard.as_ref())?;
         // A bot's process (one with an owner) gets the bot's environment, as its `bash` does.
         crate::shell_runner::set_env(&mut command, &launch.env, launch.owner.is_some());
         command

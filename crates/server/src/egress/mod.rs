@@ -1,7 +1,12 @@
 //! The network proxy bots' shell commands and background processes go through (sandbox plan
-//! GĐ0). It only records where they connect, in `egress_hosts` and the security log; it blocks
-//! nothing. Each bot gets its own port on 127.0.0.1, so a connection is known to be that bot's
-//! whatever the client sends; a command learns its port from `HTTP_PROXY`/`HTTPS_PROXY`.
+//! GĐ0, enforcing since GĐ2). It records where they connect, in `egress_hosts` and the security
+//! log, and refuses hosts made for receiving data, private and cloud metadata addresses, and
+//! hosts that are neither on the known list nor granted to the bot (`sandbox_grants`); a refused
+//! host reaches the bot's `bash` result, from where it can ask to widen. Each bot gets its own
+//! port on 127.0.0.1, so a connection is known to be that bot's whatever the client sends; a
+//! command learns its port from `HTTP_PROXY`/`HTTPS_PROXY`. The OS guard holds a fenced
+//! command's direct connections to the machine itself (macOS) or to unprivileged ports (Linux),
+//! so a client that ignores the variables fails instead of going around the proxy.
 //!
 //! Only clients that honor those variables come through (curl, git over HTTPS, package
 //! managers, most SDKs). Node's built-in `fetch` reads them only with `NODE_USE_ENV_PROXY`,
@@ -139,6 +144,11 @@ impl EgressProxy {
             cancel,
         ));
         Some(port)
+    }
+
+    /// The hosts the proxy refused `bot` since `since`, each once.
+    pub(crate) async fn blocked_since(&self, bot: &str, since: std::time::Instant) -> Vec<String> {
+        self.recorder.refused_since(bot, since)
     }
 
     /// Writes counted connections now (tests and shutdown).

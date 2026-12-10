@@ -467,3 +467,61 @@ async fn bot_commands_start_without_the_servers_credentials() {
     );
     std::env::remove_var(&name);
 }
+
+// Failure cases: a bot's command writes a project outside its turn's folders without anyone
+// deciding, the refusal never reaches the bot as a blocked path, or a folder granted to the bot
+// stays closed; or the operator's own commands are held to the fence.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn bot_commands_write_only_inside_their_fence_until_a_folder_is_granted() {
+    if !rushdino_security::landlock_guard::available() {
+        eprintln!("Landlock is unavailable here; skipping");
+        return;
+    }
+    // Outside the system temp folder, which every fence opens.
+    let target = concat!(env!("CARGO_MANIFEST_DIR"), "/../../target");
+    std::fs::create_dir_all(target).unwrap();
+    let base = tempfile::tempdir_in(target).unwrap();
+    let base_path = base.path().canonicalize().unwrap();
+    let work = base_path.join("work");
+    let other = base_path.join("other");
+    std::fs::create_dir_all(&work).unwrap();
+    std::fs::create_dir_all(&other).unwrap();
+    let (pool, broker) = broker(&base_path).await;
+    let write = "echo made > ../other/notes.txt";
+    let in_work = |caller| ShellExecRequest {
+        workspace: work.clone(),
+        ..request(&base_path, write, caller, 10)
+    };
+
+    let refused = broker.execute_shell(in_work(Some(bronto()))).await.unwrap();
+    assert_ne!(refused.exit_status, "exit status: 0", "{refused:?}");
+    assert_eq!(
+        refused.blocked.paths,
+        vec![other.join("notes.txt")],
+        "{refused:?}"
+    );
+    assert!(!other.join("notes.txt").exists());
+
+    let operator = broker.execute_shell(in_work(None)).await.unwrap();
+    assert_eq!(operator.exit_status, "exit status: 0", "{operator:?}");
+    std::fs::remove_file(other.join("notes.txt")).unwrap();
+
+    rushdino_common::sandbox_grants::grant(
+        &pool,
+        "bronto",
+        rushdino_common::sandbox_grants::GrantKind::Path,
+        &other.display().to_string(),
+        rushdino_common::sandbox_grants::GrantedBy::Operator,
+        "the operator asked to update the notes",
+    )
+    .await
+    .unwrap();
+    let granted = broker.execute_shell(in_work(Some(bronto()))).await.unwrap();
+    assert_eq!(granted.exit_status, "exit status: 0", "{granted:?}");
+    assert!(granted.blocked.is_empty());
+    assert_eq!(
+        std::fs::read_to_string(other.join("notes.txt")).unwrap(),
+        "made\n"
+    );
+}
