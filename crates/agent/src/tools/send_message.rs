@@ -1,18 +1,15 @@
 use std::sync::Arc;
 
 use crate::{
-    caller::Turn,
     engine::present_message::PresentMessageResult,
     tool_contract::{ToolCategory, ToolContext, ToolMetadata, TypedTool},
 };
 use async_trait::async_trait;
-use chrono::Utc;
-use rushdino_common::{AppError, Result, RichContent};
+use rushdino_common::{Result, RichContent};
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::json;
 use sqlx::SqlitePool;
-use uuid::Uuid;
 
 pub struct SendUserTool {
     pool: Arc<SqlitePool>,
@@ -69,57 +66,17 @@ impl TypedTool for SendUserTool {
     }
 
     async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Self::Output> {
-        let text = args.text.trim();
-        if text.is_empty() || text.chars().count() > 20000 {
-            return Err(AppError::Validation(
-                "text must contain 1 to 20000 characters".into(),
-            ));
-        }
-        if ctx.turn == Turn::Background || ctx.delegation_depth != 0 {
-            return Err(AppError::Agent(
-                "send_user is not available in background sessions".into(),
-            ));
-        }
-        let conversation_id = ctx
-            .conversation_id
-            .as_deref()
-            .filter(|id| !id.trim().is_empty())
-            .ok_or_else(|| AppError::Agent("send_user requires a conversation".into()))?;
-        let run_id = ctx
-            .run_id
-            .as_deref()
-            .filter(|id| !id.trim().is_empty())
-            .ok_or_else(|| AppError::Agent("send_user requires an active run".into()))?;
-        let id = format!("send_user:{run_id}:{}", Uuid::new_v4());
-        let inserted = sqlx::query(
-            "INSERT INTO user_notifications(id,conversation_id,run_id,kind,text,created_at) \
-             SELECT ?,?,?,'progress',?,? WHERE EXISTS(SELECT 1 FROM runtime_runs WHERE id=? \
-             AND abort_requested=0 AND state NOT IN ('completed','failed','aborted'))",
-        )
-        .bind(&id)
-        .bind(conversation_id)
-        .bind(run_id)
-        .bind(text)
-        .bind(Utc::now().to_rfc3339())
-        .bind(run_id)
-        .execute(self.pool.as_ref())
-        .await?;
-        if inserted.rows_affected() == 0 {
-            return Err(AppError::Agent(
-                "run aborted before message publication".into(),
-            ));
-        }
+        let sent = crate::bot_messages::send(self.pool.as_ref(), ctx, &args.text).await?;
         if let Some(notifier) = &self.commit_notifier {
-            notifier.notify_conversation(conversation_id);
+            notifier.notify_conversation(&sent.conversation_id);
         }
         let output = if args.is_final {
-            json!({"message_id": id, "status": "sent", "final": true, "note": "Your turn ends now; do not write anything more."})
+            json!({"message_id": sent.id, "status": "sent", "final": true, "note": "Your turn ends now; do not write anything more."})
         } else {
-            json!({"message_id": id, "status": "sent"})
+            json!({"message_id": sent.id, "status": "sent"})
         }
         .to_string();
-        PresentMessageResult::with_output(output, RichContent::from_markdown(text.to_owned()))
-            .encode()
+        PresentMessageResult::with_output(output, RichContent::from_markdown(sent.text)).encode()
     }
 }
 #[cfg(test)]

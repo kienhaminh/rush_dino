@@ -17,6 +17,7 @@ use tokio::sync::Notify;
 
 use super::*;
 use crate::tool_contract::Tool;
+use rushdino_common::AppError;
 
 async fn spawn_server(app: Router) -> (String, tokio::task::JoinHandle<()>) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();

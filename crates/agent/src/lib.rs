@@ -11,6 +11,7 @@ pub mod background_processes;
 mod background_scope;
 pub mod bot_greeting;
 mod bot_identity;
+mod bot_messages;
 mod bot_tasks;
 pub mod caller;
 mod channel_discussion;
@@ -85,6 +86,8 @@ pub mod tracing;
 mod usage_accounting;
 mod usage_metrics_store;
 pub mod user_input;
+mod web_page;
+mod web_search_client;
 
 pub use agent_loops::{
     AgentLoop, AgentLoopRun, AgentLoopStore, CreateAgentLoopInput, UpdateAgentLoopInput,
