@@ -13,7 +13,7 @@ use gpui::{
     Window, div, px,
 };
 use gpui_component::{
-    Disableable as _, Icon, Sizable as _,
+    Disableable as _, Sizable as _,
     button::Button,
     h_flex,
     input::{Input, InputState, TextareaState},
@@ -752,6 +752,9 @@ impl SettingsView {
 
 const TILE_LOGO: f32 = 40.0;
 const ROW_LOGO: f32 = 24.0;
+/// Fits the logo row, the name and two lines under it (a state and two lines of detail), so
+/// rows stay even.
+const TILE_HEIGHT: f32 = 172.0;
 /// The + on a tile: a round secondary button.
 const ADD_BUTTON: f32 = 28.0;
 
@@ -790,24 +793,10 @@ fn note(text: &str, rush: &RushTheme) -> AnyElement {
         .into_any_element()
 }
 
-/// The service's logo, or a plug for a server added by hand.
-fn connector_logo(package: Option<&str>, size: f32, rush: &RushTheme, cx: &App) -> AnyElement {
-    package
-        .and_then(|name| render_provider_logo(name, size, cx))
-        .unwrap_or_else(|| {
-            div()
-                .size(px(size))
-                .flex_shrink_0()
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(
-                    Icon::new(KitIcon::Plug)
-                        .size(px(size * 0.7))
-                        .text_color(rush.icon),
-                )
-                .into_any_element()
-        })
+/// A ready-made connector's logo, else the first letter of its name.
+fn package_logo(name: &str, size: f32, rush: &RushTheme, cx: &App) -> AnyElement {
+    render_provider_logo(name, size, cx)
+        .unwrap_or_else(|| text_mark(initial(name), size, 0.45, rush))
 }
 
 /// The + that adds a connector: round, so it reads as "add" at a glance.
@@ -885,7 +874,7 @@ fn render_grid(
                 let panel = Panel::Package(name);
                 TileView {
                     id: ("connector-tile", idx).into(),
-                    logo: connector_logo(Some(&package.name), TILE_LOGO, rush, cx),
+                    logo: package_logo(&package.name, TILE_LOGO, rush, cx),
                     corner: Some(add.into_any_element()),
                     title: package.label.clone(),
                     detail: tile_text(package.description.clone(), rush),
@@ -901,7 +890,7 @@ fn render_grid(
                     }));
                 TileView {
                     id: "connector-tile-custom".into(),
-                    logo: connector_logo(None, TILE_LOGO, rush, cx),
+                    logo: text_mark("MCP".to_owned(), TILE_LOGO, 0.3, rush),
                     corner: Some(add.into_any_element()),
                     title: "Other MCP server".to_owned(),
                     detail: tile_text("Any server that speaks MCP over HTTP.".to_owned(), rush),
@@ -934,6 +923,12 @@ fn connector_mark(
     {
         return logo;
     }
+    text_mark(initial(&connector.name), size, 0.45, rush)
+}
+
+/// A logo-sized raised square with a few letters on it, for servers without a logo of their
+/// own.
+fn text_mark(text: String, size: f32, scale: f32, rush: &RushTheme) -> AnyElement {
     div()
         .size(px(size))
         .flex_shrink_0()
@@ -946,10 +941,10 @@ fn connector_mark(
         .flex()
         .items_center()
         .justify_center()
-        .text_size(px((size * 0.45).round()))
+        .text_size(px((size * scale).round()))
         .font_weight(FontWeight::MEDIUM)
-        .text_color(rush.text_muted)
-        .child(initial(&connector.name))
+        .text_color(rush.text)
+        .child(text)
         .into_any_element()
 }
 
@@ -982,6 +977,8 @@ fn tile_state(state: &ConnectorState, detail: Option<String>, rush: &RushTheme) 
                 .text_size(TYPE_MICRO)
                 .line_height(px(16.0))
                 .text_color(rush.text_subtle)
+                .line_clamp(2)
+                .text_ellipsis()
                 .child(detail)
         }))
         .into_any_element()
@@ -995,6 +992,8 @@ fn tile_text(text: String, rush: &RushTheme) -> AnyElement {
         .text_size(TYPE_SECONDARY)
         .line_height(px(18.0))
         .text_color(rush.text_muted)
+        .line_clamp(2)
+        .text_ellipsis()
         .child(text)
         .into_any_element()
 }
@@ -1026,7 +1025,7 @@ impl TileView {
             })
             .focus_visible(move |s| s.border_color(accent))
             .min_w_0()
-            .min_h(px(156.0))
+            .min_h(px(TILE_HEIGHT))
             .p_5()
             .gap_4()
             .rounded(RADIUS_LG)
@@ -1115,7 +1114,7 @@ fn render_package(
         .map(|(idx, preset)| {
             let chosen = preset.clone();
             settings_row_with_leading(
-                Some(connector_logo(Some(&package.name), ROW_LOGO, rush, cx)),
+                Some(package_logo(&package.name, ROW_LOGO, rush, cx)),
                 preset.label.clone(),
                 None,
                 Some(preset.description.clone()),
