@@ -31,9 +31,9 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
-    ParentElement, Render, SharedString, Styled, Subscription, Task, Window, div,
-    prelude::FluentBuilder as _, px,
+    Anchor, AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _,
+    IntoElement, ParentElement, Render, SharedString, StatefulInteractiveElement as _, Styled,
+    Subscription, Task, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
     Disableable, Icon, IconName, Sizable as _, WindowExt as _,
@@ -41,6 +41,7 @@ use gpui_component::{
     h_flex,
     input::{Input, InputEvent, InputState, TextareaState},
     menu::{DropdownMenu as _, PopupMenuItem},
+    switch::Switch,
     v_flex,
 };
 use gpui_kit_assets::IconName as KitIcon;
@@ -50,19 +51,19 @@ use serde_json::Value;
 use crate::client::{ApiClient, ApiError};
 use crate::state::AppState;
 use crate::theme::{
-    ActiveRushTheme, RADIUS_MD, RushTheme, TYPE_MICRO, TYPE_SECONDARY, action_icon,
-    destructive_button, dialog_entrance, dialog_surface, field_area, field_control, ghost_button,
-    primary_button, secondary_button,
+    ActiveRushTheme, RushTheme, TYPE_MICRO, TYPE_SECONDARY, action_icon, destructive_button,
+    dialog_entrance, dialog_surface, field_area, field_control, ghost_button, grouped_list,
+    list_row, primary_button, secondary_button, toolbar_title,
 };
 
 use self::model::{
-    Cadence, Items, RoutineDraft, RoutineLoop, RoutineRun, Timezone, format_stamp, schedule_label,
-    status_label,
+    Cadence, IntervalUnit, Items, RoutineDraft, RoutineLoop, RoutineRun, Timezone, format_stamp,
+    schedule_label, status_label,
 };
 
 /// How often the list refreshes while the dialog is open (web `refetchInterval`).
 const LIST_REFRESH: Duration = Duration::from_secs(5);
-const DIALOG_WIDTH: f32 = 600.0;
+const DIALOG_WIDTH: f32 = 520.0;
 /// Web `LoopHistory` asks for the last 10 runs.
 const RUN_HISTORY_LIMIT: usize = 10;
 
@@ -111,11 +112,13 @@ pub fn open_routines_dialog(
     window: &mut Window,
     cx: &mut App,
 ) {
-    let title: SharedString = format!("{name} routines").into();
+    let title: SharedString = format!("{name}'s routines").into();
     let dialog = cx.new(|cx| RoutinesDialog::new(app_state, agent_id, open_create, window, cx));
     window.open_dialog(cx, move |d, _, cx| {
-        d.title(title.clone())
+        d.title(toolbar_title(div()).mr_6().truncate().child(title.clone()))
             .w(px(DIALOG_WIDTH))
+            .px_5()
+            .py_4()
             .child(dialog.clone())
             .entrance(dialog_entrance())
             .map(|d| dialog_surface(d, cx.rush_theme()))
@@ -130,7 +133,8 @@ impl RoutinesDialog {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let name_input = cx.new(|cx| InputState::new(window, cx).placeholder("Morning briefing"));
+        let name_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("e.g. Morning briefing"));
         let submit_on_enter = cx.subscribe(&name_input, |this, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::PressEnter { .. }) {
                 this.submit(cx);
@@ -139,9 +143,9 @@ impl RoutinesDialog {
         let prompt_input = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .auto_grow(3, 6)
-                .placeholder("Check unread work, summarize status, and raise blockers.")
+                .placeholder("What to do each time it runs")
         });
-        let interval_input = cx.new(|cx| InputState::new(window, cx).placeholder("300"));
+        let interval_input = cx.new(|cx| InputState::new(window, cx).placeholder("5"));
         let cron_input = cx.new(|cx| InputState::new(window, cx).placeholder("0 * * * *"));
         let mut dialog = Self {
             app_state,
@@ -326,7 +330,7 @@ impl RoutinesDialog {
         let draft = self.draft.clone();
         for (input, value) in [
             (&self.name_input, draft.name),
-            (&self.interval_input, draft.interval_secs),
+            (&self.interval_input, draft.interval),
             (&self.cron_input, draft.cron_expr),
         ] {
             input.update(cx, |input, cx| input.set_value(value, window, cx));
@@ -349,7 +353,7 @@ impl RoutinesDialog {
         };
         self.draft.name = self.name_input.read(cx).value().to_string();
         self.draft.prompt = self.prompt_input.read(cx).value().to_string();
-        self.draft.interval_secs = self.interval_input.read(cx).value().to_string();
+        self.draft.interval = self.interval_input.read(cx).value().to_string();
         self.draft.cron_expr = self.cron_input.read(cx).value().to_string();
         let (method, path, body) = match &self.form {
             Form::Closed => return,
@@ -453,24 +457,90 @@ fn error_line(message: &str, rush: &RushTheme) -> AnyElement {
         .into_any_element()
 }
 
-fn field(label: impl Into<SharedString>, control: impl IntoElement, rush: &RushTheme) -> gpui::Div {
-    v_flex()
+/// Fits the longest form label ("Prompt") with the bot form's spacing.
+const FORM_LABEL_WIDTH: f32 = 64.0;
+
+/// A label in its own column, on the first text line of the control beside it; an empty label
+/// keeps the column so a checkbox or note lines up under the fields.
+fn form_row(label: &'static str, control: impl IntoElement, rush: &RushTheme) -> gpui::Div {
+    h_flex()
         .w_full()
-        .min_w_0()
-        .gap_1p5()
-        .child(text(label, TYPE_SECONDARY, rush.text))
-        .child(control)
+        .items_start()
+        .gap_3()
+        .child(
+            div()
+                .w(px(FORM_LABEL_WIDTH))
+                .flex_shrink_0()
+                // Centres the 18px line on a 28px single-line field.
+                .pt(px(5.0))
+                .text_size(TYPE_SECONDARY)
+                .line_height(px(18.0))
+                .text_color(rush.text_muted)
+                .child(label),
+        )
+        .child(div().flex_1().min_w_0().child(control))
+}
+
+/// A secondary button that opens a menu: its current choice and a chevron.
+fn menu_button(
+    id: &'static str,
+    label: &'static str,
+    rush: &RushTheme,
+) -> gpui_component::button::Button {
+    secondary_button(id).child(
+        h_flex().gap_1p5().items_center().child(label).child(
+            Icon::new(IconName::ChevronDown)
+                .size(px(12.0))
+                .text_color(rush.icon),
+        ),
+    )
+}
+
+/// What a routine row says under its name: the schedule, then when it runs next. A routine
+/// that is off has no next run; its switch says it is off.
+fn schedule_line(routine: &RoutineLoop) -> String {
+    let schedule = schedule_label(routine);
+    match routine.next_run_at.as_deref().filter(|_| routine.enabled) {
+        Some(next) => format!("{schedule} · Next {}", format_stamp(next)),
+        None => schedule,
+    }
+}
+
+/// The last run's outcome when it needs a look: a failure (with its error), or a skip. A
+/// routine that ran fine says nothing.
+fn outcome_line(routine: &RoutineLoop) -> Option<(String, bool)> {
+    let error = routine
+        .last_error
+        .as_deref()
+        .map(str::trim)
+        .filter(|e| !e.is_empty());
+    let status = routine.last_status.as_deref().unwrap_or_default();
+    if status == "failed" || error.is_some() {
+        return Some((
+            error.map_or_else(|| "The last run failed.".to_owned(), str::to_owned),
+            true,
+        ));
+    }
+    status
+        .starts_with("skipped")
+        .then(|| (status_label(status), false))
 }
 
 impl RoutinesDialog {
+    fn close_form(&mut self, cx: &mut Context<Self>) {
+        self.form = Form::Closed;
+        self.form_generation += 1;
+        self.form_error = None;
+        cx.notify();
+    }
+
+    /// The create or edit form, as one cell of the routine list.
     fn render_form(&mut self, rush: &RushTheme, cx: &mut Context<Self>) -> AnyElement {
         let editing = matches!(self.form, Form::Edit(_));
         let entity = cx.entity();
 
-        let cadence_menu = secondary_button("routine-cadence")
-            .small()
-            .label(self.draft.cadence.label())
-            .icon(IconName::ChevronDown)
+        let cadence_menu = menu_button("routine-cadence", self.draft.cadence.label(), rush)
+            .disabled(self.saving)
             .dropdown_menu({
                 let entity = entity.clone();
                 let selected = self.draft.cadence;
@@ -494,29 +564,69 @@ impl RoutinesDialog {
                 }
             });
 
-        // Presets say everything in the cadence menu; only the custom cadences need a field.
+        // Presets say everything in the menu; the custom cadences take their value beside it.
         // Times are the computer's local time; a routine saved in UTC keeps it and says so.
-        let utc = self.draft.timezone == Timezone::Utc;
-        let schedule: Option<AnyElement> = match self.draft.cadence {
+        let custom: Option<AnyElement> = match self.draft.cadence {
             Cadence::Interval => Some(
-                field(
-                    "Interval (seconds)".to_owned(),
-                    field_control(Input::new(&self.interval_input)),
-                    rush,
-                )
-                .into_any_element(),
+                h_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .gap_2()
+                    .items_center()
+                    .child(
+                        div()
+                            .w(px(64.0))
+                            .child(field_control(Input::new(&self.interval_input))),
+                    )
+                    .child(
+                        menu_button(
+                            "routine-interval-unit",
+                            self.draft.interval_unit.label(),
+                            rush,
+                        )
+                        .disabled(self.saving)
+                        .dropdown_menu({
+                            let entity = entity.clone();
+                            let selected = self.draft.interval_unit;
+                            move |menu, _, _| {
+                                IntervalUnit::ALL.iter().fold(
+                                    menu.min_w(px(120.0)),
+                                    |menu, unit| {
+                                        let entity = entity.clone();
+                                        let unit = *unit;
+                                        menu.item(
+                                            PopupMenuItem::new(unit.label())
+                                                .checked(unit == selected)
+                                                .on_click(move |_, _, cx| {
+                                                    entity.update(cx, |this, cx| {
+                                                        this.draft.interval_unit = unit;
+                                                        cx.notify();
+                                                    });
+                                                }),
+                                        )
+                                    },
+                                )
+                            }
+                        }),
+                    )
+                    .into_any_element(),
             ),
             Cadence::Cron => Some(
-                field(
-                    if utc {
-                        "Cron expression (UTC)"
-                    } else {
-                        "Cron expression"
-                    },
-                    field_control(Input::new(&self.cron_input)),
-                    rush,
-                )
-                .into_any_element(),
+                h_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .gap_2()
+                    .items_center()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(field_control(Input::new(&self.cron_input))),
+                    )
+                    .when(self.draft.timezone == Timezone::Utc, |this| {
+                        this.child(text("UTC", TYPE_SECONDARY, rush.text_muted))
+                    })
+                    .into_any_element(),
             ),
             _ => None,
         };
@@ -531,36 +641,28 @@ impl RoutinesDialog {
 
         v_flex()
             .w_full()
-            .p_3()
+            .px_4()
+            .py_3()
             .gap_3()
-            .rounded(RADIUS_MD)
-            .bg(rush.item)
-            .child(
-                // Labels line up on top; the menu trigger is a little shorter than the input.
+            .child(form_row(
+                "Name",
+                field_control(Input::new(&self.name_input)),
+                rush,
+            ))
+            .child(form_row(
+                "When",
                 h_flex()
                     .w_full()
-                    .gap_3()
-                    .items_start()
-                    .child(
-                        field(
-                            "Routine name",
-                            field_control(Input::new(&self.name_input)),
-                            rush,
-                        )
-                        .flex_1(),
-                    )
-                    // Menu triggers keep their own width, label at the start, not stretched and centred.
-                    .child(
-                        field("Cadence", h_flex().child(cadence_menu), rush)
-                            .flex_shrink_0()
-                            .w(px(170.0)),
-                    ),
-            )
-            .children(schedule)
-            .child(field("Prompt", field_area(&self.prompt_input), rush))
-            .child(quiet)
+                    .gap_2()
+                    .items_center()
+                    .child(cadence_menu)
+                    .children(custom),
+                rush,
+            ))
+            .child(form_row("Prompt", field_area(&self.prompt_input), rush))
+            .child(form_row("", quiet, rush))
             .when_some(self.form_error.as_deref(), |this, err| {
-                this.child(error_line(err, rush))
+                this.child(form_row("", error_line(err, rush), rush))
             })
             .child(
                 h_flex()
@@ -569,19 +671,12 @@ impl RoutinesDialog {
                     .justify_end()
                     .child(
                         ghost_button("routine-cancel")
-                            .small()
                             .label("Cancel")
                             .disabled(self.saving)
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.form = Form::Closed;
-                                this.form_generation += 1;
-                                this.form_error = None;
-                                cx.notify();
-                            })),
+                            .on_click(cx.listener(|this, _, _, cx| this.close_form(cx))),
                     )
                     .child(
                         primary_button("routine-save")
-                            .small()
                             .label(match (self.saving, editing) {
                                 (true, true) => "Saving…",
                                 (true, false) => "Creating…",
@@ -595,6 +690,8 @@ impl RoutinesDialog {
             .into_any_element()
     }
 
+    /// One routine: its name, schedule and anything wrong with the last run, with Run now, Edit,
+    /// a ⋯ menu (runs, delete) and the on/off switch at the end of the row.
     fn render_routine(
         &self,
         routine: &RoutineLoop,
@@ -605,105 +702,59 @@ impl RoutinesDialog {
         let busy = self.busy_id.is_some();
         let confirming = self.confirm_delete.as_deref() == Some(routine.id.as_str());
         let history = self.history_open.as_deref() == Some(routine.id.as_str());
-
-        let mut meta = vec![
-            schedule_label(routine),
-            if routine.enabled {
-                "Enabled"
-            } else {
-                "Disabled"
-            }
-            .to_owned(),
-        ];
-        if routine.quiet_if_empty {
-            meta.push("Quiet if empty".to_owned());
-        }
-        if let Some(status) = routine.last_status.as_deref().filter(|s| !s.is_empty()) {
-            meta.push(status_label(status));
-        }
-        let mut stamps = Vec::new();
-        if let Some(last) = routine.last_run_at.as_deref() {
-            stamps.push(format!("Last: {}", format_stamp(last)));
-        }
-        if let Some(next) = routine.next_run_at.as_deref() {
-            stamps.push(format!("Next: {}", format_stamp(next)));
-        }
-
         let id = routine.id.clone();
         let enabled = routine.enabled;
-        let mut actions = h_flex().gap_1().flex_wrap().child(
-            secondary_button(("routine-run", ix))
-                .small()
-                .label("Run now")
-                .disabled(busy)
-                .on_click(cx.listener({
-                    let id = id.clone();
-                    move |this, _, _, cx| this.act(id.clone(), Method::POST, "/run", None, cx)
-                })),
-        );
-        actions = actions
+
+        let mut info = v_flex()
+            .flex_1()
+            .min_w_0()
+            .gap_0p5()
             .child(
-                action_icon(("routine-edit", ix), KitIcon::Pencil, "Edit routine")
-                    .disabled(busy)
-                    .on_click(cx.listener({
-                        let id = id.clone();
-                        move |this, _, window, cx| {
-                            this.open_form(Form::Edit(id.clone()), window, cx)
-                        }
-                    })),
+                text(routine.name.clone(), TYPE_SECONDARY, rush.text)
+                    .truncate()
+                    .when(!enabled, |this| this.text_color(rush.text_muted)),
             )
-            .child(
-                action_icon(
-                    ("routine-toggle", ix),
-                    if enabled {
-                        KitIcon::Pause
-                    } else {
-                        KitIcon::Play
-                    },
-                    if enabled {
-                        "Disable routine"
-                    } else {
-                        "Enable routine"
-                    },
-                )
-                .disabled(busy)
-                .on_click(cx.listener({
-                    let id = id.clone();
-                    move |this, _, _, cx| {
-                        this.act(
-                            id.clone(),
-                            Method::PATCH,
-                            "",
-                            Some(serde_json::json!({ "enabled": !enabled })),
-                            cx,
+            .child(text(schedule_line(routine), TYPE_MICRO, rush.text_muted).truncate());
+        if let Some((line, failed)) = outcome_line(routine) {
+            info = info.child(
+                h_flex()
+                    .min_w_0()
+                    .gap_1()
+                    .items_center()
+                    .when(failed, |this| {
+                        this.child(
+                            Icon::new(IconName::CircleX)
+                                .size(px(12.0))
+                                .flex_shrink_0()
+                                .text_color(rush.danger),
                         )
-                    }
-                })),
-            )
-            .child(
-                action_icon(
-                    ("routine-history", ix),
-                    KitIcon::ClockArrowLeft,
-                    if history { "Hide runs" } else { "Show runs" },
-                )
-                .on_click(cx.listener({
-                    let id = id.clone();
-                    move |this, _, _, cx| {
-                        if this.history_open.as_deref() == Some(id.as_str()) {
-                            this.history_open = None;
-                        } else {
-                            this.history_open = Some(id.clone());
-                            this.load_runs(id.clone(), cx);
-                        }
-                        cx.notify();
-                    }
-                })),
+                    })
+                    .child(
+                        text(
+                            line,
+                            TYPE_MICRO,
+                            if failed { rush.danger } else { rush.text_muted },
+                        )
+                        .truncate(),
+                    ),
             );
-        actions = if confirming {
-            actions
+        }
+
+        let trailing: AnyElement = if confirming {
+            h_flex()
+                .flex_shrink_0()
+                .gap_1()
+                .items_center()
+                .child(
+                    ghost_button(("routine-delete-cancel", ix))
+                        .label("Keep it")
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.confirm_delete = None;
+                            cx.notify();
+                        })),
+                )
                 .child(
                     destructive_button(("routine-delete-confirm", ix))
-                        .small()
                         .label("Delete routine")
                         .disabled(busy)
                         .on_click(cx.listener({
@@ -711,39 +762,119 @@ impl RoutinesDialog {
                             move |this, _, _, cx| this.act(id.clone(), Method::DELETE, "", None, cx)
                         })),
                 )
+                .into_any_element()
+        } else {
+            let entity = cx.entity();
+            let danger = rush.danger;
+            h_flex()
+                .flex_shrink_0()
+                .gap_0p5()
+                .items_center()
                 .child(
-                    ghost_button(("routine-delete-cancel", ix))
-                        .small()
-                        .label("Keep it")
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.confirm_delete = None;
-                            cx.notify();
+                    action_icon(("routine-run", ix), KitIcon::Play, "Run now")
+                        .disabled(busy)
+                        .on_click(cx.listener({
+                            let id = id.clone();
+                            move |this, _, _, cx| {
+                                this.act(id.clone(), Method::POST, "/run", None, cx)
+                            }
                         })),
                 )
-        } else {
-            actions.child(
-                action_icon(("routine-delete", ix), KitIcon::Trash, "Delete routine")
+                .child(
+                    action_icon(("routine-edit", ix), KitIcon::Pencil, "Edit routine")
+                        .disabled(busy || self.saving)
+                        .on_click(cx.listener({
+                            let id = id.clone();
+                            move |this, _, window, cx| {
+                                this.open_form(Form::Edit(id.clone()), window, cx)
+                            }
+                        })),
+                )
+                .child(
+                    action_icon(
+                        ("routine-more", ix),
+                        KitIcon::Ellipsis,
+                        format!("More for {}", routine.name),
+                    )
                     .disabled(busy)
-                    .on_click(cx.listener({
+                    // Opens leftward from the ⋯, so the menu stays over the row.
+                    .dropdown_menu_with_anchor(Anchor::TopRight, {
                         let id = id.clone();
-                        move |this, _, _, cx| {
-                            this.confirm_delete = Some(id.clone());
-                            cx.notify();
+                        move |menu, _, _| {
+                            let (show, hide) = (entity.clone(), entity.clone());
+                            let (runs_id, delete_id) = (id.clone(), id.clone());
+                            menu.min_w(px(160.0))
+                                .item(
+                                    PopupMenuItem::new(if history {
+                                        "Hide runs"
+                                    } else {
+                                        "Show runs"
+                                    })
+                                    .on_click(
+                                        move |_, _, cx| {
+                                            show.update(cx, |this, cx| {
+                                                this.toggle_runs(runs_id.clone(), cx)
+                                            });
+                                        },
+                                    ),
+                                )
+                                .item(
+                                    PopupMenuItem::element(move |_, _| {
+                                        div().text_color(danger).child("Delete routine")
+                                    })
+                                    .on_click(
+                                        move |_, _, cx| {
+                                            hide.update(cx, |this, cx| {
+                                                this.confirm_delete = Some(delete_id.clone());
+                                                cx.notify();
+                                            });
+                                        },
+                                    ),
+                                )
                         }
-                    })),
-            )
+                    }),
+                )
+                .child(
+                    div().pl_2().child(
+                        Switch::new(("routine-enabled", ix))
+                            .checked(enabled)
+                            .small()
+                            .color(rush.accent)
+                            .disabled(busy)
+                            .tooltip(if enabled {
+                                "Turn routine off"
+                            } else {
+                                "Turn routine on"
+                            })
+                            .accessibility_label(format!("{} on", routine.name))
+                            .on_change(cx.listener({
+                                let id = id.clone();
+                                move |this, checked: &bool, _, cx| {
+                                    this.act(
+                                        id.clone(),
+                                        Method::PATCH,
+                                        "",
+                                        Some(serde_json::json!({ "enabled": *checked })),
+                                        cx,
+                                    )
+                                }
+                            })),
+                    ),
+                )
+                .into_any_element()
         };
 
         let runs: Option<AnyElement> = history.then(|| match self.runs.get(&routine.id) {
             None => text("Loading run history…", TYPE_MICRO, rush.text_muted).into_any_element(),
             Some(Err(err)) => error_line(err, rush),
             Some(Ok(runs)) if runs.is_empty() => {
-                text("No runs recorded yet.", TYPE_MICRO, rush.text_muted).into_any_element()
+                text("No runs yet.", TYPE_MICRO, rush.text_muted).into_any_element()
             }
             Some(Ok(runs)) => v_flex()
                 .w_full()
                 .gap_1()
                 .children(runs.iter().map(|run| {
+                    let failed = run.status == "failed";
                     let detail = run
                         .error
                         .clone()
@@ -755,22 +886,24 @@ impl RoutinesDialog {
                         .gap_3()
                         .items_start()
                         .child(
+                            text(format_stamp(&run.started_at), TYPE_MICRO, rush.text_subtle)
+                                .w(px(96.0))
+                                .flex_shrink_0(),
+                        )
+                        .child(
                             text(
                                 status_label(&run.status),
                                 TYPE_MICRO,
-                                if run.status == "failed" {
-                                    rush.danger
-                                } else {
-                                    rush.text
-                                },
+                                if failed { rush.danger } else { rush.text },
                             )
-                            .w(px(150.0))
+                            .w(px(140.0))
                             .flex_shrink_0(),
                         )
-                        .child(text(detail, TYPE_MICRO, rush.text_muted).flex_1().min_w_0())
                         .child(
-                            text(format_stamp(&run.started_at), TYPE_MICRO, rush.text_subtle)
-                                .flex_shrink_0(),
+                            text(detail, TYPE_MICRO, rush.text_muted)
+                                .flex_1()
+                                .min_w_0()
+                                .line_clamp(2),
                         )
                 }))
                 .into_any_element(),
@@ -779,25 +912,38 @@ impl RoutinesDialog {
         v_flex()
             .id(("routine-row", ix))
             .w_full()
-            .p_3()
-            .gap_1()
-            .rounded(RADIUS_MD)
-            .bg(rush.item)
-            .child(text(routine.name.clone(), TYPE_SECONDARY, rush.text))
-            .child(text(meta.join(" · "), TYPE_MICRO, rush.text_muted))
-            .child(text(routine.prompt.clone(), TYPE_MICRO, rush.text_subtle).line_clamp(2))
-            .when(!stamps.is_empty(), |this| {
-                this.child(text(stamps.join(" · "), TYPE_MICRO, rush.text_subtle))
+            .child(list_row().child(info).child(trailing))
+            .when_some(runs, |this, runs| {
+                this.child(div().w_full().px_4().pb_3().child(runs))
             })
-            .when_some(
-                routine
-                    .last_error
-                    .as_deref()
-                    .filter(|e| !e.trim().is_empty()),
-                |this, err| this.child(text(err.to_owned(), TYPE_MICRO, rush.danger)),
-            )
-            .child(div().pt_1().child(actions))
-            .when_some(runs, |this, runs| this.child(div().pt_1().child(runs)))
+            .into_any_element()
+    }
+
+    fn toggle_runs(&mut self, id: String, cx: &mut Context<Self>) {
+        if self.history_open.as_deref() == Some(id.as_str()) {
+            self.history_open = None;
+        } else {
+            self.history_open = Some(id.clone());
+            self.load_runs(id, cx);
+        }
+        cx.notify();
+    }
+
+    /// The list's last row: opens a blank form in its place.
+    fn render_add_row(&self, rush: &RushTheme, cx: &mut Context<Self>) -> AnyElement {
+        list_row()
+            .id("routine-new")
+            .cursor_pointer()
+            .text_color(rush.text_muted)
+            .hover(|s| s.bg(rush.fill).text_color(rush.text))
+            .on_click(cx.listener(|this, _, window, cx| {
+                if !this.saving {
+                    this.open_form(Form::New, window, cx);
+                }
+            }))
+            .text_size(TYPE_SECONDARY)
+            .child(Icon::new(KitIcon::Plus).size(px(14.0)))
+            .child("New routine")
             .into_any_element()
     }
 }
@@ -805,46 +951,14 @@ impl RoutinesDialog {
 impl Render for RoutinesDialog {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let rush = *cx.rush_theme();
-        let form_open = !matches!(self.form, Form::Closed);
-
-        let header = h_flex()
-            .w_full()
-            .gap_3()
-            .items_center()
-            .justify_between()
-            .child(text(
-                "Scheduled jobs dispatched into this bot's inbox when due.",
-                TYPE_MICRO,
-                rush.text_muted,
-            ))
-            .child(
-                secondary_button("routine-new")
-                    .small()
-                    .label(if form_open { "Close" } else { "New routine" })
-                    .disabled(self.saving)
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        if form_open {
-                            this.form = Form::Closed;
-                            this.form_generation += 1;
-                            this.form_error = None;
-                            cx.notify();
-                        } else {
-                            this.open_form(Form::New, window, cx)
-                        }
-                    })),
-            );
 
         let mut body = v_flex()
             .w_full()
             .gap_3()
             .text_size(TYPE_SECONDARY)
-            .child(header);
-        if form_open {
-            body = body.child(self.render_form(&rush, cx));
-        }
-        if let Some(err) = self.action_error.clone() {
-            body = body.child(error_line(&err, &rush));
-        }
+            .when_some(self.action_error.clone(), |this, err| {
+                this.child(error_line(&err, &rush))
+            });
 
         let list: AnyElement = match self.routines.clone() {
             None => text("Loading routines…", TYPE_MICRO, rush.text_muted).into_any_element(),
@@ -856,29 +970,37 @@ impl Render for RoutinesDialog {
                 ))
                 .child(
                     secondary_button("routine-retry")
-                        .small()
                         .label("Try again")
                         .on_click(cx.listener(|this, _, _, cx| this.reload(cx))),
                 )
                 .into_any_element(),
-            Some(Ok(list)) if list.is_empty() => v_flex()
-                .gap_0p5()
-                .child(text("No routines yet", TYPE_SECONDARY, rush.text))
-                .child(text(
-                    "Add a routine to run scheduled checks or briefings automatically.",
-                    TYPE_MICRO,
-                    rush.text_muted,
-                ))
-                .into_any_element(),
-            Some(Ok(list)) => v_flex()
-                .w_full()
-                .gap_2()
-                .children(
-                    list.iter()
-                        .enumerate()
-                        .map(|(ix, r)| self.render_routine(r, ix, &rush, cx)),
-                )
-                .into_any_element(),
+            Some(Ok(list)) => {
+                if list.is_empty() && matches!(self.form, Form::Closed) {
+                    body = body.child(text(
+                        "A routine sends this bot a prompt on a schedule, like a morning briefing.",
+                        TYPE_SECONDARY,
+                        rush.text_muted,
+                    ));
+                }
+                let editing = match &self.form {
+                    Form::Edit(id) => Some(id.clone()),
+                    _ => None,
+                };
+                let mut rows: Vec<AnyElement> = Vec::with_capacity(list.len() + 1);
+                for (ix, routine) in list.iter().enumerate() {
+                    rows.push(if editing.as_deref() == Some(routine.id.as_str()) {
+                        self.render_form(&rush, cx)
+                    } else {
+                        self.render_routine(routine, ix, &rush, cx)
+                    });
+                }
+                rows.push(if matches!(self.form, Form::New) {
+                    self.render_form(&rush, cx)
+                } else {
+                    self.render_add_row(&rush, cx)
+                });
+                grouped_list(rows, &rush).into_any_element()
+            }
         };
         body.child(list)
     }

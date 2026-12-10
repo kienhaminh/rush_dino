@@ -637,6 +637,11 @@ fn scenes() -> Vec<Scene> {
             CREATE_ROUTINE,
         ),
         click_scene("routines_dialog_edit", setup_routines_edit, CREATE_ROUTINE),
+        click_scene(
+            "routines_dialog_edit_custom",
+            setup_routines_edit_custom,
+            CREATE_ROUTINE,
+        ),
         Scene {
             small: true,
             ..click_scene(
@@ -2741,6 +2746,14 @@ fn setup_routines_form(_: &mut AppState) {
 fn setup_routines_edit(_: &mut AppState) {
     let mut fixture = routines_fixture();
     fixture["form"] = json!("loop-1");
+    fixture["history"] = serde_json::Value::Null;
+    routines_snapshot::set(Some(fixture));
+}
+
+/// Editing a routine on a custom interval saved in UTC: the value sits beside the menu.
+fn setup_routines_edit_custom(_: &mut AppState) {
+    let mut fixture = routines_fixture();
+    fixture["form"] = json!("loop-2");
     fixture["history"] = serde_json::Value::Null;
     routines_snapshot::set(Some(fixture));
 }
