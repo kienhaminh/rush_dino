@@ -176,7 +176,13 @@ pub async fn read_file(
     Query(query): Query<PathQuery>,
     State(state): State<AppState>,
 ) -> Result<Json<Value>> {
-    Ok(Json(store(&state).read(&id, &query.path).await?))
+    let mut page = store(&state).read(&id, &query.path).await?;
+    if let Some(revision) =
+        crate::knowledge::retain_editor_revision(&state.pool(), &id, &page["file"]).await?
+    {
+        page["file"]["knowledgeRevision"] = serde_json::json!(revision);
+    }
+    Ok(Json(page))
 }
 
 /// One file of a Space as it is, for a desktop on another machine to open in its own viewer.

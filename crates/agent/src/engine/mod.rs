@@ -135,6 +135,8 @@ pub(crate) struct AssistantRunJob {
 
 #[derive(Default)]
 pub struct AssistantRunOverrides {
+    /// Original operator text before trusted adapter enrichment.
+    pub operator_source: Option<String>,
     pub mission_id: Option<String>,
     pub provider: Option<Arc<Provider>>,
     pub provider_name: Option<String>,

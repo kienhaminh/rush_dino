@@ -91,6 +91,22 @@ impl TypedTool for SendUserTool {
             .filter(|id| !id.trim().is_empty())
             .ok_or_else(|| AppError::Agent("send_user requires an active run".into()))?;
         let id = format!("send_user:{run_id}:{}", Uuid::new_v4());
+        let mut rich_content = RichContent::from_markdown(text);
+        let mut notification = std::borrow::Cow::Borrowed(text);
+        if args.is_final {
+            if let Some(links) = ctx.source_reads.cite(&mut rich_content) {
+                // Notification delivery reconciles by reparsing the exact published Markdown.
+                // An unfinished fence can absorb the footer. The rendered fallback closes it.
+                let markdown = format!("{text}\n\n{links}");
+                let mut parsed = RichContent::from_markdown(&markdown);
+                notification = if ctx.source_reads.cite(&mut parsed).is_none() {
+                    std::borrow::Cow::Owned(markdown)
+                } else {
+                    std::borrow::Cow::Owned(rich_content.fallback_text)
+                };
+                rich_content = RichContent::from_markdown(notification.as_ref());
+            }
+        }
         let inserted = sqlx::query(
             "INSERT INTO user_notifications(id,conversation_id,run_id,kind,text,created_at) \
              SELECT ?,?,?,'progress',?,? WHERE EXISTS(SELECT 1 FROM runtime_runs WHERE id=? \
@@ -99,7 +115,7 @@ impl TypedTool for SendUserTool {
         .bind(&id)
         .bind(conversation_id)
         .bind(run_id)
-        .bind(text)
+        .bind(notification.as_ref())
         .bind(Utc::now().to_rfc3339())
         .bind(run_id)
         .execute(self.pool.as_ref())
@@ -118,8 +134,7 @@ impl TypedTool for SendUserTool {
             json!({"message_id": id, "status": "sent"})
         }
         .to_string();
-        PresentMessageResult::with_output(output, RichContent::from_markdown(text.to_owned()))
-            .encode()
+        PresentMessageResult::with_output(output, rich_content).encode()
     }
 }
 #[cfg(test)]

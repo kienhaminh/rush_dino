@@ -45,7 +45,9 @@ impl TypedTool for SkillLoadTool {
         "Load the current instructions for an installed skill. Returns the skill name, description, instructions, exact file hash, and absolute SKILL.md path; use that path with read for referenced resources."
     }
 
-    async fn call(&self, _ctx: &ToolContext, args: Self::Args) -> Result<Self::Output> {
-        Ok(json!(self.skills.snapshot(&args.name)?).to_string())
+    async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Self::Output> {
+        let skill = self.skills.snapshot(&args.name)?;
+        ctx.source_reads.record_skill(&skill.name, &skill.hash);
+        Ok(json!(skill).to_string())
     }
 }

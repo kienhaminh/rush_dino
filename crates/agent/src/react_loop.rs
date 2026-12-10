@@ -553,6 +553,38 @@ async fn inject_steering(
         .collect();
     let pending = crate::steering::boundary(pool, run, &seen, close).await?;
     let changed = !pending.is_empty();
+    if context.turn == crate::caller::Turn::Main {
+        if let Some(conversation_id) = &context.conversation_id {
+            let mut admitted = Vec::new();
+            for message in &pending {
+                let text = if context.workspace_fenced {
+                    sqlx::query_scalar::<_, String>(
+                        "SELECT content FROM operator_message_sources WHERE message_id=?",
+                    )
+                    .bind(&message.id)
+                    .fetch_optional(pool.as_ref())
+                    .await?
+                } else {
+                    Some(message.content.clone())
+                };
+                if let Some(text) = text {
+                    admitted.push(crate::runtime_context::OperatorMessage {
+                        id: message.id.clone(),
+                        text,
+                        conversation_id: conversation_id.clone(),
+                        said_at: message.created_at,
+                    });
+                }
+            }
+            context
+                .operator_messages
+                .write()
+                .map_err(|_| {
+                    rushdino_common::AppError::Agent("operator message context unavailable".into())
+                })?
+                .extend(admitted);
+        }
+    }
     messages.extend(pending);
     Ok(changed)
 }

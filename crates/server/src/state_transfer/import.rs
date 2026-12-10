@@ -195,6 +195,7 @@ async fn stage_into(
     rushdino_common::db::migrate_copy(&database).await?;
     let target_home = home.canonicalize().unwrap_or_else(|_| home.to_path_buf());
     let mut conn = open_copy(&database).await?;
+    super::context::verify(&mut conn).await?;
     rewrite_paths(
         &mut conn,
         &meta.source_homes,
@@ -683,7 +684,11 @@ async fn keep_server_identity(incoming: &Path, live: &Path) -> Result<()> {
             .bind(live.to_string_lossy().into_owned())
             .execute(&mut conn)
             .await?;
-        result = copy_identity_rows(&mut conn).await;
+        result = async {
+            copy_identity_rows(&mut conn).await?;
+            super::context::keep_withdrawals(&mut conn).await
+        }
+        .await;
         sqlx::query("DETACH DATABASE live")
             .execute(&mut conn)
             .await?;

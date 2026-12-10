@@ -731,3 +731,108 @@ async fn linked_spaces_are_copied_without_ignored_files_or_left_out() {
     );
     pool.close().await;
 }
+
+#[tokio::test]
+async fn context_backup_restores_exact_bytes_and_keeps_post_backup_withdrawals() {
+    use crate::context_hub;
+    let home = source().await;
+    let pool = home.pool().await;
+    let bytes = b"the original mix";
+    let digest = rushdino_common::digest::sha256_hex(bytes);
+    let file = context_hub::start(
+        &pool,
+        context_hub::StartRequest {
+            conversation_id: "c1".into(),
+            name: "mix.bin".into(),
+            size: bytes.len() as u64,
+            sha256: digest.clone(),
+        },
+    )
+    .await
+    .unwrap();
+    context_hub::write_piece(&pool, &file.id, 0, bytes)
+        .await
+        .unwrap();
+    context_hub::finish(&pool, &file.id).await.unwrap();
+    sqlx::query("INSERT INTO context_handoff_source_grants(id,source_id,recipient_agent,target_conversation,granted_by) VALUES ('review',?,'scout','desktop','operator')").bind(&file.id).execute(&pool).await.unwrap();
+    let page = "---\ntype: note\n---\nReview the mix";
+    let revision = rushdino_common::digest::sha256_hex(page);
+    sqlx::query("INSERT INTO knowledge_revisions VALUES ('s1','notes.md',?,?)")
+        .bind(&revision)
+        .bind(page)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO knowledge_shares VALUES ('s1','notes.md',?)")
+        .bind(&revision)
+        .execute(&pool)
+        .await
+        .unwrap();
+    pool.close().await;
+    let key = random_key();
+    let bundle = export(&home, &key, ExportOptions::default()).await;
+    // A fresh runtime gets the pinned bytes.
+    let dest = Server::new();
+    stage_import(&dest.home, &bundle, BundleKey::Raw(key))
+        .await
+        .unwrap();
+    apply_pending(&dest.home, &dest.db()).await.unwrap();
+    let pool = dest.pool().await;
+    assert_eq!(
+        context_hub::read_piece(&pool, &file.id, 0).await.unwrap(),
+        bytes
+    );
+    assert_eq!(
+        count(&pool, "SELECT count(*) FROM knowledge_shares").await,
+        1
+    );
+    pool.close().await;
+    // On the same server a later withdrawal must survive restoring the older bundle.
+    stage_import(&dest.home, &bundle, BundleKey::Raw(key))
+        .await
+        .unwrap();
+    let pool = dest.pool().await;
+    sqlx::query(
+        "UPDATE context_handoff_source_grants SET revoked_at=CURRENT_TIMESTAMP WHERE id='review'",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query("DELETE FROM knowledge_shares")
+        .execute(&pool)
+        .await
+        .unwrap();
+    pool.close().await;
+    apply_pending(&dest.home, &dest.db()).await.unwrap();
+    let pool = dest.pool().await;
+    assert_eq!(
+        count(
+            &pool,
+            "SELECT count(*) FROM context_handoff_source_grants WHERE revoked_at IS NULL"
+        )
+        .await,
+        0
+    );
+    assert_eq!(
+        count(&pool, "SELECT count(*) FROM knowledge_shares").await,
+        0
+    );
+    assert_eq!(
+        count(&pool, "SELECT count(*) FROM knowledge_revisions").await,
+        1
+    );
+    pool.close().await;
+
+    // Encrypting a backup does not make pre-existing damage in its database valid.
+    let pool = home.pool().await;
+    sqlx::query("DELETE FROM context_hub_pieces")
+        .execute(&pool)
+        .await
+        .unwrap();
+    pool.close().await;
+    let corrupt = export(&home, &key, ExportOptions::default()).await;
+    assert!(stage_import(&dest.home, &corrupt, BundleKey::Raw(key))
+        .await
+        .is_err());
+    assert!(!is_pending(&dest.home));
+}

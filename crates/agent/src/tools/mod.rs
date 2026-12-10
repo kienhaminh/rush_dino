@@ -1,6 +1,7 @@
 pub mod background_process;
 pub mod bash;
 pub mod channel_delivery;
+pub mod context_handoff;
 pub mod file_edit;
 pub mod file_read;
 pub mod file_write;
@@ -40,6 +41,7 @@ use crate::{
 use background_process::BackgroundProcessTool;
 use bash::ShellExecTool;
 use channel_delivery::ChannelDeliveryTool;
+use context_handoff::{ContextHandoffReadTool, ContextHandoffTool};
 use file_edit::FileEditTool;
 use file_read::FileReadTool;
 use file_write::FileWriteTool;
@@ -133,6 +135,11 @@ impl ToolContributor for BuiltinToolContributor {
                     .with_commit_notifier(self.commit_notifier.clone()),
             ),
             Arc::new(ChannelDeliveryTool::new(self.pool.clone())),
+            Arc::new(ContextHandoffTool::new(
+                self.pool.clone(),
+                self.agent_manager.clone(),
+            )),
+            Arc::new(ContextHandoffReadTool::new(self.pool.clone())),
             Arc::new(MessageAgentTool::new(
                 self.message_store.clone(),
                 self.agent_manager.clone(),

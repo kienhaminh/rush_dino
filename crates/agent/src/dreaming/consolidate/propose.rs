@@ -32,6 +32,7 @@ const PROPOSE_MAX_TOKENS: u32 = 3_000;
 
 const PROPOSE_INSTRUCTIONS: &str = "You maintain the assistant's derived Memory and Guidance \
 from Observations. Propose only these operations, as JSON {\"operations\":[...]}: \
+promote {record: r label} for active evidence-backed Space Memory suited to shared Knowledge; \
 add {kind: memory|guidance, subject, attribute, scope: global|target:<name>, \
 polarity: positive|negative, conditions, target (Guidance only: main or agent:<bot_id> from the peer bots list), issue (Guidance only: the recurring problem it addresses, \
 in a few words), text, qualifiers: [conditions, negations, scopes, dates and \
@@ -79,7 +80,7 @@ impl Consolidator<'_> {
         for (index, record) in known.iter().take(RECORDS_SHOWN).enumerate() {
             let label = format!("r{}", index + 1);
             lines.push(format!(
-                "[{label}] {} | {} | {} | {} | {} | {} | target {} | v{} {}: {} (qualifiers: {})",
+                "[{label}] {} | {} | {} | {} | {} | {} | target {} | memory scope {} | v{} {}: {} (qualifiers: {})",
                 record.kind,
                 record.subject,
                 record.attribute,
@@ -87,6 +88,7 @@ impl Consolidator<'_> {
                 record.polarity,
                 record.conditions,
                 record.target.as_deref().unwrap_or("-"),
+                record.memory_scope,
                 record.version,
                 record.status,
                 one_line(&record.text),
