@@ -7,3 +7,5 @@ The SVGs are unmodified; see [LICENSE](LICENSE) for the upstream MIT license. Br
 Claude, Gemini and Antigravity use the upstream color variants. OpenAI, OpenCode, OpenRouter and Vercel keep their black marks, inverted only for dark appearance. The desktop app embeds them and Settings → Providers renders them as decorative images.
 
 `typesafe.png` is the unmodified brand icon linked by the [official TypeSafe website](https://typesafe.ai/) ([source asset](https://framerusercontent.com/images/aNFzSFxM4fjICmnibw7npfZjcQ.png)). It retains its original colors and belongs to TypeSafe; the Lobe Icons license above does not cover it.
+
+`gmail-color.svg` and `google-drive-color.svg` are the `logos:google-gmail` and `logos:google-drive` marks from [SVG Logos](https://github.com/gilbarbara/logos) (CC0-1.0), taken from the `@iconify-json/logos` 1.2.21 npm package and wrapped in an `<svg>` element with a `1em` size and a square `viewBox` (content centered) so they rasterize without stretching. They belong to Google; Settings → Connectors shows them as decorative images for the Gmail and Google Drive connectors.

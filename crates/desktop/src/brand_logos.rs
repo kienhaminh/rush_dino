@@ -18,6 +18,8 @@ const OPENCODE_SVG: &str = include_str!("../assets/providers/opencode.svg");
 const OPENROUTER_SVG: &str = include_str!("../assets/providers/openrouter.svg");
 const VERCEL_SVG: &str = include_str!("../assets/providers/vercel.svg");
 const GEMINI_SVG: &str = include_str!("../assets/providers/gemini-color.svg");
+const GMAIL_SVG: &str = include_str!("../assets/providers/gmail-color.svg");
+const GOOGLE_DRIVE_SVG: &str = include_str!("../assets/providers/google-drive-color.svg");
 const TYPESAFE_PNG: &[u8] = include_bytes!("../assets/providers/typesafe.png");
 const TINYFISH_PNG: &[u8] = include_bytes!("../assets/providers/tinyfish.png");
 
@@ -26,7 +28,7 @@ enum BrandLogoAsset {
     Png(&'static [u8]),
 }
 
-/// Official provider and coding-agent CLI brand marks bundled in `assets/providers/`.
+/// Official provider, coding-agent CLI and connector brand marks bundled in `assets/providers/`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum BrandLogoKind {
     OpenAI,
@@ -38,10 +40,12 @@ pub enum BrandLogoKind {
     Gemini,
     TypeSafe,
     TinyFish,
+    Gmail,
+    GoogleDrive,
 }
 
 impl BrandLogoKind {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 11] = [
         Self::OpenAI,
         Self::Anthropic,
         Self::Antigravity,
@@ -51,9 +55,12 @@ impl BrandLogoKind {
         Self::Gemini,
         Self::TypeSafe,
         Self::TinyFish,
+        Self::Gmail,
+        Self::GoogleDrive,
     ];
 
-    /// Maps provider kinds, coding CLI ids, and credential field names onto a brand mark.
+    /// Maps provider kinds, coding CLI ids, credential field names, and connector names onto a
+    /// brand mark.
     pub fn from_str_id(raw: &str) -> Option<Self> {
         match raw.trim().to_ascii_lowercase().as_str() {
             "openai" | "codex" | "chatgpt" => Some(Self::OpenAI),
@@ -65,6 +72,8 @@ impl BrandLogoKind {
             "gemini" | "gemini_api_key" => Some(Self::Gemini),
             "typesafe" | "typesafe_api_key" => Some(Self::TypeSafe),
             "tinyfish" | "tinyfish_api_key" => Some(Self::TinyFish),
+            "gmail" => Some(Self::Gmail),
+            "drive" | "google_drive" | "google-drive" => Some(Self::GoogleDrive),
             _ => None,
         }
     }
@@ -87,6 +96,8 @@ impl BrandLogoKind {
             Self::Gemini => BrandLogoAsset::Svg(GEMINI_SVG),
             Self::TypeSafe => BrandLogoAsset::Png(TYPESAFE_PNG),
             Self::TinyFish => BrandLogoAsset::Png(TINYFISH_PNG),
+            Self::Gmail => BrandLogoAsset::Svg(GMAIL_SVG),
+            Self::GoogleDrive => BrandLogoAsset::Svg(GOOGLE_DRIVE_SVG),
         }
     }
 }
@@ -206,6 +217,14 @@ mod tests {
         assert_eq!(
             BrandLogoKind::from_str_id("tinyfish_api_key"),
             Some(BrandLogoKind::TinyFish)
+        );
+        assert_eq!(
+            BrandLogoKind::from_str_id("gmail"),
+            Some(BrandLogoKind::Gmail)
+        );
+        assert_eq!(
+            BrandLogoKind::from_str_id("drive"),
+            Some(BrandLogoKind::GoogleDrive)
         );
         assert_eq!(BrandLogoKind::from_str_id("unknown"), None);
     }

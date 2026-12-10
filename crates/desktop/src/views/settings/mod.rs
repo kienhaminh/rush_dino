@@ -248,6 +248,8 @@ impl SettingsView {
             if let Some(presets) = fixture.connector_presets {
                 view.connectors.presets = connectors::parse_presets(&presets);
             }
+            view.connectors.panel = fixture.connector_panel;
+            view.connectors.confirm_remove = fixture.connector_removing;
             if let Some(clis) = fixture.cli_providers {
                 view.cli_providers = Some(clis);
             }

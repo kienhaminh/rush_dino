@@ -36,7 +36,9 @@ use rushdino_desktop::state::{
     ActiveServerInfo, AppState, NavSection, ServerStatus, SettingsSectionKind,
 };
 use rushdino_desktop::theme::{self, AppearancePreference};
-use rushdino_desktop::views::settings::snapshot::{self as settings_snapshot, SettingsFixture};
+use rushdino_desktop::views::settings::snapshot::{
+    self as settings_snapshot, ConnectorPanel, SettingsFixture,
+};
 use rushdino_desktop::views::{
     channels::snapshot as channels_snapshot, chat::dev::snapshot as dev_snapshot,
     connect::snapshot as connect_snapshot, metrics::snapshot as metrics_snapshot,
@@ -708,8 +710,30 @@ fn scenes() -> Vec<Scene> {
         ),
         scene("settings_connectors", setup_settings_connectors, true),
         scene(
+            "settings_connectors_remove_gmail",
+            setup_settings_connectors_remove_gmail,
+            true,
+        ),
+        steps_scene(
+            "settings_connectors_menu",
+            setup_settings_connectors,
+            Some(CONNECTORS_GMAIL_MORE),
+            &[],
+            None,
+        ),
+        scene(
             "settings_connectors_empty",
             setup_settings_connectors_empty,
+            false,
+        ),
+        scene(
+            "settings_connectors_many",
+            setup_settings_connectors_many,
+            true,
+        ),
+        scene(
+            "settings_connectors_add_gmail",
+            setup_settings_connectors_add_gmail,
             false,
         ),
         scene(
@@ -2564,7 +2588,7 @@ fn connector_presets_fixture() -> serde_json::Value {
         { "id": "gmail_readonly", "label": "Gmail (read only)", "description": "Read and search mail, nothing else.",
           "name": "gmail", "url": "https://gmailmcp.googleapis.com/mcp/v1",
           "scopes": ["https://www.googleapis.com/auth/gmail.readonly"], "client_setup": setup },
-        { "id": "drive", "label": "Google Drive", "description": "Find and read files, and make new ones.", "name": "drive",
+        { "id": "drive", "label": "Google Drive", "description": "Read files; edit the ones it made.", "name": "drive",
           "url": "https://drivemcp.googleapis.com/mcp/v1", "scopes": DRIVE_SCOPES, "client_setup": setup },
     ])
 }
@@ -2666,7 +2690,7 @@ fn setup_settings_connectors(state: &mut AppState) {
     }));
 }
 
-/// No connector yet: Gmail, Gmail (read only) and Google Drive offered ready-made.
+/// No connector yet: Gmail, Google Drive and any other server offered, each with a +.
 fn setup_settings_connectors_empty(state: &mut AppState) {
     setup_settings_general(state);
     state.active_settings_section = SettingsSectionKind::Connectors;
@@ -2674,6 +2698,59 @@ fn setup_settings_connectors_empty(state: &mut AppState) {
         config: Some(settings_config_fixture()),
         connectors: Some(Ok(json!([]))),
         connector_presets: Some(connector_presets_fixture()),
+        ..Default::default()
+    }));
+}
+
+/// A dozen connectors: the lists stay two columns of one-line rows, and a search field shows.
+fn setup_settings_connectors_many(state: &mut AppState) {
+    setup_settings_general(state);
+    state.active_settings_section = SettingsSectionKind::Connectors;
+    let mut list = connectors_fixture();
+    let more = json!([
+        { "name": "linear", "url": "https://mcp.linear.app/mcp", "oauth": true, "signed_in": true,
+          "status": { "kind": "connected" }, "tool_count": 23 },
+        { "name": "notion", "url": "https://mcp.notion.com/mcp", "oauth": true, "signed_in": true,
+          "status": { "kind": "connected" }, "tool_count": 15 },
+        { "name": "sentry", "url": "https://mcp.sentry.dev/mcp", "oauth": true, "signed_in": false,
+          "status": { "kind": "sign_in_required", "message": "Sign in to sentry in Settings › Connectors." }, "tool_count": 0 },
+        { "name": "wiki", "url": "https://wiki.example.com/mcp", "status": { "kind": "connecting" }, "tool_count": 0 },
+        { "name": "calendar", "url": "http://127.0.0.1:8932/mcp", "status": { "kind": "connected" }, "tool_count": 7 },
+        { "name": "figma", "url": "http://127.0.0.1:3845/mcp", "status": { "kind": "connected" }, "tool_count": 9 },
+    ]);
+    if let (Some(list), Some(more)) = (list.as_array_mut(), more.as_array()) {
+        list.extend(more.iter().cloned());
+    }
+    settings_snapshot::set(Some(SettingsFixture {
+        config: Some(settings_config_fixture()),
+        connectors: Some(Ok(list)),
+        connector_presets: Some(connector_presets_fixture()),
+        ..Default::default()
+    }));
+}
+
+/// Remove on Gmail's menu: the confirmation under Your connectors.
+fn setup_settings_connectors_remove_gmail(state: &mut AppState) {
+    setup_settings_general(state);
+    state.active_settings_section = SettingsSectionKind::Connectors;
+    settings_snapshot::set(Some(SettingsFixture {
+        config: Some(settings_config_fixture()),
+        connectors: Some(Ok(connectors_fixture())),
+        connector_presets: Some(connector_presets_fixture()),
+        connector_removing: Some("gmail".to_owned()),
+        ..Default::default()
+    }));
+}
+
+/// The + on Gmail: full access or read only.
+fn setup_settings_connectors_add_gmail(state: &mut AppState) {
+    setup_settings_general(state);
+    state.active_settings_section = SettingsSectionKind::Connectors;
+    settings_snapshot::set(Some(SettingsFixture {
+        config: Some(settings_config_fixture()),
+        connectors: Some(Ok(json!([]))),
+        connector_presets: Some(connector_presets_fixture()),
+        connector_panel: Some(ConnectorPanel::Package("gmail".to_owned())),
         ..Default::default()
     }));
 }
@@ -2687,6 +2764,16 @@ fn setup_settings_connectors_error(state: &mut AppState) {
         ..Default::default()
     }));
 }
+
+// Gmail's ⋯, the first row's: the lists start 12 px left of the 640 px content column and
+// each of the two 328 px columns ends in a 24 px button 13 px from its right edge. Rows start
+// at about y 123 (header 50, subtitle, 24 px gap, section label, 8 px gap).
+const CONNECTORS_GMAIL_MORE: ClickAt = |w, _| {
+    (
+        336.0 + (w - 336.0 + 688.0) / 2.0 - 24.0 - 640.0 + 291.0,
+        151.0,
+    )
+};
 
 // 7d segment: 169 px left of the 688 px page column's right padding edge.
 const METRICS_RANGE_7D: ClickAt = |w, _| (336.0 + (w - 336.0 + 688.0) / 2.0 - 24.0 - 169.0, 37.0);

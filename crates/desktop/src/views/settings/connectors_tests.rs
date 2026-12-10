@@ -1,6 +1,10 @@
 use serde_json::json;
 
-use super::connectors::{ConnectorState, display_name, parse_connectors, parse_presets};
+use super::connectors::{
+    ConnectorState, Offer, SEARCH_FROM, connector_detail, display_name, matches_search, offers,
+    package_of, packages, parse_connectors, parse_presets, row_detail, shown_name, shows_search,
+};
+
 #[test]
 fn parses_each_connector_state_from_the_server_tag() {
     let list = parse_connectors(&json!([
@@ -102,4 +106,119 @@ fn a_malformed_list_is_an_error_not_an_empty_list() {
     ]))
     .expect("valid list");
     assert!(matches!(list[0].state, ConnectorState::Error(_)));
+}
+
+fn google_presets() -> serde_json::Value {
+    json!([
+        { "id": "gmail", "label": "Gmail", "description": "Read, search, label and draft mail.",
+          "name": "gmail", "url": "https://gmailmcp.googleapis.com/mcp/v1", "scopes": ["a", "b"] },
+        { "id": "gmail_readonly", "label": "Gmail (read only)", "description": "Read and search mail.",
+          "name": "gmail", "url": "https://gmailmcp.googleapis.com/mcp/v1", "scopes": ["a"] },
+        { "id": "drive", "label": "Google Drive", "description": "Search and read your files.",
+          "name": "drive", "url": "https://drivemcp.googleapis.com/mcp/v1", "scopes": ["d"] },
+    ])
+}
+
+#[test]
+fn presets_sharing_a_connector_name_make_one_package() {
+    let packages = packages(&parse_presets(&google_presets()));
+    assert_eq!(packages.len(), 2);
+    assert_eq!(packages[0].name, "gmail");
+    assert_eq!(packages[0].label, "Gmail");
+    assert_eq!(
+        packages[0].description,
+        "Read, search, label and draft mail."
+    );
+    let variants: Vec<&str> = packages[0].variants.iter().map(|p| p.id.as_str()).collect();
+    assert_eq!(variants, ["gmail", "gmail_readonly"]);
+    assert_eq!(packages[1].label, "Google Drive");
+    assert_eq!(packages[1].variants.len(), 1);
+}
+
+#[test]
+fn available_offers_the_packages_not_added_yet_then_any_server() {
+    let presets = parse_presets(&google_presets());
+    let packages = packages(&presets);
+    let none = parse_connectors(&json!([])).expect("valid list");
+    assert_eq!(
+        offers(&none, &packages),
+        [
+            Offer::Package("gmail".to_owned()),
+            Offer::Package("drive".to_owned()),
+            Offer::Custom,
+        ]
+    );
+
+    let list = parse_connectors(&json!([
+        { "name": "wiki", "url": "https://wiki.example.com/mcp", "status": { "kind": "connected" } },
+        { "name": "drive", "url": "https://drivemcp.googleapis.com/mcp/v1", "oauth": true,
+          "status": { "kind": "sign_in_required" } },
+    ]))
+    .expect("valid list");
+    assert_eq!(
+        offers(&list, &packages),
+        [Offer::Package("gmail".to_owned()), Offer::Custom]
+    );
+    // Logos follow the package a connector was made from, found by its address.
+    assert_eq!(package_of(&list[1], &presets), Some("drive"));
+    assert_eq!(package_of(&list[0], &presets), None);
+}
+
+#[test]
+fn a_row_says_what_its_connector_waits_for_or_how_many_tools_it_brings() {
+    let list = parse_connectors(&json!([
+        { "name": "gmail", "status": { "kind": "connected" }, "tool_count": 30 },
+        { "name": "drive", "oauth": true, "status": { "kind": "sign_in_required" } },
+        { "name": "wiki", "status": { "kind": "error", "message": "Server exited" } },
+        { "name": "slow", "status": { "kind": "connecting" } },
+    ]))
+    .expect("valid list");
+    assert_eq!(
+        connector_detail(&list[0], false).as_deref(),
+        Some("30 tools")
+    );
+    assert_eq!(
+        connector_detail(&list[1], false).as_deref(),
+        Some("Sign in to use it.")
+    );
+    assert_eq!(
+        connector_detail(&list[1], true).as_deref(),
+        Some("Finish signing in in your browser.")
+    );
+    assert_eq!(
+        connector_detail(&list[2], false).as_deref(),
+        Some("Server exited")
+    );
+    assert_eq!(connector_detail(&list[3], false), None);
+    // A row always has a line: with nothing more to say, the state.
+    assert_eq!(row_detail(&list[0], false), "30 tools");
+    assert_eq!(row_detail(&list[3], false), "Connecting…");
+}
+
+#[test]
+fn search_matches_every_typed_word_and_shows_once_the_lists_grow() {
+    let words = ["Google Drive", "Read files; edit the ones it made."];
+    assert!(matches_search("", &words));
+    assert!(matches_search("  drive ", &words));
+    assert!(matches_search("GOOGLE files", &words));
+    assert!(!matches_search("drive mail", &words));
+
+    assert!(!shows_search(SEARCH_FROM - 1, ""));
+    assert!(shows_search(SEARCH_FROM, ""));
+    // Stays while a search is typed, so the last match can be cleared.
+    assert!(shows_search(1, "gm"));
+    assert!(!shows_search(1, "  "));
+}
+
+#[test]
+fn a_hand_written_server_name_shows_in_sentence_case() {
+    let presets = parse_presets(&google_presets());
+    let list = parse_connectors(&json!([
+        { "name": "github", "url": "https://api.githubcopilot.com/mcp/", "status": { "kind": "connected" } },
+        { "name": "gmail", "url": "https://gmailmcp.googleapis.com/mcp/v1", "scopes": ["a"],
+          "status": { "kind": "connected" } },
+    ]))
+    .expect("valid list");
+    assert_eq!(shown_name(&list[0], &presets), "Github");
+    assert_eq!(shown_name(&list[1], &presets), "Gmail (read only)");
 }

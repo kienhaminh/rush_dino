@@ -82,7 +82,7 @@ pub(crate) fn presets(state: &AppState) -> Result<Vec<Preset>> {
         Preset {
             id: "drive",
             label: "Google Drive",
-            description: "Search and read your files; change only files RushDino made.",
+            description: "Read files; edit the ones it made.",
             name: "drive",
             url: "https://drivemcp.googleapis.com/mcp/v1",
             scopes: ["readonly", "file"]
