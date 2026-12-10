@@ -714,6 +714,13 @@ fn scenes() -> Vec<Scene> {
             setup_settings_connectors_remove_gmail,
             true,
         ),
+        steps_scene(
+            "settings_connectors_menu",
+            setup_settings_connectors,
+            Some(CONNECTORS_GMAIL_MORE),
+            &[],
+            None,
+        ),
         scene(
             "settings_connectors_empty",
             setup_settings_connectors_empty,
@@ -2757,6 +2764,16 @@ fn setup_settings_connectors_error(state: &mut AppState) {
         ..Default::default()
     }));
 }
+
+// Gmail's ⋯, the first row's: the lists start 12 px left of the 640 px content column and
+// each of the two 328 px columns ends in a 24 px button 13 px from its right edge. Rows start
+// at about y 123 (header 50, subtitle, 24 px gap, section label, 8 px gap).
+const CONNECTORS_GMAIL_MORE: ClickAt = |w, _| {
+    (
+        336.0 + (w - 336.0 + 688.0) / 2.0 - 24.0 - 640.0 + 291.0,
+        151.0,
+    )
+};
 
 // 7d segment: 169 px left of the 688 px page column's right padding edge.
 const METRICS_RANGE_7D: ClickAt = |w, _| (336.0 + (w - 336.0 + 688.0) / 2.0 - 24.0 - 169.0, 37.0);
