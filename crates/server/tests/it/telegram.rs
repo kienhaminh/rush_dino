@@ -2862,7 +2862,7 @@ async fn regular_group_sends_photo_and_video_with_or_without_caption() {
         let message = current_channel_message(last)?;
         let args = match message.as_str() {
             "photo with caption" => {
-                json!({"media": {"kind": "photo", "file_id": "photo-captioned"}, "text": "Photo caption"})
+                json!({"media": {"kind": "photo", "file_id": "photo-captioned"}, "caption": "Photo caption"})
             }
             "photo alone" => json!({"media": {"kind": "photo", "file_id": "photo-alone"}}),
             "video with caption" => {

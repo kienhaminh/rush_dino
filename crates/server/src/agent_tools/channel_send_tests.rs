@@ -76,8 +76,16 @@ async fn invalid_sends_do_not_queue_partial_messages() {
         (json!({}), "give text, media or buttons"),
         (json!({"channel_id": "vip"}), "give text, media or buttons"),
         (
-            json!({"caption": "the caption is the text now", "media": {"kind": "video", "file_id": "id"}}),
-            "unknown field",
+            json!({"caption": "missing attachment"}),
+            "requires a media attachment",
+        ),
+        (
+            json!({"caption": "one", "text": "two", "media": {"kind": "video", "file_id": "id"}}),
+            "different messages",
+        ),
+        (
+            json!({"caption": "x".repeat(1025), "media": {"kind": "photo", "file_id": "id"}}),
+            "1024",
         ),
         (
             json!({"text": "x".repeat(1025), "media": {"kind": "photo", "file_id": "id"}}),

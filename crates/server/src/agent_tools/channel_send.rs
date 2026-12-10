@@ -41,10 +41,14 @@ pub struct ChannelSendArgs {
     /// Channel ID, or paired_dm for your operator's linked Telegram DM. Defaults to the current Telegram chat.
     #[serde(default)]
     pub channel_id: Option<String>,
-    /// Message text; with media, the caption in the same post (at most 1024 characters).
+    /// Message text. When sent with media, this also works as its caption.
     #[serde(default)]
     #[schemars(length(max = 20000))]
     pub text: Option<String>,
+    /// Text under the media in the same Telegram post. Omit for media alone.
+    #[serde(default)]
+    #[schemars(length(max = 1024))]
+    caption: Option<String>,
     /// One native Telegram attachment, using exactly one of path, url or file_id.
     #[serde(default)]
     media: Option<AttachmentArgs>,
@@ -87,6 +91,7 @@ impl TypedTool for ChannelSendTool {
         if args.list_channels {
             if args.channel_id.is_some()
                 || args.text.is_some()
+                || args.caption.is_some()
                 || args.media.is_some()
                 || args.buttons.is_some()
             {
@@ -100,6 +105,7 @@ impl TypedTool for ChannelSendTool {
         let post = Post {
             channel_id: args.channel_id,
             text: args.text,
+            caption: args.caption,
             media: args.media,
             buttons: args.buttons,
         };

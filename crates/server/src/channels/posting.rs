@@ -19,10 +19,12 @@ use crate::telegram::{
 
 pub(crate) const MAX_TEXT_CHARS: usize = 20_000;
 
-/// What a bot asks to post: text, one attachment (the text is then its caption) and buttons.
+/// What a bot asks to post: text, one attachment with an optional caption (text with media also
+/// works as the caption) and buttons.
 pub(crate) struct Post {
     pub channel_id: Option<String>,
     pub text: Option<String>,
+    pub caption: Option<String>,
     pub media: Option<AttachmentArgs>,
     pub buttons: Option<Vec<Vec<Button>>>,
 }
@@ -81,6 +83,21 @@ impl Poster {
                 .filter(|id| id.starts_with("telegram-dm:"))
         });
         let text = post.text.as_deref().unwrap_or_default().trim();
+        let caption = post.caption.as_deref().unwrap_or_default().trim();
+        if !caption.is_empty() {
+            if post.media.is_none() {
+                return Err(AppError::Validation(
+                    "caption requires a media attachment; use text for a plain message".into(),
+                ));
+            }
+            if !text.is_empty() && text != caption {
+                return Err(AppError::Validation(
+                    "use one caption for this attachment; text and caption contain different messages"
+                        .into(),
+                ));
+            }
+        }
+        let text = if caption.is_empty() { text } else { caption };
         if text.is_empty() && post.media.is_none() && post.buttons.is_none() {
             return Err(AppError::Validation(
                 "give text, media or buttons to send, or set list_channels".into(),
