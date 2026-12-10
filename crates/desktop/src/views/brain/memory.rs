@@ -826,6 +826,10 @@ fn render_inspector(
         let pin = pin?;
         let status = if pin.superseded_by.is_some() {
             "Replaced"
+        } else if pin.scope_owner.is_empty() && pin.delivered {
+            "In Dino’s prompt"
+        } else if pin.scope_owner.is_empty() {
+            "Over Dino’s budget"
         } else if pin.delivered {
             "In prompt"
         } else {
@@ -840,7 +844,8 @@ fn render_inspector(
                 details: Vec::new(),
             });
         }
-        let audience = scope_audience("general", names, &context.bots);
+        let scope = pin.scope_key();
+        let audience = scope_audience(&scope, names, &context.bots);
         let who = vec![parts::kv_row(
             "Scope",
             reach_value(&audience.bots, audience.label, context, face, rush, cx),
@@ -860,7 +865,7 @@ fn render_inspector(
             parts::section("Who can use it", who, rush),
         ];
         (
-            vec![names.label("general"), EntryKind::Pinned.label().to_owned()],
+            vec![names.label(&scope), EntryKind::Pinned.label().to_owned()],
             body,
         )
     };
