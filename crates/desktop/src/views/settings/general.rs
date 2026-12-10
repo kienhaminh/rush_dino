@@ -505,10 +505,18 @@ fn render_update_rows(
         detail_parts.push("Self-install runs only on managed service installs.".to_owned());
     }
 
-    let check_btn = soft_button("settings-updates-check", cx, rush)
-        .label("Check for updates")
-        .disabled(view.update_busy || !has_api)
-        .on_click(cx.listener(|this, _, _, cx| this.check_updates(cx)));
+    let check_btn = crate::theme::action_icon(
+        "settings-updates-check",
+        KitIcon::RotateCw,
+        if view.update_busy {
+            "Checking for updates…"
+        } else {
+            "Check for updates"
+        },
+    )
+    .loading(view.update_busy)
+    .disabled(view.update_busy || !has_api)
+    .on_click(cx.listener(|this, _, _, cx| this.check_updates(cx)));
 
     let mut actions = vec![check_btn.into_any_element()];
     if let Some(s) = status

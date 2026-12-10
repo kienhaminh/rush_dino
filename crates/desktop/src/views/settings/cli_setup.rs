@@ -14,13 +14,14 @@ use gpui_component::{
     input::{Input, InputEvent, InputState},
     v_flex,
 };
+use gpui_kit_assets::IconName as KitIcon;
 use reqwest::Method;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::fonts::MONO_FONT_FAMILY;
 use crate::models::CliProviderStatus;
-use crate::theme::{RushTheme, TYPE_SECONDARY, field_control_sm, ghost_button};
+use crate::theme::{RushTheme, TYPE_SECONDARY, action_icon, field_control_sm};
 
 use super::SettingsView;
 use super::components::{
@@ -66,6 +67,8 @@ pub struct CliSetupState {
     pub code_input: Entity<InputState>,
     pub busy: bool,
     pub feedback: Option<(String, bool)>,
+    /// The code was just copied: its button shows a check for a moment.
+    pub copied: bool,
     poll: Option<gpui::Task<()>>,
 }
 
@@ -77,6 +80,7 @@ impl CliSetupState {
             code_input,
             busy: false,
             feedback: None,
+            copied: false,
             poll: None,
         }
     }
@@ -312,14 +316,19 @@ pub fn render_cli_setup_card(
         );
     }
     actions.push(
-        ghost_button("cli-setup-close")
-            .label(if setup.finished() {
+        action_icon(
+            "cli-setup-close",
+            KitIcon::X,
+            if setup.finished() {
                 "Dismiss"
+            } else if setup.is_install() {
+                "Cancel install"
             } else {
-                "Cancel"
-            })
-            .on_click(cx.listener(|this, _, _, cx| this.close_cli_setup(cx)))
-            .into_any_element(),
+                "Cancel sign-in"
+            },
+        )
+        .on_click(cx.listener(|this, _, _, cx| this.close_cli_setup(cx)))
+        .into_any_element(),
     );
 
     let mut rows = vec![
@@ -353,20 +362,35 @@ pub fn render_cli_setup_card(
                         .child(code),
                 )
                 .child(
-                    soft_button("cli-setup-copy-code", cx, rush)
-                        .icon(IconName::Copy)
-                        .label("Copy code")
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()));
-                            if let Some(state) = this.cli_setup.as_mut() {
-                                state.feedback = Some(("Copied the code.".to_owned(), false));
+                    action_icon(
+                        "cli-setup-copy-code",
+                        if state.copied {
+                            KitIcon::Check
+                        } else {
+                            KitIcon::Copy
+                        },
+                        if state.copied {
+                            "Code copied"
+                        } else {
+                            "Copy code"
+                        },
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()));
+                        let Some(state) = this.cli_setup.as_mut() else {
+                            return;
+                        };
+                        state.copied = true;
+                        let id = state.setup.id.clone();
+                        this.after_note_time(cx, move |view| {
+                            if let Some(state) =
+                                view.cli_setup.as_mut().filter(|s| s.setup.id == id)
+                            {
+                                state.copied = false;
                             }
-                            this.hide_note_later(
-                                |v| v.cli_setup.as_mut().map(|s| &mut s.feedback),
-                                cx,
-                            );
-                            cx.notify();
-                        })),
+                        });
+                        cx.notify();
+                    })),
                 )
                 .into_any_element(),
         );

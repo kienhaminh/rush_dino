@@ -321,20 +321,30 @@ fn render_oauth_card(
         _ => DotTone::Live,
     };
 
-    let open_again = soft_button("oauth-open-browser", cx, rush)
-        .icon(IconName::ExternalLink)
-        .label("Open sign-in page")
-        .on_click(cx.listener(|this, _, _, cx| {
-            if let Some(url) = this.oauth_session.as_ref().map(|s| s.auth_url.clone()) {
-                this.app_state.update(cx, |s, _| s.open_external_url(&url));
-            }
-        }));
+    // The browser opened on its own, so opening the page again is a quiet icon.
+    let open_again = action_icon(
+        "oauth-open-browser",
+        KitIcon::ExternalLink,
+        "Open the sign-in page again",
+    )
+    .on_click(cx.listener(|this, _, _, cx| {
+        if let Some(url) = this.oauth_session.as_ref().map(|s| s.auth_url.clone()) {
+            this.app_state.update(cx, |s, _| s.open_external_url(&url));
+        }
+    }));
 
-    let dismiss_btn = ghost_button("oauth-dismiss")
-        .label("Dismiss")
-        .on_click(cx.listener(|this, _, _, cx| {
-            this.dismiss_oauth_session(cx);
-        }));
+    let dismiss_btn = action_icon(
+        "oauth-dismiss",
+        KitIcon::X,
+        if session.status == "waiting" {
+            "Cancel sign-in"
+        } else {
+            "Dismiss"
+        },
+    )
+    .on_click(cx.listener(|this, _, _, cx| {
+        this.dismiss_oauth_session(cx);
+    }));
 
     let row = settings_row(
         session.label.clone(),

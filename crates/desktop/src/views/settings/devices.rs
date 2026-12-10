@@ -27,8 +27,8 @@ use crate::theme::{
 
 use super::SettingsView;
 use super::components::{
-    DotTone, GROUP_GAP, inline_feedback, page_header, settings_group, settings_row, soft_button,
-    status_line,
+    DotTone, GROUP_GAP, ROW_MIN_HEIGHT, inline_feedback, page_header, settings_group, settings_row,
+    soft_button, status_line,
 };
 
 pub const DEVICES_REFRESH: Duration = Duration::from_secs(5);
@@ -477,22 +477,26 @@ fn render_device_row(
     {
         return h_flex()
             .w_full()
-            .min_h(gpui::px(52.0))
+            .min_h(ROW_MIN_HEIGHT)
             .py_2p5()
-            .gap_2()
+            .gap_1()
             .items_center()
-            .child(div().flex_1().child(field_control_sm(Input::new(input))))
             .child(
-                ghost_button(("device-rename-cancel", idx))
-                    .label("Cancel")
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.devices.renaming = None;
-                        cx.notify();
-                    })),
+                div()
+                    .flex_1()
+                    .mr_1()
+                    .child(field_control_sm(Input::new(input))),
             )
             .child(
-                soft_button(("device-rename-save", idx), cx, rush)
-                    .label("Save name")
+                action_icon(("device-rename-cancel", idx), KitIcon::X, "Cancel").on_click(
+                    cx.listener(|this, _, _, cx| {
+                        this.devices.renaming = None;
+                        cx.notify();
+                    }),
+                ),
+            )
+            .child(
+                action_icon(("device-rename-save", idx), KitIcon::Check, "Save name")
                     .disabled(busy)
                     .on_click(cx.listener(|this, _, _, cx| this.save_rename(cx))),
             )
@@ -603,9 +607,16 @@ fn render_add_device(
                                 )),
                         )
                         .child(
-                            soft_button("device-code-copy", cx, rush)
-                                .label(if code.copied { "Copied" } else { "Copy code" })
-                                .on_click(cx.listener(|this, _, _, cx| this.copy_connect_code(cx))),
+                            action_icon(
+                                "device-code-copy",
+                                if code.copied {
+                                    KitIcon::Check
+                                } else {
+                                    KitIcon::Copy
+                                },
+                                if code.copied { "Code copied" } else { "Copy code" },
+                            )
+                            .on_click(cx.listener(|this, _, _, cx| this.copy_connect_code(cx))),
                         ),
                 )
                 .into_any_element()
