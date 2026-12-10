@@ -63,7 +63,7 @@ Việc lưu thay đổi chỉ cập nhật dữ liệu bền. Nó không tạo t
 
 Chốt một mốc phiên bản lúc dựng context cho lượt. Các cập nhật liên quan đã ghi bền trước mốc và còn quyền đọc xuất hiện dưới dạng tóm tắt cùng liên kết. Nếu người dùng chỉ định một bản cũ, giữ bản được yêu cầu. Cập nhật đến sau mốc dành cho lượt kế tiếp. Khởi động lại vẫn lấy được ghi chú từ kho bền.
 
-**Ví dụ nghiệm thu.** Cùng một bot nhận hai tin ở hai nhóm dùng ngôn ngữ khác nhau. Mỗi nhóm có một file cùng tên và một phiên bản đã gửi. Cho bot ngủ giữa hai lần nhận. Khi thức, bot phải trả lời vào đúng nhóm, theo ngôn ngữ của nhóm và trích đúng phiên bản. Phát lại sự kiện đã giao để kiểm tra bot không gửi thêm câu trả lời. Đây là bài thử đề xuất. [Các sự kiện đánh thức trong RushDino](bot-wake-events.md)
+**Ví dụ nghiệm thu.** Cùng một bot nhận hai tin ở hai nhóm dùng ngôn ngữ khác nhau. Mỗi nhóm có một file cùng tên và một phiên bản đã gửi. Cho bot ngủ giữa hai lần nhận. Khi thức, bot phải trả lời vào đúng nhóm, theo ngôn ngữ của nhóm và trích đúng phiên bản. Phát lại sự kiện đã giao để kiểm tra bot không gửi thêm câu trả lời. Đây là bài thử đề xuất. [Luồng inbox và đánh thức bot trong RushDino](../features/team.md)
 
 Một ca riêng cho cập nhật im lặng: để bot Âm thanh ghi rồi sửa ghi chú trong lúc bot Dựng phim ngủ. Chờ qua nhịp dispatcher và khởi động lại server. Trước yêu cầu thật, bot Dựng phim có 0 lượt chạy và 0 lần gọi model. Khi người dùng yêu cầu tiếp tục dựng phim, bot thấy bản ghi chú đã sửa đúng một lần trong context, mở được bản phối v3 và trả lời trong đúng cuộc trò chuyện. Một lượt ở Space khác không thấy ghi chú của dự án này.
 

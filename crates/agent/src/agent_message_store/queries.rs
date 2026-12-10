@@ -302,6 +302,54 @@ impl AgentMessageStore {
     /// Fails inbox messages a server restart cut off (never replayed), and asks Main to finish
     /// each interrupted teammate task so the operator still gets a final result.
     pub async fn reconcile_interrupted_processing(&self, reason: &str) -> Result<usize> {
+        // A completed runtime result is durable even if the server stopped before inbox delivery.
+        let completed = sqlx::query(
+            "SELECT m.id, m.queue_key, r.output_text FROM agent_messages m JOIN peer_inbox_runs p ON p.message_id=m.id \
+             JOIN runtime_runs r ON r.id=p.run_id WHERE m.state='processing' AND r.state='completed' AND r.output_text IS NOT NULL",
+        ).fetch_all(self.pool.as_ref()).await?;
+        for row in completed {
+            let id: String = row.try_get("id")?;
+            let content: String = row.try_get("output_text")?;
+            if let Some(message) = self.get(&id).await? {
+                let enabled_teammate: bool = sqlx::query_scalar(
+                    "SELECT EXISTS(SELECT 1 FROM bots WHERE id=?1 AND inbox_enabled=1)",
+                )
+                .bind(&message.from_agent)
+                .fetch_one(self.pool.as_ref())
+                .await?;
+                let pending = message.reply_to_message_id.is_none()
+                    && (message.from_agent == MAIN_BOT_ID
+                        || (enabled_teammate
+                            && message.hop_count < crate::team_inbox::MAX_MISSION_HOPS));
+                self.complete_request(
+                    &id,
+                    super::SendMessageOptions {
+                        from: message.to_agent.clone(),
+                        to: if crate::bot_greeting::is_greeting_sender(&message.from_agent) {
+                            crate::team_ops::OPERATOR_ID.to_owned()
+                        } else {
+                            message.from_agent.clone()
+                        },
+                        content,
+                        state: if pending {
+                            AgentMessageState::Pending
+                        } else {
+                            AgentMessageState::Processed
+                        },
+                        assignment_profile_id: message.assignment_profile_id.clone(),
+                        assignment_model: message.assignment_model.clone(),
+                        mission_id: message.mission_id.clone(),
+                        root_chat_conversation_id: message.root_chat_conversation_id.clone(),
+                        root_run_id: message.root_run_id.clone(),
+                        kind: Some("deliverable".into()),
+                        hop_count: Some(message.hop_count.saturating_add(1)),
+                        ..Default::default()
+                    },
+                )
+                .await?;
+            }
+        }
+
         let rows = sqlx::query("SELECT id, loop_id FROM agent_messages WHERE state = 'processing'")
             .fetch_all(self.pool.as_ref())
             .await?;

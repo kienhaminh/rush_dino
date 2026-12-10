@@ -158,6 +158,7 @@ pub async fn delete_agent(
 #[serde(rename_all = "camelCase")]
 pub struct AssignWorkRequest {
     pub message: String,
+    pub request_id: Option<String>,
 }
 
 /// POST /api/agents — create or update a named peer bot in SQLite (`bots`).
@@ -178,7 +179,8 @@ pub async fn assign_agent_work(
     Json(payload): Json<AssignWorkRequest>,
 ) -> Result<Json<AssignmentRecord>> {
     Ok(Json(
-        agent_workspace_service::assign_agent_work(&state, id, payload.message).await?,
+        agent_workspace_service::assign_agent_work(&state, id, payload.message, payload.request_id)
+            .await?,
     ))
 }
 

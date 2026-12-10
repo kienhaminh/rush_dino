@@ -186,7 +186,16 @@ pub async fn start_with_mission(
     input: StartRunInput,
     mission_id: Option<String>,
 ) -> Result<RunOperationResult> {
-    start_with_mission_source(state, logical_owner, caller, request_id, input, mission_id, None).await
+    start_with_mission_source(
+        state,
+        logical_owner,
+        caller,
+        request_id,
+        input,
+        mission_id,
+        None,
+    )
+    .await
 }
 
 async fn start_with_mission_source(

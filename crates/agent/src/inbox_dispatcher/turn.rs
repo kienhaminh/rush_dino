@@ -526,6 +526,14 @@ impl InboxDispatcher {
                 .await
                 .is_ok();
             if registered {
+                if !room_wake
+                    && message.loop_id.is_none()
+                    && crate::channel_turn::channel_of_sender(&message.from_agent).is_none()
+                    && message.from_agent != crate::agent_message_store::TELEGRAM_CARD_SENDER
+                {
+                    sqlx::query("INSERT OR REPLACE INTO peer_inbox_runs (message_id, run_id) VALUES (?1, ?2)")
+                        .bind(&message.id).bind(&run_id).execute(self.store.pool().as_ref()).await?;
+                }
                 let _ = runtime
                     .mark_running(&run_id, "Inbox message entered active execution.")
                     .await;
@@ -679,9 +687,6 @@ impl InboxDispatcher {
         let channel_request = message.loop_id.is_none()
             && (crate::channel_turn::channel_of_sender(&message.from_agent).is_some()
                 || message.from_agent == crate::agent_message_store::TELEGRAM_CARD_SENDER);
-        if !channel_request {
-            self.store.mark_processed(&message.id).await?;
-        }
         let mut quiet_routine = false;
         if let Some(loop_id) = message.loop_id.as_deref() {
             let store =
@@ -712,6 +717,7 @@ impl InboxDispatcher {
                 .await;
         }
         if quiet_routine {
+            self.store.mark_processed(&message.id).await?;
             return Ok(());
         }
         self.settle_board_task(agent_name, &message).await;
@@ -756,7 +762,7 @@ impl InboxDispatcher {
                 .complete_channel_request(&message.id, reply_opts)
                 .await?;
         } else {
-            self.store.send_structured(reply_opts).await?;
+            self.store.complete_request(&message.id, reply_opts).await?;
         }
         self.log_task(agent_name, &message, &user_content, &response.content)
             .await;
