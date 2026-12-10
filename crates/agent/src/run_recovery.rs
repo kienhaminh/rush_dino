@@ -218,24 +218,44 @@ pub fn build_main_recovery_prompt(
     )
 }
 
+/// Blocker body for a teammate task that failed after the server's retry. `for_main` picks the
+/// wording for Main, which answers the operator; any other bot gave the task out and recovers it
+/// through its own teammates or reports up to whoever gave it the work.
 pub fn build_teammate_blocker_message(
     agent_name: &str,
     task_excerpt: &str,
     error_summary: &str,
+    for_main: bool,
 ) -> String {
     let bounded_task = truncate_chars(task_excerpt.trim(), 400);
+    if for_main {
+        return format!(
+            "Teammate `{agent_name}` failed to finish an inbox task after server-side recovery checks.\n\
+             Error: {error_summary}\n\
+             Task excerpt: {bounded_task}\n\n\
+             Please recover this task (choose a safer/simpler approach or reassign if appropriate), or proactively update the operator in their language with what was tried and what help is needed."
+        );
+    }
     format!(
-        "Teammate `{agent_name}` failed to finish an inbox task after server-side recovery checks.\n\
+        "Teammate `{agent_name}` failed to finish the task you gave it, after server-side recovery checks.\n\
          Error: {error_summary}\n\
          Task excerpt: {bounded_task}\n\n\
-         Please recover this task (choose a safer/simpler approach or reassign if appropriate), or proactively update the operator in their language with what was tried and what help is needed."
+         {ASSIGNER_RECOVERY}"
     )
 }
 
+/// What a bot that gave out a failed or interrupted task is asked to do. Its final answer is a
+/// reply to the blocker, so it neither wakes the teammate nor reaches anyone above it.
+const ASSIGNER_RECOVERY: &str = "Recover it: send the teammate a new request with a safer or \
+     simpler approach, give the work to another teammate, or do it yourself. If you cannot, tell \
+     whoever gave you this work what was tried and what help is needed. Your final answer here \
+     does not wake the teammate or reach anyone else.";
+
 /// Blocker body for teammate tasks of one mission cut off by a server restart, reload or
 /// shutdown, as `(teammate, task)` pairs. The tasks are not replayed (their tool steps may already
-/// have happened), so Main decides how to finish them.
-pub fn build_teammate_interrupted_message(tasks: &[(&str, &str)]) -> String {
+/// have happened), so the recipient decides how to finish them; `for_main` as in
+/// [`build_teammate_blocker_message`].
+pub fn build_teammate_interrupted_message(tasks: &[(&str, &str)], for_main: bool) -> String {
     let names = tasks
         .iter()
         .map(|(agent, _)| format!("`{agent}`"))
@@ -246,13 +266,19 @@ pub fn build_teammate_interrupted_message(tasks: &[(&str, &str)]) -> String {
         .map(|(agent, task)| format!("- `{agent}`: {}", truncate_chars(task.trim(), 400)))
         .collect::<Vec<_>>()
         .join("\n");
+    let next = if for_main {
+        "Decide how to finish the work: check what was already done, then resume, reassign or \
+         simplify it, and give the operator the final result (or say what help is needed)."
+            .to_owned()
+    } else {
+        format!("Check what was already done first. {ASSIGNER_RECOVERY}")
+    };
     format!(
         "Teammate work was interrupted by a server restart before it finished ({names}). \
          It was not re-run automatically: steps already taken (files, commands, messages) may \
          have happened.\n\
          Interrupted tasks:\n{list}\n\n\
-         Decide how to finish the work: check what was already done, then resume, reassign or \
-         simplify it, and give the operator the final result (or say what help is needed)."
+         {next}"
     )
 }
 
