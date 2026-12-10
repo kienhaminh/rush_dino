@@ -68,11 +68,11 @@ async fn only_processing_receipts_for_selected_bot_and_active_chat_are_targets()
         "INSERT INTO channel_message_turns(inbound_id,bot_id,agent_message_id) VALUES ('g','main','a'),('t','peer','b'),('p','main','c'),('held','main','d')",
     ] { sqlx::query(sql).execute(&pool).await.unwrap(); }
     assert_eq!(
-        active_targets(&pool, "main").await.unwrap(),
+        active_targets(&pool, "main", "42").await.unwrap(),
         vec![("-1".into(), "".into())]
     );
     assert_eq!(
-        active_targets(&pool, "peer").await.unwrap(),
+        active_targets(&pool, "peer", "43").await.unwrap(),
         vec![("-1".into(), "17".into())]
     );
     sqlx::query(
@@ -81,12 +81,39 @@ async fn only_processing_receipts_for_selected_bot_and_active_chat_are_targets()
     .execute(&pool)
     .await
     .unwrap();
-    assert!(active_targets(&pool, "peer").await.unwrap().is_empty());
+    assert!(active_targets(&pool, "peer", "43")
+        .await
+        .unwrap()
+        .is_empty());
     sqlx::query("UPDATE agent_messages SET state='processed' WHERE id='a'")
         .execute(&pool)
         .await
         .unwrap();
-    assert!(active_targets(&pool, "main").await.unwrap().is_empty());
+    assert!(active_targets(&pool, "main", "42")
+        .await
+        .unwrap()
+        .is_empty());
+    for sql in [
+        "INSERT INTO bot_telegram_connections(agent_id,enabled,allowed_chat_id) VALUES ('main',1,777)",
+        "INSERT INTO agent_messages(id,from_agent,to_agent,content,state,created_at) VALUES ('click','.telegram-card','main','Choice','processing','now')",
+        "INSERT INTO telegram_card_replies(assignment_id,bot_id,account_id,chat_id) VALUES ('click','main','42',777)",
+    ] { sqlx::query(sql).execute(&pool).await.unwrap(); }
+    assert_eq!(
+        active_targets(&pool, "main", "42").await.unwrap(),
+        vec![("777".into(), "".into())]
+    );
+    assert!(active_targets(&pool, "main", "43")
+        .await
+        .unwrap()
+        .is_empty());
+    sqlx::query("UPDATE agent_messages SET state='processed' WHERE id='click'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(active_targets(&pool, "main", "42")
+        .await
+        .unwrap()
+        .is_empty());
 }
 
 #[tokio::test]

@@ -281,3 +281,59 @@ async fn channel_media_requires_owner_or_unchanged_image_generated_in_this_turn(
         .unwrap();
     assert!(tool.execute_with_context(&ctx, photo()).await.is_err());
 }
+
+#[tokio::test]
+async fn card_too_long_is_rejected_without_queueing() {
+    let (dir, pool) = pool_with_channels().await;
+    let tool = ChannelSendTool::new(
+        pool.clone(),
+        dir.path().into(),
+        Default::default(),
+        Default::default(),
+    );
+    let error = tool
+        .execute_with_context(
+            &channel_turn("sales", "vip"),
+            json!({
+                "text": "x".repeat(4001), "buttons": [[{"text": "Yes", "value": "yes"}]]
+            }),
+        )
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("one message"), "{error}");
+    assert!(queued(&pool, "vip").await.is_empty());
+}
+
+#[tokio::test]
+async fn paired_card_response_is_confined_to_its_dm_and_cannot_send_private_files() {
+    let (dir, pool) = pool_with_channels().await;
+    let tool = ChannelSendTool::new(
+        pool,
+        dir.path().into(),
+        Default::default(),
+        Default::default(),
+    );
+    let mut ctx = office_turn("sales");
+    ctx.telegram_card_dm_id = Some("telegram-dm:sales:42:7".into());
+    for (args, expected) in [
+        (
+            json!({"channel_id":"vip","text":"hello"}),
+            "only send to its Telegram DM",
+        ),
+        (
+            json!({"media":{"kind":"photo","path":"private.png"}}),
+            "cannot send private files",
+        ),
+        (
+            json!({"media":{"kind":"photo","file_id":"private-id"}}),
+            "cannot send private files",
+        ),
+        (
+            json!({"media":{"kind":"photo","url":"https://example.com/photo.png"}}),
+            "Telegram is unavailable",
+        ),
+    ] {
+        let error = tool.execute_with_context(&ctx, args).await.unwrap_err();
+        assert!(error.to_string().contains(expected), "{error}");
+    }
+}

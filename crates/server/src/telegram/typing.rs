@@ -73,7 +73,8 @@ pub(super) async fn monitor_channels(
             _ = interval.tick() => {
                 let (Some(manager), Some(runtime)) = (manager.upgrade(), runtime.upgrade()) else { break };
                 let Ok(Some(token)) = manager.get_bot_token(&bot) else { continue };
-                let rows = active_targets(runtime.pool().as_ref(), &bot).await;
+                let Some((account, _)) = token.split_once(':') else { continue };
+                let rows = active_targets(runtime.pool().as_ref(), &bot, account).await;
                 let Ok(rows) = rows else { continue };
                 let active: Vec<_> = rows.into_iter().filter_map(|(chat, thread)| {
                     let chat = chat.parse::<i64>().ok()?;
@@ -98,6 +99,7 @@ pub(super) async fn monitor_channels(
 async fn active_targets(
     pool: &sqlx::SqlitePool,
     bot: &str,
+    account: &str,
 ) -> Result<Vec<(String, String)>, sqlx::Error> {
     sqlx::query_as(
         "SELECT DISTINCT c.external_chat_id, c.external_thread_id \
@@ -106,9 +108,14 @@ async fn active_targets(
          JOIN channel_messages m ON m.id=t.inbound_id \
          JOIN channels c ON c.id=m.channel_id \
          JOIN channel_seats s ON s.channel_id=c.id AND s.bot_id=t.bot_id \
-         WHERE s.role IN ('lead', 'member') AND a.state='processing' AND t.bot_id=?1 AND c.platform='telegram' AND c.state='active'",
+         WHERE s.role IN ('lead', 'member') AND a.state='processing' AND t.bot_id=?1 AND c.platform='telegram' AND c.state='active' \
+         UNION SELECT CAST(r.chat_id AS TEXT), '' FROM telegram_card_replies r \
+         JOIN agent_messages a ON a.id=r.assignment_id AND a.state='processing' \
+         JOIN bot_telegram_connections link ON link.agent_id=r.bot_id AND link.enabled=1 AND link.allowed_chat_id=r.chat_id \
+         WHERE r.bot_id=?1 AND r.account_id=?2 AND r.state='pending'",
     )
     .bind(bot)
+    .bind(account)
     .fetch_all(pool)
     .await
 }

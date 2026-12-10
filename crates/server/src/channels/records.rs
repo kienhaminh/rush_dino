@@ -100,6 +100,28 @@ pub(super) struct SeatAccount {
     pub username: Option<String>,
 }
 
+/// A callback is not evidence of a new join; only an existing speaking seat can receive it.
+pub(super) async fn existing_card_channel(
+    pool: &SqlitePool,
+    id: &str,
+    inbound: &InboundMessage,
+) -> Result<Option<ChannelRow>> {
+    let row = sqlx::query(
+        "SELECT c.id, c.platform, c.kind, c.title, c.state, c.notes FROM channels c \
+         JOIN channel_seats s ON s.channel_id=c.id AND s.bot_id=?5 AND s.role IN ('lead','member') \
+         WHERE c.id=?1 AND c.platform=?2 AND c.external_chat_id=?3 AND c.external_thread_id=?4 AND c.kind=?6",
+    ).bind(id).bind(inbound.platform).bind(&inbound.chat_id).bind(&inbound.thread_id)
+        .bind(&inbound.bot_id).bind(inbound.kind.as_str()).fetch_optional(pool).await?;
+    Ok(row.map(|row| ChannelRow {
+        id: row.get("id"),
+        platform: row.get("platform"),
+        kind: row.get("kind"),
+        title: row.get("title"),
+        state: row.get("state"),
+        notes: row.get("notes"),
+    }))
+}
+
 /// Records the sender and returns the role the operator gave them.
 pub(super) async fn upsert_participant(
     pool: &SqlitePool,

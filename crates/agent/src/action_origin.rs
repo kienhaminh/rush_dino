@@ -33,6 +33,7 @@ pub(crate) async fn operator_channel_request(
            JOIN agent_messages a ON a.id=?1 AND a.to_agent=b.id
            WHERE c.id=?3 AND c.platform='telegram' AND c.state='active'
              AND m.direction='in' AND m.state='routed' AND m.error IS NULL
+             AND COALESCE(m.platform_message_id,'') NOT GLOB 'callback:*'
              AND a.from_agent='channel:' || c.id AND a.kind='request'
              AND a.loop_id IS NULL AND a.state='processing'
              AND (EXISTS (SELECT 1 FROM channel_message_turns t

@@ -264,11 +264,13 @@ pub(super) async fn send_pending(
     // Telegram group posts only quote a message when the speaking bot chose a target.
     let rows = sqlx::query(
         "SELECT m.id, m.bot_id, m.text, m.attempts, media.message_id IS NOT NULL AS has_media, \
+                card.id AS card_id, card.account_id AS card_account, card.markup AS card_markup, \
                 CASE WHEN c.platform = 'telegram' AND c.kind IN ('group', 'topic') THEN m.telegram_reply_to \
                      ELSE m.reply_to_platform_message_id END AS delivery_reply_to, \
                 c.platform, c.external_chat_id, c.external_thread_id \
          FROM channel_messages m JOIN channels c ON c.id = m.channel_id \
          LEFT JOIN telegram_message_media media ON media.message_id=m.id \
+         LEFT JOIN telegram_cards card ON card.outbound_id=m.id \
          WHERE m.direction = 'out' AND m.state = 'pending' \
            AND (m.next_attempt_at IS NULL OR m.next_attempt_at <= ?1) \
          ORDER BY m.created_at LIMIT ?2",
@@ -294,6 +296,7 @@ pub(super) async fn send_pending(
             continue;
         };
         let channel_state: String = claimed.get("channel_state");
+        let card_id: Option<String> = row.get("card_id");
         let result = if channel_state != "active" {
             Err(DeliveryError::Permanent(format!(
                 "channel is {channel_state}"
@@ -310,9 +313,61 @@ pub(super) async fn send_pending(
                     let chat_id: String = row.get("external_chat_id");
                     let thread_id: String = row.get("external_thread_id");
                     let reply_to: Option<String> = row.get("delivery_reply_to");
-                    if row.get::<bool, _>("has_media") {
-                        match media::load(pool, &id).await {
-                            Ok((attachment, caption)) => {
+                    async {
+                        let card = if card_id.is_some() {
+                            let account = row
+                                .get::<String, _>("card_account")
+                                .parse::<u64>()
+                                .map_err(|_| {
+                                    DeliveryError::Permanent(
+                                        "invalid stored Telegram account".into(),
+                                    )
+                                })?;
+                            if adapter.telegram_account_id(&bot_id) != Some(account) {
+                                return Err(DeliveryError::Permanent(
+                                    "the Telegram account changed before card delivery".into(),
+                                ));
+                            }
+                            let markup: sqlx::types::Json<serde_json::Value> =
+                                row.try_get("card_markup").map_err(|_| {
+                                    DeliveryError::Permanent(
+                                        "invalid stored Telegram keyboard".into(),
+                                    )
+                                })?;
+                            Some((account, markup.0))
+                        } else {
+                            None
+                        };
+                        let attachment = if row.get::<bool, _>("has_media") {
+                            Some(media::load(pool, &id).await.map_err(|error| {
+                                DeliveryError::Transient {
+                                    message: format!("could not read queued attachment: {error}"),
+                                    retry_after: None,
+                                }
+                            })?)
+                        } else {
+                            None
+                        };
+                        match (card, attachment) {
+                            (Some((account, markup)), attachment) => {
+                                let (media, text) = match attachment {
+                                    Some((media, caption)) => (Some(media), caption),
+                                    None => (None, row.get::<String, _>("text")),
+                                };
+                                adapter
+                                    .deliver_card(
+                                        &bot_id,
+                                        account,
+                                        &chat_id,
+                                        &thread_id,
+                                        reply_to.as_deref(),
+                                        &text,
+                                        media,
+                                        &markup,
+                                    )
+                                    .await
+                            }
+                            (None, Some((attachment, caption))) => {
                                 adapter
                                     .deliver_media(
                                         &bot_id,
@@ -324,22 +379,20 @@ pub(super) async fn send_pending(
                                     )
                                     .await
                             }
-                            Err(error) => Err(DeliveryError::Transient {
-                                message: format!("could not read queued attachment: {error}"),
-                                retry_after: None,
-                            }),
+                            (None, None) => {
+                                adapter
+                                    .deliver(
+                                        &bot_id,
+                                        &chat_id,
+                                        &thread_id,
+                                        reply_to.as_deref(),
+                                        &row.get::<String, _>("text"),
+                                    )
+                                    .await
+                            }
                         }
-                    } else {
-                        adapter
-                            .deliver(
-                                &bot_id,
-                                &chat_id,
-                                &thread_id,
-                                reply_to.as_deref(),
-                                &row.get::<String, _>("text"),
-                            )
-                            .await
                     }
+                    .await
                 }
                 (None, _) => Err(DeliveryError::Permanent(
                     "the sending bot no longer exists".to_owned(),
@@ -352,14 +405,21 @@ pub(super) async fn send_pending(
         let now = Utc::now().to_rfc3339();
         match result {
             Ok(platform_id) => {
+                let mut tx = pool.begin().await?;
+                if let (Some(card_id), Some(message_id)) = (&card_id, &platform_id) {
+                    crate::telegram::cards::bind(&mut tx, card_id, message_id).await?;
+                }
+                let missing_card_id = card_id.is_some() && platform_id.is_none();
                 sqlx::query(
-                    "UPDATE channel_messages SET state = 'sent', platform_message_id = ?2, error = NULL, next_attempt_at = NULL, updated_at = ?3 WHERE id = ?1",
+                    "UPDATE channel_messages SET state = CASE WHEN ?4 THEN 'failed' ELSE 'sent' END, platform_message_id = ?2, error = CASE WHEN ?4 THEN 'card delivered without a message ID' ELSE NULL END, next_attempt_at = NULL, updated_at = ?3 WHERE id = ?1",
                 )
                 .bind(&id)
                 .bind(platform_id)
                 .bind(&now)
-                .execute(pool)
+                .bind(missing_card_id)
+                .execute(&mut *tx)
                 .await?;
+                tx.commit().await?;
             }
             Err(DeliveryError::Transient {
                 message,
@@ -425,4 +485,135 @@ pub(super) async fn send_pending(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod card_tests {
+    use super::*;
+    use crate::channels::platform::ChannelPlatform;
+    use async_trait::async_trait;
+    use std::{
+        collections::{HashMap, HashSet},
+        sync::{
+            atomic::{AtomicU64, Ordering},
+            Arc, Mutex,
+        },
+    };
+
+    struct Platform {
+        account: AtomicU64,
+        posts: Mutex<Vec<(String, serde_json::Value)>>,
+    }
+
+    #[async_trait]
+    impl ChannelPlatform for Platform {
+        fn id(&self) -> &'static str {
+            "telegram"
+        }
+        fn max_message_len(&self) -> usize {
+            4000
+        }
+        fn format_hint(&self) -> String {
+            String::new()
+        }
+        fn telegram_account_id(&self, _: &str) -> Option<u64> {
+            Some(self.account.load(Ordering::SeqCst))
+        }
+        async fn deliver(
+            &self,
+            _: &str,
+            _: &str,
+            _: &str,
+            _: Option<&str>,
+            _: &str,
+        ) -> std::result::Result<Option<String>, DeliveryError> {
+            panic!("card must use card delivery")
+        }
+        #[allow(clippy::too_many_arguments)]
+        async fn deliver_card(
+            &self,
+            _: &str,
+            _: u64,
+            _: &str,
+            _: &str,
+            _: Option<&str>,
+            text: &str,
+            _: Option<crate::telegram::TelegramMedia>,
+            markup: &serde_json::Value,
+        ) -> std::result::Result<Option<String>, DeliveryError> {
+            self.posts
+                .lock()
+                .unwrap()
+                .push((text.into(), markup.clone()));
+            Ok(Some("123".into()))
+        }
+        async fn resolve_bot_usernames(
+            &self,
+            _: &SqlitePool,
+            _: &[String],
+        ) -> Result<HashMap<String, String>> {
+            Ok(HashMap::new())
+        }
+        async fn is_operator(&self, _: &SqlitePool, _: &str) -> Result<bool> {
+            Ok(false)
+        }
+        async fn operator_user_ids(&self, _: &SqlitePool) -> Result<HashSet<String>> {
+            Ok(HashSet::new())
+        }
+    }
+
+    #[tokio::test]
+    async fn queued_cards_bind_delivery_and_reject_a_changed_account() {
+        let home = tempfile::tempdir().unwrap();
+        let pool = rushdino_common::test_db::file_pool(&home.path().join("data.db"))
+            .await
+            .unwrap();
+        for sql in [
+            "INSERT INTO channels(id,platform,external_chat_id,kind,state,conversation_id) VALUES ('c','telegram','-1','group','active','conv')",
+            "INSERT INTO channel_seats(channel_id,bot_id,role) VALUES ('c','main','lead')",
+            "INSERT INTO channel_messages(id,channel_id,direction,bot_id,text,state,created_at) VALUES ('m1','c','out','main','Choose','pending','2026-01-01'),('m2','c','out','main','Later','pending','2026-01-02')",
+        ] { sqlx::query(sql).execute(&pool).await.unwrap(); }
+        for (id, account, prompt) in [("m1", 42, "Choose"), ("m2", 43, "Later")] {
+            let buttons =
+                serde_json::from_value(serde_json::json!([[{"text":"Yes","value":"yes"}]]))
+                    .unwrap();
+            let card = crate::telegram::cards::Card::new(buttons, prompt).unwrap();
+            let mut tx = pool.begin().await.unwrap();
+            card.store(&mut tx, "main", account, -1, "", Some(id))
+                .await
+                .unwrap();
+            tx.commit().await.unwrap();
+        }
+        let adapter = Arc::new(Platform {
+            account: AtomicU64::new(42),
+            posts: Mutex::new(Vec::new()),
+        });
+        let mut platforms = ChannelPlatformRegistry::new();
+        platforms.register(adapter.clone());
+        send_pending(&pool, &platforms).await.unwrap();
+        {
+            let posts = adapter.posts.lock().unwrap();
+            assert_eq!(posts.len(), 1);
+            assert_eq!(posts[0].0, "Choose");
+            assert!(posts[0].1["inline_keyboard"].is_array());
+        }
+        let bindings: Vec<(String, Option<String>)> = sqlx::query_as(
+            "SELECT outbound_id, message_id FROM telegram_cards ORDER BY outbound_id",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            bindings,
+            [("m1".into(), Some("123".into())), ("m2".into(), None)]
+        );
+        let states: Vec<(String, String, Option<String>)> = sqlx::query_as("SELECT id,state,platform_message_id FROM channel_messages WHERE direction='out' ORDER BY id").fetch_all(&pool).await.unwrap();
+        assert_eq!(
+            states,
+            [
+                ("m1".into(), "sent".into(), Some("123".into())),
+                ("m2".into(), "failed".into(), None)
+            ]
+        );
+    }
 }

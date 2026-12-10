@@ -20,6 +20,9 @@ use serde_json::{json, Value};
 
 use crate::support::{self, signed::Signed};
 
+#[path = "telegram_cards.rs"]
+mod cards;
+
 const SECRET: &str = "telegram-it-operator-secret";
 const VALID_TOKEN: &str = "987654:TEST_TELEGRAM_BOT_TOKEN_12345";
 const SECOND_TOKEN: &str = "876543:SECOND_TELEGRAM_BOT_TOKEN_12345";
@@ -32,11 +35,13 @@ struct MockTelegramState {
     second_updates: Mutex<Vec<Value>>,
     sent_accounts: Mutex<Vec<String>>,
     sent_deliveries: Mutex<Vec<(String, Value)>>,
+    sent_receipts: Mutex<Vec<(i64, i64, String)>>,
     reactions: Mutex<Vec<(String, Value)>>,
     sent_photos: Mutex<Vec<(String, Value)>>,
     uploaded_photos: Mutex<Vec<(String, Bytes)>>,
     sent_videos: Mutex<Vec<(String, Bytes)>>,
     chat_actions: Mutex<Vec<(String, Value)>>,
+    callback_answers: Mutex<Vec<(String, Value)>>,
     llm: support::tool_llm::Llm,
     membership_requests: Mutex<Vec<Value>>,
     membership_responses: Mutex<HashMap<i64, VecDeque<(StatusCode, Value)>>>,
@@ -173,10 +178,14 @@ async fn mock_send_message(
     let text = body["text"].as_str().unwrap_or_default().to_owned();
     let message_id = {
         let mut sent = tg.sent_messages.lock().unwrap();
-        sent.push((chat_id, text));
+        sent.push((chat_id, text.clone()));
         // Leave IDs between bot posts for the humans sharing the Telegram chat.
         1001 + 10 * (sent.len() as i64 - 1)
     };
+    tg.sent_receipts
+        .lock()
+        .unwrap()
+        .push((chat_id, message_id, text));
     (
         StatusCode::OK,
         Json(json!({ "ok": true, "result": { "message_id": message_id } })),
@@ -217,6 +226,15 @@ async fn mock_send_chat_action(
     Json(body): Json<Value>,
 ) -> (StatusCode, Json<Value>) {
     tg.chat_actions.lock().unwrap().push((bot_seg, body));
+    (StatusCode::OK, Json(json!({"ok": true, "result": true})))
+}
+
+async fn mock_answer_callback_query(
+    AxumPath(bot_seg): AxumPath<String>,
+    State(tg): State<Arc<MockTelegramState>>,
+    Json(body): Json<Value>,
+) -> (StatusCode, Json<Value>) {
+    tg.callback_answers.lock().unwrap().push((bot_seg, body));
     (StatusCode::OK, Json(json!({"ok": true, "result": true})))
 }
 
@@ -366,6 +384,10 @@ async fn start_env(
         .route("/:bot/sendPhoto", post(mock_send_photo))
         .route("/:bot/sendVideo", post(mock_send_video))
         .route("/:bot/sendChatAction", post(mock_send_chat_action))
+        .route(
+            "/:bot/answerCallbackQuery",
+            post(mock_answer_callback_query),
+        )
         .route("/:bot/setMessageReaction", post(mock_set_message_reaction))
         .with_state(tg_state.clone());
     let tg_server = support::signed::OwnedServer::start(tg_app).await;
@@ -752,7 +774,11 @@ async fn paired_operator_context_crosses_surfaces_but_transcripts_stay_separate(
         let dm_request = provider_request(&tg, "cedar DM question", false).await;
         assert_request_contains(
             &dm_request,
-            &["cedar desktop question", "cedar desktop answer"],
+            &[
+                "cedar desktop question",
+                "cedar desktop answer",
+                rushdino_agent::reply_surface::TELEGRAM_CHOICE_HINT,
+            ],
             &["cedar other bot secret", "cedar external channel secret"],
         );
 

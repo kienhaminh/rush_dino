@@ -110,7 +110,7 @@ impl AgentEngine {
                                 &err,
                                 aborted,
                                 job.recovery_attempt,
-                                self.config.auto_recovery,
+                                self.config.auto_recovery && job.origin != super::AdmissionOrigin::TelegramCardSelection,
                                 conv_source.as_deref().unwrap_or(""),
                                 is_background,
                             ) {

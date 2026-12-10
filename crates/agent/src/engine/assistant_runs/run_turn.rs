@@ -139,6 +139,8 @@ impl AgentEngine {
                 AdmissionOrigin::ChannelMessage(receipt) => Some(receipt.to_string()),
                 _ => None,
             },
+            telegram_card_dm_id: (origin == AdmissionOrigin::TelegramCardSelection)
+                .then(|| conversation_id.to_owned()),
             session_id: Some(session_id.to_owned()),
             conversation_id: Some(conversation_id.to_owned()),
             run_id: Some(run_id.clone()),

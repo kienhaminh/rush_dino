@@ -348,7 +348,9 @@ impl AgentEngine {
             if !message.artifact_refs.is_empty() {
                 details.push(format!("Artifacts: {}", message.artifact_refs.join(", ")));
             }
-            if crate::channel_turn::channel_of_sender(&message.from_agent).is_some() {
+            if message.from_agent == crate::agent_message_store::TELEGRAM_CARD_SENDER {
+                crate::agent_message_store::telegram_card_input(&message.content)
+            } else if crate::channel_turn::channel_of_sender(&message.from_agent).is_some() {
                 crate::channel_turn::channel_turn_input(
                     message.channel_card.as_deref(),
                     &message.content,
@@ -441,6 +443,10 @@ impl AgentEngine {
             Uuid::parse_str(&message.id)
                 .map(AdmissionOrigin::ChannelMessage)
                 .unwrap_or(AdmissionOrigin::Untrusted)
+        } else if messages.len() == 1
+            && message.from_agent == crate::agent_message_store::TELEGRAM_CARD_SENDER
+        {
+            AdmissionOrigin::TelegramCardSelection
         } else {
             AdmissionOrigin::Untrusted
         };

@@ -41,7 +41,19 @@ pub struct TelegramUpdate {
     pub update_id: i64,
     pub message: Option<TelegramMessage>,
     #[serde(default)]
+    pub callback_query: Option<TelegramCallbackQuery>,
+    #[serde(default)]
     pub my_chat_member: Option<TelegramChatMemberUpdated>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct TelegramCallbackQuery {
+    pub id: String,
+    pub from: TelegramUser,
+    #[serde(default)]
+    pub message: Option<TelegramMessage>,
+    #[serde(default)]
+    pub data: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -268,7 +280,7 @@ impl TelegramManager {
         let url = format!("{base}/bot{token}/getUpdates");
         let mut body = serde_json::json!({
             "timeout": timeout_secs,
-            "allowed_updates": ["message", "my_chat_member"],
+            "allowed_updates": ["message", "my_chat_member", "callback_query"],
         });
         if offset > 0 {
             body["offset"] = serde_json::json!(offset);
@@ -331,7 +343,10 @@ impl TelegramManager {
             .enumerate()
         {
             let reply_to = if index == 0 { target.reply_to } else { None };
-            match self.send_message(token, target, reply_to, &chunk).await {
+            match self
+                .send_message(token, target, reply_to, &chunk, None)
+                .await
+            {
                 Ok(id) => {
                     first.get_or_insert(id);
                 }
@@ -345,6 +360,32 @@ impl TelegramManager {
             }
         }
         Ok(first)
+    }
+
+    pub(super) async fn answer_callback_query(
+        &self,
+        token: &str,
+        callback_query_id: &str,
+    ) -> Result<()> {
+        let base = self.api_base.read().await.clone();
+        let response = self
+            .client
+            .post(format!("{base}/bot{token}/answerCallbackQuery"))
+            .json(&serde_json::json!({"callback_query_id": callback_query_id}))
+            .send()
+            .await
+            .map_err(|_| {
+                AppError::Provider(
+                    "Telegram API request failed. Check network access and try again.".into(),
+                )
+            })?;
+        let success: bool = parse_telegram_response(response).await?;
+        if !success {
+            return Err(AppError::Provider(
+                "Telegram could not answer the callback query.".into(),
+            ));
+        }
+        Ok(())
     }
 
     pub(super) async fn set_reaction(
@@ -376,12 +417,13 @@ impl TelegramManager {
         Ok(())
     }
 
-    async fn send_message(
+    pub(super) async fn send_message(
         &self,
         token: &str,
         target: TelegramTarget,
         reply_to: Option<i64>,
         text: &str,
+        markup: Option<&serde_json::Value>,
     ) -> std::result::Result<i64, DeliveryError> {
         let base = self.api_base.read().await.clone();
         let url = format!("{base}/bot{token}/sendMessage");
@@ -395,6 +437,9 @@ impl TelegramManager {
         if let Some(reply_to) = reply_to {
             body["reply_parameters"] =
                 serde_json::json!({ "message_id": reply_to, "allow_sending_without_reply": true });
+        }
+        if let Some(markup) = markup {
+            body["reply_markup"] = markup.clone();
         }
         let response = self
             .client

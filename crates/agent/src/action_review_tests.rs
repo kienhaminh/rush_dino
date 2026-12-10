@@ -204,3 +204,54 @@ async fn unsafe_arguments_are_blocked_before_the_handler_even_for_an_owner() {
     assert!(!result.is_error, "{}", result.output);
     assert_eq!(calls.load(Ordering::SeqCst), 1);
 }
+
+#[tokio::test]
+async fn paired_card_selection_blocks_private_and_cross_conversation_tools() {
+    let registry = Arc::new(ToolRegistry::new());
+    let private = Arc::new(AtomicUsize::new(0));
+    let delegation = Arc::new(AtomicUsize::new(0));
+    let public = Arc::new(AtomicUsize::new(0));
+    let send = Arc::new(AtomicUsize::new(0));
+    for (name, scope, calls) in [
+        ("private_workspace", ActionScope::Workspace, private.clone()),
+        (
+            "message_agent",
+            ActionScope::Conversation,
+            delegation.clone(),
+        ),
+        (
+            "public_lookup",
+            ActionScope::PublicOrCurrentChat,
+            public.clone(),
+        ),
+        (
+            "channel_send",
+            ActionScope::PublicOrCurrentChat,
+            send.clone(),
+        ),
+    ] {
+        registry.register(CountedTool {
+            name,
+            external: false,
+            scope,
+            calls,
+        });
+    }
+    let ctx = ToolExecutionContext {
+        telegram_card_dm_id: Some("telegram-dm:main:1:2".into()),
+        ..Default::default()
+    };
+    for name in ["private_workspace", "message_agent"] {
+        let result = invoke(registry.clone(), &ctx, name, json!({})).await;
+        assert!(result.is_error, "{name}: {}", result.output);
+        assert_eq!(result.failure_kind.as_deref(), Some("action_blocked"));
+    }
+    for name in ["public_lookup", "channel_send"] {
+        let result = invoke(registry.clone(), &ctx, name, json!({})).await;
+        assert!(!result.is_error, "{name}: {}", result.output);
+    }
+    assert_eq!(private.load(Ordering::SeqCst), 0);
+    assert_eq!(delegation.load(Ordering::SeqCst), 0);
+    assert_eq!(public.load(Ordering::SeqCst), 1);
+    assert_eq!(send.load(Ordering::SeqCst), 1);
+}

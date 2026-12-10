@@ -686,3 +686,115 @@ async fn peer_turns_require_confirmed_posts_and_share_a_root_limit() {
             .unwrap();
     assert_eq!(stored, ("sent".into(), "a".into(), "public answer".into()));
 }
+
+#[tokio::test]
+async fn telegram_card_receipt_is_admitted_once_and_completed_atomically() {
+    use super::{AgentMessageState, AgentMessageStore, SendMessageOptions, TELEGRAM_CARD_SENDER};
+    let pool = std::sync::Arc::new(sqlx::SqlitePool::connect(":memory:").await.unwrap());
+    rushdino_common::db::run_migrations(&pool).await.unwrap();
+    sqlx::query("INSERT INTO conversations (id,title,created_at,updated_at,kind,owner_id,source) VALUES ('telegram-dm:main:1:2','DM','now','now','user','local','telegram_dm')")
+        .execute(pool.as_ref()).await.unwrap();
+    sqlx::query("INSERT OR IGNORE INTO bots(id) VALUES ('main')")
+        .execute(pool.as_ref())
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO bot_telegram_connections(agent_id,enabled,allowed_chat_id,state) VALUES ('main',1,2,'connected')").execute(pool.as_ref()).await.unwrap();
+    let store = AgentMessageStore::new(pool.clone());
+    let opts = SendMessageOptions {
+        from: TELEGRAM_CARD_SENDER.into(),
+        to: "main".into(),
+        content: "Selected option".into(),
+        state: AgentMessageState::Pending,
+        root_chat_conversation_id: Some("telegram-dm:main:1:2".into()),
+        ..Default::default()
+    };
+    let root = "telegram-dm:main:1:2";
+    assert_eq!(
+        store
+            .send_telegram_card_once("receipt", root, 1, 2, opts.clone())
+            .await
+            .unwrap(),
+        Some("receipt".into())
+    );
+    assert_eq!(
+        store
+            .send_telegram_card_once("receipt", root, 1, 2, opts.clone())
+            .await
+            .unwrap(),
+        None
+    );
+    let receipt: (String, String, i64, String) = sqlx::query_as(
+        "SELECT bot_id,account_id,chat_id,state FROM telegram_card_replies WHERE assignment_id='receipt'",
+    ).fetch_one(pool.as_ref()).await.unwrap();
+    assert_eq!(receipt, ("main".into(), "1".into(), 2, "pending".into()));
+    sqlx::query("UPDATE bot_telegram_connections SET allowed_chat_id=NULL WHERE agent_id='main'")
+        .execute(pool.as_ref())
+        .await
+        .unwrap();
+    assert_eq!(
+        store
+            .send_telegram_card_once("unpaired", root, 1, 2, opts)
+            .await
+            .unwrap(),
+        None
+    );
+    let state: String =
+        sqlx::query_scalar("SELECT state FROM telegram_card_replies WHERE assignment_id='receipt'")
+            .fetch_one(pool.as_ref())
+            .await
+            .unwrap();
+    assert_eq!(state, "abandoned");
+    // A teammate deliverable on the same DM lane must not absorb the card request.
+    let deliverable = store
+        .send_structured(SendMessageOptions {
+            from: "teammate".into(),
+            to: "main".into(),
+            content: "Result".into(),
+            mission_id: Some("mission".into()),
+            kind: Some("deliverable".into()),
+            root_chat_conversation_id: Some(root.into()),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    let batch = store
+        .claim_pending_mission_deliverables("main@telegram-dm:main:1:2", "mission")
+        .await
+        .unwrap();
+    assert_eq!(batch.len(), 1);
+    assert_eq!(batch[0].id, deliverable.id);
+    let pending = store
+        .claim_next_pending("main@telegram-dm:main:1:2")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(pending.from_agent, TELEGRAM_CARD_SENDER);
+    let completion_notify = store.telegram_card_reply_notify();
+    let notified = completion_notify.notified();
+    tokio::pin!(notified);
+    notified.as_mut().enable();
+    store
+        .complete_channel_request(
+            "receipt",
+            SendMessageOptions {
+                from: "main".into(),
+                to: TELEGRAM_CARD_SENDER.into(),
+                content: "Done".into(),
+                kind: Some("deliverable".into()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(1), notified)
+        .await
+        .unwrap();
+    assert_eq!(
+        store.get("receipt").await.unwrap().unwrap().state,
+        AgentMessageState::Processed
+    );
+    let (replies, _) = store.replies("receipt").await.unwrap();
+    assert_eq!(replies.len(), 1);
+    assert_eq!(replies[0].content, "Done");
+    assert_eq!(replies[0].state, AgentMessageState::Processed);
+}

@@ -29,6 +29,7 @@ mod run_turn;
 pub(crate) enum AdmissionOrigin {
     DirectOperator,
     Untrusted,
+    TelegramCardSelection,
     /// A gateway receipt. Keep its anchor with the queued job until its lane is ready.
     ChannelMessage(uuid::Uuid),
     Background,

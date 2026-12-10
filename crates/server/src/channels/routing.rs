@@ -8,6 +8,7 @@ pub(super) enum Attention {
     Reply,
     Ambient,
     Peer,
+    CardPress,
 }
 
 pub(super) struct Choice<'a> {
@@ -61,5 +62,16 @@ pub(super) fn choose<'a>(seats: &'a [SeatAccount], inbound: &InboundMessage) -> 
                     seat,
                     attention: Attention::Ambient,
                 })
+        })
+}
+
+/// A card belongs to the account that sent it, regardless of its displayed text.
+pub(super) fn choose_card<'a>(seats: &'a [SeatAccount], bot_id: &str) -> Option<Choice<'a>> {
+    seats
+        .iter()
+        .find(|seat| seat.bot_id == bot_id && seat.role != "observer")
+        .map(|seat| Choice {
+            seat,
+            attention: Attention::CardPress,
         })
 }

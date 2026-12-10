@@ -23,6 +23,8 @@ pub struct ToolExecutionContext {
     pub generated_channel_images: Option<Arc<crate::images::GeneratedChannelImages>>,
     /// Exact inbox receipt for this channel turn, never inherited by delegates.
     pub channel_receipt_id: Option<String>,
+    /// Bound paired DM for an untrusted Telegram card selection, never inherited by delegates.
+    pub telegram_card_dm_id: Option<String>,
     pub session_id: Option<String>,
     pub conversation_id: Option<String>,
     pub run_id: Option<String>,
@@ -63,6 +65,7 @@ impl std::fmt::Debug for ToolExecutionContext {
         f.debug_struct("ToolExecutionContext")
             .field("actor_id", &self.actor_id)
             .field("channel_receipt_id", &self.channel_receipt_id)
+            .field("telegram_card_dm_id", &self.telegram_card_dm_id)
             .field("session_id", &self.session_id)
             .field("conversation_id", &self.conversation_id)
             .field("run_id", &self.run_id)

@@ -104,24 +104,52 @@ pub async fn ingest(
     channel_platforms: &ChannelPlatformRegistry,
     inbound: InboundMessage,
 ) -> Result<IngestOutcome> {
+    ingest_inner(runtime, channel_platforms, inbound, None).await
+}
+
+/// Admit a card click only through its existing channel and the sending bot’s current seat.
+pub(crate) async fn ingest_card_click(
+    runtime: &RuntimeState,
+    channel_platforms: &ChannelPlatformRegistry,
+    inbound: InboundMessage,
+    channel_id: &str,
+) -> Result<IngestOutcome> {
+    ingest_inner(runtime, channel_platforms, inbound, Some(channel_id)).await
+}
+
+async fn ingest_inner(
+    runtime: &RuntimeState,
+    channel_platforms: &ChannelPlatformRegistry,
+    inbound: InboundMessage,
+    card_channel_id: Option<&str>,
+) -> Result<IngestOutcome> {
     let pool = runtime.pool();
     let pool = pool.as_ref();
-    let channel = membership::observe_chat(
-        pool,
-        membership::ObservedChat {
-            platform: inbound.platform,
-            chat_id: &inbound.chat_id,
-            thread_id: &inbound.thread_id,
-            kind: inbound.kind,
-            title: &inbound.title,
-        },
-        &inbound.bot_id,
-        false,
-    )
-    .await?;
+    let channel = if let Some(id) = card_channel_id {
+        let Some(channel) = records::existing_card_channel(pool, id, &inbound).await? else {
+            return Ok(IngestOutcome::Held(
+                "card channel or speaking seat no longer available".into(),
+            ));
+        };
+        channel
+    } else {
+        membership::observe_chat(
+            pool,
+            membership::ObservedChat {
+                platform: inbound.platform,
+                chat_id: &inbound.chat_id,
+                thread_id: &inbound.thread_id,
+                kind: inbound.kind,
+                title: &inbound.title,
+            },
+            &inbound.bot_id,
+            false,
+        )
+        .await?
+    };
     runtime.set_has_channels(true);
     let role = records::upsert_participant(pool, &inbound).await?;
-    let role = if inbound.sender_is_operator {
+    let role = if inbound.sender_is_operator && !(card_channel_id.is_some() && role == "blocked") {
         "operator".to_owned()
     } else {
         role
@@ -150,9 +178,14 @@ pub async fn ingest(
     let seats =
         records::seats_with_accounts(pool, channel_platforms, &channel.id, &channel.platform)
             .await?;
-    let chosen = routing::choose(&seats, &inbound);
+    let chosen = if card_channel_id.is_some() {
+        routing::choose_card(&seats, &inbound.bot_id)
+    } else {
+        routing::choose(&seats, &inbound)
+    };
     let telegram_group = inbound.platform == "telegram" && inbound.kind != ChannelKind::Dm;
-    let another_account_can_speak = telegram_group && seats.iter().any(|s| s.role != "observer");
+    let another_account_can_speak =
+        card_channel_id.is_none() && telegram_group && seats.iter().any(|s| s.role != "observer");
     if chosen.is_none() && !another_account_can_speak {
         return hold("no seated bot answers this message".to_owned()).await;
     }
