@@ -115,6 +115,7 @@ async fn main_turns_send_the_basic_tools() {
         "write",
         "request_user_input",
         "team_tasks",
+        "manage_bots",
         "memory",
         "background_process",
         "generate_image",

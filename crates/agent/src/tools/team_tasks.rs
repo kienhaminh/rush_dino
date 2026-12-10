@@ -1,7 +1,6 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use rushdino_providers::Provider;
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -11,16 +10,11 @@ use rushdino_common::{AppError, Result};
 
 use super::require_non_empty;
 use crate::{
-    agent_manager::{AgentManager, AgentTemplate, BotAvatarSpec},
+    agent_manager::AgentManager,
     agent_message_store::AgentMessageStore,
     board_work::{BoardWork, Dispatch, NewSubtask, NewTask},
     bot_tasks::{BotTaskStatus, UpdateBotTaskInput},
-    skill_manager::SkillManager,
-    team_hierarchy::{HierarchyStore, Org},
-    team_ops::{
-        create_agent_for_caller, normalize_agent_name, update_agent_for_caller,
-        BotCapabilityContext, PersistTeammateInput,
-    },
+    team_ops::{normalize_agent_name, BotSummary},
     tool_contract::{ToolCategory, ToolContext, ToolMetadata, TypedTool},
 };
 
@@ -35,8 +29,6 @@ pub enum TeamTaskAction {
     Dispatch,
     ListAgents,
     GetAgent,
-    CreateAgent,
-    UpdateAgent,
     /// Your own board, and for a manager the boards of every bot below it.
     MyBoard,
     /// Leave a note on a task without changing it; the assignee reads it at its next turn.
@@ -53,8 +45,6 @@ pub enum TeamTaskAction {
     Split,
     /// Pause or resume a bot pulling its next task by itself.
     PauseAutopull,
-    /// Set whom a bot reports to (Main in operator chat only).
-    SetReportsTo,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -121,36 +111,9 @@ pub struct TeamTasksArgs {
     pub expected_proof: Option<String>,
     /// Task labels such as `build:<session_id>`
     pub labels: Option<Vec<String>>,
-    /// Target bot id override for `dispatch`, or bot id for `create_agent` / `update_agent`
+    /// Bot id: target override for `dispatch`, the branch's bot for `request_work`, the bot for
+    /// `pause_autopull`
     pub agent_id: Option<String>,
-    /// Bot name/id fallback for `create_agent` when `agent_id` is omitted
-    pub name: Option<String>,
-    /// Bot display name (`create_agent`, `update_agent`)
-    pub display_name: Option<String>,
-    /// Bot system prompt (`create_agent`, `update_agent`)
-    pub system_prompt: Option<String>,
-    /// Bot self-declared rules (`create_agent`, `update_agent`; pass empty string to clear)
-    pub rules: Option<String>,
-    /// Comma-separated skills (`create_agent`, `update_agent`)
-    pub skills: Option<String>,
-    /// Bot icon emoji (`create_agent`, `update_agent`)
-    pub icon: Option<String>,
-    /// Bot accent color (`create_agent`, `update_agent`; pass empty string to clear)
-    pub color: Option<String>,
-    /// Procedural avatar configuration (`create_agent`, `update_agent`)
-    pub avatar: Option<BotAvatarSpec>,
-    /// Comma-separated claim tags (`create_agent`, `update_agent`)
-    pub claim_tags: Option<String>,
-    /// Whether the bot accepts inbox dispatches (`create_agent`, `update_agent`)
-    pub inbox_enabled: Option<bool>,
-    /// Model capability tier (`fast`, `balanced`, `deep`) (`create_agent`, `update_agent`)
-    pub model_tier: Option<String>,
-    /// Provider profile id (`create_agent`, `update_agent`; pass empty string to clear)
-    pub profile_id: Option<String>,
-    /// Pinned model id (`create_agent`, `update_agent`; pass empty string to clear)
-    pub model: Option<String>,
-    /// Reasoning effort (`off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`, `adaptive`)
-    pub effort: Option<String>,
     /// Filter assignee on `list` (`unassigned` or bot id)
     pub agent: Option<String>,
     /// Search query on `list`
@@ -159,8 +122,6 @@ pub struct TeamTasksArgs {
     pub note: Option<String>,
     /// Work areas such as `desktop/chat` or a folder (`create`, `update`, `claim`)
     pub areas: Option<Vec<String>>,
-    /// Manager bot id (`set_reports_to`, `create_agent`, `update_agent`; `main` for top level)
-    pub reports_to: Option<String>,
     /// `pause_autopull`: true pauses, false resumes
     pub paused: Option<bool>,
     /// Subtasks for `split`
@@ -179,14 +140,10 @@ pub struct SubtaskArg {
     pub areas: Option<Vec<String>>,
 }
 
-/// In-process Kanban board (`bot_tasks`) and bot roster/definition tool.
+/// In-process Kanban board (`bot_tasks`) and bot roster tool.
 pub struct TeamTasksTool {
     board: BoardWork,
-    hierarchy: HierarchyStore,
-    messages: Arc<AgentMessageStore>,
     agent_manager: Arc<AgentManager>,
-    skills: Option<Arc<SkillManager>>,
-    provider: Option<Arc<Provider>>,
 }
 
 impl TeamTasksTool {
@@ -196,74 +153,9 @@ impl TeamTasksTool {
         agent_manager: Arc<AgentManager>,
     ) -> Self {
         Self {
-            board: BoardWork::new(pool.clone(), message_store.clone(), agent_manager.clone()),
-            hierarchy: HierarchyStore::new(pool),
-            messages: message_store,
+            board: BoardWork::new(pool, message_store, agent_manager.clone()),
             agent_manager,
-            skills: None,
-            provider: None,
         }
-    }
-
-    pub fn with_capabilities(
-        mut self,
-        skills: Arc<SkillManager>,
-        provider: Option<Arc<Provider>>,
-    ) -> Self {
-        self.skills = Some(skills);
-        self.provider = provider;
-        self
-    }
-
-    async fn persist_agent_action(
-        &self,
-        ctx: &ToolContext,
-        args: TeamTasksArgs,
-        create: bool,
-    ) -> Result<Value> {
-        let raw_name = if create {
-            args.agent_id.or(args.name)
-        } else {
-            args.agent_id
-        };
-        let name = require_non_empty(raw_name, "agent_id")?;
-        let input = PersistTeammateInput {
-            name,
-            display_name: args.display_name,
-            description: args.description,
-            system_prompt: args.system_prompt.unwrap_or_default(),
-            rules: args.rules,
-            icon: args.icon,
-            skills: args.skills,
-            color: args.color,
-            avatar: args.avatar,
-            inbox_enabled: args.inbox_enabled,
-            claim_tags: args.claim_tags,
-            profile_id: args.profile_id,
-            model: args.model,
-            model_tier: args.model_tier,
-            effort: args.effort,
-            ..PersistTeammateInput::default()
-        };
-        let caps = BotCapabilityContext {
-            skill_manager: self.skills.as_deref(),
-            provider: self.provider.as_deref(),
-        };
-        let reports_to = args.reports_to;
-        let saved = if create {
-            let saved = create_agent_for_caller(ctx, &self.agent_manager, caps, input).await?;
-            crate::bot_greeting::queue_or_warn(&self.messages, &saved).await;
-            saved
-        } else {
-            update_agent_for_caller(ctx, &self.agent_manager, caps, input).await?
-        };
-        if let Some(manager) = reports_to.as_deref() {
-            self.hierarchy
-                .set_reports_to(&saved.name, Some(manager))
-                .await?;
-        }
-        let org = self.hierarchy.org().await?;
-        Ok(bot_summary_in(saved, &org))
     }
 }
 
@@ -288,9 +180,8 @@ impl TypedTool for TeamTasksTool {
     }
 
     fn description(&self) -> &str {
-        "Manage shared Kanban board tasks (`backlog`, `in_progress`, `review`, `blocked`, `done`), \
-         inspect available team bots (`list_agents`, `get_agent`), and (for Main in operator chat) \
-         create or update bot definitions (`create_agent`, `update_agent`)."
+        "Manage shared Kanban board tasks (`backlog`, `in_progress`, `review`, `blocked`, `done`) \
+         and look up the team's bots (`list_agents`, `get_agent`)."
     }
 
     async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Self::Output> {
@@ -385,7 +276,7 @@ impl TypedTool for TeamTasksTool {
                     .agent_manager
                     .list()
                     .into_iter()
-                    .map(|a| bot_summary_in(a, board.org()))
+                    .map(|a| json!(BotSummary::of(a, board.org())))
                     .collect();
                 Ok(json!({ "items": items }))
             }
@@ -396,10 +287,8 @@ impl TypedTool for TeamTasksTool {
                     .agent_manager
                     .get(&id)
                     .ok_or_else(|| AppError::NotFound(format!("unknown agent: {id}")))?;
-                Ok(bot_summary_in(agent, board.org()))
+                Ok(json!(BotSummary::of(agent, board.org())))
             }
-            TeamTaskAction::CreateAgent => self.persist_agent_action(ctx, args, true).await,
-            TeamTaskAction::UpdateAgent => self.persist_agent_action(ctx, args, false).await,
             TeamTaskAction::MyBoard => Ok(json!(board.my_board().await?)),
             TeamTaskAction::AddNote => {
                 let note = board
@@ -441,37 +330,8 @@ impl TypedTool for TeamTasksTool {
                 let (bot, paused) = board.pause_autopull(args.agent_id, args.paused).await?;
                 Ok(json!({ "agent": bot, "autopullPaused": paused }))
             }
-            TeamTaskAction::SetReportsTo => {
-                let (bot, manager) = board
-                    .set_reports_to(args.agent_id, args.reports_to.as_deref())
-                    .await?;
-                Ok(json!({ "agent": bot, "reportsTo": manager }))
-            }
         }
     }
-}
-
-fn bot_summary_in(agent: AgentTemplate, org: &Org) -> Value {
-    let reports_to = org.manager_of(&agent.name).map(str::to_owned);
-    let direct_reports = org.reports_of(&agent.name);
-    json!({
-        "reportsTo": reports_to,
-        "directReports": direct_reports,
-        "id": agent.name,
-        "displayName": agent.display_name,
-        "description": agent.description,
-        "rules": agent.rules,
-        "icon": agent.icon,
-        "color": agent.color,
-        "avatar": agent.avatar,
-        "claimTags": agent.claim_tags,
-        "skills": agent.skills,
-        "inboxEnabled": agent.inbox_enabled,
-        "modelTier": agent.model_tier,
-        "profileId": agent.profile_id,
-        "model": agent.model,
-        "effort": agent.effort,
-    })
 }
 
 #[cfg(test)]

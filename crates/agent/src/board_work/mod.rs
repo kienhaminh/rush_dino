@@ -21,7 +21,7 @@ use crate::{
     team_board,
     team_hierarchy::{HierarchyStore, Org},
     team_inbox::{SendAgentMessageInput, TeamInbox},
-    team_ops::{ensure_main_operator_turn_to, normalize_agent_name},
+    team_ops::normalize_agent_name,
     tool_contract::ToolContext,
 };
 
@@ -663,22 +663,6 @@ impl BoardTurn<'_> {
             .set_autopull_paused(&bot, paused)
             .await?;
         Ok((bot, paused))
-    }
-
-    /// Sets whom `agent_id` reports to (Main in operator chat only). Returns the bot and its
-    /// manager now.
-    pub(crate) async fn set_reports_to(
-        &self,
-        agent_id: Option<String>,
-        reports_to: Option<&str>,
-    ) -> Result<(String, Option<String>)> {
-        ensure_main_operator_turn_to(self.ctx, "change whom a bot reports to")?;
-        let bot = normalize_agent_name(&required(agent_id, "agent_id")?);
-        self.work.validate_assigned_agent(Some(&bot))?;
-        self.work.hierarchy.set_reports_to(&bot, reports_to).await?;
-        let org = self.work.hierarchy.org().await?;
-        let manager = org.manager_of(&bot).map(str::to_owned);
-        Ok((bot, manager))
     }
 }
 
