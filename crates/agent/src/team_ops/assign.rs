@@ -33,6 +33,7 @@ pub async fn assign_work(
         model,
         context,
         None,
+        None,
     )
     .await
 }
@@ -48,6 +49,7 @@ pub(crate) async fn assign_work_with_root(
     model: &str,
     context: Option<&crate::runtime_context::ToolExecutionContext>,
     direct_root: Option<&str>,
+    request_id: Option<&str>,
 ) -> Result<AssignmentRecord> {
     let agent_id = normalize_agent_name(&input.agent_id);
     let message = input.message.trim();
@@ -158,31 +160,42 @@ pub(crate) async fn assign_work_with_root(
     } else {
         AgentMessageState::Processed
     };
-    let delivered = messages
-        .send_structured(SendMessageOptions {
-            from: sender.clone(),
-            to: agent_id.clone(),
-            content: message.to_owned(),
-            state,
-            assignment_tier,
-            assignment_profile_id: Some(profile_id.to_owned()),
-            // Normal mode: a teammate with its own model runs on it, else on the sender's model.
-            assignment_model: Some(
-                teammate
-                    .model
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|own| !own.is_empty())
-                    .unwrap_or(model)
-                    .to_owned(),
-            ),
-            mission_id,
-            root_chat_conversation_id,
-            root_run_id,
-            hop_count,
-            ..Default::default()
-        })
-        .await?;
+    let options = SendMessageOptions {
+        from: sender.clone(),
+        to: agent_id.clone(),
+        content: message.to_owned(),
+        state,
+        assignment_tier,
+        assignment_profile_id: Some(profile_id.to_owned()),
+        // Normal mode: a teammate with its own model runs on it, else on the sender's model.
+        assignment_model: Some(
+            teammate
+                .model
+                .as_deref()
+                .map(str::trim)
+                .filter(|own| !own.is_empty())
+                .unwrap_or(model)
+                .to_owned(),
+        ),
+        mission_id,
+        root_chat_conversation_id,
+        root_run_id,
+        hop_count,
+        ..Default::default()
+    };
+    if let Some(request_id) = request_id {
+        let title = format!("{agent_id}: {}", title_from(message));
+        return messages
+            .send_operator_assignment_once(
+                conversations,
+                request_id,
+                &teammate.name,
+                &title,
+                options,
+            )
+            .await;
+    }
+    let delivered = messages.send_structured(options).await?;
 
     let conversation_id = direct_root
         .map(str::to_owned)

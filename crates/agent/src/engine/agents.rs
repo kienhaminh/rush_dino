@@ -159,6 +159,41 @@ impl super::AgentEngine {
         .await
     }
 
+    /// Admit one retriable operator assignment with a durable receipt.
+    pub async fn assign_work_to_agent_once(
+        &self,
+        input: crate::team_ops::AssignWorkInput,
+        request_id: &str,
+    ) -> Result<crate::team_ops::AssignmentRecord> {
+        if request_id.trim().is_empty() || request_id.len() > 256 {
+            return Err(rushdino_common::AppError::Validation(
+                "invalid requestId".into(),
+            ));
+        }
+        let agent_id = crate::team_ops::normalize_agent_name(&input.agent_id);
+        let message = input.message.trim();
+        if let Some(record) = self
+            .message_store
+            .operator_assignment_receipt(request_id, &agent_id, message)
+            .await?
+        {
+            return Ok(record);
+        }
+        let selected = self.background.selected_profile().await?;
+        crate::team_ops::assign_work_with_root(
+            &self.agent_manager,
+            &self.message_store,
+            &self.conversation,
+            input,
+            &selected.profile_id,
+            selected.provider.model(),
+            None,
+            None,
+            Some(request_id),
+        )
+        .await
+    }
+
     /// Queue a paired Telegram operator's direct message on its own peer inbox lane.
     pub async fn assign_telegram_dm_to_agent(
         &self,
@@ -188,6 +223,7 @@ impl super::AgentEngine {
             selected.provider.model(),
             None,
             Some(root_conversation_id),
+            None,
         )
         .await
     }

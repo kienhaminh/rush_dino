@@ -175,16 +175,17 @@ pub async fn start(
     request_id: &str,
     input: StartRunInput,
 ) -> Result<RunOperationResult> {
-    start_with_mission(state, logical_owner, caller, request_id, input, None).await
+    start_with_mission_source(state, logical_owner, caller, request_id, input, None, None).await
 }
 
-pub async fn start_with_mission(
+async fn start_with_mission_source(
     state: &RuntimeState,
     logical_owner: &str,
     caller: Option<&Caller>,
     request_id: &str,
     input: StartRunInput,
     mission_id: Option<String>,
+    operator_source: Option<String>,
 ) -> Result<RunOperationResult> {
     input.validate()?;
     crate::input_guard::validate_inbound_text(&input.message)?;
@@ -228,6 +229,7 @@ pub async fn start_with_mission(
     .await?;
     overrides.selected_skills = selected_skills;
     overrides.mission_id = mission_id.filter(|s| !s.trim().is_empty());
+    overrides.operator_source = operator_source;
     let session_id = input
         .session_id
         .clone()
@@ -430,21 +432,23 @@ pub(crate) async fn start_run(
     .await
 }
 
-pub(crate) async fn start_http_run_in(
-    runtime: &RuntimeState,
-    operator_id: &str,
-    input: StartRunInput,
-    mission_id: Option<String>,
-) -> Result<RunSnapshot> {
-    start_http_run_in_with_request_id(runtime, operator_id, None, input, mission_id).await
-}
-
-async fn start_http_run_in_with_request_id(
+pub(crate) async fn start_http_run_in_with_request_id(
     runtime: &RuntimeState,
     operator_id: &str,
     request_id: Option<String>,
     input: StartRunInput,
     mission_id: Option<String>,
+) -> Result<RunSnapshot> {
+    start_http_run_in_with_source(runtime, operator_id, request_id, input, mission_id, None).await
+}
+
+pub(crate) async fn start_http_run_in_with_source(
+    runtime: &RuntimeState,
+    operator_id: &str,
+    request_id: Option<String>,
+    input: StartRunInput,
+    mission_id: Option<String>,
+    operator_source: Option<String>,
 ) -> Result<RunSnapshot> {
     let logical_owner = logical_owner(operator_id);
     let request_id = match request_id {
@@ -454,13 +458,14 @@ async fn start_http_run_in_with_request_id(
         }
         None => uuid::Uuid::new_v4().to_string(),
     };
-    let admission = start_with_mission(
+    let admission = start_with_mission_source(
         runtime,
         &logical_owner,
         None,
         &request_id,
         input,
         mission_id,
+        operator_source,
     )
     .await?;
     let data = match (admission.status, admission.data) {

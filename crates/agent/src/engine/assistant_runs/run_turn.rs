@@ -135,7 +135,39 @@ impl AgentEngine {
         });
 
         let cancellation_token = self.runtime.cancellation_token(&run_id).await;
+        let source = if pinned_to_project {
+            sqlx::query_scalar::<_, String>(
+                "SELECT content FROM operator_run_sources WHERE run_id=?",
+            )
+            .bind(&run_id)
+            .fetch_optional(self.pool.as_ref())
+            .await?
+        } else {
+            Some(user_input.to_owned())
+        };
+        let operator_messages = if origin == AdmissionOrigin::DirectOperator
+            && turn == crate::caller::Turn::Main
+            && source.is_some()
+            && crate::caller::agent_turn(user_input).is_none()
+        {
+            messages
+                .iter()
+                .find(|message| message.id == user_msg_id)
+                .map(|message| crate::runtime_context::OperatorMessage {
+                    id: message.id.clone(),
+                    text: source.unwrap_or_default(),
+                    conversation_id: conversation_id.clone(),
+                    said_at: message.created_at,
+                })
+                .into_iter()
+                .collect()
+        } else {
+            Vec::new()
+        };
         let tool_context = ToolExecutionContext {
+            operator_messages: Arc::new(std::sync::RwLock::new(operator_messages)),
+            source_reads: Default::default(),
+            tool_call_id: None,
             action_request: matches!(origin, AdmissionOrigin::DirectOperator)
                 .then(|| Arc::from(user_input)),
             generated_channel_images: None,

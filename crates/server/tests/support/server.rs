@@ -100,6 +100,14 @@ async fn spawn_server(
             command.env_remove(name);
         }
     }
+    // Tests must not inherit evaluator credentials from the operator's environment.
+    for name in [
+        "TYPESAFE_API_KEY",
+        "OPENAI_DECISIONS_API_KEY",
+        "OPENAI_API_KEY",
+    ] {
+        command.env_remove(name);
+    }
     let child = command
         .env("RUSHDINO_HOME", home)
         .env("RUST_LOG", "warn")

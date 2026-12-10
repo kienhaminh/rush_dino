@@ -2,6 +2,7 @@
 //! Operators can also link an existing folder. Each file chat works within its Space.
 
 pub(crate) mod cursors;
+pub(crate) mod delivery_recovery;
 mod files;
 mod folders;
 mod git;

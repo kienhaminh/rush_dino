@@ -213,6 +213,44 @@ impl InboxDispatcher {
             Role::System,
             build_system_prompt(params),
         );
+        // Channel inbox receipts identify their own public conversation. Never inherit an
+        // unrelated root chat for an outside-channel delivery.
+        let channel_chat = crate::channel_turn::channel_of_sender(&message.from_agent)
+            .map(crate::channel_turn::channel_conversation_id);
+        let handoff_chat = channel_chat
+            .as_deref()
+            .or(operator_chat_id.as_deref())
+            .or(message.root_chat_conversation_id.as_deref())
+            .unwrap_or(&conv_id);
+        let delivery_key = format!("inbox:{}", message.id);
+        let hub_timing = rushdino_common::timing::Stage::new("context_hub", "prepare");
+        let handoff = crate::context_handoff::snapshot_with_receipt(
+            &pool,
+            &delivery_key,
+            agent_name,
+            Some(handoff_chat),
+            message.mission_id.as_deref(),
+            (message.loop_id.is_none()
+                && crate::channel_turn::channel_of_sender(&message.from_agent).is_some())
+            .then_some(message.id.as_str()),
+        )
+        .await?;
+        if !handoff.is_empty() {
+            let mut data = Message::new(format!("handoff:{}", message.id), Role::User, handoff);
+            data.is_ephemeral = Some(true);
+            prior_history.push(data);
+        }
+        system_msg.content.push_str(
+            &crate::context_policy::for_turn(
+                &pool,
+                &delivery_key,
+                agent_name,
+                handoff_chat,
+                message.mission_id.as_deref(),
+            )
+            .await?,
+        );
+        hub_timing.finish();
         if paired_dm {
             system_msg.content.push_str("\n\n");
             system_msg
@@ -488,6 +526,14 @@ impl InboxDispatcher {
                 .await
                 .is_ok();
             if registered {
+                if !room_wake
+                    && message.loop_id.is_none()
+                    && crate::channel_turn::channel_of_sender(&message.from_agent).is_none()
+                    && message.from_agent != crate::agent_message_store::TELEGRAM_CARD_SENDER
+                {
+                    sqlx::query("INSERT OR REPLACE INTO peer_inbox_runs (message_id, run_id) VALUES (?1, ?2)")
+                        .bind(&message.id).bind(&run_id).execute(self.store.pool().as_ref()).await?;
+                }
                 let _ = runtime
                     .mark_running(&run_id, "Inbox message entered active execution.")
                     .await;
@@ -508,6 +554,8 @@ impl InboxDispatcher {
         let effective_run_id = tracked_run_id
             .clone()
             .unwrap_or_else(|| format!("inbox:{}", message.id));
+        sqlx::query("INSERT INTO context_handoff_run_events(run_id,event_id) VALUES(?,?) ON CONFLICT(run_id) DO UPDATE SET event_id=excluded.event_id")
+            .bind(&effective_run_id).bind(&delivery_key).execute(pool.as_ref()).await?;
         let run_pool = tracked_run_id
             .as_ref()
             .and(self.runtime.as_ref())
@@ -516,7 +564,25 @@ impl InboxDispatcher {
             (Some(runtime), Some(rid)) => Some(runtime.cancellation_token(rid).await),
             _ => None,
         };
+        let operator_messages = if let Some(conversation_id) = &operator_chat_id {
+            let said_at = chrono::DateTime::parse_from_rfc3339(&message.created_at)
+                .map_err(|error| {
+                    AppError::Agent(format!("invalid operator message time: {error}"))
+                })?
+                .with_timezone(&chrono::Utc);
+            vec![crate::runtime_context::OperatorMessage {
+                id: message.id.clone(),
+                text: message.content.clone(),
+                conversation_id: conversation_id.clone(),
+                said_at,
+            }]
+        } else {
+            Vec::new()
+        };
         let child_ctx = ToolExecutionContext {
+            operator_messages: Arc::new(std::sync::RwLock::new(operator_messages)),
+            source_reads: Default::default(),
+            tool_call_id: None,
             actor_id: agent_name.to_owned(),
             action_request: operator_chat_id
                 .as_ref()
@@ -621,9 +687,6 @@ impl InboxDispatcher {
         let channel_request = message.loop_id.is_none()
             && (crate::channel_turn::channel_of_sender(&message.from_agent).is_some()
                 || message.from_agent == crate::agent_message_store::TELEGRAM_CARD_SENDER);
-        if !channel_request {
-            self.store.mark_processed(&message.id).await?;
-        }
         let mut quiet_routine = false;
         if let Some(loop_id) = message.loop_id.as_deref() {
             let store =
@@ -654,6 +717,7 @@ impl InboxDispatcher {
                 .await;
         }
         if quiet_routine {
+            self.store.mark_processed(&message.id).await?;
             return Ok(());
         }
         self.settle_board_task(agent_name, &message).await;
@@ -698,7 +762,7 @@ impl InboxDispatcher {
                 .complete_channel_request(&message.id, reply_opts)
                 .await?;
         } else {
-            self.store.send_structured(reply_opts).await?;
+            self.store.complete_request(&message.id, reply_opts).await?;
         }
         self.log_task(agent_name, &message, &user_content, &response.content)
             .await;

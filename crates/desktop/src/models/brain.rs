@@ -52,6 +52,8 @@ pub struct GuidanceEffect {
 #[serde(rename_all = "camelCase", default)]
 pub struct PinnedInstruction {
     pub id: String,
+    pub scope_owner: String,
+    pub source_bot_id: Option<String>,
     pub text: String,
     pub subject: String,
     pub attribute: String,
@@ -62,6 +64,16 @@ pub struct PinnedInstruction {
     pub superseded_by: Option<String>,
     /// Whether it fits the prompt budget.
     pub delivered: bool,
+}
+
+impl PinnedInstruction {
+    pub fn scope_key(&self) -> String {
+        if self.scope_owner.is_empty() {
+            "general".to_owned()
+        } else {
+            format!("bot:{}", self.scope_owner)
+        }
+    }
 }
 
 /// One entry of Brain's changelog (`GET /api/brain/changes`).
@@ -714,14 +726,14 @@ pub fn memory_entries(
     let from_pins = pins.iter().map(|pin| MemoryEntry {
         id: pin.id.clone(),
         kind: EntryKind::Pinned,
-        scope: "general".to_owned(),
+        scope: pin.scope_key(),
         text: pin.text.clone(),
         status: if pin.superseded_by.is_some() {
             StatusFilter::Retired
         } else {
             StatusFilter::InUse
         },
-        actor: pin_actor(&pin.id, changes, pin.source_message_id.is_some()),
+        actor: pin_actor(pin, changes),
         created_at: pin.created_at.clone(),
         updated_at: pin.updated_at.clone(),
         uses: None,
@@ -734,12 +746,20 @@ pub fn memory_entries(
     from_records.chain(from_pins).collect()
 }
 
-fn pin_actor(id: &str, changes: &[BrainChange], from_message: bool) -> String {
-    entry_history(id, changes)
+fn pin_actor(pin: &PinnedInstruction, changes: &[BrainChange]) -> String {
+    entry_history(&pin.id, changes)
         .into_iter()
         .find(|c| c.action == "added")
         .map(|c| c.actor.clone())
-        .unwrap_or_else(|| if from_message { "main" } else { "operator" }.to_owned())
+        .or_else(|| pin.source_bot_id.clone())
+        .unwrap_or_else(|| {
+            if pin.source_message_id.is_some() {
+                "main"
+            } else {
+                "operator"
+            }
+            .to_owned()
+        })
 }
 
 /// Whether every word of `query` is in `haystack` (already lowercase).

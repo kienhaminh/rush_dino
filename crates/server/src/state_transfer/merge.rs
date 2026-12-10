@@ -41,6 +41,12 @@ const FIRST: &[&str] = &["conversations", "messages"];
 
 /// Columns that name a conversation.
 pub(super) const CONVERSATION_REFS: &[(&str, &str)] = &[
+    ("peer_assignment_receipts", "conversation_id"),
+    ("context_hub_sources", "conversation_id"),
+    ("context_handoff_source_grants", "target_conversation"),
+    ("context_handoff_snapshots", "scope_chat"),
+    ("context_policy_turns", "conversation_id"),
+    ("context_result_recoveries", "conversation_id"),
     ("agent_messages", "root_chat_conversation_id"),
     ("channels", "conversation_id"),
     ("conversation_epoch_history", "conversation_id"),
@@ -82,6 +88,17 @@ pub(super) const MATCHES: &[Match] = &[
         pairs: "SELECT s.id, MIN(m.id) FROM src.spaces s JOIN main.spaces m ON m.path = s.path \
                 WHERE m.id <> s.id AND s.id NOT IN (SELECT id FROM main.spaces) GROUP BY s.id",
         refs: &[
+            ("knowledge_revisions", "space_id"),
+            ("knowledge_shares", "space_id"),
+            ("knowledge_share_withdrawals", "space_id"),
+            ("knowledge_reviews", "space_id"),
+            ("knowledge_releases", "space_id"),
+            ("knowledge_bundle_imports", "space_id"),
+            ("knowledge_index_progress", "space_id"),
+            ("knowledge_active_releases", "space_id"),
+            ("knowledge_turn_releases", "space_id"),
+            ("context_policy_bindings", "space_id"),
+            ("context_promotions", "space_id"),
             ("bot_task_log", "space_id"),
             ("mission_folders", "space_id"),
             ("space_edits", "space_id"),
@@ -159,6 +176,7 @@ pub(super) const MATCHES: &[Match] = &[
                 WHERE m.id <> s.id AND s.id NOT IN (SELECT id FROM main.channel_messages) \
                 GROUP BY s.id",
         refs: &[
+            ("context_channel_accounts", "inbound_id"),
             ("channel_message_turns", "inbound_id"),
             ("channel_messages", "discussion_root_id"),
             ("channel_turn_runs", "inbound_id"),
@@ -177,6 +195,7 @@ pub(super) const MATCHES: &[Match] = &[
                 WHERE m.id <> s.id AND s.id NOT IN (SELECT id FROM main.derived_records) \
                 GROUP BY s.id",
         refs: &[
+            ("context_promotions", "record_id"),
             ("derived_record_versions", "record_id"),
             ("dream_changes", "record_id"),
             ("dream_regression_cases", "record_id"),
@@ -298,6 +317,10 @@ pub(super) async fn merge_database(conn: &mut SqliteConnection) -> Result<Databa
         }
     }
 
+    reject_conflicting_hub_evidence(conn).await?;
+    // Save withdrawal decisions before share insert triggers can erase tombstones.
+    sqlx::query("CREATE TEMP TABLE hub_withdrawals AS SELECT space_id,path,revision FROM main.knowledge_share_withdrawals UNION SELECT COALESCE((SELECT new FROM temp.merge_space WHERE old=s.space_id),s.space_id),path,revision FROM src.knowledge_share_withdrawals s")
+        .execute(&mut *conn).await?;
     let before_rows = max_rowids(conn, &merged).await?;
     let cursors_before = cursors(conn).await?;
     let mut result = DatabaseMerge::default();
@@ -315,7 +338,25 @@ pub(super) async fn merge_database(conn: &mut SqliteConnection) -> Result<Databa
             }
         }
     }
+    for table in ["context_handoff_source_grants", "context_policy_bindings"] {
+        sqlx::query(&format!("UPDATE main.{table} SET revoked_at=(SELECT revoked_at FROM src.{table} WHERE id=main.{table}.id) WHERE revoked_at IS NULL AND id IN (SELECT id FROM src.{table} WHERE revoked_at IS NOT NULL)"))
+            .execute(&mut *conn).await?;
+    }
+    // Different grant IDs can represent the same permission. A withdrawal wins
+    // over a stale active copy from either side of the merge.
+    sqlx::query("UPDATE main.context_handoff_source_grants AS g SET revoked_at=(SELECT MIN(r.revoked_at) FROM main.context_handoff_source_grants r WHERE r.source_id=g.source_id AND r.recipient_agent=g.recipient_agent AND r.target_conversation=g.target_conversation AND r.revoked_at IS NOT NULL) WHERE g.revoked_at IS NULL AND EXISTS(SELECT 1 FROM main.context_handoff_source_grants r WHERE r.source_id=g.source_id AND r.recipient_agent=g.recipient_agent AND r.target_conversation=g.target_conversation AND r.revoked_at IS NOT NULL)").execute(&mut *conn).await?;
+    sqlx::query("UPDATE main.context_policy_bindings AS g SET revoked_at=(SELECT MIN(r.revoked_at) FROM main.context_policy_bindings r WHERE r.subject_kind=g.subject_kind AND r.subject_id=g.subject_id AND r.scope_kind=g.scope_kind AND r.scope_id=g.scope_id AND r.topic=g.topic AND r.locked=g.locked AND r.space_id=g.space_id AND r.path=g.path AND r.revision=g.revision AND r.revoked_at IS NOT NULL) WHERE g.revoked_at IS NULL AND EXISTS(SELECT 1 FROM main.context_policy_bindings r WHERE r.subject_kind=g.subject_kind AND r.subject_id=g.subject_id AND r.scope_kind=g.scope_kind AND r.scope_id=g.scope_id AND r.topic=g.topic AND r.locked=g.locked AND r.space_id=g.space_id AND r.path=g.path AND r.revision=g.revision AND r.revoked_at IS NOT NULL)").execute(&mut *conn).await?;
+    sqlx::query(
+        "INSERT OR IGNORE INTO main.knowledge_share_withdrawals SELECT * FROM temp.hub_withdrawals",
+    )
+    .execute(&mut *conn)
+    .await?;
+    sqlx::query("DELETE FROM main.knowledge_shares WHERE (space_id,path,revision) IN (SELECT space_id,path,revision FROM temp.hub_withdrawals)").execute(&mut *conn).await?;
+    sqlx::query("DROP TABLE temp.hub_withdrawals")
+        .execute(&mut *conn)
+        .await?;
     result.dropped = drop_dangling(conn, &merged, &before_rows).await?;
+    super::context::verify(conn).await?;
     advance_cursors(conn, &cursors_before).await?;
 
     for (singleton, generation, expires_at) in maintenance {
@@ -335,6 +376,68 @@ pub(super) async fn merge_database(conn: &mut SqliteConnection) -> Result<Databa
             .await?;
     }
     Ok(result)
+}
+
+/// Evidence and source IDs are capabilities. Never attach incoming references to a
+/// different local object just because a primary key happens to collide.
+async fn reject_conflicting_hub_evidence(conn: &mut SqliteConnection) -> Result<()> {
+    for table in [
+        "context_hub_sources",
+        "context_hub_pieces",
+        "context_handoffs",
+        "context_handoff_revisions",
+        "context_handoff_snapshots",
+        "context_handoff_run_events",
+        "context_policy_turns",
+        "context_result_receipts",
+        "knowledge_releases",
+        "knowledge_revisions",
+        "knowledge_turn_releases",
+    ] {
+        let columns = sqlx::query(&format!("PRAGMA main.table_info(\"{table}\")"))
+            .fetch_all(&mut *conn)
+            .await?;
+        let keys = columns
+            .iter()
+            .filter(|row| row.get::<i64, _>("pk") > 0)
+            .map(|row| row.get::<String, _>("name"))
+            .collect::<Vec<_>>();
+        let joined = keys
+            .iter()
+            .map(|key| format!("m.\"{key}\" IS s.\"{key}\""))
+            .collect::<Vec<_>>()
+            .join(" AND ");
+        let equal = columns
+            .iter()
+            .map(|row| {
+                let name: String = row.get("name");
+                format!("m.\"{name}\" IS s.\"{name}\"")
+            })
+            .collect::<Vec<_>>()
+            .join(" AND ");
+        let conflict: bool = sqlx::query_scalar(&format!("SELECT EXISTS(SELECT 1 FROM main.\"{table}\" m JOIN src.\"{table}\" s ON {joined} WHERE NOT ({equal}))"))
+            .fetch_one(&mut *conn).await?;
+        if conflict {
+            return Err(rushdino_common::AppError::Validation(format!(
+                "Cannot merge conflicting Context Hub evidence in {table}"
+            )));
+        }
+    }
+    let conflict: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM main.context_handoff_snapshots m JOIN src.context_handoff_snapshots s ON s.event_id=m.event_id WHERE EXISTS(SELECT revision_id FROM main.context_handoff_snapshot_revisions WHERE event_id=m.event_id EXCEPT SELECT revision_id FROM src.context_handoff_snapshot_revisions WHERE event_id=s.event_id) OR EXISTS(SELECT revision_id FROM src.context_handoff_snapshot_revisions WHERE event_id=s.event_id EXCEPT SELECT revision_id FROM main.context_handoff_snapshot_revisions WHERE event_id=m.event_id))")
+        .fetch_one(&mut *conn).await?;
+    if conflict {
+        return Err(rushdino_common::AppError::Validation(
+            "Cannot merge conflicting handoff snapshots".into(),
+        ));
+    }
+    let conflict: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM main.context_policy_turns m JOIN src.context_policy_turns s ON s.event_id=m.event_id WHERE EXISTS(SELECT space_id,release_id FROM main.knowledge_turn_releases WHERE event_id=m.event_id EXCEPT SELECT space_id,release_id FROM src.knowledge_turn_releases WHERE event_id=s.event_id) OR EXISTS(SELECT space_id,release_id FROM src.knowledge_turn_releases WHERE event_id=s.event_id EXCEPT SELECT space_id,release_id FROM main.knowledge_turn_releases WHERE event_id=m.event_id))")
+        .fetch_one(&mut *conn).await?;
+    if conflict {
+        return Err(rushdino_common::AppError::Validation(
+            "Cannot merge conflicting Knowledge turn selections".into(),
+        ));
+    }
+    Ok(())
 }
 
 async fn table_names(conn: &mut SqliteConnection, schema: &str) -> Result<Vec<String>> {
@@ -389,12 +492,18 @@ async fn merge_table(
         {
             continue;
         }
-        values.push(match refs.get(&(table, column.as_str())) {
-            Some(found) => format!(
+        let scope = match (table, column.as_str()) {
+            ("context_handoffs", "scope_id") => Some("CASE s.scope_kind WHEN 'chat' THEN COALESCE((SELECT new FROM temp.merge_conversation WHERE old=s.scope_id),s.scope_id) WHEN 'space' THEN COALESCE((SELECT new FROM temp.merge_space WHERE old=s.scope_id),s.scope_id) ELSE s.scope_id END"),
+            ("context_policy_bindings", "scope_id") => Some("CASE s.scope_kind WHEN 'conversation' THEN COALESCE((SELECT new FROM temp.merge_conversation WHERE old=s.scope_id),s.scope_id) WHEN 'space' THEN COALESCE((SELECT new FROM temp.merge_space WHERE old=s.scope_id),s.scope_id) WHEN 'channel' THEN COALESCE((SELECT new FROM temp.merge_channel WHERE old=s.scope_id),s.scope_id) ELSE s.scope_id END"),
+            _ => None,
+        };
+        values.push(match (scope, refs.get(&(table, column.as_str()))) {
+            (Some(expression), _) => expression.to_owned(),
+            (None, Some(found)) => format!(
                 "COALESCE((SELECT new FROM temp.\"merge_{found}\" WHERE old = s.\"{column}\"), \
                  s.\"{column}\")"
             ),
-            None => format!("s.\"{column}\""),
+            (None, None) => format!("s.\"{column}\""),
         });
         names.push(format!("\"{column}\""));
     }

@@ -823,18 +823,18 @@ pub(crate) async fn assign_agent_work(
     state: &AppState,
     id: String,
     message: String,
+    request_id: Option<String>,
 ) -> Result<rushdino_agent::AssignmentRecord> {
     let engine = state.engine()?;
     if id.trim().is_empty() {
         return Err(AppError::Validation("invalid agent id".to_owned()));
     }
-    engine
-        .assign_work_to_agent(
-            AssignWorkInput {
-                agent_id: id,
-                message,
-            },
-            None,
-        )
-        .await
+    let input = AssignWorkInput {
+        agent_id: id,
+        message,
+    };
+    match request_id {
+        Some(request_id) => engine.assign_work_to_agent_once(input, &request_id).await,
+        None => engine.assign_work_to_agent(input, None).await,
+    }
 }

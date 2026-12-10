@@ -11,6 +11,7 @@ mod gather;
 pub mod golden_eval;
 pub(crate) mod idle_gate;
 pub mod measure;
+pub mod promotion;
 pub mod records;
 pub mod research;
 pub mod runs;
