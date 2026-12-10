@@ -9,6 +9,7 @@ pub mod background_model;
 mod background_process_output;
 pub mod background_processes;
 mod background_scope;
+mod board_work;
 pub mod bot_greeting;
 mod bot_identity;
 mod bot_messages;

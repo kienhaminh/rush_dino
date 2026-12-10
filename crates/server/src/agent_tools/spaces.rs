@@ -2,8 +2,6 @@
 //! (docs, songs, canvas frames), make folders and new files, and list what they made as a Result.
 //! A turn fenced to one Space folder (a file's team chat) can write only in that Space.
 
-use std::path::{Path, PathBuf};
-
 use async_trait::async_trait;
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -78,34 +76,6 @@ impl SpaceTool {
     pub(crate) fn new(store: SpaceStore) -> Self {
         Self { store }
     }
-
-    /// Refuses a change from a turn that only reads (a background session, or a turn started by
-    /// an outside channel's message), and a change outside the Space folder a fenced turn is
-    /// pinned to.
-    async fn check_fence(&self, ctx: &ToolContext, space_id: &str) -> Result<()> {
-        if ctx.turn == rushdino_agent::caller::Turn::Background {
-            return Err(AppError::Validation(
-                "a background session cannot change Space files".into(),
-            ));
-        }
-        if rushdino_agent::channel_turn::channel_of_context(ctx).is_some() {
-            return Err(AppError::Validation(
-                "a turn from an outside channel cannot change Space files; ask the operator".into(),
-            ));
-        }
-        if !ctx.workspace_fenced {
-            return Ok(());
-        }
-        let space = self.store.get(space_id).await?;
-        let canonical = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
-        let fenced = ctx.workspace_override.as_deref().map(canonical);
-        if fenced.as_deref() != Some(canonical(&PathBuf::from(&space.path)).as_path()) {
-            return Err(AppError::Validation(
-                "this turn may change files only in the Space it works in".into(),
-            ));
-        }
-        Ok(())
-    }
 }
 
 #[async_trait]
@@ -143,16 +113,7 @@ impl TypedTool for SpaceTool {
         if matches!(args.action, SpaceAction::ListSpaces) {
             return Ok(json!({ "items": self.store.list().await? }));
         }
-        let id = match args.space_id {
-            None if ctx.workspace_fenced => {
-                let folder = ctx
-                    .workspace_override
-                    .as_deref()
-                    .ok_or_else(|| AppError::Validation("this turn has no Space folder".into()))?;
-                self.store.id_for_folder(folder).await?
-            }
-            id => require_non_empty(id, "space_id")?,
-        };
+        let id = self.store.space_for_turn(ctx, args.space_id).await?;
         let bot = ctx.actor_or_main().to_owned();
         match args.action {
             SpaceAction::ListSpaces => unreachable!("handled above"),
@@ -167,7 +128,7 @@ impl TypedTool for SpaceTool {
             }
             SpaceAction::ListResults => Ok(json!({ "items": self.store.results(&id).await? })),
             SpaceAction::ImportArtifact => {
-                self.check_fence(ctx, &id).await?;
+                self.store.check_turn_may_change(ctx, &id).await?;
                 let source = require_non_empty(args.path, "path")?;
                 let entry = self
                     .store
@@ -183,7 +144,7 @@ impl TypedTool for SpaceTool {
                 Ok(json!({ "entry": entry }))
             }
             SpaceAction::WriteFile => {
-                self.check_fence(ctx, &id).await?;
+                self.store.check_turn_may_change(ctx, &id).await?;
                 let path = require_non_empty(args.path, "path")?;
                 let content = args
                     .content
@@ -195,7 +156,7 @@ impl TypedTool for SpaceTool {
                 Ok(json!({ "entry": entry }))
             }
             SpaceAction::CreateFolder => {
-                self.check_fence(ctx, &id).await?;
+                self.store.check_turn_may_change(ctx, &id).await?;
                 let name = require_non_empty(args.name, "name")?;
                 let entry = self
                     .store
@@ -204,7 +165,7 @@ impl TypedTool for SpaceTool {
                 Ok(json!({ "entry": entry }))
             }
             SpaceAction::CreateFile => {
-                self.check_fence(ctx, &id).await?;
+                self.store.check_turn_may_change(ctx, &id).await?;
                 let name = require_non_empty(args.name, "name")?;
                 let kind = args
                     .kind
@@ -216,7 +177,7 @@ impl TypedTool for SpaceTool {
                 Ok(json!({ "entry": entry }))
             }
             SpaceAction::SaveResult => {
-                self.check_fence(ctx, &id).await?;
+                self.store.check_turn_may_change(ctx, &id).await?;
                 let title = require_non_empty(args.title, "title")?;
                 let result = self
                     .store

@@ -1,5 +1,7 @@
 use super::*;
-use crate::{runtime_context::ToolExecutionContext, tool_contract::Tool};
+use crate::{
+    bot_tasks::CreateBotTaskInput, runtime_context::ToolExecutionContext, tool_contract::Tool,
+};
 
 #[tokio::test]
 async fn team_tasks_tool_creates_updates_and_dispatches_in_process() {

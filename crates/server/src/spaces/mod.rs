@@ -1,6 +1,7 @@
 //! A Space holds files, file chats and published Results. New Spaces have their own storage.
 //! Operators can also link an existing folder. Each file chat works within its Space.
 
+mod bot_access;
 pub(crate) mod cursors;
 mod files;
 mod folders;

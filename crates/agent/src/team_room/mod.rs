@@ -9,12 +9,14 @@
 //! room; nothing is sent back to the sender. Room traffic never goes through `message_agent`,
 //! so the pair limit between two bots does not apply to it; a room has its own budget instead.
 
+mod bot_turn;
 mod flow;
 mod prompt;
 mod store;
 
 use serde::{Deserialize, Serialize};
 
+pub use bot_turn::RoomDraft;
 pub use flow::{OpenRoom, Plan, PlanTask, Provenance, Rooms};
 
 use crate::bot_tasks::BotTask;
