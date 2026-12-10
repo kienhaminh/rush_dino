@@ -85,6 +85,17 @@ Why: agent guidance alone does not prevent a script's side effects, so defaults 
 
 Why: keeping one SQLite store and private Tailscale transport lets a user move the server off their laptop onto a VPS or Railway without public exposure, a separate database migration, or split desktop distributions.
 
+### Moving state between servers
+
+- **One encrypted bundle carries a server's state.** `rushdino state export` (or the desktop) writes a `.rdstate` bundle: a `VACUUM INTO` snapshot of the database, the portable part of `config.toml`, `credentials.toml` (unless `--no-secrets`) and the home folders `agents/`, `skills/`, `documents/`, `work/` and `space-files/`. Its header (version, schema, server name, counts) is readable without the key; everything else is ChaCha20-Poly1305 in 64 KiB frames bound to that header, so a changed, cut or extended bundle is refused. The CLI encrypts with a passphrase (PBKDF2-SHA256, asked on a terminal, at least 12 characters, never an argument or environment variable); the API takes a one-time 32-byte key the desktop makes.
+- **Every table has a class.** Each table is carried, carried as a trace (dropped with `--skip-traces`), kept as the server's identity (`operator_devices`, `operator_connect_codes`) or left behind as runtime state; a test fails on a table without a class, and the export and import go by that list.
+- **The source keeps running its work.** The copy starts with Telegram connections and routines turned off, never carries the server's API secret, and leaves OpenAI and Anthropic sign-ins with the source (their refresh tokens rotate, so two servers cannot share them). Coding CLIs keep their own sign-ins on each machine.
+- **Import replaces, the target keeps its identity.** `rushdino state import <file> --replace` (or the API) checks the bundle, refuses one from a newer schema, migrates an older one, moves its paths under the target's home, and stages it. Nothing changes while the server runs: it restarts (in place, same process) and applies the staged state at start, before it opens the database. The target keeps its API secret, its desktops and connect codes, and its machine settings (`host`, `port`, `log_level`, paths, `security`, `local_clis`, `coding_agents`, `web`, the browser's binary).
+- **Every apply can be undone.** The replaced database, home folders and settings move to `state-transfer/backups/<time>/`, every move is journaled, and a failure (or a stop half-way) puts everything back. The newest three backups are kept; `rushdino state undo` brings the last one back the same way. `rushdino state status` shows what the last apply did.
+- **Only the operator moves state.** The `/api/state` routes are operator-only, and `state-transfer/` is private runtime state like `updates/`: bots' file tools and shells cannot reach it.
+
+Why: Railway cannot reach a server bound to the Mac's 127.0.0.1, so the state travels as one file the operator carries or the desktop relays, and applying it at start means no running part of the server ever sees half of two states.
+
 ## Code
 
 | Path | Holds |
@@ -100,6 +111,8 @@ Why: keeping one SQLite store and private Tailscale transport lets a user move t
 | `crates/server/src/config_store.rs` | Serialized runtime config and credentials persistence |
 | `crates/server/src/workers.rs` | `WorkerSupervisor` managing background workers and timers |
 | `crates/server/src/devices.rs` | Registered desktop keys and one-time connect codes |
+| `crates/server/src/state_transfer/` | State bundles: format, table classes, export, staging, apply at start and undo |
+| `crates/server/src/routes/state.rs` | The `/api/state` export and import routes |
 | `crates/security/src/device_auth.rs` | Device-key signatures, registration proofs and connect tokens |
 | `crates/common/src/connect_code.rs` | The `rdc1-…` connect code format (the desktop keeps a copy) |
 | `crates/common/src/db.rs` | Opening and migrating the database |

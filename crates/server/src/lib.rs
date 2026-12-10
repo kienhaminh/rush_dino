@@ -59,6 +59,7 @@ mod sidecar_process;
 mod spaces;
 mod startup;
 mod state;
+pub mod state_transfer;
 mod system_diagnostics;
 mod telegram;
 mod trace_retention;
@@ -203,6 +204,7 @@ async fn run_server_with_state(
     let home = init::default_home_dir();
     let config_path = home.join("config.toml");
     let credentials_path = home.join("credentials.toml");
+    apply_staged_state(&home, &config_path).await?;
     let config = Arc::new(AppConfig::load_from_path(&config_path)?);
     let mut credentials = CredentialsConfig::load()?;
     if api_secret.is_some() {
@@ -256,6 +258,52 @@ async fn run_server_with_state(
     served.map_err(|e| AppError::Agent(format!("server error: {e}")))
 }
 
+/// Applies an import or undo staged for this start, before anything opens the database.
+async fn apply_staged_state(home: &std::path::Path, config_path: &std::path::Path) -> Result<()> {
+    if !home.join(state_transfer::DIR).is_dir() {
+        return Ok(());
+    }
+    let db_path = AppConfig::load_from_path(config_path)?.db_path;
+    match state_transfer::apply_pending(home, &db_path).await? {
+        state_transfer::ApplyOutcome::Nothing => {}
+        state_transfer::ApplyOutcome::Imported { backup } => {
+            tracing::info!(%backup, "applied the imported state; the state it replaced is kept")
+        }
+        state_transfer::ApplyOutcome::Restored { from, backup } => {
+            tracing::info!(%from, %backup, "brought back the state from before the last import")
+        }
+        state_transfer::ApplyOutcome::Failed(error) => {
+            tracing::error!(%error, "could not apply the imported state; nothing changed")
+        }
+    }
+    Ok(())
+}
+
+/// Set when the server stops to restart itself (an import was staged); the process that ran it
+/// starts it again in place.
+static RESTART_REQUESTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The running server's stop request, so the server can stop itself to restart.
+static STOP: std::sync::Mutex<Option<Arc<tokio::sync::watch::Sender<bool>>>> =
+    std::sync::Mutex::new(None);
+
+/// Whether the server that just stopped asked to be started again.
+pub fn restart_requested() -> bool {
+    RESTART_REQUESTED.load(std::sync::atomic::Ordering::Acquire)
+}
+
+/// Stops the server gracefully and asks its process to start it again.
+pub(crate) fn request_restart() {
+    RESTART_REQUESTED.store(true, std::sync::atomic::Ordering::Release);
+    if let Some(stop) = STOP
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .as_ref()
+    {
+        let _ = stop.send(true);
+    }
+}
+
 pub async fn refresh_engine_provider(state: &AppState) -> Result<()> {
     refresh_runtime_from_disk(state.runtime.as_ref(), Some(state.mcp_manager.as_ref())).await
 }
@@ -269,6 +317,8 @@ struct ShutdownRequest(tokio::sync::watch::Receiver<bool>);
 impl ShutdownRequest {
     fn install() -> Result<Self> {
         let (requested, receiver) = tokio::sync::watch::channel(false);
+        let requested = Arc::new(requested);
+        *STOP.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(requested.clone());
         #[cfg(unix)]
         let os_stop = {
             use tokio::signal::unix::{signal, SignalKind};

@@ -38,6 +38,8 @@ axum.workspace = true
 chrono.workspace = true
 dirs.workspace = true
 libc = "0.2"
+# ChaCha20-Poly1305 and PBKDF2 for state bundles; already built for rustls.
+ring = "0.17"
 futures.workspace = true
 flate2 = "1"
 serde.workspace = true
@@ -46,6 +48,7 @@ sqlx.workspace = true
 sysinfo = { version = "0.38.2", default-features = false, features = ["system", "disk"] }
 tokio.workspace = true
 tokio-util.workspace = true
+toml.workspace = true
 tower-http = { workspace = true, features = ["compression-gzip"] }
 tracing.workspace = true
 tracing-subscriber.workspace = true
