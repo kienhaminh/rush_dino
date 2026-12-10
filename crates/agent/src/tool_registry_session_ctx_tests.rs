@@ -26,6 +26,62 @@ impl Tool for FakeTool {
     }
 }
 
+struct GuidedTool {
+    n: &'static str,
+    guide: Option<&'static str>,
+}
+
+#[async_trait]
+impl Tool for GuidedTool {
+    fn name(&self) -> &str {
+        self.n
+    }
+    fn description(&self) -> &str {
+        "guided"
+    }
+    fn parameters(&self) -> Value {
+        json!({})
+    }
+    fn prompt_guide(&self) -> Option<&str> {
+        self.guide
+    }
+    async fn execute_with_context(
+        &self,
+        _: &crate::tool_contract::ToolContext,
+        _: Value,
+    ) -> rushdino_common::Result<String> {
+        Ok(String::new())
+    }
+}
+
+#[test]
+fn each_tool_brings_its_own_prompt_guide_in_name_order() {
+    let tools: Vec<Arc<dyn Tool>> = vec![
+        Arc::new(GuidedTool {
+            n: "write",
+            guide: Some("Write guide."),
+        }),
+        Arc::new(GuidedTool {
+            n: "read",
+            guide: None,
+        }),
+        Arc::new(GuidedTool {
+            n: "bash",
+            guide: Some("Bash guide."),
+        }),
+        Arc::new(GuidedTool {
+            n: "bash",
+            guide: Some("Shadowed bash guide."),
+        }),
+    ];
+    let ctx = SessionToolContext::new(tools);
+    assert_eq!(ctx.active_prompt_guides(), ["Bash guide.", "Write guide."]);
+    assert_eq!(
+        ctx.restricted_to(&["read", "write"]).active_prompt_guides(),
+        ["Write guide."]
+    );
+}
+
 #[test]
 fn workspace_offers_all_registered_core_tools() {
     let pool: Vec<Arc<dyn Tool>> = ["bash", "read", "task", "message_agent"]

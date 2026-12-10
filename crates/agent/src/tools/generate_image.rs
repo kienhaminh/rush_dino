@@ -128,6 +128,10 @@ impl TypedTool for GenerateImageTool {
         "generate_image"
     }
 
+    fn prompt_guide(&self) -> Option<&str> {
+        Some("Generate or edit images directly with `generate_image`.")
+    }
+
     fn metadata(&self) -> ToolMetadata {
         ToolMetadata::builtin("generate_image", ToolCategory::Registered)
             .with_timeout(Duration::from_secs(240))

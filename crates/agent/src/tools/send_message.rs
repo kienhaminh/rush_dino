@@ -60,6 +60,10 @@ impl TypedTool for SendUserTool {
         crate::ActionScope::Conversation
     }
 
+    fn prompt_guide(&self) -> Option<&str> {
+        Some("Use `send_user` whenever the user should hear from you while you work (acknowledgements, progress, blockers). Give your answer either with `send_user` and `final: true`, which ends your turn, or as your closing text, never both. Plain text alongside tool calls is internal.")
+    }
+
     fn metadata(&self) -> ToolMetadata {
         ToolMetadata::builtin("send_user", ToolCategory::Messaging)
     }

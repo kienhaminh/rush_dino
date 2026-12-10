@@ -200,6 +200,7 @@ impl InboxDispatcher {
             Some(&template),
             &peers,
         );
+        params.tool_guides = scoped_ctx.active_prompt_guides();
         params.self_notes = self_notes;
         params.assigned_skills = assigned_skills;
         if !agent_guidance.trim().is_empty() {

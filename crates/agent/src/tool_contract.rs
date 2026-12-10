@@ -190,6 +190,12 @@ pub trait Tool: Send + Sync {
     fn description(&self) -> &str;
     fn parameters(&self) -> Value;
 
+    /// How and when to use this tool, for the system prompt of a turn that has it. A tool brings
+    /// its own guide, so the prompt builder never names a tool.
+    fn prompt_guide(&self) -> Option<&str> {
+        None
+    }
+
     fn action_scope(&self, _args: &Value) -> ActionScope {
         ActionScope::Workspace
     }
@@ -284,6 +290,11 @@ pub trait TypedTool: Send + Sync {
     fn description(&self) -> &str;
     fn metadata(&self) -> ToolMetadata;
 
+    /// See [`Tool::prompt_guide`].
+    fn prompt_guide(&self) -> Option<&str> {
+        None
+    }
+
     fn action_scope(&self, _args: &Value) -> ActionScope {
         ActionScope::Workspace
     }
@@ -307,6 +318,10 @@ impl<T: TypedTool> Tool for T {
 
     fn parameters(&self) -> Value {
         schema_for_type::<T::Args>()
+    }
+
+    fn prompt_guide(&self) -> Option<&str> {
+        TypedTool::prompt_guide(self)
     }
 
     fn metadata(&self) -> ToolMetadata {

@@ -39,28 +39,32 @@ fn a_session_that_loads_skills_gets_pointers_not_the_guidance() {
 }
 
 #[test]
-fn workspace_script_guidance_requires_both_tools() {
-    for (names, expected) in [
-        (vec!["write", "bash"], true),
-        (vec!["read", "bash"], false),
-        (vec!["write"], false),
-        (vec!["channel_send", "web_fetch"], false),
-    ] {
-        let tools = names
-            .iter()
-            .map(|name| ToolDefinition {
-                name: (*name).into(),
-                description: String::new(),
-                parameters: serde_json::Value::Null,
-            })
-            .collect::<Vec<_>>();
-        let section = build_tooling_section(&tools).join("\n");
-        assert_eq!(
-            section.contains("run it with `bash`"),
-            expected,
-            "{names:?}"
-        );
-    }
+fn the_tooling_section_lists_the_guides_the_tools_bring() {
+    let tools = ["bash", "update_plan"]
+        .map(|name| ToolDefinition {
+            name: name.into(),
+            description: String::new(),
+            parameters: serde_json::Value::Null,
+        })
+        .to_vec();
+    let guides = vec![
+        "Guide from bash.".to_owned(),
+        " ".to_owned(),
+        "Guide from update_plan.".to_owned(),
+    ];
+    let section = build_tooling_section(&tools, &guides).join("\n");
+    assert!(
+        section.contains("Tool name index: bash, update_plan"),
+        "{section}"
+    );
+    let bash = section.find("Guide from bash.").unwrap();
+    let plan = section.find("Guide from update_plan.").unwrap();
+    assert!(bash < plan, "{section}");
+    // Without guides the builder adds nothing about any tool: the text comes from the tools.
+    let bare = build_tooling_section(&tools, &[]).join("\n");
+    assert!(!bare.contains("git reset"), "{bare}");
+    assert!(!bare.contains("2 to 6"), "{bare}");
+    assert!(build_tooling_section(&[], &guides).is_empty());
 }
 
 #[test]

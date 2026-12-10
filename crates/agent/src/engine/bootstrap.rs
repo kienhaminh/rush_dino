@@ -86,6 +86,7 @@ pub fn bot_system_prompt_params(
         self_notes: None,
         assigned_skills: None,
         tool_defs,
+        tool_guides: Vec::new(),
         skills,
         agents: agent_entries,
         workspace_dir: Some(workspace_dir.display().to_string()),
@@ -123,7 +124,7 @@ pub fn system_message(
     main_bot: Option<&AgentTemplate>,
     agents: &[AgentTemplate],
 ) -> Message {
-    let params = system_prompt_params(
+    let mut params = system_prompt_params(
         config,
         home_dir,
         skills,
@@ -131,6 +132,7 @@ pub fn system_message(
         main_bot,
         agents,
     );
+    params.tool_guides = session_ctx.active_prompt_guides();
     let content = build_system_prompt(params);
     let mut msg = Message::new(Uuid::new_v4().to_string(), Role::System, content);
     msg.cache_breakpoint = Some(true);
@@ -159,7 +161,7 @@ impl super::AgentEngine {
         } else {
             resolve_skills_for_prompt(self.skill_manager.as_ref()).await
         };
-        let params = system_prompt_params(
+        let mut params = system_prompt_params(
             &self.config,
             &self.home_dir,
             skills,
@@ -167,6 +169,7 @@ impl super::AgentEngine {
             Some(&main_bot),
             &agents,
         );
+        params.tool_guides = tools.active_prompt_guides();
         Ok(build_system_prompt(params))
     }
 
@@ -198,6 +201,7 @@ impl super::AgentEngine {
             Some(&main_bot),
             &agents,
         );
+        params.tool_guides = tools.active_prompt_guides();
         let task_memory = crate::agent_task_memory::AgentTaskMemory::new(self.pool.clone());
         let pins = self.pinned_instructions();
         if source != Some("channel") {

@@ -93,6 +93,10 @@ impl TypedTool for BackgroundProcessTool {
         "background_process"
     }
 
+    fn prompt_guide(&self) -> Option<&str> {
+        Some("Run long-lived servers or watchers with `background_process` (`start`, `list`, `status`, `logs`, `wait`, `stop`), never `&` or `nohup`, and stop them when done.")
+    }
+
     fn metadata(&self) -> ToolMetadata {
         ToolMetadata::builtin("background_process", ToolCategory::Registered)
     }

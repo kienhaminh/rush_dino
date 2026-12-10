@@ -184,6 +184,10 @@ impl TypedTool for ShellExecTool {
         "bash"
     }
 
+    fn prompt_guide(&self) -> Option<&str> {
+        Some("In a git repository, the first tool result there shows its status and its own instructions for coding agents; follow those instructions. Leave changes you did not make as they are: never run `git reset --hard`, `git clean`, `git checkout -- <path>` or `git stash` over them, never force-push a shared or default branch or rewrite pushed history, and commit or push only when the request calls for it.")
+    }
+
     fn metadata(&self) -> ToolMetadata {
         ToolMetadata::builtin("bash", ToolCategory::Runtime)
     }

@@ -81,6 +81,10 @@ impl TypedTool for MessageAgentTool {
         crate::ActionScope::Conversation
     }
 
+    fn prompt_guide(&self) -> Option<&str> {
+        Some("Coordinate bots via `message_agent` with clear scope and expected proof, then synthesize results into one clear answer.")
+    }
+
     fn metadata(&self) -> ToolMetadata {
         ToolMetadata::builtin("message_agent", ToolCategory::Agents).with_concurrency_safe(true)
     }

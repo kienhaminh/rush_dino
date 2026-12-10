@@ -164,6 +164,10 @@ impl TypedTool for MemoryTool {
         "memory"
     }
 
+    fn prompt_guide(&self) -> Option<&str> {
+        Some("Use `memory` to search distilled memory, past conversations, or inbox messages, and to self-manage your working rules and seat notes (`read_self`, `update_self_notes`, `update_self_rules`) as you learn workspace conventions or lessons.")
+    }
+
     fn metadata(&self) -> ToolMetadata {
         ToolMetadata::builtin("memory", ToolCategory::Registered)
     }

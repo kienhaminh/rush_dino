@@ -53,6 +53,10 @@ impl TypedTool for CapabilitiesTool {
          and configured RushDino provider transport layers before external CLI delegation."
     }
 
+    fn prompt_guide(&self) -> Option<&str> {
+        Some("Inspect installed local CLIs and provider readiness with `capabilities`.")
+    }
+
     fn metadata(&self) -> ToolMetadata {
         ToolMetadata::server_core("capabilities", ToolCategory::Registered)
             .with_concurrency_safe(true)

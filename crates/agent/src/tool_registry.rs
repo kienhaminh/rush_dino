@@ -420,6 +420,17 @@ impl SessionToolContext {
     }
 
     /// Definitions exposed to the model, sorted by name.
+    /// The prompt guides of this context's own tools, in tool-name order
+    /// ([`Tool::prompt_guide`]).
+    pub fn active_prompt_guides(&self) -> Vec<String> {
+        let mut tools = dedup_tools(self.tools.iter().cloned());
+        tools.sort_by(|a, b| a.name().cmp(b.name()));
+        tools
+            .iter()
+            .filter_map(|tool| tool.prompt_guide().map(str::to_owned))
+            .collect()
+    }
+
     pub fn active_definitions(&self) -> Vec<ToolDefinition> {
         let base_defs = self.cached_base_defs.get_or_init(|| {
             let mut defs: Vec<ToolDefinition> = dedup_tools(self.tools.iter().cloned())
