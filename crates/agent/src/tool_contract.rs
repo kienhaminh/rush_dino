@@ -196,6 +196,13 @@ pub trait Tool: Send + Sync {
         None
     }
 
+    /// Whether a turn with this context offers the tool to the model, so a tool that only works
+    /// in some turns (a channel turn, Main with the operator) stays out of the others. The tool
+    /// still checks its own authority when called.
+    fn offered(&self, _ctx: &ToolContext) -> bool {
+        true
+    }
+
     fn action_scope(&self, _args: &Value) -> ActionScope {
         ActionScope::Workspace
     }
@@ -295,6 +302,11 @@ pub trait TypedTool: Send + Sync {
         None
     }
 
+    /// See [`Tool::offered`].
+    fn offered(&self, _ctx: &ToolContext) -> bool {
+        true
+    }
+
     fn action_scope(&self, _args: &Value) -> ActionScope {
         ActionScope::Workspace
     }
@@ -322,6 +334,10 @@ impl<T: TypedTool> Tool for T {
 
     fn prompt_guide(&self) -> Option<&str> {
         TypedTool::prompt_guide(self)
+    }
+
+    fn offered(&self, ctx: &ToolContext) -> bool {
+        TypedTool::offered(self, ctx)
     }
 
     fn metadata(&self) -> ToolMetadata {

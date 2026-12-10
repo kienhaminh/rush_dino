@@ -121,10 +121,24 @@ async fn main_turns_send_the_basic_tools() {
         "space",
         "capabilities",
         "browser",
+        "channel_send",
+        "channel_roles",
     ] {
         assert!(
             names.iter().any(|name| name == basic),
             "{basic} missing: {names:?}"
+        );
+    }
+    // Tools that work only in a channel turn stay out of an operator chat.
+    for channel_only in [
+        "channel_history",
+        "channel_react",
+        "channel_delivery",
+        "channel_summary",
+    ] {
+        assert!(
+            !names.iter().any(|name| name == channel_only),
+            "{channel_only} offered outside a channel turn: {names:?}"
         );
     }
     for gone in [

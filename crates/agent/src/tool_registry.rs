@@ -419,7 +419,6 @@ impl SessionToolContext {
         &self.tools
     }
 
-    /// Definitions exposed to the model, sorted by name.
     /// The prompt guides of this context's own tools, in tool-name order
     /// ([`Tool::prompt_guide`]).
     pub fn active_prompt_guides(&self) -> Vec<String> {
@@ -431,6 +430,7 @@ impl SessionToolContext {
             .collect()
     }
 
+    /// Definitions of this context's tools and the enabled external ones, sorted by name.
     pub fn active_definitions(&self) -> Vec<ToolDefinition> {
         let base_defs = self.cached_base_defs.get_or_init(|| {
             let mut defs: Vec<ToolDefinition> = dedup_tools(self.tools.iter().cloned())
@@ -455,6 +455,21 @@ impl SessionToolContext {
             }
         }
         defs.sort_by(|a, b| a.name.cmp(&b.name));
+        defs
+    }
+
+    /// The definitions a turn with `ctx` offers the model: [`Self::active_definitions`] without
+    /// the tools that leave themselves out of such a turn ([`Tool::offered`]).
+    pub fn offered_definitions(&self, ctx: &ToolContext) -> Vec<ToolDefinition> {
+        let withheld: HashSet<String> = dedup_tools(self.tools.iter().cloned())
+            .into_iter()
+            .filter(|tool| !tool.offered(ctx))
+            .map(|tool| tool.name().to_owned())
+            .collect();
+        let mut defs = self.active_definitions();
+        if !withheld.is_empty() {
+            defs.retain(|def| !withheld.contains(def.name.as_str()));
+        }
         defs
     }
 }

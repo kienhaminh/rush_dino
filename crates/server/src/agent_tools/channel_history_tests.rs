@@ -1,5 +1,6 @@
 use super::*;
 use rushdino_agent::{caller::Turn, runtime_context::RootChat, tool_registry::Tool};
+use rushdino_common::AppError;
 
 fn context(channel: &str, actor: &str) -> ToolContext {
     ToolContext {

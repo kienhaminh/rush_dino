@@ -220,7 +220,7 @@ impl InboxDispatcher {
             system_msg.content.push_str("\n\n");
             system_msg
                 .content
-                .push_str(crate::reply_surface::TELEGRAM_CHOICE_HINT);
+                .push_str(crate::reply_surface::TELEGRAM_DM_HINT);
         }
         if let Some(channel_id) = crate::channel_turn::channel_of_sender(&message.from_agent) {
             if let Some(discussion) =

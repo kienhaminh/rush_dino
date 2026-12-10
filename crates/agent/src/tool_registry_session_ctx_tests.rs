@@ -140,3 +140,50 @@ fn tool_sources_reports_core_and_live_external_sources_without_unadvertised() {
     );
     assert_eq!(refreshed.get("bash").map(|(_, s)| s.as_str()), Some("core"));
 }
+
+struct ChannelOnlyTool;
+
+#[async_trait]
+impl Tool for ChannelOnlyTool {
+    fn name(&self) -> &str {
+        "channel_only"
+    }
+    fn description(&self) -> &str {
+        "channel only"
+    }
+    fn parameters(&self) -> Value {
+        json!({})
+    }
+    fn offered(&self, ctx: &crate::tool_contract::ToolContext) -> bool {
+        ctx.channel_receipt_id.is_some()
+    }
+    async fn execute_with_context(
+        &self,
+        _: &crate::tool_contract::ToolContext,
+        _: Value,
+    ) -> rushdino_common::Result<String> {
+        Ok(String::new())
+    }
+}
+
+#[test]
+fn a_turn_offers_only_the_tools_that_fit_it() {
+    let tools: Vec<Arc<dyn Tool>> =
+        vec![Arc::new(FakeTool { n: "read" }), Arc::new(ChannelOnlyTool)];
+    let session = SessionToolContext::new(tools);
+    let names = |ctx: &crate::tool_contract::ToolContext| {
+        session
+            .offered_definitions(ctx)
+            .into_iter()
+            .map(|d| d.name)
+            .collect::<Vec<_>>()
+    };
+    let desktop = crate::tool_contract::ToolContext::default();
+    let channel = crate::tool_contract::ToolContext {
+        channel_receipt_id: Some("receipt".into()),
+        ..Default::default()
+    };
+    assert_eq!(names(&desktop), ["read"]);
+    assert_eq!(names(&channel), ["channel_only", "read"]);
+    assert_eq!(session.active_definitions().len(), 2);
+}

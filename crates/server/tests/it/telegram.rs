@@ -779,7 +779,7 @@ async fn paired_operator_context_crosses_surfaces_but_transcripts_stay_separate(
             &[
                 "cedar desktop question",
                 "cedar desktop answer",
-                rushdino_agent::reply_surface::TELEGRAM_CHOICE_HINT,
+                rushdino_agent::reply_surface::TELEGRAM_DM_HINT,
             ],
             &["cedar other bot secret", "cedar external channel secret"],
         );
@@ -2862,7 +2862,7 @@ async fn regular_group_sends_photo_and_video_with_or_without_caption() {
         let message = current_channel_message(last)?;
         let args = match message.as_str() {
             "photo with caption" => {
-                json!({"media": {"kind": "photo", "file_id": "photo-captioned"}, "caption": "Photo caption"})
+                json!({"media": {"kind": "photo", "file_id": "photo-captioned"}, "text": "Photo caption"})
             }
             "photo alone" => json!({"media": {"kind": "photo", "file_id": "photo-alone"}}),
             "video with caption" => {

@@ -1,4 +1,5 @@
 use super::*;
+use rushdino_agent::caller::Turn;
 use rushdino_agent::{
     runtime_context::{RootChat, ToolExecutionContext},
     tool_contract::Tool,
@@ -63,7 +64,7 @@ async fn queued(pool: &SqlitePool, channel: &str) -> Vec<(String, String)> {
 }
 
 #[tokio::test]
-async fn invalid_captions_do_not_queue_partial_messages() {
+async fn invalid_sends_do_not_queue_partial_messages() {
     let (dir, pool) = pool_with_channels().await;
     let tool = ChannelSendTool::new(
         pool.clone(),
@@ -72,17 +73,19 @@ async fn invalid_captions_do_not_queue_partial_messages() {
         Default::default(),
     );
     for (args, reason) in [
+        (json!({}), "give text, media or buttons"),
+        (json!({"channel_id": "vip"}), "give text, media or buttons"),
         (
-            json!({"caption": "missing attachment"}),
-            "requires a media attachment",
+            json!({"caption": "the caption is the text now", "media": {"kind": "video", "file_id": "id"}}),
+            "unknown field",
         ),
         (
-            json!({"caption": "one", "text": "two", "media": {"kind": "video", "file_id": "id"}}),
-            "different messages",
-        ),
-        (
-            json!({"caption": "x".repeat(1025), "media": {"kind": "photo", "file_id": "id"}}),
+            json!({"text": "x".repeat(1025), "media": {"kind": "photo", "file_id": "id"}}),
             "1024",
+        ),
+        (
+            json!({"list_channels": true, "text": "hi"}),
+            "send without it",
         ),
     ] {
         let err = tool
@@ -110,7 +113,9 @@ async fn an_office_turn_posts_into_a_seated_channel() {
         )
         .await
         .unwrap();
-    assert!(out.contains("\"queued\":true"), "{out}");
+    let out: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(out["queued"], true, "{out}");
+    assert_eq!(out["channel_id"], "vip", "{out}");
     assert_eq!(
         queued(&pool, "vip").await,
         [("sales".to_owned(), "New delivery date: Friday".to_owned())]
@@ -127,7 +132,7 @@ async fn listing_shows_only_the_callers_seats() {
         Default::default(),
     );
     let out = tool
-        .execute_with_context(&office_turn("sales"), json!({}))
+        .execute_with_context(&office_turn("sales"), json!({"list_channels": true}))
         .await
         .unwrap();
     assert!(
@@ -135,7 +140,10 @@ async fn listing_shows_only_the_callers_seats() {
         "{out}"
     );
     let own = tool
-        .execute_with_context(&channel_turn("sales", "vip"), json!({}))
+        .execute_with_context(
+            &channel_turn("sales", "vip"),
+            json!({"list_channels": true}),
+        )
         .await
         .unwrap();
     assert!(

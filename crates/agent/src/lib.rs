@@ -14,6 +14,7 @@ mod bot_identity;
 mod bot_tasks;
 pub mod caller;
 mod channel_discussion;
+pub mod channel_receipt;
 pub mod channel_turn;
 mod command_output;
 mod compaction;

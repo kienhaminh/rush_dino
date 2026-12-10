@@ -13,7 +13,6 @@ mod channel_react;
 mod channel_send;
 pub mod channels;
 pub mod spaces;
-mod telegram_attachment;
 
 /// Server-owned core tools exposed to Main and teammates.
 pub struct ServerCoreToolContributor {
