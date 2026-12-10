@@ -55,7 +55,7 @@ impl TypedTool for ChannelDeliveryTool {
     }
 
     fn offered(&self, ctx: &ToolContext) -> bool {
-        ctx.channel_receipt_id.is_some()
+        ctx.channel_group && ctx.channel_receipt_id.is_some()
     }
 
     fn description(&self) -> &str {

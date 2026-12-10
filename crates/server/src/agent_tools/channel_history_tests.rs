@@ -118,3 +118,20 @@ async fn history_requires_current_active_group_seat_and_channel_turn() {
         "private topic"
     );
 }
+
+#[tokio::test]
+async fn only_group_and_topic_turns_are_offered_the_history() {
+    let (_dir, pool) = setup().await;
+    let tool = ChannelHistoryTool::new(pool.clone());
+    for (channel, group) in [("group", true), ("topic", true), ("dm", false)] {
+        let mut ctx = context(channel, "sales");
+        ctx.channel_group =
+            rushdino_agent::channel_turn::serves_channel_group(pool.as_ref(), &ctx).await;
+        assert_eq!(ctx.channel_group, group, "{channel}");
+        assert_eq!(Tool::offered(&tool, &ctx), group, "{channel}");
+    }
+    assert!(
+        !rushdino_agent::channel_turn::serves_channel_group(pool.as_ref(), &ToolContext::default())
+            .await
+    );
+}

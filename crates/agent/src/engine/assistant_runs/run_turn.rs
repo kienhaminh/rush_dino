@@ -135,7 +135,7 @@ impl AgentEngine {
         });
 
         let cancellation_token = self.runtime.cancellation_token(&run_id).await;
-        let tool_context = ToolExecutionContext {
+        let mut tool_context = ToolExecutionContext {
             action_request: matches!(origin, AdmissionOrigin::DirectOperator)
                 .then(|| Arc::from(user_input)),
             generated_channel_images: None,
@@ -162,7 +162,10 @@ impl AgentEngine {
             turn_provider: Some(provider.clone()),
             run_pool: Some(self.pool.clone()),
             cancellation_token: Some(cancellation_token),
+            ..Default::default()
         };
+        tool_context.channel_group =
+            crate::channel_turn::serves_channel_group(&self.pool, &tool_context).await;
 
         let effective_config = AgentConfig {
             max_iterations: crate::mission_folders::iteration_limit(

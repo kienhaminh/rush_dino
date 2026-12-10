@@ -51,7 +51,7 @@ impl TypedTool for ChannelReactTool {
     }
 
     fn offered(&self, ctx: &ToolContext) -> bool {
-        ctx.channel_receipt_id.is_some() && ctx.turn != Turn::Background
+        ctx.channel_group && ctx.channel_receipt_id.is_some() && ctx.turn != Turn::Background
     }
 
     fn description(&self) -> &str {

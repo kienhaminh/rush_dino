@@ -25,6 +25,9 @@ pub struct ToolExecutionContext {
     pub channel_receipt_id: Option<String>,
     /// Bound paired DM for an untrusted Telegram card selection, never inherited by delegates.
     pub telegram_card_dm_id: Option<String>,
+    /// The channel turn serves a Telegram group or topic, where a bot can read the channel's
+    /// history, react and pick who speaks next; false in a DM and outside channels.
+    pub channel_group: bool,
     pub session_id: Option<String>,
     pub conversation_id: Option<String>,
     pub run_id: Option<String>,
@@ -66,6 +69,7 @@ impl std::fmt::Debug for ToolExecutionContext {
             .field("actor_id", &self.actor_id)
             .field("channel_receipt_id", &self.channel_receipt_id)
             .field("telegram_card_dm_id", &self.telegram_card_dm_id)
+            .field("channel_group", &self.channel_group)
             .field("session_id", &self.session_id)
             .field("conversation_id", &self.conversation_id)
             .field("run_id", &self.run_id)

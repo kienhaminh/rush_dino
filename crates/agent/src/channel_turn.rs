@@ -78,6 +78,24 @@ pub fn channel_of_conversation(conversation: &str) -> Option<&str> {
         .filter(|id| !id.is_empty())
 }
 
+/// Whether `context` serves a Telegram group or topic: a channel turn whose channel is not a DM.
+pub async fn serves_channel_group(pool: &sqlx::SqlitePool, context: &ToolExecutionContext) -> bool {
+    let Some(channel) = channel_of_context(context) else {
+        return false;
+    };
+    sqlx::query_scalar::<_, i64>(
+        "SELECT 1 FROM channels WHERE id=?1 AND platform='telegram' AND kind IN ('group','topic')",
+    )
+    .bind(&channel)
+    .fetch_optional(pool)
+    .await
+    .unwrap_or_else(|error| {
+        tracing::warn!(%channel, %error, "could not read the channel's kind");
+        None
+    })
+    .is_some()
+}
+
 /// The channel a turn serves, if it is a channel turn.
 pub fn channel_of_context(context: &ToolExecutionContext) -> Option<String> {
     context

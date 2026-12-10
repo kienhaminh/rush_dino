@@ -519,7 +519,7 @@ impl InboxDispatcher {
             (Some(runtime), Some(rid)) => Some(runtime.cancellation_token(rid).await),
             _ => None,
         };
-        let child_ctx = ToolExecutionContext {
+        let mut child_ctx = ToolExecutionContext {
             actor_id: agent_name.to_owned(),
             action_request: operator_chat_id
                 .as_ref()
@@ -555,7 +555,13 @@ impl InboxDispatcher {
             turn_provider: Some(provider.clone()),
             run_pool,
             cancellation_token,
+            ..Default::default()
         };
+        child_ctx.channel_group = crate::channel_turn::serves_channel_group(
+            self.turn.conversation.pool().as_ref(),
+            &child_ctx,
+        )
+        .await;
 
         let mut process_guard =
             DelegationProcessGuard::new(self.processes.clone(), effective_run_id.clone());

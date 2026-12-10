@@ -62,7 +62,7 @@ impl TypedTool for ChannelHistoryTool {
     }
 
     fn offered(&self, ctx: &ToolContext) -> bool {
-        channel_of_context(ctx).is_some() && ctx.turn != Turn::Background
+        ctx.channel_group && channel_of_context(ctx).is_some() && ctx.turn != Turn::Background
     }
 
     fn description(&self) -> &str {
