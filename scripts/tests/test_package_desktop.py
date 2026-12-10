@@ -42,11 +42,14 @@ class PackageDesktopTests(unittest.TestCase):
         self.stub_bin = self.root / "RushDino"
         self.stub_bin.write_bytes(b"#!/bin/sh\necho RushDino\n")
         self.stub_bin.chmod(0o755)
+        self.stub_server = self.root / "rushdino-server-stub"
+        self.stub_server.write_bytes(b"#!/bin/sh\necho rushdino\n")
+        self.stub_server.chmod(0o755)
 
     def tearDown(self):
         self.tmp.cleanup()
 
-    def _run_package(self, target: str, version: str = "9.8.7") -> Path:
+    def _package(self, target: str, version: str = "9.8.7", server: bool = False):
         cmd = [
             "bash",
             str(PACKAGE_SCRIPT),
@@ -60,18 +63,23 @@ class PackageDesktopTests(unittest.TestCase):
             version,
             "--skip-codesign",
         ]
-        res = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, timeout=30)
+        if server:
+            cmd += ["--server-binary", str(self.stub_server)]
+        return subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, timeout=30)
+
+    def _run_package(self, target: str, version: str = "9.8.7", server: bool = False) -> Path:
+        res = self._package(target, version, server)
         self.assertEqual(res.returncode, 0, res.stderr + res.stdout)
         return self.out_dir
 
-    def test_macos_targets_produce_thin_app_zip_without_bundled_server(self):
+    def test_macos_targets_produce_an_app_zip_that_carries_the_server(self):
         cases = [
             ("aarch64-apple-darwin", "rushdino-desktop-macos-aarch64.zip"),
             ("x86_64-apple-darwin", "rushdino-desktop-macos-x86_64.zip"),
         ]
         for target, filename in cases:
             with self.subTest(target=target):
-                artifact = self._run_package(target, version="1.2.3") / filename
+                artifact = self._run_package(target, version="1.2.3", server=True) / filename
                 self.assertTrue(artifact.is_file())
                 assert_sha256_file(self, artifact)
 
@@ -80,25 +88,45 @@ class PackageDesktopTests(unittest.TestCase):
                     self.assertIn("RushDino.app/Contents/MacOS/RushDino", names)
                     self.assertIn("RushDino.app/Contents/Resources/AppIcon.icns", names)
                     self.assertIn("RushDino.app/Contents/Info.plist", names)
-                    self.assertNotIn("RushDino.app/Contents/Resources/rushdino", names)
 
-                    bin_info = zf.getinfo("RushDino.app/Contents/MacOS/RushDino")
-                    mode = (bin_info.external_attr >> 16) & 0o777
-                    self.assertTrue(mode & stat.S_IXUSR, f"Expected +x on app binary, got {oct(mode)}")
+                    for name in (
+                        "RushDino.app/Contents/MacOS/RushDino",
+                        "RushDino.app/Contents/Resources/rushdino",
+                    ):
+                        mode = (zf.getinfo(name).external_attr >> 16) & 0o777
+                        self.assertTrue(mode & stat.S_IXUSR, f"Expected +x on {name}, got {oct(mode)}")
+                    self.assertEqual(
+                        zf.read("RushDino.app/Contents/Resources/rushdino"),
+                        self.stub_server.read_bytes(),
+                    )
 
                     plist_data = plistlib.loads(zf.read("RushDino.app/Contents/Info.plist"))
                     self.assertEqual(plist_data["CFBundleShortVersionString"], "1.2.3")
                     self.assertEqual(plist_data["CFBundleExecutable"], "RushDino")
 
-    def test_linux_target_produces_executable_tar_gz(self):
-        artifact = self._run_package("x86_64-unknown-linux-gnu") / "rushdino-desktop-linux-x86_64.tar.gz"
+    def test_macos_app_without_a_server_binary_stays_a_thin_client(self):
+        artifact = self._run_package("aarch64-apple-darwin") / "rushdino-desktop-macos-aarch64.zip"
+        with zipfile.ZipFile(artifact, "r") as zf:
+            self.assertNotIn("RushDino.app/Contents/Resources/rushdino", set(zf.namelist()))
+
+    def test_linux_target_produces_executable_tar_gz_with_the_server_beside_the_app(self):
+        artifact = (
+            self._run_package("x86_64-unknown-linux-gnu", server=True)
+            / "rushdino-desktop-linux-x86_64.tar.gz"
+        )
         self.assertTrue(artifact.is_file())
         assert_sha256_file(self, artifact)
 
         with tarfile.open(artifact, "r:gz") as tf:
             members = {m.name: m for m in tf.getmembers()}
-            self.assertIn("RushDino", members)
+            self.assertEqual(set(members), {"RushDino", "rushdino"})
             self.assertTrue(members["RushDino"].mode & stat.S_IXUSR)
+            self.assertTrue(members["rushdino"].mode & stat.S_IXUSR)
+
+    def test_windows_target_refuses_a_server_binary(self):
+        res = self._package("x86_64-pc-windows-msvc", server=True)
+        self.assertNotEqual(res.returncode, 0)
+        self.assertIn("--server-binary is not supported", res.stderr)
 
     def test_windows_target_produces_exe_and_sha256(self):
         artifact = self._run_package("x86_64-pc-windows-msvc") / "rushdino-desktop-windows-x86_64.exe"
@@ -224,6 +252,21 @@ class WorkflowSecurityAndStructureTests(unittest.TestCase):
                 set(jobs["publish"]["needs"]),
                 {"build", "build-desktop", "verify", "verify-desktop"},
             )
+            # The macOS and Linux desktop packages carry the server built for the same release.
+            self.assertIn("build", jobs["build-desktop"]["needs"])
+            servers = {
+                entry["target"]: entry.get("server_artifact", "")
+                for entry in jobs["build-desktop"]["strategy"]["matrix"]["include"]
+            }
+            self.assertEqual(servers["aarch64-apple-darwin"], "rushdino-macos-aarch64")
+            self.assertEqual(servers["x86_64-apple-darwin"], "rushdino-macos-x86_64")
+            self.assertEqual(servers["x86_64-unknown-linux-gnu"], "rushdino-linux-x86_64")
+            self.assertEqual(servers["x86_64-pc-windows-msvc"], "")
+            package_step = next(
+                step for step in jobs["build-desktop"]["steps"]
+                if step.get("name") == "Package desktop artifact"
+            )
+            self.assertIn("--server-binary", package_step["run"])
             # Docker images publish only after the draft release is verified and promoted.
             self.assertEqual(
                 set(jobs["publish-docker"]["needs"]),

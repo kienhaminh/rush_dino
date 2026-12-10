@@ -267,6 +267,7 @@ fn backend_binary_discovery_avoids_own_exe_and_honors_override() {
         None,
         Some(&own_exe),
         Some(path_dir.as_os_str()),
+        &[],
     )
     .expect("should find PATH rushdino without picking own executable");
     assert_eq!(found, path_bin);
@@ -276,6 +277,7 @@ fn backend_binary_discovery_avoids_own_exe_and_honors_override() {
         Some(override_bin.clone()),
         Some(&own_exe),
         Some(path_dir.as_os_str()),
+        &[],
     )
     .expect("override should resolve");
     assert_eq!(overridden, override_bin);
@@ -293,6 +295,7 @@ fn backend_binary_discovery_avoids_own_exe_and_honors_override() {
         None,
         Some(&own_exe),
         Some(path_dir.as_os_str()),
+        &[],
     )
     .expect("bundled Resources/rushdino should resolve");
     assert_eq!(bundled, res_bin);
@@ -321,9 +324,58 @@ fn backend_binary_discovery_finds_the_server_beside_the_desktop_executable() {
             fs::set_permissions(file, perms).unwrap();
         }
     }
-    let found = BackendProcess::resolve_server_binary_from(None, Some(&own_exe), None)
+    let found = BackendProcess::resolve_server_binary_from(None, Some(&own_exe), None, &[])
         .expect("the sibling server resolves");
     assert_eq!(found, sibling);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// An app opened from the Finder gets launchd's short PATH: the CLI that `install.sh` put in
+/// `~/.local/bin` is still found there, after PATH.
+#[cfg(unix)]
+#[test]
+fn backend_binary_discovery_finds_the_cli_in_the_usual_install_folders() {
+    use rushdino_desktop::client::backend::usual_install_dirs;
+
+    let dir = tempfile_dir("rushdino-desktop-install-dirs-test");
+    let home = dir.join("home");
+    let local_bin = home.join(".local/bin");
+    let path_dir = dir.join("path");
+    let app_macos = dir.join("RushDino.app/Contents/MacOS");
+    for folder in [&local_bin, &path_dir, &app_macos] {
+        fs::create_dir_all(folder).unwrap();
+    }
+    let own_exe = app_macos.join("RushDino");
+    let installed = local_bin.join(SERVER_BINARY_NAME);
+    for file in [&own_exe, &installed] {
+        fs::write(file, "#!/bin/sh\nexit 0\n").unwrap();
+        fs::set_permissions(file, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    let install_dirs = usual_install_dirs(Some(&home));
+    assert_eq!(install_dirs[0], local_bin);
+    assert!(install_dirs.contains(&std::path::PathBuf::from("/opt/homebrew/bin")));
+    let found = BackendProcess::resolve_server_binary_from(
+        None,
+        Some(&own_exe),
+        Some(std::ffi::OsStr::new("/usr/bin:/bin:/usr/sbin:/sbin")),
+        &install_dirs[..1],
+    )
+    .expect("the CLI in ~/.local/bin resolves");
+    assert_eq!(found, installed);
+
+    // A rushdino on PATH still comes first.
+    let on_path = path_dir.join(SERVER_BINARY_NAME);
+    fs::write(&on_path, "#!/bin/sh\nexit 0\n").unwrap();
+    fs::set_permissions(&on_path, fs::Permissions::from_mode(0o755)).unwrap();
+    let found = BackendProcess::resolve_server_binary_from(
+        None,
+        Some(&own_exe),
+        Some(path_dir.as_os_str()),
+        &install_dirs[..1],
+    )
+    .expect("PATH resolves");
+    assert_eq!(found, on_path);
     let _ = fs::remove_dir_all(&dir);
 }
 

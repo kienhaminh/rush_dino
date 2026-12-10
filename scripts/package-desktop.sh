@@ -3,9 +3,12 @@ set -euo pipefail
 
 usage() {
   cat <<'EOF'
-Usage: scripts/package-desktop.sh --target <triple> --binary <path> --output-dir <dir> [--version <semver>] [--skip-codesign]
+Usage: scripts/package-desktop.sh --target <triple> --binary <path> --output-dir <dir> [--server-binary <path>] [--version <semver>] [--skip-codesign]
 
-Packages the standalone RushDino Desktop binary (remote-first thin client, no bundled server).
+Packages RushDino Desktop. With --server-binary, the app carries the rushdino server so it can
+run a local server on a computer with nothing else installed: inside RushDino.app at
+Contents/Resources/rushdino on macOS, beside RushDino in the Linux archive. Windows ships the
+desktop as one executable, so it takes no server binary.
 EOF
 }
 
@@ -16,6 +19,7 @@ die() {
 
 TARGET=""
 BINARY=""
+SERVER_BINARY=""
 OUTPUT_DIR=""
 VERSION=""
 SKIP_CODESIGN=0
@@ -30,6 +34,11 @@ while [[ $# -gt 0 ]]; do
     --binary)
       [[ $# -ge 2 ]] || die "Missing value for --binary"
       BINARY="$2"
+      shift 2
+      ;;
+    --server-binary)
+      [[ $# -ge 2 ]] || die "Missing value for --server-binary"
+      SERVER_BINARY="$2"
       shift 2
       ;;
     --output-dir)
@@ -61,6 +70,10 @@ done
 [[ -n "$BINARY" ]] || die "--binary is required"
 [[ -n "$OUTPUT_DIR" ]] || die "--output-dir is required"
 [[ -f "$BINARY" ]] || die "Binary not found: $BINARY"
+if [[ -n "$SERVER_BINARY" ]]; then
+  [[ -f "$SERVER_BINARY" ]] || die "Server binary not found: $SERVER_BINARY"
+  [[ "$TARGET" != *windows* ]] || die "--server-binary is not supported for $TARGET"
+fi
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DESKTOP_CARGO_TOML="$ROOT_DIR/crates/desktop/Cargo.toml"
@@ -126,6 +139,10 @@ case "$TARGET" in
     chmod +x "$APP_BINARY"
     cp "$ASSETS_DIR/AppIcon.icns" "$APP_RESOURCES/AppIcon.icns"
     cp "$ASSETS_DIR/Info.plist" "$APP_CONTENTS/Info.plist"
+    if [[ -n "$SERVER_BINARY" ]]; then
+      cp "$SERVER_BINARY" "$APP_RESOURCES/rushdino"
+      chmod +x "$APP_RESOURCES/rushdino"
+    fi
 
     python3 - "$APP_CONTENTS/Info.plist" "$VERSION" <<'PY'
 import plistlib, sys
@@ -141,6 +158,10 @@ PY
 
     if [[ "$SKIP_CODESIGN" -eq 0 ]]; then
       command -v codesign >/dev/null 2>&1 || die "codesign is required unless --skip-codesign is passed"
+      # Nested code is signed before the bundle that seals it.
+      if [[ -n "$SERVER_BINARY" ]]; then
+        codesign --force --sign - "$APP_RESOURCES/rushdino" >/dev/null
+      fi
       codesign --force --sign - --entitlements "$ASSETS_DIR/RushDino.entitlements" "$APP_BINARY" >/dev/null
       codesign --force --sign - --entitlements "$ASSETS_DIR/RushDino.entitlements" "$APP_BUNDLE" >/dev/null
     fi
@@ -177,7 +198,13 @@ PY
     STAGE_BIN="$TMP_DIR/RushDino"
     cp "$BINARY" "$STAGE_BIN"
     chmod +x "$STAGE_BIN"
-    tar -czf "$OUT_DIR/$ARTIFACT" -C "$TMP_DIR" RushDino
+    STAGED=(RushDino)
+    if [[ -n "$SERVER_BINARY" ]]; then
+      cp "$SERVER_BINARY" "$TMP_DIR/rushdino"
+      chmod +x "$TMP_DIR/rushdino"
+      STAGED+=(rushdino)
+    fi
+    tar -czf "$OUT_DIR/$ARTIFACT" -C "$TMP_DIR" "${STAGED[@]}"
     ;;
 
   x86_64-pc-windows-msvc)

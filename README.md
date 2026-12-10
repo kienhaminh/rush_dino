@@ -28,7 +28,7 @@ RushDino is a private, single-operator AI agent workspace. You run one `rushdino
 
 ## Connect RushDino Desktop (one code)
 
-Download the standalone `rushdino-desktop-*` archive (+ `.sha256`) from GitHub Releases, or run from source (`cd crates/desktop && cargo run`).
+Download the `rushdino-desktop-*` archive (+ `.sha256`) from GitHub Releases, or run from source (`cd crates/desktop && cargo run`). The macOS and Linux archives carry the `rushdino` server, so the app can also run a local server on a computer with nothing else installed (**This computer › Use local server**).
 
 1. Get a one-time connect code (`rdc1-…`, valid 15 minutes):
    - **VPS:** `install.sh --server` prints one at the end; later, `rushdino connect-code`

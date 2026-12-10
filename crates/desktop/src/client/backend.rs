@@ -367,19 +367,28 @@ impl BackendProcess {
     /// 2. `.app/Contents/Resources/rushdino` relative to current executable (macOS bundle)
     /// 3. Sibling server binary next to current executable (Windows package; excluding self)
     /// 4. The server binary on `PATH` (excluding self)
+    /// 5. The usual install folders ([`usual_install_dirs`]), which an app opened from the
+    ///    Finder does not have on its `PATH`
     pub fn resolve_server_binary() -> Result<PathBuf> {
         let own_exe = std::env::current_exe().ok();
         let env_override = std::env::var_os("RUSHDINO_SERVER_BIN")
             .map(PathBuf::from)
             .filter(|p| !p.as_os_str().is_empty());
         let path_env = std::env::var_os("PATH");
-        Self::resolve_server_binary_from(env_override, own_exe.as_deref(), path_env.as_deref())
+        let install_dirs = usual_install_dirs(dirs::home_dir().as_deref());
+        Self::resolve_server_binary_from(
+            env_override,
+            own_exe.as_deref(),
+            path_env.as_deref(),
+            &install_dirs,
+        )
     }
 
     pub fn resolve_server_binary_from(
         env_override: Option<PathBuf>,
         own_exe: Option<&Path>,
         path_env: Option<&std::ffi::OsStr>,
+        install_dirs: &[PathBuf],
     ) -> Result<PathBuf> {
         if let Some(override_path) = env_override {
             if is_executable_file(&override_path) {
@@ -404,6 +413,9 @@ impl BackendProcess {
             for dir in std::env::split_paths(paths) {
                 candidates.push(dir.join(SERVER_BINARY_NAME));
             }
+        }
+        for dir in install_dirs {
+            candidates.push(dir.join(SERVER_BINARY_NAME));
         }
 
         for candidate in candidates {
@@ -453,6 +465,22 @@ impl Drop for BackendProcess {
     fn drop(&mut self) {
         self.stop();
     }
+}
+
+/// Where `install.sh` and Homebrew put `rushdino` on macOS and Linux. An app opened from the
+/// Finder or the Dock gets launchd's short `PATH` (`/usr/bin:/bin:/usr/sbin:/sbin`), which has
+/// none of them, so the desktop looks here after `PATH`.
+pub fn usual_install_dirs(home: Option<&Path>) -> Vec<PathBuf> {
+    if cfg!(windows) {
+        return Vec::new();
+    }
+    let mut dirs: Vec<PathBuf> = home
+        .map(|home| home.join(".local/bin"))
+        .into_iter()
+        .collect();
+    dirs.push(PathBuf::from("/opt/homebrew/bin"));
+    dirs.push(PathBuf::from("/usr/local/bin"));
+    dirs
 }
 
 fn is_executable_file(path: &Path) -> bool {
