@@ -3,7 +3,7 @@ use std::time::{Duration, Instant};
 use gpui::{
     AppContext as _, ClipboardItem, Context, Entity, FocusHandle, Focusable as _,
     InteractiveElement, IntoElement, KeyDownEvent, ParentElement, Render, ScrollHandle,
-    StatefulInteractiveElement, Styled, Subscription, Task, Window, div,
+    SharedString, StatefulInteractiveElement, Styled, Subscription, Task, Window, div,
     prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
@@ -18,6 +18,7 @@ use gpui_kit_assets::IconName as KitIcon;
 
 use crate::client::connect_code::ConnectCode;
 use crate::client::discovery::{self, FoundServer};
+use crate::client::keychain::SECRET_STORE_LABEL;
 use crate::client::pairing::{self, ActivePairing, ConnectedServer, PairingPollResult};
 use crate::client::profiles::{ServerKind, ServerProfile, normalize_server_url};
 use crate::fonts::MONO_FONT_FAMILY;
@@ -647,9 +648,11 @@ fn render_form_panel(
                         .text_size(TYPE_MICRO)
                         .text_color(rush.text_subtle)
                         .child(if with_code {
-                            "This computer gets its own key, kept in your OS keychain."
+                            SharedString::from(format!(
+                                "This computer gets its own key, kept in {SECRET_STORE_LABEL}."
+                            ))
                         } else {
-                            "No code? Pair, then approve the 6-character code on the server."
+                            "No code? Pair, then approve the 6-character code on the server.".into()
                         }),
                 )
                 .child(pair_btn),

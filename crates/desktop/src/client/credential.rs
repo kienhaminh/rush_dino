@@ -11,6 +11,7 @@ use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use ed25519_dalek::{Signer as _, SigningKey};
 use rand::RngCore;
 
+use crate::client::keychain::SECRET_STORE_LABEL;
 use crate::client::signer::Signer;
 
 const DEVICE_AUTH_SCHEME: &str = "RD-ED25519";
@@ -48,14 +49,16 @@ impl Credential {
         Signer::decode_hex(secret_hex).map(Self::Operator)
     }
 
-    /// Reads what the OS keychain holds for a server profile.
+    /// Reads what the secret store holds for a server profile.
     pub fn from_stored(text: &str) -> Result<Self, String> {
         let text = text.trim();
         let Some(rest) = text.strip_prefix(STORED_DEVICE_PREFIX) else {
             return Self::operator_hex(text);
         };
         let malformed = || {
-            "The device key saved in your OS keychain is damaged. Remove this server and connect again.".to_owned()
+            format!(
+                "The device key saved in {SECRET_STORE_LABEL} is damaged. Remove this server and connect again."
+            )
         };
         let (device_id, seed_hex) = rest.split_once(':').ok_or_else(malformed)?;
         let seed: [u8; 32] = hex::decode(seed_hex)

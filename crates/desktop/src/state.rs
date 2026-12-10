@@ -6,6 +6,7 @@ use gpui::{Context, Window};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::client::keychain::SECRET_STORE_LABEL;
 use crate::client::profiles::{is_loopback_url, load_saved_servers, save_saved_servers};
 use crate::client::{
     ApiClient, BackendProcess, ConversationFeed, Credential, FeedSnapshot, LiveStreamDraft,
@@ -489,14 +490,17 @@ impl AppState {
                             return;
                         }
                         Ok(_) => {
-                            let msg = "Saved credential is missing from your OS keychain. Switch server or pair again."
-                                .to_owned();
+                            let msg = format!(
+                                "Saved credential is missing from {SECRET_STORE_LABEL}. Switch server or pair again."
+                            );
                             self.server_status = ServerStatus::Error(msg.clone());
                             self.last_error = Some(msg);
                             return;
                         }
                         Err(err) => {
-                            let msg = format!("Could not read credential from OS keychain: {err}");
+                            let msg = format!(
+                                "Could not read credential from {SECRET_STORE_LABEL}: {err}"
+                            );
                             self.server_status = ServerStatus::Error(msg.clone());
                             self.last_error = Some(msg);
                             return;
@@ -653,7 +657,7 @@ impl AppState {
         let profile = next.upsert_remote(server_name, api_url);
         self.secret_store
             .save_secret(&profile.id, &credential.to_stored())
-            .map_err(|err| format!("Failed to store credential in OS keychain: {err}"))?;
+            .map_err(|err| format!("Failed to store credential in {SECRET_STORE_LABEL}: {err}"))?;
         save_saved_servers(&next).map_err(|err| format!("Failed to save server profile: {err}"))?;
 
         self.reset_server_session_state();
@@ -1659,8 +1663,8 @@ struct FeedApplyOutcome {
 }
 
 /// A remote profile saved before device keys still holds the operator secret. One request signed
-/// with it registers a key of this desktop's own, and the OS keychain then keeps only that key.
-/// If the keychain refuses it, the new key is revoked again so no unused device stays listed.
+/// with it registers a key of this desktop's own, and the secret store then keeps only that key.
+/// If the store refuses it, the new key is revoked again so no unused device stays listed.
 async fn move_to_device_key(
     base_url: &str,
     operator: &Credential,
@@ -1683,7 +1687,9 @@ async fn move_to_device_key(
                 .post_json::<serde_json::Value>(&path, Some(&serde_json::json!({})))
                 .await;
         }
-        return Err(format!("the OS keychain did not take the new key: {err:#}"));
+        return Err(format!(
+            "{SECRET_STORE_LABEL} did not take the new key: {err:#}"
+        ));
     }
     Ok(device)
 }
