@@ -14,10 +14,7 @@ use rushdino_common::{
     models::{Message, Role},
     AppError, Result,
 };
-use rushdino_providers::{
-    types::{ChatRequest, ThinkingLevel},
-    Provider,
-};
+use rushdino_providers::types::{ChatRequest, ThinkingLevel};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -251,7 +248,7 @@ pub fn lint_research_content(text: &str, sources: &[ResearchSource]) -> LintRepo
 /// cluster) into the bounded `dream_learning_agenda` queue.
 pub async fn mine_learning_gaps(pool: &SqlitePool) -> Result<usize> {
     let rows = sqlx::query(
-        "SELECT id, signal, content, evidence_json FROM observations \
+        "SELECT id, signal, content, evidence_json FROM shareable_observations \
          WHERE kind = 'trace' AND signal IS NOT NULL AND trim(signal) != '' \
          ORDER BY sequence ASC",
     )
@@ -537,8 +534,7 @@ pub async fn list_briefs(pool: &SqlitePool, limit: i64) -> Result<Vec<ResearchBr
 pub(crate) struct Researcher<'a> {
     pub pool: &'a Arc<SqlitePool>,
     pub home: &'a Path,
-    pub provider: &'a Provider,
-    pub model: &'a str,
+    pub routes: &'a super::routing::DreamRoutes<'a>,
     pub safety: &'a Safety,
     pub searcher: &'a dyn WebSearcher,
     pub dream_id: &'a str,
@@ -567,18 +563,36 @@ impl Researcher<'_> {
         if self.max_items == 0 || self.token_budget == 0 {
             return Ok(());
         }
-        let items = list_agenda(
-            self.pool,
-            Some("queued"),
-            i64::try_from(self.max_items).unwrap_or(10),
-        )
-        .await?;
+        let items = sqlx::query("SELECT * FROM dream_learning_agenda WHERE status='queued' ORDER BY priority DESC, updated_at DESC")
+            .fetch_all(self.pool.as_ref())
+            .await?
+            .into_iter()
+            .map(map_agenda)
+            .collect::<Result<Vec<_>>>()?;
         let mut remaining_tokens = self.token_budget;
-        for item in items.into_iter().take(self.max_items) {
-            if remaining_tokens == 0 || self.safety.check_spend_budget().await.is_err() {
+        let mut attempted = 0;
+        for item in items {
+            if attempted >= self.max_items
+                || remaining_tokens == 0
+                || self.safety.check_spend_budget().await.is_err()
+            {
                 break;
             }
-            if let Err(err) = self.research_one(&item, &mut remaining_tokens).await {
+            let owner = item
+                .target_scope
+                .strip_prefix("bot:")
+                .or_else(|| item.target_scope.strip_prefix("agent:"))
+                .map(str::trim)
+                .unwrap_or(crate::agent_manager::MAIN_BOT_ID);
+            let route = match self.routes.get(owner) {
+                Ok(route) => route,
+                Err(err) => {
+                    tracing::warn!(agenda_id = %item.id, %err, "web research route unavailable");
+                    continue;
+                }
+            };
+            attempted += 1;
+            if let Err(err) = self.research_one(&item, route, &mut remaining_tokens).await {
                 tracing::warn!(agenda_id = %item.id, %err, "web research item failed");
             }
         }
@@ -588,6 +602,7 @@ impl Researcher<'_> {
     async fn research_one(
         &self,
         item: &LearningAgendaItem,
+        route: &super::routing::DreamRoute<'_>,
         remaining_tokens: &mut u64,
     ) -> Result<()> {
         let raw_sources = match self.searcher.search(&item.query, 5).await {
@@ -664,14 +679,15 @@ impl Researcher<'_> {
             tools: None,
             temperature: Some(0.0),
             max_tokens: Some(1_800),
-            model: Some(self.model.to_owned()),
+            model: Some(route.choice.model.clone()),
             thinking_level: Some(ThinkingLevel::Off),
             prompt_cache_key: None,
             system_layers: None,
             mcp_bridge: None,
             cli_sandbox: Default::default(),
         };
-        let response = traced::chat(self.provider, request, Purpose::Dreaming, None).await?;
+        let response =
+            traced::chat(&route.choice.provider, request, Purpose::Dreaming, None).await?;
         let tokens = super::gather::tokens_of(&response, &[sys_prompt.to_owned(), user_prompt]);
         *remaining_tokens = remaining_tokens.saturating_sub(tokens);
 

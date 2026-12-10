@@ -170,42 +170,60 @@ async fn run_process_wake_worker(
     };
     let mut ended = rt.background_processes().subscribe_ended();
     drop(rt);
+    let mut tick = tokio::time::interval(std::time::Duration::from_secs(5));
+    let mut active = std::collections::HashSet::new();
+    let mut tasks = tokio::task::JoinSet::new();
     loop {
-        let event = tokio::select! {
+        tokio::select! {
             () = cancel.cancelled() => break,
-            event = ended.recv() => event,
-        };
-        let event = match event {
-            Ok(event) => event,
-            Err(tokio::sync::broadcast::error::RecvError::Lagged(missed)) => {
-                tracing::warn!(missed, "process-ended events dropped");
-                continue;
-            }
-            Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
-        };
-        if !rushdino_agent::process_wake::should_wake(&event.process) {
-            continue;
-        }
-        let runtime = runtime.clone();
-        let cancel = cancel.clone();
-        tokio::spawn(async move {
-            let Some(rt) = runtime.upgrade() else {
-                return;
-            };
-            let Ok(engine) = rt.engine() else {
-                return;
-            };
-            let processes = rt.background_processes().clone();
-            drop(rt);
-            let id = event.process.id.clone();
-            tokio::select! {
-                () = cancel.cancelled() => {}
-                woke = engine.wake_for_ended_process(&processes, event) => {
-                    if let Err(error) = woke {
-                        tracing::warn!(process = %id, %error, "could not wake Dino for an ended process");
+            _ = tick.tick() => {},
+            result = ended.recv() => {
+                if let Err(tokio::sync::broadcast::error::RecvError::Closed) = result { break; }
+            },
+            Some(result) = tasks.join_next(), if !tasks.is_empty() => {
+                match result {
+                    Ok(id) => { active.remove(&id); }
+                    Err(error) => {
+                        tracing::warn!(%error, "process wake task failed");
+                        active.clear();
                     }
                 }
+                continue;
+            },
+        }
+        let Some(rt) = runtime.upgrade() else {
+            break;
+        };
+        let Some(engine) = rt.engine_opt() else {
+            continue;
+        };
+        if let Err(error) = rt.background_processes().reconcile_lost().await {
+            tracing::warn!(%error, "could not reconcile previous background processes");
+            continue;
+        }
+        let events = match rushdino_agent::process_wake::pending(&rt.pool()).await {
+            Ok(events) => events,
+            Err(error) => {
+                tracing::warn!(%error, "could not read pending process results");
+                continue;
             }
-        });
+        };
+        let processes = rt.background_processes().clone();
+        drop(rt);
+        for event in events {
+            let id = event.process.id.clone();
+            if !active.insert(id.clone()) {
+                continue;
+            }
+            let engine = engine.clone();
+            let processes = processes.clone();
+            tasks.spawn(async move {
+                if let Err(error) = engine.wake_for_ended_process(&processes, event).await {
+                    tracing::warn!(process = %id, %error, "could not wake Dino for an ended process");
+                }
+                id
+            });
+        }
     }
+    tasks.abort_all();
 }

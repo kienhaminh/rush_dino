@@ -61,13 +61,19 @@ fn delegation_tiers_and_pinned_agents_resolve_on_the_provider() {
 }
 
 #[test]
-fn a_new_bot_gets_the_connected_providers_default_model() {
-    assert_eq!(default_bot_model(&provider()), "gpt-6.2-sol");
+fn an_unassigned_bot_follows_the_active_provider_model() {
+    let bot: AgentTemplate = serde_json::from_value(serde_json::json!({
+        "name": "researcher", "description": "", "system_prompt": ""
+    }))
+    .unwrap();
+    assert_eq!(resolve_agent_model(&bot, &provider()).model, "gpt-6.2-sol");
     let anthropic = Provider::Anthropic(AnthropicProvider::new(
         "claude-opus-5-5".into(),
         AnthropicAuth::ApiKey {
             api_key: "test".into(),
         },
     ));
-    assert_eq!(default_bot_model(&anthropic), "claude-opus-5-5");
+    let choice = resolve_agent_model(&bot, &anthropic);
+    assert_eq!(choice.model, "claude-opus-5-5");
+    assert_eq!(choice.source, "default");
 }

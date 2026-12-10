@@ -94,4 +94,51 @@ impl BackgroundProviderSource for BackgroundChoices {
             model: model.to_owned(),
         })
     }
+
+    async fn resolve_dream(
+        &self,
+        profile_id: Option<&str>,
+        preferred_model: Option<&str>,
+    ) -> Result<BackgroundChoice> {
+        let credentials = self.config_store.load_credentials_with_env_cached()?;
+        let config = &self.snapshot.load_full().config;
+        let path = self.config_store.credentials_path();
+        let deps = ProviderResolveDeps {
+            catalogs: Some(&self.catalogs),
+            cli_providers: Some(&self.cli_providers),
+            token_sources: Some(&self.token_sources),
+        };
+        let resolved = if let Some(id) = profile_id {
+            crate::provider_runtime::resolve_available_profile(
+                config,
+                &credentials,
+                path,
+                deps,
+                id,
+                preferred_model,
+                false,
+            )
+            .await?
+        } else {
+            crate::provider_runtime::resolve_available_subscription(
+                config,
+                &credentials,
+                path,
+                deps,
+            )
+            .await?
+        };
+        update_redactor_secrets_if_changed(
+            &self.redactor,
+            &self.redactor_secrets,
+            credentials.secret_values(),
+        );
+        let provider = Arc::new(ProviderService::from_config(&resolved.provider_config)?);
+        Ok(BackgroundChoice {
+            model: provider.model().to_owned(),
+            provider,
+            provider_name: provider_kind_label(&resolved.provider_kind).to_owned(),
+            profile_id: Some(resolved.profile_id),
+        })
+    }
 }

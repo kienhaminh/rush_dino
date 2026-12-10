@@ -14,6 +14,7 @@ static CLOSED: OnceLock<watch::Receiver<bool>> = OnceLock::new();
 /// Treats stdin as the parent's lifeline from now on. A detached thread reads it to EOF,
 /// so the blocking read never holds up the runtime's own shutdown.
 pub fn watch_stdin() {
+    rushdino_common::server_lifetime::mark_desktop_bound();
     CLOSED.get_or_init(|| {
         let (closed, receiver) = watch::channel(false);
         let _ = std::thread::Builder::new()

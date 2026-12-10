@@ -247,6 +247,11 @@ pub struct SpaceResult {
     pub path: Option<String>,
     #[serde(default)]
     pub url: Option<String>,
+    /// Immutable delivered bytes, when the result was published with a snapshot.
+    #[serde(default)]
+    pub source_id: Option<String>,
+    #[serde(default)]
+    pub manifest: Option<Vec<ResultFile>>,
     #[serde(default)]
     pub kind: FileKind,
     #[serde(default)]
@@ -261,6 +266,88 @@ pub struct SpaceResult {
     pub conversation_title: Option<String>,
     #[serde(default)]
     pub created_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ResultFile {
+    pub path: String,
+    pub source_id: String,
+}
+
+/// An OKF page indexed from a Space. The revision identifies the indexed bytes.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct KnowledgePage {
+    #[serde(skip)]
+    pub release: Option<String>,
+    pub space_id: String,
+    pub path: String,
+    pub title: String,
+    #[serde(rename = "type", default)]
+    pub page_type: Option<String>,
+    #[serde(default)]
+    pub status: Option<String>,
+    #[serde(default)]
+    pub snippet: String,
+    pub revision: String,
+    #[serde(default)]
+    pub content: String,
+    #[serde(default)]
+    pub reviewed_at: Option<String>,
+    #[serde(default)]
+    pub stale: bool,
+    #[serde(default)]
+    pub superseded_by: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct ReleaseHistory {
+    pub active: Option<String>,
+    pub items: Vec<KnowledgeRelease>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct KnowledgeRelease {
+    pub id: String,
+    pub created_at: String,
+    pub pages: std::collections::BTreeMap<String, String>,
+    pub changes: ReleaseChanges,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct ReleaseChanges {
+    pub added: Vec<String>,
+    pub updated: Vec<String>,
+    pub removed: Vec<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct KnowledgePromotion {
+    pub id: String,
+    pub space_id: String,
+    pub text: String,
+    pub status: String,
+    #[serde(default)]
+    pub reason: Option<String>,
+    #[serde(default)]
+    pub evidence: Vec<KnowledgeEvidence>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct KnowledgeEvidence {
+    pub content: String,
+    pub provenance: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct HandoffSummary {
+    pub id: String,
+    pub recipient: String,
+    pub author: String,
+    pub content: String,
 }
 
 /// A bot working in the Space now: in a chat, or in one of its files.
@@ -357,6 +444,8 @@ pub struct FileBody {
     pub truncated: bool,
     #[serde(default)]
     pub content: Option<String>,
+    #[serde(default)]
+    pub knowledge_revision: Option<String>,
     /// The version a save names as `expectedModifiedAt`, so it never overwrites a newer one.
     #[serde(default)]
     pub modified_at: Option<String>,
@@ -717,9 +806,15 @@ pub struct SpacesData {
     pub selected: Option<String>,
     pub trees: std::collections::HashMap<String, Load<SpaceTree, TreeError>>,
     pub results: std::collections::HashMap<String, Load<Vec<SpaceResult>>>,
+    pub knowledge: std::collections::HashMap<String, Load<Vec<KnowledgePage>>>,
+    pub shared_knowledge: Load<Vec<KnowledgePage>>,
+    pub releases: std::collections::HashMap<String, Load<ReleaseHistory>>,
+    pub knowledge_promotions: Load<Vec<KnowledgePromotion>>,
+    pub handoffs: std::collections::HashMap<String, Load<Vec<HandoffSummary>>>,
     pub presence: std::collections::HashMap<String, Vec<SpacePresence>>,
     /// The last failed action on the Space screen (create, import, move, delete).
     pub action_error: Option<String>,
+    pub action_notice: Option<String>,
     /// Uploads of local files still going to a server on another machine.
     pub sending: usize,
 }
@@ -962,7 +1057,7 @@ pub fn tags_as_text(content: &str) -> std::borrow::Cow<'_, str> {
 }
 
 /// Decodes `%XX` escapes; `None` when one is malformed or the result is not UTF-8.
-fn percent_decode(text: &str) -> Option<String> {
+pub(crate) fn percent_decode(text: &str) -> Option<String> {
     let bytes = text.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;

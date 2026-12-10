@@ -6,8 +6,8 @@ use uuid::Uuid;
 
 use rushdino_common::{AppError, Result};
 
-/// How a dream ended. `Deferred` left semantic changes for when evaluation is available;
-/// `Interrupted` was running when the server stopped.
+/// How a dream ended. A run-wide constraint such as its spend budget can defer a dream.
+/// An individual evaluation waiting for retry can belong to a completed dream.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DreamStatus {
     Completed,
@@ -102,6 +102,15 @@ pub(crate) async fn set_trace(pool: &SqlitePool, id: &str, trace_id: &str) -> Re
         .execute(pool)
         .await?;
     Ok(())
+}
+
+/// Tokens already recorded by all stages, including individual model judgments.
+pub(super) async fn spent(pool: &SqlitePool, id: &str) -> Result<u64> {
+    let tokens: i64 = sqlx::query_scalar("SELECT tokens FROM dream_runs WHERE id=?1")
+        .bind(id)
+        .fetch_one(pool)
+        .await?;
+    Ok(u64::try_from(tokens).unwrap_or(0))
 }
 
 /// Adds to the dream's counters, in the transaction that wrote what they count.

@@ -66,12 +66,6 @@ pub async fn create_agent_for_caller(
     if let Some(skills) = caps.skill_manager {
         validate_capabilities(skills, input.skills.as_deref())?;
     }
-    let unset = |v: &Option<String>| v.as_deref().is_none_or(|s| s.trim().is_empty());
-    if unset(&input.model) && unset(&input.model_tier) {
-        if let Some(provider) = caps.provider {
-            input.model = Some(crate::model_choice::default_bot_model(provider).to_owned());
-        }
-    }
     persist_teammate_async(manager, input).await
 }
 
@@ -213,13 +207,7 @@ fn build_teammate_template(
             }
             (!trimmed.is_empty()).then(|| trimmed.to_owned())
         }
-        None => match &existing {
-            Some(prev) => prev.model.clone(),
-            None if !is_main && model_tier.is_none() => {
-                Some(rushdino_providers::catalog::DEFAULT_MAIN_MODEL.to_owned())
-            }
-            None => None,
-        },
+        None => existing.as_ref().and_then(|prev| prev.model.clone()),
     };
     let profile_id = match input.profile_id.as_deref() {
         Some(raw) => {

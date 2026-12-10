@@ -12,12 +12,12 @@
 //! - the dream's model calls are not traced with purpose `dreaming`;
 //! - a dream killed mid-extraction, or one past its token budget, extracts the same turn
 //!   twice when it resumes, or loses the turns it never reached;
-//! - a dream that cannot reach Jev advances its checkpoint, so the turns it skipped are lost;
+//! - an unavailable extraction loses a turn or blocks later feedback;
 //! - a tool call a stopped server left running hides every later failed tool.
 //!
 //! Writes `$CARGO_TARGET_TMPDIR/dreaming_gather.json`, `dreaming_resume.json` and
 //! `dreaming_stale_tool.json`.
-use std::{sync::atomic::Ordering, time::Duration};
+use std::time::Duration;
 
 use serde_json::{json, Value};
 
@@ -173,6 +173,23 @@ async fn a_dream_extracts_observations_from_feedback_turns_by_speaker() {
         .unwrap_or_else(|| panic!("no failed tool in {observations:#?}"));
     assert_eq!(failed["provenance"], "system", "{failed}");
     assert_eq!(failed["kind"], "trace", "{failed}");
+    let anchor = failed["evidence"]["messageId"]
+        .as_str()
+        .expect("tool request in history");
+    let tool_call = failed["evidence"]["toolCallId"]
+        .as_str()
+        .expect("failed call");
+    let pool = open_db(home.path()).await;
+    let matches_call: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM messages m, json_each(m.tool_calls) call \
+         WHERE m.id=?1 AND m.role='assistant' AND json_extract(call.value,'$.id')=?2)",
+    )
+    .bind(anchor)
+    .bind(tool_call)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(matches_call, "{failed}");
     assert!(
         failed["content"].as_str().unwrap().contains("read"),
         "{failed}"
@@ -254,11 +271,6 @@ async fn an_interrupted_dream_resumes_without_duplicates() {
         .await;
     assert_eq!(interrupted["status"], "interrupted", "{interrupted}");
 
-    env.jev.down.store(true, Ordering::SeqCst);
-    let deferred = env.dream().await;
-    assert_eq!(deferred["status"], "deferred", "{deferred}");
-    env.jev.down.store(false, Ordering::SeqCst);
-
     env.say("Actually, follow the third rule", "Done.").await;
     env.say("Actually, follow the fourth rule", "Done.").await;
     let budgeted = env.dream().await;
@@ -274,7 +286,7 @@ async fn an_interrupted_dream_resumes_without_duplicates() {
     assert_eq!(env.dream().await["status"], "skipped");
 
     let mut contents: Vec<String> = Vec::new();
-    for run in [&interrupted, &deferred, &budgeted, &rest] {
+    for run in [&interrupted, &budgeted, &rest] {
         contents.extend(
             env.observations(run)
                 .await
@@ -292,8 +304,61 @@ async fn an_interrupted_dream_resumes_without_duplicates() {
     assert_eq!(rest["observations"], 1, "{rest}");
     write_artifact(
         "dreaming_resume.json",
-        &json!({"interrupted": interrupted, "deferred": deferred, "budgeted": budgeted, "rest": rest}),
+        &json!({"interrupted": interrupted, "budgeted": budgeted, "rest": rest}),
     );
+}
+
+#[tokio::test]
+async fn invalid_extraction_retries_after_restart_without_blocking_later_feedback() {
+    let home = tempfile::tempdir().expect("temp home");
+    let mut env = DreamEnv::start(home.path(), |_| {}).await;
+    select_follow_ups_with(&env, "Actually");
+    env.respond_with(|body| {
+        if !is_stage(body, "extract") {
+            return None;
+        }
+        let (label, follow_up) = labeled_lines(body)
+            .into_iter()
+            .rfind(|(label, _)| label.starts_with('u'))?;
+        if follow_up.contains("first rule") {
+            return Some("invalid JSON".into());
+        }
+        follow_up.contains("second rule").then(|| {
+            json!({"observations": [{"source": label, "content": "Second rule."}]}).to_string()
+        })
+    });
+    env.say("Draft the plan", "Drafted.").await;
+    env.say("Actually, follow the first rule", "Done.").await;
+    env.say("Actually, follow the second rule", "Done.").await;
+    let first = env.dream().await;
+    assert_eq!(first["status"], "completed", "{first}");
+    let observations = env.observations(&first).await;
+    assert!(
+        observations.iter().any(|o| o["content"] == "Second rule."),
+        "{observations:#?}"
+    );
+    assert!(observations.iter().all(|o| o["content"] != "First rule."));
+
+    env.restart(home.path()).await;
+    extract_follow_up(
+        &env,
+        &[
+            ("first rule", "First rule."),
+            ("second rule", "Second rule."),
+        ],
+    );
+    let retry = env.dream().await;
+    assert_eq!(retry["status"], "completed", "{retry}");
+    let observations = env.observations(&retry).await;
+    assert_eq!(
+        observations
+            .iter()
+            .filter(|o| o["content"] == "First rule.")
+            .count(),
+        1,
+        "{observations:#?}"
+    );
+    assert!(observations.iter().all(|o| o["content"] != "Second rule."));
 }
 
 #[tokio::test]

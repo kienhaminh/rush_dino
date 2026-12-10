@@ -27,7 +27,7 @@ pub enum AgentsAction {
     },
     /// Persist a new or edited teammate on this machine
     Create(Box<CreateAgentArgs>),
-    /// Update an existing bot (rename, edit prompt, skills, model, or settings)
+    /// Update an existing bot's name, prompt, skills, model, or settings
     #[command(aliases = ["edit", "rename"])]
     Update(Box<UpdateAgentArgs>),
     /// Assign work to a named teammate

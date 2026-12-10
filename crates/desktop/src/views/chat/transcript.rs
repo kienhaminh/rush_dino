@@ -959,8 +959,7 @@ pub fn render_transcript_area(
         let active_conversation_id = app_state.active_conversation_id.clone();
         let developer_mode = app_state.developer_mode;
         let bot_options = build_bot_options(&app_state.agents);
-        let active_bot =
-            active_bot_option(&bot_options, app_state.active_bot_id.as_deref()).clone();
+        let active_bot = active_bot_option(&bot_options, app_state.active_bot_id.as_deref());
         let active_agent = app_state
             .agents
             .iter()

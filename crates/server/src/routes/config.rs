@@ -7,8 +7,18 @@ use crate::{config_service, state::AppState};
 
 pub type ConfigPatchBody = Map<String, Value>;
 
-pub async fn get_config(State(state): State<AppState>) -> Result<Json<Value>> {
-    Ok(Json(config_service::read_config(&state)?))
+pub async fn get_config(
+    State(state): State<AppState>,
+) -> Result<impl axum::response::IntoResponse> {
+    let home = state
+        .config_path()
+        .parent()
+        .unwrap_or(std::path::Path::new("."));
+    let identity = rushdino_common::server_lifetime::home_id(home)?;
+    Ok((
+        [("x-rushdino-home-id", identity)],
+        Json(config_service::read_config(&state)?),
+    ))
 }
 
 /// PATCH /api/config — deep-merge the JSON body into the current config and save.

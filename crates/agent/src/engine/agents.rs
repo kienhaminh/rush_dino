@@ -92,7 +92,7 @@ impl super::AgentEngine {
 
     pub async fn persist_teammate(
         &self,
-        mut input: crate::team_ops::PersistTeammateInput,
+        input: crate::team_ops::PersistTeammateInput,
     ) -> Result<AgentTemplate> {
         let slug = crate::team_ops::normalize_agent_name(&input.name);
         let is_main = slug == crate::agent_manager::MAIN_BOT_ID;
@@ -106,10 +106,6 @@ impl super::AgentEngine {
             .as_deref()
             .or_else(|| existing.as_ref().and_then(|agent| agent.skills.as_deref()));
         crate::team_ops::validate_capabilities(&self.skill_manager, skills)?;
-        let unset = |v: &Option<String>| v.as_deref().is_none_or(|s| s.trim().is_empty());
-        if existing.is_none() && !is_main && unset(&input.model) && unset(&input.model_tier) {
-            input.model = Some(crate::model_choice::default_bot_model(&self.provider).to_owned());
-        }
         let greet = existing.is_none() && !is_main && input.greet != Some(false);
         let saved = crate::team_ops::persist_teammate_async(&self.agent_manager, input).await?;
         if greet {
@@ -159,6 +155,41 @@ impl super::AgentEngine {
         .await
     }
 
+    /// Admit one retriable operator assignment with a durable receipt.
+    pub async fn assign_work_to_agent_once(
+        &self,
+        input: crate::team_ops::AssignWorkInput,
+        request_id: &str,
+    ) -> Result<crate::team_ops::AssignmentRecord> {
+        if request_id.trim().is_empty() || request_id.len() > 256 {
+            return Err(rushdino_common::AppError::Validation(
+                "invalid requestId".into(),
+            ));
+        }
+        let agent_id = crate::team_ops::normalize_agent_name(&input.agent_id);
+        let message = input.message.trim();
+        if let Some(record) = self
+            .message_store
+            .operator_assignment_receipt(request_id, &agent_id, message)
+            .await?
+        {
+            return Ok(record);
+        }
+        let selected = self.background.selected_profile().await?;
+        crate::team_ops::assign_work_with_root(
+            &self.agent_manager,
+            &self.message_store,
+            &self.conversation,
+            input,
+            &selected.profile_id,
+            selected.provider.model(),
+            None,
+            None,
+            Some(request_id),
+        )
+        .await
+    }
+
     /// Queue a paired Telegram operator's direct message on its own peer inbox lane.
     pub async fn assign_telegram_dm_to_agent(
         &self,
@@ -188,6 +219,7 @@ impl super::AgentEngine {
             selected.provider.model(),
             None,
             Some(root_conversation_id),
+            None,
         )
         .await
     }

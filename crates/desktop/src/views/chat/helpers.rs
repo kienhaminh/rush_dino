@@ -287,16 +287,19 @@ pub fn build_bot_options(agents: &[AgentSummary]) -> Vec<BotOption> {
     options
 }
 
-pub fn active_bot_option<'a>(
-    options: &'a [BotOption],
-    active_bot_id: Option<&str>,
-) -> &'a BotOption {
-    if let Some(id) = active_bot_id
-        && let Some(found) = options.iter().find(|opt| opt.id == id)
-    {
-        return found;
-    }
-    &options[0]
+pub fn active_bot_option(options: &[BotOption], active_bot_id: Option<&str>) -> BotOption {
+    let id = active_bot_id.unwrap_or("main");
+    options
+        .iter()
+        .find(|bot| bot.id == id)
+        .cloned()
+        .unwrap_or_else(|| BotOption {
+            // The selected chat survives a cold offline start, before its roster arrives.
+            id: id.to_owned(),
+            name: id.to_owned(),
+            description: String::new(),
+            is_main: id == "main",
+        })
 }
 
 pub fn format_day_label_with_today(timestamp: Option<&str>, today: NaiveDate) -> Option<String> {

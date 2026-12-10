@@ -37,8 +37,7 @@ pub const SERVER_BINARY_NAME: &str = if cfg!(windows) {
 /// Opts the launched server into watching its stdin as the desktop's lifeline.
 const PARENT_LIFELINE_ENV: &str = "RUSHDINO_PARENT_LIFELINE";
 
-/// Supervises the `rushdino` server process (`rushdino start --foreground`) or connects to
-/// an externally managed server when `RUSHDINO_URL` is set.
+/// Connects to a user service or remote server, or supervises an app-bound fallback process.
 #[derive(Debug)]
 pub struct BackendProcess {
     pub base_url: String,
@@ -67,7 +66,7 @@ impl BackendProcess {
         let base_url = base_url.trim().trim_end_matches('/').to_owned();
         let health = Self::wait_until_remote_healthy(&base_url).await?;
         check_server_compat(&health, credential.is_device()).map_err(|err| anyhow::anyhow!(err))?;
-        Self::verify_remote_auth(&base_url, &credential).await?;
+        Self::verify_remote_auth(&base_url, &credential, None).await?;
         Ok((
             Self {
                 base_url,
@@ -78,14 +77,73 @@ impl BackendProcess {
         ))
     }
 
-    /// Spawns a managed `rushdino start --foreground` child process on a free API port.
+    /// Connects to the local user service, falling back to an app-bound child if unavailable.
     pub async fn start() -> Result<(Self, HealthResponse)> {
         let bin = Self::resolve_server_binary()?;
+        if let Some(service) = Self::start_user_service(&bin).await? {
+            return Ok(service);
+        }
+        Self::start_app_bound(&bin).await
+    }
+
+    /// The CLI serializes service registration and returns the local endpoint and operator
+    /// credential over a private pipe. A service that answers but fails authentication is an
+    /// error, never a reason to start another server against the same data.
+    async fn start_user_service(bin: &Path) -> Result<Option<(Self, HealthResponse)>> {
+        let mut command = tokio::process::Command::new(bin);
+        command
+            .arg("desktop-service")
+            .env_remove("RUSHDINO_HOST")
+            .env_remove("RUSHDINO_PORT")
+            .env_remove("RUSH_DINO_API_SECRET")
+            .stdin(Stdio::null())
+            .kill_on_drop(true);
+        let output = tokio::time::timeout(Duration::from_secs(30), command.output())
+            .await
+            .context("local service startup timed out; check the service before retrying")?
+            .context("failed to start local service helper")?;
+        if !output.status.success() {
+            bail!(
+                "Could not verify local service startup. Close older RushDino servers and update the bundled server, then retry."
+            );
+        }
+        let line = output
+            .stdout
+            .split(|byte| *byte == b'\n')
+            .rev()
+            .find(|line| !line.is_empty())
+            .context("local service helper returned no connection details")?;
+        let reply: ServiceReply = serde_json::from_slice(line)
+            .context("local service helper returned invalid connection details")?;
+        let details = match reply {
+            ServiceReply::Blocked { blocked_reason } => bail!("{blocked_reason}"),
+            ServiceReply::Unavailable { unavailable: true } => return Ok(None),
+            ServiceReply::Unavailable { unavailable: false } => {
+                bail!("Invalid local service status.")
+            }
+            ServiceReply::Connection(details) => details,
+        };
+        let credential =
+            Credential::operator_hex(&details.secret_hex).map_err(|err| anyhow::anyhow!(err))?;
+        let health = Self::wait_until_remote_healthy(&details.base_url).await?;
+        check_server_compat(&health, false).map_err(|err| anyhow::anyhow!(err))?;
+        Self::verify_remote_auth(&details.base_url, &credential, Some(&details.home_id)).await?;
+        Ok(Some((
+            Self {
+                base_url: details.base_url,
+                credential,
+                child: None,
+            },
+            health,
+        )))
+    }
+
+    pub async fn start_app_bound(bin: &Path) -> Result<(Self, HealthResponse)> {
         let port = Self::free_port()?;
         let base_url = format!("http://127.0.0.1:{port}");
         let secret_hex = Signer::random_secret_hex();
 
-        let mut cmd = Self::server_command(&bin, port, &secret_hex);
+        let mut cmd = Self::server_command(bin, port, &secret_hex);
         let mut child = cmd
             .spawn()
             .with_context(|| format!("failed to spawn rushdino binary at {}", bin.display()))?;
@@ -214,7 +272,11 @@ impl BackendProcess {
         bail!("{last_err}")
     }
 
-    async fn verify_remote_auth(base_url: &str, credential: &Credential) -> Result<()> {
+    async fn verify_remote_auth(
+        base_url: &str,
+        credential: &Credential,
+        expected_home: Option<&str>,
+    ) -> Result<()> {
         let client = shared_http_client();
         let auth = credential.authorization("GET", "/api/config", b"");
         let resp = client
@@ -229,6 +291,17 @@ impl BackendProcess {
 
         let status = resp.status();
         if status.is_success() {
+            if let Some(expected) = expected_home {
+                let actual = resp
+                    .headers()
+                    .get("x-rushdino-home-id")
+                    .and_then(|value| value.to_str().ok());
+                if actual != Some(expected) {
+                    bail!(
+                        "The local service is using a different or unverified data directory. Stop it before connecting this desktop."
+                    );
+                }
+            }
             return Ok(());
         }
         let body = resp.text().await.unwrap_or_default();
@@ -343,6 +416,21 @@ impl BackendProcess {
     }
 }
 
+#[derive(serde::Deserialize)]
+struct ServiceConnection {
+    base_url: String,
+    secret_hex: String,
+    home_id: String,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(untagged)]
+enum ServiceReply {
+    Blocked { blocked_reason: String },
+    Unavailable { unavailable: bool },
+    Connection(ServiceConnection),
+}
+
 /// Refuses a server that needs a newer desktop, and a server from before device keys when this
 /// desktop signs with one.
 pub fn check_server_compat(health: &HealthResponse, uses_device_key: bool) -> Result<(), String> {
@@ -443,4 +531,86 @@ fn read_stderr_tail(buf: Option<&Arc<Mutex<String>>>) -> String {
     buf.and_then(|b| b.lock().ok())
         .map(|g| g.clone())
         .unwrap_or_default()
+}
+
+#[cfg(all(test, unix))]
+mod service_tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    #[tokio::test]
+    async fn unavailable_service_requests_app_bound_fallback() {
+        let dir =
+            std::env::temp_dir().join(format!("rushdino-service-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&dir).unwrap();
+        let bin = dir.join("rushdino");
+        std::fs::write(&bin, "#!/bin/sh\nprintf '%s\\n' '{\"unavailable\":true}'\n").unwrap();
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(
+            BackendProcess::start_user_service(&bin)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn ambiguous_service_never_requests_fallback() {
+        let dir =
+            std::env::temp_dir().join(format!("rushdino-service-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&dir).unwrap();
+        let bin = dir.join("rushdino");
+        std::fs::write(
+            &bin,
+            "#!/bin/sh\nprintf '%s\\n' '{\"blocked_reason\":\"Close older servers\"}'\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let error = BackendProcess::start_user_service(&bin).await.unwrap_err();
+        assert!(error.to_string().contains("Close older servers"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn local_service_requires_authenticated_matching_home() {
+        for (actual_home, accepted) in [("same", true), ("other", false)] {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let addr = listener.local_addr().unwrap();
+            let server = tokio::spawn(async move {
+                for index in 0..2 {
+                    let (mut stream, _) = listener.accept().await.unwrap();
+                    let mut request = [0; 8192];
+                    let n = stream.read(&mut request).await.unwrap();
+                    let request = String::from_utf8_lossy(&request[..n]);
+                    let (body, header) = if index == 0 {
+                        (r#"{"status":"ok"}"#, String::new())
+                    } else {
+                        assert!(request.to_ascii_lowercase().contains("authorization:"));
+                        ("{}", format!("x-rushdino-home-id: {actual_home}\r\n"))
+                    };
+                    let response = format!(
+                        "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\n{header}content-length: {}\r\nconnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                    stream.write_all(response.as_bytes()).await.unwrap();
+                }
+            });
+            let dir = std::env::temp_dir()
+                .join(format!("rushdino-service-test-{}", uuid::Uuid::new_v4()));
+            std::fs::create_dir(&dir).unwrap();
+            let bin = dir.join("rushdino");
+            let details = serde_json::json!({ "base_url": format!("http://{addr}"), "secret_hex": "00", "home_id": "same" });
+            std::fs::write(&bin, format!("#!/bin/sh\nprintf '%s\\n' '{}'\n", details)).unwrap();
+            std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o700)).unwrap();
+            let result = BackendProcess::start_user_service(&bin).await;
+            assert_eq!(result.is_ok(), accepted);
+            if let Ok(Some((mut process, _))) = result {
+                process.stop();
+            }
+            server.await.unwrap();
+            std::fs::remove_dir_all(dir).unwrap();
+        }
+    }
 }

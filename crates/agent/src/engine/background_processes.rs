@@ -70,18 +70,20 @@ impl ProcessLauncher {
             return self
                 .safety
                 .maintenance
-                .admit(|| {
-                    self.processes.start(Launch {
-                        command,
-                        cwd,
-                        env: Vec::new(),
-                        name: request.name,
-                        lifetime,
-                        idle_timeout,
-                        owner: None,
-                        tracer: self.tracer.clone(),
-                        guard_home: None,
-                    })
+                .admit_async(|| async {
+                    self.processes
+                        .start_durable(Launch {
+                            command,
+                            cwd,
+                            env: Vec::new(),
+                            name: request.name,
+                            lifetime,
+                            idle_timeout,
+                            owner: None,
+                            tracer: self.tracer.clone(),
+                            guard_home: None,
+                        })
+                        .await
                 })
                 .await;
         };
@@ -108,18 +110,20 @@ impl ProcessLauncher {
         let launch = self.broker.prepare_shell(&shell).await?;
         self.safety
             .maintenance
-            .admit(|| {
-                self.processes.start(Launch {
-                    command,
-                    cwd: launch.cwd,
-                    env: launch.env,
-                    name: request.name,
-                    lifetime,
-                    idle_timeout,
-                    owner: Some(caller.clone()),
-                    tracer: self.tracer.clone(),
-                    guard_home: Some(self.home.clone()),
-                })
+            .admit_async(|| async {
+                self.processes
+                    .start_durable(Launch {
+                        command,
+                        cwd: launch.cwd,
+                        env: launch.env,
+                        name: request.name,
+                        lifetime,
+                        idle_timeout,
+                        owner: Some(caller.clone()),
+                        tracer: self.tracer.clone(),
+                        guard_home: Some(self.home.clone()),
+                    })
+                    .await
             })
             .await
     }

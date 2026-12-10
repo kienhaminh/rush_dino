@@ -42,6 +42,7 @@ mod claims;
 mod golden_suite;
 mod harness;
 mod judge;
+mod knowledge_retrieval;
 mod oauth;
 mod scenarios;
 mod skill_ablation;

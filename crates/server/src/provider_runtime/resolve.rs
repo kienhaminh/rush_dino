@@ -7,8 +7,10 @@ use rushdino_common::{
 
 use super::{
     config::{provider_config_from_profile_with_cache, TokenSourceCache},
+    subscription_models::{SubscriptionModelsCache, SubscriptionModelsOutcome},
     ResolvedRuntimeProvider,
 };
+use rushdino_providers::types::ProviderConfig;
 
 use rushdino_providers::catalog::DEFAULT_ANTHROPIC_MODEL;
 pub(crate) use rushdino_providers::catalog::DEFAULT_MAIN_MODEL;
@@ -41,107 +43,219 @@ pub(crate) async fn resolve_default_provider_with_deps(
     credentials_path: &Path,
     deps: ProviderResolveDeps<'_>,
 ) -> Result<ResolvedRuntimeProvider> {
-    let saved_profile = config
+    if let Some(choice) = &config.chat_model_choice {
+        if let Some(saved) = config.profiles.iter().find(|p| p.id == choice.profile_id) {
+            // Preserve explicit refusals for unsupported authentication and endpoints.
+            saved.require_usable()?;
+        }
+        if choice.profile_id == "cli:opencode" {
+            return crate::cli_providers::resolve_cli_provider(
+                config,
+                deps.cli_providers,
+                &choice.profile_id,
+                None,
+            )
+            .await;
+        }
+    }
+    match select_subscription(config, credentials, credentials_path, deps, true).await {
+        Ok(resolved) => Ok(resolved),
+        Err(no_subscription) => {
+            // A locally configured OpenCode CLI can still bootstrap the foreground engine.
+            crate::cli_providers::resolve_cli_provider(
+                config,
+                deps.cli_providers,
+                "cli:opencode",
+                None,
+            )
+            .await
+            .map_err(|_| no_subscription)
+        }
+    }
+}
+
+const SUBSCRIPTION_CLIS: [&str; 3] = ["cli:codex", "cli:claude", "cli:antigravity"];
+
+/// Inherited connections prefer the selected subscription, then other signed-in
+/// providers in the existing OpenAI-first order. Each candidate supplies its own model.
+pub(crate) async fn resolve_available_subscription(
+    config: &AppConfig,
+    credentials: &CredentialsConfig,
+    credentials_path: &Path,
+    deps: ProviderResolveDeps<'_>,
+) -> Result<ResolvedRuntimeProvider> {
+    select_subscription(config, credentials, credentials_path, deps, false).await
+}
+
+async fn select_subscription(
+    config: &AppConfig,
+    credentials: &CredentialsConfig,
+    credentials_path: &Path,
+    deps: ProviderResolveDeps<'_>,
+    allow_offline_bootstrap: bool,
+) -> Result<ResolvedRuntimeProvider> {
+    let saved = config
         .chat_model_choice
         .as_ref()
         .map(|choice| choice.profile_id.as_str());
-    if let Some(cli_id) = saved_profile.filter(|id| rushdino_common::config::is_cli_profile_id(id))
-    {
-        return crate::cli_providers::resolve_cli_provider(
-            config,
-            deps.cli_providers,
-            cli_id,
-            None,
-        )
-        .await;
-    }
-    if let Some(saved) = config.profiles.iter().find(|profile| {
-        Some(profile.id.as_str()) == saved_profile && profile.provider_kind == Provider::OpenAI
-    }) {
-        // A saved API-key choice fails; it never falls through to another account.
-        saved.require_usable()?;
-        if saved.is_test_mock() {
-            return Ok(ResolvedRuntimeProvider {
-                profile_id: saved.id.clone(),
-                provider_kind: Provider::OpenAI,
-                provider_config: provider_config_from_profile_with_cache(
-                    config,
-                    credentials,
-                    credentials_path,
-                    deps.token_sources,
-                    saved,
-                    DEFAULT_MAIN_MODEL,
-                )
-                .await?,
-            });
-        }
-        if !is_official_openai_endpoint(saved.base_url.as_deref()) {
-            return Err(AppError::Provider(format!(
-                "Custom OpenAI provider '{}' cannot run the default model",
-                saved.name
-            )));
-        }
-    }
-    let profiles = config
-        .profiles
-        .iter()
-        .filter(|profile| Some(profile.id.as_str()) == saved_profile)
-        .chain(
-            config
-                .profiles
-                .iter()
-                .filter(|profile| Some(profile.id.as_str()) != saved_profile),
-        );
-    for profile in profiles {
-        // A test build's loopback mock stands in for an official sign-in account.
-        if profile.provider_kind != Provider::OpenAI
-            || !(is_official_openai_endpoint(profile.base_url.as_deref()) || profile.is_test_mock())
-        {
-            continue;
-        }
-        match provider_config_from_profile_with_cache(
+    let eligible =
+        |p: &ProviderProfile| p.auth_method == AuthMethod::OAuth && p.provider_kind.signs_in_only();
+    let saved = saved.filter(|id| {
+        SUBSCRIPTION_CLIS.contains(id) || config.profiles.iter().any(|p| p.id == *id && eligible(p))
+    });
+    let oauth = config.profiles.iter().filter(|p| eligible(p));
+    let candidates = oauth
+        .clone()
+        .filter(|p| p.provider_kind == Provider::OpenAI)
+        .chain(oauth.filter(|p| p.provider_kind == Provider::Anthropic))
+        .map(|p| p.id.as_str())
+        .chain(SUBSCRIPTION_CLIS)
+        .filter(|id| Some(*id) != saved);
+    let mut bootstrap = None;
+    for profile_id in saved.into_iter().chain(candidates) {
+        match discover_profile(
             config,
             credentials,
             credentials_path,
-            deps.token_sources,
-            profile,
-            DEFAULT_MAIN_MODEL,
+            deps,
+            profile_id,
+            None,
+            true,
         )
         .await
         {
-            Ok(provider_config) => {
-                return Ok(ResolvedRuntimeProvider {
-                    profile_id: profile.id.clone(),
-                    provider_kind: Provider::OpenAI,
-                    provider_config,
-                })
+            Ok(ProfileChoice::Available(choice)) => return Ok(choice),
+            Ok(ProfileChoice::BootstrapOnly(choice)) => {
+                if allow_offline_bootstrap && bootstrap.is_none() {
+                    bootstrap = Some(choice);
+                }
             }
-            Err(error) => {
-                tracing::info!(profile_id = %profile.id, %error, "OpenAI profile unavailable; trying the next")
-            }
+            Err(error) => tracing::debug!(profile_id, %error, "subscription unavailable"),
         }
     }
-    if let Some(resolved) = first_signed_in(
+    bootstrap.ok_or_else(|| AppError::Provider("Connect an OpenAI provider, an Anthropic subscription or a signed-in local CLI to use an available model".into()))
+}
+
+enum ProfileChoice {
+    Available(ResolvedRuntimeProvider),
+    /// A valid credential can start the foreground engine when its catalog is offline.
+    /// Dreaming needs advertised models and rechecks the connection on its next pass.
+    BootstrapOnly(ResolvedRuntimeProvider),
+}
+
+/// Resolve a bot's model on the same account. Gateways keep their explicit selection.
+pub(crate) async fn resolve_available_profile(
+    config: &AppConfig,
+    credentials: &CredentialsConfig,
+    credentials_path: &Path,
+    deps: ProviderResolveDeps<'_>,
+    profile_id: &str,
+    preferred: Option<&str>,
+    inherited_account: bool,
+) -> Result<ResolvedRuntimeProvider> {
+    match discover_profile(
+        config,
+        credentials,
+        credentials_path,
+        deps,
+        profile_id,
+        preferred,
+        inherited_account,
+    )
+    .await?
+    {
+        ProfileChoice::Available(choice) => Ok(choice),
+        ProfileChoice::BootstrapOnly(_) => Err(AppError::Provider(format!(
+            "Model list unavailable for '{profile_id}'"
+        ))),
+    }
+}
+
+async fn discover_profile(
+    config: &AppConfig,
+    credentials: &CredentialsConfig,
+    credentials_path: &Path,
+    deps: ProviderResolveDeps<'_>,
+    profile_id: &str,
+    preferred: Option<&str>,
+    inherited_account: bool,
+) -> Result<ProfileChoice> {
+    if rushdino_common::config::is_cli_profile_id(profile_id) {
+        return crate::cli_providers::resolve_available_cli_model(
+            config,
+            deps.cli_providers,
+            profile_id,
+            preferred.or_else(|| config.chat_model_for(profile_id)),
+            inherited_account,
+        )
+        .await
+        .map(ProfileChoice::Available);
+    }
+    let (profile, catalog) = crate::provider_profiles::load_profile_catalog(config, profile_id)?;
+    let listed = |id: &str| catalog.iter().any(|entry| entry.id == id);
+    let preferred = preferred.map(str::trim).filter(|id| !id.is_empty());
+    if profile.auth_method != AuthMethod::OAuth || !profile.provider_kind.signs_in_only() {
+        return resolve_selected_provider_with_deps(
+            config,
+            credentials,
+            credentials_path,
+            deps,
+            profile_id,
+            preferred.or_else(|| config.chat_model_for(profile_id)),
+        )
+        .await
+        .map(ProfileChoice::Available);
+    }
+    let canonical = match profile.provider_kind {
+        Provider::OpenAI => DEFAULT_MAIN_MODEL,
+        Provider::Anthropic => DEFAULT_ANTHROPIC_MODEL,
+        _ => unreachable!(),
+    };
+    let bootstrap_model = preferred
+        .filter(|id| listed(id) || profile.is_test_mock())
+        .or_else(|| config.chat_model_for(profile_id).filter(|id| listed(id)))
+        .or_else(|| listed(canonical).then_some(canonical))
+        .or_else(|| catalog.first().map(|entry| entry.id.as_str()))
+        .ok_or_else(|| AppError::Provider(format!("No available model for '{profile_id}'")))?;
+    let mut resolved = resolve_profile(
         config,
         credentials,
         credentials_path,
         deps.token_sources,
-        Provider::OpenAI,
-        Some(DEFAULT_MAIN_MODEL),
-        None,
+        profile_id,
+        Some(bootstrap_model),
     )
-    .await
-    {
-        return Ok(resolved);
+    .await?;
+    let (token, model) = match &mut resolved.provider_config {
+        ProviderConfig::OpenAI { auth, model, .. } => (auth.oauth_token().await?, model),
+        ProviderConfig::Anthropic { auth, model, .. } => (auth.oauth_token().await?, model),
+        _ => unreachable!(),
+    };
+    let local;
+    let catalogs = match deps.token_sources {
+        Some(cache) => &cache.model_lists,
+        None => {
+            local = SubscriptionModelsCache::default();
+            &local
+        }
+    };
+    match catalogs.models(&profile, &token).await? {
+        SubscriptionModelsOutcome::Available(models) => {
+            *model = preferred
+                .into_iter()
+                .chain(config.chat_model_for(profile_id))
+                .find_map(|id| models.iter().find(|m| *m == id))
+                .or_else(|| models.first())
+                .ok_or_else(|| {
+                    AppError::Provider(format!("No available model for '{profile_id}'"))
+                })?
+                .clone();
+            Ok(ProfileChoice::Available(resolved))
+        }
+        SubscriptionModelsOutcome::Unsupported(_) | SubscriptionModelsOutcome::Offline => {
+            Ok(ProfileChoice::BootstrapOnly(resolved))
+        }
     }
-    if let Some(resolved) =
-        crate::cli_providers::resolve_first_ready_cli(config, deps.cli_providers).await
-    {
-        return Ok(resolved);
-    }
-    Err(AppError::Provider(
-        "Connect an OpenAI provider or sign in to a local CLI to use the default model".to_owned(),
-    ))
 }
 
 #[cfg(test)]
@@ -281,60 +395,4 @@ fn require_profile<'a>(config: &'a AppConfig, profile_id: &str) -> Result<&'a Pr
         .iter()
         .find(|profile| profile.id == profile_id)
         .ok_or_else(|| AppError::Provider(format!("provider '{}' does not exist", profile_id)))
-}
-
-/// Whether an OpenAI `base_url` names the official endpoint, as the default model requires.
-fn is_official_openai_endpoint(base_url: Option<&str>) -> bool {
-    base_url
-        .map(str::trim)
-        .filter(|url| !url.is_empty())
-        .is_none_or(|url| {
-            url.trim_end_matches('/')
-                .eq_ignore_ascii_case("https://api.openai.com/v1")
-        })
-}
-
-/// The first signed-in `kind` account with a Main chat model (its own, else `saved_model`),
-/// running `model` or that one: what the default model when no profile qualifies falls to. API-key
-/// profiles are never used.
-async fn first_signed_in(
-    config: &AppConfig,
-    credentials: &CredentialsConfig,
-    credentials_path: &Path,
-    token_sources: Option<&TokenSourceCache>,
-    kind: Provider,
-    model: Option<&str>,
-    saved_model: Option<&str>,
-) -> Option<ResolvedRuntimeProvider> {
-    for profile in &config.profiles {
-        if profile.provider_kind != kind || profile.auth_method != AuthMethod::OAuth {
-            continue;
-        }
-        let Some(chosen) = config.chat_model_for(&profile.id).or(saved_model) else {
-            continue;
-        };
-        let model = model.unwrap_or(chosen);
-        match provider_config_from_profile_with_cache(
-            config,
-            credentials,
-            credentials_path,
-            token_sources,
-            profile,
-            model,
-        )
-        .await
-        {
-            Ok(provider_config) => {
-                return Some(ResolvedRuntimeProvider {
-                    profile_id: profile.id.clone(),
-                    provider_kind: kind,
-                    provider_config,
-                })
-            }
-            Err(error) => {
-                tracing::info!(profile_id = %profile.id, %error, "signed-in profile unavailable; trying the next")
-            }
-        }
-    }
-    None
 }

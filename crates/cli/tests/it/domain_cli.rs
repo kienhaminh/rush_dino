@@ -75,6 +75,19 @@ fn run(home: &Path, args: &[String], stdin: Option<String>) -> Call {
 }
 
 #[tokio::test]
+async fn agent_create_and_update_reject_per_bot_tool_lists() {
+    let home = tempfile::tempdir().unwrap();
+    for args in [
+        &["agent", "create", "--name", "probe", "--tools", "read"][..],
+        &["agent", "update", "probe", "--tools", "read"][..],
+    ] {
+        let rejected = rushdino(home.path(), args, None).await;
+        assert_eq!(rejected.code, 2, "{args:?}: {}", rejected.stderr);
+        assert!(rejected.stderr.contains("--tools"), "{}", rejected.stderr);
+    }
+}
+
+#[tokio::test]
 async fn domain_commands_drive_skills_config_and_runs() {
     let home = tempfile::tempdir().expect("temp home");
     let home = home.path();

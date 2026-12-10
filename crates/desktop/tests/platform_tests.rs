@@ -473,7 +473,9 @@ fn backend_starts_and_fetches_live_endpoints_with_a_retired_web_section() {
         let mut attempts = 0;
         let (mut backend, health) = loop {
             attempts += 1;
-            match BackendProcess::start().await {
+            // Exercise the app-owned fallback directly: this test must never install a native
+            // service on the host running the test suite.
+            match BackendProcess::start_app_bound(&server_bin).await {
                 Ok(started) => break started,
                 Err(err)
                     if attempts < 3 && format!("{err:#}").contains("Address already in use") =>

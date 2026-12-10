@@ -148,10 +148,338 @@ impl AppState {
         if self.spaces.selected.as_deref() != Some(id) {
             self.spaces.selected = Some(id.to_owned());
             self.spaces.action_error = None;
+            self.spaces.action_notice = None;
             self.load_space_tree(id, cx);
+            self.load_space_handoffs(id, cx);
             self.refresh_space_activity(cx);
             cx.notify();
         }
+    }
+
+    pub fn load_space_handoffs(&mut self, id: &str, cx: &mut Context<Self>) {
+        let Some(api) = self.api.clone() else { return };
+        let id = id.to_owned();
+        self.spaces.handoffs.insert(id.clone(), Load::Loading);
+        self.spawn_tokio(
+            cx,
+            {
+                let id = id.clone();
+                async move { api.space_handoffs(&id).await }
+            },
+            move |state, result, _| {
+                state.spaces.handoffs.insert(
+                    id,
+                    match result {
+                        Ok(items) => Load::Ready(items),
+                        Err(err) => Load::Failed(message(err)),
+                    },
+                );
+            },
+        );
+    }
+
+    pub fn open_handoff_history(&mut self, id: String, cx: &mut Context<Self>) {
+        let Some(api) = self.api.clone() else { return };
+        self.spawn_tokio(
+            cx,
+            async move { api.handoff_history(&id).await },
+            |state, result, cx| {
+                match result {
+                    Ok(value) => {
+                        let content = value
+                            .get("history")
+                            .and_then(|v| v.as_array())
+                            .map(|rows| {
+                                rows.iter()
+                                    .map(|row| {
+                                        format!(
+                                            "{} · {}\n{}",
+                                            row["author"].as_str().unwrap_or(""),
+                                            row["created_at"].as_str().unwrap_or(""),
+                                            row["content"].as_str().unwrap_or("")
+                                        )
+                                    })
+                                    .collect::<Vec<_>>()
+                                    .join("\n\n---\n\n")
+                            })
+                            .unwrap_or_default();
+                        crate::views::revision_view::open_text(
+                            "Handoff history".into(),
+                            content,
+                            cx,
+                        );
+                    }
+                    Err(err) => state.spaces.action_error = Some(message(err)),
+                }
+                cx.notify();
+            },
+        );
+    }
+
+    pub fn load_space_knowledge(&mut self, id: &str, cx: &mut Context<Self>) {
+        let Some(api) = self.api.clone() else { return };
+        let id = id.to_owned();
+        self.spaces.knowledge.insert(id.clone(), Load::Loading);
+        self.spawn_tokio(
+            cx,
+            {
+                let id = id.clone();
+                async move { api.space_knowledge(&id).await }
+            },
+            move |state, result, _| {
+                state.spaces.knowledge.insert(
+                    id,
+                    match result {
+                        Ok(items) => Load::Ready(items),
+                        Err(err) => Load::Failed(message(err)),
+                    },
+                );
+            },
+        );
+    }
+
+    pub fn open_knowledge_revision(
+        &mut self,
+        id: String,
+        path: String,
+        revision: String,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_knowledge_in_release(id, path, revision, None, cx);
+    }
+
+    pub(crate) fn open_knowledge_in_release(
+        &mut self,
+        id: String,
+        path: String,
+        revision: String,
+        release: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(api) = self.api.clone() else { return };
+        self.spawn_tokio(
+            cx,
+            async move { api.open_knowledge(&id, &path, &revision).await },
+            move |state, result, cx| {
+                match result {
+                    Ok(mut page) => {
+                        page.release = release;
+                        crate::views::revision_view::open_knowledge(page, cx)
+                    }
+                    Err(err) => state.spaces.action_error = Some(message(err)),
+                }
+                cx.notify();
+            },
+        );
+    }
+
+    pub fn load_shared_knowledge(&mut self, cx: &mut Context<Self>) {
+        let Some(api) = self.api.clone() else { return };
+        self.spaces.shared_knowledge = Load::Loading;
+        self.spawn_tokio(
+            cx,
+            async move { api.shared_knowledge().await },
+            |state, result, _| {
+                state.spaces.shared_knowledge = match result {
+                    Ok(pages) => Load::Ready(pages),
+                    Err(err) => Load::Failed(message(err)),
+                };
+            },
+        );
+    }
+
+    pub fn export_knowledge_bundle(
+        &mut self,
+        id: String,
+        target: std::path::PathBuf,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(api) = self.api.clone() else { return };
+        self.spaces.action_error = None;
+        self.spaces.action_notice = None;
+        self.spawn_tokio(
+            cx,
+            async move { api.export_knowledge_bundle(&id, &target).await },
+            |state, result, cx| {
+                match result {
+                    Ok(0) => state.spaces.action_notice = Some("Knowledge bundle saved.".into()),
+                    Ok(count) => {
+                        state.spaces.action_notice = Some(format!(
+                            "Knowledge bundle saved; {count} source references were omitted."
+                        ))
+                    }
+                    Err(err) => state.spaces.action_error = Some(message(err)),
+                }
+                cx.notify();
+            },
+        );
+    }
+
+    pub fn import_knowledge_bundle(&mut self, path: std::path::PathBuf, cx: &mut Context<Self>) {
+        let Some(api) = self.api.clone() else { return };
+        self.spaces.action_error = None;
+        self.spaces.action_notice = None;
+        self.spawn_tokio(
+            cx,
+            async move { api.import_knowledge_bundle(&path).await },
+            |state, result, cx| {
+                match result {
+                    Ok(_) => {
+                        state.spaces.action_notice =
+                            Some("Knowledge bundle imported into a new Space.".into());
+                        state.refresh_spaces(cx);
+                    }
+                    Err(err) => state.spaces.action_error = Some(message(err)),
+                }
+                cx.notify();
+            },
+        );
+    }
+
+    pub fn create_knowledge(
+        &mut self,
+        id: String,
+        path: String,
+        title: String,
+        cx: &mut Context<Self>,
+    ) {
+        if title.trim().is_empty() || !path.ends_with(".md") {
+            self.spaces.action_error =
+                Some("Enter a title and a Markdown file path ending in .md.".into());
+            cx.notify();
+            return;
+        }
+        let Some(api) = self.api.clone() else { return };
+        let quoted = serde_json::to_string(title.trim()).unwrap_or_default();
+        let content = format!(
+            "---\ntype: note\ntitle: {quoted}\nstatus: draft\n---\n\n# {}\n",
+            title.trim()
+        );
+        let space = id.clone();
+        self.spawn_tokio(
+            cx,
+            async move { api.create_knowledge(&id, &path, &content).await },
+            move |state, result, cx| {
+                match result {
+                    Ok(page) => {
+                        state.spaces.action_error = None;
+                        state.load_space_knowledge(&space, cx);
+                        state.load_space_tree(&space, cx);
+                        state.open_file_window(&space, &page.path, cx);
+                    }
+                    Err(err) => state.spaces.action_error = Some(message(err)),
+                }
+                cx.notify();
+            },
+        );
+    }
+
+    pub fn load_knowledge_promotions(&mut self, cx: &mut Context<Self>) {
+        let Some(api) = self.api.clone() else { return };
+        self.spaces.knowledge_promotions = Load::Loading;
+        self.spawn_tokio(
+            cx,
+            async move { api.knowledge_promotions().await },
+            |state, result, _| {
+                state.spaces.knowledge_promotions = match result {
+                    Ok(items) => Load::Ready(items),
+                    Err(err) => Load::Failed(message(err)),
+                };
+            },
+        );
+    }
+
+    pub fn knowledge_promotion_action(
+        &mut self,
+        id: String,
+        action: &'static str,
+        reason: String,
+        cx: &mut Context<Self>,
+    ) {
+        if action != "apply" && reason.trim().is_empty() {
+            self.spaces.action_error = Some("Enter a reason before rejecting or undoing.".into());
+            cx.notify();
+            return;
+        }
+        let Some(api) = self.api.clone() else { return };
+        self.spaces.action_error = None;
+        self.spawn_tokio(
+            cx,
+            async move { api.knowledge_promotion_action(&id, action, &reason).await },
+            |state, result, cx| {
+                match result {
+                    Ok(_) => {
+                        state.load_knowledge_promotions(cx);
+                        state.load_shared_knowledge(cx);
+                    }
+                    Err(err) => state.spaces.action_error = Some(message(err)),
+                }
+                cx.notify();
+            },
+        );
+    }
+
+    pub fn unshare_knowledge(&mut self, id: String, path: String, cx: &mut Context<Self>) {
+        let Some(api) = self.api.clone() else { return };
+        self.spawn_tokio(
+            cx,
+            async move { api.unshare_knowledge(&id, &path).await },
+            |state, result, cx| {
+                match result {
+                    Ok(_) => state.load_shared_knowledge(cx),
+                    Err(err) => state.spaces.action_error = Some(message(err)),
+                }
+                cx.notify();
+            },
+        );
+    }
+
+    pub fn verify_knowledge(
+        &mut self,
+        id: String,
+        path: String,
+        revision: String,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(api) = self.api.clone() else { return };
+        let space = id.clone();
+        self.spawn_tokio(
+            cx,
+            async move { api.verify_knowledge(&id, &path, &revision).await },
+            move |state, result, cx| {
+                match result {
+                    Ok(_) => {
+                        state.spaces.action_notice = Some("Revision verified.".into());
+                        state.spaces.action_error = None;
+                        state.load_space_knowledge(&space, cx);
+                    }
+                    Err(err) => state.spaces.action_error = Some(message(err)),
+                }
+                cx.notify();
+            },
+        );
+    }
+
+    pub fn share_knowledge(
+        &mut self,
+        id: String,
+        path: String,
+        revision: String,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(api) = self.api.clone() else { return };
+        self.spawn_tokio(
+            cx,
+            async move { api.share_knowledge(&id, &path, &revision).await },
+            |state, result, cx| {
+                if let Err(err) = result {
+                    state.spaces.action_error = Some(message(err));
+                } else {
+                    state.load_shared_knowledge(cx);
+                }
+                cx.notify();
+            },
+        );
     }
 
     pub fn create_space(&mut self, name: String, cx: &mut Context<Self>) {
@@ -227,21 +555,22 @@ impl AppState {
     }
 
     /// Runs one tree edit on a Space, then rereads its tree; `then` runs after a success.
-    fn space_edit<F>(
+    fn space_edit<F, T>(
         &mut self,
         space_id: &str,
         cx: &mut Context<Self>,
         edit: F,
-        then: impl FnOnce(&mut Self, &mut Context<Self>) + 'static,
+        then: impl FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
     ) where
-        F: std::future::Future<Output = Result<serde_json::Value, ApiError>> + Send + 'static,
+        F: std::future::Future<Output = Result<T, ApiError>> + Send + 'static,
+        T: Send + 'static,
     {
         let id = space_id.to_owned();
         self.spawn_tokio(cx, edit, move |state, result, cx| {
             match result {
-                Ok(_) => {
+                Ok(entry) => {
                     state.spaces.action_error = None;
-                    then(state, cx);
+                    then(state, entry, cx);
                 }
                 Err(err) => state.spaces.action_error = Some(message(err)),
             }
@@ -264,7 +593,7 @@ impl AppState {
             space_id,
             cx,
             async move { api.space_new_folder(&id, &parent, &name).await },
-            |_, _| {},
+            |_, _, _| {},
         );
     }
 
@@ -301,11 +630,23 @@ impl AppState {
             let (id, parent, name) = (id.clone(), parent.clone(), name.clone());
             async move { api.space_new_file(&id, &parent, &name, kind).await }
         };
-        self.space_edit(space_id, cx, edit, move |state, cx| {
+        self.space_edit(space_id, cx, edit, move |state, _, cx| {
             if kind != NewFileKind::File {
                 state.open_file_window(&id, &join_path(&parent, &name), cx);
             }
         });
+    }
+
+    pub fn space_markdown_copy(&mut self, space_id: &str, path: String, cx: &mut Context<Self>) {
+        let Some(api) = self.api.clone() else { return };
+        let id = space_id.to_owned();
+        let target = id.clone();
+        self.space_edit(
+            space_id,
+            cx,
+            async move { api.space_markdown_copy(&id, &path).await },
+            move |state, entry, cx| state.open_file_window(&target, &entry.path, cx),
+        );
     }
 
     pub fn space_import(
@@ -346,7 +687,7 @@ impl AppState {
             space_id,
             cx,
             async move { api.space_import(&id, &parent, sources).await },
-            |_, _| {},
+            |_, _, _| {},
         );
     }
 
@@ -359,7 +700,7 @@ impl AppState {
             space_id,
             cx,
             async move { api.space_delete_entry(&id, &path).await },
-            |_, _| {},
+            |_, _, _| {},
         );
     }
 }

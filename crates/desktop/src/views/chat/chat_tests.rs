@@ -146,6 +146,14 @@ fn builds_bot_options_with_main_first() {
 }
 
 #[test]
+fn offline_transcript_keeps_the_peer_selected_for_the_restored_draft() {
+    let bot = active_bot_option(&build_bot_options(&[]), Some("draft-peer"));
+    assert_eq!(bot.id, "draft-peer");
+    assert_eq!(bot.name, "draft-peer");
+    assert!(!bot.is_main);
+}
+
+#[test]
 fn markdown_fallback_uses_rich_content_then_fallback_text_then_content() {
     let mut msg = make_msg("m1", ChatRole::Assistant, "plain content");
     msg.rich_content = Some(RichContent {
@@ -400,7 +408,7 @@ fn transcript_plan_sync_preserves_viewport_anchor_on_prepend_and_remeasures_stre
     };
 
     let options = build_bot_options(&[]);
-    let main_bot = active_bot_option(&options, None);
+    let main_bot = &active_bot_option(&options, None);
     let history = vec![
         make_msg("u1", ChatRole::User, "first"),
         make_msg("a1", ChatRole::Assistant, "reply 1"),
@@ -485,7 +493,7 @@ fn transcript_plan_precomputes_shared_string_markdown_and_surfaces_server_older_
     use crate::views::chat::transcript::{TranscriptRow, build_transcript_plan_with_older};
 
     let options = build_bot_options(&[]);
-    let main_bot = active_bot_option(&options, None);
+    let main_bot = &active_bot_option(&options, None);
     let long_markdown = "**world** with enough length to allocate a heap-backed SharedString";
     let history = vec![
         make_msg("u1", ChatRole::User, "hello"),
@@ -537,7 +545,7 @@ fn a_reply_shows_once_and_hides_the_status_row_until_the_next_tool() {
     use crate::views::chat::transcript::{TranscriptRow, build_transcript_plan_with_older};
 
     let options = build_bot_options(&[]);
-    let main_bot = active_bot_option(&options, None);
+    let main_bot = &active_bot_option(&options, None);
     let mut run = ConversationRun {
         id: "r1".to_owned(),
         state: "running".to_owned(),
@@ -647,7 +655,7 @@ fn transcript_shows_a_bot_started_turn_as_a_message_from_note() {
     use crate::views::chat::transcript::{TranscriptRow, build_transcript_plan};
 
     let options = build_bot_options(&[]);
-    let main_bot = active_bot_option(&options, None);
+    let main_bot = &active_bot_option(&options, None);
     let history = vec![
         make_msg("u1", ChatRole::User, "check the diff"),
         make_msg("a1", ChatRole::Assistant, "Asked Architect."),
@@ -732,7 +740,7 @@ fn a_team_room_card_follows_the_answer_that_opened_it_and_its_steps_stay_quiet()
     use crate::views::chat::transcript::{TranscriptRow, build_transcript_plan_with_older};
 
     let options = build_bot_options(&[]);
-    let main_bot = active_bot_option(&options, None);
+    let main_bot = &active_bot_option(&options, None);
     let at = |msg: ChatMessage, time: &str| ChatMessage {
         created_at: Some(time.to_owned()),
         ..msg

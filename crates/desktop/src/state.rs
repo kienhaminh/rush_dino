@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use gpui::{Context, Window};
 use serde::{Deserialize, Serialize};
@@ -20,6 +20,7 @@ use crate::models::{
     SystemCapabilitiesResponse, TeamMessage, board_open_task,
 };
 use crate::theme::{AppearancePreference, apply_appearance};
+use crate::views::composer::ComposerMessage;
 
 #[path = "state_moves.rs"]
 mod moves;
@@ -89,10 +90,85 @@ pub struct ActiveServerInfo {
     pub from_env: bool,
 }
 
+/// Non-secret identity of the selected server, stable across client reconnects.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct ServerIdentity {
+    profile_id: Option<String>,
+    kind: ServerKind,
+    endpoint: Option<String>,
+}
+
+impl ServerIdentity {
+    fn chat_draft_scope(&self, conversation: &str, peer: Option<&str>) -> String {
+        let (kind, id) = peer.map_or(("conversation", conversation), |id| ("peer", id));
+        serde_json::to_string(&(self, kind, id)).expect("chat identity serializes")
+    }
+
+    pub(crate) fn file_draft_scope(&self, space: &str, path: &str) -> String {
+        serde_json::to_string(&(self, "space-file", space, path)).expect("file identity serializes")
+    }
+    pub(crate) fn draft_scope_for_target(
+        &self,
+        target: &crate::client::source_drafts::DraftTarget,
+    ) -> String {
+        use crate::client::source_drafts::DraftTarget;
+        match target {
+            DraftTarget::Chat {
+                conversation, peer, ..
+            } => self.chat_draft_scope(conversation, peer.as_deref()),
+            DraftTarget::Space { space_id, path, .. } => self.file_draft_scope(space_id, path),
+        }
+    }
+}
+
+impl ActiveServerInfo {
+    fn identity(&self) -> ServerIdentity {
+        ServerIdentity {
+            profile_id: self.profile_id.clone(),
+            kind: self.kind,
+            endpoint: if self.kind == ServerKind::Local && !self.from_env {
+                None
+            } else {
+                self.api_url.clone()
+            },
+        }
+    }
+}
+
+#[cfg(test)]
+mod source_identity_tests {
+    use super::*;
+
+    #[test]
+    fn saved_server_identity_survives_reconnect_but_rejects_another_server() {
+        let mut server = ActiveServerInfo {
+            profile_id: Some("server-a".into()),
+            name: "Server".into(),
+            kind: ServerKind::Remote,
+            api_url: Some("https://one.example".into()),
+            from_env: false,
+        };
+        let original = server.identity();
+        server.name = "Renamed".into();
+        assert_eq!(original, server.identity());
+        server.profile_id = Some("server-b".into());
+        assert_ne!(original, server.identity());
+        server.profile_id = Some("server-a".into());
+        server.api_url = Some("https://two.example".into());
+        assert_ne!(original, server.identity());
+        server.kind = ServerKind::Local;
+        server.api_url = None;
+        let local = server.identity();
+        server.api_url = Some("http://127.0.0.1:1234".into());
+        assert_eq!(local, server.identity());
+    }
+}
+
 /// Shared GPUI application state entity bridging a Tokio runtime to GPUI views.
 pub struct AppState {
     runtime: Arc<tokio::runtime::Runtime>,
-    backend: Arc<Mutex<Option<BackendProcess>>>,
+    backend: Option<BackendProcess>,
+    composer_session: Option<crate::client::composer_drafts::ComposerDraftSession>,
     feed: Option<Arc<ConversationFeed>>,
 
     pub active_section: NavSection,
@@ -104,6 +180,12 @@ pub struct AppState {
     pub active_server: Option<ActiveServerInfo>,
     /// Chat messages whose attachments are still going up to a server elsewhere.
     pub sending_files: usize,
+    pub attachments_queued: bool,
+    attachments_revision: u64,
+    staging_drafts: HashSet<String>,
+    delivery_running: bool,
+    delivery_timer_pending: bool,
+    delivery_requested: bool,
     pub local_binary_available: bool,
     pub show_server_connect: bool,
     /// The operator picked a saved server in this run (pairing, Switch server), so a
@@ -242,40 +324,204 @@ impl AppState {
             .is_some_and(|server| server.kind == ServerKind::Remote)
     }
 
-    /// Sends local files to the server's uploads folder first, then the message naming them
-    /// by their paths there.
-    pub fn send_message_with_files(
+    pub(crate) fn server_identity(&self) -> Option<ServerIdentity> {
+        self.active_server.as_ref().map(ActiveServerInfo::identity)
+    }
+
+    pub(crate) fn chat_draft_scope(&self) -> Option<String> {
+        self.composer_session.as_ref()?;
+        Some(self.server_identity()?.chat_draft_scope(
+            &self.active_conversation_id,
+            self.active_peer_bot_id().as_deref(),
+        ))
+    }
+
+    /// Drive the real chat attachment path from an isolated native fixture.
+    #[cfg(feature = "visual-snapshot")]
+    pub fn fixture_chat_draft_scope(&self) -> Option<String> {
+        self.chat_draft_scope()
+    }
+
+    #[cfg(feature = "visual-snapshot")]
+    pub fn fixture_send_with_files(
         &mut self,
-        text: String,
-        files: Vec<std::path::PathBuf>,
+        message: ComposerMessage,
+        done: impl FnOnce(&mut Self, bool, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
     ) {
-        let Some(api) = self.api.clone() else {
+        self.send_message_with_files(message, done, cx);
+    }
+
+    pub(crate) fn file_draft_scope(&self, space: &str, path: &str) -> Option<String> {
+        self.composer_session.as_ref()?;
+        Some(self.server_identity()?.file_draft_scope(space, path))
+    }
+
+    /// Stage a draft before any network request. The composer may clear only after staging.
+    pub(crate) fn send_message_with_files(
+        &mut self,
+        message: ComposerMessage,
+        done: impl FnOnce(&mut Self, bool, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        let steering = self
+            .conversation_state
+            .as_ref()
+            .and_then(|s| s.active_run.as_ref())
+            .filter(|r| r.is_active())
+            .map(|r| ChatSteering::new(&r.id));
+        let target = crate::client::source_drafts::DraftTarget::Chat {
+            conversation: self.active_conversation_id.clone(),
+            peer: self.active_peer_bot_id(),
+            run_id: steering.as_ref().map(|s| s.run_id.clone()),
+            steering_request_id: steering.map(|s| s.request_id),
+        };
+        self.stage_attachment_draft(message, target, done, cx);
+    }
+
+    pub(crate) fn stage_attachment_draft(
+        &mut self,
+        message: ComposerMessage,
+        target: crate::client::source_drafts::DraftTarget,
+        done: impl FnOnce(&mut Self, bool, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(server) = self.server_identity() else {
+            self.last_error = Some("Choose a server before sending attachments.".into());
+            done(self, false, cx);
             return;
         };
-        self.sending_files += 1;
-        cx.notify();
+        if let Some((scope, _)) = &message.draft
+            && scope != &server.draft_scope_for_target(&target)
+        {
+            self.last_error = Some("Open the original chat to send this draft.".into());
+            done(self, false, cx);
+            return;
+        }
+        let files = message.attachment_paths();
+        let draft_id = message.request_id;
+        if !self.staging_drafts.insert(draft_id.clone()) {
+            done(self, false, cx);
+            return;
+        }
+        let server = serde_json::to_string(&server).expect("server identity serializes");
+        let staged_id = draft_id.clone();
+        let staging = crate::client::staging::begin();
         self.spawn_tokio(
             cx,
             async move {
-                api.upload(crate::client::uploads::UploadTarget::Chat, files)
-                    .await
+                tokio::task::spawn_blocking(move || {
+                    let _staging = staging;
+                    crate::client::source_drafts::DraftStore::default().create_or_load(
+                        &staged_id,
+                        &server,
+                        target,
+                        &message.text,
+                        &files,
+                    )?;
+                    // Quit can tear down the composer before its foreground callback runs.
+                    // Retire only the submitted edit, after the outbox owns its own files.
+                    if let Some((scope, draft)) = &message.draft
+                        && let Err(err) =
+                            crate::client::composer_drafts::ComposerDraftStore::default()
+                                .clear_if_matches(scope, draft)
+                    {
+                        log::warn!("Could not retire submitted composer draft: {err}");
+                    }
+                    Ok::<(), anyhow::Error>(())
+                })
+                .await
+                .map_err(|e| e.to_string())?
+                .map_err(|e| e.to_string())
             },
             move |state, result, cx| {
-                state.sending_files = state.sending_files.saturating_sub(1);
+                state.staging_drafts.remove(&draft_id);
                 match result {
-                    Ok(paths) => {
-                        state.send_message(crate::views::composer::attached_text(&text, &paths), cx)
+                    Ok(_) => {
+                        state.attachments_queued = true;
+                        state.attachments_revision = state.attachments_revision.wrapping_add(1);
+                        done(state, true, cx);
+                        state.deliver_attachment_drafts(cx);
                     }
                     Err(err) => {
-                        state.last_error =
-                            Some(format!("Could not send the attachments: {}", err.message));
+                        state.last_error = Some(format!("Could not save attachments: {err}"));
+                        done(state, false, cx);
                     }
                 }
-                cx.notify();
             },
         );
     }
+
+    fn deliver_attachment_drafts(&mut self, cx: &mut Context<Self>) {
+        if self.delivery_running {
+            self.delivery_requested = true;
+            return;
+        }
+        let (Some(api), Some(server)) = (self.api.clone(), self.server_identity()) else {
+            return;
+        };
+        let server_identity = server.clone();
+        let server = serde_json::to_string(&server).expect("server identity serializes");
+        let remote = self.server_is_remote();
+        self.delivery_running = true;
+        self.spawn_tokio(
+            cx,
+            async move {
+                crate::client::context_sources::deliver_pending(
+                    api,
+                    server,
+                    remote,
+                    crate::client::source_drafts::DraftStore::default(),
+                )
+                .await
+            },
+            move |state, result, cx| {
+                state.delivery_running = false;
+                if state.server_identity().as_ref() != Some(&server_identity) {
+                    state.delivery_requested = false;
+                    state.deliver_attachment_drafts(cx);
+                    return;
+                }
+                let retry = result.is_err();
+                match result {
+                    Ok(sent) => {
+                        state.attachments_queued = state.delivery_requested;
+                        state.attachments_revision = state.attachments_revision.wrapping_add(1);
+                        if sent > 0 {
+                            state.last_error = None;
+                            state.refresh_all(cx);
+                            if let Some(feed) = state.feed.clone() {
+                                state.runtime.spawn(async move {
+                                    feed.refresh().await;
+                                });
+                            }
+                        }
+                    }
+                    Err(err) => {
+                        state.last_error =
+                            Some(format!("Attachments saved; retrying delivery: {err}"))
+                    }
+                }
+                if state.delivery_requested {
+                    state.delivery_requested = false;
+                    state.deliver_attachment_drafts(cx);
+                } else if retry && !state.delivery_timer_pending {
+                    state.delivery_timer_pending = true;
+                    cx.spawn(async move |this, cx| {
+                        cx.background_executor()
+                            .timer(std::time::Duration::from_secs(5))
+                            .await;
+                        let _ = this.update(cx, |state, cx| {
+                            state.delivery_timer_pending = false;
+                            state.deliver_attachment_drafts(cx);
+                        });
+                    })
+                    .detach();
+                }
+            },
+        );
+    }
+
     pub fn new(cx: &mut Context<Self>) -> Self {
         let mut state = Self::new_idle();
         if let Some(saved) = dev_state::load() {
@@ -296,6 +542,13 @@ impl AppState {
         state.saved_servers = load_saved_servers();
         state.local_binary_available = BackendProcess::resolve_server_binary().is_ok();
         state.boot(cx);
+        match crate::client::composer_drafts::ComposerDraftStore::default().open_session() {
+            Ok(session) => state.composer_session = Some(session),
+            Err(err) => {
+                log::error!("Could not open editable drafts: {err:#}");
+                state.last_error = Some(format!("Can't save unsent drafts on this device: {err}"));
+            }
+        }
         state
     }
 
@@ -326,7 +579,8 @@ impl AppState {
 
         Self {
             runtime: Arc::new(runtime),
-            backend: Arc::new(Mutex::new(None)),
+            backend: None,
+            composer_session: None,
             feed: None,
             active_section: NavSection::Chat,
             active_settings_section: SettingsSectionKind::General,
@@ -335,6 +589,12 @@ impl AppState {
             saved_servers: SavedServers::default(),
             active_server: None,
             sending_files: 0,
+            attachments_queued: false,
+            attachments_revision: 0,
+            staging_drafts: HashSet::new(),
+            delivery_running: false,
+            delivery_timer_pending: false,
+            delivery_requested: false,
             local_binary_available: false,
             show_server_connect: false,
             env_server_released: false,
@@ -424,6 +684,7 @@ impl AppState {
     }
 
     pub fn boot(&mut self, cx: &mut Context<Self>) {
+        let previous_server = self.server_identity();
         enum BootTarget {
             Remote {
                 base_url: String,
@@ -526,9 +787,40 @@ impl AppState {
             return;
         };
 
+        if self.server_identity() != previous_server {
+            self.attachments_queued = false;
+            self.attachments_revision = self.attachments_revision.wrapping_add(1);
+        }
         self.server_status = ServerStatus::Starting;
         self.last_error = None;
-        let backend_slot = Arc::clone(&self.backend);
+        if let Some(identity) = self.server_identity() {
+            let revision = self.attachments_revision;
+            let server = serde_json::to_string(&identity).expect("server identity serializes");
+            self.spawn_tokio(
+                cx,
+                async move {
+                    tokio::task::spawn_blocking(move || {
+                        crate::client::source_drafts::DraftStore::default()
+                            .scan()
+                            .map(|(records, _)| {
+                                records.iter().any(|record| record.server == server)
+                            })
+                            .unwrap_or(false)
+                    })
+                    .await
+                    .unwrap_or(false)
+                },
+                move |state, queued, _| {
+                    if queued
+                        && state.attachments_revision == revision
+                        && state.server_identity().as_ref() == Some(&identity)
+                    {
+                        state.attachments_queued = true;
+                    }
+                },
+            );
+        }
+        let generation = self.connection_generation;
         let secret_store = Arc::clone(&self.secret_store);
 
         self.spawn_tokio(
@@ -568,18 +860,17 @@ impl AppState {
                     process.base_url.clone(),
                     process.credential.clone(),
                 ));
-                let old = backend_slot.lock().ok().and_then(|mut guard| {
-                    let prev = guard.take();
-                    *guard = Some(process);
-                    prev
-                });
-                if let Some(mut old) = old {
-                    let _ = tokio::task::spawn_blocking(move || old.stop()).await;
-                }
-                Ok::<_, anyhow::Error>((api, health))
+                Ok::<_, anyhow::Error>((process, api, health))
             },
-            |state, result, cx| match result {
-                Ok((api, health)) => {
+            move |state, result, cx| match result {
+                // A late connection must never deliver the current profile's drafts.
+                stale if state.connection_generation != generation => {
+                    state.runtime.spawn_blocking(move || drop(stale));
+                }
+                Ok((process, api, health)) => {
+                    if let Some(old) = state.backend.replace(process) {
+                        state.runtime.spawn_blocking(move || drop(old));
+                    }
                     state.connection_generation = state.connection_generation.wrapping_add(1);
                     state.api = Some(api);
                     state.health = Some(health.clone());
@@ -587,6 +878,7 @@ impl AppState {
                     state.last_error = None;
                     state.refresh_all(cx);
                     state.start_feed(cx);
+                    state.deliver_attachment_drafts(cx);
                     state.start_inspector_refresh(cx);
                     state.start_board_refresh(cx);
                 }
@@ -594,6 +886,15 @@ impl AppState {
                     let msg = err.to_string();
                     state.server_status = ServerStatus::Error(msg.clone());
                     state.last_error = Some(msg);
+                    let server = state.server_identity();
+                    cx.spawn(async move |this, cx| {
+                        cx.background_executor().timer(std::time::Duration::from_secs(5)).await;
+                        let _ = this.update(cx, |state, cx| {
+                            if state.server_identity() == server && matches!(state.server_status, ServerStatus::Error(_)) {
+                                state.boot(cx);
+                            }
+                        });
+                    }).detach();
                 }
             },
         );
@@ -696,9 +997,8 @@ impl AppState {
 
     fn reset_server_session_state(&mut self) {
         self.stop_feed();
-        let old_child = self.backend.lock().ok().and_then(|mut guard| guard.take());
-        if let Some(mut child) = old_child {
-            self.runtime.spawn_blocking(move || child.stop());
+        if let Some(old) = self.backend.take() {
+            self.runtime.spawn_blocking(move || drop(old));
         }
         self.connection_generation = self.connection_generation.wrapping_add(1);
         self.api = None;
@@ -1466,11 +1766,15 @@ impl AppState {
     }
 
     pub fn shutdown(&mut self) {
+        if let Some(session) = self.composer_session.take() {
+            crate::client::staging::finish_before_quit();
+            if let Err(err) = session.end_session() {
+                log::warn!("Could not clean up unused draft files: {err}");
+            }
+        }
         self.stop_feed();
         dev_state::flush();
-        if let Ok(mut guard) = self.backend.lock()
-            && let Some(mut child) = guard.take()
-        {
+        if let Some(mut child) = self.backend.take() {
             child.stop();
         }
         if self.server_status.is_ready() {

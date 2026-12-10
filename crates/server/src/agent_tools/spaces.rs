@@ -68,6 +68,10 @@ pub struct SpaceArgs {
     pub summary: Option<String>,
     /// An http(s) link, for a Result that is not a file (save_result)
     pub url: Option<String>,
+    /// Stable unique ID for retrying the same publication.
+    pub operation_id: Option<String>,
+    /// Additional relative paths to publish together as one immutable project.
+    pub manifest_paths: Option<Vec<String>>,
 }
 
 pub struct SpaceTool {
@@ -131,8 +135,10 @@ impl TypedTool for SpaceTool {
          as actual files in the Space for the task. In a Space file chat or its delegated work, omit \
          space_id to use that same Space. In other chats use the requested Space; import_artifact \
          copies an existing file from your workspace or generated documents into it. Call save_result \
-         with the saved relative path so it shows in Results. Link a file in a message as \
-         [name](rushdino://space/<spaceId>/<url-encoded path>) so the operator can open its window."
+         with the saved relative path and a stable unique operation_id so it shows in Results; \
+         use manifest_paths for additional project files. Reuse that ID only to retry the same \
+         publication; use a new ID for a new delivery. Delivered snapshot links are added to the reply. \
+         A working file can be linked as [name](rushdino://space/<spaceId>/<url-encoded path>)."
     }
 
     fn metadata(&self) -> ToolMetadata {
@@ -140,19 +146,29 @@ impl TypedTool for SpaceTool {
     }
 
     async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Self::Output> {
-        if matches!(args.action, SpaceAction::ListSpaces) {
-            return Ok(json!({ "items": self.store.list().await? }));
+        if rushdino_agent::channel_turn::channel_of_context(ctx).is_some() {
+            return Err(AppError::NotFound("Space scope".into()));
         }
-        let id = match args.space_id {
-            None if ctx.workspace_fenced => {
-                let folder = ctx
-                    .workspace_override
-                    .as_deref()
-                    .ok_or_else(|| AppError::Validation("this turn has no Space folder".into()))?;
-                self.store.id_for_folder(folder).await?
-            }
-            id => require_non_empty(id, "space_id")?,
+        let pinned = if ctx.workspace_fenced {
+            let folder = ctx
+                .workspace_override
+                .as_deref()
+                .ok_or_else(|| AppError::NotFound("Space scope".into()))?;
+            Some(self.store.id_for_folder(folder).await?)
+        } else {
+            None
         };
+        if matches!(args.action, SpaceAction::ListSpaces) {
+            let items = match pinned {
+                Some(id) => vec![self.store.get(&id).await?],
+                None => self.store.list().await?,
+            };
+            return Ok(json!({"items":items}));
+        }
+        if matches!((&pinned,&args.space_id),(Some(scope),Some(requested)) if scope!=requested) {
+            return Err(AppError::NotFound("Space scope".into()));
+        }
+        let id = require_non_empty(pinned.or(args.space_id), "space_id")?;
         let bot = ctx.actor_or_main().to_owned();
         match args.action {
             SpaceAction::ListSpaces => unreachable!("handled above"),
@@ -165,7 +181,20 @@ impl TypedTool for SpaceTool {
                 let path = require_non_empty(args.path, "path")?;
                 self.store.canvas(&id, &path).await
             }
-            SpaceAction::ListResults => Ok(json!({ "items": self.store.results(&id).await? })),
+            SpaceAction::ListResults => {
+                // A Space can contain deliveries from several chats. A bot may not enumerate
+                // another conversation's titles, paths, manifests, or provenance.
+                let owner = ctx
+                    .operator_chat_id
+                    .as_deref()
+                    .or_else(|| ctx.root_chat.as_ref().map(|r| r.conversation_id.as_str()))
+                    .or(ctx.conversation_id.as_deref());
+                let items = match owner {
+                    Some(chat) => self.store.matching_results(&id, Some(chat), None).await?,
+                    None => Vec::new(),
+                };
+                Ok(json!({ "items": items }))
+            }
             SpaceAction::ImportArtifact => {
                 self.check_fence(ctx, &id).await?;
                 let source = require_non_empty(args.path, "path")?;
@@ -218,20 +247,62 @@ impl TypedTool for SpaceTool {
             SpaceAction::SaveResult => {
                 self.check_fence(ctx, &id).await?;
                 let title = require_non_empty(args.title, "title")?;
+                let mut paths = args.manifest_paths.unwrap_or_default();
+                if let Some(path) = &args.path {
+                    if !paths.contains(path) {
+                        paths.push(path.clone());
+                    }
+                }
+                let input = NewResult {
+                    title,
+                    path: args.path,
+                    url: args.url,
+                    summary: args.summary.unwrap_or_default(),
+                    bot_id: Some(bot),
+                    conversation_id: ctx
+                        .operator_chat_id
+                        .clone()
+                        .or_else(|| ctx.root_chat.as_ref().map(|r| r.conversation_id.clone()))
+                        .or_else(|| ctx.conversation_id.clone()),
+                };
+                let operation_id = match args.operation_id {
+                    Some(key) => require_non_empty(Some(key), "operation_id")?,
+                    None => {
+                        // Older callers did not provide a publication key. A replay of
+                        // their invocation must resolve to the same receipt.
+                        let call = ctx.tool_call_id.as_deref().ok_or_else(|| {
+                            AppError::Validation(
+                                "provide operation_id outside a tool invocation".into(),
+                            )
+                        })?;
+                        let identity = serde_json::to_vec(&(
+                            &id,
+                            &input.bot_id,
+                            &input.conversation_id,
+                            &ctx.run_id,
+                            call,
+                        ))
+                        .map_err(|e| AppError::Agent(e.to_string()))?;
+                        format!("call-{}", rushdino_common::digest::sha256_hex(identity))
+                    }
+                };
                 let result = self
                     .store
-                    .save_result(
+                    .publish_result(
                         &id,
-                        NewResult {
-                            title,
-                            path: args.path,
-                            url: args.url,
-                            summary: args.summary.unwrap_or_default(),
-                            bot_id: Some(bot),
-                            conversation_id: ctx.conversation_id.clone(),
-                        },
+                        input,
+                        paths,
+                        &operation_id,
+                        ctx.run_id.as_deref(),
+                        ctx.source_reads.snapshot(),
                     )
                     .await?;
+                if let Some(manifest) = &result.manifest {
+                    for entry in manifest {
+                        ctx.source_reads
+                            .record_delivered(&entry.source_id, &entry.path);
+                    }
+                }
                 Ok(json!({ "result": result }))
             }
         }

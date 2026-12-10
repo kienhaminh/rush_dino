@@ -11,6 +11,8 @@ The operator works with RushDino through one conversation with Main. Main answer
 
 ### One conversation
 
+- Main can accept a Board follow-up in a private operator conversation. A scheduled check runs separately from foreground chat. The result reaches the originating chat only when the requested condition is satisfied. An explicit pause, cancellation or change of time invalidates the older check. Chat-created routines also remember their destination. Quiet routine runs retain a receipt without inserting their prompt, progress or empty result into the user chat. Run history includes the execution and trace IDs when available. It shows token counts when the provider reported them for every successful model call and the totals agree. While a quiet run is deciding whether to report, its tools cannot send to users, teammates or channels, ask for input, change a Team Room, dispatch Board work or start a background process. Normal Board edits remain available. A routine that needs explicit outbound actions can run with quiet mode off.
+
 - **Main plus deliberately opened general sessions.** The operator types in one Main conversation; what the operator sees there is those requests and their results. The operator can open a separate general session through the API (`POST /api/conversations` with source `session`). Main may start a turn in it with `rushdino run start --conversation-id`, and only Main among agents lists or opens it. No app screen opens one yet. Paired Telegram DMs accept new messages from Telegram. Other historical user conversations are read-only.
 - **Agent transcripts are execution state,** not conversations the operator joins.
 - **A message sent while Main is busy steers that run.** It is delivered in order at the next safe tool-round boundary. The runtime neither aborts and restarts the turn nor queues another one; completed tool effects and delivered replies stay, and a run cannot finish while an accepted steering message is unread.
@@ -44,6 +46,12 @@ Why: approving every tool call makes the operator an inbox. Runtime guardrails p
 Why: reading the whole transcript on every change grows with the conversation, and a stream that carried the transcript would make recovery depend on every event arriving. A notice plus an idempotent read keeps one source of truth and makes reconnect trivial.
 
 Related: [Harness](tools-and-commands.md#harness), [Workspace](desktop-app.md#workspace), [Fast local chat](../architecture.md#fast-local-chat).
+
+### Context Hub attachments
+
+Desktop file attachments belong to the conversation where they were sent. The server stores immutable byte pieces and their metadata in SQLite. The scoped revision ID incorporates the conversation, filename and content digest. A changed file with the same name gets a new ID. Completed sources survive server restarts. An unfinished upload expires after 24 hours of inactivity when a later upload starts.
+
+The bot reads a revision with `context_source`. It returns bounded byte ranges as UTF-8 or base64, the SHA-256 checksum, a link and the next byte offset. Direct reads check the conversation. Delegated reads check the server's root chat and run. A channel bot can read an explicitly granted revision while processing a message in its assigned channel. Revoking the grant or removing its seat ends that access. Background turns have no attachment access. The run associates successful reads with its final answer, including answers delivered with `send_user`. The saved result links to the original as `rushdino://source/<revision-id>`.
 
 ## Code
 

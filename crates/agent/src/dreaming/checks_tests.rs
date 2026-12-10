@@ -119,8 +119,9 @@ fn claim_scopes_are_structured() {
 }
 
 #[test]
-fn guidance_targets_support_main_and_valid_peer_agents_only() {
+fn guidance_targets_support_main_team_and_valid_peer_agents() {
     assert!(guidance_target_supported(Some("main")));
+    assert!(guidance_target_supported(Some("team")));
     assert_eq!(guidance_agent_id(Some("main")), None);
 
     assert!(guidance_target_supported(Some("agent:writer")));
@@ -139,7 +140,6 @@ fn guidance_targets_support_main_and_valid_peer_agents_only() {
         Some("agent:bad/id"),
         Some("skill:review"),
         Some("tool:bash"),
-        Some("team"),
         Some("user_preferences"),
     ] {
         assert!(!guidance_target_supported(rejected), "{rejected:?}");

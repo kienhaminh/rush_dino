@@ -566,6 +566,87 @@ pub async fn read_file(root: &Path, raw: &str) -> Result<FileContent> {
     .await
 }
 
+/// Stage a coherent group of verified files outside the async executor. RushDino's own
+/// file operations share the read lock; a second pass also catches observed external edits.
+pub async fn stage_snapshot(
+    root: &Path,
+    paths: Vec<String>,
+    max_bytes: u64,
+) -> Result<Vec<(String, std::fs::File, String, u64)>> {
+    use sha2::{Digest, Sha256};
+    use std::io::{Seek, SeekFrom};
+    let root = canonical_root(root)?;
+    let paths = paths
+        .into_iter()
+        .map(|path| clean_path(&path))
+        .collect::<Result<Vec<_>>>()?;
+    blocking(move || {
+        let _guard = FILE_IO.read().unwrap_or_else(|err| err.into_inner());
+        let mut staged = Vec::new();
+        let mut total = 0u64;
+        let mut buffer = vec![0; crate::context_hub::PIECE_MAX];
+        for path in &paths {
+            let target = resolve_inside(&root, path)?;
+            let (mut file, size) =
+                super::safe_fs::open_verified_file_inside(&root, &target, path, true)?;
+            total = total
+                .checked_add(size)
+                .ok_or_else(|| AppError::Validation("Result too large".into()))?;
+            if total > max_bytes {
+                return Err(AppError::Validation(
+                    "Result snapshots are limited to 4 GiB total; publish smaller groups".into(),
+                ));
+            }
+            let mut temp = tempfile::tempfile()?;
+            let mut hash = Sha256::new();
+            let mut seen = 0u64;
+            loop {
+                let n = file.read(&mut buffer)?;
+                if n == 0 {
+                    break;
+                }
+                seen += n as u64;
+                if seen > size {
+                    return Err(AppError::Conflict("file changed during snapshot".into()));
+                }
+                temp.write_all(&buffer[..n])?;
+                hash.update(&buffer[..n]);
+            }
+            if seen != size {
+                return Err(AppError::Conflict("file changed during snapshot".into()));
+            }
+            temp.seek(SeekFrom::Start(0))?;
+            staged.push((path.clone(), temp, hex::encode(hash.finalize()), size));
+        }
+        for (path, _, digest, expected_size) in &staged {
+            let target = resolve_inside(&root, path)?;
+            let (mut file, size) =
+                super::safe_fs::open_verified_file_inside(&root, &target, path, true)?;
+            if size != *expected_size {
+                return Err(AppError::Conflict("file changed during snapshot".into()));
+            }
+            let mut hash = Sha256::new();
+            let mut seen = 0u64;
+            loop {
+                let n = file.read(&mut buffer)?;
+                if n == 0 {
+                    break;
+                }
+                seen += n as u64;
+                if seen > size {
+                    return Err(AppError::Conflict("file changed during snapshot".into()));
+                }
+                hash.update(&buffer[..n]);
+            }
+            if seen != size || hex::encode(hash.finalize()) != *digest {
+                return Err(AppError::Conflict("file changed during snapshot".into()));
+            }
+        }
+        Ok(staged)
+    })
+    .await
+}
+
 /// One file of the Space opened for sending as it is, with its size; the same checks as
 /// [`read_file`], without its cut.
 pub async fn open_raw(root: &Path, raw: &str) -> Result<(std::fs::File, u64)> {
@@ -654,6 +735,106 @@ pub enum Writer {
     /// A bot: an existing file only with the `modifiedAt` of its last read, and never a file
     /// larger than a read returns (the bot saw only its start, so rewriting it would cut it).
     Bot,
+}
+
+/// Atomically compare a full file digest and publish the supplied bytes. An identical existing
+/// file is an idempotent replay, including when the expected revision is absent.
+pub async fn write_cas(
+    root: &Path,
+    raw: &str,
+    content: String,
+    expected: Option<String>,
+) -> Result<(TreeEntry, String)> {
+    use sha2::{Digest, Sha256};
+    if content.len() as u64 > MAX_FILE_BYTES {
+        return Err(AppError::Validation(
+            "a revisioned file is limited to 1 MiB".into(),
+        ));
+    }
+    let root = canonical_root(root)?;
+    let rel = clean_path(raw)?;
+    blocking(move || {
+        let _guard = FILE_IO.write().unwrap_or_else(|err| err.into_inner());
+        let (dir, name) = resolve_parent(&root, &rel)?;
+        let target = dir.join(&name);
+        let existing = match std::fs::symlink_metadata(&target) {
+            Ok(meta) => Some(meta),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => None,
+            Err(err) => return Err(err.into()),
+        };
+        let digest = hex::encode(Sha256::digest(content.as_bytes()));
+        if let Some(meta) = &existing {
+            if !meta.is_file() || meta.len() > MAX_FILE_BYTES {
+                return Err(AppError::Validation(
+                    "existing file is not a readable revisioned file".into(),
+                ));
+            }
+            let (mut file, size) =
+                super::safe_fs::open_verified_file_inside(&root, &target, &rel, true)?;
+            let mut old = Vec::new();
+            std::io::Read::by_ref(&mut file)
+                .take(MAX_FILE_BYTES + 1)
+                .read_to_end(&mut old)?;
+            if size != old.len() as u64 {
+                return Err(AppError::Conflict("file changed while reading".into()));
+            }
+            let old_digest = hex::encode(Sha256::digest(&old));
+            if old != content.as_bytes() && expected.as_deref() != Some(old_digest.as_str()) {
+                return Err(AppError::Conflict("file revision changed".into()));
+            }
+            if old == content.as_bytes() {
+                return Ok((
+                    TreeEntry {
+                        kind: kinds::kind_of_file(&rel),
+                        path: rel,
+                        size: Some(size),
+                        modified_at: modified_at(meta),
+                        child_count: None,
+                        last_editor: None,
+                    },
+                    digest,
+                ));
+            }
+            open_for_write(&root, &dir, &name, false)?;
+        } else if expected.is_some() {
+            return Err(AppError::Conflict("file revision was removed".into()));
+        }
+        let directory = std::fs::File::open(&dir)?;
+        if !super::safe_fs::opened_inside(&directory, &root, true) {
+            return Err(outside(&rel));
+        }
+        let mut staged = tempfile::NamedTempFile::new_in(&dir)?;
+        if !super::safe_fs::opened_inside(staged.as_file(), &root, true) {
+            return Err(outside(&rel));
+        }
+        if let Some(meta) = &existing {
+            staged.as_file().set_permissions(meta.permissions())?;
+        }
+        staged.write_all(content.as_bytes())?;
+        staged.as_file().sync_all()?;
+        if let Some(original) = &existing {
+            let current = std::fs::symlink_metadata(&target)
+                .map_err(|_| AppError::Conflict("file changed while saving".into()))?;
+            if !current.is_file() || !same_file_revision(&current, original) {
+                return Err(AppError::Conflict("file changed while saving".into()));
+            }
+            open_for_write(&root, &dir, &name, false)?;
+        }
+        let file = publish_staged(staged, &directory, &name, existing.is_some())?;
+        let meta = file.metadata()?;
+        Ok((
+            TreeEntry {
+                kind: kinds::kind_of_file(&rel),
+                path: rel,
+                size: Some(meta.len()),
+                modified_at: modified_at(&meta),
+                child_count: None,
+                last_editor: None,
+            },
+            digest,
+        ))
+    })
+    .await
 }
 
 /// Writes `content` to the text file `raw`, creating it if needed. With `expected_modified_at`

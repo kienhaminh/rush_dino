@@ -237,7 +237,7 @@ impl ObservationStore {
                         WHERE sr.conversation_id = json_extract(o.evidence_json, '$.conversationId') \
                           AND sr.bot_id IS NULL \
                      LIMIT 1) AS space_id \
-             FROM observations o \
+             FROM shareable_observations o \
              LEFT JOIN conversations c ON c.id = json_extract(o.evidence_json, '$.conversationId') \
              WHERE o.sequence > COALESCE((SELECT observation_sequence FROM dream_checkpoints WHERE singleton = 1), 0)";
         let mut rows = sqlx::query(sql).fetch(self.pool.as_ref());

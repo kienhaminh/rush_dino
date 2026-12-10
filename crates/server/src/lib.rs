@@ -22,6 +22,8 @@ mod codex_images;
 mod codex_oauth;
 mod config_service;
 mod config_store;
+mod context_admin;
+pub mod context_hub;
 mod conversation_updates;
 mod devices;
 mod dream_schedule;
@@ -35,6 +37,8 @@ mod input_guard;
 pub mod input_request_gate;
 #[cfg(not(feature = "test-support"))]
 mod input_request_gate;
+mod knowledge;
+mod knowledge_bundle;
 mod local_cli;
 mod mcp_connectors;
 mod mcp_manager;
@@ -75,6 +79,7 @@ use std::sync::Arc;
 use sqlx::SqlitePool;
 
 use std::future::IntoFuture;
+use std::net::SocketAddr;
 
 use axum::{middleware as axum_middleware, Router};
 pub use state::AppState;
@@ -178,14 +183,14 @@ async fn build_app_with_endpoint(
 /// Runs the server on the default home. `api_secret` is the operator secret a launching app hands
 /// over (the desktop app's per-launch secret); without it the credentials file's secret is used.
 pub async fn run_server(api_secret: Option<String>) -> Result<()> {
-    run_server_with_state(api_secret, std::convert::identity, |app, _| app).await
+    run_server_with_state(api_secret, std::convert::identity, |app, _, _| app).await
 }
 
 /// Entry point for the integration-test executable, absent from normal builds.
 #[cfg(feature = "test-support")]
 pub async fn run_server_for_tests(
     api_secret: Option<String>,
-    prepare_app: fn(Router, AppState) -> Router,
+    prepare_app: fn(Router, AppState, SocketAddr) -> Router,
 ) -> Result<()> {
     run_server_with_state(
         api_secret,
@@ -198,12 +203,12 @@ pub async fn run_server_for_tests(
 async fn run_server_with_state(
     api_secret: Option<String>,
     prepare_state: fn(AppState) -> AppState,
-    prepare_app: fn(Router, AppState) -> Router,
+    prepare_app: fn(Router, AppState, SocketAddr) -> Router,
 ) -> Result<()> {
     let shutdown = ShutdownRequest::install()?;
-    init::ensure_rushdino_dir()?;
-
     let home = init::default_home_dir();
+    let _home_lock = rushdino_common::server_lifetime::lock_home(&home)?;
+    init::ensure_rushdino_dir_at(&home)?;
     let config_path = home.join("config.toml");
     let credentials_path = home.join("credentials.toml");
     apply_staged_state(&home, &config_path).await?;
@@ -234,16 +239,14 @@ async fn run_server_with_state(
     )
     .await?;
 
-    let app = prepare_app(app, state.clone());
-    tracing::info!(
-        "rushdino server listening on http://{}",
-        listener.local_addr()?
-    );
+    let bound_addr = listener.local_addr()?;
+    let app = prepare_app(app, state.clone(), bound_addr);
+    tracing::info!("rushdino server listening on http://{bound_addr}");
 
     state.start_background_workers().await?;
     let serving = axum::serve(
         listener,
-        app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+        app.into_make_service_with_connect_info::<SocketAddr>(),
     )
     .with_graceful_shutdown(shutdown.clone().requested())
     .into_future();

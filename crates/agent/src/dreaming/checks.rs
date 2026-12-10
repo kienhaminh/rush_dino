@@ -164,7 +164,7 @@ pub(crate) fn guidance_agent_id(target: Option<&str>) -> Option<&str> {
 
 /// Whether the current prompt delivery paths can carry this target in its scope.
 pub(crate) fn guidance_target_supported(target: Option<&str>) -> bool {
-    target == Some(crate::agent_manager::MAIN_BOT_ID) || guidance_agent_id(target).is_some()
+    matches!(target, Some("main" | "team")) || guidance_agent_id(target).is_some()
 }
 
 #[cfg(test)]

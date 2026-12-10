@@ -48,12 +48,14 @@ pub fn render_direct_operator_message(
                 .text_color(rush.on_user_bubble)
                 .text_size(TYPE_BODY)
                 .line_height(relative(1.5))
-                .child(crate::models::spaces::tags_as_text(&content).into_owned()),
+                .child(crate::views::links::operator_source_text(
+                    &crate::models::spaces::tags_as_text(&content),
+                )),
         )
         .into_any_element()
 }
 
-fn render_assistant_markdown_bubble(
+pub(super) fn render_assistant_markdown_bubble(
     element_id: SharedString,
     copy_prefix: SharedString,
     markdown: SharedString,

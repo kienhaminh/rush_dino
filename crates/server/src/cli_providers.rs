@@ -92,9 +92,38 @@ pub(crate) struct CliProvidersCache {
     entries: RwLock<Option<(Instant, ProbeKey, Vec<CliProviderStatus>)>>,
     single_entries: RwLock<HashMap<String, (Instant, ProbeKey, CliProviderStatus)>>,
     refresh_lock: Mutex<()>,
+    claude_supported_models: Mutex<Option<ClaudeModelList>>,
+}
+
+struct ClaudeModelList {
+    observed: Instant,
+    key: ProbeKey,
+    binary: PathBuf,
+    models: Vec<CliModelEntry>,
 }
 
 impl CliProvidersCache {
+    async fn claude_supported_models(
+        &self,
+        probe: &LocalCliProbe,
+        bin: &Path,
+    ) -> Result<Vec<CliModelEntry>> {
+        let key = ProbeKey::from_probe(probe);
+        let mut cache = self.claude_supported_models.lock().await;
+        if let Some(entry) = cache.as_ref() {
+            if entry.observed.elapsed() < PROBE_TTL && entry.key == key && entry.binary == bin {
+                return Ok(entry.models.clone());
+            }
+        }
+        let models = fetch_claude_models(bin, &probe.home).await?;
+        *cache = Some(ClaudeModelList {
+            observed: Instant::now(),
+            key,
+            binary: bin.to_owned(),
+            models: models.clone(),
+        });
+        Ok(models)
+    }
     pub(crate) async fn cached_or_probe(&self, probe: &LocalCliProbe) -> Vec<CliProviderStatus> {
         let key = ProbeKey::from_probe(probe);
         if let Some((observed, cached_key, cached)) = self.entries.read().await.as_ref() {
@@ -141,6 +170,7 @@ impl CliProvidersCache {
     }
 
     pub(crate) async fn force_refresh(&self, probe: &LocalCliProbe) -> Vec<CliProviderStatus> {
+        *self.claude_supported_models.lock().await = None;
         self.refresh(probe, true).await
     }
 
@@ -387,7 +417,8 @@ pub(crate) fn parse_codex_model_list(result: &Value) -> Vec<CliModelEntry> {
     let Some(data) = result.get("data").and_then(Value::as_array) else {
         return Vec::new();
     };
-    data.iter()
+    let mut entries: Vec<_> = data
+        .iter()
         .filter(|m| !m.get("hidden").and_then(Value::as_bool).unwrap_or(false))
         .filter_map(|m| {
             let id = m
@@ -404,9 +435,16 @@ pub(crate) fn parse_codex_model_list(result: &Value) -> Vec<CliModelEntry> {
                 .map(str::trim)
                 .filter(|label| !label.is_empty())
                 .map(str::to_owned);
-            Some(CliModelEntry { id, label })
+            let is_default = m
+                .get("isDefault")
+                .or_else(|| m.get("is_default"))
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            Some((is_default, CliModelEntry { id, label }))
         })
-        .collect()
+        .collect();
+    entries.sort_by_key(|(is_default, _)| !is_default);
+    entries.into_iter().map(|(_, entry)| entry).collect()
 }
 
 async fn codex_app_server_request(
@@ -801,6 +839,42 @@ pub(crate) async fn fetch_claude_quota(
     bin: &Path,
     home: &Path,
 ) -> Result<SubscriptionQuotaSnapshot> {
+    let payload = claude_control_request(bin, home, "get_usage").await?;
+    parse_claude_cli_usage(&payload)
+}
+
+async fn fetch_claude_models(bin: &Path, home: &Path) -> Result<Vec<CliModelEntry>> {
+    let payload = claude_control_request(bin, home, "initialize").await?;
+    let models = payload
+        .get("models")
+        .and_then(Value::as_array)
+        .ok_or_else(|| AppError::Provider("Claude Code did not return supported models".into()))?;
+    let mut entries: Vec<CliModelEntry> = models
+        .iter()
+        .filter_map(|model| {
+            let id = model.get("value")?.as_str()?.trim();
+            if id.is_empty() {
+                return None;
+            }
+            Some(CliModelEntry {
+                id: id.to_owned(),
+                label: model
+                    .get("displayName")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned),
+            })
+        })
+        .collect();
+    entries.sort_by_key(|entry| entry.id != "default");
+    Ok(entries)
+}
+
+async fn claude_control_request(bin: &Path, home: &Path, subtype: &str) -> Result<Value> {
+    let request_id = if subtype == "get_usage" {
+        "rushdino_usage"
+    } else {
+        "rushdino_control"
+    };
     let _permit = probe_semaphore()
         .acquire()
         .await
@@ -835,9 +909,9 @@ pub(crate) async fn fetch_claude_quota(
             &mut stdin,
             &json!({
                 "type": "control_request",
-                "request_id": "rushdino_usage",
+                "request_id": request_id,
                 "request": {
-                    "subtype": "get_usage",
+                    "subtype": subtype,
                     "skip_behaviors": true,
                 }
             }),
@@ -853,13 +927,13 @@ pub(crate) async fn fetch_claude_quota(
             let Some(resp) = val.get("response") else {
                 continue;
             };
-            if resp.get("request_id").and_then(Value::as_str) != Some("rushdino_usage") {
+            if resp.get("request_id").and_then(Value::as_str) != Some(request_id) {
                 continue;
             }
             return Ok(resp.clone());
         }
         Err(AppError::Provider(
-            "Claude Code closed before returning quota usage".into(),
+            "Claude Code closed before returning control response".into(),
         ))
     })
     .await;
@@ -868,16 +942,15 @@ pub(crate) async fn fetch_claude_quota(
     let _ = child.wait().await;
 
     let resp =
-        reply.map_err(|_| AppError::Provider("Claude Code quota request timed out".into()))??;
+        reply.map_err(|_| AppError::Provider("Claude Code control request timed out".into()))??;
     if resp.get("subtype").and_then(Value::as_str) != Some("success") {
         let message = resp
             .get("error")
             .and_then(Value::as_str)
-            .unwrap_or("Claude Code failed to read quota limits");
+            .unwrap_or("Claude Code control request failed");
         return Err(AppError::Provider(message.to_owned()));
     }
-    let payload = resp.get("response").cloned().unwrap_or(Value::Null);
-    parse_claude_cli_usage(&payload)
+    Ok(resp.get("response").cloned().unwrap_or(Value::Null))
 }
 
 #[derive(Deserialize)]
@@ -1606,21 +1679,6 @@ fn resolve_from_status(
     })
 }
 
-fn resolve_from_statuses(
-    config: &AppConfig,
-    probe: &LocalCliProbe,
-    statuses: &[CliProviderStatus],
-    profile_id: &str,
-    requested_model: Option<&str>,
-) -> Result<crate::provider_runtime::ResolvedRuntimeProvider> {
-    let cli_id = cli_id_from_profile_id(profile_id)
-        .ok_or_else(|| AppError::Provider(format!("Unknown CLI provider '{profile_id}'")))?;
-    let status = statuses.iter().find(|s| s.id == cli_id).ok_or_else(|| {
-        AppError::Provider(format!("CLI provider '{profile_id}' was not detected"))
-    })?;
-    resolve_from_status(config, probe, status, cli_id, profile_id, requested_model)
-}
-
 pub(crate) async fn resolve_cli_provider(
     config: &AppConfig,
     cache: Option<&CliProvidersCache>,
@@ -1629,7 +1687,7 @@ pub(crate) async fn resolve_cli_provider(
 ) -> Result<crate::provider_runtime::ResolvedRuntimeProvider> {
     let cli_id = cli_id_from_profile_id(profile_id)
         .ok_or_else(|| AppError::Provider(format!("Unknown CLI provider '{profile_id}'")))?;
-    let probe = LocalCliProbe::from_config(&config.local_clis);
+    let probe = LocalCliProbe::for_model_selection(&config.local_clis);
     let status = match cache {
         Some(cache) => cache.cached_or_probe_one(&probe, cli_id).await,
         None => detect_provider(&probe, cli_id).await,
@@ -1638,21 +1696,81 @@ pub(crate) async fn resolve_cli_provider(
     resolve_from_status(config, &probe, &status, cli_id, profile_id, model)
 }
 
-pub(crate) async fn resolve_first_ready_cli(
+/// Resolve Dreaming against the selected CLI account and its catalog.
+pub(crate) async fn resolve_available_cli_model(
     config: &AppConfig,
     cache: Option<&CliProvidersCache>,
-) -> Option<crate::provider_runtime::ResolvedRuntimeProvider> {
-    let probe = LocalCliProbe::from_config(&config.local_clis);
-    let statuses = match cache {
-        Some(cache) => cache.cached_or_probe(&probe).await,
-        None => detect_all_providers(&probe).await,
-    };
-    for profile_id in ["cli:codex", "cli:claude", "cli:antigravity", "cli:opencode"] {
-        if let Ok(resolved) = resolve_from_statuses(config, &probe, &statuses, profile_id, None) {
-            return Some(resolved);
-        }
+    profile_id: &str,
+    preferred: Option<&str>,
+    implicit: bool,
+) -> Result<crate::provider_runtime::ResolvedRuntimeProvider> {
+    let cli_id = cli_id_from_profile_id(profile_id)
+        .ok_or_else(|| AppError::Provider(format!("Unknown CLI provider '{profile_id}'")))?;
+    let probe = LocalCliProbe::for_model_selection(&config.local_clis);
+    let mut status = match cache {
+        Some(cache) => cache.cached_or_probe_one(&probe, cli_id).await,
+        None => detect_provider(&probe, cli_id).await,
     }
-    None
+    .ok_or_else(|| AppError::Provider(format!("CLI provider '{profile_id}' was not detected")))?;
+    if implicit && status.auth_method.as_deref() != Some("oauth") {
+        return Err(AppError::Provider(format!(
+            "'{profile_id}' is not a signed-in subscription"
+        )));
+    }
+    if cli_id == "claude" && status.installed && status.auth_state == CliAuthState::Ready {
+        let bin = status.path.as_deref().map(PathBuf::from).ok_or_else(|| {
+            AppError::Provider("Claude Code CLI binary path is unavailable".into())
+        })?;
+        status.models = match cache {
+            Some(cache) => cache.claude_supported_models(&probe, &bin).await?,
+            None => fetch_claude_models(&bin, &probe.home).await?,
+        };
+    }
+    resolve_available_from_status(config, &probe, &status, cli_id, profile_id, preferred)
+}
+
+fn resolve_available_from_status(
+    config: &AppConfig,
+    probe: &LocalCliProbe,
+    status: &CliProviderStatus,
+    cli_id: &str,
+    profile_id: &str,
+    preferred: Option<&str>,
+) -> Result<crate::provider_runtime::ResolvedRuntimeProvider> {
+    let (_, mut catalog) = cli_profile_models_for_status(status, cli_id)
+        .ok_or_else(|| AppError::Provider(format!("No model catalog for '{profile_id}'")))?;
+    // Empty live model metadata is not evidence that a bundled model is available.
+    if matches!(cli_id, "codex" | "claude") && status.models.is_empty() {
+        catalog.clear();
+    }
+    let listed = |id: &str| catalog.iter().any(|entry| entry.id == id);
+    let preferred = preferred.map(str::trim).filter(|id| !id.is_empty());
+    let model = preferred
+        .filter(|id| listed(id))
+        .map(str::to_owned)
+        .or_else(|| {
+            // OpenCode can route through arbitrary providers, so do not select a new route for it.
+            (matches!(cli_id, "codex" | "claude" | "antigravity")
+                && status.auth_method.as_deref() == Some("oauth"))
+            .then(|| {
+                config
+                    .chat_model_for(profile_id)
+                    .filter(|id| listed(id))
+                    .map(str::to_owned)
+                    .or_else(|| {
+                        if matches!(cli_id, "codex" | "claude") && !status.models.is_empty() {
+                            catalog.first().map(|entry| entry.id.clone())
+                        } else {
+                            default_model_for_cli(cli_id, &catalog).filter(|id| listed(id))
+                        }
+                    })
+            })
+            .flatten()
+        })
+        .ok_or_else(|| {
+            AppError::Provider(format!("No available dream model for '{profile_id}'"))
+        })?;
+    resolve_from_status(config, probe, status, cli_id, profile_id, Some(&model))
 }
 
 #[cfg(test)]

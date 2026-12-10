@@ -110,6 +110,7 @@ async fn production_http_limits_survive_obsolete_test_environment() {
     let port = support::free_port();
     config.host = "127.0.0.1".into();
     config.port = port;
+    config.local_clis.discover_system_paths = false;
     config.profiles = vec![ProviderProfile {
         id: "offline-openai".into(),
         name: "Offline OpenAI".into(),

@@ -157,18 +157,18 @@ One tracked/traced execution: an agent request or delegation. This is the meanin
 **Memory**:
 The retained connections between past conversations, feedback and their context that help the agent respond to the present request; it includes source evidence and derived records. Every record is a SQLite row whose scope is General, one Space or one bot. See [Shared by the team](features/memory.md#shared-by-the-team).
 
-**Knowledge** (planned):
-Files and folders the operator adds for the bots to look up, general or for one Space, indexed by code and searched by passage. Material, never instructions; Dreaming does not write it. See [Knowledge](features/memory.md#knowledge).
-_Avoid_: RAG, docs, library
+**Library** holds a Space’s original files, working files and versioned deliveries.
+
+**Knowledge** holds durable OKF Markdown pages about a subject, procedure or policy. A Space owns each page. Sharing selects an exact revision for the team catalogue. [Knowledge](features/memory.md#knowledge)
+
+**Handoff** is a revisioned note left for a bot in a chat, mission or Space. Writing it does not wake the recipient. The next matching turn receives the permitted context.
 
 **Memory evidence**:
 An original message or feedback item that supports a remembered claim and lets the operator trace it back to its source.
 
-**Short-term memory**:
-New, recently used or frequently used Memory kept readily available for ongoing work.
+**Context window** contains the messages, applicable policies and evidence supplied to one model turn.
 
-**Long-term memory**:
-Less frequently used Memory retained with its context and evidence and available for recall; this classification does not imply greater authority or importance.
+**Memory temperature** describes how recently or frequently a Memory is recalled. Older records retain their scope and evidence. Knowledge promotion is a separate, reviewed decision.
 
 **Memory context**:
 The user and agent environment in which information applies, including its interaction and feedback relationships; changes to that context remain part of its history.
@@ -177,16 +177,16 @@ The user and agent environment in which information applies, including its inter
 A short, ephemeral pointer placed just before the user's message when Memory clearly relates to it: at most one Memory item, cut short, with the command to read further. See [Recall hint](features/context.md#recall-hint).
 
 **Dreaming**:
-The scheduled overnight or idle background pass that silently writes derived Memory and Guidance items without waking sleeping bots, apart from the one-time import of the old Memory files. See [Dreaming](features/memory.md#dreaming).
+A scheduled overnight or idle background pass. Each bot learns with its working model. Main synthesizes team Guidance from reviewed nominations. The pass updates durable Memory and Guidance silently. See [Dreaming](features/memory.md#dreaming).
 
 **Pinned instruction**:
-An explicit user instruction or correction that reaches briefs and Main's context in the user's own words without waiting for Dreaming, install-wide; a newer one on the same claim key supersedes it. Dreaming maintains it: it may rephrase it faithfully, merge, retire or delete it, keeping the user's original words in the changelog.
+A standing instruction saved in the operator’s own words by the bot in the conversation. It applies to that bot by default, or to the whole team when the operator says so. A newer instruction on the same topic supersedes the older one in that scope. See [Memory](features/memory.md#provenance-and-pinned-instructions).
 
 **Observation**:
 An immutable record a dream extracts from a turn in the day's messages or work that carries feedback (a user correction or instruction, or a failed tool), linked to that turn and its speaker's provenance; foreground work writes none.
 
 **Guidance item**:
-One learned instruction in the form "when ‹condition›, ‹action›" with a target, evidence and Issue, admitted once it passes a comprehension test (the runtime prompt applies it to a held-out episode and not to a near-miss; it is dropped after two failed rephrases). Targets are `main`, `team`, `agent:*`, `skill:*` and `tool:*`; only `main` Guidance is delivered, and Dreaming applies items by itself, with a changelog entry and an operator undo. Applied items reach Main's prompt on subsequent turns. Dreams measure items, revert harmful ones, retire weak ones and keep each scope within its Guidance budget.
+One learned instruction in the form "when ‹condition›, ‹action›" with a target, evidence and Issue, admitted once it passes a comprehension test (the runtime prompt applies it to a held-out episode and not to a near-miss; it is dropped after two failed rephrases). Dreaming delivers Guidance to Main, a named bot, or the whole team. A shared lesson can come from one bot when its reviewed evidence establishes a practice that applies across bots and the wording passes team review. Each bot receives admitted team rules in its next working context. Dreaming journals changes and the operator can undo them. Skill and tool targets are reserved. Dreams measure items, revert harmful ones, retire weak ones and keep each scope within its Guidance budget.
 _Avoid_: Lesson
 
 ### Quality and improvement

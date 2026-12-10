@@ -41,6 +41,12 @@ it, and starts it again at login. It does not run before login. If Task Schedule
 is restricted, use `rushdino start --foreground` in a terminal. `rushdino stop`
 requests graceful shutdown and waits for completion.
 
+When Desktop starts the local service against an existing database, it attempts
+an exclusive read-open first. If another process has the database open or access
+cannot be verified, Desktop stops and asks the operator to close older servers.
+This check is a snapshot: an older server can start after it completes. The
+Windows check has not yet been verified on a Windows host.
+
 Windows updates are manual: stop RushDino, rerun the installer, then start it.
 The installer preserves the old executable when replacement fails, including a
 Windows lock from a running process. Automatic background installation currently

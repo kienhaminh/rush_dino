@@ -158,6 +158,7 @@ fn build_run_overrides(
         thinking_level: thinking_mode,
         selected_skills: Vec::new(),
         mission_id: None,
+        operator_source: None,
         recovery_attempt: 0,
     })
 }

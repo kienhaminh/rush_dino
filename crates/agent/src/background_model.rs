@@ -21,8 +21,20 @@ pub trait BackgroundProviderSource: Send + Sync {
             "pinned profile resolution unavailable".into(),
         ))
     }
+
+    /// Resolve a dream model on the requested account, or on the selected account when absent.
+    async fn resolve_dream(
+        &self,
+        _profile_id: Option<&str>,
+        _preferred_model: Option<&str>,
+    ) -> Result<BackgroundChoice> {
+        Err(rushdino_common::AppError::Provider(
+            "dream model resolution unavailable".into(),
+        ))
+    }
 }
 
+#[derive(Clone)]
 pub struct BackgroundChoice {
     pub provider: Arc<Provider>,
     pub provider_name: String,
@@ -36,7 +48,11 @@ impl BackgroundChoice {
     }
 }
 
-fn trace_identity(provider: &Provider, name: &str, model: &str) -> crate::tracing::ModelIdentity {
+pub(crate) fn trace_identity(
+    provider: &Provider,
+    name: &str,
+    model: &str,
+) -> crate::tracing::ModelIdentity {
     use rushdino_common::config::AuthMethod;
     crate::tracing::ModelIdentity {
         provider: name.to_owned(),
@@ -108,6 +124,41 @@ impl BackgroundModels {
                 "pinned profile resolution unavailable".into(),
             )),
         }
+    }
+
+    pub(crate) async fn dream_choice(
+        &self,
+        profile_id: Option<&str>,
+        preferred_model: Option<&str>,
+    ) -> Result<BackgroundChoice> {
+        match &self.source {
+            Some(source) => source.resolve_dream(profile_id, preferred_model).await,
+            None if profile_id.is_none_or(|id| id.trim().is_empty()) => Ok(BackgroundChoice {
+                provider: self.fallback.clone(),
+                provider_name: self.fallback_name.clone(),
+                profile_id: None,
+                model: self.fallback.model().to_owned(),
+            }),
+            None => Err(rushdino_common::AppError::Provider(
+                "dream model resolution unavailable".into(),
+            )),
+        }
+    }
+
+    /// Resolve the bot's working model against its current account catalog.
+    pub(crate) async fn available_for_bot(&self, bot: &AgentTemplate) -> Result<BackgroundChoice> {
+        let profile = bot.profile_id.as_deref().filter(|p| !p.trim().is_empty());
+        let preferred = bot.model.as_deref().filter(|m| !m.trim().is_empty());
+        let choice = self.dream_choice(profile, preferred).await?;
+        if preferred.is_some() || bot.model_tier.is_none() {
+            return Ok(choice);
+        }
+        let tier_model = crate::model_choice::resolve_agent_model(bot, &choice.provider).model;
+        if tier_model == choice.model {
+            return Ok(choice);
+        }
+        self.dream_choice(choice.profile_id.as_deref(), Some(&tier_model))
+            .await
     }
 
     /// The harness default provider and model.

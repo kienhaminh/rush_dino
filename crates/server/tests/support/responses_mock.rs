@@ -17,7 +17,22 @@ pub fn routes<S>(handler: MethodRouter<S>) -> Router<S>
 where
     S: Clone + Send + Sync + 'static,
 {
+    routes_with_models(handler, &["gpt-6.2-sol", "gpt-6.2-astra"])
+}
+
+pub fn routes_with_models<S>(handler: MethodRouter<S>, ids: &[&str]) -> Router<S>
+where
+    S: Clone + Send + Sync + 'static,
+{
+    let models = ids
+        .iter()
+        .map(|id| json!({"slug":id,"visibility":"list"}))
+        .collect::<Vec<_>>();
     Router::new()
+        .route(
+            "/v1/models",
+            axum::routing::get(move || async move { axum::Json(json!({"models":models})) }),
+        )
         .route("/v1/chat/completions", handler.clone())
         .route(
             "/v1/responses",

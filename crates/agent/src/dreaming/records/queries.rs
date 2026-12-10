@@ -12,19 +12,35 @@ use super::{
     RECORD_COLUMNS,
 };
 
+// Team was formerly unsupported; only newly admitted, globally scoped records whose
+// evidence still exists and is shareable may participate in planning or delivery.
+const ELIGIBLE_TEAM: &str =
+    "(kind<>'guidance' OR target IS NOT 'team' OR (team_delivery_eligible=1 \
+    AND claim_scope='global' AND memory_scope='general' \
+    AND json_array_length(evidence_json)>0 \
+    AND NOT EXISTS (SELECT 1 FROM json_each(derived_records.evidence_json) e \
+        WHERE NOT EXISTS (SELECT 1 FROM shareable_observations s WHERE s.id=e.value))))";
+
 /// Records that are not rejected, dropped or replaced: what a dream builds on, including
 /// records currently staged in `proposed` while waiting for their target bot to sleep.
 pub(crate) async fn current(pool: &SqlitePool) -> Result<Vec<DerivedRecord>> {
     sqlx::query(&format!(
         "SELECT {RECORD_COLUMNS} FROM derived_records \
-         WHERE status IN ('waiting','active') \
+         WHERE (status IN ('waiting','active') \
             OR (status = 'proposed' AND EXISTS ( \
                 SELECT 1 FROM dream_changes c \
                 WHERE c.record_id = derived_records.id \
                   AND c.status = 'proposed' \
                   AND c.gate = 'auto' \
                   AND c.gate_reason = ?1 \
-            )) \
+            ))) AND ({ELIGIBLE_TEAM} OR (kind='guidance' AND target='team' \
+                AND status='waiting' AND claim_scope='global' AND memory_scope='general' \
+                AND json_array_length(evidence_json)>0 \
+                AND NOT EXISTS (SELECT 1 FROM json_each(derived_records.evidence_json) e \
+                    WHERE NOT EXISTS (SELECT 1 FROM shareable_observations s WHERE s.id=e.value)) \
+                AND EXISTS (SELECT 1 FROM dream_changes c WHERE c.record_id=derived_records.id \
+                    AND c.operation='add' AND c.status='waiting' \
+                    AND json_extract(c.detail_json,'$.teamCandidate')=1))) \
          ORDER BY created_at, id"
     ))
     .bind(crate::dreaming::idle_gate::STAGED_GATE_REASON)
@@ -77,40 +93,6 @@ pub(crate) async fn pending_edits(pool: &SqlitePool) -> Result<HashSet<EditKey>>
         .collect())
 }
 
-/// The keys of edits a batch the operation bound cut short already applied: the batch reads its
-/// Observations again from the checkpoint at `after`, so the same edit of the records as they
-/// now stand must not apply twice. Each change names the batch end it came from.
-pub(crate) async fn unfinished_edits(pool: &SqlitePool, after: i64) -> Result<HashSet<EditKey>> {
-    let changes: Vec<DreamChange> = sqlx::query(&format!(
-        "SELECT {CHANGE_COLUMNS} FROM dream_changes WHERE status='applied' \
-         AND undone_at IS NULL AND json_extract(detail_json,'$.batchThrough') > ?1"
-    ))
-    .bind(after)
-    .fetch_all(pool)
-    .await?
-    .iter()
-    .map(map_change)
-    .collect::<Result<_>>()?;
-    Ok(changes
-        .into_iter()
-        .filter_map(|change| {
-            let named = match change.operation.as_str() {
-                "merge" | "split" | "flag_conflict" => change.inputs.clone(),
-                _ => change.record_id.iter().cloned().collect(),
-            };
-            let versions = &change.detail["undo"]["versions"];
-            let records = named
-                .into_iter()
-                .map(|id| {
-                    let version = versions[id.as_str()].as_i64();
-                    (id, version)
-                })
-                .collect();
-            edit_key(&change.operation, records)
-        })
-        .collect())
-}
-
 /// The key of an edit of `records` by `operation`, the same in whatever order they are named.
 pub(crate) fn edit_key(
     operation: &str,
@@ -128,7 +110,7 @@ pub(crate) fn edit_key(
 pub(crate) async fn active_guidance(pool: &SqlitePool) -> Result<Vec<DerivedRecord>> {
     sqlx::query(&format!(
         "SELECT {RECORD_COLUMNS} FROM derived_records \
-         WHERE kind='guidance' AND status='active' \
+         WHERE kind='guidance' AND status='active' AND {ELIGIBLE_TEAM} \
          ORDER BY target, created_at, id"
     ))
     .fetch_all(pool)
@@ -141,11 +123,11 @@ pub(crate) async fn active_guidance(pool: &SqlitePool) -> Result<Vec<DerivedReco
 /// Guidance for a shared prompt recipient. Named targets are delivered only where
 /// that recipient is known, never through a shared prompt.
 pub(crate) async fn global_guidance_section(pool: &SqlitePool, target: &str) -> Result<String> {
-    let texts: Vec<String> = sqlx::query_scalar(
+    let texts: Vec<String> = sqlx::query_scalar(&format!(
         "SELECT text FROM derived_records \
-         WHERE kind='guidance' AND status='active' AND target = ?1 \
-         ORDER BY created_at, id",
-    )
+         WHERE kind='guidance' AND status='active' AND target = ?1 AND {ELIGIBLE_TEAM} \
+         ORDER BY created_at, id"
+    ))
     .bind(target)
     .fetch_all(pool)
     .await?;
@@ -159,12 +141,12 @@ pub(crate) async fn agent_guidance_section(
     include_team: bool,
 ) -> Result<String> {
     let target = format!("agent:{agent_name}");
-    let texts: Vec<String> = sqlx::query_scalar(
+    let texts: Vec<String> = sqlx::query_scalar(&format!(
         "SELECT text FROM derived_records \
          WHERE kind='guidance' AND status='active' \
-           AND (target = ?1 OR (?2 AND target = 'team')) \
-         ORDER BY target, created_at, id",
-    )
+           AND (target = ?1 OR (?2 AND target = 'team')) AND {ELIGIBLE_TEAM} \
+         ORDER BY target, created_at, id"
+    ))
     .bind(target)
     .bind(include_team)
     .fetch_all(pool)
@@ -172,36 +154,100 @@ pub(crate) async fn agent_guidance_section(
     Ok(guidance_section(texts.iter().map(String::as_str)))
 }
 
-/// Whether an active Guidance item was last tested under a model other than
-/// `model`, so its regression suite must rerun.
-pub(crate) async fn stale_regressions(pool: &SqlitePool, model: &str) -> Result<bool> {
-    let stale: i64 = sqlx::query_scalar(
-        "SELECT EXISTS( \
-            SELECT 1 FROM derived_records r \
-            WHERE r.kind='guidance' AND r.status='active' \
-              AND ( \
-                  SELECT c.model FROM dream_regression_cases c \
-                  WHERE c.record_id = r.id \
-                  ORDER BY c.created_at DESC, c.rowid DESC \
-                  LIMIT 1 \
-              ) <> ?1 \
-         )",
-    )
-    .bind(model)
-    .fetch_one(pool)
+/// Guidance carried by a work turn: team rules, plus the recipient's private rules
+/// only on surfaces where those are permitted. Older unsupported team records are
+/// deliberately excluded until admitted under the team delivery contract.
+pub(crate) async fn prompt_guidance_section(
+    pool: &SqlitePool,
+    recipient: &str,
+    include_personal: bool,
+) -> Result<String> {
+    let target = if recipient == "main" {
+        "main".to_owned()
+    } else {
+        format!("agent:{recipient}")
+    };
+    let rows: Vec<(String, String)> = sqlx::query_as(&format!(
+        "SELECT target, text FROM derived_records WHERE kind='guidance' AND status='active' \
+         AND (target='team' OR (?2 AND target=?1)) AND {ELIGIBLE_TEAM} \
+         ORDER BY (target='team') DESC, created_at, id"
+    ))
+    .bind(target)
+    .bind(include_personal)
+    .fetch_all(pool)
     .await?;
-    Ok(stale != 0)
+    let mut seen = HashSet::new();
+    let mut team = Vec::new();
+    let mut personal = Vec::new();
+    for (target, text) in &rows {
+        if seen.insert(checks::normalize(text)) {
+            if target == "team" {
+                team.push(format!("- {text}"));
+            } else {
+                personal.push(text.as_str());
+            }
+        }
+    }
+    let personal = guidance_section(personal);
+    if team.is_empty() {
+        return Ok(personal);
+    }
+    let mut shared = format!(
+        "## Team guidance\nApply these shared working practices when their conditions hold, \
+         within the current task and your tool permissions.\n\n{}",
+        team.join("\n")
+    );
+    if !personal.is_empty() {
+        shared.push_str("\n\n");
+        shared.push_str(&personal);
+    }
+    Ok(shared)
+}
+
+/// Whether an active item's suite is missing or was run under an outdated bot route.
+pub(crate) async fn stale_regressions(
+    pool: &SqlitePool,
+    routes: &super::super::routing::DreamRoutes<'_>,
+) -> Result<bool> {
+    let items = active_guidance(pool).await?;
+    for item in items {
+        let cases = cases(pool, &item.id).await?;
+        let Some(newest) = cases.last() else { continue };
+        let targets = super::super::comprehend::regression_targets(
+            pool,
+            item.target.as_deref(),
+            &item.evidence,
+        )
+        .await?;
+        for target in targets {
+            let bot_id = super::super::idle_gate::target_bot_id(Some(&target));
+            let Ok(route) = routes.get(bot_id) else {
+                return Ok(true);
+            };
+            let latest = cases
+                .iter()
+                .rev()
+                .find(|case| case.bot_id == bot_id && case.change_id == newest.change_id);
+            if latest.is_none_or(|case| case.model != route.choice.model) {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
 }
 
 /// The most recently retired Guidance item of `issue`, compared normalized.
 pub(crate) async fn retired_of_issue(
     pool: &SqlitePool,
     issue: &str,
+    target: &str,
 ) -> Result<Option<DerivedRecord>> {
     let retired: Vec<DerivedRecord> = sqlx::query(&format!(
         "SELECT {RECORD_COLUMNS} FROM derived_records \
-         WHERE kind='guidance' AND status='retired' ORDER BY updated_at DESC, id"
+         WHERE kind='guidance' AND status='retired' AND COALESCE(target,'main')=?1 \
+         AND {ELIGIBLE_TEAM} ORDER BY updated_at DESC, id"
     ))
+    .bind(target)
     .fetch_all(pool)
     .await?
     .iter()
@@ -350,7 +396,7 @@ pub(crate) async fn waiting_add(pool: &SqlitePool, record_id: &str) -> Result<Op
 /// The comprehension cases Guidance item `record_id` passed, oldest first.
 pub async fn cases(pool: &SqlitePool, record_id: &str) -> Result<Vec<RegressionCase>> {
     sqlx::query(
-        "SELECT change_id, episode, applies, model, passed, created_at FROM dream_regression_cases \
+        "SELECT change_id, episode, applies, model, passed, created_at, bot_id FROM dream_regression_cases \
          WHERE record_id=?1 ORDER BY created_at, rowid",
     )
     .bind(record_id)
@@ -360,6 +406,7 @@ pub async fn cases(pool: &SqlitePool, record_id: &str) -> Result<Vec<RegressionC
     .map(|row| {
         Ok(RegressionCase {
             change_id: row.try_get("change_id")?,
+            bot_id: row.try_get("bot_id")?,
             episode: row.try_get("episode")?,
             applies: row.try_get("applies")?,
             model: row.try_get("model")?,

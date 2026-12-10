@@ -15,7 +15,7 @@ use axum::{
     http::StatusCode,
     response::{IntoResponse, Response},
     routing::post,
-    Json, Router,
+    Json,
 };
 use reqwest::Method;
 use rushdino_common::{
@@ -303,10 +303,13 @@ fn next_step(messages: &[Value]) -> Option<Value> {
 
 /// The recorded LLM, served on a loopback port.
 pub async fn serve_llm() -> (Llm, OwnedServer) {
+    serve_llm_with_models(&["gpt-6.2-sol", "gpt-6.2-astra"]).await
+}
+
+pub async fn serve_llm_with_models(models: &[&str]) -> (Llm, OwnedServer) {
     let llm = Llm::default();
     let server = OwnedServer::start(
-        Router::new()
-            .merge(crate::support::responses_mock::routes(post(recorded_llm)))
+        crate::support::responses_mock::routes_with_models(post(recorded_llm), models)
             .with_state(llm.clone()),
     )
     .await;

@@ -9,6 +9,10 @@ pub use types::{
     SelectedSkillProvenance,
 };
 
+/// Terminal marker written when startup closes an interrupted run.
+pub const RESTART_INTERRUPTED_REASON: &str =
+    "server restarted before the run reached a terminal state";
+
 /// A stopped run or aborted ancestor must not start or publish another step.
 /// A completed parent run does NOT stop an asynchronous child run (e.g. a teammate inbox turn
 /// started from `message_agent` after Main's turn completed).

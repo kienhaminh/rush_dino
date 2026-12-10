@@ -69,6 +69,12 @@ impl TypedTool for SendUserTool {
     }
 
     async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Self::Output> {
+        if crate::agent_loops::is_provisional_context(ctx) {
+            return Err(AppError::Agent(
+                "send_user is unavailable during a routine run; return the final result instead"
+                    .into(),
+            ));
+        }
         let text = args.text.trim();
         if text.is_empty() || text.chars().count() > 20000 {
             return Err(AppError::Validation(
@@ -80,9 +86,16 @@ impl TypedTool for SendUserTool {
                 "send_user is not available in background sessions".into(),
             ));
         }
-        let conversation_id = ctx
+        let routine_run = ctx
             .conversation_id
             .as_deref()
+            .is_some_and(|id| id.starts_with("routine:"));
+        let conversation_id = ctx
+            .root_chat
+            .as_ref()
+            .filter(|_| routine_run)
+            .map(|root| root.conversation_id.as_str())
+            .or(ctx.conversation_id.as_deref())
             .filter(|id| !id.trim().is_empty())
             .ok_or_else(|| AppError::Agent("send_user requires a conversation".into()))?;
         let run_id = ctx
@@ -91,17 +104,36 @@ impl TypedTool for SendUserTool {
             .filter(|id| !id.trim().is_empty())
             .ok_or_else(|| AppError::Agent("send_user requires an active run".into()))?;
         let id = format!("send_user:{run_id}:{}", Uuid::new_v4());
+        let mut rich_content = RichContent::from_markdown(text);
+        let mut notification = std::borrow::Cow::Borrowed(text);
+        if args.is_final {
+            if let Some(links) = ctx.source_reads.cite(&mut rich_content) {
+                // Notification delivery reconciles by reparsing the exact published Markdown.
+                // An unfinished fence can absorb the footer. The rendered fallback closes it.
+                let markdown = format!("{text}\n\n{links}");
+                let mut parsed = RichContent::from_markdown(&markdown);
+                notification = if ctx.source_reads.cite(&mut parsed).is_none() {
+                    std::borrow::Cow::Owned(markdown)
+                } else {
+                    std::borrow::Cow::Owned(rich_content.fallback_text)
+                };
+                rich_content = RichContent::from_markdown(notification.as_ref());
+            }
+        }
         let inserted = sqlx::query(
             "INSERT INTO user_notifications(id,conversation_id,run_id,kind,text,created_at) \
              SELECT ?,?,?,'progress',?,? WHERE EXISTS(SELECT 1 FROM runtime_runs WHERE id=? \
-             AND abort_requested=0 AND state NOT IN ('completed','failed','aborted'))",
+             AND abort_requested=0 AND state NOT IN ('completed','failed','aborted')) \
+             AND (?=0 OR EXISTS(SELECT 1 FROM conversations WHERE id=? AND owner_id='local' AND source IN ('desktop','session','desktop_peer') AND archived_at IS NULL))",
         )
         .bind(&id)
         .bind(conversation_id)
         .bind(run_id)
-        .bind(text)
+        .bind(notification.as_ref())
         .bind(Utc::now().to_rfc3339())
         .bind(run_id)
+        .bind(routine_run && ctx.root_chat.is_some())
+        .bind(conversation_id)
         .execute(self.pool.as_ref())
         .await?;
         if inserted.rows_affected() == 0 {
@@ -118,8 +150,7 @@ impl TypedTool for SendUserTool {
             json!({"message_id": id, "status": "sent"})
         }
         .to_string();
-        PresentMessageResult::with_output(output, RichContent::from_markdown(text.to_owned()))
-            .encode()
+        PresentMessageResult::with_output(output, rich_content).encode()
     }
 }
 #[cfg(test)]

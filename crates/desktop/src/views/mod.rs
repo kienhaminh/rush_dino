@@ -8,6 +8,7 @@ pub mod file_window;
 pub mod inspector_box;
 pub mod links;
 pub mod metrics;
+pub mod revision_view;
 pub mod routines;
 pub mod settings;
 pub mod spaces;

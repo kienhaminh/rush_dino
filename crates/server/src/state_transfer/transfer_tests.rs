@@ -237,6 +237,14 @@ async fn export(source: &Server, key: &[u8; 32], options: ExportOptions) -> Path
 async fn a_merge_adds_what_the_target_lacks_and_undo_takes_it_back_out() {
     let source = source().await;
     let target = target().await;
+    for (server, goal_id) in [(&source, "source-watch"), (&target, "target-watch")] {
+        let pool = server.pool().await;
+        sqlx::query("INSERT INTO heartbeat_goals
+            (id, request_key, chat_id, task_id, request, mode, condition, wake_at, initial_wake_at, status, created_at, updated_at)
+            VALUES (?1, ?1, 'desktop','board-task','Check','once','unassigned','2026-12-01','2026-12-01','active','now','now')")
+            .bind(goal_id).execute(&pool).await.unwrap();
+        pool.close().await;
+    }
     let pool = target.pool().await;
     for sql in [
         "INSERT INTO bots (id, display_name) VALUES ('scout', 'Scout here')",
@@ -323,6 +331,26 @@ async fn a_merge_adds_what_the_target_lacks_and_undo_takes_it_back_out() {
         0
     );
     assert_eq!(count(&pool, "SELECT enabled FROM agent_loops").await, 0);
+    assert_eq!(
+        count(&pool, "SELECT enabled FROM heartbeat_settings").await,
+        1
+    );
+    assert_eq!(
+        scalar(
+            &pool,
+            "SELECT status FROM heartbeat_goals WHERE id='source-watch'"
+        )
+        .await,
+        "paused"
+    );
+    assert_eq!(
+        scalar(
+            &pool,
+            "SELECT status FROM heartbeat_goals WHERE id='target-watch'"
+        )
+        .await,
+        "active"
+    );
     pool.close().await;
     let config = target.read("config.toml").unwrap();
     assert!(
@@ -459,6 +487,10 @@ async fn an_import_replaces_the_state_keeps_the_servers_identity_and_undo_brings
         0
     );
     assert_eq!(count(&pool, "SELECT enabled FROM agent_loops").await, 0);
+    assert_eq!(
+        count(&pool, "SELECT enabled FROM heartbeat_settings").await,
+        0
+    );
     assert_eq!(count(&pool, "SELECT COUNT(*) FROM trace_spans").await, 1);
     assert_imported_bot_data(&source, &pool, 1).await;
     assert_eq!(
@@ -727,6 +759,11 @@ async fn a_hand_over_pauses_the_source_carries_its_work_on_and_resume_turns_it_b
         .await
         .unwrap();
     let paused = hand_over::pause(&source.home, &pool, true).await.unwrap();
+    assert!(paused.heartbeat_enabled);
+    assert_eq!(
+        count(&pool, "SELECT enabled FROM heartbeat_settings").await,
+        0
+    );
     assert_eq!(
         (paused.telegram.clone(), paused.routines.clone()),
         (vec!["scout".to_owned()], vec!["r1".to_owned()])
@@ -767,6 +804,10 @@ async fn a_hand_over_pauses_the_source_carries_its_work_on_and_resume_turns_it_b
     apply_pending(&target.home, &target.db()).await.unwrap();
     let pool = target.pool().await;
     assert_eq!(count(&pool, enabled).await, 2, "the target runs the work");
+    assert_eq!(
+        count(&pool, "SELECT enabled FROM heartbeat_settings").await,
+        1
+    );
     pool.close().await;
     let credentials =
         CredentialsConfig::load_from_path(&target.home.join("credentials.toml")).unwrap();
@@ -798,6 +839,10 @@ async fn a_hand_over_pauses_the_source_carries_its_work_on_and_resume_turns_it_b
         .unwrap()
         .unwrap();
     assert!(resumed.dreaming_scheduled);
+    assert_eq!(
+        count(&pool, "SELECT enabled FROM heartbeat_settings").await,
+        1
+    );
     assert_eq!(count(&pool, enabled).await, 2);
     assert!(hand_over::current(&source.home).is_none());
     assert!(hand_over::resume(&source.home, &pool)
@@ -941,4 +986,121 @@ async fn linked_spaces_are_copied_without_ignored_files_or_left_out() {
         gone.to_string_lossy()
     );
     pool.close().await;
+}
+
+#[tokio::test]
+async fn context_backup_restores_exact_bytes_and_keeps_post_backup_withdrawals() {
+    use crate::context_hub;
+    let home = source().await;
+    let pool = home.pool().await;
+    let bytes = b"the original mix";
+    let digest = rushdino_common::digest::sha256_hex(bytes);
+    let file = context_hub::start(
+        &pool,
+        context_hub::StartRequest {
+            conversation_id: "c1".into(),
+            name: "mix.bin".into(),
+            size: bytes.len() as u64,
+            sha256: digest.clone(),
+        },
+    )
+    .await
+    .unwrap();
+    context_hub::write_piece(&pool, &file.id, 0, bytes)
+        .await
+        .unwrap();
+    context_hub::finish(&pool, &file.id).await.unwrap();
+    sqlx::query("INSERT INTO context_handoff_source_grants(id,source_id,recipient_agent,target_conversation,granted_by) VALUES ('review',?,'scout','desktop','operator')").bind(&file.id).execute(&pool).await.unwrap();
+    let page = "---\ntype: note\n---\nReview the mix";
+    let revision = rushdino_common::digest::sha256_hex(page);
+    sqlx::query("INSERT INTO knowledge_revisions VALUES ('s1','notes.md',?,?)")
+        .bind(&revision)
+        .bind(page)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO knowledge_shares VALUES ('s1','notes.md',?)")
+        .bind(&revision)
+        .execute(&pool)
+        .await
+        .unwrap();
+    pool.close().await;
+    let key = random_key();
+    let bundle = export(&home, &key, ExportOptions::default()).await;
+    // A fresh runtime gets the pinned bytes.
+    let dest = Server::new();
+    stage_import(
+        dest.import(ImportMode::Replace),
+        &bundle,
+        BundleKey::Raw(key),
+    )
+    .await
+    .unwrap();
+    apply_pending(&dest.home, &dest.db()).await.unwrap();
+    let pool = dest.pool().await;
+    assert_eq!(
+        context_hub::read_piece(&pool, &file.id, 0).await.unwrap(),
+        bytes
+    );
+    assert_eq!(
+        count(&pool, "SELECT count(*) FROM knowledge_shares").await,
+        1
+    );
+    pool.close().await;
+    // On the same server a later withdrawal must survive restoring the older bundle.
+    stage_import(
+        dest.import(ImportMode::Replace),
+        &bundle,
+        BundleKey::Raw(key),
+    )
+    .await
+    .unwrap();
+    let pool = dest.pool().await;
+    sqlx::query(
+        "UPDATE context_handoff_source_grants SET revoked_at=CURRENT_TIMESTAMP WHERE id='review'",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query("DELETE FROM knowledge_shares")
+        .execute(&pool)
+        .await
+        .unwrap();
+    pool.close().await;
+    apply_pending(&dest.home, &dest.db()).await.unwrap();
+    let pool = dest.pool().await;
+    assert_eq!(
+        count(
+            &pool,
+            "SELECT count(*) FROM context_handoff_source_grants WHERE revoked_at IS NULL"
+        )
+        .await,
+        0
+    );
+    assert_eq!(
+        count(&pool, "SELECT count(*) FROM knowledge_shares").await,
+        0
+    );
+    assert_eq!(
+        count(&pool, "SELECT count(*) FROM knowledge_revisions").await,
+        1
+    );
+    pool.close().await;
+
+    // Encrypting a backup does not make pre-existing damage in its database valid.
+    let pool = home.pool().await;
+    sqlx::query("DELETE FROM context_hub_pieces")
+        .execute(&pool)
+        .await
+        .unwrap();
+    pool.close().await;
+    let corrupt = export(&home, &key, ExportOptions::default()).await;
+    assert!(stage_import(
+        dest.import(ImportMode::Replace),
+        &corrupt,
+        BundleKey::Raw(key)
+    )
+    .await
+    .is_err());
+    assert!(!is_pending(&dest.home));
 }

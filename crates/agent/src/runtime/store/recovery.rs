@@ -43,8 +43,8 @@ impl RunStore {
             r#"
             UPDATE runtime_runs
             SET state        = 'failed',
-                error        = 'server restarted before the run reached a terminal state',
-                reason       = 'server restarted before the run reached a terminal state',
+                error        = ?3,
+                reason       = ?3,
                 started_at   = COALESCE(started_at, ?1),
                 completed_at = ?1,
                 updated_at   = ?1
@@ -53,6 +53,7 @@ impl RunStore {
         )
         .bind(&now)
         .bind(booted_at)
+        .bind(crate::runtime::RESTART_INTERRUPTED_REASON)
         .execute(self.pool.as_ref())
         .await?;
 

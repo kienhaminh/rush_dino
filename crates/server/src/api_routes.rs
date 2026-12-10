@@ -60,6 +60,28 @@ api_routes! {
     "/api/dictation/capabilities" {
         GET routes::dictation::capabilities => "Dictation engines available here",
     }
+    "/api/context-hub/status" {
+        GET routes::context_hub::status => "Inspect Context Hub storage and queues",
+    }
+    "/api/spaces/:id/knowledge/verify" {
+        POST routes::knowledge::verify [body crate::routes::knowledge::ReviewRequest] => "Record operator verification of an exact revision",
+    }
+    "/api/spaces/:id/knowledge/reindex" {
+        POST routes::knowledge::reindex => "Capture the next batch of legacy Knowledge pages",
+    }
+    "/api/context-hub/sources" {
+        POST routes::context_hub::start [body crate::context_hub::StartRequest] => "Start or resume a Context Hub source",
+    }
+    "/api/context-hub/sources/:id" {
+        GET routes::context_hub::metadata => "Get Context Hub source metadata",
+    }
+    "/api/context-hub/sources/:id/pieces/:offset" {
+        PUT routes::context_hub::write_piece => "Write a Context Hub source piece",
+        GET routes::context_hub::read_piece => "Read a Context Hub source piece",
+    }
+    "/api/context-hub/sources/:id/finish" {
+        POST routes::context_hub::finish => "Verify and finish a Context Hub source",
+    }
     "/api/conversations" {
         GET routes::conversations::list_conversations => "List conversations",
         POST routes::conversations::create_conversation => "Create a conversation",
@@ -427,6 +449,68 @@ api_routes! {
     }
     "/api/mcp/servers/:name/sign-out" {
         POST routes::connectors::sign_out [body crate::routes::common::EmptyBody] => "Sign out of a connector and revoke its sign-in",
+    }
+    "/api/context-handoffs" {
+        GET routes::context_handoffs::list => "List handoffs visible in a Space",
+        POST routes::context_handoffs::write [body crate::routes::context_handoffs::HandoffRequest] => "Leave context for a recipient",
+    }
+    "/api/context-handoffs/:id" {
+        GET routes::context_handoffs::history => "Inspect handoff revisions",
+    }
+    "/api/spaces/:id/knowledge/reference" {
+        GET crate::knowledge_bundle::reader::reference => "Open a relative link from an exact Knowledge revision",
+    }
+    "/api/spaces/:id/knowledge/releases" {
+        GET crate::knowledge_bundle::list => "List pinned Knowledge releases",
+        POST crate::knowledge_bundle::publish [body crate::knowledge_bundle::Selection] => "Publish a portable Knowledge release",
+    }
+    "/api/spaces/:id/knowledge/releases/selection" {
+        POST crate::knowledge_bundle::selection::select [body crate::knowledge_bundle::selection::Change] => "Select a Knowledge release for new Space turns",
+    }
+    "/api/spaces/:id/knowledge/releases/:release/download" {
+        GET crate::knowledge_bundle::download => "Download a fixed OKF release",
+    }
+    "/api/knowledge/import" {
+        POST crate::knowledge_bundle::import => "Import an OKF archive into a managed Space",
+    }
+    "/api/knowledge/shared" {
+        GET routes::knowledge::list_shared => "Find shared Knowledge",
+        POST routes::knowledge::share [body crate::routes::knowledge::ShareRequest] => "Share a pinned Knowledge revision",
+        DELETE routes::knowledge::unshare => "Withdraw a Knowledge share",
+    }
+    "/api/knowledge/promotions/:id/apply" {
+        POST routes::knowledge_promotions::apply => "Apply a reviewed promotion",
+    }
+    "/api/knowledge/promotions/:id/undo" {
+        POST routes::knowledge_promotions::undo [body crate::routes::knowledge_promotions::RejectRequest] => "Undo a Memory promotion",
+    }
+    "/api/context-hub/policies" {
+        GET routes::context_policies::list => "List approved policy bindings",
+        POST routes::context_policies::activate [body crate::routes::context_policies::Activation] => "Activate a pinned Knowledge policy for a scope",
+    }
+    "/api/context-hub/policies/:id" {
+        DELETE routes::context_policies::revoke => "Revoke a policy binding",
+    }
+    "/api/context-hub/source-grants" {
+        POST routes::context_policies::grant [body crate::routes::context_policies::Grant] => "Grant scoped access to an immutable source",
+    }
+    "/api/context-hub/source-grants/:id" {
+        DELETE routes::context_policies::revoke_grant => "Revoke a scoped source grant",
+    }
+    "/api/spaces/:id/knowledge" {
+        GET routes::knowledge::list => "Find Knowledge pages in a Space",
+    }
+    "/api/spaces/:id/knowledge/save" {
+        POST routes::knowledge::save [body crate::routes::knowledge::SaveRequest] => "Write a Knowledge page against its parent revision",
+    }
+    "/api/spaces/:id/knowledge/open" {
+        GET routes::knowledge::open => "Open a Knowledge page revision",
+    }
+    "/api/knowledge/promotions" {
+        GET routes::knowledge_promotions::list => "List proposed Memory promotions",
+    }
+    "/api/knowledge/promotions/:id/reject" {
+        POST routes::knowledge_promotions::reject [body crate::routes::knowledge_promotions::RejectRequest] => "Reject a Memory promotion",
     }
     "/api/spaces" {
         GET routes::spaces::list_spaces => "List Spaces",

@@ -1,29 +1,30 @@
 //! Measurement (ADR 0035): one user's volume is too low for before/after comparison, so each
-//! dream judges, with Jev, every Main turn whose Epoch carried an active Guidance item: whether
+//! dream judges every Main turn whose Epoch carried an active Guidance item: whether
 //! its condition applied (an opportunity) and whether the reply took its action (complied). A
 //! user correction of that reply found in the day's log is harm, counted against an item only
 //! when it was the sole newly admitted item that complied on the turn; otherwise the turn is
 //! flagged for review. An item harmed on enough complied opportunities is reverted; one with
 //! persistently low compliance, or the weakest while Guidance is over budget, retires. Each
-//! turn's judgments commit with the measured checkpoint past it, so a deferred dream resumes there.
-use std::collections::HashMap;
+//! turn's judgments and durable retries commit with the measured checkpoint past it.
+use std::collections::{HashMap, HashSet};
 
 use chrono::{DateTime, Utc};
 use rushdino_common::{config::DreamingConfig, AppError, Result};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sqlx::{sqlite::SqliteRow, Row, SqlitePool};
 use uuid::Uuid;
-
-use crate::jev::JevClient;
 
 use super::{
     gather::{ends_turn, user_speaker},
     messages_of, records, runs,
 };
 
-/// Jev's chance at or above which a judgment holds.
+/// Minimum probability for a positive judgment.
 const JUDGED: f64 = 0.5;
+/// Limit expensive failures per dream while continuing to queue unscored work.
+const MAX_FAILED_JUDGMENTS: usize = 4;
+const RETRY_PAGE: i64 = 16;
 
 /// One Main turn's judgment of one Guidance item.
 #[derive(Debug, Clone, Serialize)]
@@ -64,12 +65,12 @@ pub struct Effect {
     pub verdict: String,
 }
 
-/// How Jev's judgments compare with the operator's hand labels.
+/// Agreement between the dream's judgments and the operator's hand labels.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Calibration {
     pub labeled: i64,
-    /// Share of labeled turns where Jev's opportunity judgment matches the label.
+    /// Share of labeled turns where the opportunity judgment matches the label.
     pub opportunity_agreement: Option<f64>,
     pub compliance_agreement: Option<f64>,
 }
@@ -170,7 +171,7 @@ pub async fn label(
     map_measurement(&row)
 }
 
-/// How Jev's judgments of Guidance agree with the hand-labeled sample.
+/// How judgments of Guidance agree with the hand-labeled sample.
 pub async fn calibration(pool: &SqlitePool) -> Result<Calibration> {
     let row = sqlx::query(
         "SELECT COUNT(*) AS labeled, \
@@ -334,17 +335,29 @@ fn map_measurement(row: &SqliteRow) -> Result<Measurement> {
     })
 }
 
-pub(crate) enum Measured {
-    Done,
-    /// Jev could not judge a turn; the measured checkpoint stays before it.
-    Deferred(String),
-}
-
 pub(crate) struct Measurer<'a> {
     pub pool: &'a SqlitePool,
-    pub jev: Option<&'a JevClient>,
+    pub routes: &'a super::routing::DreamRoutes<'a>,
     pub dream_id: &'a str,
     pub settings: &'a DreamingConfig,
+}
+
+#[derive(Serialize, Deserialize)]
+struct PendingMeasurement {
+    reply_id: String,
+    conversation_id: String,
+    reply: String,
+    request: String,
+    items: Vec<PendingItem>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct PendingItem {
+    record_id: String,
+    text: String,
+    admission: Option<String>,
+    new: bool,
+    judgment: Option<(bool, bool)>,
 }
 
 /// An active item and every wording it had, as the Epochs that carried it show them.
@@ -366,13 +379,15 @@ struct Reply {
 }
 
 impl Measurer<'_> {
-    pub async fn run(&self) -> Result<Measured> {
+    pub async fn run(&self) -> Result<()> {
+        let mut failures = HashMap::new();
+        self.retry_pending(&mut failures).await?;
         let items = self.items().await?;
         let through = runs::checkpoint(self.pool).await?.message_rowid;
         let mut after = runs::measured_rowid(self.pool).await?;
         if items.is_empty() {
             self.advance(through).await?;
-            return Ok(Measured::Done);
+            return Ok(());
         }
         let page = format!(
             "SELECT rowid, id, conversation_id, content, tool_calls, created_at FROM messages NOT INDEXED \
@@ -414,99 +429,183 @@ impl Measurer<'_> {
                     held.get_or_insert(reply.rowid);
                     continue;
                 }
-                if let Some(reason) = self.measure(&reply, &items, settled).await? {
-                    return Ok(Measured::Deferred(reason));
-                }
+                self.measure(&reply, &items, settled, &mut failures).await?;
             }
         }
         self.verdicts().await?;
-        Ok(Measured::Done)
+        Ok(())
     }
 
-    /// Judges `reply` for every active item and commits the judgments with the
-    /// checkpoint moved to `settled`; `Some` says why Jev could not judge.
-    async fn measure(&self, reply: &Reply, items: &[Item], settled: i64) -> Result<Option<String>> {
-        let (reply_target, layer) =
+    /// Snapshot the original wording and admission so a later retry measures the same turn.
+    async fn measure(
+        &self,
+        reply: &Reply,
+        items: &[Item],
+        settled: i64,
+        failures: &mut HashMap<String, usize>,
+    ) -> Result<()> {
+        let (reply_target, recipient) =
             if let Some(bot_id) = super::idle_gate::inbox_bot_id(&reply.conversation_id) {
-                (
-                    format!("agent:{bot_id}"),
-                    super::records::agent_guidance_section(self.pool, bot_id, false).await?,
-                )
+                (format!("agent:{bot_id}"), bot_id)
             } else {
                 (
                     crate::agent_manager::MAIN_BOT_ID.to_owned(),
-                    super::records::global_guidance_section(
-                        self.pool,
-                        crate::agent_manager::MAIN_BOT_ID,
-                    )
-                    .await?,
+                    crate::agent_manager::MAIN_BOT_ID,
                 )
             };
-        let epoch: Option<String> = None;
-        let present: Vec<&Item> = items
+        let layer = records::prompt_guidance_section(self.pool, recipient, true).await?;
+        let Some((request, request_time)) = self.request(reply).await? else {
+            return self.advance(settled).await;
+        };
+        let reply_time = parse_time(&reply.created_at);
+        let replied_at = reply_time.unwrap_or_else(Utc::now);
+        let window = chrono::Duration::days(i64::from(self.settings.observation_window_days));
+        let items = items
             .iter()
             .filter(|item| {
-                item.record.target.as_deref() == Some(reply_target.as_str())
-                    && item.wordings.iter().any(|wording| {
-                        let line = format!("- {wording}");
-                        layer.lines().any(|shown| shown.trim() == line)
-                    })
+                applies_to_reply(
+                    item.record.target.as_deref(),
+                    &reply_target,
+                    request_time,
+                    reply_time,
+                    item.admitted_at,
+                ) && item.wordings.iter().any(|wording| {
+                    let line = format!("- {wording}");
+                    layer.lines().any(|shown| shown.trim() == line)
+                })
+            })
+            .map(|item| PendingItem {
+                record_id: item.record.id.clone(),
+                text: item.record.text.clone(),
+                admission: item.admission.clone(),
+                new: item
+                    .admitted_at
+                    .is_some_and(|at| at <= replied_at && replied_at - at <= window),
+                judgment: None,
             })
             .collect();
-        let request = self.request(reply).await?;
-        let (Some(request), false) = (request, present.is_empty()) else {
-            self.advance(settled).await?;
-            return Ok(None);
+        let mut pending = PendingMeasurement {
+            reply_id: reply.id.clone(),
+            conversation_id: reply.conversation_id.clone(),
+            reply: reply.content.clone(),
+            request,
+            items,
         };
-        let Some(jev) = self.jev else {
-            return Ok(Some(
-                "no evaluator is configured to measure Guidance".to_owned(),
-            ));
-        };
-        let replied_at = parse_time(&reply.created_at).unwrap_or_else(Utc::now);
-        let window = chrono::Duration::days(i64::from(self.settings.observation_window_days));
-        let mut judged = Vec::new();
-        for item in present {
-            let (opportunity, complied) = match jev
-                .guidance_use_chances(&item.record.text, &request, &reply.content)
+        self.judge_pending(&mut pending, Some(settled), failures)
+            .await
+    }
+
+    async fn retry_pending(&self, failures: &mut HashMap<String, usize>) -> Result<()> {
+        let rows: Vec<(String, String)> = sqlx::query_as(
+            "SELECT item_key,payload FROM dream_judge_retries WHERE stage='measure' AND last_dream != ?1 ORDER BY rowid LIMIT ?2",
+        ).bind(self.dream_id).bind(RETRY_PAGE).fetch_all(self.pool).await?;
+        for (key, payload) in rows {
+            let mut pending = match serde_json::from_str::<PendingMeasurement>(&payload) {
+                Ok(pending) if pending.reply_id == key => pending,
+                _ => {
+                    tracing::warn!(reply = %key, "discarding an invalid measurement retry");
+                    sqlx::query(
+                        "DELETE FROM dream_judge_retries WHERE stage='measure' AND item_key=?1",
+                    )
+                    .bind(&key)
+                    .execute(self.pool)
+                    .await?;
+                    continue;
+                }
+            };
+            self.judge_pending(&mut pending, None, failures).await?;
+        }
+        Ok(())
+    }
+
+    async fn judge_pending(
+        &self,
+        pending: &mut PendingMeasurement,
+        settled: Option<i64>,
+        failures: &mut HashMap<String, usize>,
+    ) -> Result<()> {
+        let mut attempted = false;
+        let owner = super::idle_gate::inbox_bot_id(&pending.conversation_id)
+            .unwrap_or(crate::agent_manager::MAIN_BOT_ID);
+        let failures = failures.entry(owner.to_owned()).or_default();
+        let route = self.routes.get(owner);
+        if let Err(error) = &route {
+            tracing::warn!(%error, "Guidance measurement route unavailable");
+        }
+        for item in &mut pending.items {
+            if item.judgment.is_some() {
+                continue;
+            }
+            if *failures >= MAX_FAILED_JUDGMENTS {
+                break;
+            }
+            let Ok(route) = &route else {
+                break;
+            };
+            attempted = true;
+            match route
+                .judge
+                .guidance_use_chances(&item.text, &pending.request, &pending.reply)
                 .await
             {
-                Ok((opportunity, complied)) => (opportunity >= JUDGED, complied >= JUDGED),
-                Err(error) => return Ok(Some(format!("evaluation is unavailable: {error}"))),
-            };
-            let new = item
-                .admitted_at
-                .is_some_and(|at| at <= replied_at && replied_at - at <= window);
-            judged.push((item, opportunity, opportunity && complied, new));
+                Ok((opportunity, complied)) => {
+                    let opportunity = opportunity >= JUDGED;
+                    item.judgment = Some((opportunity, opportunity && complied >= JUDGED));
+                }
+                Err(error) => {
+                    *failures += 1;
+                    tracing::warn!(record = %item.record_id, %error, "Guidance measurement deferred")
+                }
+            }
         }
+        if attempted && *failures >= MAX_FAILED_JUDGMENTS && pending.items.len() > 1 {
+            pending.items.rotate_left(1);
+        }
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        // Gather judges a user message only when it directly follows the final reply.
+        // Its retry is keyed by that message, and can still produce a correction.
+        let follow_up_pending: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM dream_judge_retries WHERE stage='gather' AND item_key = ( \
+             SELECT next.id FROM messages reply JOIN messages next \
+             ON next.conversation_id=reply.conversation_id AND next.rowid > reply.rowid \
+             WHERE reply.id=?1 ORDER BY next.rowid LIMIT 1))",
+        )
+        .bind(&pending.reply_id)
+        .fetch_one(&mut *tx)
+        .await?;
+        let complete = pending.items.iter().all(|item| item.judgment.is_some())
+            && (!follow_up_pending || pending.items.is_empty());
         let correction: Option<String> = sqlx::query_scalar(
             "SELECT id FROM observations WHERE provenance='user' AND kind='correction' \
              AND json_extract(evidence_json,'$.messageId')=?1 ORDER BY sequence LIMIT 1",
         )
-        .bind(&reply.id)
-        .fetch_optional(self.pool)
+        .bind(&pending.reply_id)
+        .fetch_optional(&mut *tx)
         .await?;
-        let suspects: Vec<&str> = judged
+        let suspects: Vec<&str> = pending
+            .items
             .iter()
-            .filter(|(_, _, complied, new)| *complied && *new)
-            .map(|(item, ..)| item.record.id.as_str())
+            .filter(|item| item.new && item.judgment.is_some_and(|(_, complied)| complied))
+            .map(|item| item.record_id.as_str())
             .collect();
-        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
-        for (item, opportunity, complied, _) in &judged {
-            let corrected = correction.is_some() && *complied;
-            let harm = corrected && suspects == [item.record.id.as_str()];
+        for item in &pending.items {
+            let Some((opportunity, complied)) = item.judgment else {
+                continue;
+            };
+            let corrected = correction.is_some() && complied;
+            // Until judgments and follow-up evidence settle, attribution is provisional.
+            let harm = complete && corrected && suspects == [item.record_id.as_str()];
             sqlx::query(&format!(
                 "INSERT OR IGNORE INTO guidance_measurements ({COLUMNS}) \
-                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,NULL,NULL,NULL,?14)"
+                 VALUES (?1,?2,?3,?4,?5,?6,NULL,?7,?8,?9,?10,?11,?12,NULL,NULL,NULL,?13)"
             ))
             .bind(Uuid::new_v4().to_string())
-            .bind(&item.record.id)
+            .bind(&item.record_id)
             .bind(self.dream_id)
             .bind(&item.admission)
-            .bind(&reply.conversation_id)
-            .bind(&reply.id)
-            .bind(&epoch)
-            .bind(&request)
+            .bind(&pending.conversation_id)
+            .bind(&pending.reply_id)
+            .bind(&pending.request)
             .bind(opportunity)
             .bind(complied)
             .bind(harm)
@@ -515,33 +614,75 @@ impl Measurer<'_> {
             .bind(Utc::now().to_rfc3339())
             .execute(&mut *tx)
             .await?;
+            if complete {
+                sqlx::query(
+                    "UPDATE guidance_measurements SET harm=?3, flagged=?4, correction_id=?5 \
+                    WHERE record_id=?1 AND reply_message_id=?2 AND admission_id IS ?6",
+                )
+                .bind(&item.record_id)
+                .bind(&pending.reply_id)
+                .bind(harm)
+                .bind(corrected && !harm)
+                .bind(correction.as_ref().filter(|_| corrected))
+                .bind(&item.admission)
+                .execute(&mut *tx)
+                .await?;
+            }
         }
-        runs::advance_measured(&mut tx, settled).await?;
+        if complete {
+            sqlx::query("DELETE FROM dream_judge_retries WHERE stage='measure' AND item_key=?1")
+                .bind(&pending.reply_id)
+                .execute(&mut *tx)
+                .await?;
+        } else {
+            let payload =
+                serde_json::to_string(&*pending).map_err(|e| AppError::Agent(e.to_string()))?;
+            // Reinsert at the tail so repeatedly failing replies cannot starve later ones.
+            sqlx::query("DELETE FROM dream_judge_retries WHERE stage='measure' AND item_key=?1")
+                .bind(&pending.reply_id)
+                .execute(&mut *tx)
+                .await?;
+            sqlx::query("INSERT INTO dream_judge_retries(stage,item_key,payload,last_dream) VALUES ('measure',?1,?2,?3)")
+                .bind(&pending.reply_id).bind(payload).bind(self.dream_id).execute(&mut *tx).await?;
+        }
+        if let Some(settled) = settled {
+            runs::advance_measured(&mut tx, settled).await?;
+        }
         tx.commit().await?;
-        Ok(None)
+        Ok(())
     }
 
     /// Acts on each active item's measured effect: a harmful item is reverted, one with
     /// persistently low compliance retires, and while active Guidance is over its budget the
     /// items with the weakest evidence retire first. Each applies with undo.
     pub(super) async fn verdicts(&self) -> Result<()> {
+        let pending: HashSet<String> = sqlx::query_scalar(
+            "SELECT DISTINCT item.value ->> '$.record_id' FROM dream_judge_retries r, \
+             json_each(CASE WHEN json_valid(r.payload) THEN r.payload END, '$.items') item \
+             WHERE r.stage='measure' AND item.type='object' AND item.value ->> '$.record_id' IS NOT NULL",
+        ).fetch_all(self.pool).await?.into_iter().collect();
         let effects = effects(self.pool, self.settings).await?;
         for item in records::active_guidance(self.pool).await? {
-            if effects.get(&item.id).map(|effect| effect.verdict.as_str()) == Some("harmful") {
+            if !pending.contains(&item.id)
+                && effects.get(&item.id).map(|effect| effect.verdict.as_str()) == Some("harmful")
+            {
                 records::revert(self.pool, &item.id, &json!(effects[&item.id])).await?;
             }
         }
-        let pending = records::pending_edits(self.pool).await?;
+        let pending_edits = records::pending_edits(self.pool).await?;
         let mut active = Vec::new();
         for item in records::active_guidance(self.pool).await? {
             let retiring = records::edit_key("retire", vec![(item.id.clone(), Some(item.version))])
-                .is_some_and(|key| pending.contains(&key));
+                .is_some_and(|key| pending_edits.contains(&key));
             if !retiring {
                 active.push(item);
             }
         }
         let mut retires = Vec::new();
         active.retain(|item| {
+            if pending.contains(&item.id) {
+                return true;
+            }
             let Some(effect) = effects
                 .get(&item.id)
                 .filter(|e| e.verdict == "low_compliance")
@@ -578,6 +719,10 @@ impl Measurer<'_> {
                 if used <= self.settings.guidance_budget_chars {
                     break;
                 }
+                // Do not retire a stronger item in place of an unresolved weaker one.
+                if pending.contains(&item.id) {
+                    break;
+                }
                 used -= item.text.chars().count();
                 let reason = format!(
                     "Guidance is over its budget of {} characters; this item has the weakest \
@@ -593,7 +738,9 @@ impl Measurer<'_> {
             self.retire(&item, reason, effect).await?;
         }
         for (record_id, effect) in &effects {
-            if matches!(effect.verdict.as_str(), "measured" | "low_compliance") {
+            if !pending.contains(record_id)
+                && matches!(effect.verdict.as_str(), "measured" | "low_compliance")
+            {
                 super::sim::update_observed_for_record(
                     self.pool,
                     record_id,
@@ -659,8 +806,9 @@ impl Measurer<'_> {
     async fn judged(&self, reply: &Reply, items: &[Item]) -> Result<bool> {
         let ids: Vec<&str> = items.iter().map(|item| item.record.id.as_str()).collect();
         let judged: Option<i64> = sqlx::query_scalar(
-            "SELECT 1 FROM guidance_measurements \
-             WHERE record_id IN (SELECT value FROM json_each(?1)) AND reply_message_id=?2 LIMIT 1",
+            "SELECT 1 WHERE EXISTS (SELECT 1 FROM guidance_measurements \
+             WHERE record_id IN (SELECT value FROM json_each(?1)) AND reply_message_id=?2) \
+             OR EXISTS (SELECT 1 FROM dream_judge_retries WHERE stage='measure' AND item_key=?2)",
         )
         .bind(json!(ids).to_string())
         .bind(&reply.id)
@@ -684,18 +832,19 @@ impl Measurer<'_> {
     }
 
     /// The user's own words in the request `reply` answers.
-    async fn request(&self, reply: &Reply) -> Result<Option<String>> {
-        let content: Option<String> = sqlx::query_scalar(
-            "SELECT content FROM messages WHERE conversation_id=?1 AND role='user' \
+    async fn request(&self, reply: &Reply) -> Result<Option<(String, Option<DateTime<Utc>>)>> {
+        let row: Option<(String, String)> = sqlx::query_as(
+            "SELECT content, created_at FROM messages WHERE conversation_id=?1 AND role='user' \
              AND rowid < ?2 ORDER BY rowid DESC LIMIT 1",
         )
         .bind(&reply.conversation_id)
         .bind(reply.rowid)
         .fetch_optional(self.pool)
         .await?;
-        Ok(content
-            .map(|content| user_speaker(&content).own.trim().to_owned())
-            .filter(|own| !own.is_empty()))
+        Ok(row.and_then(|(content, at)| {
+            let own = user_speaker(&content).own.trim().to_owned();
+            (!own.is_empty()).then(|| (own, parse_time(&at)))
+        }))
     }
 
     async fn advance(&self, rowid: i64) -> Result<()> {
@@ -706,8 +855,66 @@ impl Measurer<'_> {
     }
 }
 
+// Team guidance only applies to a turn that started after this wording was admitted.
+fn applies_to_reply(
+    target: Option<&str>,
+    reply_target: &str,
+    request: Option<DateTime<Utc>>,
+    reply: Option<DateTime<Utc>>,
+    admitted: Option<DateTime<Utc>>,
+) -> bool {
+    target == Some(reply_target)
+        || (target == Some("team")
+            && request
+                .zip(reply)
+                .zip(admitted)
+                .is_some_and(|((request, reply), admitted)| {
+                    request >= admitted && reply >= admitted
+                }))
+}
+
 fn parse_time(value: &str) -> Option<DateTime<Utc>> {
     DateTime::parse_from_rfc3339(value)
         .ok()
         .map(|time| time.with_timezone(&Utc))
+}
+
+#[cfg(test)]
+mod team_measurement_tests {
+    use super::{applies_to_reply, parse_time};
+
+    #[test]
+    fn shared_rule_requires_admission_before_the_peer_turn() {
+        let before = parse_time("2026-12-10T10:00:00Z");
+        let admitted = parse_time("2026-12-10T10:01:00Z");
+        let after = parse_time("2026-12-10T10:02:00Z");
+        assert!(!applies_to_reply(
+            Some("team"),
+            "agent:writer",
+            before,
+            after,
+            admitted
+        ));
+        assert!(!applies_to_reply(
+            Some("team"),
+            "agent:writer",
+            after,
+            after,
+            None
+        ));
+        assert!(applies_to_reply(
+            Some("team"),
+            "agent:writer",
+            after,
+            after,
+            admitted
+        ));
+        assert!(!applies_to_reply(
+            Some("agent:reviewer"),
+            "agent:writer",
+            after,
+            after,
+            admitted
+        ));
+    }
 }

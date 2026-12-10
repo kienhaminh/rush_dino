@@ -1,0 +1,5 @@
+Dữ liệu minh họa cho Space Thử nghiệm sản phẩm.
+
+Ngân sách dự kiến gồm thiết kế, hạ tầng và kiểm thử. Đơn vị là VND.
+Mỗi lần gửi bảng là một lần lập dự toán cho toàn bộ thử nghiệm.
+Bảng lần sau thay thế bảng lần trước. Tổng ngân sách là tổng các hạng mục trong một bảng.

@@ -92,8 +92,8 @@ pub(crate) async fn patch_config(state: &AppState, patch: Value) -> Result<Value
     updated.limits.validate()?;
     guard.save_config(&updated)?;
     state.runtime.safety().set_limits(updated.limits.clone());
-    // With no model chosen nothing could start the engine, so a first choice starts it.
     let reload = execution_runtime_reload_required_from_config(&current, &updated)
+        || current.chat_model_choice != updated.chat_model_choice
         || (changes_chat_choice && state.engine_opt().is_none());
     state.runtime.update_config(Arc::new(updated.clone()));
     state.runtime.sync_thinking_level(&updated);
@@ -231,6 +231,7 @@ fn execution_runtime_reload_required_from_credentials(
         || current.profiles != updated.profiles
         || current.tinyfish_api_key != updated.tinyfish_api_key
         || current.gemini_api_key != updated.gemini_api_key
+        || current.openai_decisions_api_key != updated.openai_decisions_api_key
 }
 
 #[cfg(test)]
