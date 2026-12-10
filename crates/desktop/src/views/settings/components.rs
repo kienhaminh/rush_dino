@@ -29,6 +29,9 @@ impl DotTone {
     }
 }
 
+/// Space between a page's title and its groups, and between groups.
+pub const GROUP_GAP: gpui::Pixels = px(28.0);
+
 pub fn page_header(title: impl Into<SharedString>, rush: &RushTheme) -> Div {
     crate::shell::window_drag(div())
         .text_size(TYPE_TITLE)
@@ -36,6 +39,28 @@ pub fn page_header(title: impl Into<SharedString>, rush: &RushTheme) -> Div {
         .font_weight(gpui::FontWeight::MEDIUM)
         .text_color(rush.text)
         .child(title.into())
+}
+
+/// A page title with the page's own actions (refresh, search) at the right end of its line,
+/// like Metrics.
+pub fn page_title_row(
+    title: impl Into<SharedString>,
+    actions: impl IntoIterator<Item = AnyElement>,
+    rush: &RushTheme,
+) -> Div {
+    h_flex()
+        .w_full()
+        .items_center()
+        .justify_between()
+        .gap_4()
+        .child(page_header(title, rush))
+        .child(
+            h_flex()
+                .flex_shrink_0()
+                .items_center()
+                .gap_1()
+                .children(actions),
+        )
 }
 
 /// Grouped settings list: optional section label (`textSubtle` 13px) with an optional trailing
@@ -47,7 +72,7 @@ pub fn settings_group(
     content: impl IntoIterator<Item = AnyElement>,
     rush: &RushTheme,
 ) -> Div {
-    let mut outer = v_flex().w_full().gap_1p5();
+    let mut outer = v_flex().w_full().gap_2();
 
     if title.is_some() || trailing.is_some() {
         outer = outer.child(
@@ -73,6 +98,7 @@ pub fn settings_group(
             div()
                 .px(px(2.0))
                 .text_size(TYPE_MICRO)
+                .line_height(px(16.0))
                 .text_color(rush.text_subtle)
                 .child(foot.to_owned()),
         );
@@ -80,6 +106,9 @@ pub fn settings_group(
 
     outer
 }
+
+/// Shortest settings row: one line of text beside a 24px control.
+pub const ROW_MIN_HEIGHT: gpui::Pixels = px(44.0);
 
 pub fn settings_row(
     label: impl Into<SharedString>,
@@ -91,8 +120,9 @@ pub fn settings_row(
     settings_row_with_leading(None, label, status, detail, trailing, rush)
 }
 
-/// Settings row (min 52px): label 13px `text`, optional status line and 12px `textSubtle` detail,
-/// trailing controls on the right. Horizontal padding comes from [`settings_group`].
+/// Settings row (min 44px): label 13px `text`, then at most a one-line status (dot, state and
+/// detail, see [`status_line`]) and a 12px `textSubtle` detail that may wrap, trailing controls on
+/// the right. Horizontal padding comes from [`settings_group`].
 pub fn settings_row_with_leading(
     leading: Option<AnyElement>,
     label: impl Into<SharedString>,
@@ -142,7 +172,7 @@ pub fn settings_row_with_leading(
 
     h_flex()
         .w_full()
-        .min_h(px(52.0))
+        .min_h(ROW_MIN_HEIGHT)
         .py_2p5()
         .items_center()
         .justify_between()
@@ -151,6 +181,8 @@ pub fn settings_row_with_leading(
         .child(right)
 }
 
+/// One line under a row's label: a 6px state dot (a ring while idle), the state in `textMuted`,
+/// then an optional `textSubtle` detail that truncates rather than wrapping.
 pub fn status_line(
     tone: DotTone,
     text: impl Into<SharedString>,
@@ -158,46 +190,48 @@ pub fn status_line(
     mono_detail: bool,
     rush: &RushTheme,
 ) -> AnyElement {
-    let dot_el = if matches!(tone, DotTone::Idle) {
-        div()
-            .size(px(7.0))
-            .rounded(RADIUS_PILL)
-            .border_1()
-            .border_color(rush.text_subtle)
-    } else {
-        div()
-            .size(px(7.0))
-            .rounded(RADIUS_PILL)
-            .bg(tone.color(rush))
-    };
-
     h_flex()
+        .w_full()
+        .min_w_0()
         .items_center()
         .gap_1p5()
-        .flex_wrap()
-        .child(dot_el)
+        .text_size(TYPE_MICRO)
+        .line_height(px(16.0))
+        .child(status_dot(tone, rush))
         .child(
             div()
-                .text_size(TYPE_MICRO)
+                .flex_shrink_0()
                 .text_color(rush.text_muted)
                 .child(text.into()),
         )
         .when_some(detail.filter(|d| !d.trim().is_empty()), |this, d| {
             this.child(
                 div()
-                    .text_size(TYPE_MICRO)
+                    .flex_shrink_0()
                     .text_color(rush.text_subtle)
                     .child("·"),
             )
             .child(
                 div()
-                    .text_size(TYPE_MICRO)
+                    .min_w_0()
+                    .truncate()
                     .text_color(rush.text_subtle)
                     .when(mono_detail, |el| el.font_family(MONO_FONT_FAMILY))
                     .child(d.to_owned()),
             )
         })
         .into_any_element()
+}
+
+/// A state as a 6px dot: filled, or a ring while idle.
+pub fn status_dot(tone: DotTone, rush: &RushTheme) -> AnyElement {
+    let dot = div().size(px(6.0)).flex_shrink_0().rounded(RADIUS_PILL);
+    if tone == DotTone::Idle {
+        dot.border_1().border_color(rush.text_subtle)
+    } else {
+        dot.bg(tone.color(rush))
+    }
+    .into_any_element()
 }
 
 /// Status text in `fg` with an optional leading dot.

@@ -1,7 +1,8 @@
 use gpui::{
-    AnyElement, Context, IntoElement, ParentElement, Styled, div, prelude::FluentBuilder as _,
+    AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement,
+    StatefulInteractiveElement as _, Styled, div, prelude::FluentBuilder as _,
 };
-use gpui_component::{Disableable, Sizable as _, h_flex, switch::Switch, v_flex};
+use gpui_component::{Disableable, Sizable as _, h_flex, switch::Switch, tooltip::Tooltip, v_flex};
 use gpui_kit_assets::IconName as KitIcon;
 use serde_json::Value;
 
@@ -14,8 +15,8 @@ use crate::theme::{AppearancePreference, RushTheme, TYPE_MICRO, kv_row};
 
 use super::SettingsView;
 use super::components::{
-    DotTone, inline_feedback, neutral_chip, page_header, segmented_control, settings_group,
-    settings_row, settings_row_with_leading, soft_button, status_line,
+    DotTone, GROUP_GAP, inline_feedback, neutral_chip, page_header, segmented_control,
+    settings_group, settings_row, settings_row_with_leading, soft_button, status_line,
 };
 
 pub fn extract_port_from_url(url: &str) -> Option<u16> {
@@ -55,6 +56,7 @@ pub fn render_general_section(
     rush: &RushTheme,
     cx: &mut Context<SettingsView>,
 ) -> AnyElement {
+    let update_rows = render_update_rows(view, rush, cx);
     let state = view.app_state.read(cx);
     let appearance = state.appearance;
     let server_status = state.server_status.clone();
@@ -63,32 +65,26 @@ pub fn render_general_section(
     let api_base_url = state.api.as_ref().map(|a| a.base_url.clone());
 
     let app_for_appearance = view.app_state.clone();
-    let appearance_group = settings_group(
-        Some("Appearance"),
+    let theme_row = settings_row(
+        "Theme",
         None,
         None,
-        [settings_row(
-            "Theme",
-            None,
-            None,
-            [segmented_control(
-                "settings-appearance",
-                &[
-                    (AppearancePreference::System, "System"),
-                    (AppearancePreference::Light, "Light"),
-                    (AppearancePreference::Dark, "Dark"),
-                ],
-                appearance,
-                rush,
-                move |pref, window, cx| {
-                    app_for_appearance.update(cx, |s, cx| s.set_appearance(pref, Some(window), cx));
-                },
-            )],
+        [segmented_control(
+            "settings-appearance",
+            &[
+                (AppearancePreference::System, "System"),
+                (AppearancePreference::Light, "Light"),
+                (AppearancePreference::Dark, "Dark"),
+            ],
+            appearance,
             rush,
-        )
-        .into_any_element()],
+            move |pref, window, cx| {
+                app_for_appearance.update(cx, |s, cx| s.set_appearance(pref, Some(window), cx));
+            },
+        )],
         rush,
-    );
+    )
+    .into_any_element();
 
     // Server group
     let (srv_tone, srv_label, srv_detail) = match &server_status {
@@ -116,24 +112,11 @@ pub fn render_general_section(
         None => None,
     };
 
-    let config_host = view
-        .config
-        .as_ref()
-        .and_then(|c| c.get("host").and_then(Value::as_str));
     let config_port = view
         .config
         .as_ref()
         .and_then(|c| c.get("port").and_then(Value::as_u64))
         .map(|p| p as u16);
-
-    let base_url_display: Option<String> =
-        api_base_url
-            .clone()
-            .or_else(|| match (config_host, config_port) {
-                (Some(h), Some(p)) => Some(format!("http://{h}:{p}")),
-                _ if !server_status.is_ready() => Some("Not connected".to_owned()),
-                _ => None,
-            });
 
     let active_port = api_base_url
         .as_deref()
@@ -146,10 +129,8 @@ pub fn render_general_section(
         None => (DotTone::Idle, "Chat status unknown"),
     };
 
+    // The version has its own row (Version), so Health says only the port and provider.
     let mut health_parts: Vec<String> = Vec::new();
-    if let Some(version) = health.as_ref().and_then(|h| h.version.as_deref()) {
-        health_parts.push(format!("Version {version}"));
-    }
     if let Some(port) = active_port {
         health_parts.push(format!("Port {port}"));
     }
@@ -176,17 +157,27 @@ pub fn render_general_section(
         (None, None) => None,
     };
 
+    // State and where the server runs on one line; the raw address shows on hover.
+    let connection_status = status_line(
+        srv_tone,
+        srv_label,
+        connection_detail.as_deref(),
+        false,
+        rush,
+    );
+    let connection_status = match api_base_url.clone() {
+        Some(address) => div()
+            .id("settings-connection-status")
+            .tooltip(move |window, cx| Tooltip::new(address.clone()).build(window, cx))
+            .child(connection_status)
+            .into_any_element(),
+        None => connection_status,
+    };
     let mut server_rows = vec![
         settings_row(
             "Connection",
-            Some(status_line(
-                srv_tone,
-                srv_label,
-                base_url_display.as_deref(),
-                true,
-                rush,
-            )),
-            connection_detail,
+            Some(connection_status),
+            None,
             [
                 switch_server_btn.into_any_element(),
                 reconnect_btn.into_any_element(),
@@ -196,8 +187,16 @@ pub fn render_general_section(
         .into_any_element(),
         settings_row(
             "Health",
-            Some(status_line(chat_tone, chat_label, None, false, rush)),
-            Some(health_parts.join(" · ")),
+            Some(status_line(
+                chat_tone,
+                chat_label,
+                (!health_parts.is_empty())
+                    .then(|| health_parts.join(" · "))
+                    .as_deref(),
+                false,
+                rush,
+            )),
+            None,
             std::iter::empty::<AnyElement>(),
             rush,
         )
@@ -234,6 +233,8 @@ pub fn render_general_section(
         );
     }
 
+    // The installed version and how it updates belong to the server it runs.
+    server_rows.extend(update_rows);
     let server_group = settings_group(Some("Server"), None, None, server_rows, rush);
 
     let cli_host_label = if active_server
@@ -363,43 +364,34 @@ pub fn render_general_section(
 
     let developer_mode = state.developer_mode;
     let app_for_developer = view.app_state.clone();
-    let developer_group = settings_group(
-        Some("Developer"),
+    let developer_row = settings_row(
+        "Developer mode",
         None,
-        None,
-        [settings_row(
-            "Developer mode",
-            None,
-            Some(
-                "Show runtime configuration, detailed Metrics tabs, message traces, and the bot panel's Developer section."
-                    .to_owned(),
-            ),
-            [Switch::new("settings-developer-mode")
-                .checked(developer_mode)
-                .small()
-                .color(rush.accent)
-                .on_change(move |checked: &bool, _, cx| {
-                    let on = *checked;
-                    app_for_developer.update(cx, |s, cx| s.set_developer_mode(on, cx));
-                })
-                .into_any_element()],
-            rush,
-        )
-        .into_any_element()],
+        Some(
+            "Show runtime configuration, detailed Metrics tabs, message traces, and the bot panel's Developer section."
+                .to_owned(),
+        ),
+        [Switch::new("settings-developer-mode")
+            .checked(developer_mode)
+            .small()
+            .color(rush.accent)
+            .on_change(move |checked: &bool, _, cx| {
+                let on = *checked;
+                app_for_developer.update(cx, |s, cx| s.set_developer_mode(on, cx));
+            })
+            .into_any_element()],
         rush,
-    );
-
-    let updates_group = render_updates_group(view, rush, cx);
+    )
+    .into_any_element();
+    let app_group = settings_group(Some("App"), None, None, [theme_row, developer_row], rush);
 
     v_flex()
         .w_full()
-        .gap_6()
+        .gap(GROUP_GAP)
         .child(page_header("General", rush))
         .child(server_group)
-        .child(updates_group)
+        .child(app_group)
         .child(clis_group)
-        .child(appearance_group)
-        .child(developer_group)
         // Log level, data directory and the rest are tuning details (Developer mode).
         .when(developer_mode, |this| {
             this.child(render_config_summary_group(view, rush))
@@ -454,11 +446,13 @@ fn render_config_summary_group(view: &SettingsView, rush: &RushTheme) -> gpui::D
     settings_group(Some("Configuration"), None, None, [content], rush)
 }
 
-fn render_updates_group(
+/// The installed version with its update state, the update mode, and any update problem: rows
+/// of the Server group.
+fn render_update_rows(
     view: &SettingsView,
     rush: &RushTheme,
     cx: &mut Context<SettingsView>,
-) -> gpui::Div {
+) -> Vec<AnyElement> {
     let state = view.app_state.read(cx);
     let has_api = state.api.is_some();
     let health_version = state.health.as_ref().and_then(|h| h.version.clone());
@@ -532,7 +526,7 @@ fn render_updates_group(
 
     let mut rows = vec![
         settings_row(
-            "Installed version",
+            "Version",
             Some(status_line(
                 tone,
                 summary,
@@ -618,7 +612,7 @@ fn render_updates_group(
         );
     }
 
-    settings_group(Some("Updates"), None, None, rows, rush)
+    rows
 }
 
 impl UpdateMode {

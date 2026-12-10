@@ -27,7 +27,8 @@ use crate::theme::{
 
 use super::SettingsView;
 use super::components::{
-    DotTone, inline_feedback, page_header, settings_group, settings_row, soft_button, status_line,
+    DotTone, GROUP_GAP, inline_feedback, page_header, settings_group, settings_row, soft_button,
+    status_line,
 };
 
 pub const DEVICES_REFRESH: Duration = Duration::from_secs(5);
@@ -333,7 +334,7 @@ pub fn render_devices_section(
 ) -> AnyElement {
     let mut root = v_flex()
         .w_full()
-        .gap_6()
+        .gap(GROUP_GAP)
         .child(page_header("Devices", rush));
 
     if !devices_visible(view.app_state.read(cx)) {
@@ -491,11 +492,8 @@ fn render_device_row(
             .into_any_element();
     }
 
-    let label = if device.current {
-        format!("{} · This device", device.name)
-    } else {
-        device.name.clone()
-    };
+    // The name alone on the first line; "This device" leads the quieter line under it.
+    let label = device.name.clone();
     let mut trailing: Vec<AnyElement> = Vec::new();
     let revoked = device.revoked_at.is_some();
     let confirming = view.devices.confirm_revoke.as_deref() == Some(device.id.as_str());
@@ -546,6 +544,8 @@ fn render_device_row(
         Some("Revoke? This computer can't reach the server until it connects again.".to_owned())
     } else if revoked {
         None
+    } else if device.current {
+        Some(format!("This device · {}", device_detail(device, now)))
     } else {
         Some(device_detail(device, now))
     };

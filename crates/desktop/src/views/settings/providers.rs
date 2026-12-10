@@ -1,21 +1,19 @@
-use gpui::{
-    AnyElement, ClipboardItem, Context, IntoElement, ParentElement, SharedString, Styled, div,
-    prelude::FluentBuilder as _, px,
-};
+use gpui::{AnyElement, ClipboardItem, Context, IntoElement, ParentElement, Styled, div, px};
 use gpui_component::{Disableable, IconName, h_flex, input::Input, v_flex};
 use gpui_kit_assets::IconName as KitIcon;
 use serde_json::Value;
 
 use crate::brand_logos::render_provider_logo;
 use crate::models::CliProviderStatus;
-use crate::theme::{
-    RushTheme, TYPE_MICRO, action_icon, destructive_icon_button, field_control, ghost_button,
-};
+use crate::theme::{RushTheme, TYPE_MICRO, action_icon, field_control_sm, ghost_button};
 
 use super::components::{
-    DotTone, inline_feedback, neutral_chip, page_header, settings_group, settings_row,
-    settings_row_with_leading, soft_button, status_line,
+    DotTone, GROUP_GAP, inline_feedback, neutral_chip, page_title_row, settings_group,
+    settings_row, settings_row_with_leading, soft_button, status_line,
 };
+
+/// Width of an API key field with its Save or Clear action.
+const KEY_CONTROLS_WIDTH: f32 = 264.0;
 use super::{SettingsView, count_noun};
 
 pub fn credential_is_set(credentials: Option<&Value>, field: &str) -> bool {
@@ -114,10 +112,27 @@ pub fn render_providers_section(
     rush: &RushTheme,
     cx: &mut Context<SettingsView>,
 ) -> AnyElement {
-    let mut root = v_flex()
-        .w_full()
-        .gap_6()
-        .child(page_header("Providers", rush));
+    let server_ready = view.app_state.read(cx).server_status.is_ready();
+    // One refresh for the page: it checks the CLIs and their usage together.
+    let refresh_btn = action_icon(
+        "settings-providers-refresh",
+        KitIcon::RotateCw,
+        if view.cli_providers_loading {
+            "Checking providers…"
+        } else {
+            "Check providers and usage again"
+        },
+    )
+    .loading(view.cli_providers_loading)
+    .disabled(view.cli_providers_loading || !server_ready)
+    .on_click(cx.listener(|this, _, _, cx| {
+        this.refresh_cli_providers_and_usage(cx);
+    }));
+    let mut root = v_flex().w_full().gap(GROUP_GAP).child(page_title_row(
+        "Providers",
+        [refresh_btn.into_any_element()],
+        rush,
+    ));
 
     if let Some(oauth_card) = render_oauth_card(view, rush, cx) {
         root = root.child(oauth_card);
@@ -143,20 +158,6 @@ fn render_cli_providers_group(
         .cli_setup
         .as_ref()
         .is_some_and(|state| !state.setup.finished());
-    let refresh_btn = action_icon(
-        "settings-cli-providers-refresh",
-        KitIcon::RotateCw,
-        if view.cli_providers_loading {
-            "Checking providers…"
-        } else {
-            "Refresh providers"
-        },
-    )
-    .loading(view.cli_providers_loading)
-    .disabled(view.cli_providers_loading || !server_ready)
-    .on_click(cx.listener(|this, _, _, cx| {
-        this.refresh_cli_providers_and_usage(cx);
-    }));
 
     let (ready_count_label, rows): (Option<String>, Vec<AnyElement>) = match &view.cli_providers {
         None => (
@@ -210,27 +211,21 @@ fn render_cli_providers_group(
         }
     };
 
-    let trailing = h_flex()
-        .items_center()
-        .gap_2()
-        .when_some(ready_count_label, |this, label| {
-            this.child(
-                div()
-                    .text_size(TYPE_MICRO)
-                    .text_color(rush.text_subtle)
-                    .child(label),
-            )
-        })
-        .child(refresh_btn)
-        .into_any_element();
+    let trailing = ready_count_label.map(|label| {
+        div()
+            .text_size(TYPE_MICRO)
+            .text_color(rush.text_subtle)
+            .child(label)
+            .into_any_element()
+    });
 
     settings_group(
         Some("CLI providers"),
-        Some(trailing),
+        trailing,
         Some(if on_server {
             "Detected on the server. Sign in through each CLI to use your subscription."
         } else {
-            "Detected automatically from CLIs installed on this computer. Sign in through each CLI to use your subscription."
+            "Detected on this computer. Sign in through each CLI to use your subscription."
         }),
         rows,
         rush,
@@ -401,47 +396,58 @@ fn render_credentials_group(
         ),
     ];
 
+    let server_ready = view.app_state.read(cx).server_status.is_ready();
     let mut rows: Vec<AnyElement> = Vec::new();
     for (idx, (field, label, is_set)) in key_defs.into_iter().enumerate() {
         let Some(input_state) = view.credential_inputs.get(field) else {
             continue;
         };
-        let field_save = field.to_owned();
-        let field_clear = field.to_owned();
+        let typed = !input_state.read(cx).value().trim().is_empty();
 
-        let server_ready = view.app_state.read(cx).server_status.is_ready();
-        let save_btn = action_icon(
-            ("cred-save", idx),
-            KitIcon::Save,
-            format!("Save {label} API key"),
-        )
-        .disabled(view.saving_credentials || !server_ready)
-        .on_click(cx.listener(move |this, _, window, cx| {
-            this.save_credential_field(&field_save, false, Some(window), cx);
-        }));
-
-        let mut trailing = vec![
-            div()
-                .w(px(208.0))
-                .child(field_control(Input::new(input_state)).mask_toggle())
-                .into_any_element(),
-            save_btn.into_any_element(),
-        ];
-
-        if is_set {
-            let clear_label = SharedString::from(format!("Clear saved {label} API key"));
-            trailing.push(
-                destructive_icon_button(("cred-clear", idx))
-                    .icon(KitIcon::Trash)
-                    .tooltip(clear_label.clone())
-                    .accessibility_label(clear_label)
+        // At rest a row is its field; Save shows once a key is typed, and a saved key can be
+        // cleared from the same spot. The field gives that spot its room, so every field starts
+        // at the same x and every row ends flush right.
+        let action: Option<AnyElement> = if typed {
+            let field_save = field.to_owned();
+            Some(
+                soft_button(("cred-save", idx), cx, rush)
+                    .label("Save")
                     .disabled(view.saving_credentials || !server_ready)
                     .on_click(cx.listener(move |this, _, window, cx| {
-                        this.save_credential_field(&field_clear, true, Some(window), cx);
+                        this.save_credential_field(&field_save, false, Some(window), cx);
                     }))
                     .into_any_element(),
-            );
-        }
+            )
+        } else if is_set {
+            let field_clear = field.to_owned();
+            Some(
+                action_icon(
+                    ("cred-clear", idx),
+                    KitIcon::Trash,
+                    format!("Clear saved {label} API key"),
+                )
+                .disabled(view.saving_credentials || !server_ready)
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.save_credential_field(&field_clear, true, Some(window), cx);
+                }))
+                .into_any_element(),
+            )
+        } else {
+            None
+        };
+
+        let trailing = [h_flex()
+            .w(px(KEY_CONTROLS_WIDTH))
+            .items_center()
+            .gap_1()
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(field_control_sm(Input::new(input_state)).mask_toggle()),
+            )
+            .children(action)
+            .into_any_element()];
 
         rows.push(
             settings_row_with_leading(
@@ -471,10 +477,11 @@ fn render_credentials_group(
         );
     }
 
-    let openrouter_btn = soft_button("settings-openrouter-oauth", cx, rush)
+    // A quiet header action: the rows below stay the main thing in this group.
+    let openrouter_btn = ghost_button("settings-openrouter-oauth")
         .icon(IconName::ExternalLink)
         .label("Connect OpenRouter")
-        .disabled(view.oauth_busy || !view.app_state.read(cx).server_status.is_ready())
+        .disabled(view.oauth_busy || !server_ready)
         .on_click(cx.listener(|this, _, _, cx| {
             this.start_openrouter_oauth(cx);
         }));

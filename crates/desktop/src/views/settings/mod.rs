@@ -20,7 +20,10 @@ use gpui::{
     StatefulInteractiveElement, Styled, Subscription, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
-    Icon, IconName, h_flex, input::InputState, scroll::ScrollableElement as _, v_flex,
+    Icon, IconName, h_flex,
+    input::{InputEvent, InputState},
+    scroll::ScrollableElement as _,
+    v_flex,
 };
 use gpui_kit_assets::IconName as KitIcon;
 use serde::Deserialize;
@@ -29,7 +32,13 @@ use serde_json::{Value, json};
 use crate::client::openrouter_oauth::OpenRouterCallbackListener;
 use crate::models::{CliProviderStatus, ProviderProfileSummary, UpdateMode, UpdateStatusSnapshot};
 use crate::state::{AppState, NavSection, SettingsSectionKind};
-use crate::theme::{ActiveRushTheme, RADIUS_MD, TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY};
+use crate::theme::{ActiveRushTheme, RADIUS_SM, TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY};
+
+/// Height of a Settings sidebar row. With [`NAV_ROW_GAP`] rows keep the rail's 36px pitch, and
+/// [`NAV_LIST_TOP`] puts each row's centre on a rail button's centre line.
+const NAV_ROW_HEIGHT: gpui::Pixels = px(32.0);
+const NAV_ROW_GAP: gpui::Pixels = px(4.0);
+const NAV_LIST_TOP: gpui::Pixels = px(8.0);
 
 /// "1 profile" / "3 profiles": counts in copy never use "(s)".
 pub(crate) fn count_noun(count: usize, singular: &str, plural: &str) -> String {
@@ -134,6 +143,7 @@ pub struct SettingsView {
 impl SettingsView {
     pub fn new(app_state: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let mut credential_inputs = HashMap::new();
+        let mut subscriptions = Vec::new();
         for field in [
             "openrouter_api_key",
             "vercel_api_key",
@@ -146,6 +156,12 @@ impl SettingsView {
                     .placeholder("Enter key…")
                     .masked(true)
             });
+            // A key field shows its Save button once something is typed in it.
+            subscriptions.push(cx.subscribe(&input, |_, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    cx.notify();
+                }
+            }));
             credential_inputs.insert(field.to_owned(), input);
         }
 
@@ -191,6 +207,7 @@ impl SettingsView {
             }
         });
 
+        subscriptions.push(sub);
         let metrics = cx.new(|cx| crate::views::metrics::MetricsPanel::new(app_state.clone(), cx));
         let connectors = connectors::ConnectorsState::new(window, cx);
         let mut view = Self {
@@ -225,7 +242,7 @@ impl SettingsView {
             last_connection_generation: initial_gen,
             loaded_for_generation: None,
             metrics,
-            _subscriptions: vec![sub],
+            _subscriptions: subscriptions,
         };
 
         if initial_api_ready && initial_on_settings {
@@ -262,11 +279,11 @@ impl SettingsView {
             if let Some(requests) = fixture.pair_requests {
                 view.devices.requests = devices::parse_pair_requests(&requests);
             }
-            if let Some((setup, name)) = fixture.cli_setup {
-                if let Ok(setup) = serde_json::from_value(setup) {
-                    let input = cli_setup::new_code_input(window, cx);
-                    view.cli_setup = Some(cli_setup::CliSetupState::new(setup, name, input));
-                }
+            if let Some((setup, name)) = fixture.cli_setup
+                && let Ok(setup) = serde_json::from_value(setup)
+            {
+                let input = cli_setup::new_code_input(window, cx);
+                view.cli_setup = Some(cli_setup::CliSetupState::new(setup, name, input));
             }
             view.devices.new_code = fixture.connect_code.map(|code| devices::NewConnectCode {
                 code,
@@ -780,129 +797,95 @@ impl Render for SettingsView {
         let rush = *cx.rush_theme();
         let active_section = self.app_state.read(cx).active_settings_section;
 
-        let nav_row = |id: &'static str,
-                       kind: SettingsSectionKind,
-                       label: &'static str,
-                       icon: gpui::AnyElement| {
-            let selected = active_section == kind;
-            h_flex()
-                .id(id)
-                .w_full()
-                .h(px(34.0))
-                .px_2p5()
-                .gap_2p5()
-                .items_center()
-                .rounded(RADIUS_MD)
-                .cursor_pointer()
-                .when(selected, |this| this.bg(rush.selection))
-                .when(!selected, |this| this.hover(|s| s.bg(rush.fill)))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    match kind {
-                        SettingsSectionKind::Connectors => this.refresh_connectors(cx),
-                        SettingsSectionKind::Devices => this.refresh_devices(cx),
-                        _ => {}
-                    }
-                    this.app_state.update(cx, |s, cx| {
-                        s.navigate_settings(kind, cx);
-                        match kind {
-                            SettingsSectionKind::General => s.refresh_capabilities(cx),
-                            SettingsSectionKind::Providers => s.refresh_usage(cx),
-                            SettingsSectionKind::Connectors
-                            | SettingsSectionKind::Metrics
-                            | SettingsSectionKind::Devices => {}
-                        }
-                    });
-                    cx.notify();
-                }))
-                .child(
-                    h_flex().items_center().gap_2p5().child(icon).child(
-                        div()
-                            .text_size(TYPE_SECONDARY)
-                            .text_color(if selected { rush.text } else { rush.text_muted })
-                            .child(label),
-                    ),
-                )
-        };
-
-        let general_selected = active_section == SettingsSectionKind::General;
-        let providers_selected = active_section == SettingsSectionKind::Providers;
-        let connectors_selected = active_section == SettingsSectionKind::Connectors;
-        let metrics_selected = active_section == SettingsSectionKind::Metrics;
-        let devices_selected = active_section == SettingsSectionKind::Devices;
         let show_devices = devices::devices_visible(self.app_state.read(cx));
+        let nav_row =
+            |id: &'static str, kind: SettingsSectionKind, label: &'static str, icon: Icon| {
+                let selected = active_section == kind;
+                h_flex()
+                    .id(id)
+                    .w_full()
+                    .h(NAV_ROW_HEIGHT)
+                    .px_2p5()
+                    .gap_2p5()
+                    .items_center()
+                    .rounded(RADIUS_SM)
+                    .cursor_pointer()
+                    .text_size(TYPE_SECONDARY)
+                    .line_height(px(18.0))
+                    .when(selected, |this| {
+                        this.bg(rush.selection)
+                            .text_color(rush.text)
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                    })
+                    .when(!selected, |this| {
+                        this.text_color(rush.text_muted)
+                            .hover(|s| s.bg(rush.fill).text_color(rush.text))
+                            .active(|s| s.bg(rush.selection))
+                    })
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        match kind {
+                            SettingsSectionKind::Connectors => this.refresh_connectors(cx),
+                            SettingsSectionKind::Devices => this.refresh_devices(cx),
+                            _ => {}
+                        }
+                        this.app_state.update(cx, |s, cx| {
+                            s.navigate_settings(kind, cx);
+                            match kind {
+                                SettingsSectionKind::General => s.refresh_capabilities(cx),
+                                SettingsSectionKind::Providers => s.refresh_usage(cx),
+                                SettingsSectionKind::Connectors
+                                | SettingsSectionKind::Metrics
+                                | SettingsSectionKind::Devices => {}
+                            }
+                        });
+                        cx.notify();
+                    }))
+                    .child(icon.size(px(16.0)).flex_shrink_0().text_color(if selected {
+                        rush.text
+                    } else {
+                        rush.icon
+                    }))
+                    .child(div().min_w_0().truncate().child(label))
+            };
 
-        // Header row, "Settings" title (36px), then a flat list of 34px nav rows.
+        // Header band with the "Settings" title, then a flat list of nav rows whose labels line
+        // up with the title and whose rows line up with the rail's buttons.
         let nav_list = v_flex()
             .w_full()
             .px_2()
-            .pt_1()
+            .pt(NAV_LIST_TOP)
             .pb_3()
-            .gap_0p5()
+            .gap(NAV_ROW_GAP)
             .child(nav_row(
                 "settings-nav-general",
                 SettingsSectionKind::General,
                 "General",
-                Icon::new(KitIcon::SlidersHorizontal)
-                    .size(px(16.0))
-                    .text_color(if general_selected {
-                        rush.text
-                    } else {
-                        rush.icon
-                    })
-                    .into_any_element(),
+                Icon::new(KitIcon::SlidersHorizontal),
             ))
             .child(nav_row(
                 "settings-nav-providers",
                 SettingsSectionKind::Providers,
                 "Providers",
-                Icon::new(IconName::Cpu)
-                    .size(px(16.0))
-                    .text_color(if providers_selected {
-                        rush.text
-                    } else {
-                        rush.icon
-                    })
-                    .into_any_element(),
+                Icon::new(IconName::Cpu),
             ))
             .child(nav_row(
                 "settings-nav-connectors",
                 SettingsSectionKind::Connectors,
                 "Connectors",
-                Icon::new(KitIcon::Plug)
-                    .size(px(16.0))
-                    .text_color(if connectors_selected {
-                        rush.text
-                    } else {
-                        rush.icon
-                    })
-                    .into_any_element(),
+                Icon::new(KitIcon::Plug),
             ))
             .child(nav_row(
                 "settings-nav-metrics",
                 SettingsSectionKind::Metrics,
                 "Metrics",
-                Icon::new(IconName::ChartPie)
-                    .size(px(16.0))
-                    .text_color(if metrics_selected {
-                        rush.text
-                    } else {
-                        rush.icon
-                    })
-                    .into_any_element(),
+                Icon::new(IconName::ChartPie),
             ))
             .when(show_devices, |list| {
                 list.child(nav_row(
                     "settings-nav-devices",
                     SettingsSectionKind::Devices,
                     "Devices",
-                    Icon::new(KitIcon::MonitorSmartphone)
-                        .size(px(16.0))
-                        .text_color(if devices_selected {
-                            rush.text
-                        } else {
-                            rush.icon
-                        })
-                        .into_any_element(),
+                    Icon::new(KitIcon::MonitorSmartphone),
                 ))
             });
 
