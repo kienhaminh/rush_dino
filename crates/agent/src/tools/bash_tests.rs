@@ -96,10 +96,11 @@ async fn shell_exec_forwards_request_to_broker() {
     assert_eq!(request.run_id.as_deref(), Some("run-1"));
     assert!(output.contains("cwd: /tmp/host"));
 
-    assert!(tool
+    let refused = tool
         .execute_with_context(&context, json!({"command":"cat credentials.toml"}))
         .await
-        .is_err());
+        .unwrap_err();
+    assert_eq!(refused.error_code(), "credential_file_forbidden");
     assert!(tool
         .execute(json!({"command":"cat credentials.toml"}))
         .await

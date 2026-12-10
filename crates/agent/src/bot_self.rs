@@ -94,8 +94,9 @@ impl BotSelf {
 
 fn refuse_background(ctx: &ToolContext) -> Result<()> {
     if ctx.turn == Turn::Background {
-        return Err(AppError::Validation(
-            "a background session cannot read or update bot self-management state".to_owned(),
+        return Err(AppError::forbidden(
+            "background_turn_read_only",
+            "a background session cannot read or update bot self-management state",
         ));
     }
     Ok(())
@@ -111,8 +112,9 @@ fn changeable(
 ) -> Result<(String, String)> {
     refuse_background(ctx)?;
     if crate::channel_turn::channel_of_context(ctx).is_some() {
-        return Err(AppError::Validation(
-            "a turn from an outside channel cannot change the bot's rules or seat notes".to_owned(),
+        return Err(AppError::forbidden(
+            "channel_turn_forbidden",
+            "a turn from an outside channel cannot change the bot's rules or seat notes",
         ));
     }
     let content =

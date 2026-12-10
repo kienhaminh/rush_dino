@@ -166,10 +166,10 @@ impl TypedTool for ShellExecTool {
 
 fn guard_sensitive_file(command: &str) -> Result<()> {
     if crate::shell_runner::references_sensitive_file(command) {
-        return Err(AppError::Validation(
-            "Access denied: bash commands may not reference credential files. \
-             Enter keys in Settings → API Keys instead."
-                .to_owned(),
+        return Err(AppError::forbidden(
+            "credential_file_forbidden",
+            "bash commands may not reference credential files. \
+             Enter keys in Settings → API Keys instead.",
         ));
     }
     Ok(())

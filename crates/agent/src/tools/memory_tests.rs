@@ -186,7 +186,7 @@ async fn memory_tool_self_manages_rules_and_notes_per_actor() {
         )
         .await
         .unwrap_err();
-    assert!(bg_self_err.to_string().contains("background"));
+    assert_eq!(bg_self_err.error_code(), "background_turn_read_only");
 }
 
 #[tokio::test]

@@ -40,13 +40,15 @@ impl SpaceStore {
         space_id: &str,
     ) -> Result<()> {
         if ctx.turn == Turn::Background {
-            return Err(AppError::Validation(
-                "a background session cannot change Space files".into(),
+            return Err(AppError::forbidden(
+                "background_turn_read_only",
+                "a background session cannot change Space files",
             ));
         }
         if channel_of_context(ctx).is_some() {
-            return Err(AppError::Validation(
-                "a turn from an outside channel cannot change Space files; ask the operator".into(),
+            return Err(AppError::forbidden(
+                "channel_turn_forbidden",
+                "a turn from an outside channel cannot change Space files; ask the operator",
             ));
         }
         if !ctx.workspace_fenced {
@@ -56,8 +58,9 @@ impl SpaceStore {
         let canonical = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
         let fenced = ctx.workspace_override.as_deref().map(canonical);
         if fenced.as_deref() != Some(canonical(&PathBuf::from(&space.path)).as_path()) {
-            return Err(AppError::Validation(
-                "this turn may change files only in the Space it works in".into(),
+            return Err(AppError::forbidden(
+                "outside_turn_space",
+                "this turn may change files only in the Space it works in",
             ));
         }
         Ok(())

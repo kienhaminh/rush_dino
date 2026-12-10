@@ -5,7 +5,7 @@ use chrono::Utc;
 use sqlx::SqlitePool;
 use uuid::Uuid;
 
-use rushdino_common::{AppError, Result};
+use rushdino_common::{error::RefusalKind, AppError, Result};
 
 use crate::{caller::Turn, tool_contract::ToolContext};
 
@@ -29,20 +29,20 @@ pub(crate) async fn send(pool: &SqlitePool, ctx: &ToolContext, text: &str) -> Re
         )));
     }
     if ctx.turn == Turn::Background || ctx.delegation_depth != 0 {
-        return Err(AppError::Agent(
-            "send_user is not available in background sessions".into(),
+        return Err(not_available(
+            "a background or delegated turn has no user to read it",
         ));
     }
     let conversation_id = ctx
         .conversation_id
         .as_deref()
         .filter(|id| !id.trim().is_empty())
-        .ok_or_else(|| AppError::Agent("send_user requires a conversation".into()))?;
+        .ok_or_else(|| not_available("this turn has no conversation"))?;
     let run_id = ctx
         .run_id
         .as_deref()
         .filter(|id| !id.trim().is_empty())
-        .ok_or_else(|| AppError::Agent("send_user requires an active run".into()))?;
+        .ok_or_else(|| not_available("this turn has no active run"))?;
     let id = format!("send_user:{run_id}:{}", Uuid::new_v4());
     let inserted = sqlx::query(
         "INSERT INTO user_notifications(id,conversation_id,run_id,kind,text,created_at) \
@@ -58,13 +58,22 @@ pub(crate) async fn send(pool: &SqlitePool, ctx: &ToolContext, text: &str) -> Re
     .execute(pool)
     .await?;
     if inserted.rows_affected() == 0 {
-        return Err(AppError::Agent(
-            "run aborted before message publication".into(),
-        ));
+        return Err(AppError::Refused {
+            kind: RefusalKind::Conflict,
+            code: "run_ended",
+            message: "the run ended before the message was published".into(),
+        });
     }
     Ok(SentMessage {
         id,
         conversation_id: conversation_id.to_owned(),
         text: text.to_owned(),
     })
+}
+
+fn not_available(why: &str) -> AppError {
+    AppError::forbidden(
+        "send_user_not_available",
+        format!("send_user is not available: {why}"),
+    )
 }
