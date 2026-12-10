@@ -151,6 +151,8 @@ pub async fn healthz(State(state): State<AppState>) -> Json<serde_json::Value> {
         "server_name": crate::devices::server_display_name(),
         "api_version": crate::devices::API_VERSION,
         "min_client_api_version": crate::devices::MIN_CLIENT_API_VERSION,
+        "schema_version": rushdino_common::db::latest_schema_version(),
+        "state_format": crate::state_transfer::FORMAT,
         "automatic_updates_supported": std::env::var("RUSHDINO_UPDATES_INSTALLABLE").is_ok_and(|v| v=="1"),
         "managed_service": std::env::var("RUSHDINO_MANAGED_SERVICE").is_ok_and(|v| v=="1"),
         "version": env!("CARGO_PKG_VERSION"),

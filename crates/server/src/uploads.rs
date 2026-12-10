@@ -36,6 +36,10 @@ pub struct StartUploadRequest {
     /// Empty folders to make, named like file paths.
     #[serde(default)]
     pub folders: Vec<String>,
+    /// One state bundle for `POST /api/state/imports`, which finishes the upload; it lands in no
+    /// folder the bots can reach.
+    #[serde(default)]
+    pub state_import: bool,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -61,6 +65,7 @@ struct StagedFile {
 
 struct Upload {
     space: Option<(String, String)>,
+    state_import: bool,
     dir: PathBuf,
     files: Vec<StagedFile>,
     folders: Vec<String>,
@@ -72,7 +77,12 @@ struct Upload {
 /// Where a finished upload goes.
 pub enum Target {
     Chat,
-    Space { id: String, parent: String },
+    Space {
+        id: String,
+        parent: String,
+    },
+    /// A state bundle, staged by the state import that finished it.
+    StateImport,
 }
 
 /// An upload whose every piece arrived: its staged top entries and where they go.
@@ -167,6 +177,15 @@ impl UploadRegistry {
 
     /// Opens an upload staged under `home`, after dropping uploads idle for an hour.
     pub async fn start(&self, home: &Path, request: StartUploadRequest) -> Result<StartedUpload> {
+        if request.state_import
+            && (request.space_id.is_some()
+                || request.files.len() != 1
+                || !request.folders.is_empty())
+        {
+            return Err(AppError::Validation(
+                "a state import sends one bundle file and nothing else".into(),
+            ));
+        }
         let (files, folders, tops) = plan(&request)?;
         let staging = home.join(STAGING_DIR);
         self.sweep(&staging).await;
@@ -174,6 +193,7 @@ impl UploadRegistry {
         let dir = staging.join(&id);
         tokio::fs::create_dir_all(&dir).await?;
         let upload = Upload {
+            state_import: request.state_import,
             space: request.space_id.map(|space| (space, request.parent)),
             dir,
             files,
@@ -292,6 +312,7 @@ impl UploadRegistry {
         let folders = upload.folders.clone();
         let tops = upload.tops.clone();
         let target = match &upload.space {
+            _ if upload.state_import => Target::StateImport,
             Some((id, parent)) => Target::Space {
                 id: id.clone(),
                 parent: parent.clone(),
@@ -325,6 +346,13 @@ impl UploadRegistry {
             staged: tops.iter().map(|top| dir.join(top)).collect(),
             dir,
         })
+    }
+
+    /// Whether upload `id` carries a state bundle.
+    pub async fn is_state_import(&self, id: &str) -> Result<bool> {
+        let upload = self.get(id)?;
+        let state_import = upload.lock().await.state_import;
+        Ok(state_import)
     }
 
     /// Drops upload `id` and what arrived of it.

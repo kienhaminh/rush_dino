@@ -421,7 +421,35 @@ api_routes! {
         POST routes::spaces::add_space [body crate::routes::spaces::AddSpaceRequest] => "Add a local folder as a Space",
     }
     "/api/uploads" {
-        POST routes::uploads::start [body crate::uploads::StartUploadRequest] => "Start sending files from a desktop to a chat's uploads folder or a Space",
+        POST routes::uploads::start [body crate::uploads::StartUploadRequest] => "Start sending files from a desktop to a chat's uploads folder, a Space or a state import",
+    }
+    "/api/state" {
+        GET routes::state::status => "Whether an import waits for a restart, and what the last one did",
+    }
+    "/api/state/exports" {
+        POST routes::state::start_export [body crate::routes::state::ExportRequest] => "Start writing an encrypted bundle of this server's state",
+    }
+    "/api/state/exports/:id" {
+        GET routes::state::get_job => "Status of an export or import",
+        DELETE routes::state::delete_export => "Delete an export's bundle once it was sent on",
+    }
+    "/api/state/exports/:id/download" {
+        GET routes::state::download_export => "Download an export's bundle",
+    }
+    "/api/state/imports" {
+        POST routes::state::start_import [body crate::routes::state::ImportRequest] => "Check and stage an uploaded bundle; the server restarts to replace its state with it",
+    }
+    "/api/state/imports/:id" {
+        GET routes::state::get_job => "Status of an import",
+    }
+    "/api/state/apply" {
+        POST routes::state::apply [body crate::routes::common::EmptyBody] => "Restart to apply an import or undo the CLI staged",
+    }
+    "/api/state/linked-spaces" {
+        GET routes::state::linked_spaces => "Linked Spaces an export would clone, copy or leave out",
+    }
+    "/api/state/hand-over" {
+        POST routes::state::hand_over [body crate::routes::state::HandOverRequest] => "Finish handing this server's work over: complete once the target took it, or resume it here",
     }
     "/api/uploads/:id" {
         DELETE routes::uploads::cancel => "Cancel an upload and drop what arrived",

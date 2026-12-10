@@ -42,6 +42,8 @@ enum Command {
     ConnectCode(commands::devices::ConnectCodeArgs),
     /// List, rename or revoke the desktops connected to this server
     Devices(commands::devices::DevicesArgs),
+    /// Move this server's whole state to another server: export, import, undo
+    State(commands::state::StateArgs),
     /// Install a newer release
     Upgrade {
         /// Take the newest beta release
@@ -142,9 +144,52 @@ fn main() {
             std::process::exit(1);
         }
     };
-    if let Err(err) = runtime.block_on(run(api_secret, parent_lifeline)) {
+    let result = runtime.block_on(run(api_secret.clone(), parent_lifeline));
+    // Tasks the server left behind end here, before a restart starts it again.
+    runtime.shutdown_timeout(std::time::Duration::from_secs(5));
+    if let Err(err) = result {
         eprintln!("rushdino error: {err}");
         std::process::exit(1);
+    }
+    if is_foreground_start(&args) && rushdino_server::restart_requested() {
+        restart_server(&args, api_secret, parent_lifeline);
+    }
+}
+
+/// Starts the server again after it stopped to apply an imported state, with the secret and
+/// lifeline it was started with. On Unix the process replaces itself, so whatever runs it (the
+/// desktop app, a service manager, a container) sees no exit; elsewhere it runs a new process
+/// and exits with its status.
+fn restart_server(args: &[String], api_secret: Option<String>, parent_lifeline: bool) -> ! {
+    let exe = match std::env::current_exe() {
+        Ok(exe) => exe,
+        Err(err) => {
+            eprintln!("rushdino error: cannot find this binary to restart: {err}");
+            std::process::exit(1);
+        }
+    };
+    let mut command = std::process::Command::new(exe);
+    command.args(&args[1..]);
+    if let Some(secret) = api_secret {
+        command.env(API_SECRET_ENV, secret);
+    }
+    if parent_lifeline {
+        command.env(rushdino_server::parent_lifeline::PARENT_LIFELINE_ENV, "1");
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt as _;
+        let err = command.exec();
+        eprintln!("rushdino error: cannot restart the server: {err}");
+        std::process::exit(1);
+    }
+    #[cfg(not(unix))]
+    match command.status() {
+        Ok(status) => std::process::exit(status.code().unwrap_or(1)),
+        Err(err) => {
+            eprintln!("rushdino error: cannot restart the server: {err}");
+            std::process::exit(1);
+        }
     }
 }
 
@@ -180,6 +225,7 @@ async fn run(api_secret: Option<String>, parent_lifeline: bool) -> Result<()> {
         Command::Pair(args) => commands::pair::run(args).await,
         Command::ConnectCode(args) => commands::devices::connect_code(args).await,
         Command::Devices(args) => commands::devices::run(args).await,
+        Command::State(args) => commands::state::run(args).await,
         Command::Updates(args) => commands::updates::run(args).await,
         Command::Upgrade { beta, version } => commands::upgrade::run(beta, version).await,
         Command::Downgrade { version } => commands::downgrade::run(version).await,

@@ -23,6 +23,7 @@ pub mod sessions;
 pub mod skills;
 pub mod spaces;
 pub mod start;
+pub mod state;
 pub mod status;
 pub mod stop;
 pub mod tasks;
