@@ -2,7 +2,7 @@ use serde_json::json;
 
 use super::connectors::{
     ConnectorState, Tile, connector_detail, display_name, package_of, packages, parse_connectors,
-    parse_presets, tile_detail, tiles,
+    parse_presets, shown_name, tile_detail, tiles,
 };
 
 #[test]
@@ -202,4 +202,17 @@ fn a_tile_says_what_its_connector_waits_for_or_how_many_tools_it_brings() {
         Some("Finish signing in in your browser.")
     );
     assert_eq!(tile_detail(&list[0], false).as_deref(), Some("30 tools"));
+}
+
+#[test]
+fn a_hand_written_server_name_shows_in_sentence_case() {
+    let presets = parse_presets(&google_presets());
+    let list = parse_connectors(&json!([
+        { "name": "github", "url": "https://api.githubcopilot.com/mcp/", "status": { "kind": "connected" } },
+        { "name": "gmail", "url": "https://gmailmcp.googleapis.com/mcp/v1", "scopes": ["a"],
+          "status": { "kind": "connected" } },
+    ]))
+    .expect("valid list");
+    assert_eq!(shown_name(&list[0], &presets), "Github");
+    assert_eq!(shown_name(&list[1], &presets), "Gmail (read only)");
 }

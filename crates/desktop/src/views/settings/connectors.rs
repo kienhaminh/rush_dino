@@ -29,13 +29,13 @@ use crate::brand_logos::render_provider_logo;
 use crate::client::{ApiClient, ApiError, loopback_redirect::LoopbackRedirect};
 use crate::state::{NavSection, SettingsSectionKind};
 use crate::theme::{
-    RADIUS_LG, RADIUS_PILL, RushTheme, TYPE_HEADLINE, TYPE_MICRO, TYPE_SECONDARY, action_icon,
-    destructive_button, field_area, field_control_sm, ghost_button, secondary_button,
+    RADIUS_LG, RADIUS_MD, RADIUS_PILL, RADIUS_SM, RushTheme, TYPE_HEADLINE, TYPE_MICRO,
+    TYPE_SECONDARY, action_icon, destructive_button, field_area, field_control_sm, ghost_button,
+    secondary_button,
 };
 
 use super::components::{
     DotTone, inline_feedback, page_header, settings_group, settings_row_with_leading, soft_button,
-    status_line,
 };
 use super::{SettingsView, count_noun};
 
@@ -307,6 +307,25 @@ pub enum Panel {
     Package(String),
     /// The form that adds a server by its address.
     Custom,
+}
+
+/// [`display_name`] in sentence case, so a server named `github` in `config.toml` shows as
+/// Github.
+pub fn shown_name(connector: &Connector, presets: &[Preset]) -> String {
+    let name = display_name(connector, presets);
+    let mut chars = name.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().chain(chars).collect(),
+        None => name,
+    }
+}
+
+/// The uppercase first letter or digit of a name, `?` when it has none.
+fn initial(name: &str) -> String {
+    name.chars()
+        .find(|c| c.is_alphanumeric())
+        .map(|c| c.to_uppercase().collect())
+        .unwrap_or_else(|| "?".to_owned())
 }
 
 /// The connector's OAuth client is asked for.
@@ -811,9 +830,17 @@ fn render_grid(
     let list = match view.connectors.list.as_ref() {
         None => return note("Loading connectors…", rush),
         Some(Err(err)) => {
-            return div()
+            return v_flex()
                 .py_3()
+                .gap_3()
+                .items_start()
                 .child(inline_feedback(err, true, rush))
+                .child(
+                    secondary_button("connectors-retry")
+                        .label("Try again")
+                        .disabled(view.connectors.loading)
+                        .on_click(cx.listener(|this, _, _, cx| this.refresh_connectors(cx))),
+                )
                 .into_any_element();
         }
         Some(Ok(list)) => list,
@@ -831,21 +858,10 @@ fn render_grid(
                 let panel = Panel::Connector(name);
                 TileView {
                     id: ("connector-tile", idx).into(),
-                    logo: connector_logo(
-                        package_of(connector, &state.presets),
-                        TILE_LOGO,
-                        rush,
-                        cx,
-                    ),
+                    logo: connector_mark(connector, &state.presets, TILE_LOGO, rush, cx),
                     corner: None,
-                    title: display_name(connector, &state.presets),
-                    detail: status_line(
-                        connector.state.tone(),
-                        connector.state.label(),
-                        tile_detail(connector, signing_in).as_deref(),
-                        false,
-                        rush,
-                    ),
+                    title: shown_name(connector, &state.presets),
+                    detail: tile_state(&connector.state, tile_detail(connector, signing_in), rush),
                     selected: state.panel.as_ref() == Some(&panel),
                 }
                 .render(panel, rush, cx)
@@ -905,6 +921,72 @@ fn render_grid(
         .into_any_element()
 }
 
+/// The logo of the service a connector was made from, else the first letter of its name.
+fn connector_mark(
+    connector: &Connector,
+    presets: &[Preset],
+    size: f32,
+    rush: &RushTheme,
+    cx: &App,
+) -> AnyElement {
+    if let Some(logo) =
+        package_of(connector, presets).and_then(|name| render_provider_logo(name, size, cx))
+    {
+        return logo;
+    }
+    div()
+        .size(px(size))
+        .flex_shrink_0()
+        .rounded(if size >= TILE_LOGO {
+            RADIUS_MD
+        } else {
+            RADIUS_SM
+        })
+        .bg(rush.item_raised)
+        .flex()
+        .items_center()
+        .justify_center()
+        .text_size(px((size * 0.45).round()))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(rush.text_muted)
+        .child(initial(&connector.name))
+        .into_any_element()
+}
+
+/// A connector's state on its tile: a dot and the state, then what it waits for or brings.
+fn tile_state(state: &ConnectorState, detail: Option<String>, rush: &RushTheme) -> AnyElement {
+    let tone = state.tone();
+    let dot = div().size(px(7.0)).flex_shrink_0().rounded(RADIUS_PILL);
+    let dot = if tone == DotTone::Idle {
+        dot.border_1().border_color(rush.text_subtle)
+    } else {
+        dot.bg(tone.color(rush))
+    };
+    v_flex()
+        .w_full()
+        .min_w_0()
+        .gap_0p5()
+        .child(
+            h_flex().items_center().gap_1p5().child(dot).child(
+                div()
+                    .text_size(TYPE_SECONDARY)
+                    .line_height(px(18.0))
+                    .text_color(rush.text_muted)
+                    .child(state.label()),
+            ),
+        )
+        .children(detail.map(|detail| {
+            div()
+                .w_full()
+                .min_w_0()
+                .text_size(TYPE_MICRO)
+                .line_height(px(16.0))
+                .text_color(rush.text_subtle)
+                .child(detail)
+        }))
+        .into_any_element()
+}
+
 /// The line under a ready-made tile's name.
 fn tile_text(text: String, rush: &RushTheme) -> AnyElement {
     div()
@@ -937,7 +1019,11 @@ impl TileView {
             .id(self.id)
             .tab_index(0)
             .border_1()
-            .border_color(gpui::transparent_black())
+            .border_color(if self.selected {
+                accent
+            } else {
+                gpui::transparent_black()
+            })
             .focus_visible(move |s| s.border_color(accent))
             .min_w_0()
             .min_h(px(156.0))
@@ -1159,13 +1245,14 @@ fn render_manage_row(
         connector_detail(connector, signing_in)
     };
     settings_row_with_leading(
-        Some(connector_logo(
-            package_of(connector, &state.presets),
+        Some(connector_mark(
+            connector,
+            &state.presets,
             ROW_LOGO,
             rush,
             cx,
         )),
-        display_name(connector, &state.presets),
+        shown_name(connector, &state.presets),
         None,
         detail,
         trailing,
