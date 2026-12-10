@@ -84,7 +84,7 @@ impl rushdino_agent::UserInputBroker for NoOperator {
 }
 
 #[test]
-fn only_unrestricted_bots_or_bots_that_name_it_get_the_browser() {
+fn browser_is_registered_as_server_core() {
     let dir = tempfile::tempdir().unwrap();
     let tool = BrowserTool::new(Arc::new(BrowserService::new(
         dir.path().to_path_buf(),
@@ -92,6 +92,6 @@ fn only_unrestricted_bots_or_bots_that_name_it_get_the_browser() {
         Arc::new(NoOperator),
     )));
     let metadata = TypedTool::metadata(&tool);
-    assert_eq!(metadata.availability, ToolAvailability::FullWorkspace);
+    assert_eq!(metadata.source, rushdino_agent::ToolSource::ServerCore);
     assert_eq!(metadata.name, "browser");
 }

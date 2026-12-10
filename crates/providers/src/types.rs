@@ -163,6 +163,9 @@ pub struct McpBridgeEndpoint {
 /// config (for example `sandbox_mode` in `~/.codex/config.toml`) never widens it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum CliSandbox {
+    /// An outside-channel turn: apply the adapter's additional native-tool restrictions.
+    /// CLI support differs; this setting alone does not guarantee bridge-only actions.
+    ChannelRestricted,
     /// Read anywhere, write nowhere. Requests without a turn workspace: background calls and Main
     /// outside a Space, whose workspace is the runtime home.
     #[default]

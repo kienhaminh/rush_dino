@@ -43,7 +43,7 @@ fn reads_a_client_file_as_google_cloud_downloads_it() {
 }
 
 #[test]
-fn names_scopes_and_bots_are_cleaned_or_refused() {
+fn names_and_scopes_are_cleaned_or_refused() {
     assert_eq!(valid_name(" gmail ").unwrap(), "gmail");
     for bad in ["", "Gmail", "-x", "a b", "a__b", &"x".repeat(41)] {
         assert!(valid_name(bad).is_err(), "{bad:?}");
@@ -53,13 +53,4 @@ fn names_scopes_and_bots_are_cleaned_or_refused() {
         ["a", "b"]
     );
     assert!(valid_scopes(vec!["a b".into()]).is_err());
-    assert_eq!(
-        valid_bots(vec![
-            "main".into(),
-            " writer ".into(),
-            "writer".into(),
-            "".into()
-        ]),
-        ["writer"]
-    );
 }

@@ -3,7 +3,7 @@ use std::sync::Arc;
 use crate::{
     caller::Turn,
     engine::present_message::PresentMessageResult,
-    tool_contract::{ToolAvailability, ToolCategory, ToolContext, ToolMetadata, TypedTool},
+    tool_contract::{ToolCategory, ToolContext, ToolMetadata, TypedTool},
 };
 use async_trait::async_trait;
 use chrono::Utc;
@@ -56,12 +56,12 @@ impl TypedTool for SendUserTool {
         "send_user"
     }
 
+    fn action_scope(&self, _args: &serde_json::Value) -> crate::ActionScope {
+        crate::ActionScope::Conversation
+    }
+
     fn metadata(&self) -> ToolMetadata {
-        ToolMetadata::builtin(
-            "send_user",
-            ToolCategory::Messaging,
-            ToolAvailability::BaseBot,
-        )
+        ToolMetadata::builtin("send_user", ToolCategory::Messaging)
     }
 
     fn description(&self) -> &str {

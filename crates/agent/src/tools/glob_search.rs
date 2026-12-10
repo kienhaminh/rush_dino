@@ -12,7 +12,7 @@ use rushdino_security::glob::glob_matches;
 
 use crate::{
     file_edit_ops,
-    tool_contract::{ToolAvailability, ToolCategory, ToolContext, ToolMetadata, TypedTool},
+    tool_contract::{ToolCategory, ToolContext, ToolMetadata, TypedTool},
 };
 
 #[derive(Deserialize, JsonSchema)]
@@ -67,12 +67,7 @@ impl TypedTool for GlobSearchTool {
     }
 
     fn metadata(&self) -> ToolMetadata {
-        ToolMetadata::builtin(
-            "glob",
-            ToolCategory::Registered,
-            ToolAvailability::FullWorkspace,
-        )
-        .with_concurrency_safe(true)
+        ToolMetadata::builtin("glob", ToolCategory::Registered).with_concurrency_safe(true)
     }
 
     fn description(&self) -> &str {

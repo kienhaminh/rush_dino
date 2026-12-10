@@ -38,16 +38,9 @@ pub struct AgentSkillRecord {
 /// The tools the bot runs with, grouped into sections.
 pub(crate) async fn tool_sections(
     engine: &AgentEngine,
-    agent: &AgentTemplate,
+    _agent: &AgentTemplate,
 ) -> Result<Vec<AgentToolSection>> {
-    let allowed_tool_ids = parse_configured_ids(agent.tools.as_deref());
-    let allowed_tool_refs = allowed_tool_ids
-        .iter()
-        .map(String::as_str)
-        .collect::<Vec<_>>();
-    let context = engine
-        .session_ctx()
-        .for_teammate(&agent.name, &allowed_tool_refs);
+    let context = engine.session_ctx().workspace();
     let active_tool_ids = context
         .active_definitions()
         .into_iter()
@@ -70,10 +63,7 @@ pub(crate) async fn tool_sections(
             (meta.category, record)
         })
         .collect::<Vec<_>>();
-    Ok(build_runtime_tool_sections(
-        runtime_tools,
-        agent.tools.as_deref(),
-    ))
+    Ok(build_runtime_tool_sections(runtime_tools))
 }
 
 /// The skills configured on `agent`, sorted by name.
@@ -130,31 +120,12 @@ fn build_tool_sections(tools: Vec<(ToolCategory, AgentToolRecord)>) -> Vec<Agent
 
 fn build_runtime_tool_sections(
     registered_tools: Vec<(ToolCategory, AgentToolRecord)>,
-    configured_tools: Option<&str>,
 ) -> Vec<AgentToolSection> {
-    let configured_ids = parse_configured_ids(configured_tools);
     let mut registered_by_id = HashMap::new();
     for (category, tool) in registered_tools {
         registered_by_id
             .entry(tool.id.clone())
             .or_insert((category, tool));
-    }
-
-    for tool_id in configured_ids {
-        registered_by_id.entry(tool_id.clone()).or_insert_with(|| {
-            (
-                ToolCategory::Registered,
-                AgentToolRecord {
-                    id: tool_id.clone(),
-                    label: tool_id,
-                    description:
-                        "Configured on this agent but not currently registered in runtime."
-                            .to_owned(),
-                    enabled: false,
-                    source: "configured".to_owned(),
-                },
-            )
-        });
     }
 
     let mut tools = registered_by_id.into_values().collect::<Vec<_>>();

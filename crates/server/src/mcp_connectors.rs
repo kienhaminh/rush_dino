@@ -106,9 +106,6 @@ pub struct NewConnector {
     pub oauth: bool,
     #[serde(default)]
     pub scopes: Vec<String>,
-    /// Bots besides Main that may use it; absent: Main only.
-    #[serde(default)]
-    pub bots: Option<Vec<String>>,
 }
 
 /// Changes to a connector; absent fields stay.
@@ -123,10 +120,6 @@ pub struct ConnectorPatch {
     pub auth_header: Option<Option<String>>,
     #[serde(default)]
     pub scopes: Option<Vec<String>>,
-    /// `null` opens it to every bot again.
-    #[serde(default, deserialize_with = "double_option")]
-    #[schemars(with = "Option<Vec<String>>")]
-    pub bots: Option<Option<Vec<String>>>,
 }
 
 fn double_option<'de, T, D>(deserializer: D) -> std::result::Result<Option<Option<T>>, D::Error>
@@ -146,7 +139,6 @@ pub(crate) async fn add(state: &AppState, input: NewConnector) -> Result<McpServ
         auth_header: clean_header(input.auth_header),
         oauth: input.oauth,
         scopes: valid_scopes(input.scopes)?,
-        bots: Some(valid_bots(input.bots.unwrap_or_default())),
     };
     if config.oauth && config.auth_header.is_some() {
         return Err(invalid(
@@ -190,9 +182,6 @@ pub(crate) async fn update(
         }
         if let Some(scopes) = patch.scopes {
             server.scopes = valid_scopes(scopes)?;
-        }
-        if let Some(bots) = patch.bots {
-            server.bots = bots.map(valid_bots);
         }
         Ok(())
     })
@@ -510,19 +499,6 @@ fn valid_scopes(scopes: Vec<String>) -> Result<Vec<String>> {
         }
     }
     Ok(clean)
-}
-
-/// Bot names, without Main (who always may) or repeats.
-fn valid_bots(bots: Vec<String>) -> Vec<String> {
-    let mut clean: Vec<String> = Vec::new();
-    for bot in bots {
-        let bot = bot.trim();
-        if bot.is_empty() || bot == "main" || clean.iter().any(|known| known == bot) {
-            continue;
-        }
-        clean.push(bot.to_owned());
-    }
-    clean
 }
 
 fn clean_header(header: Option<String>) -> Option<String> {

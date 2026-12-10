@@ -9,13 +9,12 @@ use crate::{
     caller::Caller,
     runtime_context::ToolExecutionContext,
     skill_manager::SkillManager,
-    tool_registry::ToolRegistry,
 };
 
 use super::{
     validation::{
-        assign_temperament, default_temperament, normalize_agent_name, resolve_configured_tools,
-        validate_capabilities, validate_effort, validate_model_tier,
+        assign_temperament, default_temperament, normalize_agent_name, validate_capabilities,
+        validate_effort, validate_model_tier,
     },
     PersistTeammateInput,
 };
@@ -24,7 +23,6 @@ use super::{
 /// updates a bot definition.
 #[derive(Default)]
 pub struct BotCapabilityContext<'a> {
-    pub tool_registry: Option<&'a ToolRegistry>,
     pub skill_manager: Option<&'a SkillManager>,
     pub provider: Option<&'a rushdino_providers::Provider>,
 }
@@ -65,13 +63,8 @@ pub async fn create_agent_for_caller(
             "a bot with id \"main\" already exists".to_owned(),
         ));
     }
-    if let (Some(registry), Some(skills)) = (caps.tool_registry, caps.skill_manager) {
-        validate_capabilities(
-            registry,
-            skills,
-            input.tools.as_deref(),
-            input.skills.as_deref(),
-        )?;
+    if let Some(skills) = caps.skill_manager {
+        validate_capabilities(skills, input.skills.as_deref())?;
     }
     let unset = |v: &Option<String>| v.as_deref().is_none_or(|s| s.trim().is_empty());
     if unset(&input.model) && unset(&input.model_tier) {
@@ -99,10 +92,9 @@ pub async fn update_agent_for_caller(
         .ok_or_else(|| AppError::NotFound(format!("unknown agent: {id}")))?;
     input.name = id;
     input.create = false;
-    if let (Some(registry), Some(skills)) = (caps.tool_registry, caps.skill_manager) {
-        let tools = resolve_configured_tools(input.tools.as_deref(), existing.tools.as_deref());
+    if let Some(skills) = caps.skill_manager {
         let skills_list = input.skills.as_deref().or(existing.skills.as_deref());
-        validate_capabilities(registry, skills, tools.as_deref(), skills_list)?;
+        validate_capabilities(skills, skills_list)?;
     }
     persist_teammate_async(manager, input).await
 }
@@ -121,7 +113,6 @@ fn build_teammate_template(
     input: PersistTeammateInput,
 ) -> Result<AgentTemplate> {
     for (field, value) in [
-        ("tools", &input.tools),
         ("skills", &input.skills),
         ("icon", &input.icon),
         ("color", &input.color),
@@ -205,13 +196,6 @@ fn build_teammate_template(
     } else {
         input.system_prompt.trim().to_owned()
     };
-
-    let tools = resolve_configured_tools(
-        input.tools.as_deref(),
-        existing
-            .as_ref()
-            .and_then(|teammate| teammate.tools.as_deref()),
-    );
 
     let model_tier = match input.model_tier.as_deref() {
         Some(raw) => Some(validate_model_tier(raw)?),
@@ -329,7 +313,7 @@ fn build_teammate_template(
         icon: input
             .icon
             .or_else(|| existing.as_ref().and_then(|t| t.icon.clone())),
-        tools,
+        tools: None,
         skills: input
             .skills
             .or_else(|| existing.as_ref().and_then(|t| t.skills.clone())),

@@ -12,7 +12,7 @@ pub use types::{
 /// A stopped run or aborted ancestor must not start or publish another step.
 /// A completed parent run does NOT stop an asynchronous child run (e.g. a teammate inbox turn
 /// started from `message_agent` after Main's turn completed).
-pub(crate) async fn check_active_execution(
+pub async fn check_active_execution(
     context: Option<&crate::runtime_context::ToolExecutionContext>,
 ) -> rushdino_common::Result<()> {
     let Some(context) = context else {

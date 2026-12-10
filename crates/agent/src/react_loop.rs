@@ -105,6 +105,27 @@ pub async fn run_react_loop(
     trace_id: Option<&str>,
     trace: Option<&std::sync::Arc<crate::tracing::TraceContext>>,
 ) -> Result<(ChatResponse, Vec<Message>, Vec<ToolTimingRecord>)> {
+    let mut context = exec_ctx.clone();
+    if let Some(channel) = crate::channel_turn::channel_of_context(&context) {
+        context.action_request = crate::action_origin::operator_channel_request(&context, &channel)
+            .await
+            .map(Arc::from);
+        context.generated_channel_images = Some(Arc::default());
+    }
+    if let Some(request) = &context.action_request {
+        let redactor = trace
+            .map(|trace| trace.store.secret_redactor())
+            .or_else(|| session_ctx.secret_redactor());
+        if rushdino_security::validation::screen_agent_output(
+            request.as_bytes(),
+            redactor.as_deref(),
+        )
+        .is_err()
+        {
+            context.action_request = None;
+        }
+    }
+    let exec_ctx = &context;
     let tool_events = event_tx.as_ref();
     let turns = ModelTurns {
         provider: &provider,
@@ -454,6 +475,9 @@ async fn drive_cli_headless(
     let prepare = rushdino_common::timing::Stage::new("provider", "prepare");
     let guard = TurnGuard::new(config.repeated_tool_calls);
     let mut request = build_chat_request(messages.clone(), &session_ctx, config, &guard, exec_ctx);
+    if crate::channel_turn::channel_of_context(exec_ctx).is_some() {
+        request.cli_sandbox = CliSandbox::ChannelRestricted;
+    }
     let allowed_tools = request.tools.take().unwrap_or_default();
     let bridge = if allowed_tools.is_empty() {
         None
@@ -492,12 +516,16 @@ async fn drive_cli_headless(
     Ok((response, messages, timing))
 }
 
-/// What the CLI's own shell and file tools may change in a turn with tools (one without tools
+/// Select the CLI restrictions for a turn with tools (one without tools
 /// keeps the read-only default): its workspace, which is the Space folder on a Space file's
 /// mission or a teammate's own folder. Main outside a Space works in the runtime home, next to
 /// config, credentials and `data.db`, and a background session only reads, so their CLI tools
-/// only read; RushDino's own tools on the bridge stay available for the rest.
+/// only read; RushDino's own tools on the bridge stay available for the rest. Outside-channel
+/// turns use the adapter's extra restrictions, including when they have no bridge.
 fn cli_sandbox(exec_ctx: &ToolExecutionContext) -> CliSandbox {
+    if crate::channel_turn::channel_of_context(exec_ctx).is_some() {
+        return CliSandbox::ChannelRestricted;
+    }
     match &exec_ctx.workspace_override {
         Some(root) if exec_ctx.turn != crate::caller::Turn::Background => {
             CliSandbox::WorkspaceWrite { root: root.clone() }

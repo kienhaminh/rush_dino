@@ -131,6 +131,9 @@ impl AgentEngine {
 
         let cancellation_token = self.runtime.cancellation_token(&run_id).await;
         let tool_context = ToolExecutionContext {
+            action_request: matches!(origin, AdmissionOrigin::DirectOperator)
+                .then(|| Arc::from(user_input)),
+            generated_channel_images: None,
             actor_id: "main".to_owned(),
             channel_receipt_id: match origin {
                 AdmissionOrigin::ChannelMessage(receipt) => Some(receipt.to_string()),

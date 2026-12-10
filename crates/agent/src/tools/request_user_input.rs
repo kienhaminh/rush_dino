@@ -14,7 +14,7 @@ use crate::{
         InputRequest, InputRequestKind, InputRequestPayload, InputRequestSpec,
         SharedUserInputBroker,
     },
-    tool_contract::{ToolAvailability, ToolCategory, ToolContext, ToolMetadata, TypedTool},
+    tool_contract::{ToolCategory, ToolContext, ToolMetadata, TypedTool},
 };
 
 pub struct RequestUserInputTool {
@@ -144,11 +144,7 @@ impl TypedTool for RequestUserInputTool {
     }
 
     fn metadata(&self) -> ToolMetadata {
-        ToolMetadata::builtin(
-            "request_user_input",
-            ToolCategory::Registered,
-            ToolAvailability::BaseBot,
-        )
+        ToolMetadata::builtin("request_user_input", ToolCategory::Registered)
     }
 
     fn description(&self) -> &str {

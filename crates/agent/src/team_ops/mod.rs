@@ -15,9 +15,9 @@ pub use teammates::{
     BotCapabilityContext,
 };
 pub use validation::{
-    assign_temperament, default_temperament, normalize_agent_name, resolve_configured_tools,
-    teammate_is_data_capable, validate_capabilities, validate_effort, validate_model_tier,
-    validate_temperament, DEFAULT_TEMPERAMENTS,
+    assign_temperament, default_temperament, normalize_agent_name, teammate_is_data_capable,
+    validate_capabilities, validate_effort, validate_model_tier, validate_temperament,
+    DEFAULT_TEMPERAMENTS,
 };
 
 use crate::agent_manager::BotAvatarSpec;
@@ -42,7 +42,6 @@ pub struct PersistTeammateInput {
     pub system_prompt: String,
     pub rules: Option<String>,
     pub icon: Option<String>,
-    pub tools: Option<String>,
     pub skills: Option<String>,
     pub color: Option<String>,
     pub avatar: Option<BotAvatarSpec>,

@@ -12,7 +12,7 @@ use crate::{
     background_processes::{LogQuery, Stream, WaitQuery},
     caller::Caller,
     engine::background_processes::{ProcessLauncher, StartProcess},
-    tool_contract::{ToolAvailability, ToolCategory, ToolContext, ToolMetadata, TypedTool},
+    tool_contract::{ToolCategory, ToolContext, ToolMetadata, TypedTool},
 };
 
 #[derive(Deserialize, JsonSchema)]
@@ -94,11 +94,7 @@ impl TypedTool for BackgroundProcessTool {
     }
 
     fn metadata(&self) -> ToolMetadata {
-        ToolMetadata::builtin(
-            "background_process",
-            ToolCategory::Registered,
-            ToolAvailability::BaseBot,
-        )
+        ToolMetadata::builtin("background_process", ToolCategory::Registered)
     }
 
     fn description(&self) -> &str {

@@ -4,7 +4,7 @@ use rushdino_common::{provider_failure::ProviderFailure, Result};
 use serde_json::{json, Value};
 use tokio::sync::mpsc;
 
-use crate::types::{ChatChunk, ChatRequest, Usage};
+use crate::types::{ChatChunk, ChatRequest, CliSandbox, Usage};
 
 use super::{
     build_cli_command, done_chunk, extract_system_prompt, first_non_empty_stderr,
@@ -19,6 +19,14 @@ pub(super) async fn stream(
     let temp = TempWorkDir::new("rushdino-opencode")?;
     let mut cmd = build_cli_command(&provider.binary, &provider.home);
     cmd.current_dir(temp.path());
+    if request.cli_sandbox == CliSandbox::ChannelRestricted {
+        // Keep the normal data directory (and its authentication) while isolating user config,
+        // plugins and MCP definitions. Managed system policies may still apply.
+        cmd.env("OPENCODE_CONFIG_DIR", temp.path())
+            .env("OPENCODE_DISABLE_CLAUDE_CODE", "1")
+            .env_remove("OPENCODE_CONFIG")
+            .env_remove("OPENCODE_CONFIG_CONTENT");
+    }
     cmd.args([
         "run",
         "--standalone",
@@ -34,10 +42,10 @@ pub(super) async fn stream(
         }
     }
 
-    if request.mcp_bridge.is_some() {
+    if request.mcp_bridge.is_some() || request.cli_sandbox == CliSandbox::ChannelRestricted {
         let mut opencode_json = json!({
             "$schema": "https://opencode.ai/config.json",
-            "permissions": own_tools_denied()
+            "permissions": own_tools_denied(&request.cli_sandbox)
         });
         if let Some(bridge) = &request.mcp_bridge {
             opencode_json["mcp"] = json!({
@@ -71,9 +79,24 @@ pub(super) async fn stream(
 /// workspace, so under every [`crate::types::CliSandbox`] they are denied and the bot changes
 /// files through RushDino's tools on the bridge, as on Claude Code. A denied tool is not offered
 /// to the model at all (checked with opencode 2.1.1). Project `policies` are ignored, so a rule
-/// in the operator's own global opencode config that allows them again would still win.
-fn own_tools_denied() -> Value {
-    ["shell", "edit"]
+/// in the operator's own global opencode config that allows them again would still win for normal
+/// turns. Channel turns isolate that config and also deny native reads, searches, other directories
+/// and subagents. Machine-managed policy may still apply.
+fn own_tools_denied(sandbox: &CliSandbox) -> Value {
+    let actions: &[&str] = if *sandbox == CliSandbox::ChannelRestricted {
+        &[
+            "shell",
+            "edit",
+            "read",
+            "glob",
+            "grep",
+            "external_directory",
+            "subagent",
+        ]
+    } else {
+        &["shell", "edit"]
+    };
+    actions
         .iter()
         .map(|action| json!({ "action": action, "resource": "*", "effect": "deny" }))
         .collect()

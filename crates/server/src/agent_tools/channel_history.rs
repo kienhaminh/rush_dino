@@ -73,6 +73,10 @@ impl TypedTool for ChannelHistoryTool {
         "channel_history"
     }
 
+    fn action_scope(&self, _args: &serde_json::Value) -> rushdino_agent::ActionScope {
+        rushdino_agent::ActionScope::Conversation
+    }
+
     fn metadata(&self) -> ToolMetadata {
         ToolMetadata::server_core("channel_history", ToolCategory::Messaging)
     }

@@ -13,7 +13,7 @@ use rushdino_security::validation::validate_path;
 use crate::{
     file_edit_ops,
     file_state::{session_key, FileStateStore},
-    tool_contract::{ToolAvailability, ToolCategory, ToolContext, ToolMetadata, TypedTool},
+    tool_contract::{ToolCategory, ToolContext, ToolMetadata, TypedTool},
 };
 
 /// Default maximum number of lines returned per read.
@@ -81,8 +81,7 @@ impl TypedTool for FileReadTool {
     }
 
     fn metadata(&self) -> ToolMetadata {
-        ToolMetadata::builtin("read", ToolCategory::Files, ToolAvailability::BaseBot)
-            .with_concurrency_safe(true)
+        ToolMetadata::builtin("read", ToolCategory::Files).with_concurrency_safe(true)
     }
 
     fn description(&self) -> &str {

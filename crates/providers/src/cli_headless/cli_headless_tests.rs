@@ -93,7 +93,7 @@ printf '%s\n' '{{"type":"result","is_error":false,"result":"Hello world","usage"
                 server_name: "rushdino".to_owned(),
                 tool_names: vec!["memory".to_owned()],
             }),
-            cli_sandbox: CliSandbox::ReadOnly,
+            cli_sandbox: CliSandbox::ChannelRestricted,
         })
         .await
         .expect("claude shim chat succeeds");
@@ -121,6 +121,8 @@ printf '%s\n' '{{"type":"result","is_error":false,"result":"Hello world","usage"
         .any(|w| w == ["--setting-sources", ""]));
     assert!(args.contains("disableAllHooks"));
     assert!(args.contains("--strict-mcp-config"));
+    assert!(args.contains("--restricted"));
+    assert!(args.contains("--disable-slash-commands"));
     assert!(args.contains("mcp__rushdino__*"));
     assert!(args.contains("--effort\nhigh"));
 
@@ -382,6 +384,31 @@ printf '%s\n' '{{"type":"turn.completed","usage":{{"input_tokens":1,"output_toke
     ));
     assert!(has(&args, &["-c", "approval_policy=\"never\""]));
     assert!(!args.iter().any(|a| a == "features.shell_tool=false"));
+
+    provider
+        .chat(ChatRequest {
+            messages: vec![Message::new("1", Role::User, "channel turn")],
+            cli_sandbox: CliSandbox::ChannelRestricted,
+            ..Default::default()
+        })
+        .await
+        .expect("channel call succeeds");
+    let args = logged_args();
+    assert!(has(&args, &["--sandbox", "read-only", "--cd"]));
+    assert!(args.iter().any(|arg| arg == "--ignore-user-config"));
+    for feature in [
+        "shell_tool",
+        "unified_exec",
+        "view_image",
+        "apps",
+        "plugins",
+        "hooks",
+        "computer_use",
+        "browser_use",
+        "multi_agent",
+    ] {
+        assert!(has(&args, &["--disable", feature]), "{feature}: {args:?}");
+    }
 }
 
 #[tokio::test]
@@ -465,4 +492,119 @@ exit 1
         .await
         .expect_err("opencode error");
     assert!(err.to_string().contains("OpenCode rate limited"), "{err}");
+}
+
+#[tokio::test]
+async fn channel_cli_restricts_native_tools_with_and_without_bridge() {
+    let dir = ShimDir::new("channel-native");
+    let args_log = dir.path().join("args");
+    let config_log = dir.path().join("config");
+    let agent_log = dir.path().join("agent");
+    let agy_bin = dir.write_script(
+        "agy",
+        &format!(
+            r#"
+printf '%s\n' "$@" > "{args}"
+cp .agents/agents/rushdino-turn.md "{agent}"
+if [ -f .agents/plugins/rushdino-mcp/mcp_config.json ]; then
+  cp .agents/plugins/rushdino-mcp/mcp_config.json "{config}"
+else
+  rm -f "{config}"
+fi
+printf '%s\n' '{{"event":"result","result":{{"status":"SUCCESS","response":"ok"}}}}'
+"#,
+            args = args_log.display(),
+            config = config_log.display(),
+            agent = agent_log.display()
+        ),
+    );
+    let oc_bin = dir.write_script(
+        "opencode",
+        &format!(
+            r#"
+printf '%s\n' "$@" > "{args}"
+[ "$OPENCODE_CONFIG_DIR" -ef "$PWD" ]
+[ "$OPENCODE_DISABLE_CLAUDE_CODE" = 1 ]
+[ -z "${{OPENCODE_CONFIG+x}}" ]
+[ -z "${{OPENCODE_CONFIG_CONTENT+x}}" ]
+cp opencode.json "{config}"
+printf '%s\n' '{{"type":"text","part":{{"text":"ok"}}}}'
+"#,
+            args = args_log.display(),
+            config = config_log.display()
+        ),
+    );
+
+    for with_bridge in [false, true] {
+        let bridge = with_bridge.then(|| McpBridgeEndpoint {
+            url: "http://127.0.0.1:1234/mcp".into(),
+            bearer_token: "test-token".into(),
+            server_name: "rushdino".into(),
+            tool_names: vec!["channel_history".into()],
+        });
+        let request = || ChatRequest {
+            messages: vec![Message::new("1", Role::User, "hello")],
+            cli_sandbox: CliSandbox::ChannelRestricted,
+            mcp_bridge: bridge.clone(),
+            ..Default::default()
+        };
+        let agy = CliHeadlessProvider::new(
+            CliBackendKind::Antigravity,
+            agy_bin.clone(),
+            dir.path().into(),
+            "model".into(),
+        );
+        agy.chat(request()).await.expect("agy channel response");
+        let args = fs::read_to_string(&args_log).unwrap();
+        let args: Vec<_> = args.lines().collect();
+        let settings = args
+            .windows(2)
+            .find(|pair| pair[0] == "--settings")
+            .unwrap()[1];
+        let settings: serde_json::Value = serde_json::from_str(settings).unwrap();
+        assert_eq!(settings["toolPermission"], "request-review");
+        assert_eq!(settings["agentMode"], "");
+        let allow = settings["permissions"]["allow"].as_array().unwrap();
+        assert_eq!(allow.len(), usize::from(with_bridge));
+        if with_bridge {
+            assert_eq!(allow[0], "mcp(rushdino/*)");
+        }
+        let deny = settings["permissions"]["deny"].as_array().unwrap();
+        for rule in ["read_file(*)", "write_file(*)", "command(*)", "read_url(*)"] {
+            assert!(deny.iter().any(|value| value == rule));
+        }
+        assert_eq!(deny.iter().any(|value| value == "mcp(*)"), !with_bridge);
+        assert_eq!(config_log.exists(), with_bridge);
+        let agent = fs::read_to_string(&agent_log).unwrap();
+        assert!(agent.contains("commandExecutionPolicy: off"));
+        assert_eq!(agent.contains("tools: []"), !with_bridge);
+
+        let oc = CliHeadlessProvider::new(
+            CliBackendKind::OpenCode,
+            oc_bin.clone(),
+            dir.path().into(),
+            "model".into(),
+        );
+        oc.chat(request()).await.expect("opencode channel response");
+        let config: serde_json::Value =
+            serde_json::from_slice(&fs::read(&config_log).unwrap()).unwrap();
+        let rules = config["permissions"].as_array().unwrap();
+        for action in [
+            "shell",
+            "edit",
+            "read",
+            "glob",
+            "grep",
+            "external_directory",
+            "subagent",
+        ] {
+            assert!(rules.iter().any(|rule| rule["action"] == action
+                && rule["effect"] == "deny"
+                && rule["resource"] == "*"));
+        }
+        assert_eq!(
+            config["mcp"]["servers"]["rushdino"].is_object(),
+            with_bridge
+        );
+    }
 }

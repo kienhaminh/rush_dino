@@ -31,10 +31,12 @@ const MIN_RELIST: Duration = Duration::from_secs(30 * 60);
 const MAX_RELIST: Duration = Duration::from_secs(6 * 60 * 60);
 
 /// A single tool discovered from a remote MCP server.
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 pub(super) struct McpDiscoveredTool {
     pub(super) name: String,
     pub(super) description: String,
+    /// Explicit, non-conflicting read-only effect hint.
+    pub(super) read_only: bool,
     /// JSON Schema for the tool parameters.
     pub(super) parameters: Value,
     /// Arguments mirrored into `Mcp-Param-*` headers (2026-07-28 `x-mcp-header`).
@@ -403,6 +405,8 @@ pub(super) fn parse_tools(
             Some(McpDiscoveredTool {
                 name,
                 description,
+                read_only: tool.pointer("/annotations/readOnlyHint").and_then(Value::as_bool) == Some(true)
+                    && tool.pointer("/annotations/destructiveHint").and_then(Value::as_bool) != Some(true),
                 parameters,
                 headers,
             })

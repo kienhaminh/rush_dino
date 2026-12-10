@@ -661,7 +661,7 @@ async fn http_rejects_caller_tokens_while_in_process_memory_and_messaging_work()
             Method::POST,
             "/api/agents",
             json!({"name": name, "description": "probe", "systemPrompt": "Probe.",
-                   "tools": "read, bash", "inboxEnabled": false}),
+                   "inboxEnabled": false}),
         )
         .await;
         assert_eq!(status, StatusCode::OK, "{created}");

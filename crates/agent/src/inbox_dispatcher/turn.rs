@@ -23,7 +23,6 @@ use crate::{
     runtime_context::{RootChat, ToolExecutionContext},
     system_prompt::build_system_prompt,
     team_inbox::MAX_MISSION_HOPS,
-    tool_registry::parse_tool_list,
     tracing::{Attribution, ModelIdentity, SpanKind, SpanStart},
     usage_metrics_store::UsageMetricsStore,
 };
@@ -57,9 +56,7 @@ impl InboxDispatcher {
             .upgrade()
             .ok_or_else(|| AppError::Agent("session context unavailable".to_owned()))?;
 
-        let allowed = parse_tool_list(&template.tools);
-        let refs: Vec<&str> = allowed.iter().map(String::as_str).collect();
-        let scoped_ctx = session_ctx.for_teammate(agent_name, &refs);
+        let scoped_ctx = session_ctx.workspace();
 
         let (provider, child_config, identity) =
             self.resolve_teammate_model(&template, &message).await?;
@@ -474,6 +471,10 @@ impl InboxDispatcher {
         };
         let child_ctx = ToolExecutionContext {
             actor_id: agent_name.to_owned(),
+            action_request: operator_chat_id
+                .as_ref()
+                .map(|_| Arc::from(message.content.as_str())),
+            generated_channel_images: None,
             channel_receipt_id: (message.loop_id.is_none()
                 && crate::channel_turn::channel_of_sender(&message.from_agent).is_some())
             .then(|| message.id.clone()),

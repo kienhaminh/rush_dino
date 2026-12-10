@@ -13,6 +13,7 @@ use rushdino_agent::{
 use rushdino_common::{AppError, Result};
 use schemars::JsonSchema;
 use serde::Deserialize;
+use sha2::{Digest, Sha256};
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -38,6 +39,25 @@ impl AttachmentArgs {
         ctx: &ToolContext,
         caption: &str,
     ) -> Result<TelegramMedia> {
+        self.prepare_inner(home, ctx, caption, false).await
+    }
+
+    pub(super) async fn prepare_for_channel(
+        &self,
+        home: &Path,
+        ctx: &ToolContext,
+        caption: &str,
+    ) -> Result<TelegramMedia> {
+        self.prepare_inner(home, ctx, caption, true).await
+    }
+
+    async fn prepare_inner(
+        &self,
+        home: &Path,
+        ctx: &ToolContext,
+        caption: &str,
+        restrict_channel: bool,
+    ) -> Result<TelegramMedia> {
         let count = [self.path.as_ref(), self.url.as_ref(), self.file_id.as_ref()]
             .iter()
             .filter(|v| v.is_some())
@@ -54,6 +74,40 @@ impl AttachmentArgs {
             return Err(invalid(
                 "Telegram captions may contain at most 1024 characters",
             ));
+        }
+        let mut expected_digest = None;
+        if restrict_channel && (self.path.is_some() || self.file_id.is_some()) {
+            if let Some(channel) = channel_of_context(ctx) {
+                let owner =
+                    rushdino_agent::action_origin::channel_request_is_from_operator(ctx, &channel)
+                        .await;
+                if !owner {
+                    if let Some(raw) = &self.path {
+                        if ctx.delegation_depth == 0 && ctx.channel_receipt_id.is_some() {
+                            let root = channel_workspace(
+                                home,
+                                &ctx.actor_id,
+                                ctx.workspace_override.as_deref(),
+                            )?;
+                            let path = Path::new(raw);
+                            let candidate = if path.is_absolute() {
+                                path.to_path_buf()
+                            } else {
+                                root.join(path)
+                            };
+                            expected_digest = ctx
+                                .generated_channel_images
+                                .as_ref()
+                                .and_then(|images| images.digest(&candidate));
+                        }
+                    }
+                    if expected_digest.is_none() {
+                        return Err(invalid(
+                            "only the paired operator can send private attachments",
+                        ));
+                    }
+                }
+            }
         }
         let source = if let Some(path) = &self.path {
             let channel_turn = channel_of_context(ctx).is_some();
@@ -94,6 +148,15 @@ impl AttachmentArgs {
             }
             TelegramMediaSource::FileId(id.to_owned())
         };
+        if let Some(expected) = expected_digest {
+            let TelegramMediaSource::Upload { bytes, .. } = &source else {
+                return Err(invalid("generated attachment is unavailable"));
+            };
+            let actual: [u8; 32] = Sha256::digest(bytes).into();
+            if actual != expected {
+                return Err(invalid("generated attachment has changed"));
+            }
+        }
         Ok(TelegramMedia {
             kind: self.kind,
             source,

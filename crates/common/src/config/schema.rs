@@ -105,23 +105,10 @@ pub struct McpServerConfig {
     /// Scopes asked for at sign-in; empty asks for what the server advertises.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub scopes: Vec<String>,
-    /// The bots besides Main that may use this server's tools. Absent: every bot whose tool
-    /// list allows them, as before connectors could be scoped.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub bots: Option<Vec<String>>,
 }
 
 impl McpServerConfig {
-    /// Whether bot `bot` may see and call this server's tools. Main always may.
-    pub fn open_to(&self, bot: &str) -> bool {
-        bot == "main"
-            || self
-                .bots
-                .as_ref()
-                .is_none_or(|bots| bots.iter().any(|allowed| allowed == bot))
-    }
-
-    /// The same server reached the same way: only who may use it differs.
+    /// Whether the connection settings are unchanged.
     pub fn same_connection(&self, other: &Self) -> bool {
         self.name == other.name
             && self.url == other.url
@@ -212,8 +199,7 @@ impl Default for BrowserMode {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(default)]
 pub struct BrowserConfig {
-    /// Bots may use the browser (default `true`). A bot with its own tool list also needs
-    /// `browser` named in it.
+    /// Bots may use the browser (default `true`).
     pub enabled: bool,
     pub mode: BrowserMode,
     /// In `chrome` mode, attach to this DevTools endpoint (a port such as `9222`, or a URL)

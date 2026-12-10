@@ -1,14 +1,9 @@
 use serde_json::json;
 
 use super::connectors::{
-    ConnectorState, Tile, audience_label, connector_detail, display_name, package_of, packages,
-    parse_connectors, parse_presets, tile_detail, tiles,
+    ConnectorState, Tile, connector_detail, display_name, package_of, packages, parse_connectors,
+    parse_presets, tiles,
 };
-use crate::models::AgentSummary;
-
-fn agent(id: &str, name: &str) -> AgentSummary {
-    serde_json::from_value(json!({ "id": id, "name": name })).expect("agent")
-}
 
 #[test]
 fn parses_each_connector_state_from_the_server_tag() {
@@ -41,7 +36,7 @@ fn state_labels_match_the_web() {
 }
 
 #[test]
-fn an_oauth_connector_keeps_its_sign_in_and_bots() {
+fn an_oauth_connector_keeps_its_sign_in_and_scopes() {
     let list = parse_connectors(&json!([
         { "name": "drive", "url": "https://drivemcp.googleapis.com/mcp/v1", "oauth": true,
           "signed_in": false, "scopes": ["s1", "s2"], "bots": ["writer"],
@@ -57,16 +52,7 @@ fn an_oauth_connector_keeps_its_sign_in_and_bots() {
     );
     assert!(drive.oauth && !drive.signed_in);
     assert_eq!(drive.scopes, ["s1", "s2"]);
-    assert_eq!(drive.bots.as_deref(), Some(&["writer".to_owned()][..]));
-    assert!(drive.open_to("main"));
-    assert!(drive.open_to("writer"));
-    assert!(!drive.open_to("researcher"));
-
-    // Written in config.toml by hand: no list means every bot.
-    let github = &list[1];
-    assert!(!github.oauth);
-    assert_eq!(github.bots, None);
-    assert!(github.open_to("researcher"));
+    assert!(!list[1].oauth);
 }
 
 #[test]
@@ -104,33 +90,6 @@ fn a_connector_made_from_a_preset_goes_by_the_preset_label() {
     .expect("valid list");
     assert_eq!(display_name(&list[0], &presets), "Gmail (read only)");
     assert_eq!(display_name(&list[1], &presets), "mail2");
-}
-
-#[test]
-fn audience_names_who_may_use_a_connector() {
-    let agents = vec![
-        agent("main", "Main"),
-        agent("writer", "Writer"),
-        agent("researcher", "Researcher"),
-    ];
-    assert_eq!(audience_label(None, &agents), "Every bot");
-    assert_eq!(audience_label(Some(&[]), &agents), "Main only");
-    assert_eq!(
-        audience_label(Some(&["writer".to_owned()]), &agents),
-        "Main and Writer"
-    );
-    // A bot that is gone shows by its id.
-    assert_eq!(
-        audience_label(Some(&["ghost".to_owned()]), &agents),
-        "Main and ghost"
-    );
-    assert_eq!(
-        audience_label(
-            Some(&["writer".to_owned(), "researcher".to_owned()]),
-            &agents
-        ),
-        "Main and 2 bots"
-    );
 }
 
 #[test]
@@ -211,30 +170,29 @@ fn packages_keep_their_tile_once_added_and_hand_added_servers_follow() {
 }
 
 #[test]
-fn a_tile_says_what_its_connector_waits_for_or_who_may_use_it() {
-    let agents = vec![agent("main", "Main"), agent("writer", "Writer")];
+fn a_tile_says_what_its_connector_waits_for_or_how_many_tools_it_brings() {
     let list = parse_connectors(&json!([
-        { "name": "gmail", "status": { "kind": "connected" }, "tool_count": 30, "bots": ["writer"] },
-        { "name": "drive", "oauth": true, "status": { "kind": "sign_in_required" }, "bots": [] },
+        { "name": "gmail", "status": { "kind": "connected" }, "tool_count": 30 },
+        { "name": "drive", "oauth": true, "status": { "kind": "sign_in_required" } },
         { "name": "wiki", "status": { "kind": "error", "message": "Server exited" } },
-        { "name": "slow", "status": { "kind": "connecting" }, "bots": [] },
+        { "name": "slow", "status": { "kind": "connecting" } },
     ]))
     .expect("valid list");
     assert_eq!(
-        tile_detail(&list[0], false, &agents),
-        "30 tools · Main and Writer"
-    );
-    assert_eq!(tile_detail(&list[1], false, &agents), "Sign in to use it.");
-    assert_eq!(
-        tile_detail(&list[1], true, &agents),
-        "Finish signing in in your browser."
-    );
-    assert_eq!(tile_detail(&list[2], false, &agents), "Server exited");
-    assert_eq!(tile_detail(&list[3], false, &agents), "Main only");
-    // The panel row leaves who may use it to the bot switches under it.
-    assert_eq!(
         connector_detail(&list[0], false).as_deref(),
         Some("30 tools")
+    );
+    assert_eq!(
+        connector_detail(&list[1], false).as_deref(),
+        Some("Sign in to use it.")
+    );
+    assert_eq!(
+        connector_detail(&list[1], true).as_deref(),
+        Some("Finish signing in in your browser.")
+    );
+    assert_eq!(
+        connector_detail(&list[2], false).as_deref(),
+        Some("Server exited")
     );
     assert_eq!(connector_detail(&list[3], false), None);
 }

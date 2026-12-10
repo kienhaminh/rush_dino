@@ -35,8 +35,6 @@ pub struct AgentListItem {
     pub system_prompt: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rules: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub tools: Option<String>,
     pub inbox_enabled: bool,
     pub data_capable: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -140,7 +138,6 @@ pub(crate) fn agent_to_list_item(
         description: agent.description,
         system_prompt: agent.system_prompt,
         rules: agent.rules,
-        tools: agent.tools,
         inbox_enabled: agent.inbox_enabled,
         data_capable,
         claim_tags: agent.claim_tags,

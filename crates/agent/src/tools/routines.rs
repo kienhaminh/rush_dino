@@ -15,7 +15,7 @@ use crate::{
     agent_manager::{AgentManager, MAIN_BOT_ID},
     caller::{Caller, Turn},
     team_ops::normalize_agent_name,
-    tool_contract::{ToolAvailability, ToolCategory, ToolContext, ToolMetadata, TypedTool},
+    tool_contract::{ToolCategory, ToolContext, ToolMetadata, TypedTool},
 };
 
 #[derive(Deserialize, JsonSchema)]
@@ -109,11 +109,7 @@ impl TypedTool for RoutinesTool {
     }
 
     fn metadata(&self) -> ToolMetadata {
-        ToolMetadata::builtin(
-            "routines",
-            ToolCategory::Registered,
-            ToolAvailability::BaseBot,
-        )
+        ToolMetadata::builtin("routines", ToolCategory::Registered)
     }
 
     fn concurrency_safe_for_args(&self, args: &serde_json::Value) -> bool {

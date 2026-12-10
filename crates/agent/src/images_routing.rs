@@ -6,6 +6,7 @@ use rushdino_common::{
     provider_failure::{ProviderErrorKind, ProviderFailure},
     AppError, Result,
 };
+use sha2::Digest;
 
 impl ImageGenerator {
     pub(super) async fn generate_auto(
@@ -123,6 +124,7 @@ impl ImageGenerator {
             usage_store.record(provider, "image_generation", None).await;
         }
         Ok(GeneratedImage {
+            digest: sha2::Sha256::digest(&bytes).into(),
             provider: if provider == "antigravity" {
                 "antigravity"
             } else {

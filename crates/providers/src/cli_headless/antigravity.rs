@@ -4,7 +4,7 @@ use rushdino_common::{provider_failure::ProviderFailure, Result};
 use serde_json::{json, Value};
 use tokio::sync::mpsc;
 
-use crate::types::{ChatChunk, ChatRequest, ThinkingLevel, Usage};
+use crate::types::{ChatChunk, ChatRequest, CliSandbox, ThinkingLevel, Usage};
 
 use super::{
     build_cli_command, done_chunk, extract_system_prompt, first_non_empty_stderr,
@@ -34,8 +34,39 @@ pub(super) async fn stream(
     }
 
     let bridge = request.mcp_bridge.as_ref();
+    let restricted = request.cli_sandbox == CliSandbox::ChannelRestricted;
+    if restricted {
+        // agy 1.5.27 has no known per-server MCP deny: mcp(*) would also block our bridge.
+        // When a bridge exists, global MCP servers therefore remain outside this restriction.
+        let mut deny = vec![
+            "read_file(*)",
+            "write_file(*)",
+            "command(*)",
+            "read_url(*)",
+            "execute_url(*)",
+            "download_url(*)",
+        ];
+        if bridge.is_none() {
+            deny.push("mcp(*)");
+        }
+        let allow: Vec<_> = bridge
+            .iter()
+            .map(|bridge| format!("mcp({}/*)", bridge.server_name))
+            .collect();
+        cmd.arg("--settings").arg(
+            json!({
+                "agentMode": "",
+                "toolPermission": "request-review",
+                "allowNonWorkspaceAccess": false,
+                "permissions": {"allow": allow, "deny": deny}
+            })
+            .to_string(),
+        );
+    }
 
-    if let Some(system_prompt) = extract_system_prompt(&request) {
+    if let Some(system_prompt) =
+        extract_system_prompt(&request).or_else(|| restricted.then(String::new))
+    {
         let agent_md = if bridge.is_some() {
             format!(
                 "---\nname: rushdino-turn\ndescription: Execute one RushDino turn.\nmainAgent: true\nsubagent: false\ncommandExecutionPolicy: off\n---\n{system_prompt}\n"

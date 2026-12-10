@@ -13,8 +13,8 @@ use uuid::Uuid;
 
 use crate::telegram::TelegramMediaSource;
 use rushdino_agent::{
-    caller::Turn, channel_turn::channel_of_context, ToolCategory, ToolContext, ToolMetadata,
-    TypedTool,
+    caller::Turn, channel_turn::channel_of_context, ActionScope, ToolCategory, ToolContext,
+    ToolMetadata, TypedTool,
 };
 use rushdino_common::{AppError, Result};
 
@@ -122,7 +122,7 @@ impl ChannelSendTool {
         let now = Utc::now().to_rfc3339();
         let media = match attachment {
             Some(args) if platform == "telegram" => {
-                Some(args.prepare(&self.home, ctx, text).await?)
+                Some(args.prepare_for_channel(&self.home, ctx, text).await?)
             }
             Some(_) => {
                 return Err(AppError::Validation(
@@ -223,12 +223,17 @@ impl TypedTool for ChannelSendTool {
         ToolMetadata::server_core("channel_send", ToolCategory::Messaging)
     }
 
+    fn action_scope(&self, _args: &Value) -> ActionScope {
+        ActionScope::Conversation
+    }
+
     fn description(&self) -> &str {
         "Send text or native media from your own Telegram account. For media.url, supply a public \
          link to the media file itself. If a link opens a web page, find the media source first. \
-         For local attachments from an outside channel, use a file in your own workspace and \
-         select the matching media.kind. Photos use PNG or JPEG; videos use MP4. Add caption to \
-         include text in the same post. You can also reuse this bot's Telegram file_id. \
+         For local attachments from an outside channel, use an image generated in this turn, or a \
+         workspace file requested by the paired operator. Select the matching media.kind. Photos \
+         use PNG or JPEG; videos use MP4. Add caption to include text in the same post. Reusing a \
+         Telegram file_id from an outside channel requires the paired operator. \
          Omit channel_id to send in this Telegram conversation, or call with \
          no arguments to list channels. Use paired_dm for your operator's linked DM. Outside channel \
          turns can post only in their own channel. If the attachment is your entire Telegram response, \

@@ -8,7 +8,7 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::Value;
 
-use rushdino_agent::{ToolAvailability, ToolCategory, ToolContext, ToolMetadata, TypedTool};
+use rushdino_agent::{ToolCategory, ToolContext, ToolMetadata, TypedTool};
 use rushdino_common::{AppError, Result};
 
 use crate::browser::{BrowserAction, BrowserService, ScrollDirection};
@@ -115,9 +115,7 @@ impl TypedTool for BrowserTool {
     }
 
     fn metadata(&self) -> ToolMetadata {
-        let mut metadata = ToolMetadata::server_core("browser", ToolCategory::Web);
-        metadata.availability = ToolAvailability::FullWorkspace;
-        metadata
+        ToolMetadata::server_core("browser", ToolCategory::Web)
     }
 
     async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Self::Output> {

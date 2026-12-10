@@ -16,7 +16,7 @@ use rushdino_security::glob::glob_matches;
 
 use crate::{
     file_edit_ops,
-    tool_contract::{ToolAvailability, ToolCategory, ToolContext, ToolMetadata, TypedTool},
+    tool_contract::{ToolCategory, ToolContext, ToolMetadata, TypedTool},
 };
 
 #[derive(Default, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
@@ -141,12 +141,7 @@ impl TypedTool for GrepSearchTool {
     }
 
     fn metadata(&self) -> ToolMetadata {
-        ToolMetadata::builtin(
-            "grep",
-            ToolCategory::Registered,
-            ToolAvailability::FullWorkspace,
-        )
-        .with_concurrency_safe(true)
+        ToolMetadata::builtin("grep", ToolCategory::Registered).with_concurrency_safe(true)
     }
 
     fn description(&self) -> &str {
