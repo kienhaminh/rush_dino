@@ -82,9 +82,10 @@ const CASES: &[Case] = &[
     },
 ];
 
-/// Clients known not to read `HTTP(S)_PROXY`: their traffic is reported, not required. Each
-/// runs before any case that reaches the same host, so a row for that host is theirs.
-const OBSERVED: &[Case] = &[Case {
+/// Node's built-in `fetch`: required to come through when the proxy offers
+/// `NODE_USE_ENV_PROXY` (Node 24 and later), reported otherwise. It runs before any case that
+/// reaches the same host, so a row for that host is its own.
+const NODE_FETCH: &[Case] = &[Case {
     name: "node fetch",
     tool: "node",
     command:
@@ -145,7 +146,13 @@ async fn real_tools_work_through_the_proxy_and_their_hosts_are_recorded() {
     )
     .with_egress(egress.clone());
 
-    for case in OBSERVED.iter().filter(|case| installed(case.tool)) {
+    let node_env_proxy = egress
+        .env_for(BOT)
+        .await
+        .iter()
+        .any(|(name, _)| name == "NODE_USE_ENV_PROXY");
+    let mut failures = Vec::new();
+    for case in NODE_FETCH.iter().filter(|case| installed(case.tool)) {
         let command = format!("{OTHER_PROXY_SETTINGS}; {}", case.command);
         let output = broker
             .execute_shell(request(&workspace, &runtime_home, command))
@@ -157,20 +164,31 @@ async fn real_tools_work_through_the_proxy_and_their_hosts_are_recorded() {
                 .iter()
                 .any(|row| row.host == *host && row.port == i64::from(*port))
         });
+        let exit = output.map_or_else(|error| error.to_string(), |output| output.exit_status);
+        let label = match (seen, node_env_proxy) {
+            (true, _) => "PASS",
+            (false, true) => {
+                failures.push(case.name);
+                "FAIL"
+            }
+            (false, false) => "MISS",
+        };
         eprintln!(
-            "{}  {:<16} {} (exit: {})",
-            if seen { "SEEN" } else { "MISS" },
+            "{label}  {:<16} {} (NODE_USE_ENV_PROXY {}, {exit})",
             case.name,
             if seen {
                 "went through the proxy"
             } else {
                 "went around the proxy"
             },
-            output.map_or_else(|error| error.to_string(), |output| output.exit_status)
+            if node_env_proxy {
+                "set"
+            } else {
+                "not set: node is older than 24"
+            },
         );
     }
 
-    let mut failures = Vec::new();
     for case in CASES {
         if !installed(case.tool) {
             eprintln!("SKIP  {:<16} {} is not installed", case.name, case.tool);

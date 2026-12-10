@@ -65,7 +65,7 @@ async fn a_tunnel_reaches_its_host_and_is_recorded_for_its_bot() {
     let (pool, proxy, cancel) = started().await;
     let (host_port, mut received) = echo_host(b"hello ").await;
     let env = proxy.env_for("bot-a").await;
-    assert_eq!(env.len(), 6);
+    assert!(env.iter().any(|(name, _)| name == "NO_PROXY"));
     assert_eq!(port_of(&env), port_of(&proxy.env_for("bot-a").await));
     assert_ne!(port_of(&env), port_of(&proxy.env_for("bot-b").await));
 
@@ -176,4 +176,68 @@ async fn no_proxy_is_offered_while_it_is_off_or_stopped() {
     // The bot's port closed with it.
     tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     assert!(TcpStream::connect(("127.0.0.1", port)).await.is_err());
+}
+
+#[tokio::test]
+async fn a_websocket_upgrade_through_plain_http_becomes_one_stream() {
+    let (pool, proxy, cancel) = started().await;
+    let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let host_port = listener.local_addr().unwrap().port();
+    let host = tokio::spawn(async move {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let mut head = vec![0_u8; 4096];
+        let read = stream.read(&mut head).await.unwrap();
+        let head = String::from_utf8_lossy(&head[..read]).into_owned();
+        stream
+            .write_all(
+                b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n\
+                  Connection: Upgrade\r\n\r\n",
+            )
+            .await
+            .unwrap();
+        // After the switch, frames flow both ways on the same connection.
+        let mut frame = [0_u8; 5];
+        stream.read_exact(&mut frame).await.unwrap();
+        stream.write_all(&frame).await.unwrap();
+        head
+    });
+    let port = port_of(&proxy.env_for("bot-a").await);
+    let mut client = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+    client
+        .write_all(
+            format!(
+                "GET http://127.0.0.1:{host_port}/socket HTTP/1.1\r\nHost: 127.0.0.1:{host_port}\r\n\
+                 Connection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\n\r\n"
+            )
+            .as_bytes(),
+        )
+        .await
+        .unwrap();
+    let mut answer = vec![0_u8; 4096];
+    let read = client.read(&mut answer).await.unwrap();
+    assert!(String::from_utf8_lossy(&answer[..read]).starts_with("HTTP/1.1 101"));
+    client.write_all(b"frame").await.unwrap();
+    let mut echoed = [0_u8; 5];
+    client.read_exact(&mut echoed).await.unwrap();
+    assert_eq!(&echoed, b"frame");
+    let head = host.await.unwrap();
+    assert!(head.contains("Connection: Upgrade\r\n"), "{head}");
+    assert!(!head.contains("Connection: close"), "{head}");
+    assert_eq!(list(&pool, None, None, 10).await.unwrap().len(), 1);
+    cancel.cancel();
+}
+
+#[test]
+fn node_24_and_later_are_asked_to_send_fetch_through_the_proxy() {
+    assert_eq!(parse_node_major("v24.11.1\n"), Some(24));
+    assert_eq!(parse_node_major("v22.21.0"), Some(22));
+    assert_eq!(parse_node_major("24.0.0"), None);
+    let names = |node| {
+        proxy_env(4000, node)
+            .into_iter()
+            .map(|(name, _)| name)
+            .collect::<Vec<_>>()
+    };
+    assert!(names(true).contains(&"NODE_USE_ENV_PROXY".to_owned()));
+    assert!(!names(false).contains(&"NODE_USE_ENV_PROXY".to_owned()));
 }

@@ -49,7 +49,7 @@ pub fn temp_roots() -> Vec<PathBuf> {
 
 /// `PATH` for an agent shell: existing `PATH` entries followed by user toolchain folders missing
 /// from launchd's `PATH`. Never injects the `rushdino` CLI binary directory.
-pub(crate) fn shell_path() -> OsString {
+pub fn shell_path() -> OsString {
     let mut dirs: Vec<PathBuf> =
         std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()).collect();
     let home = std::env::var_os("HOME").map(PathBuf::from);

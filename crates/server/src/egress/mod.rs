@@ -4,14 +4,24 @@
 //! whatever the client sends; a command learns its port from `HTTP_PROXY`/`HTTPS_PROXY`.
 //!
 //! Only clients that honor those variables come through (curl, git over HTTPS, package
-//! managers, most SDKs). SSH, raw sockets and DNS do not; nor does a server that already runs
-//! behind a proxy of its own, whose bots keep using that one.
+//! managers, most SDKs). Node's built-in `fetch` reads them only with `NODE_USE_ENV_PROXY`,
+//! which is set when the bots' `node` is 24 or later; Node 22 reads it too but prints an
+//! experimental warning in every process, so there it is left unset. SSH, raw sockets and DNS
+//! do not come through; nor does a server that already runs behind a proxy of its own, whose
+//! bots keep using that one.
 
 mod proxy;
 mod recorder;
 mod verdict;
 
-use std::{collections::HashMap, sync::Arc, time::Duration};
+use std::{
+    collections::HashMap,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
+    time::Duration,
+};
 
 use sqlx::SqlitePool;
 use tokio::{net::TcpListener, sync::Mutex};
@@ -37,6 +47,8 @@ pub(crate) struct EgressProxy {
     /// Off when the server already has a proxy: a direct connection from here could fail
     /// where the command's own connection through that proxy worked.
     enabled: bool,
+    /// The bots' `node` sends `fetch` through the proxy without a warning when asked to.
+    node_env_proxy: AtomicBool,
     state: Mutex<State>,
 }
 
@@ -66,6 +78,7 @@ impl EgressProxy {
         Self {
             recorder: Arc::new(recorder::Recorder::new(pool)),
             enabled,
+            node_env_proxy: AtomicBool::new(false),
             state: Mutex::default(),
         }
     }
@@ -75,6 +88,9 @@ impl EgressProxy {
         if !self.enabled {
             return;
         }
+        let node = node_major().await;
+        self.node_env_proxy
+            .store(node.is_some_and(|major| major >= 24), Ordering::Relaxed);
         self.state.lock().await.cancel = Some(cancel.clone());
         loop {
             tokio::select! {
@@ -93,7 +109,7 @@ impl EgressProxy {
     /// proxy is not running or its port could not be opened.
     pub(crate) async fn env_for(&self, bot: &str) -> Vec<(String, String)> {
         match self.port_for(bot).await {
-            Some(port) => proxy_env(port),
+            Some(port) => proxy_env(port, self.node_env_proxy.load(Ordering::Relaxed)),
             None => Vec::new(),
         }
     }
@@ -132,17 +148,53 @@ impl EgressProxy {
     }
 }
 
-fn proxy_env(port: u16) -> Vec<(String, String)> {
+fn proxy_env(port: u16, node_env_proxy: bool) -> Vec<(String, String)> {
     let url = format!("http://127.0.0.1:{port}");
     let local = "localhost,127.0.0.1,::1".to_owned();
-    vec![
+    let mut env = vec![
         ("HTTP_PROXY".to_owned(), url.clone()),
         ("HTTPS_PROXY".to_owned(), url.clone()),
         ("http_proxy".to_owned(), url.clone()),
         ("https_proxy".to_owned(), url),
         ("NO_PROXY".to_owned(), local.clone()),
         ("no_proxy".to_owned(), local),
-    ]
+    ];
+    if node_env_proxy {
+        env.push(("NODE_USE_ENV_PROXY".to_owned(), "1".to_owned()));
+    }
+    env
+}
+
+/// The major version of the `node` on the bots' `PATH`, if there is one.
+async fn node_major() -> Option<u32> {
+    let output = tokio::time::timeout(
+        Duration::from_secs(10),
+        tokio::process::Command::new("node")
+            .arg("--version")
+            .env("PATH", rushdino_agent::shell_runner::shell_path())
+            .stdin(std::process::Stdio::null())
+            .kill_on_drop(true)
+            .output(),
+    )
+    .await
+    .ok()?
+    .ok()?;
+    output
+        .status
+        .success()
+        .then(|| parse_node_major(&String::from_utf8_lossy(&output.stdout)))
+        .flatten()
+}
+
+/// `v24.11.1` -> 24.
+fn parse_node_major(version: &str) -> Option<u32> {
+    version
+        .trim()
+        .strip_prefix('v')?
+        .split('.')
+        .next()?
+        .parse()
+        .ok()
 }
 
 #[cfg(test)]
