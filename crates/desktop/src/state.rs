@@ -891,12 +891,6 @@ impl AppState {
         }
     }
 
-    pub fn is_using_credits(&self) -> bool {
-        self.subscriptions
-            .iter()
-            .any(SubscriptionMetrics::is_using_credits)
-    }
-
     fn active_peer_bot_id(&self) -> Option<String> {
         self.active_bot_id
             .as_deref()

@@ -778,16 +778,12 @@ impl Render for SettingsView {
         self.flush_pending_input_syncs(window, cx);
 
         let rush = *cx.rush_theme();
-        let (active_section, is_using_credits) = {
-            let s = self.app_state.read(cx);
-            (s.active_settings_section, s.is_using_credits())
-        };
+        let active_section = self.app_state.read(cx).active_settings_section;
 
         let nav_row = |id: &'static str,
                        kind: SettingsSectionKind,
                        label: &'static str,
-                       icon: gpui::AnyElement,
-                       show_dot: bool| {
+                       icon: gpui::AnyElement| {
             let selected = active_section == kind;
             h_flex()
                 .id(id)
@@ -796,7 +792,6 @@ impl Render for SettingsView {
                 .px_2p5()
                 .gap_2p5()
                 .items_center()
-                .justify_between()
                 .rounded(RADIUS_MD)
                 .cursor_pointer()
                 .when(selected, |this| this.bg(rush.selection))
@@ -827,14 +822,6 @@ impl Render for SettingsView {
                             .child(label),
                     ),
                 )
-                .when(show_dot, |this| {
-                    this.child(
-                        div()
-                            .size(px(6.0))
-                            .rounded(crate::theme::RADIUS_PILL)
-                            .bg(rush.attention_fill),
-                    )
-                })
         };
 
         let general_selected = active_section == SettingsSectionKind::General;
@@ -863,7 +850,6 @@ impl Render for SettingsView {
                         rush.icon
                     })
                     .into_any_element(),
-                false,
             ))
             .child(nav_row(
                 "settings-nav-providers",
@@ -877,7 +863,6 @@ impl Render for SettingsView {
                         rush.icon
                     })
                     .into_any_element(),
-                is_using_credits,
             ))
             .child(nav_row(
                 "settings-nav-connectors",
@@ -891,7 +876,6 @@ impl Render for SettingsView {
                         rush.icon
                     })
                     .into_any_element(),
-                false,
             ))
             .child(nav_row(
                 "settings-nav-metrics",
@@ -905,7 +889,6 @@ impl Render for SettingsView {
                         rush.icon
                     })
                     .into_any_element(),
-                false,
             ))
             .when(show_devices, |list| {
                 list.child(nav_row(
@@ -920,7 +903,6 @@ impl Render for SettingsView {
                             rush.icon
                         })
                         .into_any_element(),
-                    false,
                 ))
             });
 
