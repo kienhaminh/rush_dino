@@ -38,6 +38,10 @@ impl InboxDispatcher {
             return self.process_main_message(message).await;
         }
 
+        if self.block_unavailable_routine(&message).await? {
+            return Ok(());
+        }
+
         self.safety.check_spend_budget().await?;
 
         let template = self
@@ -68,7 +72,11 @@ impl InboxDispatcher {
             .join("workspace");
         std::fs::create_dir_all(&agent_workspace)
             .map_err(|e| AppError::Agent(format!("failed to create agent workspace: {e}")))?;
-        let conv_id = crate::agent_message_store::inbox_conversation_id(agent_name, queue_key);
+        let conv_id = if message.loop_id.is_some() {
+            format!("routine:{}", message.id)
+        } else {
+            crate::agent_message_store::inbox_conversation_id(agent_name, queue_key)
+        };
         let from_channel = crate::channel_turn::channel_of_sender(&message.from_agent).is_some()
             || crate::channel_turn::channel_of_conversation(&conv_id).is_some();
         let from_trigger = crate::event_triggers::trigger_of_sender(&message.from_agent).is_some()
@@ -105,26 +113,32 @@ impl InboxDispatcher {
                     .is_some_and(|id| crate::operator_chat::is_dm(agent_name, id)));
 
         // Run independent pre-TTFT DB lookups & conversation setup concurrently.
-        let (folder_res, private_memory, recent_task_log, prior_res, other_channel) = tokio::join!(
+        let (folder_res, guidance, private_memory, recent_task_log, prior_res, other_channel) = tokio::join!(
             crate::mission_folders::folder_for(pool.as_ref(), message.mission_id.as_deref(),),
+            crate::dreaming::records::prompt_guidance_section(
+                pool.as_ref(),
+                agent_name,
+                !from_channel
+            ),
             async {
                 if from_channel {
-                    return Ok::<_, AppError>((String::new(), None, None));
+                    return (None, None);
                 }
                 let pins = crate::pinned_instructions::PinnedInstructions::new(
                     pool.clone(),
                     self.turn.config.pinned_instructions_max_chars,
                 );
-                let (guidance, pins, notes) = tokio::join!(
-                    crate::dreaming::records::agent_guidance_section(
-                        pool.as_ref(),
-                        agent_name,
-                        true
-                    ),
-                    pins.brief(),
+                let (pins, notes) = tokio::join!(
+                    async {
+                        if from_trigger {
+                            pins.brief().await
+                        } else {
+                            pins.brief_for(agent_name).await
+                        }
+                    },
                     self.task_memory.load_bot_memory(agent_name),
                 );
-                Ok((guidance?, pins, notes))
+                (pins, notes)
             },
             async {
                 // The general task log includes private message excerpts from other chats.
@@ -163,7 +177,8 @@ impl InboxDispatcher {
             ),
             ..child_config
         };
-        let (agent_guidance, pins, self_notes) = private_memory?;
+        let agent_guidance = guidance?;
+        let (pins, self_notes) = private_memory;
         let mut prior_history = prior_res?;
         prior_history.extend(other_channel?);
 
@@ -213,6 +228,44 @@ impl InboxDispatcher {
             Role::System,
             build_system_prompt(params),
         );
+        // Channel inbox receipts identify their own public conversation. Never inherit an
+        // unrelated root chat for an outside-channel delivery.
+        let channel_chat = crate::channel_turn::channel_of_sender(&message.from_agent)
+            .map(crate::channel_turn::channel_conversation_id);
+        let handoff_chat = channel_chat
+            .as_deref()
+            .or(operator_chat_id.as_deref())
+            .or(message.root_chat_conversation_id.as_deref())
+            .unwrap_or(&conv_id);
+        let delivery_key = format!("inbox:{}", message.id);
+        let hub_timing = rushdino_common::timing::Stage::new("context_hub", "prepare");
+        let handoff = crate::context_handoff::snapshot_with_receipt(
+            &pool,
+            &delivery_key,
+            agent_name,
+            Some(handoff_chat),
+            message.mission_id.as_deref(),
+            (message.loop_id.is_none()
+                && crate::channel_turn::channel_of_sender(&message.from_agent).is_some())
+            .then_some(message.id.as_str()),
+        )
+        .await?;
+        if !handoff.is_empty() {
+            let mut data = Message::new(format!("handoff:{}", message.id), Role::User, handoff);
+            data.is_ephemeral = Some(true);
+            prior_history.push(data);
+        }
+        system_msg.content.push_str(
+            &crate::context_policy::for_turn(
+                &pool,
+                &delivery_key,
+                agent_name,
+                handoff_chat,
+                message.mission_id.as_deref(),
+            )
+            .await?,
+        );
+        hub_timing.finish();
         if paired_dm {
             system_msg.content.push_str("\n\n");
             system_msg
@@ -416,14 +469,26 @@ impl InboxDispatcher {
         let (messages, opening) =
             assemble_turn_messages(system_msg, prior_history, recall_hint, user_msg);
 
-        let root_chat = message
-            .root_chat_conversation_id
-            .as_deref()
-            .filter(|id| !id.trim().is_empty())
-            .map(|conversation_id| RootChat {
-                session_id: Some(conversation_id.to_owned()),
-                conversation_id: conversation_id.to_owned(),
-            });
+        let provisional = if message.loop_id.is_some() {
+            crate::agent_loops::quiet_for_message(pool.as_ref(), &message.id).await?
+        } else {
+            false
+        };
+        let root_chat = if provisional {
+            Some(RootChat {
+                session_id: Some(conv_id.clone()),
+                conversation_id: conv_id.clone(),
+            })
+        } else {
+            message
+                .root_chat_conversation_id
+                .as_deref()
+                .filter(|id| !id.trim().is_empty())
+                .map(|conversation_id| RootChat {
+                    session_id: Some(conversation_id.to_owned()),
+                    conversation_id: conversation_id.to_owned(),
+                })
+        };
         let span_name = format!("inbox: {agent_name}");
         let metrics_identity = identity.clone().unwrap_or_else(|| ModelIdentity {
             provider: provider_label.clone(),
@@ -478,7 +543,11 @@ impl InboxDispatcher {
                             .as_deref()
                             .or(message.assignment_profile_id.as_deref()),
                         origin: crate::runtime::RunOriginMetadata {
-                            source: Some(format!("agent:{agent_name}")),
+                            source: Some(if message.loop_id.is_some() {
+                                "routine".to_owned()
+                            } else {
+                                format!("agent:{agent_name}")
+                            }),
                         },
                         parent_session_id: message.root_chat_conversation_id.as_deref(),
                         parent_run_id: message.root_run_id.as_deref(),
@@ -488,6 +557,14 @@ impl InboxDispatcher {
                 .await
                 .is_ok();
             if registered {
+                if !room_wake
+                    && message.loop_id.is_none()
+                    && crate::channel_turn::channel_of_sender(&message.from_agent).is_none()
+                    && message.from_agent != crate::agent_message_store::TELEGRAM_CARD_SENDER
+                {
+                    sqlx::query("INSERT OR REPLACE INTO peer_inbox_runs (message_id, run_id) VALUES (?1, ?2)")
+                        .bind(&message.id).bind(&run_id).execute(self.store.pool().as_ref()).await?;
+                }
                 let _ = runtime
                     .mark_running(&run_id, "Inbox message entered active execution.")
                     .await;
@@ -497,7 +574,12 @@ impl InboxDispatcher {
                 let handle = tokio::spawn(async move {
                     forward_runtime_events(rt, rid, rx).await;
                 });
-                (Some(run_id), Some(tx), Some(handle))
+                if message.loop_id.is_some() {
+                    drop(tx);
+                    (Some(run_id), None, Some(handle))
+                } else {
+                    (Some(run_id), Some(tx), Some(handle))
+                }
             } else {
                 (None, None, None)
             }
@@ -508,6 +590,8 @@ impl InboxDispatcher {
         let effective_run_id = tracked_run_id
             .clone()
             .unwrap_or_else(|| format!("inbox:{}", message.id));
+        sqlx::query("INSERT INTO context_handoff_run_events(run_id,event_id) VALUES(?,?) ON CONFLICT(run_id) DO UPDATE SET event_id=excluded.event_id")
+            .bind(&effective_run_id).bind(&delivery_key).execute(pool.as_ref()).await?;
         let run_pool = tracked_run_id
             .as_ref()
             .and(self.runtime.as_ref())
@@ -516,7 +600,25 @@ impl InboxDispatcher {
             (Some(runtime), Some(rid)) => Some(runtime.cancellation_token(rid).await),
             _ => None,
         };
+        let operator_messages = if let Some(conversation_id) = &operator_chat_id {
+            let said_at = chrono::DateTime::parse_from_rfc3339(&message.created_at)
+                .map_err(|error| {
+                    AppError::Agent(format!("invalid operator message time: {error}"))
+                })?
+                .with_timezone(&chrono::Utc);
+            vec![crate::runtime_context::OperatorMessage {
+                id: message.id.clone(),
+                text: message.content.clone(),
+                conversation_id: conversation_id.clone(),
+                said_at,
+            }]
+        } else {
+            Vec::new()
+        };
         let child_ctx = ToolExecutionContext {
+            operator_messages: Arc::new(std::sync::RwLock::new(operator_messages)),
+            source_reads: Default::default(),
+            tool_call_id: None,
             actor_id: agent_name.to_owned(),
             action_request: operator_chat_id
                 .as_ref()
@@ -550,6 +652,7 @@ impl InboxDispatcher {
             mission_id: message.mission_id.clone(),
             hop_count: message.hop_count,
             turn_provider: Some(provider.clone()),
+            turn_model: Some(active_model.to_owned()),
             run_pool,
             cancellation_token,
         };
@@ -618,42 +721,49 @@ impl InboxDispatcher {
                 .await;
             return Ok(());
         }
-        let channel_request = message.loop_id.is_none()
-            && (crate::channel_turn::channel_of_sender(&message.from_agent).is_some()
-                || message.from_agent == crate::agent_message_store::TELEGRAM_CARD_SENDER);
-        if !channel_request {
-            self.store.mark_processed(&message.id).await?;
-        }
         let mut quiet_routine = false;
         if let Some(loop_id) = message.loop_id.as_deref() {
             let store =
                 crate::agent_loops::AgentLoopStore::new(self.turn.conversation.pool().clone());
-            let quiet = store
-                .get(loop_id)
-                .await
-                .ok()
-                .flatten()
-                .is_some_and(|l| l.quiet_if_empty)
-                && crate::agent_loops::is_quiet_reply(&response.content);
+            let quiet = provisional && crate::agent_loops::is_quiet_reply(&response.content);
             quiet_routine = quiet;
-            let status = if quiet { "quiet" } else { "completed" };
-            let summary = if quiet {
+            let mut status = if quiet { "quiet" } else { "completed" };
+            let delivered = match message.root_chat_conversation_id.as_deref() {
+                Some(destination) => {
+                    self.publish_routine_result(
+                        destination,
+                        &message.id,
+                        (!quiet).then_some(response.content.as_str()),
+                    )
+                    .await?
+                }
+                None => true,
+            };
+            if !delivered {
+                status = "blocked";
+            }
+            let summary = if quiet || status == "blocked" {
                 None
             } else {
                 Some(title_from(&response.content))
             };
-            let _ = store
+            store
                 .finish_run_by_message(
                     loop_id,
                     &message.id,
                     status,
                     summary,
-                    None,
+                    (status == "blocked").then_some("original chat is unavailable"),
                     chrono::Utc::now(),
                 )
-                .await;
+                .await?;
+            if message.root_chat_conversation_id.is_some() {
+                self.store.mark_processed(&message.id).await?;
+                return Ok(());
+            }
         }
         if quiet_routine {
+            self.store.mark_processed(&message.id).await?;
             return Ok(());
         }
         self.settle_board_task(agent_name, &message).await;
@@ -693,12 +803,15 @@ impl InboxDispatcher {
             hop_count: Some(message.hop_count.saturating_add(1)),
             ..Default::default()
         };
-        if channel_request {
+        if message.loop_id.is_none()
+            && (crate::channel_turn::channel_of_sender(&message.from_agent).is_some()
+                || message.from_agent == crate::agent_message_store::TELEGRAM_CARD_SENDER)
+        {
             self.store
                 .complete_channel_request(&message.id, reply_opts)
                 .await?;
         } else {
-            self.store.send_structured(reply_opts).await?;
+            self.store.complete_request(&message.id, reply_opts).await?;
         }
         self.log_task(agent_name, &message, &user_content, &response.content)
             .await;
@@ -751,6 +864,9 @@ impl InboxDispatcher {
     }
 
     pub(super) async fn process_main_messages(&self, messages: Vec<AgentMessage>) -> Result<()> {
+        if messages.len() == 1 && self.block_unavailable_routine(&messages[0]).await? {
+            return Ok(());
+        }
         let Some(engine) = self.upgrade_engine() else {
             for message in &messages {
                 self.store.requeue(&message.id).await?;
@@ -759,7 +875,7 @@ impl InboxDispatcher {
                 "main engine unavailable; message requeued".to_owned(),
             ));
         };
-        let reply = engine.wake_main_from_inbox_batch(&messages).await?;
+        let (reply, provisional) = engine.wake_main_from_inbox_batch(&messages).await?;
         let pool = self.turn.conversation.pool();
         for message in &messages {
             // Main's answer to an outside chat goes back to it, like a teammate's (channels.md).
@@ -788,31 +904,42 @@ impl InboxDispatcher {
             }
             if let Some(loop_id) = message.loop_id.as_deref() {
                 let store = crate::agent_loops::AgentLoopStore::new(pool.clone());
-                let quiet = store
-                    .get(loop_id)
-                    .await
-                    .ok()
-                    .flatten()
-                    .is_some_and(|l| l.quiet_if_empty)
-                    && crate::agent_loops::is_quiet_reply(&reply);
-                let status = if quiet { "quiet" } else { "completed" };
-                let summary = if quiet {
+                let quiet = provisional && crate::agent_loops::is_quiet_reply(&reply);
+                let destination = message
+                    .root_chat_conversation_id
+                    .as_deref()
+                    .unwrap_or(rushdino_common::models::DESKTOP_CONVERSATION_ID);
+                let delivered = self
+                    .publish_routine_result(
+                        destination,
+                        &message.id,
+                        (!quiet).then_some(reply.as_str()),
+                    )
+                    .await?;
+                let status = if !delivered {
+                    "blocked"
+                } else if quiet {
+                    "quiet"
+                } else {
+                    "completed"
+                };
+                let summary = if quiet || !delivered {
                     None
                 } else if reply.trim().is_empty() {
                     Some("Dispatched to Dino".to_owned())
                 } else {
                     Some(title_from(&reply).to_owned())
                 };
-                let _ = store
+                store
                     .finish_run_by_message(
                         loop_id,
                         &message.id,
                         status,
                         summary.as_deref(),
-                        None,
+                        (!delivered).then_some("original chat is unavailable"),
                         chrono::Utc::now(),
                     )
-                    .await;
+                    .await?;
             }
             if crate::team_room::is_room_sender(&message.from_agent) {
                 if let Err(error) = crate::team_room::Rooms::new(self.store.clone())
@@ -829,6 +956,82 @@ impl InboxDispatcher {
                 .await;
         }
         Ok(())
+    }
+
+    async fn block_unavailable_routine(&self, message: &AgentMessage) -> Result<bool> {
+        let (Some(loop_id), Some(destination)) = (
+            message.loop_id.as_deref(),
+            message.root_chat_conversation_id.as_deref(),
+        ) else {
+            return Ok(false);
+        };
+        if self
+            .publish_routine_result(destination, &message.id, None)
+            .await?
+        {
+            return Ok(false);
+        }
+        crate::agent_loops::AgentLoopStore::new(self.turn.conversation.pool())
+            .finish_run_by_message(
+                loop_id,
+                &message.id,
+                "blocked",
+                None,
+                Some("original chat is unavailable"),
+                chrono::Utc::now(),
+            )
+            .await?;
+        self.store.mark_processed(&message.id).await?;
+        Ok(true)
+    }
+
+    async fn publish_routine_result(
+        &self,
+        destination: &str,
+        receipt: &str,
+        text: Option<&str>,
+    ) -> Result<bool> {
+        let pool = self.turn.conversation.pool();
+        let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+        let allowed: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM conversations WHERE id=? AND owner_id='local' AND source IN ('desktop','session','desktop_peer') AND archived_at IS NULL)")
+            .bind(destination).fetch_one(&mut *tx).await?;
+        let mut inserted = false;
+        if let Some(text) = text.filter(|_| allowed) {
+            let message = Message::new(
+                format!("routine-result:{receipt}"),
+                Role::Assistant,
+                text.to_owned(),
+            );
+            inserted = self
+                .turn
+                .conversation
+                .insert_message(&mut tx, destination, &message, true)
+                .await?;
+            if inserted {
+                let run_id: Option<String> = sqlx::query_scalar("SELECT id FROM runtime_runs WHERE conversation_id=? ORDER BY created_at DESC LIMIT 1")
+                    .bind(format!("routine:{receipt}"))
+                    .fetch_optional(&mut *tx).await?;
+                if let Some(run_id) = run_id {
+                    rushdino_common::user_notifications::link_progress_final(
+                        &mut tx,
+                        destination,
+                        &run_id,
+                        &message,
+                    )
+                    .await?;
+                }
+                sqlx::query("UPDATE conversations SET updated_at=? WHERE id=?")
+                    .bind(chrono::Utc::now().to_rfc3339())
+                    .bind(destination)
+                    .execute(&mut *tx)
+                    .await?;
+            }
+        }
+        tx.commit().await?;
+        if inserted {
+            self.turn.conversation.notify_commit(destination);
+        }
+        Ok(allowed)
     }
 }
 

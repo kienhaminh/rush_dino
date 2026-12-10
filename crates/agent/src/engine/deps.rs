@@ -38,6 +38,7 @@ pub struct EngineBuildInput {
     pub runtime: Arc<AgentRuntime>,
     pub system_broker: SharedSystemBroker,
     pub jev: Option<Arc<JevClient>>,
+    pub decisions: Option<Arc<crate::dreaming::judge::DecisionsClient>>,
     pub tracing_config: rushdino_common::config::TracingConfig,
     pub trace_secrets: Vec<String>,
     /// Optional live shared redactor owned by the server runtime so credential updates apply without rebuild.
@@ -86,6 +87,7 @@ pub fn build_engine_deps(
         runtime,
         system_broker,
         jev,
+        decisions: _,
         tracing_config,
         trace_secrets,
         shared_redactor,
@@ -170,6 +172,7 @@ pub fn build_engine_deps(
         tinyfish_api_key,
         allowed_external_hosts,
         tool_timeout_secs: config.tool_timeout_secs,
+        pinned_instructions_max_chars: config.pinned_instructions_max_chars,
         commit_notifier,
     });
     for contributor in tool_contributors {

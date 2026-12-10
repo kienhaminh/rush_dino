@@ -43,6 +43,8 @@ pub struct HandOver {
     pub telegram: Vec<String>,
     pub routines: Vec<String>,
     pub triggers: Vec<String>,
+    #[serde(default)]
+    pub heartbeat_enabled: bool,
     /// Whether Dreaming ran on its schedule.
     pub dreaming_scheduled: bool,
 }
@@ -108,6 +110,11 @@ pub(crate) async fn pause(
             .await?;
         lists.push(ids);
     }
+    let heartbeat_enabled = sqlx::query("UPDATE heartbeat_settings SET enabled=0 WHERE enabled=1")
+        .execute(&mut *tx)
+        .await?
+        .rows_affected()
+        > 0;
     let hand_over = HandOver {
         state: HandOverState::Paused,
         since: now(),
@@ -116,6 +123,7 @@ pub(crate) async fn pause(
         routines: lists.pop().unwrap_or_default(),
         telegram: lists.pop().unwrap_or_default(),
         dreaming_scheduled,
+        heartbeat_enabled,
     };
     // Recorded before the switches change for good: a crash between the two leaves a record
     // that resumes nothing more than was on.
@@ -141,14 +149,7 @@ pub(crate) async fn resume(home: &Path, pool: &SqlitePool) -> Result<Option<Hand
         return Ok(None);
     };
     let mut tx = pool.begin().await?;
-    for (table, key) in SWITCHED {
-        for id in hand_over.ids(table) {
-            sqlx::query(&format!("UPDATE {table} SET enabled = 1 WHERE {key} = ?1"))
-                .bind(id)
-                .execute(&mut *tx)
-                .await?;
-        }
-    }
+    restore_in_copy(&mut tx, &hand_over).await?;
     tx.commit().await?;
     std::fs::remove_file(record_path(home))?;
     Ok(Some(hand_over))
@@ -160,6 +161,11 @@ pub(super) async fn restore_in_copy(
     conn: &mut sqlx::SqliteConnection,
     hand_over: &HandOver,
 ) -> Result<()> {
+    if hand_over.heartbeat_enabled {
+        sqlx::query("UPDATE heartbeat_settings SET enabled=1")
+            .execute(&mut *conn)
+            .await?;
+    }
     for (table, key) in SWITCHED {
         for id in hand_over.ids(table) {
             sqlx::query(&format!("UPDATE {table} SET enabled = 1 WHERE {key} = ?1"))

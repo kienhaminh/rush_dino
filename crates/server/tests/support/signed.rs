@@ -179,7 +179,7 @@ impl Signed {
             .get(format!("{}/healthz", self.base))
             .send()
             .await
-            .is_ok()
+            .is_ok_and(|response| response.status().is_success())
     }
 
     pub async fn events(&self, conversation: &str) -> reqwest::Response {

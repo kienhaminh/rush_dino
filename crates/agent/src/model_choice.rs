@@ -68,16 +68,6 @@ pub fn resolve_agent_model(template: &AgentTemplate, provider: &Provider) -> Age
     }
 }
 
-/// The model saved on a new bot that names no model or tier: the connected provider's default.
-pub fn default_bot_model(provider: &Provider) -> &'static str {
-    match provider.kind_and_auth().0 {
-        rushdino_common::config::Provider::Anthropic => {
-            rushdino_providers::catalog::DEFAULT_ANTHROPIC_MODEL
-        }
-        _ => rushdino_providers::catalog::DEFAULT_MAIN_MODEL,
-    }
-}
-
 /// Whether `template` is pinned to both a provider profile and a model.
 pub fn has_pinned_model(template: &AgentTemplate) -> bool {
     let set = |value: &Option<String>| value.as_deref().is_some_and(|s| !s.trim().is_empty());

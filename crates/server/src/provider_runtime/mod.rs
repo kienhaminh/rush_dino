@@ -1,11 +1,13 @@
 mod config;
 mod resolve;
+mod subscription_models;
 pub(crate) mod subscriptions;
 
 use std::sync::{atomic::Ordering, Arc};
 
 use rushdino_agent::{
-    engine_deps::EngineBuildInput, jev::JevClient, AgentConfig, AgentEngine, ToolContributor,
+    dreaming::judge::DecisionsClient, engine_deps::EngineBuildInput, jev::JevClient, AgentConfig,
+    AgentEngine, ToolContributor,
 };
 use rushdino_common::{
     config::{AuthMethod, Provider},
@@ -27,8 +29,8 @@ pub(crate) use resolve::resolve_default_provider;
 #[cfg(test)]
 pub use resolve::resolve_selected_provider;
 pub(crate) use resolve::{
-    resolve_default_provider_with_deps, resolve_selected_provider_with_deps, ProviderResolveDeps,
-    DEFAULT_MAIN_MODEL,
+    resolve_available_profile, resolve_available_subscription, resolve_default_provider_with_deps,
+    resolve_selected_provider_with_deps, ProviderResolveDeps, DEFAULT_MAIN_MODEL,
 };
 
 #[derive(Debug)]
@@ -75,25 +77,36 @@ pub async fn refresh_runtime_from_disk(
             let service_usage = Arc::new(ServiceUsageStore::new(pool.clone()));
             let provider = Arc::new(ProviderService::from_config(&resolved.provider_config)?);
 
-            let jev = if config.agent.jev {
-                credentials
-                    .typesafe_api_key
-                    .clone()
-                    .filter(|key| !key.trim().is_empty())
-                    .map(|key| {
-                        #[cfg(feature = "test-support")]
-                        if let Some(client) = runtime.test_jev.load_full() {
-                            return Ok(Arc::new(
-                                (*client).clone().with_usage_store(service_usage.clone()),
-                            ));
-                        }
-                        JevClient::new(key)
-                            .map(|client| Arc::new(client.with_usage_store(service_usage.clone())))
-                    })
-                    .transpose()?
-            } else {
-                None
-            };
+            let jev = credentials
+                .typesafe_api_key
+                .as_deref()
+                .map(str::trim)
+                .filter(|key| !key.is_empty())
+                .and_then(|key| {
+                    #[cfg(feature = "test-support")]
+                    if let Some(client) = runtime.test_jev.load_full() {
+                        return Some(Arc::new(
+                            (*client).clone().with_usage_store(service_usage.clone()),
+                        ));
+                    }
+                    JevClient::new(key)
+                        .inspect_err(|_| tracing::warn!("could not initialize Jev for Dreaming"))
+                        .ok()
+                        .map(|client| Arc::new(client.with_usage_store(service_usage.clone())))
+                });
+            let decisions = credentials
+                .openai_decisions_api_key
+                .as_deref()
+                .map(str::trim)
+                .filter(|key| !key.is_empty())
+                .and_then(|key| {
+                    DecisionsClient::new(key)
+                        .inspect_err(|_| {
+                            tracing::warn!("could not initialize OpenAI Decisions for Dreaming")
+                        })
+                        .ok()
+                })
+                .map(|client| Arc::new(client.with_usage_store(service_usage.clone())));
 
             let auth_method = if provider.is_cli_headless() {
                 AuthMethod::Cli
@@ -108,7 +121,7 @@ pub async fn refresh_runtime_from_disk(
                 }
             };
             let agent_config = AgentConfig {
-                tool_evaluation: config.agent.tool_evaluation,
+                tool_evaluation: config.agent.jev && config.agent.tool_evaluation,
                 acknowledge_tool_work: config.agent.acknowledge_tool_work,
                 thinking_level: config
                     .agent
@@ -157,6 +170,7 @@ pub async fn refresh_runtime_from_disk(
                     runtime: runtime.agent_runtime(),
                     system_broker: runtime.system_broker(),
                     jev,
+                    decisions,
                     tracing_config: config.tracing.clone(),
                     trace_secrets: credentials.secret_values(),
                     shared_redactor: Some(runtime.redactor().clone()),

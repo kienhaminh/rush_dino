@@ -201,6 +201,21 @@ impl ApiClient {
             .map_err(|e| ApiError::new(format!("JSON decode error on PUT {path}: {e}"), None, None))
     }
 
+    pub async fn post_zip(&self, path: &str, bytes: Vec<u8>) -> Result<Value, ApiError> {
+        let resp = self
+            .request_with(
+                Method::POST,
+                path,
+                Some(bytes),
+                "application/zip",
+                Some(Duration::from_secs(120)),
+            )
+            .await?;
+        serde_json::from_slice(&resp).map_err(|e| {
+            ApiError::new(format!("JSON decode error on POST {path}: {e}"), None, None)
+        })
+    }
+
     /// Reads a response as it is (a downloaded file), allowing `timeout` for it.
     pub async fn get_bytes(&self, path: &str, timeout: Duration) -> Result<Vec<u8>, ApiError> {
         self.request_with(Method::GET, path, None, "application/json", Some(timeout))
@@ -487,6 +502,33 @@ impl ApiClient {
         } else {
             self.create_run(message, conversation_id, &[]).await
         }
+    }
+
+    pub async fn submit_chat_with_id(
+        &self,
+        message: &str,
+        conversation_id: &str,
+        steering: Option<&ChatSteering>,
+        request_id: &str,
+    ) -> Result<ConversationRun, ApiError> {
+        if let Some(steer) = steering {
+            self.steer_run(&steer.run_id, message, request_id).await
+        } else {
+            self.post_json("/api/runs", Some(&json!({ "message": message, "conversationId": conversation_id, "skillNames": [], "requestId": request_id }))).await
+        }
+    }
+
+    pub async fn assign_agent_work_with_id(
+        &self,
+        agent_id: &str,
+        message: &str,
+        request_id: &str,
+    ) -> Result<Value, ApiError> {
+        self.post_json(
+            &format!("/api/agents/{}/assign", Self::path_segment(agent_id)),
+            Some(&json!({"message": message, "requestId": request_id})),
+        )
+        .await
     }
 
     // --- InputRequests ---

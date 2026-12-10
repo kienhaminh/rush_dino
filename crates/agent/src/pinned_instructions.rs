@@ -1,10 +1,7 @@
-//! Pinned instructions: the user's explicit instructions, in their own words, delivered to Main and
-//! to briefs at once, without waiting for Dreaming (ADR 0035). Its claim key is (subject, attribute); the attribute
-//! comes from the claim attribute registry, where aliases name the same attribute. A newer pin on
-//! the same key supersedes the older: the one the user gave later, whichever was stored first.
-//! The Dreamer maintains pins: it may rephrase, retire or delete one, keeping the user's
-//! original words in `original_text` and every change in the dream changelog; it never creates
-//! one, and the operator changes pins only by telling Main.
+//! Operator-pinned instructions, scoped to the team or an individual bot. Active pins
+//! supersede older pins only on the same scope and claim key. Dreaming maintains team pins;
+//! personal pins are excluded from its input, edits, and undo to keep them private.
+//! Original words and Dreaming changes remain available to the operator.
 
 use std::{collections::HashSet, sync::Arc};
 
@@ -16,15 +13,12 @@ use uuid::Uuid;
 
 use rushdino_common::{AppError, Result};
 
-use crate::jev::JevClient;
-
 /// Characters of pin text delivered to one context when the configuration names no budget.
 pub const DEFAULT_BUDGET_CHARS: usize = 2000;
 const SUBJECT: &str = "user";
 const MAX_ATTRIBUTE_CHARS: usize = 80;
 const FALLBACK_ATTRIBUTE_WORDS: usize = 6;
 const FALLBACK_DIGEST_BYTES: usize = 4;
-const MAX_ATTRIBUTE_OPTIONS: i64 = 48;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -33,6 +27,8 @@ pub struct PinnedInstruction {
     pub text: String,
     pub subject: String,
     pub attribute: String,
+    pub scope_owner: String,
+    pub source_bot_id: Option<String>,
     pub conversation_id: Option<String>,
     pub source_message_id: Option<String>,
     pub created_at: String,
@@ -54,13 +50,28 @@ pub struct NewPin {
     pub instructed_at: Option<DateTime<Utc>>,
 }
 
+/// Scope of an operator instruction. Personal pins belong to the authoring bot.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PinScope {
+    Team,
+    Personal(String),
+}
+
+/// Source already authenticated as a direct operator message by the caller.
+#[derive(Debug, Clone)]
+pub struct TrustedPinSource {
+    pub bot_id: String,
+    pub message_id: String,
+    pub conversation_id: String,
+}
+
 #[derive(Clone)]
 pub struct PinnedInstructions {
     pool: Arc<SqlitePool>,
     budget_chars: usize,
 }
 
-const COLUMNS: &str = "id,text,subject,attribute,conversation_id,source_message_id,\
+const COLUMNS: &str = "id,text,subject,attribute,scope_owner,source_bot_id,conversation_id,COALESCE(operator_message_id,source_message_id) AS source_message_id,\
                        created_at,updated_at,superseded_by";
 const ACTIVE: &str = "superseded_by IS NULL AND removed_at IS NULL";
 
@@ -78,23 +89,90 @@ impl PinnedInstructions {
     /// the newest such pin. A pin already created from the
     /// same source message is returned unchanged.
     pub async fn create(&self, pin: NewPin) -> Result<PinnedInstruction> {
-        let text = self.checked_text(&pin.text)?;
-        if let Some(source) = &pin.source_message_id {
-            if let Some(existing) = self.by_source(source).await? {
-                return Ok(existing);
-            }
+        self.create_inner(pin, "", None).await
+    }
+
+    /// Creates a scoped pin from a caller-validated direct operator message.
+    pub async fn create_scoped(
+        &self,
+        mut pin: NewPin,
+        source: TrustedPinSource,
+        scope: PinScope,
+    ) -> Result<PinnedInstruction> {
+        if source.bot_id.trim().is_empty()
+            || source.message_id.trim().is_empty()
+            || source.conversation_id.trim().is_empty()
+        {
+            return Err(AppError::Validation(
+                "A trusted pin source needs a bot, message, and conversation.".into(),
+            ));
         }
+        let owner = match scope {
+            PinScope::Team => String::new(),
+            PinScope::Personal(owner) if owner == source.bot_id => owner,
+            PinScope::Personal(_) => {
+                return Err(AppError::Validation(
+                    "Personal pins must belong to the source bot.".into(),
+                ))
+            }
+        };
+        let text = self.checked_text(&pin.text)?;
+        let mut digest = Sha256::new();
+        for part in [&source.conversation_id, &source.message_id, &owner, &text] {
+            digest.update((part.len() as u64).to_be_bytes());
+            digest.update(part.as_bytes());
+        }
+        let dedupe = format!("{:x}", digest.finalize());
+        pin.source_message_id = None;
+        pin.conversation_id = Some(source.conversation_id);
+        self.create_inner(
+            pin,
+            &owner,
+            Some((&source.message_id, &dedupe, &source.bot_id)),
+        )
+        .await
+    }
+
+    async fn create_inner(
+        &self,
+        pin: NewPin,
+        owner: &str,
+        scoped_source: Option<(&str, &str, &str)>,
+    ) -> Result<PinnedInstruction> {
+        let text = self.checked_text(&pin.text)?;
         let instructed_at = pin.instructed_at.unwrap_or_else(Utc::now);
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        if let Some((_, dedupe, _)) = scoped_source {
+            if let Some(row) = sqlx::query(&format!(
+                "SELECT {COLUMNS} FROM pinned_instructions WHERE scoped_dedupe_key=?1"
+            ))
+            .bind(dedupe)
+            .fetch_optional(&mut *tx)
+            .await?
+            {
+                return map_row(&row);
+            }
+        } else if let Some(source) = &pin.source_message_id {
+            if let Some(row) = sqlx::query(&format!(
+                "SELECT {COLUMNS} FROM pinned_instructions WHERE source_message_id=?1"
+            ))
+            .bind(source)
+            .fetch_optional(&mut *tx)
+            .await?
+            {
+                return map_row(&row);
+            }
+        }
         let attribute = resolve_attribute(&mut tx, &pin.attribute, &text).await?;
         let id = Uuid::new_v4().to_string();
         let now = Utc::now().to_rfc3339();
         let on_key: Vec<(String, String)> = sqlx::query_as(
             "SELECT id, COALESCE(instructed_at, created_at) FROM pinned_instructions \
-             WHERE subject=?1 AND attribute=?2",
+             WHERE subject=?1 AND attribute=?2 AND scope_owner=?3",
         )
         .bind(SUBJECT)
         .bind(&attribute)
+        .bind(owner)
         .fetch_all(&mut *tx)
         .await?;
         let newer = on_key
@@ -106,20 +184,21 @@ impl PinnedInstructions {
         if newer.is_none() {
             sqlx::query(&format!(
                 "UPDATE pinned_instructions SET superseded_by=?1, updated_at=?2 \
-                 WHERE subject=?3 AND attribute=?4 AND {ACTIVE}"
+                 WHERE subject=?3 AND attribute=?4 AND scope_owner=?5 AND {ACTIVE}"
             ))
             .bind(&id)
             .bind(&now)
             .bind(SUBJECT)
             .bind(&attribute)
+            .bind(owner)
             .execute(&mut *tx)
             .await?;
         }
         sqlx::query(
             "INSERT INTO pinned_instructions \
              (id,text,subject,attribute,source_message_id,conversation_id,created_at,\
-              updated_at,instructed_at,superseded_by,original_text) \
-             VALUES (?1,?2,?3,?4,?5,?6,?7,?7,?8,?9,?2)",
+              updated_at,instructed_at,superseded_by,original_text,scope_owner,operator_message_id,scoped_dedupe_key,source_bot_id) \
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?7,?8,?9,?2,?10,?11,?12,?13)",
         )
         .bind(&id)
         .bind(&text)
@@ -130,6 +209,10 @@ impl PinnedInstructions {
         .bind(&now)
         .bind(instructed_at.to_rfc3339())
         .bind(&newer)
+        .bind(owner)
+        .bind(scoped_source.map(|s| s.0))
+        .bind(scoped_source.map(|s| s.1))
+        .bind(scoped_source.map(|s| s.2))
         .execute(&mut *tx)
         .await?;
         tx.commit().await?;
@@ -153,7 +236,15 @@ impl PinnedInstructions {
     /// The pins delivered to a context: newest first, each whole while the budget lasts;
     /// oldest first.
     pub async fn delivered(&self) -> Result<Vec<PinnedInstruction>> {
+        self.delivered_for("").await
+    }
+
+    /// Team pins and the named bot's own pins, subject to a shared budget.
+    pub async fn delivered_for(&self, bot_id: &str) -> Result<Vec<PinnedInstruction>> {
         let mut candidates = self.active().await?;
+        candidates.retain(|pin| {
+            pin.scope_owner.is_empty() || (!bot_id.is_empty() && pin.scope_owner == bot_id)
+        });
         candidates.reverse();
         let mut left = self.budget_chars;
         let mut kept: HashSet<String> = HashSet::new();
@@ -174,6 +265,17 @@ impl PinnedInstructions {
         Ok(render(&self.delivered().await?))
     }
 
+    pub async fn section_for(&self, bot_id: &str) -> Result<Option<String>> {
+        Ok(render(&self.delivered_for(bot_id).await?))
+    }
+
+    pub async fn brief_for(&self, bot_id: &str) -> Option<String> {
+        self.section_for(bot_id).await.unwrap_or_else(|error| {
+            tracing::warn!("pinned instructions: {error}");
+            None
+        })
+    }
+
     /// The body delivered; `None` when nothing is pinned or the store cannot be read, so a
     /// brief or turn goes ahead without its pins.
     pub async fn brief(&self) -> Option<String> {
@@ -181,34 +283,6 @@ impl PinnedInstructions {
             tracing::warn!("pinned instructions: {error}");
             None
         })
-    }
-
-    /// Registry attributes Jev may choose for a pin: those already pinned first, so a newer
-    /// instruction can find the one it replaces.
-    pub async fn attribute_options(&self) -> Result<Vec<(String, String)>> {
-        Ok(sqlx::query_as(&format!(
-            "SELECT a.name, a.description FROM claim_attributes a \
-             ORDER BY EXISTS(SELECT 1 FROM pinned_instructions p WHERE p.attribute=a.name \
-               AND p.{ACTIVE}) DESC, a.name LIMIT ?1"
-        ))
-        .bind(MAX_ATTRIBUTE_OPTIONS)
-        .fetch_all(self.pool.as_ref())
-        .await?)
-    }
-
-    /// The attribute `text` sets: Jev's choice among the registry, else one named from `text`.
-    pub async fn classify_attribute(&self, jev: Option<&JevClient>, text: &str) -> String {
-        if let Some(jev) = jev {
-            match self.attribute_options().await {
-                Ok(options) => match jev.attribute_choice(text, &options).await {
-                    Ok(Some(attribute)) => return attribute,
-                    Ok(None) => {}
-                    Err(error) => tracing::warn!(%error, "Jev could not name a pin's attribute"),
-                },
-                Err(error) => tracing::warn!(%error, "claim attributes unavailable"),
-            }
-        }
-        fallback_attribute(text)
     }
 
     fn checked_text(&self, text: &str) -> Result<String> {
@@ -225,18 +299,6 @@ impl PinnedInstructions {
             )));
         }
         Ok(text.to_owned())
-    }
-
-    async fn by_source(&self, source: &str) -> Result<Option<PinnedInstruction>> {
-        sqlx::query(&format!(
-            "SELECT {COLUMNS} FROM pinned_instructions WHERE source_message_id=?1"
-        ))
-        .bind(source)
-        .fetch_optional(self.pool.as_ref())
-        .await?
-        .as_ref()
-        .map(map_row)
-        .transpose()
     }
 
     async fn stored_pin(&self, id: &str) -> Result<Option<PinnedInstruction>> {
@@ -294,7 +356,7 @@ pub(crate) async fn snapshot_in(tx: &mut sqlx::SqliteConnection, id: &str) -> Re
 pub(crate) async fn active_snapshots(pool: &SqlitePool) -> Result<Vec<PinSnapshot>> {
     let mut connection = pool.acquire().await?;
     let ids: Vec<String> = sqlx::query_scalar(&format!(
-        "SELECT id FROM pinned_instructions WHERE {ACTIVE} ORDER BY created_at, rowid"
+        "SELECT id FROM pinned_instructions WHERE {ACTIVE} AND scope_owner='' ORDER BY created_at, rowid"
     ))
     .fetch_all(&mut *connection)
     .await?;
@@ -346,7 +408,7 @@ pub(crate) async fn edit_in(
         ),
     };
     let changed = sqlx::query(&format!(
-        "UPDATE pinned_instructions SET {set}, updated_at=?2 WHERE id=?1 AND {ACTIVE}"
+        "UPDATE pinned_instructions SET {set}, updated_at=?2 WHERE id=?1 AND scope_owner='' AND {ACTIVE}"
     ))
     .bind(&first.id)
     .bind(&now)
@@ -373,7 +435,7 @@ pub(crate) async fn restore_in(
     let now = Utc::now().to_rfc3339();
     let restored = sqlx::query(
         "UPDATE pinned_instructions SET text=?2, original_text=?3, superseded_by=?4, \
-         removed_at=?5, deleted_at=?6, updated_at=?7 WHERE id=?1 AND updated_at=?8",
+         removed_at=?5, deleted_at=?6, updated_at=?7 WHERE id=?1 AND scope_owner='' AND updated_at=?8",
     )
     .bind(&before.id)
     .bind(&before.text)
@@ -416,7 +478,14 @@ pub fn render(pins: &[PinnedInstruction]) -> Option<String> {
     }
     let lines: Vec<String> = pins
         .iter()
-        .map(|pin| format!("- {}", pin.text.replace('\n', "\n  ")))
+        .map(|pin| {
+            let audience = if pin.scope_owner.is_empty() {
+                "Whole team"
+            } else {
+                "You only"
+            };
+            format!("- [{audience}] {}", pin.text.replace('\n', "\n  "))
+        })
         .collect();
     Some(format!(
         "The user gave these instructions. Follow them until the user changes them.\n\n{}",
@@ -507,10 +576,107 @@ fn map_row(row: &SqliteRow) -> Result<PinnedInstruction> {
         text: row.try_get("text")?,
         subject: row.try_get("subject")?,
         attribute: row.try_get("attribute")?,
+        scope_owner: row.try_get("scope_owner")?,
+        source_bot_id: row.try_get("source_bot_id")?,
         conversation_id: row.try_get("conversation_id")?,
         source_message_id: row.try_get("source_message_id")?,
         created_at: row.try_get("created_at")?,
         updated_at: row.try_get("updated_at")?,
         superseded_by: row.try_get("superseded_by")?,
     })
+}
+
+#[cfg(test)]
+mod scoped_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn scope_delivery_replacement_and_retry_are_isolated() {
+        let pool = Arc::new(rushdino_common::test_db::memory_pool().await.unwrap());
+        let store = PinnedInstructions::new(pool.clone(), 2000);
+        let pin = |text: &str| NewPin {
+            text: text.into(),
+            attribute: "language".into(),
+            ..Default::default()
+        };
+        let source = |bot: &str, message: &str| TrustedPinSource {
+            bot_id: bot.into(),
+            message_id: message.into(),
+            conversation_id: format!("chat-{bot}"),
+        };
+        store.create(pin("Team original")).await.unwrap();
+        let personal = store
+            .create_scoped(
+                pin("Private original"),
+                source("alice", "m1"),
+                PinScope::Personal("alice".into()),
+            )
+            .await
+            .unwrap();
+        let repeated = store
+            .create_scoped(
+                pin("Private original"),
+                source("alice", "m1"),
+                PinScope::Personal("alice".into()),
+            )
+            .await
+            .unwrap();
+        assert_eq!(personal.id, repeated.id);
+        store
+            .create_scoped(
+                pin("Team replacement"),
+                source("alice", "m1"),
+                PinScope::Team,
+            )
+            .await
+            .unwrap();
+        let private_active = store
+            .create_scoped(
+                pin("Private replacement"),
+                source("alice", "m1"),
+                PinScope::Personal("alice".into()),
+            )
+            .await
+            .unwrap();
+        store
+            .create_scoped(
+                pin("Bob private"),
+                source("bob", "m2"),
+                PinScope::Personal("bob".into()),
+            )
+            .await
+            .unwrap();
+        let alice = store.section_for("alice").await.unwrap().unwrap();
+        assert!(alice.contains("[Whole team] Team replacement"));
+        assert!(alice.contains("[You only] Private replacement"));
+        assert!(!alice.contains("original") && !alice.contains("Bob private"));
+        let bob = store.section_for("bob").await.unwrap().unwrap();
+        assert!(bob.contains("Team replacement") && bob.contains("Bob private"));
+        assert!(!bob.contains("Private"));
+        let team = store.section().await.unwrap().unwrap();
+        assert!(
+            team.contains("Team replacement")
+                && !team.contains("private")
+                && !team.contains("Private")
+        );
+        let dream_pins = active_snapshots(&pool).await.unwrap();
+        assert_eq!(dream_pins.len(), 1);
+        assert_eq!(dream_pins[0].text, "Team replacement");
+        // Even a stale or forged Dreaming change cannot edit or restore a personal row.
+        let mut tx = pool.begin().await.unwrap();
+        let snapshot = snapshot_in(&mut tx, &private_active.id).await.unwrap();
+        assert!(edit_in(&mut tx, &snapshot, PinEdit::Retire).await.is_err());
+        assert!(restore_in(&mut tx, &snapshot, &snapshot.updated_at)
+            .await
+            .is_err());
+        tx.rollback().await.unwrap();
+        assert!(store
+            .create_scoped(
+                pin("forged"),
+                source("alice", "m3"),
+                PinScope::Personal("bob".into())
+            )
+            .await
+            .is_err());
+    }
 }

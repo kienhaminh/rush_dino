@@ -37,7 +37,7 @@ async fn gathering_pages_resume_and_leave_new_traffic_for_the_next_run() {
         sqlx::query("INSERT INTO tool_invocations (id,tool_call_id,conversation_id,agent_id,provider,model,selection_source,tool_name,status,task_excerpt,arguments_excerpt,judge_status,created_at) VALUES (?1,?1,'in','main','test','test','test','test','succeeded','','','skipped','now')")
             .bind(format!("t{i}")).execute(&pool).await.unwrap();
     }
-    // A deferred feedback turn and a running tool must hold their respective checkpoints.
+    // A deferred feedback turn is queued while a running tool holds its checkpoint.
     sqlx::query("INSERT INTO messages (id,conversation_id,role,content,created_at) VALUES ('feedback','in','user','Please improve this','now'), ('outside','out','assistant','outside','now')")
         .execute(&pool).await.unwrap();
     sqlx::query("INSERT INTO tool_invocations (id,tool_call_id,conversation_id,agent_id,provider,model,selection_source,tool_name,status,task_excerpt,arguments_excerpt,judge_status,created_at) VALUES ('running','running','in','main','test','test','test','test','running','','','skipped','9999-01-01T00:00:00Z'), ('outside','outside','out','main','test','test','test','test','succeeded','','','skipped','now')")
@@ -51,30 +51,38 @@ async fn gathering_pages_resume_and_leave_new_traffic_for_the_next_run() {
         None,
         Some("openrouter".into()),
     ));
+    let choice = crate::background_model::BackgroundChoice {
+        provider: std::sync::Arc::new(provider),
+        provider_name: "openrouter".into(),
+        profile_id: None,
+        model: "noop".into(),
+    };
+    let judge = crate::dreaming::judge::DreamJudge::new(None, None, &choice.provider, "noop");
+    let routes = crate::dreaming::routing::DreamRoutes::single_for_test("main", &choice, judge);
     let gatherer = Gatherer {
         pool: &pool,
-        jev: None,
-        provider: &provider,
-        model: "noop",
+        routes: &routes,
         dream_id: "dream",
         token_budget: 1000,
     };
     assert!(matches!(
         gatherer.run(Default::default()).await.unwrap(),
-        Gathered::Deferred(_)
+        Gathered::Done
     ));
     let checkpoint = runs::checkpoint(&pool).await.unwrap();
-    assert_eq!(checkpoint.message_rowid, HISTORY_PAGE_ROWS + 2);
+    assert_eq!(checkpoint.message_rowid, HISTORY_PAGE_ROWS + 3);
     assert_eq!(checkpoint.tool_rowid, HISTORY_PAGE_ROWS + 2);
     sqlx::query("UPDATE tool_invocations SET status='succeeded' WHERE id='running'")
         .execute(&pool)
         .await
         .unwrap();
-    // Remove the unavailable feedback turn so the next run can advance past it.
-    sqlx::query("DELETE FROM messages WHERE id='feedback'")
-        .execute(&pool)
-        .await
-        .unwrap();
+    let pending: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM dream_judge_retries WHERE stage='gather' AND item_key='feedback'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(pending, 1);
     assert!(matches!(
         gatherer.run(checkpoint).await.unwrap(),
         Gathered::Done
@@ -86,6 +94,36 @@ async fn gathering_pages_resume_and_leave_new_traffic_for_the_next_run() {
         .unwrap();
     assert_eq!(checkpoint.message_rowid, late);
     assert_eq!(checkpoint.tool_rowid, HISTORY_PAGE_ROWS + 3);
+
+    // A later dream retries the persisted item once even with no new messages.
+    runs::finish(
+        &pool,
+        "dream",
+        crate::dreaming::DreamStatus::Completed,
+        None,
+    )
+    .await
+    .unwrap();
+    let run = runs::begin(&pool).await.unwrap();
+    let next_judge = crate::dreaming::judge::DreamJudge::new(None, None, &choice.provider, "noop");
+    let next_routes =
+        crate::dreaming::routing::DreamRoutes::single_for_test("main", &choice, next_judge);
+    let next = Gatherer {
+        dream_id: &run.id,
+        routes: &next_routes,
+        ..gatherer
+    };
+    assert!(matches!(
+        next.run(checkpoint).await.unwrap(),
+        Gathered::Done
+    ));
+    let last_dream: String = sqlx::query_scalar(
+        "SELECT last_dream FROM dream_judge_retries WHERE stage='gather' AND item_key='feedback'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(last_dream, run.id);
 }
 
 #[tokio::test]
@@ -109,11 +147,17 @@ async fn gathering_defers_traffic_arriving_during_tool_processing() {
         None,
         Some("openrouter".into()),
     ));
+    let choice = crate::background_model::BackgroundChoice {
+        provider: std::sync::Arc::new(provider),
+        provider_name: "openrouter".into(),
+        profile_id: None,
+        model: "noop".into(),
+    };
+    let judge = crate::dreaming::judge::DreamJudge::new(None, None, &choice.provider, "noop");
+    let routes = crate::dreaming::routing::DreamRoutes::single_for_test("main", &choice, judge);
     let gatherer = Gatherer {
         pool: &pool,
-        jev: None,
-        provider: &provider,
-        model: "noop",
+        routes: &routes,
         dream_id: "dream",
         token_budget: 1000,
     };
@@ -260,4 +304,73 @@ async fn peer_inbox_attribution_requires_a_matching_operator_receipt() {
             "{id}"
         );
     }
+}
+
+#[tokio::test]
+async fn personal_pin_source_is_not_gathered_and_later_feedback_loses_private_context() {
+    use super::{Gatherer, Logged};
+    use crate::pinned_instructions::{NewPin, PinScope, PinnedInstructions, TrustedPinSource};
+    use rushdino_providers::{CompletionsProvider, Provider};
+    use std::sync::Arc;
+
+    let pool = Arc::new(rushdino_common::test_db::memory_pool().await.unwrap());
+    PinnedInstructions::new(pool.clone(), 2000)
+        .create_scoped(
+            NewPin {
+                text: "A private instruction".into(),
+                ..Default::default()
+            },
+            TrustedPinSource {
+                bot_id: "alice".into(),
+                message_id: "receipt".into(),
+                conversation_id: "chat".into(),
+            },
+            PinScope::Personal("alice".into()),
+        )
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO conversations(id,title,kind,source,created_at,updated_at) VALUES ('chat','chat','user','desktop','now','now')").execute(pool.as_ref()).await.unwrap();
+    sqlx::query("INSERT INTO messages(id,conversation_id,role,content,created_at) VALUES ('inbox-user:receipt','chat','user','A private instruction','now'), ('reply','chat','assistant','A private instruction','now'), ('later','chat','user','The answer was too long','now')").execute(pool.as_ref()).await.unwrap();
+    let provider = Provider::OpenRouter(CompletionsProvider::new(
+        "http://127.0.0.1:9".into(),
+        "noop".into(),
+        None,
+        Some("openrouter".into()),
+    ));
+    let choice = crate::background_model::BackgroundChoice {
+        provider: std::sync::Arc::new(provider),
+        provider_name: "openrouter".into(),
+        profile_id: None,
+        model: "noop".into(),
+    };
+    let judge = crate::dreaming::judge::DreamJudge::new(None, None, &choice.provider, "noop");
+    let routes = crate::dreaming::routing::DreamRoutes::single_for_test("main", &choice, judge);
+    let gatherer = Gatherer {
+        pool: &pool,
+        routes: &routes,
+        dream_id: "dream",
+        token_budget: 1000,
+    };
+    let logged = |id: &str, rowid, content: &str| Logged {
+        rowid,
+        id: id.into(),
+        conversation_id: "chat".into(),
+        role: "user".into(),
+        content: content.into(),
+        tool_calls: None,
+        from_agent: false,
+    };
+    assert!(gatherer
+        .feedback_turn(&logged("inbox-user:receipt", 1, "A private instruction"))
+        .await
+        .unwrap()
+        .is_none());
+    let turn = gatherer
+        .feedback_turn(&logged("later", 3, "The answer was too long"))
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(turn.private_context);
+    assert_eq!(turn.messages.len(), 1);
+    assert_eq!(turn.messages[0].content, "The answer was too long");
 }

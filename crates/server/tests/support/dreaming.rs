@@ -25,7 +25,7 @@ use serde_json::{json, Map, Value};
 use super::{
     server::{open_db, start_server_with_env, ServerProcess},
     signed::{OwnedServer, Signed},
-    tool_llm::{serve_llm, Llm, Responder},
+    tool_llm::{serve_llm_with_models, Llm, Responder},
 };
 
 const SECRET: &str = "dreaming-operator-secret";
@@ -93,7 +93,6 @@ pub struct DreamEnv {
     pub llm: Llm,
     pub jev: Jev,
     home: PathBuf,
-    port: u16,
     jev_endpoint: String,
     _llm_server: OwnedServer,
     _jev_server: OwnedServer,
@@ -111,7 +110,19 @@ impl DreamEnv {
         configure: impl FnOnce(&mut AppConfig),
         configure_credentials: impl FnOnce(&mut CredentialsConfig),
     ) -> Self {
-        let (llm, llm_server) = serve_llm().await;
+        let (llm, llm_server) = serve_llm_with_models(&[
+            "gpt-6.2-sol",
+            "model-main",
+            "model-editor",
+            "model-writer",
+            "team-main-model",
+            "team-editor-model",
+            "team-writer-model",
+            "editor",
+            "writer",
+            "recorded-main-judge",
+        ])
+        .await;
         let jev = Jev::default();
         let jev_server = OwnedServer::start(
             Router::new()
@@ -137,14 +148,9 @@ impl DreamEnv {
         config.agent.jev = true;
         config.dreaming.scheduled = false;
         config.dreaming.idle_commit_cooldown_minutes = 0;
-        let port = std::net::TcpListener::bind("127.0.0.1:0")
-            .expect("free port")
-            .local_addr()
-            .expect("addr")
-            .port();
-        config.host = "127.0.0.1".to_owned();
-        config.port = port;
         configure(&mut config);
+        config.host = "127.0.0.1".to_owned();
+        config.port = 0;
         config
             .save_to_path(&home.join("config.toml"))
             .expect("save config");
@@ -166,14 +172,12 @@ impl DreamEnv {
             .expect("save credentials");
         let jev_endpoint = format!("{}/jev", jev_server.base);
         let server =
-            start_server_with_env(home, port, SECRET, &[("TYPESAFE_ENDPOINT", &jev_endpoint)])
-                .await;
+            start_server_with_env(home, 0, SECRET, &[("TYPESAFE_ENDPOINT", &jev_endpoint)]).await;
         Self {
             server,
             llm,
             jev,
             home: home.to_path_buf(),
-            port,
             jev_endpoint,
             _llm_server: llm_server,
             _jev_server: jev_server,
@@ -217,7 +221,7 @@ impl DreamEnv {
         self.server.crash().await;
         self.server = start_server_with_env(
             home,
-            self.port,
+            0,
             SECRET,
             &[("TYPESAFE_ENDPOINT", &self.jev_endpoint)],
         )

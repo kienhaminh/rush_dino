@@ -207,6 +207,10 @@ async fn ingest_inner(
     let platform = channel_platforms
         .get(&channel.platform)
         .map(|adapter| adapter.as_ref());
+    if let Some(account) = platform.and_then(|p| p.telegram_account_id(&inbound.bot_id)) {
+        sqlx::query("INSERT OR IGNORE INTO context_channel_accounts(inbound_id,recipient,connection_id) VALUES (?,?,?)")
+            .bind(&message_row_id).bind(&chosen.seat.bot_id).bind(format!("telegram:{account}")).execute(pool).await?;
+    }
     let card = card::build(&card::CardInput {
         platform,
         channel: &channel,

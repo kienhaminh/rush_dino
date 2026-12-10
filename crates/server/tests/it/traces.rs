@@ -377,7 +377,9 @@ async fn service_identity_filters_and_details_use_camel_case_wire_contract() {
     .await;
     let pool = state.pool();
     sqlx::query("INSERT INTO bot_service_identities(account_id,service_key,service_identity_id) VALUES('account','telegram','identity')").execute(pool.as_ref()).await.unwrap();
-    sqlx::query("INSERT INTO trace_spans(span_id,trace_id,kind,name,status,started_at,created_at) VALUES('root','trace','request','test','ok','2026-11-05','2026-11-05')").execute(pool.as_ref()).await.unwrap();
+    sqlx::query("INSERT INTO trace_spans(span_id,trace_id,kind,name,status,started_at,created_at) VALUES('root','trace','request','test','ok',?1,?1)")
+        .bind(chrono::Utc::now().to_rfc3339())
+        .execute(pool.as_ref()).await.unwrap();
     sqlx::query("INSERT INTO trace_bot_services(trace_id,account_id,service_key,service_identity_id) VALUES('trace','account','telegram','identity')").execute(pool.as_ref()).await.unwrap();
     let base = serve(app).await;
     let list: Value = reqwest::get(format!(

@@ -132,7 +132,12 @@ impl TypedTool for BackgroundProcessTool {
             }
             BackgroundProcessAction::Status => {
                 let id = require_non_empty(args.id, "id")?;
-                Ok(json!(self.launcher.processes.get(caller_ref, &id)?))
+                Ok(json!(
+                    self.launcher
+                        .processes
+                        .get_observed(caller_ref, &id)
+                        .await?
+                ))
             }
             BackgroundProcessAction::Logs => {
                 let id = require_non_empty(args.id, "id")?;

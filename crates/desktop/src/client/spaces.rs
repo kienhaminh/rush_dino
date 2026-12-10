@@ -9,9 +9,10 @@ use crate::client::{ApiClient, ApiError};
 use crate::models::canvas::CanvasDetail;
 use crate::models::canvas_cursors::FileCursor;
 use crate::models::spaces::{
-    AddSpaceRequest, FileContent, FileDetail, FileMessageRequest, FolderSpace, ImportFilesRequest,
-    NewFileKind, NewFileRequest, NewFolderRequest, ServerFolders, SpacePresence, SpaceResult,
-    SpaceTree, WriteFileRequest,
+    AddSpaceRequest, FileContent, FileDetail, FileMessageRequest, FolderSpace, HandoffSummary,
+    ImportFilesRequest, KnowledgePage, KnowledgePromotion, NewFileKind, NewFileRequest,
+    NewFolderRequest, ServerFolders, SpacePresence, SpaceResult, SpaceTree, TreeEntry,
+    WriteFileRequest,
 };
 
 #[derive(Deserialize)]
@@ -112,6 +113,248 @@ impl ApiClient {
             .get::<ListOf<SpaceResult>>(&format!("/api/spaces/{}/results", seg(id)))
             .await?
             .into_vec())
+    }
+
+    pub async fn space_knowledge(&self, id: &str) -> Result<Vec<KnowledgePage>, ApiError> {
+        Ok(self
+            .get::<ListOf<KnowledgePage>>(&format!("/api/spaces/{}/knowledge", seg(id)))
+            .await?
+            .into_vec())
+    }
+
+    pub async fn open_knowledge(
+        &self,
+        id: &str,
+        path: &str,
+        revision: &str,
+    ) -> Result<KnowledgePage, ApiError> {
+        self.get(&format!(
+            "/api/spaces/{}/knowledge/open?path={}&revision={}",
+            seg(id),
+            seg(path),
+            seg(revision)
+        ))
+        .await
+    }
+
+    pub async fn shared_knowledge(&self) -> Result<Vec<KnowledgePage>, ApiError> {
+        Ok(self
+            .get::<ListOf<KnowledgePage>>("/api/knowledge/shared")
+            .await?
+            .into_vec())
+    }
+
+    pub async fn verify_knowledge(
+        &self,
+        id: &str,
+        path: &str,
+        revision: &str,
+    ) -> Result<KnowledgePage, ApiError> {
+        self.post_json(
+            &format!("/api/spaces/{}/knowledge/verify", seg(id)),
+            Some(&json!({"path": path, "revision": revision})),
+        )
+        .await
+    }
+
+    pub async fn create_knowledge(
+        &self,
+        id: &str,
+        path: &str,
+        content: &str,
+    ) -> Result<KnowledgePage, ApiError> {
+        self.post_json(
+            &format!("/api/spaces/{}/knowledge/save", seg(id)),
+            Some(&json!({"path": path, "content": content, "expectedRevision": null})),
+        )
+        .await
+    }
+
+    pub async fn edit_knowledge(
+        &self,
+        id: &str,
+        path: &str,
+        content: &str,
+        parent: &str,
+    ) -> Result<Value, ApiError> {
+        self.post_json(
+            &format!("/api/spaces/{}/knowledge/save", seg(id)),
+            Some(&json!({"path":path,"content":content,"expectedRevision":parent})),
+        )
+        .await
+    }
+
+    pub async fn share_knowledge(
+        &self,
+        id: &str,
+        path: &str,
+        revision: &str,
+    ) -> Result<Value, ApiError> {
+        self.post_json(
+            "/api/knowledge/shared",
+            Some(&json!({"spaceId": id, "path": path, "revision": revision})),
+        )
+        .await
+    }
+
+    pub async fn unshare_knowledge(&self, id: &str, path: &str) -> Result<Value, ApiError> {
+        self.send_json(
+            Method::DELETE,
+            &format!(
+                "/api/knowledge/shared?spaceId={}&path={}",
+                seg(id),
+                seg(path)
+            ),
+            None,
+        )
+        .await
+    }
+
+    pub async fn space_handoffs(&self, id: &str) -> Result<Vec<HandoffSummary>, ApiError> {
+        Ok(self
+            .get::<ListOf<HandoffSummary>>(&format!("/api/context-handoffs?spaceId={}", seg(id)))
+            .await?
+            .into_vec())
+    }
+
+    pub async fn knowledge_reference(
+        &self,
+        space: &str,
+        path: &str,
+        revision: &str,
+        target: &str,
+        release: Option<&str>,
+    ) -> Result<Value, ApiError> {
+        let mut route = format!(
+            "/api/spaces/{}/knowledge/reference?path={}&revision={}&target={}",
+            seg(space),
+            seg(path),
+            seg(revision),
+            seg(target)
+        );
+        if let Some(id) = release {
+            route.push_str("&release=");
+            route.push_str(&seg(id));
+        }
+        self.get_json(&route).await
+    }
+
+    pub async fn knowledge_release_history(
+        &self,
+        id: &str,
+    ) -> Result<crate::models::spaces::ReleaseHistory, ApiError> {
+        self.get(&format!("/api/spaces/{}/knowledge/releases", seg(id)))
+            .await
+    }
+
+    pub async fn select_knowledge_release(
+        &self,
+        id: &str,
+        expected: Option<String>,
+        release: Option<String>,
+    ) -> Result<Value, ApiError> {
+        self.post_json(
+            &format!("/api/spaces/{}/knowledge/releases/selection", seg(id)),
+            Some(&json!({"expected":expected,"release":release})),
+        )
+        .await
+    }
+
+    pub async fn export_knowledge_bundle(
+        &self,
+        id: &str,
+        target: &std::path::Path,
+    ) -> Result<usize, ApiError> {
+        let release: Value = self
+            .post_json(
+                &format!("/api/spaces/{}/knowledge/releases", seg(id)),
+                Some(&json!({})),
+            )
+            .await?;
+        let release_id = release
+            .get("id")
+            .and_then(Value::as_str)
+            .ok_or_else(|| ApiError::new("Invalid release response", None, None))?;
+        let omitted = release.get("omitted").and_then(Value::as_u64).unwrap_or(0) as usize;
+        let route = format!(
+            "/api/spaces/{}/knowledge/releases/{}/download",
+            seg(id),
+            seg(release_id)
+        );
+        let temporary =
+            target.with_file_name(format!(".rushdino-export-{}.tmp", uuid::Uuid::new_v4()));
+        let result = async {
+            self.download_to_file(
+                &route,
+                &temporary,
+                std::time::Duration::from_secs(120),
+                &|_| {},
+            )
+            .await?;
+            tokio::fs::hard_link(&temporary, target)
+                .await
+                .map_err(|e| ApiError::new(format!("Could not save bundle: {e}"), None, None))?;
+            Ok(omitted)
+        }
+        .await;
+        let _ = tokio::fs::remove_file(&temporary).await;
+        result
+    }
+
+    pub async fn import_knowledge_bundle(&self, path: &std::path::Path) -> Result<Value, ApiError> {
+        let metadata = tokio::fs::metadata(path)
+            .await
+            .map_err(|e| ApiError::new(format!("Could not read bundle: {e}"), None, None))?;
+        if metadata.len() > 32 * 1024 * 1024 {
+            return Err(ApiError::new("Bundle exceeds 32 MiB", None, None));
+        }
+        use tokio::io::AsyncReadExt as _;
+        let file = tokio::fs::File::open(path)
+            .await
+            .map_err(|e| ApiError::new(format!("Could not read bundle: {e}"), None, None))?;
+        let mut bytes = Vec::new();
+        file.take(32 * 1024 * 1024 + 1)
+            .read_to_end(&mut bytes)
+            .await
+            .map_err(|e| ApiError::new(format!("Could not read bundle: {e}"), None, None))?;
+        if bytes.len() > 32 * 1024 * 1024 {
+            return Err(ApiError::new("Bundle exceeds 32 MiB", None, None));
+        }
+        self.post_zip("/api/knowledge/import", bytes).await
+    }
+
+    pub async fn handoff_history(&self, id: &str) -> Result<Value, ApiError> {
+        self.get(&format!("/api/context-handoffs/{}", seg(id)))
+            .await
+    }
+
+    pub async fn knowledge_promotions(&self) -> Result<Vec<KnowledgePromotion>, ApiError> {
+        #[derive(Deserialize)]
+        struct Promotions {
+            promotions: Vec<KnowledgePromotion>,
+        }
+        Ok(self
+            .get::<Promotions>("/api/knowledge/promotions")
+            .await?
+            .promotions)
+    }
+
+    pub async fn knowledge_promotion_action(
+        &self,
+        id: &str,
+        action: &str,
+        reason: &str,
+    ) -> Result<Value, ApiError> {
+        let body = if action == "apply" {
+            json!({})
+        } else {
+            json!({"reason": reason})
+        };
+        self.post_json(
+            &format!("/api/knowledge/promotions/{}/{}", seg(id), action),
+            Some(&body),
+        )
+        .await
     }
 
     pub async fn space_presence(&self, id: &str) -> Result<Vec<SpacePresence>, ApiError> {
@@ -228,6 +471,14 @@ impl ApiClient {
         .await
     }
 
+    pub async fn space_markdown_copy(&self, id: &str, path: &str) -> Result<TreeEntry, ApiError> {
+        self.post_json(
+            &format!("/api/spaces/{}/files/markdown-copy", seg(id)),
+            Some(&json!({ "path": path })),
+        )
+        .await
+    }
+
     pub async fn space_file_detail(&self, id: &str, path: &str) -> Result<FileDetail, ApiError> {
         self.get(&format!(
             "/api/spaces/{}/files/detail?path={}",
@@ -248,6 +499,25 @@ impl ApiClient {
         if let Some(run_id) = run_id {
             value["steering"] =
                 json!({ "runId": run_id, "requestId": uuid::Uuid::new_v4().to_string() });
+        }
+        self.post_json(
+            &format!("/api/spaces/{}/files/messages", seg(id)),
+            Some(&value),
+        )
+        .await
+    }
+
+    pub async fn space_file_message_with_id(
+        &self,
+        id: &str,
+        request: FileMessageRequest,
+        run_id: Option<&str>,
+        request_id: &str,
+    ) -> Result<Value, ApiError> {
+        let mut value = body(&request)?;
+        value["requestId"] = json!(request_id);
+        if let Some(run_id) = run_id {
+            value["steering"] = json!({ "runId": run_id, "requestId": request_id });
         }
         self.post_json(
             &format!("/api/spaces/{}/files/messages", seg(id)),

@@ -1,23 +1,18 @@
 //! Gather (ADR 0035): a dream reads its scope's conversations since its checkpoint. Failed
-//! tools become system Observations. Jev picks the user's follow-ups
+//! tools become system Observations. The judge picks the user's follow-ups
 //! that carry feedback; only those turns are read, with the turn they follow, by the runtime
 //! model, which extracts Observations. Provenance comes from who said each line, never from the
-//! model, and an Observation cited to the user's line keeps the user's provenance only when Jev
+//! model, and an Observation cited to the user's line keeps the user's provenance only when the judge
 //! finds that line says it. Every append commits with the checkpoint it advances, so a dream that stops resumes
 //! without duplicates.
 use rushdino_common::{
     models::{Message, Role},
     Result,
 };
-use rushdino_providers::{
-    types::{ChatRequest, ChatResponse, ThinkingLevel},
-    Provider,
-};
+use rushdino_providers::types::{ChatRequest, ChatResponse, ThinkingLevel};
 use serde::Deserialize;
 use sqlx::{sqlite::SqliteRow, Row, SqlitePool};
 use uuid::Uuid;
-
-use crate::jev::JevClient;
 
 use super::{messages_of, runs, Checkpoint, CONVERSATIONS};
 use crate::{
@@ -25,9 +20,9 @@ use crate::{
     tracing::{traced, Purpose},
 };
 
-/// Jev's chance at or above which a follow-up is read as feedback.
+/// Minimum probability that a follow-up carries feedback.
 const FEEDBACK_THRESHOLD: f64 = 0.5;
-/// Jev's chance at or above which the user's line says what the model cited it for.
+/// Minimum probability that the user's line supports the model's attribution.
 const ATTRIBUTION_THRESHOLD: f64 = 0.5;
 /// Messages read before a follow-up to find the turn it answers.
 const TURN_LIMIT: i64 = 40;
@@ -56,15 +51,11 @@ pub(crate) enum Gathered {
     Done,
     /// The token budget ran out; the rest waits for the next dream.
     OverBudget,
-    /// Jev could not judge a follow-up; the checkpoint stays before it.
-    Deferred(String),
 }
 
 pub(crate) struct Gatherer<'a> {
     pub pool: &'a SqlitePool,
-    pub jev: Option<&'a JevClient>,
-    pub provider: &'a Provider,
-    pub model: &'a str,
+    pub routes: &'a super::routing::DreamRoutes<'a>,
     pub dream_id: &'a str,
     pub token_budget: u64,
 }
@@ -113,7 +104,7 @@ impl Gatherer<'_> {
                         return Ok(());
                     }
                 }
-                let found = tool_observation(&row, &status)?;
+                let found = tool_observation(self.pool, &row, &status).await?;
                 let tool_rowid: i64 = row.try_get("rowid")?;
                 self.commit(
                     found.into_iter().collect(),
@@ -122,6 +113,7 @@ impl Gatherer<'_> {
                         ..Checkpoint::default()
                     },
                     0,
+                    None,
                 )
                 .await?;
                 after = tool_rowid;
@@ -130,8 +122,16 @@ impl Gatherer<'_> {
     }
 
     async fn messages(&self, mut after: i64, through: i64) -> Result<Gathered> {
-        let mut spent: u64 = 0;
-        // Page in rowid order. The conversation/time index would re-sort the backlog for each page.
+        let start = self.spent().await?;
+        let limit = start.saturating_add(self.token_budget);
+        // Alternate which queue starts so a small budget cannot starve either one.
+        let run_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM dream_runs")
+            .fetch_one(self.pool)
+            .await?;
+        let mut retries_done = run_count % 2 == 0;
+        if retries_done && self.retries(limit).await? {
+            return Ok(Gathered::OverBudget);
+        }
         loop {
             let rows = sqlx::query(&format!(
                 "SELECT {LOGGED_COLUMNS} FROM messages NOT INDEXED \
@@ -144,21 +144,18 @@ impl Gatherer<'_> {
             .fetch_all(self.pool)
             .await?;
             if rows.is_empty() {
-                return Ok(Gathered::Done);
+                if !retries_done && self.retries(limit).await? {
+                    return Ok(Gathered::OverBudget);
+                }
+                return Ok(if self.spent().await? >= limit {
+                    Gathered::OverBudget
+                } else {
+                    Gathered::Done
+                });
             }
             for row in rows {
                 let message = Logged::from_row(&row)?;
-                let (found, tokens) = match self.feedback_turn(&message).await? {
-                    Some(turn) => match self.judge(&turn).await {
-                        Err(reason) => return Ok(Gathered::Deferred(reason)),
-                        Ok(false) => (Vec::new(), 0),
-                        Ok(true) => match self.extract(&turn).await? {
-                            Ok(extracted) => extracted,
-                            Err(reason) => return Ok(Gathered::Deferred(reason)),
-                        },
-                    },
-                    None => (Vec::new(), 0),
-                };
+                let (found, tokens, deferred) = self.process(&message, limit).await?;
                 self.commit(
                     found,
                     Checkpoint {
@@ -166,24 +163,112 @@ impl Gatherer<'_> {
                         ..Checkpoint::default()
                     },
                     tokens,
+                    deferred.then_some((message.id.as_str(), true)),
                 )
                 .await?;
                 after = message.rowid;
-                spent += tokens;
-                if spent >= self.token_budget {
+                if self.spent().await? >= limit {
                     return Ok(Gathered::OverBudget);
+                }
+                if !retries_done {
+                    retries_done = true;
+                    if self.retries(limit).await? {
+                        return Ok(Gathered::OverBudget);
+                    }
                 }
             }
         }
     }
 
-    /// Appends `found`, advances the checkpoint to `to` and counts both, in one transaction.
-    async fn commit(&self, found: Vec<NewObservation>, to: Checkpoint, tokens: u64) -> Result<()> {
+    async fn retries(&self, limit: u64) -> Result<bool> {
+        // Retry a bounded batch, rotating failures to the back. Only entries from an earlier
+        // dream qualify, including when this run is invoked again with the same dream id.
+        let retries: Vec<String> = sqlx::query_scalar(
+            "SELECT item_key FROM dream_judge_retries WHERE stage='gather' AND last_dream != ?1 ORDER BY rowid LIMIT 16",
+        ).bind(self.dream_id).fetch_all(self.pool).await?;
+        for id in retries {
+            let row = sqlx::query(&format!(
+                "SELECT {LOGGED_COLUMNS} FROM messages WHERE id=?1 AND {}",
+                messages_of()
+            ))
+            .bind(&id)
+            .fetch_optional(self.pool)
+            .await?;
+            let (found, tokens, deferred) = if let Some(row) = row {
+                self.process(&Logged::from_row(&row)?, limit).await?
+            } else {
+                (Vec::new(), 0, false)
+            };
+            self.commit(found, Checkpoint::default(), tokens, Some((&id, deferred)))
+                .await?;
+            if self.spent().await? >= limit {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    async fn spent(&self) -> Result<u64> {
+        runs::spent(self.pool, self.dream_id).await
+    }
+
+    async fn process(
+        &self,
+        message: &Logged,
+        limit: u64,
+    ) -> Result<(Vec<NewObservation>, u64, bool)> {
+        let Some(turn) = self.feedback_turn(message).await? else {
+            return Ok((Vec::new(), 0, false));
+        };
+        let owner = super::idle_gate::inbox_bot_id(&turn.reply.conversation_id)
+            .unwrap_or(crate::agent_manager::MAIN_BOT_ID);
+        let route = match self.routes.get(owner) {
+            Ok(route) => route,
+            Err(error) => {
+                tracing::warn!(%error, "dream feedback route unavailable");
+                return Ok((Vec::new(), 0, true));
+            }
+        };
+        match self.judge(&turn, &route.judge).await {
+            Ok(false) => Ok((Vec::new(), 0, false)),
+            Ok(true) if self.spent().await? >= limit => Ok((Vec::new(), 0, true)),
+            Ok(true) => match self.extract(&turn, route).await? {
+                Ok((found, tokens)) => Ok((found, tokens, false)),
+                Err((reason, tokens)) => {
+                    tracing::warn!(%reason, "dream feedback extraction deferred");
+                    Ok((Vec::new(), tokens, true))
+                }
+            },
+            Err(reason) => {
+                tracing::warn!(%reason, "dream feedback evaluation deferred");
+                Ok((Vec::new(), 0, true))
+            }
+        }
+    }
+
+    /// Atomically append observations, advance the checkpoint, and maintain retries.
+    async fn commit(
+        &self,
+        found: Vec<NewObservation>,
+        to: Checkpoint,
+        tokens: u64,
+        retry: Option<(&str, bool)>,
+    ) -> Result<()> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         let mut added = 0;
         for observation in &found {
             if observations::append_in(&mut tx, observation, self.dream_id).await? {
                 added += 1;
+            }
+        }
+        if let Some((id, deferred)) = retry {
+            sqlx::query("DELETE FROM dream_judge_retries WHERE stage='gather' AND item_key=?1")
+                .bind(id)
+                .execute(&mut *tx)
+                .await?;
+            if deferred {
+                sqlx::query("INSERT INTO dream_judge_retries(stage,item_key,last_dream) VALUES ('gather',?1,?2)")
+                    .bind(id).bind(self.dream_id).execute(&mut *tx).await?;
             }
         }
         runs::advance(&mut tx, to).await?;
@@ -203,6 +288,10 @@ impl Gatherer<'_> {
         if message.role != "user" || user_speaker(&message.content).provenance != Provenance::User {
             return Ok(None);
         }
+        let mut db = self.pool.acquire().await?;
+        if super::private_pins::private_source(&mut db, &message.id).await? {
+            return Ok(None);
+        }
         let earlier = sqlx::query(&format!(
             "SELECT {LOGGED_COLUMNS} FROM messages \
              WHERE conversation_id=?1 AND rowid < ?2 ORDER BY rowid DESC LIMIT ?3"
@@ -210,7 +299,7 @@ impl Gatherer<'_> {
         .bind(&message.conversation_id)
         .bind(message.rowid)
         .bind(TURN_LIMIT)
-        .fetch_all(self.pool)
+        .fetch_all(&mut *db)
         .await?
         .iter()
         .map(Logged::from_row)
@@ -228,32 +317,50 @@ impl Gatherer<'_> {
             }
         }
         messages.reverse();
+        // The preceding reply can repeat a personal instruction. Preserve this independent
+        // follow-up, but do not feed that earlier exchange to the extractor.
+        let private_context =
+            if let Some(first) = messages.iter().find(|entry| entry.role == "user") {
+                super::private_pins::private_source(&mut db, &first.id).await?
+            } else {
+                false
+            };
+        if private_context {
+            messages.clear();
+        }
         messages.push(message.clone());
         Ok(Some(Turn {
             reply,
             follow_up: message.clone(),
             messages,
+            private_context,
         }))
     }
 
-    /// Whether Jev reads the follow-up as feedback; `Err` says why it could not judge.
-    async fn judge(&self, turn: &Turn) -> std::result::Result<bool, String> {
-        let Some(jev) = self.jev else {
-            return Err("no evaluator is configured to select feedback".to_owned());
-        };
+    /// Whether the judge reads the follow-up as feedback.
+    async fn judge(
+        &self,
+        turn: &Turn,
+        judge: &super::judge::DreamJudge<'_>,
+    ) -> std::result::Result<bool, String> {
         let own = user_speaker(&turn.follow_up.content).own;
-        match jev.feedback_chance(&turn.reply.content, &own).await {
+        let reply = if turn.private_context {
+            "[Earlier private exchange omitted.]"
+        } else {
+            &turn.reply.content
+        };
+        match judge.feedback_chance(reply, &own).await {
             Ok(chance) => Ok(chance >= FEEDBACK_THRESHOLD),
             Err(error) => Err(format!("evaluation is unavailable: {error}")),
         }
     }
 
-    /// The runtime model's Observations of `turn`, and the tokens it spent; `Err` says why
-    /// Jev could not check what the model attributed to the user.
+    /// Extract and attribute Observations, accounting for tokens even when a check must retry.
     async fn extract(
         &self,
         turn: &Turn,
-    ) -> Result<std::result::Result<(Vec<NewObservation>, u64), String>> {
+        route: &super::routing::DreamRoute<'_>,
+    ) -> Result<std::result::Result<(Vec<NewObservation>, u64), (String, u64)>> {
         let lines = label(&turn.messages);
         let shown: Vec<String> = lines
             .iter()
@@ -275,19 +382,57 @@ impl Gatherer<'_> {
             tools: None,
             temperature: Some(0.0),
             max_tokens: Some(EXTRACT_MAX_TOKENS),
-            model: Some(self.model.to_owned()),
+            model: Some(route.choice.model.clone()),
             thinking_level: Some(ThinkingLevel::Off),
             prompt_cache_key: None,
             system_layers: None,
             mcp_bridge: None,
             cli_sandbox: Default::default(),
         };
-        let response = traced::chat(self.provider, request, Purpose::Dreaming, None).await?;
+        let response =
+            match traced::chat(&route.choice.provider, request, Purpose::Dreaming, None).await {
+                Ok(response) => response,
+                Err(error) => return Ok(Err((format!("extraction unavailable: {error}"), 0))),
+            };
         let tokens = tokens_of(&response, &shown);
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        runs::count(
+            &mut tx,
+            self.dream_id,
+            0,
+            i64::try_from(tokens).unwrap_or(i64::MAX),
+        )
+        .await?;
+        tx.commit().await?;
+        // This call has already been counted, even if parsing or attribution fails.
+        let tokens = 0;
+        if !response.tool_calls.is_empty()
+            || matches!(
+                response.finish_reason.as_str(),
+                "length" | "max_tokens" | "incomplete" | "content_filter" | "refusal"
+            )
+        {
+            return Ok(Err((
+                "extraction response was incomplete".to_owned(),
+                tokens,
+            )));
+        }
         let mut found = Vec::new();
-        for (index, item) in parse_extracted(&response.content).into_iter().enumerate() {
+        let items = match parse_extracted(&response.content) {
+            Ok(items) => items,
+            Err(error) => {
+                return Ok(Err((
+                    format!("invalid extraction response: {error}"),
+                    tokens,
+                )))
+            }
+        };
+        for (index, item) in items.into_iter().enumerate() {
             let Some(line) = lines.iter().find(|line| line.label == item.source) else {
-                continue;
+                return Ok(Err((
+                    "extraction cited an unknown source".to_owned(),
+                    tokens,
+                )));
             };
             let content: String = item
                 .content
@@ -296,11 +441,14 @@ impl Gatherer<'_> {
                 .take(OBSERVATION_CHARS)
                 .collect();
             if content.is_empty() {
-                continue;
+                return Ok(Err((
+                    "extraction returned an empty observation".to_owned(),
+                    tokens,
+                )));
             }
-            let provenance = match self.attributed(&content, line).await {
+            let provenance = match self.attributed(&content, line, &route.judge).await {
                 Ok(provenance) => provenance,
-                Err(reason) => return Ok(Err(reason)),
+                Err(reason) => return Ok(Err((reason, tokens))),
             };
             found.push(NewObservation {
                 source_id: format!("dream:{}:{index}", turn.follow_up.id),
@@ -313,6 +461,11 @@ impl Gatherer<'_> {
                     message_id: Some(turn.reply.id.clone()),
                     user_message_id: Some(turn.follow_up.id.clone()),
                     third_party_quotes: line.quote.iter().cloned().collect(),
+                    derived_from: if turn.private_context {
+                        vec!["private-pin-context-redacted".into()]
+                    } else {
+                        Vec::new()
+                    },
                     ..Evidence::default()
                 },
             });
@@ -320,20 +473,18 @@ impl Gatherer<'_> {
         Ok(Ok((found, tokens)))
     }
 
-    /// The provenance of `content` cited to `line`: the user's only when Jev finds the user's
+    /// The provenance of `content` cited to `line`: the user's only when the judge finds the user's
     /// line says it, so text the model took from elsewhere never passes as the user's.
     async fn attributed(
         &self,
         content: &str,
         line: &Line,
+        judge: &super::judge::DreamJudge<'_>,
     ) -> std::result::Result<Provenance, String> {
         if line.provenance != Provenance::User {
             return Ok(line.provenance);
         }
-        let Some(jev) = self.jev else {
-            return Err("no evaluator is configured to check what the user said".to_owned());
-        };
-        match jev
+        match judge
             .faithful_chance(content, std::slice::from_ref(&line.text))
             .await
         {
@@ -436,6 +587,7 @@ pub(super) fn ends_turn(content: &str, tool_calls: Option<&str>) -> bool {
 
 /// A follow-up with the turn it answers, oldest message first, ending with the follow-up.
 struct Turn {
+    private_context: bool,
     reply: Logged,
     follow_up: Logged,
     messages: Vec<Logged>,
@@ -577,7 +729,6 @@ fn line(label: String, text: &str, provenance: Provenance, kind: ObservationKind
 
 #[derive(Deserialize)]
 struct Extracted {
-    #[serde(default)]
     observations: Vec<Item>,
 }
 
@@ -589,20 +740,18 @@ struct Item {
     kind: Option<String>,
 }
 
-fn parse_extracted(content: &str) -> Vec<Item> {
+fn parse_extracted(content: &str) -> std::result::Result<Vec<Item>, serde_json::Error> {
     let json = super::embedded_json(content).unwrap_or(content);
-    match serde_json::from_str::<Extracted>(json) {
-        Ok(extracted) => extracted.observations,
-        Err(error) => {
-            tracing::warn!(%error, "dream extraction reply is not JSON; nothing extracted");
-            Vec::new()
-        }
-    }
+    serde_json::from_str::<Extracted>(json).map(|extracted| extracted.observations)
 }
 
 /// The system Observation a finished tool call leaves: a failure, or an approval the user
 /// rejected.
-fn tool_observation(row: &SqliteRow, status: &str) -> Result<Option<NewObservation>> {
+async fn tool_observation(
+    pool: &SqlitePool,
+    row: &SqliteRow,
+    status: &str,
+) -> Result<Option<NewObservation>> {
     let tool: String = row.try_get("tool_name")?;
     let failure_kind: Option<String> = row.try_get("failure_kind")?;
     let (kind, signal, content) = match status {
@@ -617,6 +766,19 @@ fn tool_observation(row: &SqliteRow, status: &str) -> Result<Option<NewObservati
         _ => return Ok(None),
     };
     let invocation: String = row.try_get("id")?;
+    let conversation_id: Option<String> = row.try_get("conversation_id")?;
+    let tool_call_id: String = row.try_get("tool_call_id")?;
+    // Link the exact assistant tool request when the transcript contains it. This lets
+    // comprehension hold out the original episode and respects subsequently private pins.
+    let message_id: Option<String> = sqlx::query_scalar(
+        "SELECT MIN(m.id) FROM messages m WHERE m.conversation_id=?1 AND m.role='assistant' \
+         AND EXISTS (SELECT 1 FROM json_each(m.tool_calls) call \
+                     WHERE json_extract(call.value,'$.id')=?2) HAVING COUNT(*)=1",
+    )
+    .bind(&conversation_id)
+    .bind(&tool_call_id)
+    .fetch_optional(pool)
+    .await?;
     Ok(Some(NewObservation {
         source_id: format!("dream:tool:{invocation}"),
         provenance: Provenance::System,
@@ -624,8 +786,9 @@ fn tool_observation(row: &SqliteRow, status: &str) -> Result<Option<NewObservati
         signal: Some(signal.to_owned()),
         content,
         evidence: Evidence {
-            conversation_id: row.try_get("conversation_id")?,
-            tool_call_id: row.try_get("tool_call_id")?,
+            conversation_id,
+            tool_call_id: Some(tool_call_id),
+            message_id,
             ..Evidence::default()
         },
     }))

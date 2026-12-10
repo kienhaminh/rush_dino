@@ -171,15 +171,19 @@ async fn evidence(
     .await?;
     let needle = format!("skill:{}", skill.to_lowercase());
     let ids: Vec<String> = sqlx::query_scalar(
-        "SELECT id FROM observations \
+        "SELECT id FROM shareable_observations o \
          WHERE sequence>?1 AND provenance IN ('user','system') \
            AND instr(lower(content),?2)>0 \
            AND length(CAST(content AS BLOB))<=?3 \
+           AND NOT EXISTS (SELECT 1 FROM dream_skill_skipped_observations skip \
+                           WHERE skip.skill=?4 AND skip.observation_id=o.id \
+                             AND skip.reason='not shareable across bots') \
          ORDER BY sequence LIMIT 20",
     )
     .bind(after)
     .bind(&needle)
     .bind(i64::try_from(max_content).unwrap_or(i64::MAX))
+    .bind(skill)
     .fetch_all(pool)
     .await?;
     ObservationStore::new(Arc::new(pool.clone()))
@@ -278,6 +282,7 @@ pub(super) async fn has_ready(
 pub(super) struct Proposer<'a> {
     pub pool: &'a Arc<SqlitePool>,
     pub home: &'a Path,
+    pub routes: &'a super::routing::DreamRoutes<'a>,
     pub provider: &'a Provider,
     pub model: &'a str,
     pub dream_id: &'a str,
@@ -286,11 +291,63 @@ pub(super) struct Proposer<'a> {
 }
 
 impl Proposer<'_> {
+    /// A skill proposal is visible across the install. Only a peer's reviewed
+    /// wording can cross from its own provider to the shared skill editor.
+    async fn shared_evidence(
+        &self,
+        skill: &str,
+        max_content: usize,
+    ) -> Result<Vec<crate::observations::Observation>> {
+        let observations = evidence(self.pool, skill, max_content).await?;
+        if observations.len() < 2 {
+            return Ok(Vec::new());
+        }
+        let mut shared = Vec::new();
+        for mut observation in observations {
+            let owner = super::routing::observation_owner(self.pool, &observation).await?;
+            if owner.as_deref() == Some(crate::agent_manager::MAIN_BOT_ID) {
+                shared.push(observation);
+                continue;
+            }
+            if let Some(owner) = owner {
+                let ids = std::slice::from_ref(&observation.id);
+                if let Some(wording) = super::team_nominations::sources(self.pool, ids).await? {
+                    observation.content = wording.join("\n");
+                    shared.push(observation);
+                    continue;
+                }
+                // This is an extracted observation explicitly about the named skill.
+                // Ask its owner whether the exact statement can be shared as written.
+                let Ok(route) = self.routes.get(&owner) else {
+                    break;
+                };
+                let judged = route
+                    .judge
+                    .team_nomination_chance(
+                        &observation.content,
+                        std::slice::from_ref(&observation.content),
+                    )
+                    .await;
+                let Ok(chance) = judged else { break };
+                if chance >= 0.5 {
+                    shared.push(observation);
+                    continue;
+                }
+            }
+            sqlx::query("INSERT OR REPLACE INTO dream_skill_skipped_observations \
+                (skill, observation_id, reason, created_at) VALUES (?1,?2,'not shareable across bots',?3)")
+                .bind(skill).bind(&observation.id).bind(Utc::now().to_rfc3339())
+                .execute(self.pool.as_ref()).await?;
+        }
+        Ok(shared)
+    }
+
     /// Proposals use scoped evidence and do not change the installed skill.
     pub(super) async fn run(&self) -> Result<()> {
         let Self {
             pool,
             home,
+            routes: _,
             provider,
             model,
             dream_id,
@@ -311,18 +368,19 @@ impl Proposer<'_> {
             else {
                 continue;
             };
+            let spent_before = runs::spent(pool, dream_id).await?;
+            let public = self.shared_evidence(&skill, max_content).await?;
+            remaining_budget = remaining_budget.saturating_sub(
+                runs::spent(pool, dream_id)
+                    .await?
+                    .saturating_sub(spent_before),
+            );
             let Some(Input {
                 base,
                 lines,
                 observations,
                 max_content,
-            }) = input(
-                base,
-                evidence(pool, &skill, max_content).await?,
-                remaining_budget,
-                max_content,
-                &instructions,
-            )
+            }) = input(base, public, remaining_budget, max_content, &instructions)
             else {
                 continue;
             };

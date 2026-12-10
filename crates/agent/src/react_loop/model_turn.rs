@@ -142,12 +142,13 @@ impl ModelTurns<'_> {
     ) -> Result<ChatResponse> {
         // Closing text is the reply unless it adds nothing; then the sent message stands.
         let sent = current_sent_reply(&self.sent_reply);
-        let rich_content = match presented {
+        let mut rich_content = match presented {
             Some(presented) if closing_text_is_silent(sent.as_ref(), &response.content) => {
                 presented
             }
             _ => RichContent::from_markdown(response.content.clone()),
         };
+        self.exec_ctx.source_reads.cite(&mut rich_content);
         response.content = rich_content.fallback_text.clone();
         response.rich_content = Some(rich_content);
         response.usage = self.total_usage.clone();

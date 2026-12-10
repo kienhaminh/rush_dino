@@ -2,6 +2,97 @@ use serde_json::json;
 
 use super::*;
 
+#[cfg(unix)]
+#[tokio::test]
+async fn dreaming_reads_and_caches_claude_supported_models_without_a_turn() {
+    use std::os::unix::fs::PermissionsExt;
+    let home = tempfile::tempdir().unwrap();
+    let bin = home.path().join("claude");
+    std::fs::write(&bin, r##"#!/bin/sh
+IFS= read -r request
+case "$request" in *'"subtype":"initialize"'*) ;; *) exit 1 ;; esac
+echo call >> "$HOME/calls"
+printf '%s\n' '{"type":"control_response","response":{"subtype":"success","request_id":"rushdino_control","response":{"models":[{"value":"sonnet","displayName":"Sonnet"},{"value":"default","displayName":"Default"}]}}}'
+"##).unwrap();
+    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let probe = LocalCliProbe {
+        home: home.path().to_owned(),
+        search_dirs: vec![],
+    };
+    let cache = CliProvidersCache::default();
+    let models = cache.claude_supported_models(&probe, &bin).await.unwrap();
+    assert_eq!(models[0].id, "default");
+    assert_eq!(
+        cache.claude_supported_models(&probe, &bin).await.unwrap(),
+        models
+    );
+    assert_eq!(
+        std::fs::read_to_string(home.path().join("calls"))
+            .unwrap()
+            .lines()
+            .count(),
+        1
+    );
+
+    let config = AppConfig::default();
+    let mut status = base_status("claude", "Claude", "claude", "claude login", Some(&bin));
+    status.auth_state = CliAuthState::Ready;
+    status.auth_method = Some("oauth".into());
+    status.models = models;
+    let selected = resolve_available_from_status(
+        &config,
+        &probe,
+        &status,
+        "claude",
+        "cli:claude",
+        Some("removed"),
+    )
+    .unwrap();
+    assert!(
+        matches!(selected.provider_config, ProviderConfig::CliHeadless { model, .. } if model == "default")
+    );
+    status.models.clear();
+    assert!(
+        resolve_available_from_status(&config, &probe, &status, "claude", "cli:claude", None)
+            .is_err()
+    );
+}
+
+#[test]
+fn dreaming_uses_the_available_codex_default_and_rejects_unavailable_accounts() {
+    let config = AppConfig::default();
+    let probe = LocalCliProbe::from_config(&config.local_clis);
+    let mut status = base_status(
+        "codex",
+        "Codex",
+        "codex",
+        "codex login",
+        Some(std::path::Path::new("/tmp/codex")),
+    );
+    status.auth_state = CliAuthState::Ready;
+    status.auth_method = Some("oauth".into());
+    status.models = parse_codex_model_list(&json!({"data": [
+        {"id":"other", "isDefault":false},
+        {"id":"default", "isDefault":true}
+    ]}));
+    let choose = |status: &CliProviderStatus, preferred| {
+        resolve_available_from_status(&config, &probe, status, "codex", "cli:codex", preferred)
+    };
+    let model = |resolved: crate::provider_runtime::ResolvedRuntimeProvider| match resolved
+        .provider_config
+    {
+        ProviderConfig::CliHeadless { model, .. } => model,
+        _ => panic!("expected CLI provider"),
+    };
+    assert_eq!(model(choose(&status, Some("other")).unwrap()), "other");
+    assert_eq!(model(choose(&status, Some("removed")).unwrap()), "default");
+    status.auth_state = CliAuthState::NeedsLogin;
+    assert!(choose(&status, Some("other")).is_err());
+    status.auth_state = CliAuthState::Ready;
+    status.models.clear();
+    assert!(choose(&status, None).is_err());
+}
+
 #[test]
 fn parses_claude_auth_status_even_with_trailing_bytes() {
     let stdout = br#"{

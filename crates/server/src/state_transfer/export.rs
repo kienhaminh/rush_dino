@@ -389,6 +389,11 @@ pub(super) const COUNTED: &[(&str, &str)] = &[
     ("teamRooms", "team_rooms"),
     ("channels", "channels"),
     ("routines", "agent_loops"),
+    ("contextSources", "context_hub_sources"),
+    ("deliveredResults", "context_result_receipts"),
+    ("knowledgeRevisions", "knowledge_revisions"),
+    ("knowledgeReleases", "knowledge_releases"),
+    ("handoffRevisions", "context_handoff_revisions"),
 ];
 
 pub(super) async fn open_copy(path: &Path) -> Result<SqliteConnection> {
@@ -444,6 +449,11 @@ async fn prepare_snapshot(path: &Path, options: &ExportOptions) -> Result<Prepar
         }
         if present.iter().any(|table| table == "agent_loops") {
             sqlx::query("UPDATE agent_loops SET enabled = 0")
+                .execute(&mut conn)
+                .await?;
+        }
+        if present.iter().any(|table| table == "heartbeat_settings") {
+            sqlx::query("UPDATE heartbeat_settings SET enabled=0")
                 .execute(&mut conn)
                 .await?;
         }

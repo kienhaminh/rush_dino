@@ -169,6 +169,11 @@ impl TypedTool for RequestUserInputTool {
 /// A question for the user of the chat `ctx` serves, asked as `ctx`'s bot: a teammate's turn
 /// asks in its root chat. Fails when the turn has no chat and run to ask in.
 pub fn input_request_for(ctx: &ToolContext, spec: InputRequestSpec) -> Result<InputRequest> {
+    if crate::agent_loops::is_provisional_context(ctx) {
+        return Err(AppError::Agent(
+            "user input is unavailable during a routine run".into(),
+        ));
+    }
     let (session_id, conversation_id) = match &ctx.root_chat {
         Some(root) => (root.session_id.clone(), Some(root.conversation_id.clone())),
         None => (ctx.session_id.clone(), ctx.conversation_id.clone()),

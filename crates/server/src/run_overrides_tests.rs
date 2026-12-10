@@ -215,6 +215,31 @@ async fn default_keeps_saved_account_but_replaces_its_old_model() {
     let _ = fs::remove_file(credentials_path);
 }
 
+#[tokio::test]
+async fn a_single_signed_in_anthropic_account_can_start_the_runtime() {
+    let home = tempfile::tempdir().unwrap();
+    let mut claude = profile("claude-only");
+    claude.provider_kind = Provider::Anthropic;
+    let mut config = AppConfig {
+        profiles: vec![claude],
+        ..AppConfig::default()
+    };
+    config.local_clis.discover_system_paths = false;
+    let mut credentials = CredentialsConfig::default();
+    signed_in(&mut credentials, "claude-only");
+    let path = home.path().join("credentials.toml");
+    credentials.save_to_path(&path).unwrap();
+    let resolved =
+        crate::provider_runtime::resolve_default_provider(&config, &mut credentials, &path)
+            .await
+            .unwrap();
+    assert_eq!(resolved.profile_id, "claude-only");
+    assert!(
+        matches!(resolved.provider_config, ProviderConfig::Anthropic { model, .. }
+        if model == rushdino_providers::catalog::DEFAULT_ANTHROPIC_MODEL)
+    );
+}
+
 // Failure cases: a saved OpenAI or Anthropic API-key profile runs, its key is sent anywhere, or
 // the failure does not say to sign in.
 #[tokio::test]

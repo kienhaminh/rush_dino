@@ -33,7 +33,13 @@ pub async fn get(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Json<ProcessView>> {
-    Ok(Json(state.runtime.background_processes().get(None, &id)?))
+    Ok(Json(
+        state
+            .runtime
+            .background_processes()
+            .get_observed(None, &id)
+            .await?,
+    ))
 }
 
 pub async fn logs(

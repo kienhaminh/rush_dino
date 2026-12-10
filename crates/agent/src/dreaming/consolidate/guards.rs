@@ -77,7 +77,7 @@ impl Consolidator<'_> {
     /// Whether the user pinned an instruction on `attribute` after `at`.
     async fn pinned_since(&self, attribute: &str, at: chrono::DateTime<Utc>) -> Result<bool> {
         let rows: Vec<(String, Option<String>)> = sqlx::query_as(
-            "SELECT attribute, instructed_at FROM pinned_instructions WHERE removed_at IS NULL",
+            "SELECT attribute, instructed_at FROM pinned_instructions WHERE removed_at IS NULL AND scope_owner=''",
         )
         .fetch_all(&**self.pool)
         .await?;
@@ -98,18 +98,17 @@ impl Consolidator<'_> {
         Ok(claim)
     }
 
-    /// Jev's meaning pass: `text` must say only what `sources` say.
+    /// Check that `text` says only what `sources` say.
     pub(in crate::dreaming) async fn faithful(
         &self,
         text: &str,
         sources: &[String],
     ) -> Checked<()> {
-        let Some(jev) = self.jev else {
-            return Err(Stop::Defer(
-                "no evaluator is configured for the meaning check".to_owned(),
-            ));
-        };
-        match jev.faithful_chance(text, sources).await {
+        let route = self
+            .routes
+            .get(self.scope_bot)
+            .map_err(|e| Stop::Defer(e.to_string()))?;
+        match route.judge.faithful_chance(text, sources).await {
             Ok(chance) if chance >= FAITHFUL_THRESHOLD => Ok(()),
             Ok(_) => Err(Stop::Drop(
                 "the meaning check found the text unfaithful to its sources".to_owned(),
@@ -118,12 +117,18 @@ impl Consolidator<'_> {
         }
     }
 
+    pub(super) async fn team_sources(&self, ids: &[String]) -> Checked<Vec<String>> {
+        super::super::team_nominations::sources(self.pool, ids)
+            .await?
+            .ok_or_else(|| Stop::Defer("team evidence awaits approved nominations".into()))
+    }
+
     pub(super) async fn observations(&self, ids: &[String]) -> Result<Vec<Observation>> {
         let store = ObservationStore::new(self.pool.clone());
         store.by_ids(ids).await
     }
 
-    pub(super) async fn sources(&self, ids: &[String]) -> Result<Vec<String>> {
+    pub(in crate::dreaming) async fn sources(&self, ids: &[String]) -> Result<Vec<String>> {
         Ok(contents(
             &self.observations(ids).await?.iter().collect::<Vec<_>>(),
         ))
@@ -221,6 +226,14 @@ pub(super) fn supported_record(record: &DerivedRecord) -> Checked<()> {
             "Guidance target {} is not supported for delivery in this scope",
             record.target.as_deref().unwrap_or("<missing>")
         )));
+    }
+    if record.kind == "guidance"
+        && record.target.as_deref() == Some("team")
+        && (record.claim_scope != "global" || record.memory_scope != crate::memory_scope::GENERAL)
+    {
+        return Err(Stop::Drop(
+            "team Guidance requires global, general scope".to_owned(),
+        ));
     }
     Ok(())
 }

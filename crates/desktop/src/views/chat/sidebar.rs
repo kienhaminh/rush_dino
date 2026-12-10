@@ -497,18 +497,8 @@ pub fn render_bot_editor_overlay(
                                 rush,
                             ))
                             .child(field_row(
-                                "Display name",
-                                field_control(Input::new(&editor.display_name_input)),
-                                rush,
-                            ))
-                            .child(field_row(
                                 "Description",
                                 field_control(Input::new(&editor.description_input)),
-                                rush,
-                            ))
-                            .child(field_row(
-                                "Model",
-                                field_control(Input::new(&editor.model_input)),
                                 rush,
                             ))
                             .child(field_row(

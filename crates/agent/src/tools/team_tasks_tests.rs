@@ -97,8 +97,16 @@ async fn setup_team_tasks_with_bots() -> (
     let tool_registry = Arc::new(crate::tool_registry::ToolRegistry::new());
     tool_registry.set_disabled(vec!["bash".to_owned()]);
     let store = Arc::new(AgentMessageStore::new(pool.clone()));
+    let provider =
+        rushdino_providers::Provider::OpenAI(rushdino_providers::OpenAIHybridProvider::new(
+            "https://api.openai.com/v1".into(),
+            "gpt-6.1-terra".into(),
+            rushdino_providers::types::OpenAIAuth::Codex {
+                access_token: "test".into(),
+            },
+        ));
     let tool = TeamTasksTool::new(pool, store, agent_manager.clone())
-        .with_capabilities(skills.clone(), None);
+        .with_capabilities(skills.clone(), Some(Arc::new(provider)));
     (dir, agent_manager, tool_registry, skills, tool)
 }
 
@@ -211,7 +219,9 @@ async fn main_creates_agent_validates_capabilities_and_rejects_missing_or_duplic
     let created: Value = serde_json::from_str(&created_raw).unwrap();
     assert_eq!(created["id"], "minh-researcher");
     assert_eq!(created["displayName"], "Minh - Tech Researcher");
-    assert!(manager.get("minh-researcher").is_some());
+    let saved = manager.get("minh-researcher").unwrap();
+    assert_eq!(saved.model, None);
+    assert_eq!(saved.model_tier, None);
 
     // Duplicate ID on create_agent is refused with Conflict.
     let dup_err = tool

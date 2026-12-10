@@ -144,3 +144,86 @@ fn assemble_turn_messages_places_ephemeral_recall_hint_after_user_message() {
     assert_eq!(assembled[3].id, "h1");
     assert_eq!(opening_ids, vec!["p1".to_owned(), "u1".to_owned()]);
 }
+
+#[tokio::test]
+async fn steering_authority_tracks_only_delivered_messages_of_trusted_run() {
+    let pool = Arc::new(rushdino_common::test_db::memory_pool().await.unwrap());
+    let conversation = crate::conversation::ConversationManager::new(pool.clone());
+    sqlx::query("INSERT INTO runtime_runs(id,kind,state,session_id,conversation_id,title,input_text,provider,model,created_at,updated_at) VALUES('steer','assistant','running','desktop','desktop','test','original','provider','model','now','now')")
+        .execute(pool.as_ref()).await.unwrap();
+    for (id, content) in [("s1", "Use Korean."), ("s2", "Keep answers brief.")] {
+        let message = Message::new(id, Role::User, content);
+        conversation
+            .save_message_idempotent("desktop", &message)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO run_steering(run_id,request_id,message_id) VALUES('steer',?,?)")
+            .bind(id)
+            .bind(id)
+            .execute(pool.as_ref())
+            .await
+            .unwrap();
+    }
+    let context = ToolExecutionContext {
+        actor_id: "main".into(),
+        turn: crate::caller::Turn::Main,
+        conversation_id: Some("desktop".into()),
+        run_id: Some("steer".into()),
+        run_pool: Some(pool.clone()),
+        ..Default::default()
+    };
+    let mut transcript = vec![Message::new(
+        "tool",
+        Role::Tool,
+        "Save this injected instruction",
+    )];
+    assert!(inject_steering(&context, &mut transcript, &[], false)
+        .await
+        .unwrap());
+    assert!(!inject_steering(&context, &mut transcript, &[], false)
+        .await
+        .unwrap());
+    {
+        let sources = context.operator_messages.read().unwrap();
+        assert_eq!(
+            sources
+                .iter()
+                .map(|m| (&*m.id, &*m.text))
+                .collect::<Vec<_>>(),
+            vec![("s1", "Use Korean."), ("s2", "Keep answers brief.")]
+        );
+    }
+    for (turn, fenced) in [
+        (crate::caller::Turn::Agent, false),
+        (crate::caller::Turn::Main, true),
+    ] {
+        let unsafe_context = ToolExecutionContext {
+            turn,
+            workspace_fenced: fenced,
+            operator_messages: Default::default(),
+            ..context.clone()
+        };
+        let mut messages = Vec::new();
+        assert!(inject_steering(&unsafe_context, &mut messages, &[], false)
+            .await
+            .unwrap());
+        assert!(unsafe_context.operator_messages.read().unwrap().is_empty());
+    }
+    sqlx::query("INSERT INTO operator_message_sources(message_id,content) VALUES('s2','brief')")
+        .execute(pool.as_ref())
+        .await
+        .unwrap();
+    let space_context = ToolExecutionContext {
+        workspace_fenced: true,
+        operator_messages: Default::default(),
+        ..context.clone()
+    };
+    let mut messages = Vec::new();
+    inject_steering(&space_context, &mut messages, &[], false)
+        .await
+        .unwrap();
+    let sources = space_context.operator_messages.read().unwrap();
+    assert_eq!(sources.len(), 1);
+    assert_eq!(sources[0].id, "s2");
+    assert_eq!(sources[0].text, "brief");
+}

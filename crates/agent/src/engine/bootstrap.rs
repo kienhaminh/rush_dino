@@ -177,6 +177,7 @@ impl super::AgentEngine {
         selected_skills: &[LoadedSkill],
         background: Option<crate::background_scope::BackgroundKind>,
         source: Option<&str>,
+        include_personal_pins: bool,
     ) -> Result<Message> {
         let main_bot = self.agent_manager.get_main();
         let agents = self.agent_manager.list();
@@ -200,16 +201,26 @@ impl super::AgentEngine {
         );
         let task_memory = crate::agent_task_memory::AgentTaskMemory::new(self.pool.clone());
         let pins = self.pinned_instructions();
+        let guidance = crate::dreaming::records::prompt_guidance_section(
+            &self.pool,
+            "main",
+            source != Some("channel"),
+        )
+        .await?;
+        if !guidance.trim().is_empty() {
+            params.guidance = Some(guidance);
+        }
         if source != Some("channel") {
-            let (guidance, pins, self_notes) = tokio::join!(
-                crate::dreaming::records::global_guidance_section(&self.pool, "main"),
-                pins.section(),
+            let (pins, self_notes) = tokio::join!(
+                async {
+                    if include_personal_pins {
+                        pins.section_for("main").await
+                    } else {
+                        pins.section().await
+                    }
+                },
                 task_memory.load_bot_memory("main"),
             );
-            let guidance = guidance?;
-            if !guidance.trim().is_empty() {
-                params.guidance = Some(guidance);
-            }
             if let Some(body) = pins? {
                 params.pinned_instructions = Some(crate::pinned_instructions::titled(&body));
             }

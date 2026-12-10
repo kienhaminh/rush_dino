@@ -169,6 +169,19 @@ async fn mines_recurring_tool_gaps_and_quarantines_clean_and_flagged_research() 
     )
     .await
     .unwrap();
+    // An unavailable private route must not block lower-priority shared research.
+    let deferred = enqueue_agenda(
+        &pool,
+        NewAgendaItemInput {
+            gap_key: "missing-bot".into(),
+            target_scope: "agent:missing".into(),
+            query: "deferred query".into(),
+            summary: "Awaiting the bot model".into(),
+            priority: Some(100),
+        },
+    )
+    .await
+    .unwrap();
     // Dismiss the lower-priority auto-mined item so only clean + poisoned run cleanly in this test.
     dismiss_agenda(&pool, &agenda[0].id).await.unwrap();
 
@@ -211,15 +224,23 @@ async fn mines_recurring_tool_gaps_and_quarantines_clean_and_flagged_research() 
 
     let run = runs::begin(&pool).await.unwrap();
     let safety = Safety::load(pool.as_ref().clone(), 3).await.unwrap();
+    let choice = crate::background_model::BackgroundChoice {
+        provider: Arc::new(provider),
+        provider_name: "openrouter".into(),
+        profile_id: None,
+        model: "mock-model".into(),
+    };
+    let judge =
+        crate::dreaming::judge::DreamJudge::new(None, None, &choice.provider, &choice.model);
+    let routes = crate::dreaming::routing::DreamRoutes::single_for_test("main", &choice, judge);
     Researcher {
         pool: &pool,
         home: dir.path(),
-        provider: &provider,
-        model: "mock-model",
+        routes: &routes,
         safety: &safety,
         searcher: &searcher,
         dream_id: &run.id,
-        max_items: 5,
+        max_items: 2,
         token_budget: 10_000,
     }
     .run()
@@ -240,6 +261,9 @@ async fn mines_recurring_tool_gaps_and_quarantines_clean_and_flagged_research() 
     assert_eq!(derived_count, 0);
     assert_eq!(pins_count, 0);
 
+    let queued = list_agenda(&pool, Some("queued"), 10).await.unwrap();
+    assert_eq!(queued.len(), 1);
+    assert_eq!(queued[0].id, deferred.id);
     let briefs = list_briefs(&pool, 10).await.unwrap();
     assert_eq!(briefs.len(), 2);
     let clean_brief = briefs
@@ -339,11 +363,19 @@ async fn calibration_circuit_breaker_and_spend_budget_halt_research() {
         responses: Mutex::new(VecDeque::new()),
     };
     let provider = start_mock_provider(Vec::new()).await;
+    let choice = crate::background_model::BackgroundChoice {
+        provider: Arc::new(provider),
+        provider_name: "openrouter".into(),
+        profile_id: None,
+        model: "mock-model".into(),
+    };
+    let judge =
+        crate::dreaming::judge::DreamJudge::new(None, None, &choice.provider, &choice.model);
+    let routes = crate::dreaming::routing::DreamRoutes::single_for_test("main", &choice, judge);
     Researcher {
         pool: &pool,
         home: dir.path(),
-        provider: &provider,
-        model: "mock-model",
+        routes: &routes,
         safety: &safety,
         searcher: &searcher,
         dream_id: &run.id,

@@ -20,6 +20,8 @@ gpui-platform = { package = "gpui-pre-platform", version = "=0.3.14", features =
 gpui-component = { version = "0.11.0", features = ["syntect"] }
 # Same version gpui-component pins; named directly only for its motion types (`Spring`, `Easing`).
 gpui-base = "0.11.0"
+gpui-kit-markdown-editor = "=0.4.1"
+markdown = "1.0.0"
 gpui-kit-assets = "0.11.0"
 tokio = { version = "1", features = ["full"] }
 tokio-tungstenite = { version = "0.23", features = ["rustls-tls-native-roots"] }
@@ -54,6 +56,18 @@ visual-snapshot = [
 name = "capture_ui"
 path = "examples/capture_ui.rs"
 required-features = ["visual-snapshot"]
+
+[[test]]
+name = "space_rich_editor"
+path = "tests/space_rich_editor.rs"
+required-features = ["visual-snapshot"]
+harness = false
+
+[[test]]
+name = "composer_restart"
+path = "tests/composer_restart.rs"
+required-features = ["visual-snapshot"]
+harness = false
 
 [[example]]
 name = "frame_sandbox_check"

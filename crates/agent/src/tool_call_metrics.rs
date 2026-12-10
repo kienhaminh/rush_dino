@@ -90,6 +90,7 @@ pub(crate) struct StartedInvocation {
     repeat_count: i64,
     created_at: String,
     state: Value,
+    operator_pin: bool,
 }
 
 pub(crate) struct ToolFailure {
@@ -290,6 +291,8 @@ impl ToolCallMetricsStore {
             model: observer.model.clone(),
             selection_source: source,
             tool_name: call.name.clone(),
+            operator_pin: call.name == "memory"
+                && call.arguments["action"].as_str() == Some("remember_instruction"),
             task_excerpt: task.clone(),
             arguments_excerpt: arguments.clone(),
             repeat_count,
@@ -321,8 +324,11 @@ impl ToolCallMetricsStore {
         let permit = self
             .jev
             .as_ref()
+            .filter(|_| !invocation.operator_pin)
             .and_then(|_| self.judges.clone().try_acquire_owned().ok());
-        let judge_status = if self.jev.is_none() {
+        let judge_status = if invocation.operator_pin {
+            "skipped"
+        } else if self.jev.is_none() {
             "unavailable"
         } else if permit.is_some() {
             "pending"
