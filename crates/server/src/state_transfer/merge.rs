@@ -90,6 +90,20 @@ pub(super) const MATCHES: &[Match] = &[
         ],
     },
     Match {
+        // A bot both servers have keeps this server's account; what the bundle ties to the
+        // bundle's account for that bot follows it.
+        name: "account",
+        table: "bots",
+        id: "account_id",
+        pairs: "SELECT s.account_id, MIN(m.account_id) FROM src.bots s \
+                JOIN main.bots m ON m.id = s.id \
+                WHERE m.account_id <> s.account_id GROUP BY s.account_id",
+        refs: &[
+            ("bot_service_identities", "account_id"),
+            ("trace_bot_services", "account_id"),
+        ],
+    },
+    Match {
         name: "epoch",
         table: "prompt_epochs",
         id: "id",

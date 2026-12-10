@@ -83,7 +83,7 @@ async fn every_table_numbering_its_own_rows_is_renumbered_or_kept_as_is() {
 async fn every_column_naming_a_matched_row_follows_the_match() {
     let (_dir, pool) = schema().await;
     // Column names that always name a row some match finds under another id.
-    let named = |column: &str| -> Option<&'static str> {
+    let named = |table: &str, column: &str| -> Option<&'static str> {
         if column == "conversation_id" || column.ends_with("_conversation_id") {
             Some("conversation")
         } else if column == "space_id" {
@@ -94,6 +94,9 @@ async fn every_column_naming_a_matched_row_follows_the_match() {
             Some("record")
         } else if column == "channel_id" || column.ends_with("_channel_id") {
             Some("channel")
+        } else if column == "account_id" && !table.starts_with("telegram_") {
+            // A Telegram table's account_id is the Telegram bot account, not this one.
+            Some("account")
         } else {
             None
         }
@@ -105,7 +108,7 @@ async fn every_column_naming_a_matched_row_follows_the_match() {
                 .await
                 .unwrap();
         for column in columns {
-            let Some(name) = named(&column) else {
+            let Some(name) = named(&table, &column) else {
                 continue;
             };
             let found = MATCHES.iter().find(|found| found.name == name).unwrap();
@@ -130,7 +133,9 @@ async fn every_column_naming_a_matched_row_follows_the_match() {
 }
 
 const TARGET: &[&str] = &[
-    "INSERT INTO bots (id, display_name) VALUES ('writer', 'Writer here')",
+    "INSERT INTO bots (id, display_name, account_id) VALUES ('writer', 'Writer here', 'acct-here')",
+    "INSERT INTO bot_service_identities (account_id, service_key, service_identity_id) VALUES \
+     ('acct-here', 'telegram', 'sid-here')",
     "INSERT INTO conversations (id, title, source, created_at, updated_at) VALUES \
      ('c-shared', 'Shared here', 'desktop', '2026-12-01', '2026-12-01'), \
      ('c-target', 'Only here', 'desktop', '2026-12-01', '2026-12-01'), \
@@ -160,7 +165,12 @@ const TARGET: &[&str] = &[
 ];
 
 const SOURCE: &[&str] = &[
-    "INSERT INTO bots (id, display_name) VALUES ('writer', 'Writer there'), ('scout', 'Scout')",
+    "INSERT INTO bots (id, display_name, account_id) VALUES \
+     ('writer', 'Writer there', 'acct-there'), ('scout', 'Scout', 'acct-scout')",
+    "INSERT INTO bot_service_identities (account_id, service_key, service_identity_id) VALUES \
+     ('acct-there', 'github', 'sid-there'), ('acct-scout', 'github', 'sid-scout')",
+    "INSERT INTO trace_bot_services (trace_id, account_id, service_key, service_identity_id) \
+     VALUES ('t1', 'acct-there', 'github', 'sid-there')",
     "INSERT INTO conversations (id, title, source, created_at, updated_at) VALUES \
      ('c-shared', 'Shared there', 'desktop', '2026-12-01', '2026-12-01'), \
      ('c-source', 'Only there', 'desktop', '2026-12-02', '2026-12-02'), \
@@ -264,6 +274,28 @@ async fn a_merge_adds_what_this_server_lacks_and_keeps_what_it_has() {
         )
         .await,
         "Shared here"
+    );
+    // A bot both have keeps this server's account; the source's services for it follow.
+    assert_eq!(
+        text(&pool, "SELECT account_id FROM bots WHERE id = 'writer'").await,
+        "acct-here"
+    );
+    assert_eq!(
+        text(
+            &pool,
+            "SELECT group_concat(account_id || '/' || service_key, ' ') FROM \
+             (SELECT * FROM bot_service_identities ORDER BY account_id, service_key)"
+        )
+        .await,
+        "acct-here/github acct-here/telegram acct-scout/github"
+    );
+    assert_eq!(
+        text(
+            &pool,
+            "SELECT account_id FROM trace_bot_services WHERE trace_id = 't1'"
+        )
+        .await,
+        "acct-here"
     );
     // What it lacked came in, the shared chat with the source's later message.
     assert_eq!(
