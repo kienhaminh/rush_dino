@@ -23,7 +23,7 @@ use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 
 use rushdino_agent::{
-    tools::request_user_input::input_request_for, InputFieldOption, InputFieldSpec, InputFieldType,
+    user_input::input_request_for, InputFieldOption, InputFieldSpec, InputFieldType,
     InputRequestKind, InputRequestSpec, InputRequestStatus, SharedUserInputBroker, ToolContext,
 };
 use rushdino_common::{

@@ -8,7 +8,7 @@ use serde_json::json;
 
 use rushdino_common::Result;
 
-use super::references_sensitive_file;
+use crate::shell_runner::references_sensitive_file;
 use crate::{
     runtime_context::ToolExecutionContext,
     system_broker::{ShellExecRequest, ShellExecResult, ShellExecutor, ShellLaunch},

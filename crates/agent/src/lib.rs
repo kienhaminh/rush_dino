@@ -34,6 +34,7 @@ pub use engine::deps as engine_deps;
 mod idle_compaction;
 pub use idle_compaction::ContextMeasurement;
 mod file_edit_ops;
+mod file_search;
 pub mod file_state;
 mod follow_up_pins;
 pub mod images;
@@ -62,6 +63,7 @@ pub mod runtime;
 pub mod runtime_context;
 pub mod safety;
 pub mod sessions;
+mod shell_guard_lift;
 pub mod shell_runner;
 mod skill_manager;
 mod steering;
@@ -82,6 +84,7 @@ pub mod tools;
 pub mod tracing;
 mod usage_accounting;
 mod usage_metrics_store;
+pub mod user_input;
 
 pub use agent_loops::{
     AgentLoop, AgentLoopRun, AgentLoopStore, CreateAgentLoopInput, UpdateAgentLoopInput,

@@ -46,7 +46,7 @@ impl ProcessLauncher {
         if command.is_empty() {
             return Err(AppError::Validation("command is required".into()));
         }
-        if crate::tools::bash::references_sensitive_file(&command) {
+        if crate::shell_runner::references_sensitive_file(&command) {
             return Err(AppError::Validation(
                 "Access denied: commands may not reference credential files.".into(),
             ));
