@@ -80,7 +80,7 @@ impl TypedTool for WebFetchTool {
     }
 
     fn action_scope(&self, _args: &serde_json::Value) -> crate::ActionScope {
-        crate::ActionScope::Conversation
+        crate::ActionScope::PublicOrCurrentChat
     }
 
     fn metadata(&self) -> ToolMetadata {

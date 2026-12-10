@@ -31,6 +31,7 @@ async fn operator_authority_requires_the_current_direct_receipt() {
     assert!(!channel_request_is_from_operator(&delegated, "group").await);
     assert!(!channel_request_is_from_operator(&ctx, "other").await);
     for (change, restore) in [
+        ("UPDATE channel_messages SET platform_message_id='callback:57'", "UPDATE channel_messages SET platform_message_id='57'"),
         ("UPDATE channel_messages SET sender_user_id='43'", "UPDATE channel_messages SET sender_user_id='42'"),
         ("UPDATE channel_messages SET state='held'", "UPDATE channel_messages SET state='routed'"),
         ("UPDATE channel_messages SET direction='out'", "UPDATE channel_messages SET direction='in'"),

@@ -60,6 +60,53 @@ impl AgentMessageStore {
         Ok(message)
     }
 
+    /// Atomically admit a Telegram callback once, using its scoped receipt as the durable id.
+    pub(crate) async fn send_telegram_card_once(
+        &self,
+        id: &str,
+        conversation_id: &str,
+        account: u64,
+        chat_id: i64,
+        mut opts: SendMessageOptions,
+    ) -> Result<Option<String>> {
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        let valid: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM conversations WHERE id=?1 AND owner_id='local' \
+             AND source='telegram_dm' AND kind='user' AND parent_id IS NULL AND archived_at IS NULL)",
+        )
+        .bind(conversation_id)
+        .fetch_one(&mut *tx).await?;
+        if !valid {
+            return Err(rushdino_common::AppError::Validation(
+                "card selection requires an active Telegram DM conversation".into(),
+            ));
+        }
+        let exists: bool =
+            sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM agent_messages WHERE id=?1)")
+                .bind(id)
+                .fetch_one(&mut *tx)
+                .await?;
+        if exists {
+            return Ok(None);
+        }
+        let paired: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM bot_telegram_connections WHERE agent_id=?1 AND enabled=1 AND allowed_chat_id=?2)",
+        ).bind(&opts.to).bind(chat_id).fetch_one(&mut *tx).await?;
+        if !paired {
+            return Ok(None);
+        }
+        opts.id = Some(id.to_owned());
+        let message = insert_structured(&mut tx, opts).await?;
+        sqlx::query("INSERT INTO telegram_card_replies(assignment_id,bot_id,account_id,chat_id) VALUES (?1,?2,?3,?4)")
+            .bind(id).bind(&message.to_agent).bind(account.to_string()).bind(chat_id)
+            .execute(&mut *tx).await?;
+        tx.commit().await?;
+        if message.state == AgentMessageState::Pending {
+            self.message_notify.notify_one();
+        }
+        Ok(Some(message.id))
+    }
+
     /// Completes a channel request and stores its terminal reply atomically.
     pub(crate) async fn complete_channel_request(
         &self,
@@ -80,6 +127,7 @@ impl AgentMessageStore {
         if state == "processed" || state == "failed" {
             return Ok(());
         }
+        let is_telegram_card = reply.to == super::TELEGRAM_CARD_SENDER;
         reply.state = AgentMessageState::Processed;
         reply.reply_to_message_id = Some(request_id.to_owned());
         insert_structured(&mut tx, reply).await?;
@@ -90,6 +138,9 @@ impl AgentMessageStore {
         .execute(&mut *tx)
         .await?;
         tx.commit().await?;
+        if is_telegram_card {
+            self.telegram_card_notify.notify_waiters();
+        }
         Ok(())
     }
 

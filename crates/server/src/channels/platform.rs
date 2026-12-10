@@ -65,6 +65,23 @@ pub(crate) trait ChannelPlatform: Send + Sync {
         ))
     }
 
+    #[allow(clippy::too_many_arguments)]
+    async fn deliver_card(
+        &self,
+        _bot_id: &str,
+        _expected_account: u64,
+        _chat_id: &str,
+        _thread_id: &str,
+        _reply_to: Option<&str>,
+        _text: &str,
+        _media: Option<crate::telegram::TelegramMedia>,
+        _markup: &serde_json::Value,
+    ) -> std::result::Result<Option<String>, DeliveryError> {
+        Err(DeliveryError::Permanent(
+            "card delivery is not supported by this platform".to_owned(),
+        ))
+    }
+
     fn telegram_account_id(&self, _bot_id: &str) -> Option<u64> {
         None
     }

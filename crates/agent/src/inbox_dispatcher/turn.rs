@@ -97,7 +97,12 @@ impl InboxDispatcher {
         };
         let paired_dm = operator_chat_id
             .as_deref()
-            .is_some_and(|id| crate::operator_chat::is_dm(agent_name, id));
+            .is_some_and(|id| crate::operator_chat::is_dm(agent_name, id))
+            || (message.from_agent == crate::agent_message_store::TELEGRAM_CARD_SENDER
+                && message
+                    .root_chat_conversation_id
+                    .as_deref()
+                    .is_some_and(|id| crate::operator_chat::is_dm(agent_name, id)));
 
         // Run independent pre-TTFT DB lookups & conversation setup concurrently.
         let (folder_res, guidance_res, pins, self_notes, recent_task_log, prior_res, other_channel) = tokio::join!(
@@ -203,6 +208,12 @@ impl InboxDispatcher {
             Role::System,
             build_system_prompt(params),
         );
+        if paired_dm {
+            system_msg.content.push_str("\n\n");
+            system_msg
+                .content
+                .push_str(crate::reply_surface::TELEGRAM_CHOICE_HINT);
+        }
         if let Some(channel_id) = crate::channel_turn::channel_of_sender(&message.from_agent) {
             if let Some(discussion) =
                 crate::channel_discussion::recent_discussion(&pool, channel_id, &message.id).await?
@@ -236,6 +247,8 @@ impl InboxDispatcher {
             crate::team_room::turn_input(&pool, &message.id)
                 .await?
                 .unwrap_or_else(|| message.content.clone())
+        } else if message.from_agent == crate::agent_message_store::TELEGRAM_CARD_SENDER {
+            crate::agent_message_store::telegram_card_input(&message.content)
         } else if from_channel {
             append_task_log(crate::channel_turn::channel_turn_input(
                 message.channel_card.as_deref(),
@@ -478,6 +491,14 @@ impl InboxDispatcher {
             channel_receipt_id: (message.loop_id.is_none()
                 && crate::channel_turn::channel_of_sender(&message.from_agent).is_some())
             .then(|| message.id.clone()),
+            telegram_card_dm_id: (message.from_agent
+                == crate::agent_message_store::TELEGRAM_CARD_SENDER)
+                .then(|| {
+                    message
+                        .root_chat_conversation_id
+                        .clone()
+                        .unwrap_or_default()
+                }),
             session_id: Some(conv_id.clone()),
             conversation_id: Some(conv_id.clone()),
             run_id: Some(effective_run_id.clone()),
@@ -564,7 +585,8 @@ impl InboxDispatcher {
             return Ok(());
         }
         let channel_request = message.loop_id.is_none()
-            && crate::channel_turn::channel_of_sender(&message.from_agent).is_some();
+            && (crate::channel_turn::channel_of_sender(&message.from_agent).is_some()
+                || message.from_agent == crate::agent_message_store::TELEGRAM_CARD_SENDER);
         if !channel_request {
             self.store.mark_processed(&message.id).await?;
         }
@@ -707,8 +729,9 @@ impl InboxDispatcher {
         let pool = self.turn.conversation.pool();
         for message in &messages {
             // Main's answer to an outside chat goes back to it, like a teammate's (channels.md).
-            let from_channel =
-                crate::channel_turn::channel_of_sender(&message.from_agent).is_some();
+            let from_channel = crate::channel_turn::channel_of_sender(&message.from_agent)
+                .is_some()
+                || message.from_agent == crate::agent_message_store::TELEGRAM_CARD_SENDER;
             if from_channel {
                 self.store
                     .complete_channel_request(

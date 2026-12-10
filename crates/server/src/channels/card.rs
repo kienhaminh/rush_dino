@@ -121,16 +121,23 @@ pub(super) fn build(input: &CardInput<'_>) -> String {
             Attention::Reply => "reply to bot",
             Attention::Ambient => "ambient conversation",
             Attention::Peer => "public message from another seated bot",
+            Attention::CardPress => "a member pressed a button on your message",
         };
         lines.push(format!("- Attention: {label}"));
     }
     if let Some(message) = &input.telegram_group {
-        lines.push(format!(
-            "- Current message id: {}",
-            one_line(message.message_id)
-        ));
-        if let Some(reply_to) = message.reply_to_message_id {
-            lines.push(format!("- Reply to message id: {}", one_line(reply_to)));
+        if input.attention == Some(Attention::CardPress) {
+            if let Some(post) = message.reply_to_message_id {
+                lines.push(format!("- Card message id: {}", one_line(post)));
+            }
+        } else {
+            lines.push(format!(
+                "- Current message id: {}",
+                one_line(message.message_id)
+            ));
+            if let Some(reply_to) = message.reply_to_message_id {
+                lines.push(format!("- Reply to message id: {}", one_line(reply_to)));
+            }
         }
         let id_label = if input.sender_role == "bot" {
             "Sender bot id"

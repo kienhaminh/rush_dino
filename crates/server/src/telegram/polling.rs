@@ -1,3 +1,8 @@
+#[path = "callbacks.rs"]
+mod callbacks;
+#[path = "card_replies.rs"]
+mod card_replies;
+
 use std::{
     sync::{Arc, Weak},
     time::Duration,
@@ -192,7 +197,13 @@ impl TelegramManager {
                 worker_agent_id.clone(),
                 cancel.clone(),
             );
-            tokio::join!(polling, reconciliation, typing);
+            let replies = card_replies::run(
+                ctx.telegram.clone(),
+                ctx.runtime.clone(),
+                worker_agent_id.clone(),
+                cancel.clone(),
+            );
+            tokio::join!(polling, reconciliation, typing, replies);
         });
         workers.insert(agent_id, handle);
     }
@@ -215,7 +226,23 @@ impl TelegramManager {
         update: TelegramUpdate,
     ) -> Result<()> {
         let pool = runtime.pool();
-        if let Some(membership) = &update.my_chat_member {
+        if let Some(callback) = &update.callback_query {
+            // A failed acknowledgement must not cause a delivered click to be replayed.
+            if let Err(error) = tokio::time::timeout(
+                Duration::from_secs(2),
+                self.answer_callback_query(token, &callback.id),
+            )
+            .await
+            {
+                tracing::debug!(
+                    agent_id,
+                    ?error,
+                    "telegram callback acknowledgement timed out"
+                );
+            }
+            self.process_card_callback(ctx, runtime, agent_id, token, callback)
+                .await?;
+        } else if let Some(membership) = &update.my_chat_member {
             if matches!(membership.chat.chat_type.as_str(), "group" | "supergroup") {
                 if let Some(is_present) = membership.new_chat_member.is_present() {
                     let was_present = membership
@@ -603,6 +630,15 @@ async fn run_peer_turn(
             conversation_id,
         )
         .await?;
+    wait_for_assignment(runtime, agent_id, &record.assignment_id, typing).await
+}
+
+async fn wait_for_assignment(
+    runtime: &RuntimeState,
+    agent_id: &str,
+    assignment_id: &str,
+    typing: (Weak<TelegramManager>, String, i64),
+) -> Result<String> {
     let notify = runtime.agent_runtime().inbox_notify();
     let deadline = tokio::time::Instant::now() + Duration::from_secs(120);
     let mut last_action = None::<tokio::time::Instant>;
@@ -616,7 +652,7 @@ async fn run_peer_turn(
              WHERE reply_to_message_id = ?1
              ORDER BY created_at DESC LIMIT 1",
         )
-        .bind(&record.assignment_id)
+        .bind(assignment_id)
         .fetch_optional(runtime.pool().as_ref())
         .await?
         {
@@ -626,7 +662,7 @@ async fn run_peer_turn(
         if let Some((msg_state, failure_reason)) = sqlx::query_as::<_, (String, Option<String>)>(
             "SELECT state, failure_reason FROM agent_messages WHERE id = ?1",
         )
-        .bind(&record.assignment_id)
+        .bind(assignment_id)
         .fetch_optional(runtime.pool().as_ref())
         .await?
         {
@@ -657,11 +693,6 @@ async fn run_peer_turn(
         tokio::select! {
             _ = notified.as_mut() => {}
             _ = tokio::time::sleep(Duration::from_secs(1)) => {}
-            _ = tokio::time::sleep_until(deadline) => {
-                return Ok(format!(
-                    "Assigned to {agent_id} (still running in RushDino)."
-                ));
-            }
         }
     }
 }

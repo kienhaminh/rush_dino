@@ -43,18 +43,25 @@ pub(crate) async fn check_scope(
     tool: &dyn Tool,
     call: &ToolInvocation,
 ) -> Result<(), &'static str> {
-    let Some(channel) = channel_of_context(&call.context) else {
-        return Ok(());
-    };
-    // Only the implementation can declare an action confined to public data or to the
-    // current chat. Connected tools always use the account behind their connector.
-    if !tool.metadata().source.is_external()
-        && tool.action_scope(&call.arguments) == ActionScope::Conversation
-    {
+    let channel = channel_of_context(&call.context);
+    let card_dm = call.context.telegram_card_dm_id.is_some();
+    if channel.is_none() && !card_dm {
         return Ok(());
     }
-    if channel_request_is_from_operator(&call.context, &channel).await {
-        return Ok(());
+    if !tool.metadata().source.is_external() {
+        match tool.action_scope(&call.arguments) {
+            ActionScope::PublicOrCurrentChat => return Ok(()),
+            ActionScope::Conversation if channel.is_some() && !card_dm => return Ok(()),
+            _ => {}
+        }
+    }
+    if card_dm {
+        return Err("Action blocked before execution: a Telegram card selection can only use public data or send to its paired chat.");
+    }
+    if let Some(channel) = channel {
+        if channel_request_is_from_operator(&call.context, &channel).await {
+            return Ok(());
+        }
     }
     Err("Action blocked before execution: this request from an outside chat cannot use private workspace data or a connected account. Use data shared in this chat or ask the account owner.")
 }

@@ -28,6 +28,18 @@ impl TelegramManager {
         media: TelegramMedia,
         caption: &str,
     ) -> std::result::Result<i64, DeliveryError> {
+        self.send_media_with_markup(token, target, media, caption, None)
+            .await
+    }
+
+    pub(super) async fn send_media_with_markup(
+        &self,
+        token: &str,
+        target: TelegramTarget,
+        media: TelegramMedia,
+        caption: &str,
+        markup: Option<&serde_json::Value>,
+    ) -> std::result::Result<i64, DeliveryError> {
         self.check_outgoing_text(caption)?;
         let method = method(media.kind);
         let field = media.kind.as_str();
@@ -43,6 +55,9 @@ impl TelegramManager {
         }
         if media.kind.supports_caption() && !caption.is_empty() {
             body["caption"] = serde_json::json!(caption);
+        }
+        if let Some(markup) = markup {
+            body["reply_markup"] = markup.clone();
         }
         let request = match media.source {
             TelegramMediaSource::Url(value) | TelegramMediaSource::FileId(value) => {
@@ -110,6 +125,7 @@ mod tests {
         caption: &str,
         status: StatusCode,
         response: &'static str,
+        markup: Option<&serde_json::Value>,
     ) -> (String, String, std::result::Result<i64, DeliveryError>) {
         let (tx, rx) = oneshot::channel();
         let tx = std::sync::Arc::new(std::sync::Mutex::new(Some(tx)));
@@ -136,7 +152,7 @@ mod tests {
         );
         *manager.api_base.write().await = format!("http://{addr}");
         let result = manager
-            .send_media(
+            .send_media_with_markup(
                 "test-token",
                 TelegramTarget {
                     chat_id: 42,
@@ -145,6 +161,7 @@ mod tests {
                 },
                 media,
                 caption,
+                markup,
             )
             .await;
         let (path, body) = rx.await.unwrap();
@@ -163,6 +180,7 @@ mod tests {
             "hello",
             StatusCode::OK,
             r#"{"ok":true,"result":{"message_id":123}}"#,
+            Some(&serde_json::json!({"inline_keyboard": [[{"text":"Go", "callback_data":"abc"}]]})),
         )
         .await;
         assert!(path.ends_with("/sendPhoto"));
@@ -171,6 +189,10 @@ mod tests {
         assert_eq!(body["message_thread_id"], 7);
         assert_eq!(body["reply_parameters"]["message_id"], 9);
         assert_eq!(body["caption"], "hello");
+        assert_eq!(
+            body["reply_markup"]["inline_keyboard"][0][0]["callback_data"],
+            "abc"
+        );
         assert_eq!(result.unwrap(), 123);
 
         let media = TelegramMedia {
@@ -185,12 +207,15 @@ mod tests {
             "ignored",
             StatusCode::OK,
             r#"{"ok":true,"result":{}}"#,
+            Some(&serde_json::json!({"inline_keyboard": [[{"text":"Go", "callback_data":"abc"}]]})),
         )
         .await;
         assert!(path.ends_with("/sendVideoNote"));
         assert!(body.contains("name=\"video_note\"; filename=\"note.mp4\""));
         assert!(body.contains("media bytes"));
         assert!(body.contains("name=\"reply_parameters\""));
+        assert!(body.contains("name=\"reply_markup\""));
+        assert!(body.contains(r#""callback_data":"abc""#));
         assert!(!body.contains("name=\"caption\""));
         assert!(matches!(result, Err(DeliveryError::Permanent(_))));
     }
@@ -213,7 +238,7 @@ mod tests {
                 kind: TelegramMediaKind::Document,
                 source: TelegramMediaSource::FileId("id".into()),
             };
-            let (_, _, result) = exchange(media, "", status, response).await;
+            let (_, _, result) = exchange(media, "", status, response, None).await;
             assert_eq!(
                 matches!(result, Err(DeliveryError::Transient { .. })),
                 transient

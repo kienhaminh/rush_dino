@@ -11,7 +11,10 @@ use serde_json::{json, Value};
 use sqlx::{Row, SqlitePool};
 use uuid::Uuid;
 
-use crate::telegram::TelegramMediaSource;
+use crate::telegram::{
+    cards::{Button, Card},
+    TelegramMediaSource, TELEGRAM_MAX_MESSAGE_CHARS,
+};
 use rushdino_agent::{
     caller::Turn, channel_turn::channel_of_context, ActionScope, ToolCategory, ToolContext,
     ToolMetadata, TypedTool,
@@ -45,6 +48,7 @@ impl ChannelSendTool {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn send_paired(
         &self,
         ctx: &ToolContext,
@@ -52,6 +56,7 @@ impl ChannelSendTool {
         bound_dm: Option<&str>,
         attachment: Option<AttachmentArgs>,
         text: &str,
+        card: Option<Card>,
     ) -> Result<String> {
         let adapter = self
             .platforms
@@ -74,6 +79,44 @@ impl ChannelSendTool {
                 "this Telegram conversation is no longer paired".into(),
             ));
         }
+        if let Some(card) = card {
+            let mut tx = self.pool.begin().await?;
+            card.store(&mut tx, bot_id, account, chat, "", None).await?;
+            tx.commit().await?;
+            let result = adapter
+                .deliver_card(
+                    bot_id,
+                    account,
+                    &chat.to_string(),
+                    "",
+                    None,
+                    text,
+                    media,
+                    &card.markup,
+                )
+                .await;
+            return match result {
+                Ok(Some(message_id)) => {
+                    let mut tx = self.pool.begin().await?;
+                    crate::telegram::cards::bind(&mut tx, &card.id, &message_id).await?;
+                    tx.commit().await?;
+                    Ok(
+                        json!({"sent":true, "channelId":"paired_dm", "messageId":message_id})
+                            .to_string(),
+                    )
+                }
+                Ok(None) => Err(AppError::Agent(
+                    "Telegram delivered the card without a message ID; its buttons cannot be bound"
+                        .into(),
+                )),
+                Err(error) => {
+                    crate::telegram::cards::discard(self.pool.as_ref(), &card.id).await?;
+                    Err(AppError::Agent(format!(
+                        "Telegram delivery failed: {error}"
+                    )))
+                }
+            };
+        }
         let chat = chat.to_string();
         let result = match media {
             Some(media) => {
@@ -87,6 +130,7 @@ impl ChannelSendTool {
         Ok(json!({"sent":true, "channelId":"paired_dm", "messageId":result}).to_string())
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn queue_channel(
         &self,
         ctx: &ToolContext,
@@ -94,16 +138,17 @@ impl ChannelSendTool {
         channel_id: &str,
         attachment: Option<AttachmentArgs>,
         text: &str,
+        card: Option<Card>,
     ) -> Result<String> {
-        let seat: Option<(String, String, String)> = sqlx::query_as(
-            "SELECT s.role, c.state, c.platform FROM channel_seats s JOIN channels c ON c.id = s.channel_id \
+        let seat: Option<(String, String, String, String, String)> = sqlx::query_as(
+            "SELECT s.role, c.state, c.platform, c.external_chat_id, c.external_thread_id FROM channel_seats s JOIN channels c ON c.id = s.channel_id \
              WHERE s.channel_id = ?1 AND s.bot_id = ?2",
         )
         .bind(channel_id)
         .bind(bot_id)
         .fetch_optional(self.pool.as_ref())
         .await?;
-        let Some((role, state, platform)) = seat else {
+        let Some((role, state, platform, chat, thread)) = seat else {
             return Err(AppError::Validation(format!(
                 "you hold no seat in channel {channel_id}"
             )));
@@ -118,6 +163,27 @@ impl ChannelSendTool {
                 "channel {channel_id} is {state}; only an active channel takes messages"
             )));
         }
+        let card_account = if card.is_some() {
+            if platform != "telegram" {
+                return Err(AppError::Validation(
+                    "interactive cards are supported only on Telegram".into(),
+                ));
+            }
+            let account = self
+                .platforms
+                .get()
+                .and_then(|p| p.get("telegram"))
+                .and_then(|adapter| adapter.telegram_account_id(bot_id))
+                .ok_or_else(|| {
+                    AppError::Validation("this bot has no connected Telegram account".into())
+                })?;
+            let chat = chat
+                .parse::<i64>()
+                .map_err(|_| AppError::Validation("invalid Telegram chat ID".into()))?;
+            Some((account, chat))
+        } else {
+            None
+        };
         let id = Uuid::new_v4().to_string();
         let now = Utc::now().to_rfc3339();
         let media = match attachment {
@@ -159,6 +225,10 @@ impl ChannelSendTool {
         .await?;
         if let Some(media) = media {
             crate::channels::media::store(&mut tx, &id, media, text).await?;
+        }
+        if let (Some(card), Some((account, chat))) = (card, card_account) {
+            card.store(&mut tx, bot_id, account, chat, &thread, Some(&id))
+                .await?;
         }
         tx.commit().await?;
         self.outbox.notify_one();
@@ -208,6 +278,8 @@ pub struct ChannelSendArgs {
     caption: Option<String>,
     /// Send one native Telegram attachment using exactly one of path, url, or file_id.
     media: Option<AttachmentArgs>,
+    /// Rows of buttons, for example [[{"text":"Yes","value":"yes"},{"text":"No","value":"no"}]] or [[{"text":"Open","url":"https://example.com"}]].
+    buttons: Option<Vec<Vec<Button>>>,
 }
 
 #[async_trait]
@@ -224,7 +296,7 @@ impl TypedTool for ChannelSendTool {
     }
 
     fn action_scope(&self, _args: &Value) -> ActionScope {
-        ActionScope::Conversation
+        ActionScope::PublicOrCurrentChat
     }
 
     fn description(&self) -> &str {
@@ -234,9 +306,13 @@ impl TypedTool for ChannelSendTool {
          workspace file requested by the paired operator. Select the matching media.kind. Photos \
          use PNG or JPEG; videos use MP4. Add caption to include text in the same post. Reusing a \
          Telegram file_id from an outside channel requires the paired operator. \
+         When asking for a decision, propose options and send them as buttons in the same post. \
+         Buttons are arranged in rows, e.g. buttons: [[{\"text\":\"Yes\",\"value\":\"yes\"},{\"text\":\"No\",\"value\":\"no\"}]] \
+         or [[{\"text\":\"Open\",\"url\":\"https://example.com\"}]]. Cards must fit in one Telegram message. \
+         A choice returns to you as a new message, including in the paired DM; link buttons open the URL without a reply. \
          Omit channel_id to send in this Telegram conversation, or call with \
          no arguments to list channels. Use paired_dm for your operator's linked DM. Outside channel \
-         turns can post only in their own channel. If the attachment is your entire Telegram response, \
+         turns can post only in their own channel. If the card or attachment is your entire Telegram response, \
          finish with [NO_REPLY] to avoid an extra text message."
     }
 
@@ -253,10 +329,12 @@ impl TypedTool for ChannelSendTool {
             ));
         }
         let from_channel = channel_of_context(ctx);
-        let bound_dm = ctx
-            .operator_chat_id
-            .as_deref()
-            .filter(|id| id.starts_with("telegram-dm:"));
+        let callback_dm = ctx.telegram_card_dm_id.as_deref();
+        let bound_dm = callback_dm.or_else(|| {
+            ctx.operator_chat_id
+                .as_deref()
+                .filter(|id| id.starts_with("telegram-dm:"))
+        });
         let text = args.text.as_deref().unwrap_or_default().trim();
         let caption = args.caption.as_deref().unwrap_or_default().trim();
         if !caption.is_empty() {
@@ -273,8 +351,24 @@ impl TypedTool for ChannelSendTool {
             && args.text.is_none()
             && args.caption.is_none()
             && args.media.is_none()
+            && args.buttons.is_none()
         {
+            if callback_dm.is_some() {
+                return Err(AppError::Validation(
+                    "a card response can only send to its Telegram DM".into(),
+                ));
+            }
             return self.list(bot_id, from_channel.as_deref()).await;
+        }
+        if callback_dm.is_some()
+            && args
+                .channel_id
+                .as_deref()
+                .is_some_and(|id| id.trim() != "paired_dm")
+        {
+            return Err(AppError::Validation(
+                "a card response can only send to its Telegram DM".into(),
+            ));
         }
         let Some(channel_id) = args
             .channel_id
@@ -299,11 +393,32 @@ impl TypedTool for ChannelSendTool {
                 "text must contain 1 to {MAX_TEXT_CHARS} characters"
             )));
         }
+        let card = match args.buttons {
+            Some(buttons) => {
+                if args.media.is_none() && text.chars().count() > TELEGRAM_MAX_MESSAGE_CHARS {
+                    return Err(AppError::Validation(format!(
+                        "a Telegram card must fit in one message (at most {TELEGRAM_MAX_MESSAGE_CHARS} characters)"
+                    )));
+                }
+                Some(Card::new(buttons, text)?)
+            }
+            None => None,
+        };
+        if callback_dm.is_some()
+            && args
+                .media
+                .as_ref()
+                .is_some_and(|m| m.path.is_some() || m.file_id.is_some())
+        {
+            return Err(AppError::Validation(
+                "a card response cannot send private files or Telegram file IDs".into(),
+            ));
+        }
         if channel_id == "paired_dm" {
-            self.send_paired(ctx, bot_id, bound_dm, args.media, text)
+            self.send_paired(ctx, bot_id, bound_dm, args.media, text, card)
                 .await
         } else {
-            self.queue_channel(ctx, bot_id, channel_id, args.media, text)
+            self.queue_channel(ctx, bot_id, channel_id, args.media, text, card)
                 .await
         }
     }

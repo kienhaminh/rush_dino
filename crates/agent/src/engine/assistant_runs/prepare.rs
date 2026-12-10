@@ -26,7 +26,12 @@ pub(super) fn resolve_turn(
             Turn::Main
         }
         (AdmissionOrigin::DirectOperator, _) => Turn::Agent,
-        (AdmissionOrigin::Untrusted | AdmissionOrigin::ChannelMessage(_), _) => Turn::Agent,
+        (
+            AdmissionOrigin::Untrusted
+            | AdmissionOrigin::TelegramCardSelection
+            | AdmissionOrigin::ChannelMessage(_),
+            _,
+        ) => Turn::Agent,
         (AdmissionOrigin::Background, _) => Turn::Background,
     }
 }

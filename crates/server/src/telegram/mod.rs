@@ -1,5 +1,6 @@
 //! Per-bot Telegram Bot API connection, one-time DM pairing, and background long-polling.
 
+pub(crate) mod cards;
 mod client;
 mod media;
 mod media_types;
@@ -33,7 +34,8 @@ use crate::{
     state::AppState,
 };
 
-use client::{TELEGRAM_API_DEFAULT_BASE, TELEGRAM_MAX_MESSAGE_CHARS};
+use client::TELEGRAM_API_DEFAULT_BASE;
+pub(crate) use client::TELEGRAM_MAX_MESSAGE_CHARS;
 use pairing::{generate_pairing_code, is_unexpired, validate_token_format, PAIRING_TTL_MINUTES};
 
 #[cfg(test)]
@@ -385,8 +387,10 @@ impl ChannelPlatform for TelegramManager {
         format!(
             "Telegram. Text is plain and longer answers split at {} characters. To post a photo or video here, \
              call channel_send with media.kind set to photo or video. Include caption in the same call for \
-             accompanying text, or send media alone. Once that post covers the request, finish with [NO_REPLY].",
-            self.max_message_len()
+             accompanying text, or send media alone. {} Each group member's selection is their own. \
+             Once your post covers the request, finish with [NO_REPLY].",
+            self.max_message_len(),
+            rushdino_agent::reply_surface::TELEGRAM_CHOICE_HINT
         )
     }
 
@@ -447,6 +451,85 @@ impl ChannelPlatform for TelegramManager {
         self.send_media(&token, target, media, caption)
             .await
             .map(|id| Some(id.to_string()))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn deliver_card(
+        &self,
+        bot_id: &str,
+        expected_account: u64,
+        chat_id: &str,
+        thread_id: &str,
+        reply_to: Option<&str>,
+        text: &str,
+        media: Option<TelegramMedia>,
+        markup: &serde_json::Value,
+    ) -> std::result::Result<Option<String>, DeliveryError> {
+        self.check_outgoing_text(text)?;
+        self.check_outgoing_text(&markup.to_string())?;
+        if !markup.is_object() {
+            return Err(DeliveryError::Permanent(
+                "invalid Telegram reply markup".into(),
+            ));
+        }
+        let limit = if media.is_some() {
+            1024
+        } else {
+            TELEGRAM_MAX_MESSAGE_CHARS
+        };
+        if text.chars().count() > limit || (media.is_none() && text.trim().is_empty()) {
+            return Err(DeliveryError::Permanent(
+                "invalid Telegram card text length".into(),
+            ));
+        }
+        if media
+            .as_ref()
+            .is_some_and(|item| !item.kind.supports_caption() && !text.is_empty())
+        {
+            return Err(DeliveryError::Permanent(
+                "this Telegram media does not support a caption".into(),
+            ));
+        }
+        let token = self
+            .get_bot_token(bot_id)
+            .map_err(|_| DeliveryError::Permanent("could not load Telegram credentials".into()))?
+            .ok_or_else(|| {
+                DeliveryError::Permanent(format!("bot '{bot_id}' has no Telegram account"))
+            })?;
+        let token_account = token
+            .split_once(':')
+            .and_then(|(id, _)| id.parse::<u64>().ok());
+        if token_account != Some(expected_account) {
+            return Err(DeliveryError::Permanent(
+                "the Telegram account changed before card delivery".into(),
+            ));
+        }
+        let chat_id = chat_id
+            .parse::<i64>()
+            .ok()
+            .filter(|id| *id != 0)
+            .ok_or_else(|| DeliveryError::Permanent("invalid Telegram chat id".into()))?;
+        let target = client::TelegramTarget {
+            chat_id,
+            thread_id: thread_id.parse::<i64>().ok(),
+            reply_to: reply_to.and_then(|id| id.parse::<i64>().ok()),
+        };
+        let id = match media {
+            Some(media) => {
+                self.send_media_with_markup(&token, target, media, text, Some(markup))
+                    .await?
+            }
+            None => {
+                self.send_message(&token, target, target.reply_to, text, Some(markup))
+                    .await?
+            }
+        };
+        if id <= 0 {
+            return Err(DeliveryError::Permanent(
+                "Telegram card response had no valid message id.".into(),
+            ));
+        }
+        Ok(Some(id.to_string()))
     }
 
     fn telegram_account_id(&self, bot_id: &str) -> Option<u64> {

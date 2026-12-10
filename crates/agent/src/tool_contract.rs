@@ -176,6 +176,9 @@ pub struct ToolInvocation {
 /// their own resource binding, e.g. the current Telegram destination or a public URL.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ActionScope {
+    /// Restricted to public data or to the current chat, including a paired DM.
+    PublicOrCurrentChat,
+    /// Confined by the external channel's execution context (seat, channel or turn workspace).
     Conversation,
     Workspace,
 }
