@@ -1,6 +1,7 @@
-//! Settings › General › Move data: the dialog that replaces one server's data with another's.
-//! It picks the two servers, what happens to the source and to each linked Space, then follows
-//! the move (`client::state_transfer`) and reports what arrived and what is left to do.
+//! Settings › General › Move data: the dialog that moves one server's data to another, in place
+//! of the target's data or merged into it. It picks the two servers, the mode, what happens to
+//! the source and to each linked Space, then follows the move (`client::state_transfer`) and
+//! reports what arrived and what is left to do.
 
 use std::collections::{BTreeMap, HashMap};
 use std::time::Duration;
@@ -48,6 +49,9 @@ pub(crate) struct MoveData {
     /// The source stops its outside work and the target runs it (the default), rather than
     /// both running.
     pub hand_over: bool,
+    /// The target keeps its data and adds what it lacks, rather than taking the source's data
+    /// in its place.
+    pub merge: bool,
     pub skip_traces: bool,
     pub leave_secrets: bool,
     /// The source's linked Spaces: `None` while they load.
@@ -141,14 +145,19 @@ pub(crate) fn mid(name: &str) -> String {
     }
 }
 
-fn step_label(step: Step, source: &str, target: &str, hand_over: bool) -> String {
+fn step_label(step: Step, data: &MoveData) -> String {
+    let (source, target) = (&data.source().name, &data.target().name);
     let (source, target_mid) = (mid(source), mid(target));
+    let hand_over = data.hand_over;
     match step {
         Step::Checking => "Check both servers".to_owned(),
         Step::Packing if hand_over => format!("Pause the work on {source} and pack its data"),
         Step::Packing => format!("Pack the data on {source}"),
         Step::Downloading => "Fetch the packed data".to_owned(),
         Step::Sending => format!("Send it to {target_mid}"),
+        Step::Applying if data.merge => {
+            format!("{target} backs up its data, merges the new data in and restarts")
+        }
         Step::Applying => format!("{target} backs up its data, applies the new data and restarts"),
         Step::HandingOver => format!("Finish the hand-over on {source}"),
     }
@@ -186,6 +195,7 @@ impl SettingsView {
             from,
             to,
             hand_over: true,
+            merge: false,
             skip_traces: false,
             leave_secrets: false,
             linked: None,
@@ -314,6 +324,7 @@ impl SettingsView {
             traces: !data.skip_traces,
             hand_over,
             linked: data.linked_modes.clone(),
+            merge: data.merge,
         };
         let mut opened = std::mem::take(&mut data.opened);
         let state = self.app_state.read(cx);
@@ -700,16 +711,23 @@ fn render_choices(data: &MoveData, rush: &RushTheme, cx: &mut Context<SettingsVi
     let (source_mid, target_mid) = (mid(&source), mid(&target));
     let settings = cx.entity();
 
-    let after = if data.hand_over {
-        format!(
+    let after = match (data.hand_over, data.merge) {
+        (true, false) => format!(
             "Telegram, routines and scheduled Dreaming stop on {source_mid} and run on {target_mid}. \
              The OpenAI and Anthropic sign-ins move too."
-        )
-    } else {
-        format!(
+        ),
+        (true, true) => format!(
+            "Telegram, routines and scheduled Dreaming stop on {source_mid} and run on {target_mid}. \
+             The OpenAI and Anthropic sign-ins move too where {target_mid} has none."
+        ),
+        (false, false) => format!(
             "{source} keeps running. On {target_mid}, Telegram and routines start off, and the \
              OpenAI and Anthropic sign-ins stay on {source_mid}."
-        )
+        ),
+        (false, true) => format!(
+            "{source} keeps running. The Telegram chats and routines it adds start off on \
+             {target_mid}, and the OpenAI and Anthropic sign-ins stay on {source_mid}."
+        ),
     };
     let after_control = segmented_control(
         "move-data-after",
@@ -728,6 +746,31 @@ fn render_choices(data: &MoveData, rush: &RushTheme, cx: &mut Context<SettingsVi
             }
         },
     );
+    let mode = if data.merge {
+        format!(
+            "{target} keeps everything it has and adds what it lacks. Where both have the same \
+             thing, {target_mid}'s stays."
+        )
+    } else {
+        format!("{target} backs up its own data, then takes {source_mid}'s in its place.")
+    };
+    let mode_control = segmented_control(
+        "move-data-mode",
+        &[(false, "Replace"), (true, "Merge")],
+        data.merge,
+        rush,
+        {
+            let settings = settings.clone();
+            move |merge, _, cx| {
+                settings.update(cx, |this, cx| {
+                    if let Some(data) = this.move_data.as_mut() {
+                        data.merge = merge;
+                    }
+                    cx.notify();
+                });
+            }
+        },
+    );
     let servers = grouped_list(
         [
             dialog_row(
@@ -738,8 +781,14 @@ fn render_choices(data: &MoveData, rush: &RushTheme, cx: &mut Context<SettingsVi
             ),
             dialog_row(
                 "To",
-                vec![(format!("{target} backs up its own data first."), false)],
+                Vec::new(),
                 vec![server_picker("move-data-to", data, false, cx)],
+                rush,
+            ),
+            dialog_row(
+                format!("Data on {target_mid}"),
+                vec![(mode, false)],
+                vec![mode_control],
                 rush,
             ),
             dialog_row(
@@ -937,18 +986,25 @@ fn render_choices_footer(data: &MoveData, cx: &mut Context<SettingsView>) -> Any
                 .label("Cancel")
                 .on_click(cx.listener(|this, _, _, cx| this.close_move_data(cx))),
         )
-        .child(
-            destructive_button("move-data-start")
-                .label(format!("Replace data on {target}"))
+        .child({
+            let start = if data.merge {
+                main_button("move-data-start").label(format!("Merge into {target}"))
+            } else {
+                destructive_button("move-data-start").label(format!("Replace data on {target}"))
+            };
+            start
                 .disabled(data.linked.is_none() || data.from == data.to)
-                .on_click(cx.listener(|this, _, _, cx| this.start_move(cx))),
-        )
+                .on_click(cx.listener(|this, _, _, cx| this.start_move(cx)))
+        })
         .into_any_element()
 }
 
+/// The dialog's main action. Only one shows at a time: start a merge, or close the report.
+fn main_button(id: &'static str) -> gpui_component::button::Button {
+    primary_button(id)
+}
+
 fn render_progress(data: &MoveData, progress: &Progress, rush: &RushTheme) -> AnyElement {
-    let source = &data.source().name;
-    let target = &data.target().name;
     let rows = steps(data.hand_over).into_iter().map(|step| {
         let tone = match step.cmp(&progress.step) {
             std::cmp::Ordering::Less => DotTone::Ok,
@@ -977,7 +1033,7 @@ fn render_progress(data: &MoveData, progress: &Progress, rush: &RushTheme) -> An
                     } else {
                         rush.text
                     })
-                    .child(step_label(step, source, target, data.hand_over)),
+                    .child(step_label(step, data)),
             )
             .when_some(detail, |this, detail| {
                 this.child(
@@ -1003,13 +1059,24 @@ fn render_report(
     let target = &data.target().name;
     let source = &data.source().name;
     let connected_to_target = view.app_state.read(cx).is_connected_to(data.target());
-    let headline = if data.hand_over {
-        format!("{target} has the data and the work now.")
-    } else {
-        format!("{target} has a copy of the data. {source} keeps running.")
+    let headline = match (data.merge, data.hand_over) {
+        (true, true) => {
+            format!("{source}'s data is merged into {target}, which runs the work now.")
+        }
+        (true, false) => {
+            format!("{source}'s data is merged into {target}. {source} keeps running.")
+        }
+        (false, true) => format!("{target} has the data and the work now."),
+        (false, false) => format!("{target} has a copy of the data. {source} keeps running."),
     };
     let target = &mid(target);
-    let mut lines = vec![(summary_line(&report.manifest, report.bytes), false)];
+    // A merge's notes say what it added and what stayed; the bundle's own counts would read as
+    // what arrived.
+    let mut lines = vec![if data.merge {
+        (format!("{} sent", human_size(report.bytes)), false)
+    } else {
+        (summary_line(&report.manifest, report.bytes), false)
+    }];
     lines.extend(report.notes.iter().map(|note| (note.clone(), false)));
     if data.hand_over && connected_to_target {
         lines.push((format!("This desktop now uses {target}."), false));
@@ -1019,7 +1086,16 @@ fn render_report(
         .gap_4()
         .child(note_line(&headline, false, rush))
         .child(grouped_list(
-            [dialog_row("What moved", lines, Vec::new(), rush)],
+            [dialog_row(
+                if data.merge {
+                    "What merged"
+                } else {
+                    "What moved"
+                },
+                lines,
+                Vec::new(),
+                rush,
+            )],
             rush,
         ))
         .when(!report.next_steps.is_empty(), |this| {
@@ -1057,7 +1133,7 @@ fn render_report_footer(
             )
         })
         .child(
-            primary_button("move-data-done")
+            main_button("move-data-done")
                 .label("Done")
                 .on_click(cx.listener(|this, _, _, cx| this.close_move_data(cx))),
         )
@@ -1119,6 +1195,7 @@ pub(super) fn from_fixture(fixture: super::snapshot::MoveDataFixture) -> MoveDat
         from: 0,
         to: 1,
         hand_over: fixture.hand_over,
+        merge: fixture.merge,
         skip_traces: false,
         leave_secrets: false,
         linked_load: 0,

@@ -697,6 +697,16 @@ fn scenes() -> Vec<Scene> {
         scene("settings_general", setup_settings_general, true),
         scene("settings_move_data", setup_settings_move_data, false),
         scene(
+            "settings_move_data_merge",
+            setup_settings_move_data_merge,
+            false,
+        ),
+        scene(
+            "settings_move_data_merge_done",
+            setup_settings_move_data_merge_done,
+            false,
+        ),
+        scene(
             "settings_move_data_running",
             setup_settings_move_data_running,
             false,
@@ -2118,7 +2128,7 @@ fn move_servers(state: &mut AppState) -> Vec<TransferServer> {
     state.transfer_servers()
 }
 
-fn move_fixture(state: &mut AppState, hand_over: bool, shown: MoveDataShown) {
+fn move_fixture(state: &mut AppState, hand_over: bool, merge: bool, shown: MoveDataShown) {
     let servers = move_servers(state);
     let linked = serde_json::from_value(json!([
         {
@@ -2144,6 +2154,7 @@ fn move_fixture(state: &mut AppState, hand_over: bool, shown: MoveDataShown) {
             servers,
             linked,
             hand_over,
+            merge,
             shown,
         }),
         ..Default::default()
@@ -2151,13 +2162,18 @@ fn move_fixture(state: &mut AppState, hand_over: bool, shown: MoveDataShown) {
 }
 
 fn setup_settings_move_data(state: &mut AppState) {
-    move_fixture(state, true, MoveDataShown::Choosing);
+    move_fixture(state, true, false, MoveDataShown::Choosing);
+}
+
+fn setup_settings_move_data_merge(state: &mut AppState) {
+    move_fixture(state, true, true, MoveDataShown::Choosing);
 }
 
 fn setup_settings_move_data_running(state: &mut AppState) {
     move_fixture(
         state,
         true,
+        false,
         MoveDataShown::Running(Progress {
             step: Step::Sending,
             done: 312 * 1024 * 1024,
@@ -2169,6 +2185,7 @@ fn setup_settings_move_data_running(state: &mut AppState) {
 fn setup_settings_move_data_done(state: &mut AppState) {
     move_fixture(
         state,
+        false,
         false,
         MoveDataShown::Done(MoveReport {
             manifest: Manifest {
@@ -2200,11 +2217,37 @@ fn setup_settings_move_data_failed(state: &mut AppState) {
     move_fixture(
         state,
         true,
+        false,
         MoveDataShown::Failed(MoveFailure {
             message: "Railway Studio runs an older RushDino than This computer (v0.2.0, This \
                       computer runs v0.2.1). Update Railway Studio, then try again."
                 .to_owned(),
             resumed: Some(true),
+        }),
+    );
+}
+
+fn setup_settings_move_data_merge_done(state: &mut AppState) {
+    move_fixture(
+        state,
+        true,
+        true,
+        MoveDataShown::Done(MoveReport {
+            manifest: Manifest::default(),
+            bytes: 820 * 1024 * 1024,
+            notes: vec![
+                "Added 2 bots, 37 chats, 4,210 messages, 812 Memory records, 3 Spaces and 1 \
+                 routine."
+                    .to_owned(),
+                "Kept this server's version of what both had (the same id or the same \
+                 content): 4 bots, 12 chats and 96 Memory records."
+                    .to_owned(),
+                "Added 214 files and kept this server's copy of 18 files both had.".to_owned(),
+                "Filled in settings this server lacked: agent.default_model and profiles \
+                 \"openrouter\"."
+                    .to_owned(),
+            ],
+            next_steps: Vec::new(),
         }),
     );
 }

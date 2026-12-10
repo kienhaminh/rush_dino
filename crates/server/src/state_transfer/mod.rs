@@ -1,8 +1,9 @@
 //! Moving one server's state to another (docs/features/operations.md, "Moving state between
 //! servers"). An export writes an encrypted bundle of the database, the runtime home's carried
 //! folders, the portable settings and, unless left out, the secrets. An import checks and stages
-//! a bundle; the server applies it when it next starts, after setting the state it replaces
-//! aside, so `rushdino state undo` can bring that back. The receiving server keeps its identity
+//! a bundle; the server applies it when it next starts, replacing its state or merging the
+//! bundle into it, after setting the state it changes aside, so `rushdino state undo` can bring
+//! that back. The receiving server keeps its identity
 //! (API secret, paired desktops, connect codes, Tailscale and update state).
 
 mod bundle;
@@ -12,6 +13,8 @@ mod hand_over;
 mod import;
 mod jobs;
 mod linked;
+mod merge;
+mod merge_home;
 
 use std::{
     collections::BTreeMap,
@@ -26,7 +29,7 @@ pub(crate) use hand_over::{complete_hand_over, pause_hand_over, resume_hand_over
 pub use hand_over::{current as current_hand_over, HandOver, HandOverState};
 pub use import::{
     apply_pending, inspect, is_pending, last_result, needs_passphrase, stage_import, stage_undo,
-    ApplyOutcome, LastResult, StagedImport,
+    ApplyOutcome, ImportMode, ImportTarget, LastResult, StagedImport,
 };
 pub(crate) use jobs::TransferJobs;
 pub use jobs::{Job, JobStatus};
