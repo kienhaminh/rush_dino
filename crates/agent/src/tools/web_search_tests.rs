@@ -28,6 +28,64 @@ async fn spawn_server(app: Router) -> (String, tokio::task::JoinHandle<()>) {
 }
 
 #[tokio::test]
+async fn search_attributes_only_dispatched_requests_to_the_bot() {
+    use crate::tracing::{context::TraceContext, scope, store::TraceStore};
+
+    let home = tempfile::tempdir().unwrap();
+    let pool = Arc::new(
+        rushdino_common::test_db::file_pool(&home.path().join("data.db"))
+            .await
+            .unwrap(),
+    );
+    sqlx::query("INSERT INTO bots (id) VALUES ('scout')")
+        .execute(pool.as_ref())
+        .await
+        .unwrap();
+    let account: String = sqlx::query_scalar("SELECT account_id FROM bots WHERE id='scout'")
+        .fetch_one(pool.as_ref())
+        .await
+        .unwrap();
+    let trace = TraceContext::new(
+        TraceStore::new(pool.clone(), vec![], 2000, 32),
+        "trace",
+        None,
+        "openai",
+        "test",
+        "oauth",
+        None,
+    );
+    trace.bind_bot_account("scout", &account);
+    let app = Router::new().route("/", get(|| async { r#"{"results":[]}"# }));
+    let (base, server) = spawn_server(app).await;
+    let unconfigured = WebSearchTool::new(base.clone(), None);
+    assert!(
+        scope::within(Some(&trace), unconfigured.execute(json!({"query": "test"})))
+            .await
+            .is_err()
+    );
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM trace_bot_services")
+        .fetch_one(pool.as_ref())
+        .await
+        .unwrap();
+    assert_eq!(count, 0);
+
+    let tool = WebSearchTool::new(base, Some("test-key".into()))
+        .with_allowed_hosts(vec!["127.0.0.1".into()])
+        .with_min_interval(Duration::ZERO);
+    scope::within(Some(&trace), tool.execute(json!({"query": "test"})))
+        .await
+        .unwrap();
+    let rows: Vec<(String, String)> = sqlx::query_as(
+        "SELECT account_id, service_key FROM trace_bot_services WHERE trace_id='trace'",
+    )
+    .fetch_all(pool.as_ref())
+    .await
+    .unwrap();
+    assert_eq!(rows, vec![(account, "service:tinyfish".into())]);
+    server.abort();
+}
+
+#[tokio::test]
 async fn web_search_rejects_oversized_streaming_response_before_json_parse() {
     let app = Router::new().route(
         "/search",

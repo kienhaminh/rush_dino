@@ -1,4 +1,4 @@
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
 
 use chrono::Utc;
@@ -76,6 +76,7 @@ pub struct TraceContext {
     pub model: String,
     pub auth_method: String,
     pub attribution: Attribution,
+    bot_account: OnceLock<(String, String)>,
     parent: Option<Arc<TraceContext>>,
     started: Instant,
     failed_child: Mutex<Option<(String, Option<FailureClass>)>>,
@@ -167,6 +168,19 @@ impl TraceContext {
         start: SpanStart<'_>,
     ) -> Arc<Self> {
         let span_id = start.span_id.unwrap_or_else(|| Uuid::new_v4().to_string());
+        let inherited_bot = parent.as_ref().and_then(|parent| {
+            let (bot_id, account_id) = parent.bot_account()?;
+            if start
+                .attribution
+                .agent_id
+                .as_deref()
+                .is_none_or(|id| id == bot_id)
+            {
+                Some((bot_id.to_owned(), account_id.to_owned()))
+            } else {
+                None
+            }
+        });
         let attribution = inherited.overlay(start.attribution);
         let kind = start.kind;
         let record = SpanRecord {
@@ -197,6 +211,10 @@ impl TraceContext {
             ended_at: None,
         };
         store.record(record);
+        let bot_account = OnceLock::new();
+        if let Some(account) = inherited_bot {
+            let _ = bot_account.set(account);
+        }
         Arc::new(Self {
             trace_id,
             span_id,
@@ -210,7 +228,46 @@ impl TraceContext {
             failed_child: Mutex::new(None),
             attributes: Mutex::default(),
             attribution,
+            bot_account,
         })
+    }
+
+    /// Bind the bot lifetime captured when this run was admitted.
+    pub fn bind_bot_account(&self, bot_id: &str, account_id: &str) {
+        let _ = self
+            .bot_account
+            .set((bot_id.to_owned(), account_id.to_owned()));
+    }
+
+    pub fn bot_account(&self) -> Option<(&str, &str)> {
+        self.bot_account
+            .get()
+            .map(|(bot, account)| (bot.as_str(), account.as_str()))
+    }
+
+    /// Record service use against the captured bot lifetime, without failing the run.
+    pub async fn record_bot_service(&self, service_key: &str) {
+        let Some((_, account_id)) = self.bot_account() else {
+            return;
+        };
+        let result = async {
+            let identity = rushdino_common::bot_service_identity::resolve_for_account(
+                self.store.pool(),
+                account_id,
+                service_key,
+            )
+            .await?;
+            rushdino_common::bot_service_identity::record_trace(
+                self.store.pool(),
+                &self.trace_id,
+                &identity,
+            )
+            .await
+        }
+        .await;
+        if let Err(error) = result {
+            tracing::warn!(%error, "trace bot service attribution failed");
+        }
     }
 
     fn leaf(&self, kind: SpanKind, name: &str, status: SpanStatus) -> SpanRecord {
@@ -481,3 +538,7 @@ pub fn excerpt_of_messages(
     }
     out
 }
+
+#[cfg(test)]
+#[path = "service_identity_tests.rs"]
+mod service_identity_tests;

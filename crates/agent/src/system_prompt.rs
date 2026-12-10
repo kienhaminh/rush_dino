@@ -46,7 +46,7 @@ fn build_core_rules_section(has_message_agent: bool, has_send_user: bool) -> Vec
         "- Never expose credentials or bypass runtime guardrails or folder refusals.".to_owned(),
         pivot_line,
         "- Self-manage your working rules and notes using `memory` (`read_self`, `update_self_notes`, `update_self_rules`) as you learn workspace conventions or lessons.".to_owned(),
-        "- User messages include a `[sent <timestamp> | <timezone>]` header from the machine's clock; use the latest timestamp as the current date and time.".to_owned(),
+        "- The runtime stamps user messages with the local time, timezone and request ID. Use the latest timestamp as the current date and time. The ID identifies the request you are handling.".to_owned(),
     ];
     if has_message_agent {
         lines.push(

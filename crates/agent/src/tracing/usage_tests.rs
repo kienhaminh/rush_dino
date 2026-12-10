@@ -168,3 +168,40 @@ async fn retained_boundary_spans_do_not_double_count_with_their_rollup() {
     assert_eq!(buckets[0].calls, 1);
     assert_eq!((buckets[0].ttft_sum, buckets[0].ttft_count), (250, 1));
 }
+
+#[tokio::test]
+async fn retention_removes_old_orphans_but_preserves_pinned_and_recent_associations() {
+    let pool = test_pool().await;
+    sqlx::query("INSERT INTO bot_service_identities(account_id,service_key,service_identity_id) VALUES('a','telegram','tg-a')").execute(&pool).await.unwrap();
+    for (id, created_at) in [
+        ("purged", "2026-11-06"),
+        ("pinned", "2026-11-06"),
+        ("queued", "2026-11-10"),
+        ("dropped", "2026-11-06"),
+    ] {
+        sqlx::query("INSERT INTO trace_bot_services(trace_id,account_id,service_key,service_identity_id,created_at) VALUES(?,'a','telegram','tg-a',?)").bind(id).bind(created_at).execute(&pool).await.unwrap();
+    }
+    add_call(&pool, "purged", "2026-11-06T12:00:00Z", None, false).await;
+    add_call(&pool, "pinned", "2026-11-06T12:00:00Z", None, true).await;
+    retention::run(&pool, 1, instant("2026-11-10T00:00:00Z"))
+        .await
+        .unwrap();
+    let remaining: Vec<String> =
+        sqlx::query_scalar("SELECT trace_id FROM trace_bot_services ORDER BY trace_id")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(remaining, ["pinned", "queued"]);
+
+    let empty_pool = test_pool().await;
+    sqlx::query("INSERT INTO bot_service_identities(account_id,service_key,service_identity_id) VALUES('a','telegram','tg-a')").execute(&empty_pool).await.unwrap();
+    sqlx::query("INSERT INTO trace_bot_services(trace_id,account_id,service_key,service_identity_id,created_at) VALUES('dropped','a','telegram','tg-a','2026-11-06')").execute(&empty_pool).await.unwrap();
+    retention::run(&empty_pool, 1, instant("2026-11-10T00:00:00Z"))
+        .await
+        .unwrap();
+    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM trace_bot_services")
+        .fetch_one(&empty_pool)
+        .await
+        .unwrap();
+    assert_eq!(count, 0, "orphan cleanup does not depend on a rollup");
+}

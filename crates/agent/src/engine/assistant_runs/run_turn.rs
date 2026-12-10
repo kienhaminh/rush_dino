@@ -55,14 +55,19 @@ impl AgentEngine {
             .and_then(|snapshot| snapshot.trace_id)
             .unwrap_or_else(|| Uuid::new_v4().to_string());
         timing::bind_trace(&turn_trace_id);
-        let trace = crate::tracing::TraceContext::new(
+        let trace = crate::tracing::TraceContext::root(
             self.tracer.clone(),
             turn_trace_id,
-            Some(conversation_id.to_owned()),
-            identity.provider.clone(),
-            identity.model.clone(),
-            identity.auth_method.clone(),
-            Some(user_input),
+            identity.clone(),
+            crate::tracing::SpanStart {
+                input_excerpt: Some(user_input),
+                attribution: crate::tracing::Attribution {
+                    conversation_id: Some(conversation_id.to_owned()),
+                    agent_id: Some("main".into()),
+                    ..Default::default()
+                },
+                ..crate::tracing::SpanStart::new(crate::tracing::SpanKind::Request, "request")
+            },
         );
         setup.finish();
         let prepare = Stage::new("prepare", "context");

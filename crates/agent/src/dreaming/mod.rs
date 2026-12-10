@@ -5,6 +5,8 @@
 mod checks;
 mod comprehend;
 mod consolidate;
+pub(crate) mod experience;
+mod experience_sources;
 mod gather;
 pub mod golden_eval;
 pub(crate) mod idle_gate;
@@ -115,7 +117,11 @@ impl Dreamer {
         let checkpoint = runs::checkpoint(&self.pool).await?;
         let latest = latest(&self.pool).await?;
         let runtime = self.background.runtime().await;
-        let has_work = latest.is_beyond(&checkpoint)
+        let experience_pending = experience_sources::has_pending(&self.pool).await?;
+        let experience_ready =
+            settings.max_operations > 0 && settings.token_budget / 2 >= experience::RESERVE;
+        let has_work = (experience_pending && experience_ready)
+            || latest.is_beyond(&checkpoint)
             || skill_proposals::has_ready(
                 &self.pool,
                 &self.home,
@@ -129,7 +135,11 @@ impl Dreamer {
         if !has_work {
             return Ok((
                 DreamStatus::Skipped,
-                Some("nothing new since the checkpoint".to_owned()),
+                Some(if experience_pending && !experience_ready {
+                    "personal experience waits for a larger token or operation budget".to_owned()
+                } else {
+                    "nothing new since the checkpoint".to_owned()
+                }),
             ));
         }
         if let Err(err) = self.safety.check_spend_budget().await {
@@ -149,15 +159,38 @@ impl Dreamer {
             },
         );
         runs::set_trace(&self.pool, id, &trace.trace_id).await?;
-        let gatherer = Gatherer {
-            pool: &self.pool,
-            jev: self.jev.as_deref(),
-            provider: &runtime.provider,
-            model: &runtime.model,
-            dream_id: id,
-            token_budget: settings.token_budget,
-        };
         let outcome: Result<Outcome> = scope::within(Some(&trace), async {
+            match (experience::Distiller {
+                pool: &self.pool,
+                provider: &runtime.provider,
+                model: &runtime.model,
+                dream_id: id,
+                budget: settings.token_budget / 2,
+                max_operations: settings.max_operations,
+            })
+            .run()
+            .await
+            {
+                Ok(count) => tracing::debug!(
+                    dream = id,
+                    reviewed = count,
+                    "personal experience stage finished"
+                ),
+                Err(error) => tracing::warn!(dream = id, %error, "experience stage failed"),
+            }
+            let spent = u64::try_from(runs::get(&self.pool, id).await?.tokens).unwrap_or(0);
+            let remaining = settings.token_budget.saturating_sub(spent);
+            if remaining == 0 {
+                return Ok(over_budget());
+            }
+            let gatherer = Gatherer {
+                pool: &self.pool,
+                jev: self.jev.as_deref(),
+                provider: &runtime.provider,
+                model: &runtime.model,
+                dream_id: id,
+                token_budget: remaining,
+            };
             match gatherer.run(checkpoint).await? {
                 Gathered::Deferred(reason) => return Ok((DreamStatus::Deferred, Some(reason))),
                 Gathered::OverBudget => return Ok(over_budget()),

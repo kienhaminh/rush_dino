@@ -105,22 +105,27 @@ impl InboxDispatcher {
                     .is_some_and(|id| crate::operator_chat::is_dm(agent_name, id)));
 
         // Run independent pre-TTFT DB lookups & conversation setup concurrently.
-        let (folder_res, guidance_res, pins, self_notes, recent_task_log, prior_res, other_channel) = tokio::join!(
+        let (folder_res, private_memory, recent_task_log, prior_res, other_channel) = tokio::join!(
             crate::mission_folders::folder_for(pool.as_ref(), message.mission_id.as_deref(),),
-            crate::dreaming::records::agent_guidance_section(pool.as_ref(), agent_name, true,),
             async {
                 if from_channel {
-                    None
-                } else {
-                    crate::pinned_instructions::PinnedInstructions::new(
-                        pool.clone(),
-                        self.turn.config.pinned_instructions_max_chars,
-                    )
-                    .brief()
-                    .await
+                    return Ok::<_, AppError>((String::new(), None, None));
                 }
+                let pins = crate::pinned_instructions::PinnedInstructions::new(
+                    pool.clone(),
+                    self.turn.config.pinned_instructions_max_chars,
+                );
+                let (guidance, pins, notes) = tokio::join!(
+                    crate::dreaming::records::agent_guidance_section(
+                        pool.as_ref(),
+                        agent_name,
+                        true
+                    ),
+                    pins.brief(),
+                    self.task_memory.load_bot_memory(agent_name),
+                );
+                Ok((guidance?, pins, notes))
             },
-            self.task_memory.load_bot_memory(agent_name),
             async {
                 // The general task log includes private message excerpts from other chats.
                 if paired_dm || from_channel {
@@ -158,7 +163,7 @@ impl InboxDispatcher {
             ),
             ..child_config
         };
-        let agent_guidance = guidance_res?;
+        let (agent_guidance, pins, self_notes) = private_memory?;
         let mut prior_history = prior_res?;
         prior_history.extend(other_channel?);
 
@@ -373,13 +378,41 @@ impl InboxDispatcher {
             .await?;
 
         let pool_arc = self.turn.conversation.pool();
-        let recall_hint = build_recall_hint(
-            pool_arc.as_ref(),
-            agent_name,
-            message.mission_id.as_deref(),
-            &user_content,
-        )
-        .await;
+        use crate::bot_identity::TurnService;
+        let service = if let Some(channel_id) =
+            crate::channel_turn::channel_of_sender(&message.from_agent)
+                .or_else(|| crate::channel_turn::channel_of_conversation(&conv_id))
+        {
+            TurnService::Channel(channel_id)
+        } else if paired_dm {
+            TurnService::TelegramDm
+        } else if operator_chat_id.is_some() {
+            TurnService::Desktop
+        } else {
+            TurnService::Internal
+        };
+        let (personal, recall_hint) = tokio::join!(
+            crate::engine::turn_pipeline::add_personal_context(
+                &pool_arc,
+                agent_name,
+                service,
+                &mut system_msg,
+                &mut prior_history
+            ),
+            async {
+                if from_channel {
+                    return None;
+                }
+                build_recall_hint(
+                    pool_arc.as_ref(),
+                    agent_name,
+                    message.mission_id.as_deref(),
+                    &user_content,
+                )
+                .await
+            },
+        );
+        let service_identity = personal?;
         let (messages, opening) =
             assemble_turn_messages(system_msg, prior_history, recall_hint, user_msg);
 
@@ -426,6 +459,7 @@ impl InboxDispatcher {
             },
             ..SpanStart::new(SpanKind::Request, &span_name)
         });
+        crate::bot_identity::bind_turn(&trace, agent_name, &service_identity, &message.id).await;
 
         let (tracked_run_id, event_tx, forwarder) = if let Some(runtime) = self.runtime.as_ref() {
             let run_id = Uuid::new_v4().to_string();

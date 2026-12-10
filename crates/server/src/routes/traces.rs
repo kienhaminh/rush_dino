@@ -15,6 +15,8 @@ pub struct TraceListParams {
     pub status: Option<String>,
     pub conversation_id: Option<String>,
     pub agent_id: Option<String>,
+    pub service_identity_id: Option<String>,
+    pub service_key: Option<String>,
     pub from: Option<String>,
     pub to: Option<String>,
     pub limit: Option<i64>,
@@ -34,6 +36,7 @@ pub struct TraceListResponse {
 #[serde(rename_all = "camelCase")]
 pub struct TraceDetailResponse {
     pub trace_id: String,
+    pub bot_services: Vec<rushdino_common::bot_service_identity::BotServiceIdentity>,
     pub root: Option<TreeNode>,
     pub spans: Vec<rushdino_agent::tracing::SpanDto>,
 }
@@ -50,6 +53,8 @@ pub async fn list_traces(
             status: params.status,
             conversation_id: params.conversation_id,
             agent_id: params.agent_id,
+            service_identity_id: params.service_identity_id,
+            service_key: params.service_key,
             from: params.from,
             to: params.to,
             limit,
@@ -73,9 +78,12 @@ pub async fn get_trace(
     if spans.is_empty() {
         return Err(AppError::NotFound(format!("trace {trace_id} not found")));
     }
+    let bot_services =
+        rushdino_agent::tracing::query::get_bot_services(state.pool().as_ref(), &trace_id).await?;
     let root = build_tree(spans.clone());
     Ok(Json(TraceDetailResponse {
         trace_id,
+        bot_services,
         root,
         spans,
     }))

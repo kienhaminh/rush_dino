@@ -46,6 +46,10 @@ pub struct TraceStore {
 }
 
 impl TraceStore {
+    pub(crate) fn pool(&self) -> &SqlitePool {
+        &self.pool
+    }
+
     pub fn new(
         pool: Arc<SqlitePool>,
         secrets: Vec<String>,

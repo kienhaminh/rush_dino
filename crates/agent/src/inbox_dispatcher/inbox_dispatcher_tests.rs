@@ -1125,16 +1125,19 @@ async fn inbox_retry_deduplicates_user_message_and_uses_provider_label() {
 
     let reqs = captured_requests.lock().unwrap();
     assert_eq!(reqs.len(), 2);
-    let second_req: serde_json::Value = serde_json::from_str(&reqs[1]).unwrap();
-    let msg_items = second_req["messages"].as_array().unwrap();
-    let user_turns = msg_items
-        .iter()
-        .filter(|item| item["role"] == "user")
-        .count();
-    assert_eq!(
-        user_turns, 1,
-        "retry request must contain exactly 1 user turn: {second_req}"
-    );
+    for raw in reqs.iter() {
+        let body: serde_json::Value = serde_json::from_str(raw).unwrap();
+        let users: Vec<_> = body["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|item| item["role"] == "user")
+            .map(|item| item["content"].as_str().unwrap())
+            .collect();
+        assert_eq!(users.len(), 1, "exactly one user task per attempt");
+        assert!(users[0].contains(&format!(" | request {}]", original.id)));
+        assert!(users[0].contains("Do the task cleanly."));
+    }
 
     let _ = fs::remove_dir_all(&temp_dir);
 }

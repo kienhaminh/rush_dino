@@ -79,6 +79,7 @@ impl ChannelSendTool {
                 "this Telegram conversation is no longer paired".into(),
             ));
         }
+        rushdino_agent::tracing::scope::record_bot_service(bot_id, "telegram").await;
         if let Some(card) = card {
             let mut tx = self.pool.begin().await?;
             card.store(&mut tx, bot_id, account, chat, "", None).await?;
@@ -231,6 +232,7 @@ impl ChannelSendTool {
                 .await?;
         }
         tx.commit().await?;
+        rushdino_agent::tracing::scope::record_bot_service(bot_id, &platform).await;
         self.outbox.notify_one();
         Ok(json!({ "queued": true, "channelId": channel_id, "messageId": id }).to_string())
     }

@@ -22,3 +22,12 @@ pub fn within<F: Future>(
 pub fn current() -> Option<Arc<TraceContext>> {
     CURRENT.try_with(Clone::clone).ok()
 }
+
+/// Attribute an outbound action only when this trace belongs to the executing bot.
+pub async fn record_bot_service(bot: &str, service_key: &str) {
+    if let Some(trace) = current() {
+        if trace.bot_account().is_some_and(|(actor, _)| actor == bot) {
+            trace.record_bot_service(service_key).await;
+        }
+    }
+}

@@ -141,6 +141,7 @@ impl Tool for McpTool {
         }
         let mut retry: Option<Retry> = None;
         let mut refused = false;
+        let mut recorded = false;
         for round in 0..=MAX_ROUNDS {
             rushdino_agent::runtime::check_active_execution(Some(ctx)).await?;
             if let Some(channel) = channel_of_context(ctx) {
@@ -149,6 +150,14 @@ impl Tool for McpTool {
                         "Connector action requires a verified operator request.".to_owned(),
                     ));
                 }
+            }
+            if !recorded {
+                rushdino_agent::tracing::scope::record_bot_service(
+                    ctx.actor_or_main(),
+                    &format!("connector:{}", self.server_name),
+                )
+                .await;
+                recorded = true;
             }
             let outcome = match self.call(&args, retry.as_ref(), &generation).await {
                 Ok(outcome) => outcome,

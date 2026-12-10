@@ -134,7 +134,11 @@ fn validate_clock_context(
         .split_once("]\n")
         .expect("user message stamped with [sent <rfc3339> | <timezone>] header");
     let header_body = header.strip_prefix("[sent ").expect("[sent prefix");
-    let (local_text, zone) = header_body
+    let (time_and_zone, request_id) = header_body
+        .rsplit_once(" | request ")
+        .expect("admitted user turn has a request ID");
+    uuid::Uuid::parse_str(request_id).expect("runtime admission UUID");
+    let (local_text, zone) = time_and_zone
         .split_once(" | ")
         .expect("[sent <rfc3339> | <timezone>] separator");
     assert_eq!(rest, expected_prompt, "original user prompt follows header");

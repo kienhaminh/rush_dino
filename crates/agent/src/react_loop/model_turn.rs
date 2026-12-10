@@ -103,6 +103,11 @@ impl ModelTurns<'_> {
             "provider",
             "call",
             crate::runtime::interrupt_on_abort(Some(self.exec_ctx), async {
+                if let Some(trace) = self.trace {
+                    trace
+                        .record_bot_service(&format!("provider:{}", self.provider.label()))
+                        .await;
+                }
                 let stream = self.provider.stream_chat(request).await?;
                 collect_and_stream_chunks(stream, event_tx, &sent_reply).await
             }),
