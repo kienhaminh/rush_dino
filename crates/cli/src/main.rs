@@ -162,7 +162,7 @@ fn main() {
 /// and exits with its status.
 fn restart_server(args: &[String], api_secret: Option<String>, parent_lifeline: bool) -> ! {
     let exe = match std::env::current_exe() {
-        Ok(exe) => exe,
+        Ok(exe) => binary_on_disk(exe),
         Err(err) => {
             eprintln!("rushdino error: cannot find this binary to restart: {err}");
             std::process::exit(1);
@@ -191,6 +191,19 @@ fn restart_server(args: &[String], api_secret: Option<String>, parent_lifeline: 
             std::process::exit(1);
         }
     }
+}
+
+/// The binary to start again. On Linux a binary replaced on disk while it ran (a rebuild or an
+/// update) reads as `<path> (deleted)`; the new file at `<path>` is the one to run.
+fn binary_on_disk(exe: std::path::PathBuf) -> std::path::PathBuf {
+    if exe.exists() {
+        return exe;
+    }
+    exe.to_str()
+        .and_then(|text| text.strip_suffix(" (deleted)"))
+        .map(std::path::PathBuf::from)
+        .filter(|path| path.exists())
+        .unwrap_or(exe)
 }
 
 /// `rushdino start --foreground` (or `-f`): the invocation that runs the server in this process.
@@ -249,5 +262,22 @@ async fn run(api_secret: Option<String>, parent_lifeline: bool) -> Result<()> {
         Command::Process(args) => commands::process::run(args).await,
         Command::Config(args) => commands::config::run(args).await,
         Command::Inspect(args) => commands::inspect::run(args).await,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::binary_on_disk;
+
+    #[test]
+    fn a_binary_replaced_while_it_ran_restarts_from_its_new_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let binary = dir.path().join("rushdino");
+        std::fs::write(&binary, b"new build").unwrap();
+        let deleted = dir.path().join("rushdino (deleted)");
+        assert_eq!(binary_on_disk(deleted), binary);
+        assert_eq!(binary_on_disk(binary.clone()), binary);
+        let gone = dir.path().join("gone (deleted)");
+        assert_eq!(binary_on_disk(gone.clone()), gone);
     }
 }

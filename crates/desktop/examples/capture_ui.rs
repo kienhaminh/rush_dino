@@ -19,6 +19,9 @@ use gpui_component::Root;
 use rushdino_desktop::assets::RushAssets;
 use serde_json::json;
 
+use rushdino_desktop::client::state_transfer::{
+    HandOver, HandOverState, Manifest, MoveFailure, MoveReport, Progress, Step,
+};
 use rushdino_desktop::client::{SavedServers, ServerKind, ServerProfile};
 use rushdino_desktop::models::brain::{
     BrainChange, BrainData, BrainLoad, CalibrationSummary, DerivedRecord, DreamHealthDigest,
@@ -33,11 +36,11 @@ use rushdino_desktop::models::{
 };
 use rushdino_desktop::shell::RootShell;
 use rushdino_desktop::state::{
-    ActiveServerInfo, AppState, NavSection, ServerStatus, SettingsSectionKind,
+    ActiveServerInfo, AppState, NavSection, ServerStatus, SettingsSectionKind, TransferServer,
 };
 use rushdino_desktop::theme::{self, AppearancePreference};
 use rushdino_desktop::views::settings::snapshot::{
-    self as settings_snapshot, ConnectorPanel, SettingsFixture,
+    self as settings_snapshot, ConnectorPanel, MoveDataFixture, MoveDataShown, SettingsFixture,
 };
 use rushdino_desktop::views::{
     channels::snapshot as channels_snapshot, chat::dev::snapshot as dev_snapshot,
@@ -692,6 +695,27 @@ fn scenes() -> Vec<Scene> {
         ),
         // Settings.
         scene("settings_general", setup_settings_general, true),
+        scene("settings_move_data", setup_settings_move_data, false),
+        scene(
+            "settings_move_data_running",
+            setup_settings_move_data_running,
+            false,
+        ),
+        scene(
+            "settings_move_data_done",
+            setup_settings_move_data_done,
+            false,
+        ),
+        scene(
+            "settings_move_data_failed",
+            setup_settings_move_data_failed,
+            false,
+        ),
+        scene(
+            "settings_general_moved",
+            setup_settings_general_moved,
+            false,
+        ),
         scene("settings_providers", setup_settings_providers, true),
         scene(
             "settings_providers_server_sign_in",
@@ -2067,6 +2091,131 @@ fn setup_spaces_empty_folder(state: &mut AppState) {
 fn setup_settings_general(state: &mut AppState) {
     state.active_section = NavSection::Settings;
     state.active_settings_section = SettingsSectionKind::General;
+}
+
+fn move_servers(state: &mut AppState) -> Vec<TransferServer> {
+    setup_settings_general(state);
+    state.local_binary_available = true;
+    state.saved_servers = SavedServers {
+        active_profile_id: Some("local".to_owned()),
+        profiles: vec![
+            ServerProfile {
+                id: "local".to_owned(),
+                name: "This computer".to_owned(),
+                kind: ServerKind::Local,
+                api_url: None,
+                last_connected_at: None,
+            },
+            ServerProfile {
+                id: "remote-1".to_owned(),
+                name: "Railway Studio".to_owned(),
+                kind: ServerKind::Remote,
+                api_url: Some("https://rushdino-cloud.tailnet.ts.net".to_owned()),
+                last_connected_at: None,
+            },
+        ],
+    };
+    state.transfer_servers()
+}
+
+fn move_fixture(state: &mut AppState, hand_over: bool, shown: MoveDataShown) {
+    let servers = move_servers(state);
+    let linked = serde_json::from_value(json!([
+        {
+            "id": "sp1", "name": "rush_dino", "path": "/Users/operator/Code/rush_dino",
+            "exists": true, "remote": "git@github.com:operator/rush_dino.git",
+            "branch": "dev", "dirty": true, "files": 2412, "bytes": 48_234_496u64,
+            "suggested": "clone"
+        },
+        {
+            "id": "sp2", "name": "Album notes", "path": "/Users/operator/Documents/Album notes",
+            "exists": true, "remote": null, "branch": null, "dirty": false,
+            "files": 38, "bytes": 3_407_872u64, "suggested": "copy"
+        },
+        {
+            "id": "sp3", "name": "Old site", "path": "/Users/operator/Sites/old",
+            "exists": false, "remote": null, "branch": null, "dirty": false,
+            "files": 0, "bytes": 0, "suggested": "leave"
+        }
+    ]))
+    .expect("linked Spaces fixture");
+    settings_snapshot::set(Some(SettingsFixture {
+        move_data: Some(MoveDataFixture {
+            servers,
+            linked,
+            hand_over,
+            shown,
+        }),
+        ..Default::default()
+    }));
+}
+
+fn setup_settings_move_data(state: &mut AppState) {
+    move_fixture(state, true, MoveDataShown::Choosing);
+}
+
+fn setup_settings_move_data_running(state: &mut AppState) {
+    move_fixture(
+        state,
+        true,
+        MoveDataShown::Running(Progress {
+            step: Step::Sending,
+            done: 312 * 1024 * 1024,
+            total: 820 * 1024 * 1024,
+        }),
+    );
+}
+
+fn setup_settings_move_data_done(state: &mut AppState) {
+    move_fixture(
+        state,
+        false,
+        MoveDataShown::Done(MoveReport {
+            manifest: Manifest {
+                counts: [
+                    ("bots".to_owned(), 6),
+                    ("conversations".to_owned(), 214),
+                    ("memory".to_owned(), 3_812),
+                    ("spaces".to_owned(), 9),
+                    ("routines".to_owned(), 4),
+                ]
+                .into(),
+                ..Manifest::default()
+            },
+            bytes: 820 * 1024 * 1024,
+            notes: vec![
+                "Space \"rush_dino\" is now at /data/home/rush_dino.".to_owned(),
+                "Telegram connections and routines start turned off here, because the source \
+                 keeps running; turn them on once the source no longer runs them."
+                    .to_owned(),
+            ],
+            next_steps: vec![
+                "Sign in codex and claude on Railway Studio (Settings › Providers).".to_owned(),
+            ],
+        }),
+    );
+}
+
+fn setup_settings_move_data_failed(state: &mut AppState) {
+    move_fixture(
+        state,
+        true,
+        MoveDataShown::Failed(MoveFailure {
+            message: "Railway Studio runs an older RushDino than This computer (v0.2.0, This \
+                      computer runs v0.2.1). Update Railway Studio, then try again."
+                .to_owned(),
+            resumed: Some(true),
+        }),
+    );
+}
+
+fn setup_settings_general_moved(state: &mut AppState) {
+    move_servers(state);
+    state.hand_over = Some(HandOver {
+        state: HandOverState::Moved,
+        since: "2026-12-10T08:00:00Z".to_owned(),
+        target: Some("Railway Studio".to_owned()),
+    });
 }
 
 fn cli_providers_fixture() -> Vec<CliProviderStatus> {

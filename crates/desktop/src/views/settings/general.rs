@@ -233,6 +233,23 @@ pub fn render_general_section(
         );
     }
 
+    // Moving data needs a second server: a saved one, or this computer.
+    if view.app_state.read(cx).transfer_servers().len() >= 2 {
+        server_rows.push(
+            settings_row(
+                "Move data",
+                None,
+                Some("Move bots, chats, Memory, Spaces and settings to another server.".to_owned()),
+                [soft_button("settings-move-data", cx, rush)
+                    .label("Move data…")
+                    .on_click(cx.listener(|this, _, _, cx| this.open_move_data(cx)))
+                    .into_any_element()],
+                rush,
+            )
+            .into_any_element(),
+        );
+    }
+
     // The installed version and how it updates belong to the server it runs.
     server_rows.extend(update_rows);
     let server_group = settings_group(Some("Server"), None, None, server_rows, rush);

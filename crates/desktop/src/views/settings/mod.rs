@@ -3,6 +3,7 @@ mod components;
 mod connectors;
 mod devices;
 mod general;
+mod move_data;
 mod providers;
 #[cfg(feature = "visual-snapshot")]
 pub mod snapshot;
@@ -109,6 +110,9 @@ pub struct SettingsView {
 
     // Devices (remote servers only)
     pub(crate) devices: devices::DevicesState,
+
+    // General -> Move data: the dialog, while it is open
+    pub(crate) move_data: Option<move_data::MoveData>,
 
     // General -> Updates
     pub(crate) update_status: Option<UpdateStatusSnapshot>,
@@ -225,6 +229,7 @@ impl SettingsView {
             config_error: None,
             connectors,
             devices: Default::default(),
+            move_data: None,
             update_status: None,
             update_busy: false,
             update_feedback: None,
@@ -290,6 +295,7 @@ impl SettingsView {
                 let input = cli_setup::new_code_input(window, cx);
                 view.cli_setup = Some(cli_setup::CliSetupState::new(setup, name, input));
             }
+            view.move_data = fixture.move_data.map(move_data::from_fixture);
             view.devices.new_code = fixture.connect_code.map(|code| devices::NewConnectCode {
                 code,
                 made_at: std::time::Instant::now(),
@@ -1009,6 +1015,12 @@ impl Render for SettingsView {
                     }),
             );
 
-        h_flex().size_full().child(sidebar).child(page)
+        let move_overlay = move_data::render_move_overlay(self, &rush, cx);
+        h_flex()
+            .size_full()
+            .relative()
+            .child(sidebar)
+            .child(page)
+            .children(move_overlay)
     }
 }

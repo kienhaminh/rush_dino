@@ -207,6 +207,61 @@ impl ApiClient {
             .await
     }
 
+    /// Streams a GET response into the new file `dest` (owner-only on Unix), calling `progress`
+    /// with the bytes written so far, and returns how many were written. Allows `timeout` for
+    /// the whole download.
+    pub async fn download_to_file(
+        &self,
+        path: &str,
+        dest: &std::path::Path,
+        timeout: Duration,
+        progress: &(dyn Fn(u64) + Send + Sync),
+    ) -> Result<u64, ApiError> {
+        use tokio::io::AsyncWriteExt as _;
+
+        let url = format!("{}{}", self.base_url, path);
+        let auth = self.authorization(Method::GET.as_str(), path, &[]);
+        let mut response = self
+            .client
+            .get(&url)
+            .header("Authorization", auth)
+            .timeout(timeout)
+            .send()
+            .await
+            .map_err(|e| {
+                ApiError::new(format!("HTTP request failed: {e}"), None, None).with_retryable(true)
+            })?;
+        let status = response.status();
+        if !status.is_success() {
+            let data = response.bytes().await.unwrap_or_default();
+            let message = ApiError::parse_error_message(&data)
+                .unwrap_or_else(|| format!("Server returned HTTP {}", status.as_u16()));
+            return Err(ApiError::new(
+                message,
+                Some(status.as_u16()),
+                ApiError::parse_error_code(&data),
+            ));
+        }
+        let local =
+            |e: std::io::Error| ApiError::new(format!("{}: {e}", dest.display()), None, None);
+        let mut options = tokio::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        options.mode(0o600);
+        let mut file = options.open(dest).await.map_err(local)?;
+        let mut written = 0u64;
+        while let Some(chunk) = response.chunk().await.map_err(|e| {
+            ApiError::new(format!("Download interrupted: {e}"), None, None).with_retryable(true)
+        })? {
+            file.write_all(&chunk).await.map_err(local)?;
+            written += chunk.len() as u64;
+            progress(written);
+        }
+        file.flush().await.map_err(local)?;
+        file.sync_all().await.map_err(local)?;
+        Ok(written)
+    }
+
     async fn request_with(
         &self,
         method: Method,

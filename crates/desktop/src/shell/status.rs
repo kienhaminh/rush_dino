@@ -5,6 +5,7 @@ use gpui::{
 use gpui_component::{Icon, IconName, Sizable, h_flex, spinner::Spinner, tooltip::Tooltip, v_flex};
 use gpui_kit_assets::IconName as KitIcon;
 
+use crate::client::state_transfer::HandOverState;
 use crate::state::{AppState, ServerStatus};
 use crate::theme::{
     ActiveRushTheme, RADIUS_LG, TYPE_MICRO, TYPE_SECONDARY, action_icon, secondary_button,
@@ -33,6 +34,16 @@ pub fn render_status_banner(app_state: &Entity<AppState>, cx: &App) -> Option<An
         ApiError(&'a str),
         /// Chat attachments still going up to a server elsewhere.
         Sending,
+        /// This server's outside work stopped for a move: done (to the named server) or not.
+        HandedOver(Option<&'a str>),
+    }
+
+    /// What the card's button does.
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum CardAction {
+        Reconnect,
+        Refresh,
+        Resume,
     }
 
     let kind = match &state.server_status {
@@ -48,51 +59,63 @@ pub fn render_status_banner(app_state: &Entity<AppState>, cx: &App) -> Option<An
             } else if state.sending_files > 0 {
                 BannerKind::Sending
             } else {
-                return None;
+                let hand_over = state.hand_over.as_ref()?;
+                BannerKind::HandedOver(match hand_over.state {
+                    HandOverState::Moved => {
+                        Some(hand_over.target.as_deref().unwrap_or("another server"))
+                    }
+                    HandOverState::Paused => None,
+                })
             }
         }
     };
 
     let can_switch_server = matches!(kind, BannerKind::Error(_) | BannerKind::Stopped);
-    let (tone, label, raw, retry_label, is_api_error) = match kind {
-        BannerKind::Starting => (rush.icon, "Connecting to the server…", None, None, false),
+    let is_starting = matches!(kind, BannerKind::Starting | BannerKind::Sending);
+    let is_api_error = matches!(kind, BannerKind::ApiError(_));
+    let is_note = matches!(kind, BannerKind::HandedOver(_));
+    let (tone, label, raw, action): (_, String, _, Option<(&str, CardAction)>) = match kind {
+        BannerKind::Starting => (rush.icon, "Connecting to the server…".into(), None, None),
         BannerKind::Error(err) => (
             rush.danger,
-            "Can't reach the server",
+            "Can't reach the server".into(),
             Some(err),
-            Some("Retry"),
-            false,
+            Some(("Retry", CardAction::Reconnect)),
         ),
         BannerKind::Stopped => (
             rush.attention,
-            "Server stopped",
+            "Server stopped".into(),
             None,
-            Some("Reconnect"),
-            false,
+            Some(("Reconnect", CardAction::Reconnect)),
         ),
         BannerKind::FeedReconnecting(err) => (
             rush.attention,
-            "Live updates paused",
+            "Live updates paused".into(),
             Some(err),
-            Some("Retry"),
-            false,
+            Some(("Retry", CardAction::Reconnect)),
         ),
         BannerKind::ApiError(err) => (
             rush.attention,
-            "Something didn't load",
+            "Something didn't load".into(),
             Some(err),
-            Some("Refresh"),
-            true,
+            Some(("Refresh", CardAction::Refresh)),
         ),
         BannerKind::Sending => (
             rush.icon,
-            "Sending attachments to the server…",
+            "Sending attachments to the server…".into(),
             None,
             None,
-            false,
+        ),
+        BannerKind::HandedOver(target) => (
+            rush.icon,
+            match target {
+                Some(target) => format!("Work moved to {target}"),
+                None => "A move from here didn't finish".to_owned(),
+            },
+            Some("Telegram, routines and scheduled Dreaming are off here."),
+            Some(("Resume here", CardAction::Resume)),
         ),
     };
-    let is_starting = matches!(kind, BannerKind::Starting | BannerKind::Sending);
     let detail = raw.map(status_detail).filter(|d| !d.is_empty());
     let raw = raw.map(str::to_owned);
 
@@ -102,6 +125,11 @@ pub fn render_status_banner(app_state: &Entity<AppState>, cx: &App) -> Option<An
         .gap_2()
         .child(if is_starting {
             Spinner::new().small().color(tone).into_any_element()
+        } else if is_note {
+            Icon::new(IconName::Info)
+                .small()
+                .text_color(tone)
+                .into_any_element()
         } else {
             Icon::new(IconName::TriangleAlert)
                 .small()
@@ -140,18 +168,20 @@ pub fn render_status_banner(app_state: &Entity<AppState>, cx: &App) -> Option<An
                 div()
                     .id("status-banner-detail")
                     .pl(px(22.0))
-                    .truncate()
+                    // A note reads in full; an error keeps one line and shows the rest on hover.
+                    .when(!is_note, |this| this.truncate())
                     .text_size(TYPE_MICRO)
                     .line_height(px(16.0))
                     .text_color(rush.text_muted)
                     .child(detail)
-                    .when_some(raw, |this, raw| {
+                    .when_some(raw.filter(|_| !is_note), |this, raw| {
                         this.tooltip(move |window, cx| Tooltip::new(raw.clone()).build(window, cx))
                     }),
             )
         });
 
-    if let Some(action_label) = retry_label {
+    if let Some((action_label, card_action)) = action {
+        let resuming = state.resuming_hand_over;
         let state_for_retry = app_state.clone();
         let state_for_switch = app_state.clone();
         card = card.child(
@@ -162,14 +192,15 @@ pub fn render_status_banner(app_state: &Entity<AppState>, cx: &App) -> Option<An
                 .child(
                     secondary_button("status-banner-retry")
                         .label(action_label)
+                        .loading(card_action == CardAction::Resume && resuming)
                         .on_click(move |_, _, cx| {
-                            state_for_retry.update(cx, |s, cx| {
-                                if is_api_error {
+                            state_for_retry.update(cx, |s, cx| match card_action {
+                                CardAction::Refresh => {
                                     s.clear_last_error(cx);
                                     s.refresh_all(cx);
-                                } else {
-                                    s.retry_connect(cx);
                                 }
+                                CardAction::Reconnect => s.retry_connect(cx),
+                                CardAction::Resume => s.resume_hand_over(cx),
                             });
                         }),
                 )

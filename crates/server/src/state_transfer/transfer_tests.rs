@@ -185,6 +185,11 @@ async fn an_import_replaces_the_state_keeps_the_servers_identity_and_undo_brings
     let key = random_key();
     let bundle = export(&source, &key, ExportOptions::default()).await;
     assert_eq!(inspect(&bundle).unwrap().server_name, "mac");
+    // The target handed its own work to another server earlier.
+    target.write(
+        "state-transfer/hand-over.json",
+        r#"{"state":"moved","since":"2026-12-01T00:00:00Z","target":"vps","telegram":[],"routines":[],"triggers":[],"dreamingScheduled":false}"#,
+    );
 
     let staged = stage_import(&target.home, &bundle, BundleKey::Raw(key))
         .await
@@ -253,6 +258,8 @@ async fn an_import_replaces_the_state_keeps_the_servers_identity_and_undo_brings
     assert!(!credentials.profiles.contains_key("signed-in"));
     let last = last_result(&target.home).unwrap();
     assert!(last.ok && last.kind == "import", "{last:?}");
+    // That hand-over belonged to the replaced state: the new state runs its own work.
+    assert_eq!(current_hand_over(&target.home), None);
 
     let from = stage_undo(&target.home).unwrap();
     assert!(is_pending(&target.home));
@@ -263,6 +270,10 @@ async fn an_import_replaces_the_state_keeps_the_servers_identity_and_undo_brings
     );
     assert_eq!(target.read("work/old.txt").as_deref(), Some("target's own"));
     assert_eq!(target.read("work/notes.md"), None);
+    assert_eq!(
+        current_hand_over(&target.home).and_then(|h| h.target),
+        Some("vps".to_owned())
+    );
     let pool = target.pool().await;
     assert_eq!(
         count(&pool, "SELECT COUNT(*) FROM conversations WHERE id = 'c1'").await,
