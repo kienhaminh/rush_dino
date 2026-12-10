@@ -45,6 +45,28 @@ impl AppState {
                     .spawn_cancellable(move |cancel| run_process_wake_worker(runtime_weak, cancel))
                     .await;
 
+                let egress = self.egress.clone();
+                self.workers
+                    .spawn_cancellable(move |cancel| async move { egress.run(cancel).await })
+                    .await;
+
+                self.workers
+                    .spawn_periodic(
+                        Arc::downgrade(&self.runtime),
+                        crate::security_watch::EVERY,
+                        false,
+                        |runtime| async move {
+                            let watched = crate::security_watch::Watched {
+                                config: runtime.config_path().to_path_buf(),
+                                credentials: runtime.credentials_path().to_path_buf(),
+                                skills: runtime.config().data_dir.join("skills"),
+                            };
+                            crate::security_watch::run_once(runtime.pool().as_ref(), &watched)
+                                .await;
+                        },
+                    )
+                    .await;
+
                 let browser = self.runtime.browser().clone();
                 self.workers
                     .spawn_cancellable(move |_cancel| async move {

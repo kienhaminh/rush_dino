@@ -147,11 +147,26 @@ pub async fn run_shell(
     timeout: Duration,
     runtime_home: Option<&Path>,
 ) -> Result<Output> {
+    run_shell_with_env(command, cwd, timeout, runtime_home, &[]).await
+}
+
+/// [`run_shell`] with `env` added to the command's environment.
+pub async fn run_shell_with_env(
+    command: &str,
+    cwd: &Path,
+    timeout: Duration,
+    runtime_home: Option<&Path>,
+    env: &[(String, String)],
+) -> Result<Output> {
     let mut child = guarded_shell(command, runtime_home)?;
     child
         .current_dir(cwd)
         .env_remove(rushdino_common::config::API_SECRET_ENV)
         .env("PATH", shell_path())
+        .envs(
+            env.iter()
+                .map(|(key, value)| (key.as_str(), value.as_str())),
+        )
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

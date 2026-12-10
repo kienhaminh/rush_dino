@@ -19,6 +19,7 @@ pub mod reset;
 pub mod routines;
 pub mod runs;
 pub mod search;
+pub mod security;
 pub mod sessions;
 pub mod skills;
 pub mod spaces;

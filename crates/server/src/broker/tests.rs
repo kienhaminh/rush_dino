@@ -371,3 +371,71 @@ async fn bot_shells_run_under_the_os_guard_unless_the_operator_lifted_it_for_one
         .unwrap();
     assert!(lifted.stdout.contains("SECRET_MARKER"), "{lifted:?}");
 }
+
+// Failure cases: a bot's command or background process is not sent through its own egress
+// proxy port (its connections would go unrecorded, or be put down to another bot), or the
+// operator's own command is.
+#[tokio::test]
+async fn bot_commands_get_their_own_egress_proxy_and_the_operators_get_none() {
+    let home = tempfile::tempdir().unwrap();
+    let (pool, broker) = broker(home.path()).await;
+    let egress = Arc::new(crate::egress::EgressProxy::with_enabled(pool, true));
+    let broker = broker.with_egress(egress.clone());
+    let cancel = tokio_util::sync::CancellationToken::new();
+    let running = egress.clone();
+    let token = cancel.clone();
+    tokio::spawn(async move { running.run(token).await });
+    let print =
+        "printf '%s|%s|%s' \"${HTTPS_PROXY:-none}\" \"${http_proxy:-none}\" \"${NO_PROXY:-none}\"";
+
+    // The proxy takes a moment to start.
+    for _ in 0..200 {
+        if !egress.env_for("bronto").await.is_empty() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    let bot = broker
+        .execute_shell(request(home.path(), print, Some(bronto()), 10))
+        .await
+        .unwrap()
+        .stdout;
+    let (https, rest) = bot.split_once('|').unwrap();
+    let (http, no_proxy) = rest.split_once('|').unwrap();
+    assert!(https.starts_with("http://127.0.0.1:"), "{bot}");
+    assert_eq!(https, http);
+    assert_eq!(no_proxy, "localhost,127.0.0.1,::1");
+
+    let other = Caller {
+        actor: "raptor".into(),
+        ..bronto()
+    };
+    let launch = broker
+        .prepare_shell(&request(home.path(), "true", Some(other), 10))
+        .await
+        .unwrap();
+    let other_url = launch
+        .env
+        .iter()
+        .find(|(name, _)| name == "HTTPS_PROXY")
+        .map(|(_, value)| value.as_str())
+        .unwrap();
+    assert_ne!(other_url, https);
+
+    let operator = broker
+        .execute_shell(request(home.path(), print, None, 10))
+        .await
+        .unwrap();
+    // The operator's command keeps whatever this server's own environment holds.
+    let inherited = |name: &str| std::env::var(name).unwrap_or_else(|_| "none".to_owned());
+    assert_eq!(
+        operator.stdout,
+        format!(
+            "{}|{}|{}",
+            inherited("HTTPS_PROXY"),
+            inherited("http_proxy"),
+            inherited("NO_PROXY")
+        )
+    );
+    cancel.cancel();
+}

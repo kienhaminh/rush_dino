@@ -79,6 +79,15 @@ api_routes! {
     "/api/logs" {
         GET routes::logs::get_logs => "Read runtime logs",
     }
+    "/api/security/log" {
+        GET routes::security::log => "Read the security log, newest first",
+    }
+    "/api/security/egress" {
+        GET routes::security::egress => "List the network hosts bots' commands reached",
+    }
+    "/api/security/verify" {
+        GET routes::security::verify => "Check that no row of the security log was changed or removed",
+    }
     "/api/metrics" {
         GET routes::metrics::get_metrics => "Usage and cost metrics",
     }

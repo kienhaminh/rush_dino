@@ -112,7 +112,7 @@ impl ProcessLauncher {
                 self.processes.start(Launch {
                     command,
                     cwd: launch.cwd,
-                    env: Vec::new(),
+                    env: launch.env,
                     name: request.name,
                     lifetime,
                     idle_timeout,

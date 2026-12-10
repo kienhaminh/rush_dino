@@ -38,7 +38,16 @@ impl ShellExecutor for LocalSystemBroker {
             &workspace,
             request.workspace_fenced,
         )?;
-        Ok(ShellLaunch { workspace, cwd })
+        // A bot's command goes through its egress proxy port; the operator's goes direct.
+        let env = match (&self.egress, &request.caller) {
+            (Some(egress), Some(caller)) => egress.env_for(&caller.actor).await,
+            _ => Vec::new(),
+        };
+        Ok(ShellLaunch {
+            workspace,
+            cwd,
+            env,
+        })
     }
 
     async fn execute_shell(&self, request: ShellExecRequest) -> Result<ShellExecResult> {
@@ -54,7 +63,13 @@ impl ShellExecutor for LocalSystemBroker {
         let timeout = std::time::Duration::from_secs(request.timeout_secs);
         let cwd = launch.cwd.clone();
         let guard_home = request.os_guard.then_some(request.runtime_home.as_path());
-        let running = shell_runner::run_shell(&request.command, &cwd, timeout, guard_home);
+        let running = shell_runner::run_shell_with_env(
+            &request.command,
+            &cwd,
+            timeout,
+            guard_home,
+            &launch.env,
+        );
         // A removed Space file's command stops with it, mid-run.
         let mission = request
             .workspace_fenced

@@ -40,6 +40,7 @@ impl ShellExecutor for MockBroker {
         Ok(ShellLaunch {
             workspace: request.workspace.clone(),
             cwd: PathBuf::from("/tmp/host"),
+            env: Vec::new(),
         })
     }
 
@@ -174,6 +175,7 @@ async fn shell_timeout_suggests_background_process() {
             Ok(ShellLaunch {
                 workspace: request.workspace.clone(),
                 cwd: PathBuf::from("/tmp"),
+                env: Vec::new(),
             })
         }
         async fn execute_prepared_shell(
@@ -307,6 +309,7 @@ mod lifting_the_guard {
             Ok(ShellLaunch {
                 workspace: request.workspace.clone(),
                 cwd: PathBuf::from("/tmp/host"),
+                env: Vec::new(),
             })
         }
 

@@ -57,6 +57,8 @@ pub struct AppState {
     pub(crate) cli_setup: Arc<crate::cli_setup::CliSetupRegistry>,
     /// Serializes operator-initiated release checks via `POST /api/version/check`.
     pub(crate) update_check_lock: Arc<tokio::sync::Mutex<()>>,
+    /// The proxy bots' commands connect through; it records where they go.
+    pub(crate) egress: Arc<crate::egress::EgressProxy>,
 }
 
 /// The application composes the chat runtime with its owners.
@@ -70,6 +72,7 @@ pub(crate) struct AppStateConfig {
     pub pending_oauth: Arc<PendingOAuthStore>,
     pub mcp_manager: Arc<McpManager>,
     pub devices: Arc<crate::devices::DeviceRegistry>,
+    pub egress: Arc<crate::egress::EgressProxy>,
 }
 
 impl AppState {
@@ -113,6 +116,7 @@ impl AppState {
             transfers: Arc::default(),
             cli_setup: Arc::default(),
             update_check_lock: Arc::new(tokio::sync::Mutex::new(())),
+            egress: cfg.egress,
         }
     }
 
