@@ -12,7 +12,7 @@ use rushdino_common::{AppError, Result};
 use serde::Serialize;
 use sqlx::SqlitePool;
 
-use super::{exports_dir, BundleKey, ExportOptions, Manifest};
+use super::{exports_dir, BundleKey, ExportOptions, ImportMode, ImportTarget, Manifest};
 
 /// Exports kept for download at most this long.
 const EXPORT_TTL: Duration = Duration::from_secs(24 * 60 * 60);
@@ -142,10 +142,12 @@ impl TransferJobs {
     }
 
     /// Starts checking and staging the uploaded bundle at `bundle` (in `upload_dir`, removed
-    /// after); once staged, the server restarts to apply it.
+    /// after) for `home`, whose server runs on `database`; once staged, the server restarts to
+    /// apply it.
     pub fn start_import(
         self: &Arc<Self>,
-        home: PathBuf,
+        (home, database): (PathBuf, PathBuf),
+        mode: ImportMode,
         bundle: PathBuf,
         upload_dir: PathBuf,
         key: BundleKey,
@@ -160,7 +162,12 @@ impl TransferJobs {
         let jobs = self.clone();
         let id = job.id.clone();
         tokio::spawn(async move {
-            let result = super::stage_import(&home, &bundle, key).await;
+            let target = ImportTarget {
+                home: &home,
+                database: &database,
+                mode,
+            };
+            let result = super::stage_import(target, &bundle, key).await;
             let _ = tokio::fs::remove_dir_all(&upload_dir).await;
             let staged = result.is_ok();
             jobs.update(&id, |job| match result {

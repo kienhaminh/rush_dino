@@ -68,6 +68,10 @@ pub struct ImportRequest {
     pub upload_id: String,
     /// The one-time key the bundle was encrypted with.
     pub key: String,
+    /// `replace` (the default) puts the bundle's state in place of this server's; `merge` adds
+    /// what this server lacks and changes nothing it has.
+    #[serde(default)]
+    pub mode: state_transfer::ImportMode,
 }
 
 fn key(text: &str) -> Result<BundleKey> {
@@ -207,8 +211,10 @@ pub async fn start_import(
         ));
     };
     let home = state_transfer::transfer_home(state.config_path(), &state.config().data_dir)?;
+    let database = state.config().db_path.clone();
     Ok(Json(state.transfers.start_import(
-        home,
+        (home, database),
+        request.mode,
         bundle,
         finished.dir,
         key,

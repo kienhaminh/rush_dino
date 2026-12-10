@@ -8,6 +8,7 @@ use super::{bundle::*, *};
 struct Server {
     _dir: tempfile::TempDir,
     home: PathBuf,
+    database: PathBuf,
 }
 
 impl Server {
@@ -15,11 +16,25 @@ impl Server {
         let dir = tempfile::tempdir().unwrap();
         let home = dir.path().join("runtime");
         init::ensure_rushdino_dir_at(&home).unwrap();
-        Self { _dir: dir, home }
+        let database = home.join("data.db");
+        Self {
+            _dir: dir,
+            home,
+            database,
+        }
     }
 
     fn db(&self) -> PathBuf {
-        self.home.join("data.db")
+        self.database.clone()
+    }
+
+    /// An import into this server that does `mode`.
+    fn import(&self, mode: ImportMode) -> ImportTarget<'_> {
+        ImportTarget {
+            home: &self.home,
+            database: &self.database,
+            mode,
+        }
     }
 
     async fn pool(&self) -> SqlitePool {
@@ -219,6 +234,172 @@ async fn export(source: &Server, key: &[u8; 32], options: ExportOptions) -> Path
 }
 
 #[tokio::test]
+async fn a_merge_adds_what_the_target_lacks_and_undo_takes_it_back_out() {
+    let source = source().await;
+    let target = target().await;
+    let pool = target.pool().await;
+    for sql in [
+        "INSERT INTO bots (id, display_name) VALUES ('scout', 'Scout here')",
+        "INSERT INTO conversations (id, title, source, created_at, updated_at) \
+         VALUES ('c-target', 'Mine', 'desktop', '2026-12-01', '2026-12-01')",
+    ] {
+        sqlx::query(sql).execute(&pool).await.unwrap();
+    }
+    pool.close().await;
+    target.write("skills/custom/SKILL.md", "the target's own skill");
+    target.write(
+        "state-transfer/hand-over.json",
+        r#"{"state":"moved","since":"2026-12-01T00:00:00Z","target":"vps","telegram":[],"routines":[],"triggers":[],"dreamingScheduled":false}"#,
+    );
+    let key = random_key();
+    let bundle = export(&source, &key, ExportOptions::default()).await;
+
+    let staged = stage_import(
+        target.import(ImportMode::Merge),
+        &bundle,
+        BundleKey::Raw(key),
+    )
+    .await
+    .unwrap();
+    assert!(
+        staged
+            .notes
+            .iter()
+            .any(|note| note.contains("this server's own stay")),
+        "{:?}",
+        staged.notes
+    );
+    let outcome = apply_pending(&target.home, &target.db()).await.unwrap();
+    assert!(
+        matches!(outcome, ApplyOutcome::Imported { .. }),
+        "{outcome:?}"
+    );
+    let last = last_result(&target.home).unwrap();
+    assert!(last.ok && last.kind == "merge", "{last:?}");
+    assert!(
+        last.notes.iter().any(|note| note.starts_with("Added ")),
+        "{:?}",
+        last.notes
+    );
+
+    // Its own files, data and settings stay; what it lacked came in.
+    assert_eq!(target.read("work/old.txt").as_deref(), Some("target's own"));
+    assert_eq!(
+        target.read("work/notes.md").as_deref(),
+        Some("from the source")
+    );
+    assert_eq!(
+        target.read("skills/custom/SKILL.md").as_deref(),
+        Some("the target's own skill")
+    );
+    assert_eq!(
+        target.read("space-files/s1/a.txt").as_deref(),
+        Some("space file")
+    );
+    let pool = target.pool().await;
+    assert_eq!(
+        scalar(&pool, "SELECT display_name FROM bots WHERE id = 'scout'").await,
+        "Scout here"
+    );
+    assert_eq!(
+        count(
+            &pool,
+            "SELECT COUNT(*) FROM conversations WHERE id IN ('c1', 'c-target')"
+        )
+        .await,
+        2
+    );
+    assert_eq!(
+        scalar(&pool, "SELECT id FROM operator_devices").await,
+        "dev_target"
+    );
+    assert_eq!(
+        scalar(&pool, "SELECT path FROM spaces").await,
+        format!("{}/space-files/s1", target.real_home())
+    );
+    // The copy keeps the source running its Telegram and routines.
+    assert_eq!(
+        count(&pool, "SELECT enabled FROM bot_telegram_connections").await,
+        0
+    );
+    assert_eq!(count(&pool, "SELECT enabled FROM agent_loops").await, 0);
+    pool.close().await;
+    let config = target.read("config.toml").unwrap();
+    assert!(
+        config.contains("host = \"0.0.0.0\"") && config.contains("thinking_level = \"high\""),
+        "{config}"
+    );
+    let credentials =
+        CredentialsConfig::load_from_path(&target.home.join("credentials.toml")).unwrap();
+    assert_eq!(credentials.api_secret.as_deref(), Some("target-secret"));
+    assert_eq!(credentials.tinyfish_api_key.as_deref(), Some("tf-key"));
+    // The target keeps its own hand-over.
+    assert_eq!(
+        current_hand_over(&target.home).and_then(|h| h.target),
+        Some("vps".to_owned())
+    );
+
+    // Undo takes the merge back out, and leaves what the target had.
+    stage_undo(&target.home).unwrap();
+    let outcome = apply_pending(&target.home, &target.db()).await.unwrap();
+    assert!(
+        matches!(outcome, ApplyOutcome::Restored { .. }),
+        "{outcome:?}"
+    );
+    assert_eq!(target.read("work/notes.md"), None);
+    assert_eq!(target.read("space-files/s1/a.txt"), None);
+    assert_eq!(target.read("work/old.txt").as_deref(), Some("target's own"));
+    assert_eq!(
+        target.read("skills/custom/SKILL.md").as_deref(),
+        Some("the target's own skill")
+    );
+    let pool = target.pool().await;
+    assert_eq!(
+        count(&pool, "SELECT COUNT(*) FROM conversations WHERE id = 'c1'").await,
+        0
+    );
+    assert_eq!(
+        count(
+            &pool,
+            "SELECT COUNT(*) FROM conversations WHERE id = 'c-target'"
+        )
+        .await,
+        1
+    );
+    pool.close().await;
+    assert!(!target
+        .read("config.toml")
+        .unwrap()
+        .contains("thinking_level"));
+    let credentials =
+        CredentialsConfig::load_from_path(&target.home.join("credentials.toml")).unwrap();
+    assert_eq!(credentials.tinyfish_api_key, None);
+    assert_eq!(
+        current_hand_over(&target.home).and_then(|h| h.target),
+        Some("vps".to_owned())
+    );
+
+    // Undoing the undo brings the merge back.
+    stage_undo(&target.home).unwrap();
+    apply_pending(&target.home, &target.db()).await.unwrap();
+    assert_eq!(
+        target.read("work/notes.md").as_deref(),
+        Some("from the source")
+    );
+    assert_eq!(target.read("work/old.txt").as_deref(), Some("target's own"));
+    let pool = target.pool().await;
+    assert_eq!(
+        count(
+            &pool,
+            "SELECT COUNT(*) FROM conversations WHERE id IN ('c1', 'c-target')"
+        )
+        .await,
+        2
+    );
+    pool.close().await;
+}
+
+#[tokio::test]
 async fn an_import_replaces_the_state_keeps_the_servers_identity_and_undo_brings_it_back() {
     let source = source().await;
     let target = target().await;
@@ -231,9 +412,13 @@ async fn an_import_replaces_the_state_keeps_the_servers_identity_and_undo_brings
         r#"{"state":"moved","since":"2026-12-01T00:00:00Z","target":"vps","telegram":[],"routines":[],"triggers":[],"dreamingScheduled":false}"#,
     );
 
-    let staged = stage_import(&target.home, &bundle, BundleKey::Raw(key))
-        .await
-        .unwrap();
+    let staged = stage_import(
+        target.import(ImportMode::Replace),
+        &bundle,
+        BundleKey::Raw(key),
+    )
+    .await
+    .unwrap();
     assert!(staged.notes.iter().any(|note| note.contains("Telegram")));
     assert!(is_pending(&target.home));
     // Nothing the server runs on changed yet.
@@ -352,9 +537,13 @@ async fn a_bundle_without_secrets_or_traces_leaves_them_out() {
     .await;
     let manifest = inspect(&bundle).unwrap();
     assert!(!manifest.secrets && !manifest.traces);
-    stage_import(&target.home, &bundle, BundleKey::Raw(key))
-        .await
-        .unwrap();
+    stage_import(
+        target.import(ImportMode::Replace),
+        &bundle,
+        BundleKey::Raw(key),
+    )
+    .await
+    .unwrap();
     apply_pending(&target.home, &target.db()).await.unwrap();
     let pool = target.pool().await;
     assert_eq!(count(&pool, "SELECT COUNT(*) FROM trace_spans").await, 0);
@@ -369,29 +558,35 @@ async fn a_bundle_without_secrets_or_traces_leaves_them_out() {
 #[tokio::test]
 async fn a_failure_while_applying_puts_everything_back() {
     let source = source().await;
-    let target = target().await;
     let key = random_key();
     let bundle = export(&source, &key, ExportOptions::default()).await;
-    stage_import(&target.home, &bundle, BundleKey::Raw(key))
-        .await
-        .unwrap();
-    // The settings break after staging: the database and folders already moved when the
-    // apply reaches them.
-    target.write("config.toml", "port = [");
+    for mode in [ImportMode::Replace, ImportMode::Merge] {
+        let target = target().await;
+        stage_import(target.import(mode), &bundle, BundleKey::Raw(key))
+            .await
+            .unwrap();
+        // The settings break after staging: the database and folders already moved when the
+        // apply reaches them.
+        target.write("config.toml", "port = [");
 
-    let outcome = apply_pending(&target.home, &target.db()).await.unwrap();
-    assert!(matches!(outcome, ApplyOutcome::Failed(_)), "{outcome:?}");
-    assert!(!is_pending(&target.home));
-    assert_eq!(target.read("work/old.txt").as_deref(), Some("target's own"));
-    assert_eq!(target.read("work/notes.md"), None);
-    assert_eq!(target.read("config.toml").as_deref(), Some("port = ["));
-    let pool = target.pool().await;
-    assert_eq!(
-        count(&pool, "SELECT COUNT(*) FROM conversations WHERE id = 'c1'").await,
-        0
-    );
-    pool.close().await;
-    assert!(!last_result(&target.home).unwrap().ok);
+        let outcome = apply_pending(&target.home, &target.db()).await.unwrap();
+        assert!(
+            matches!(outcome, ApplyOutcome::Failed(_)),
+            "{mode:?}: {outcome:?}"
+        );
+        assert!(!is_pending(&target.home));
+        assert_eq!(target.read("work/old.txt").as_deref(), Some("target's own"));
+        assert_eq!(target.read("work/notes.md"), None, "{mode:?}");
+        assert_eq!(target.read("config.toml").as_deref(), Some("port = ["));
+        let pool = target.pool().await;
+        assert_eq!(
+            count(&pool, "SELECT COUNT(*) FROM conversations WHERE id = 'c1'").await,
+            0,
+            "{mode:?}"
+        );
+        pool.close().await;
+        assert!(!last_result(&target.home).unwrap().ok);
+    }
 }
 
 #[tokio::test]
@@ -425,9 +620,13 @@ async fn a_wrong_key_or_newer_schema_is_refused_before_anything_is_staged() {
     let target = target().await;
     let key = random_key();
     let bundle = export(&source, &key, ExportOptions::default()).await;
-    let error = stage_import(&target.home, &bundle, BundleKey::Raw(random_key()))
-        .await
-        .unwrap_err();
+    let error = stage_import(
+        target.import(ImportMode::Replace),
+        &bundle,
+        BundleKey::Raw(random_key()),
+    )
+    .await
+    .unwrap_err();
     assert!(error.to_string().contains("wrong"), "{error}");
     assert!(!is_pending(&target.home));
 
@@ -437,9 +636,13 @@ async fn a_wrong_key_or_newer_schema_is_refused_before_anything_is_staged() {
         ..Manifest::default()
     };
     write_raw_bundle(&newer, manifest, &key, &[("meta.json", b"{}")]);
-    let error = stage_import(&target.home, &newer, BundleKey::Raw(key))
-        .await
-        .unwrap_err();
+    let error = stage_import(
+        target.import(ImportMode::Replace),
+        &newer,
+        BundleKey::Raw(key),
+    )
+    .await
+    .unwrap_err();
     assert!(error.to_string().contains("newer RushDino"), "{error}");
     assert!(!is_pending(&target.home));
 }
@@ -459,9 +662,13 @@ async fn a_bundle_naming_a_path_outside_what_it_may_carry_is_refused() {
             ..Manifest::default()
         };
         write_raw_bundle(&evil, manifest, &key, &[(path, b"x")]);
-        let error = stage_import(&target.home, &evil, BundleKey::Raw(key))
-            .await
-            .unwrap_err();
+        let error = stage_import(
+            target.import(ImportMode::Replace),
+            &evil,
+            BundleKey::Raw(key),
+        )
+        .await
+        .unwrap_err();
         assert!(
             error.to_string().contains("never carries") || error.to_string().contains("unsafe"),
             "{path}: {error}"
@@ -542,9 +749,13 @@ async fn a_hand_over_pauses_the_source_carries_its_work_on_and_resume_turns_it_b
     )
     .await;
     assert!(inspect(&bundle).unwrap().hand_over);
-    let staged = stage_import(&target.home, &bundle, BundleKey::Raw(key))
-        .await
-        .unwrap();
+    let staged = stage_import(
+        target.import(ImportMode::Replace),
+        &bundle,
+        BundleKey::Raw(key),
+    )
+    .await
+    .unwrap();
     assert!(
         staged
             .notes
@@ -687,7 +898,7 @@ async fn linked_spaces_are_copied_without_ignored_files_or_left_out() {
     // Taken: the copy gets another name.
     std::fs::create_dir_all(parent_path.join("plain")).unwrap();
     let staged = import::stage_import_with(
-        &target.home,
+        target.import(ImportMode::Replace),
         &bundle,
         BundleKey::Raw(key),
         Some(&parent_path),

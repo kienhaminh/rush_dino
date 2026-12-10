@@ -379,7 +379,7 @@ pub(super) struct Prepared {
 }
 
 /// The kinds of data counted in the manifest.
-const COUNTED: &[(&str, &str)] = &[
+pub(super) const COUNTED: &[(&str, &str)] = &[
     ("bots", "bots"),
     ("conversations", "conversations"),
     ("messages", "messages"),

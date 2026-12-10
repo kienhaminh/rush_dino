@@ -1,15 +1,17 @@
 //! Checking and staging a bundle, and applying it when the server starts. Applying moves the
 //! state it replaces into `state-transfer/backups/<time>/` and journals every move, so a failure
 //! (or a stop half-way) puts everything back, and `rushdino state undo` can bring it back later.
+//! A bundle either replaces this server's state or is merged into it (`merge`, `merge_home`).
 
 use std::{
+    collections::HashSet,
     io::{self, BufReader},
     path::{Path, PathBuf},
 };
 
 use rushdino_common::{AppConfig, AppError, CredentialsConfig, Result};
 use serde::{Deserialize, Serialize};
-use sqlx::Connection;
+use sqlx::{ConnectOptions, Connection};
 
 use super::{
     bundle::{self, BundleKey, Entry, EntryReader, OpeningReader, FORMAT},
@@ -18,7 +20,9 @@ use super::{
         open_copy, parse_table, portable_config, tables, Meta, BROWSER_MACHINE_KEYS, CONFIG_PATH,
         CREDENTIALS_PATH, DATABASE_PATH, HOME_PREFIX, MACHINE_KEYS, META_PATH,
     },
-    linked, transfer_dir, Manifest, DIR,
+    linked, merge,
+    merge_home::{self, MoveLog},
+    transfer_dir, Manifest, DIR,
 };
 
 /// Backups of replaced state that are kept; older ones are deleted.
@@ -31,6 +35,41 @@ const ABOUT: &str = "about.json";
 const LAST_RESULT: &str = "last-result.json";
 /// Where a backup keeps the hand-over record of the state it holds.
 const HAND_OVER_PATH: &str = "transfer/hand-over.json";
+/// In a backup a merge or the undo of one left: which carried files it stands for, listed in
+/// [`FILES_LOG`]. A backup without it holds the carried folders whole.
+const FILES_KEPT: &str = "files.json";
+const FILES_LOG: &str = "files.log";
+/// Where a merge builds the merged database, inside the staged bundle.
+const MERGED_DATABASE: &str = "merged/data.db";
+
+/// What an import does with the state this server has.
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
+)]
+#[serde(rename_all = "camelCase")]
+pub enum ImportMode {
+    /// The bundle's state takes the place of this server's.
+    #[default]
+    Replace,
+    /// The bundle adds what this server lacks; nothing it has changes.
+    Merge,
+}
+
+/// How a backup that a merge (or the undo of one) left relates to the carried files: they are
+/// not swapped whole, only the logged paths moved.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum FilesKept {
+    /// A merge added the logged paths to the live folders: the backup's state lacks them.
+    Added,
+    /// The backup holds the logged paths (under `home/`), which an undo took out.
+    Held,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct FilesMarker {
+    kept: FilesKept,
+}
 
 /// A bundle that checked out and waits for the server's next start.
 #[derive(Debug, Clone, Serialize)]
@@ -61,6 +100,8 @@ struct Pending {
     staged_at: String,
     /// The schema the staged database was migrated to: a build that knows less cannot open it.
     staged_schema: i64,
+    #[serde(default)]
+    mode: ImportMode,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -130,26 +171,39 @@ fn check_schema(version: i64) -> Result<()> {
     Ok(())
 }
 
-/// Opens, checks and unpacks the bundle at `bundle_path` into `home`'s staging, migrates its
-/// database to this version's schema and moves its paths to `home`. The server applies it when
-/// it next starts; nothing it runs on changes before then. A bundle staged earlier and not yet
-/// applied is replaced.
+/// Where an import goes: the runtime home and the database the server runs on.
+#[derive(Debug, Clone, Copy)]
+pub struct ImportTarget<'a> {
+    pub home: &'a Path,
+    pub database: &'a Path,
+    pub mode: ImportMode,
+}
+
+/// Opens, checks and unpacks the bundle at `bundle_path` into the target home's staging,
+/// migrates its database to this version's schema and moves its paths to that home. The server
+/// applies it (replacing its state, or merging the bundle into it) when it next starts; nothing
+/// it runs on changes before then. A bundle staged earlier and not yet applied is replaced.
 /// Linked Spaces the bundle copies or clones land in the user's home folder.
-pub async fn stage_import(home: &Path, bundle_path: &Path, key: BundleKey) -> Result<StagedImport> {
+pub async fn stage_import(
+    target: ImportTarget<'_>,
+    bundle_path: &Path,
+    key: BundleKey,
+) -> Result<StagedImport> {
     let user_home = dirs::home_dir().and_then(|home| home.canonicalize().ok());
-    stage_import_with(home, bundle_path, key, user_home.as_deref()).await
+    stage_import_with(target, bundle_path, key, user_home.as_deref()).await
 }
 
 /// [`stage_import`], putting linked Spaces in `linked_parent`.
 pub(super) async fn stage_import_with(
-    home: &Path,
+    target: ImportTarget<'_>,
     bundle_path: &Path,
     key: BundleKey,
     linked_parent: Option<&Path>,
 ) -> Result<StagedImport> {
+    let home = target.home;
     let staging = staging_dir(home)?;
     let incoming = staging.join(format!("incoming-{}", uuid::Uuid::new_v4().simple()));
-    let result = stage_into(home, bundle_path, key, &incoming, linked_parent).await;
+    let result = stage_into(target, bundle_path, key, &incoming, linked_parent).await;
     match result {
         Ok(staged) => {
             let ready = staging.join(READY);
@@ -166,21 +220,28 @@ pub(super) async fn stage_import_with(
 }
 
 async fn stage_into(
-    home: &Path,
+    target: ImportTarget<'_>,
     bundle_path: &Path,
     key: BundleKey,
     incoming: &Path,
     linked_parent: Option<&Path>,
 ) -> Result<StagedImport> {
+    let home = target.home;
+    let merging = target.mode == ImportMode::Merge;
     let source = bundle_path.to_path_buf();
     let dest = incoming.to_path_buf();
     let (manifest, meta) = tokio::task::spawn_blocking(move || unpack(&source, key, &dest))
         .await
         .map_err(|error| AppError::Agent(error.to_string()))??;
 
-    // The settings must load on this server, merged with its own machine settings.
+    // The settings must load on this server, merged with its own.
     let live = std::fs::read_to_string(home.join("config.toml")).unwrap_or_default();
-    let merged = merged_config(&std::fs::read_to_string(incoming.join(CONFIG_PATH))?, &live)?;
+    let bundled = std::fs::read_to_string(incoming.join(CONFIG_PATH))?;
+    let merged = if merging {
+        merge_home::merge_config(&live, &bundled)?.0
+    } else {
+        merged_config(&bundled, &live)?
+    };
     let check = incoming.join("config/check.toml");
     std::fs::write(&check, &merged)?;
     let loaded = AppConfig::load_from_path(&check);
@@ -190,6 +251,12 @@ async fn stage_into(
     if credentials.exists() {
         CredentialsConfig::load_from_path(&credentials)?;
     }
+    // Spaces this server already has keep their own row and folder in a merge.
+    let kept_spaces = if merging {
+        live_space_ids(target.database).await?
+    } else {
+        HashSet::new()
+    };
 
     let database = incoming.join(DATABASE_PATH);
     rushdino_common::db::migrate_copy(&database).await?;
@@ -202,20 +269,37 @@ async fn stage_into(
         &target_home.to_string_lossy(),
     )
     .await?;
+    let mut notes = Vec::new();
+    let placed: Vec<_> = meta
+        .linked
+        .iter()
+        .filter(|record| {
+            let kept = kept_spaces.contains(&record.id);
+            if kept && record.mode != linked::LinkedMode::Leave {
+                notes.push(format!(
+                    "Space \"{}\" is already on this server; it keeps its own folder.",
+                    record.name
+                ));
+            }
+            !kept
+        })
+        .cloned()
+        .collect();
     // Last, as it makes folders outside the staging: nothing after it refuses the bundle.
-    let (linked_notes, _made) = linked::place(
-        incoming,
-        &meta.linked,
-        linked_parent,
-        &target_home,
-        &mut conn,
-    )
-    .await?;
-    let missing = missing_linked_folders(&mut conn).await?;
+    let (linked_notes, _made) =
+        linked::place(incoming, &placed, linked_parent, &target_home, &mut conn).await?;
+    let missing: Vec<(String, String)> = missing_linked_folders(&mut conn)
+        .await?
+        .into_iter()
+        .filter(|(id, _, _)| !kept_spaces.contains(id))
+        .map(|(_, name, path)| (name, path))
+        .collect();
     conn.close().await?;
 
-    let mut notes = linked_notes;
-    if !manifest.hand_over {
+    notes.extend(linked_notes);
+    if merging {
+        notes.extend(merge_staged_notes(&manifest));
+    } else if !manifest.hand_over {
         notes.push(
             "Telegram connections and routines start turned off here, because the source keeps \
              running; turn them on once the source no longer runs them."
@@ -233,7 +317,7 @@ async fn stage_into(
             manifest.server_name
         ));
     }
-    if !manifest.secrets {
+    if !manifest.secrets && !merging {
         notes.push("The bundle carries no secrets; this server keeps its own.".to_owned());
     }
     if meta.skipped_links > 0 {
@@ -258,9 +342,51 @@ async fn stage_into(
         notes: notes.clone(),
         staged_at: now(),
         staged_schema: rushdino_common::db::latest_schema_version(),
+        mode: target.mode,
     };
     write_json(&incoming.join(PENDING), &pending)?;
     Ok(StagedImport { manifest, notes })
+}
+
+/// What a merge of `manifest`'s bundle will do with the work only one server may run.
+fn merge_staged_notes(manifest: &Manifest) -> Vec<String> {
+    let mut notes = Vec::new();
+    if manifest.hand_over {
+        notes.push(format!(
+            "{} handed its work over: its Telegram connections, routines and event triggers run \
+             here, except where this server has its own.",
+            manifest.server_name
+        ));
+    } else {
+        notes.push(format!(
+            "Telegram connections and routines that come from {} start turned off here; this \
+             server's own stay as they are.",
+            manifest.server_name
+        ));
+        notes.push(format!(
+            "OpenAI and Anthropic sign-ins stay with {}.",
+            manifest.server_name
+        ));
+    }
+    notes
+}
+
+/// The Spaces the database at `database` has, read without disturbing the server running on it.
+async fn live_space_ids(database: &Path) -> Result<HashSet<String>> {
+    if !database.is_file() {
+        return Ok(HashSet::new());
+    }
+    let mut conn = sqlx::sqlite::SqliteConnectOptions::new()
+        .filename(database)
+        .read_only(true)
+        .connect()
+        .await?;
+    let ids: Vec<String> = sqlx::query_scalar("SELECT id FROM spaces")
+        .fetch_all(&mut conn)
+        .await
+        .unwrap_or_default();
+    conn.close().await?;
+    Ok(ids.into_iter().collect())
 }
 
 /// Decrypts the bundle into `dest`, refusing paths outside what a bundle may carry.
@@ -384,20 +510,20 @@ pub(super) async fn rewrite_prefix(
     rewrite_paths(conn, &[old.to_owned()], new).await
 }
 
-/// Linked Spaces whose folder this machine does not have.
+/// Linked Spaces whose folder this machine does not have: id, name and path.
 async fn missing_linked_folders(
     conn: &mut sqlx::SqliteConnection,
-) -> Result<Vec<(String, String)>> {
+) -> Result<Vec<(String, String, String)>> {
     if !tables(conn).await?.iter().any(|name| name == "spaces") {
         return Ok(Vec::new());
     }
-    let spaces: Vec<(String, String)> =
-        sqlx::query_as("SELECT name, path FROM spaces WHERE managed = 0 ORDER BY name")
+    let spaces: Vec<(String, String, String)> =
+        sqlx::query_as("SELECT id, name, path FROM spaces WHERE managed = 0 ORDER BY name")
             .fetch_all(&mut *conn)
             .await?;
     Ok(spaces
         .into_iter()
-        .filter(|(_, path)| !Path::new(path).is_dir())
+        .filter(|(_, _, path)| !Path::new(path).is_dir())
         .collect())
 }
 
@@ -474,7 +600,7 @@ pub async fn apply_pending(home: &Path, db_path: &Path) -> Result<ApplyOutcome> 
     let staging = staging_dir(home)?;
     let backups = backups_dir(home)?;
     let ready = staging.join(READY);
-    let (source, kind, manifest, notes) = if ready.join(PENDING).is_file() {
+    let (source, kind, manifest, mut notes) = if ready.join(PENDING).is_file() {
         let pending: Pending = read_json(&ready.join(PENDING))?;
         if pending.staged_schema > rushdino_common::db::latest_schema_version() {
             let error = format!(
@@ -497,12 +623,11 @@ pub async fn apply_pending(home: &Path, db_path: &Path) -> Result<ApplyOutcome> 
             )?;
             return Ok(ApplyOutcome::Failed(error));
         }
-        (
-            ready.clone(),
-            "import",
-            Some(pending.manifest),
-            pending.notes,
-        )
+        let kind = match pending.mode {
+            ImportMode::Replace => "import",
+            ImportMode::Merge => "merge",
+        };
+        (ready.clone(), kind, Some(pending.manifest), pending.notes)
     } else if staging.join(UNDO).is_file() {
         let undo: UndoRequest = read_json(&staging.join(UNDO))?;
         let source = backups.join(&undo.backup);
@@ -526,9 +651,20 @@ pub async fn apply_pending(home: &Path, db_path: &Path) -> Result<ApplyOutcome> 
     std::fs::create_dir_all(&backup)?;
     let mut journal = Journal::new(backup.join(JOURNAL));
     journal.save()?;
-    let applied = replace_state(home, db_path, &source, &backup, &mut journal).await;
+    let applied = match kind {
+        "merge" => {
+            merge_state(home, db_path, &source, &backup, &mut journal)
+                .await
+                .map(|merged| {
+                    // What the merge did leads; what staging found follows.
+                    notes.splice(0..0, merged);
+                    true
+                })
+        }
+        _ => replace_state(home, db_path, &source, &backup, &mut journal).await,
+    };
     let outcome = match applied {
-        Ok(()) => {
+        Ok(emptied) => {
             journal.state = "done".into();
             journal.save()?;
             write_json(
@@ -536,12 +672,15 @@ pub async fn apply_pending(home: &Path, db_path: &Path) -> Result<ApplyOutcome> 
                 &serde_json::json!({ "kind": kind, "at": now(), "manifest": manifest }),
             )?;
             match kind {
-                "import" => remove_if_present(&ready)?,
-                _ => {
+                "undo" => {
                     std::fs::remove_file(staging.join(UNDO))?;
-                    // Everything it held moved back into place.
-                    let _ = std::fs::remove_dir_all(&source);
+                    // Everything it held moved back into place, unless a path it held was taken
+                    // here meanwhile: then it stays until it is pruned.
+                    if emptied {
+                        let _ = std::fs::remove_dir_all(&source);
+                    }
                 }
+                _ => remove_if_present(&ready)?,
             }
             rushdino_common::init::ensure_rushdino_dir_at(home)?;
             prune_backups(&backups)?;
@@ -557,7 +696,7 @@ pub async fn apply_pending(home: &Path, db_path: &Path) -> Result<ApplyOutcome> 
                     error: None,
                 },
             )?;
-            if kind == "import" {
+            if kind != "undo" {
                 ApplyOutcome::Imported { backup: name }
             } else {
                 let from = source
@@ -570,10 +709,10 @@ pub async fn apply_pending(home: &Path, db_path: &Path) -> Result<ApplyOutcome> 
         Err(error) => {
             journal.roll_back()?;
             let _ = std::fs::remove_dir_all(&backup);
-            if kind == "import" {
-                remove_if_present(&ready)?;
-            } else {
+            if kind == "undo" {
                 std::fs::remove_file(staging.join(UNDO))?;
+            } else {
+                remove_if_present(&ready)?;
             }
             write_last(
                 home,
@@ -594,14 +733,15 @@ pub async fn apply_pending(home: &Path, db_path: &Path) -> Result<ApplyOutcome> 
 }
 
 /// Replaces the database, carried folders, settings and secrets in `home` with those in
-/// `source`, moving what they replace into `backup`.
+/// `source`, moving what they replace into `backup`. Returns whether everything `source` held
+/// moved into place.
 async fn replace_state(
     home: &Path,
     db_path: &Path,
     source: &Path,
     backup: &Path,
     journal: &mut Journal,
-) -> Result<()> {
+) -> Result<bool> {
     let incoming_db = source.join(DATABASE_PATH);
     if !incoming_db.is_file() {
         return Err(AppError::Validation(
@@ -610,28 +750,65 @@ async fn replace_state(
     }
     keep_server_identity(&incoming_db, db_path).await?;
 
-    for suffix in ["", "-wal", "-shm"] {
-        let live = suffixed(db_path, suffix);
-        if live.exists() {
-            journal.move_path(&live, &suffixed(&backup.join(DATABASE_PATH), suffix))?;
+    swap_database(db_path, &incoming_db, backup, journal)?;
+    let emptied = match read_json::<FilesMarker>(&source.join(FILES_KEPT)).ok() {
+        None => {
+            for dir in classify::CARRIED_DIRS {
+                let live = home.join(dir);
+                if live.exists() {
+                    journal.move_path(&live, &backup.join(HOME_PREFIX).join(dir))?;
+                }
+                let staged = source.join(HOME_PREFIX).join(dir);
+                if staged.exists() {
+                    journal.move_path(&staged, &live)?;
+                }
+            }
+            true
         }
-    }
-    for suffix in ["", "-wal", "-shm"] {
-        let staged = suffixed(&incoming_db, suffix);
-        if staged.exists() {
-            journal.move_path(&staged, &suffixed(db_path, suffix))?;
+        // Undoing a merge takes out the files it added; the backup holds them.
+        Some(FilesMarker {
+            kept: FilesKept::Added,
+        }) => {
+            let mut log = journal.moved_paths(home, &backup.join(HOME_PREFIX), backup)?;
+            for rel in merge_home::logged(&source.join(FILES_LOG))? {
+                if std::fs::symlink_metadata(home.join(&rel)).is_ok() {
+                    log.move_rel(&rel)?;
+                }
+            }
+            write_json(
+                &backup.join(FILES_KEPT),
+                &FilesMarker {
+                    kept: FilesKept::Held,
+                },
+            )?;
+            true
         }
-    }
-    for dir in classify::CARRIED_DIRS {
-        let live = home.join(dir);
-        if live.exists() {
-            journal.move_path(&live, &backup.join(HOME_PREFIX).join(dir))?;
+        // Undoing that undo puts them back.
+        Some(FilesMarker {
+            kept: FilesKept::Held,
+        }) => {
+            let held = source.join(HOME_PREFIX);
+            let mut log = journal.moved_paths(&held, home, backup)?;
+            let mut emptied = true;
+            for rel in merge_home::logged(&source.join(FILES_LOG))? {
+                if std::fs::symlink_metadata(held.join(&rel)).is_err() {
+                    continue;
+                }
+                if std::fs::symlink_metadata(home.join(&rel)).is_ok() {
+                    emptied = false;
+                    continue;
+                }
+                log.move_rel(&rel)?;
+            }
+            write_json(
+                &backup.join(FILES_KEPT),
+                &FilesMarker {
+                    kept: FilesKept::Added,
+                },
+            )?;
+            emptied
         }
-        let staged = source.join(HOME_PREFIX).join(dir);
-        if staged.exists() {
-            journal.move_path(&staged, &live)?;
-        }
-    }
+    };
 
     let config_path = home.join("config.toml");
     let staged_config = source.join(CONFIG_PATH);
@@ -671,7 +848,145 @@ async fn replace_state(
     if staged_record.is_file() {
         journal.move_path(&staged_record, &record)?;
     }
+    Ok(emptied)
+}
+
+/// Moves the live database at `db_path` into `backup` and `incoming` into its place.
+fn swap_database(
+    db_path: &Path,
+    incoming: &Path,
+    backup: &Path,
+    journal: &mut Journal,
+) -> Result<()> {
+    for suffix in ["", "-wal", "-shm"] {
+        let live = suffixed(db_path, suffix);
+        if live.exists() {
+            journal.move_path(&live, &suffixed(&backup.join(DATABASE_PATH), suffix))?;
+        }
+    }
+    for suffix in ["", "-wal", "-shm"] {
+        let staged = suffixed(incoming, suffix);
+        if staged.exists() {
+            journal.move_path(&staged, &suffixed(db_path, suffix))?;
+        }
+    }
     Ok(())
+}
+
+/// Merges the staged bundle in `source` into the state in `home`: the database gets the rows it
+/// lacks, the carried folders the files they lack, the settings and secrets what they lack.
+/// What it changes is moved into `backup` first (the database, settings and secrets whole; the
+/// files it adds are listed), so an undo brings this server's state back as it was. Returns
+/// what the merge did, for the operator.
+async fn merge_state(
+    home: &Path,
+    db_path: &Path,
+    source: &Path,
+    backup: &Path,
+    journal: &mut Journal,
+) -> Result<Vec<String>> {
+    let incoming_db = source.join(DATABASE_PATH);
+    if !incoming_db.is_file() {
+        return Err(AppError::Validation(
+            "the staged state has no database".into(),
+        ));
+    }
+    // Built from a copy of the live database, which nothing has open yet: the bundle's rows go
+    // into the copy, and the copy takes the live one's place.
+    let merged_db = source.join(MERGED_DATABASE);
+    if let Some(parent) = merged_db.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let database = if db_path.is_file() {
+        for suffix in ["", "-wal"] {
+            let live = suffixed(db_path, suffix);
+            if live.exists() {
+                std::fs::copy(&live, suffixed(&merged_db, suffix))?;
+            }
+        }
+        // Both at this version's schema before their rows meet.
+        rushdino_common::db::migrate_copy(&merged_db).await?;
+        rushdino_common::db::migrate_copy(&incoming_db).await?;
+        let mut conn = open_copy(&merged_db).await?;
+        sqlx::query("ATTACH DATABASE ?1 AS src")
+            .bind(incoming_db.to_string_lossy().into_owned())
+            .execute(&mut conn)
+            .await?;
+        let merged = merge::merge_database(&mut conn).await;
+        sqlx::query("DETACH DATABASE src")
+            .execute(&mut conn)
+            .await?;
+        let merged = merged?;
+        sqlx::query("PRAGMA wal_checkpoint(TRUNCATE)")
+            .execute(&mut conn)
+            .await?;
+        sqlx::query("PRAGMA journal_mode = DELETE")
+            .execute(&mut conn)
+            .await?;
+        conn.close().await?;
+        merged
+    } else {
+        std::fs::rename(&incoming_db, &merged_db)?;
+        merge::DatabaseMerge::default()
+    };
+    swap_database(db_path, &merged_db, backup, journal)?;
+
+    let files = {
+        let mut log = journal.moved_paths(&source.join(HOME_PREFIX), home, backup)?;
+        merge_home::merge_files(&source.join(HOME_PREFIX), home, &mut log)?
+    };
+    write_json(
+        &backup.join(FILES_KEPT),
+        &FilesMarker {
+            kept: FilesKept::Added,
+        },
+    )?;
+
+    let config_path = home.join("config.toml");
+    let staged_config = source.join(CONFIG_PATH);
+    let mut settings = Vec::new();
+    if staged_config.is_file() {
+        let live = std::fs::read_to_string(&config_path).unwrap_or_default();
+        let (merged, filled) =
+            merge_home::merge_config(&live, &std::fs::read_to_string(&staged_config)?)?;
+        settings = filled;
+        if config_path.exists() {
+            journal.move_path(&config_path, &backup.join(CONFIG_PATH))?;
+        }
+        journal.create(&config_path)?;
+        let tmp = config_path.with_extension("import.tmp");
+        std::fs::write(&tmp, merged)?;
+        std::fs::rename(&tmp, &config_path)?;
+    }
+
+    let credentials_path = home.join("credentials.toml");
+    let staged_credentials = source.join(CREDENTIALS_PATH);
+    let mut secrets = Vec::new();
+    if staged_credentials.is_file() {
+        let live = std::fs::read_to_string(&credentials_path).unwrap_or_default();
+        let (merged, filled) =
+            merge_home::merge_credentials(&live, &std::fs::read_to_string(&staged_credentials)?)?;
+        let merged: CredentialsConfig = toml::from_str(&merged)
+            .map_err(|error| AppError::Validation(format!("cannot read the secrets: {error}")))?;
+        secrets = filled;
+        if credentials_path.exists() {
+            journal.move_path(&credentials_path, &backup.join(CREDENTIALS_PATH))?;
+        }
+        journal.create(&credentials_path)?;
+        merged.save_to_path(&credentials_path)?;
+    }
+
+    // This server keeps its own hand-over record; the backup holds a copy, so an undo, which
+    // swaps records, leaves it as it is.
+    let record = super::hand_over::record_path(home);
+    if record.is_file() {
+        let kept = backup.join(HAND_OVER_PATH);
+        if let Some(parent) = kept.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::copy(&record, &kept)?;
+    }
+    Ok(merge::notes(&database, files, &settings, &secrets))
 }
 
 /// Copies this server's identity rows (paired desktops, connect codes) from the live database
@@ -750,8 +1065,19 @@ struct Journal {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "camelCase")]
 enum Step {
-    Move { from: PathBuf, to: PathBuf },
-    Create { path: PathBuf },
+    Move {
+        from: PathBuf,
+        to: PathBuf,
+    },
+    Create {
+        path: PathBuf,
+    },
+    /// Paths moved one by one from `from` to `to`, as listed in `log`.
+    MovedPaths {
+        from: PathBuf,
+        to: PathBuf,
+        log: PathBuf,
+    },
 }
 
 impl Journal {
@@ -797,6 +1123,18 @@ impl Journal {
         self.save()
     }
 
+    /// Starts moving paths one by one from `from` to `to`, listed in `backup`'s files log.
+    fn moved_paths(&mut self, from: &Path, to: &Path, backup: &Path) -> Result<MoveLog> {
+        let log = backup.join(FILES_LOG);
+        self.steps.push(Step::MovedPaths {
+            from: from.to_path_buf(),
+            to: to.to_path_buf(),
+            log: log.clone(),
+        });
+        self.save()?;
+        Ok(MoveLog::create(&log, from, to)?)
+    }
+
     /// Undoes every step, newest first.
     fn roll_back(&mut self) -> Result<()> {
         while let Some(step) = self.steps.pop() {
@@ -805,6 +1143,19 @@ impl Journal {
                 Step::Move { from, to } => {
                     if to.exists() && !from.exists() {
                         move_path(to, from)?;
+                    }
+                }
+                Step::MovedPaths { from, to, log } => {
+                    for rel in merge_home::logged(log)?.iter().rev() {
+                        let (moved, back) = (to.join(rel), from.join(rel));
+                        if std::fs::symlink_metadata(&moved).is_ok()
+                            && std::fs::symlink_metadata(&back).is_err()
+                        {
+                            if let Some(parent) = back.parent() {
+                                std::fs::create_dir_all(parent)?;
+                            }
+                            move_path(&moved, &back)?;
+                        }
                     }
                 }
             }
@@ -878,7 +1229,7 @@ fn prune_backups(backups: &Path) -> Result<()> {
 }
 
 /// Renames `from` to `to`; a file on another disk (a database kept outside the home) is copied.
-fn move_path(from: &Path, to: &Path) -> io::Result<()> {
+pub(super) fn move_path(from: &Path, to: &Path) -> io::Result<()> {
     match std::fs::rename(from, to) {
         Ok(()) => Ok(()),
         Err(error) if from.is_file() && error.kind() == io::ErrorKind::CrossesDevices => {

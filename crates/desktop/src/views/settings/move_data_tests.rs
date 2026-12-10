@@ -9,6 +9,26 @@ fn server(key: &str, kind: ServerKind) -> TransferServer {
     }
 }
 
+fn moving(source: &str, target: &str, hand_over: bool, merge: bool) -> MoveData {
+    MoveData {
+        servers: vec![
+            server(source, ServerKind::Local),
+            server(target, ServerKind::Remote),
+        ],
+        from: 0,
+        to: 1,
+        hand_over,
+        merge,
+        skip_traces: false,
+        leave_secrets: false,
+        linked: None,
+        linked_modes: BTreeMap::new(),
+        linked_load: 0,
+        opened: HashMap::new(),
+        phase: Phase::Choosing,
+    }
+}
+
 #[test]
 fn a_move_starts_from_the_server_in_use_to_another_one() {
     let servers = [
@@ -78,11 +98,35 @@ fn this_computer_reads_lowercase_inside_a_sentence() {
     assert_eq!(mid("This computer"), "this computer");
     assert_eq!(mid("Railway Studio"), "Railway Studio");
     assert_eq!(
-        step_label(Step::HandingOver, "This computer", "Railway", true),
+        step_label(
+            Step::HandingOver,
+            &moving("This computer", "Railway", true, false)
+        ),
         "Finish the hand-over on this computer"
     );
     assert_eq!(
-        step_label(Step::Sending, "Railway", "This computer", false),
+        step_label(
+            Step::Sending,
+            &moving("Railway", "This computer", false, false)
+        ),
         "Send it to this computer"
+    );
+}
+
+#[test]
+fn a_merge_says_the_target_merges_rather_than_replaces() {
+    assert_eq!(
+        step_label(
+            Step::Applying,
+            &moving("This computer", "Railway", true, true)
+        ),
+        "Railway backs up its data, merges the new data in and restarts"
+    );
+    assert_eq!(
+        step_label(
+            Step::Applying,
+            &moving("This computer", "Railway", true, false)
+        ),
+        "Railway backs up its data, applies the new data and restarts"
     );
 }
