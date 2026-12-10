@@ -48,7 +48,7 @@ Why: keeping domain operations grouped into compact core tools keeps per-turn co
 ### Domain functions
 
 - **Every rule is a domain function:** validation, authorization by caller, cross-entity checks, transitions, receipts and SQL.
-- **Tools, HTTP routes and the CLI are adapters.** An adapter parses its input, resolves the execution context or operator identity, calls one domain function and formats the result. It holds no rule.
+- **Tools, HTTP routes and the CLI are adapters.** An adapter parses its input, resolves the execution context or operator identity, calls one domain function and formats the result. It holds no rule. `repo_rules` refuses `sqlx::query` in route, CLI command and bot tool adapters.
 - **An adapter never calls another adapter.** A route does not run a tool, and a server tool adapter calls domain modules directly inside the backend without going over localhost HTTP or importing from `routes::*`.
 - **The caller is a domain input.** HTTP routes run unconditionally as the operator (authenticated by Operator HMAC signature); agent tools build the caller from `ToolExecutionContext` so every agent sees and acts only within its own scope. All Operator CLI commands parse through Clap and call Operator-authenticated REST endpoints directly, sharing one structured `ApiErrorEnvelope` (`error`, `code`, `retryable`) across middleware, auth, rate limits, and domain errors. `api_routes!` declares JSON request-body schemas verified against every CLI write route; the legacy dual-track `/api/commands/v1/invoke` command catalog RPC is retired.
 
@@ -145,6 +145,12 @@ Why: a coding agent that cannot keep a dev server or watcher running cannot try 
 | `crates/cli/src/api_client.rs` | Operator HMAC REST client with per-request timeouts and `ApiErrorEnvelope` parsing |
 | `crates/cli/src/commands/inspect.rs` | `rushdino inspect` (`--list`, `<alias>`, or `/api/...`) read-only endpoint inspection |
 | `crates/agent/src/file_edit_ops/` | Exact edits and diffs |
+| `crates/agent/src/file_search.rs` | Where `glob` and `grep` search, the folders they skip, and matching |
+| `crates/agent/src/shell_runner.rs`, `crates/agent/src/shell_guard_lift.rs` | Running a bot's shell command, the credential-file check, and asking the operator to run one command without the shell guard |
+| `crates/agent/src/user_input.rs` | A bot's question or form for the operator, its checks, and the request bound to the turn's chat |
+| `crates/agent/src/bot_messages.rs`, `crates/agent/src/bot_self.rs` | `send_user` messages; a bot's own rules and seat notes |
+| `crates/agent/src/web_search_client.rs`, `crates/agent/src/web_page.rs` | Web search requests; fetching and reducing one page |
+| `crates/agent/src/board_work/`, `crates/agent/src/agent_loops/bot_access.rs`, `crates/agent/src/team_room/bot_turn.rs`, `crates/server/src/spaces/bot_access.rs` | What a bot's turn may do with board tasks, routines, team rooms and Spaces |
 | `crates/agent/src/file_state.rs` | What a session has read |
 | `crates/agent/src/command_output.rs` | Clipping of long output |
 | `crates/agent/src/background_processes/` | Background processes |

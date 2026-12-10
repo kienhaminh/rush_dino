@@ -20,7 +20,7 @@ pub const MAX_STEP_TITLE_CHARS: usize = 80;
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct UpdatePlanArgs {
-    /// The whole plan, every call: 1 to 10 steps in order, at most one `in_progress`.
+    /// The whole plan, every call, in order; at most one step `in_progress`.
     #[schemars(length(min = 1, max = 10))]
     pub steps: Vec<UpdatePlanStep>,
 }
@@ -28,10 +28,10 @@ pub struct UpdatePlanArgs {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct UpdatePlanStep {
-    /// Short action title in the user's language, such as `Read the presence code` (1 to 80 characters).
+    /// Short action title in the user's language, such as `Read the presence code`.
     #[schemars(length(min = 1, max = 80))]
     pub title: String,
-    /// `pending`, `in_progress` (the step you are on now), or `done`.
+    /// `in_progress` marks the step you are on now.
     pub status: RunPlanStepStatus,
 }
 
@@ -113,7 +113,7 @@ impl TypedTool for UpdatePlanTool {
     }
 
     fn description(&self) -> &str {
-        "Keep a short step plan when a request takes more than one action; skip it for a quick answer or a single step. Send the whole plan every call: steps in order, each with a short action title in the user's language and a status (`pending`, `in_progress`, `done`), at most one `in_progress`. Mark a step `done` when it is finished and the next one `in_progress` before you start it, and add, drop or rename steps as the work changes. The user sees only the title of the step in progress as your status, never the plan."
+        "Keep a short step plan when a request takes more than one action; skip it for a quick answer or a single step. Mark a step `done` when it is finished and the next one `in_progress` before you start it, and add, drop or rename steps as the work changes. The user sees only the title of the step in progress as your status, never the plan."
     }
 
     async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Self::Output> {

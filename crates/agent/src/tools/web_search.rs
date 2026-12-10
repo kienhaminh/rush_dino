@@ -20,7 +20,7 @@ pub struct WebSearchArgs {
     /// Several search queries run in one call, one per topic
     #[schemars(length(max = 5))]
     pub queries: Option<Vec<String>>,
-    /// Maximum number of results per query (default 5, max 20)
+    /// Results per query (default 5)
     #[schemars(range(min = 1, max = 20))]
     pub max_results: Option<u64>,
 }
@@ -90,9 +90,8 @@ impl TypedTool for WebSearchTool {
     }
 
     fn description(&self) -> &str {
-        "Search the web via TinyFish Search API. Returns structured results with titles, URLs, \
-         and snippets. Allowed once per turn: put every topic you need in `queries` \
-         (up to 5) in that one call. If results are insufficient, use web_fetch to read \
+        "Search the web. Returns structured results with titles, URLs, and snippets. \
+         Allowed once per turn: put every topic you need in `queries` in that one call. If results are insufficient, use web_fetch to read \
          specific URLs rather than searching again."
     }
 

@@ -49,7 +49,10 @@ pub struct SpaceArgs {
     /// Path relative to the Space folder, `/`-separated (read_file, read_canvas, write_file,
     /// save_result). For import_artifact, the source file returned by a generator or produced in your workspace.
     pub path: Option<String>,
-    /// Full new text of the file (write_file)
+    /// Full new text of the file (write_file). A `*.song` file is JSON in format rushdino.song
+    /// v1: title, language, key, meter, tempo, sections, notes {bar, beat, pitch, duration,
+    /// syllable}, chords {bar, beat, symbol}, style, tracks {part, instrument, volume, mute,
+    /// solo}; keep keys you do not change.
     pub content: Option<String>,
     /// `modifiedAt` from your last read_file of this path; required to replace an existing file
     /// (write_file)
@@ -93,10 +96,8 @@ impl TypedTool for SpaceTool {
          frame; preserve unrelated markup and metadata when editing selected layers, and write the \
          complete frame with expected_modified_at from the read. On conflict, read again and merge. \
          Create a blank SVG frame with create_file kind svg_frame inside the canvas or a page. \
-         Other kinds include song (`*.song` JSON: format rushdino.song v1 with \
-         title, language, key, meter, tempo, sections, notes {bar, beat, pitch, duration, syllable}, \
-         chords {bar, beat, symbol}, style, tracks {part, instrument, volume, mute, solo}; keep keys \
-         you do not change), doc (`*.md`), code, text, image, pdf, audio. List Spaces, list and read \
+         Other kinds include song (`*.song`), doc (`*.md`), code, text, image, pdf, \
+         audio. List Spaces, list and read \
          files, write text, make folders or files. Save reports, documents and other generated artifacts \
          as actual files in the Space for the task. In a Space file chat or its delegated work, omit \
          space_id to use that same Space. In other chats use the requested Space; import_artifact \

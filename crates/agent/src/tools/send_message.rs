@@ -35,7 +35,7 @@ impl SendUserTool {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SendUserArgs {
-    /// Progress or answer message sent directly to the user (1 to 20000 characters).
+    /// Progress or answer message sent directly to the user.
     #[schemars(length(min = 1, max = 20000))]
     pub text: String,
     /// `true` when this message is your final answer: your turn ends right after it is sent.
