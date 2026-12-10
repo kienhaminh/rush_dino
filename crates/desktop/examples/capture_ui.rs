@@ -2690,7 +2690,7 @@ fn setup_settings_connectors_empty(state: &mut AppState) {
     }));
 }
 
-/// Gmail chosen: its sign-in, removal and the bots that may use it under the grid.
+/// Gmail chosen: its sign-out and removal under the grid.
 fn setup_settings_connectors_gmail(state: &mut AppState) {
     setup_settings_general(state);
     state.active_settings_section = SettingsSectionKind::Connectors;
