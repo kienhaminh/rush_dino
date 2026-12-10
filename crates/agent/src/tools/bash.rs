@@ -16,7 +16,6 @@ use crate::{
 };
 
 #[derive(Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
 pub struct ShellExecArgs {
     /// The bash command to execute
     #[serde(alias = "cmd")]
@@ -24,7 +23,11 @@ pub struct ShellExecArgs {
     /// Optional working directory for the command, relative to the workspace
     pub cwd: Option<String>,
     /// Optional deadline for long builds or tests, up to one hour. Omit to use the default tool timeout.
-    #[serde(default, deserialize_with = "super::deserialize_present_u64")]
+    #[serde(
+        default,
+        alias = "timeoutSeconds",
+        deserialize_with = "super::deserialize_present_u64"
+    )]
     #[schemars(range(min = 1, max = 3600))]
     pub timeout_seconds: Option<u64>,
 }
@@ -100,7 +103,7 @@ impl TypedTool for ShellExecTool {
             Some(seconds) if (1..=3600).contains(&seconds) => seconds,
             Some(_) => {
                 return Err(AppError::Validation(
-                    "timeoutSeconds must be an integer from 1 to 3600".into(),
+                    "timeout_seconds must be an integer from 1 to 3600".into(),
                 ));
             }
         };

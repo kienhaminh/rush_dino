@@ -40,7 +40,7 @@ Nobody answers a CLI's approval prompts, so each recipe below grants its permiss
 
 ### Length of the run
 
-A coding task usually takes minutes. In `bash`, pass `timeoutSeconds` (up to 3600) for a run you will wait on; run anything longer with `background_process` (`start` with `cwd: "<repo>"`, then `wait` and `logs`).
+A coding task usually takes minutes. In `bash`, pass `timeout_seconds` (up to 3600) for a run you will wait on; run anything longer with `background_process` (`start` with `cwd: "<repo>"`, then `wait` and `logs`).
 
 ## 4. Check its work before you report
 

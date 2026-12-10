@@ -111,7 +111,7 @@ async fn shell_exec_forwards_request_to_broker() {
 async fn shell_exec_accepts_bounded_long_checks_and_rejects_invalid_deadlines_before_launch() {
     let broker = Arc::new(MockBroker::default());
     let tool = super::ShellExecTool::new(30, broker.clone(), PathBuf::from("/tmp/home"));
-    tool.execute(json!({"command":"cargo test --workspace", "timeoutSeconds":900}))
+    tool.execute(json!({"command":"cargo test --workspace", "timeout_seconds":900}))
         .await
         .expect("long check admitted");
     assert_eq!(

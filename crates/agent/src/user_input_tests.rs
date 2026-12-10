@@ -32,3 +32,22 @@ fn text_fields_reject_choices() {
 
     assert!(error.to_string().contains("does not support choices"));
 }
+
+#[test]
+fn asks_take_snake_case_keys_and_the_older_camel_case_ones() {
+    for ask in [
+        serde_json::json!({
+            "kind": "question", "prompt": "Name?", "submit_label": "Save",
+            "default_value": "Dino", "max_length": 20
+        }),
+        serde_json::json!({
+            "kind": "question", "prompt": "Name?", "submitLabel": "Save",
+            "defaultValue": "Dino", "maxLength": 20
+        }),
+    ] {
+        let ask: UserInputAsk = serde_json::from_value(ask).unwrap();
+        assert_eq!(ask.submit_label.as_deref(), Some("Save"));
+        assert_eq!(ask.default_value, Some(serde_json::json!("Dino")));
+        assert_eq!(ask.max_length, Some(20));
+    }
+}

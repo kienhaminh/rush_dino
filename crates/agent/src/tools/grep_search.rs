@@ -22,7 +22,6 @@ pub enum GrepOutputMode {
 }
 
 #[derive(Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
 pub struct GrepSearchArgs {
     /// Regex pattern to search for in file contents (e.g., `fn\\s+\\w+`, `TODO|FIXME`)
     pub pattern: String,
@@ -31,12 +30,16 @@ pub struct GrepSearchArgs {
     /// File name filter (e.g., `*.rs`, `*.{ts,tsx}`). Only files matching this pattern are searched.
     pub glob: Option<String>,
     /// Output format: `files` (default) returns file paths, `content` returns matching lines with context, `count` returns match counts per file.
+    #[serde(alias = "outputMode")]
     pub output_mode: Option<GrepOutputMode>,
     /// Number of lines before and after each match (only for `content` mode, default 0)
+    #[serde(alias = "contextLines")]
     pub context_lines: Option<u64>,
     /// Case-insensitive search (default false)
+    #[serde(alias = "caseInsensitive")]
     pub case_insensitive: Option<bool>,
     /// Maximum results to return (default 50)
+    #[serde(alias = "maxResults")]
     #[schemars(range(min = 1))]
     pub max_results: Option<u64>,
 }

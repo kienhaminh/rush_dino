@@ -19,7 +19,6 @@ use crate::{
 };
 
 #[derive(Debug, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
 #[serde(deny_unknown_fields)]
 pub struct UserInputAsk {
     /// `question` asks one thing; `form` asks for several fields at once.
@@ -37,8 +36,10 @@ pub struct UserInputAsk {
     /// More context, shown under the question or the form title.
     pub description: Option<String>,
     /// Text on the submit button.
+    #[serde(alias = "submitLabel")]
     pub submit_label: Option<String>,
     /// Text on the cancel button.
+    #[serde(alias = "cancelLabel")]
     pub cancel_label: Option<String>,
     /// Optional field name for `kind=question`; defaults to `answer`
     pub name: Option<String>,
@@ -53,14 +54,17 @@ pub struct UserInputAsk {
     /// For `kind=question`: hint shown in the empty field.
     pub placeholder: Option<String>,
     /// For `kind=question`: the answer the field starts with.
+    #[serde(alias = "defaultValue")]
     pub default_value: Option<Value>,
     /// For `kind=question` number fields: the lowest value allowed.
     pub min: Option<i64>,
     /// For `kind=question` number fields: the highest value allowed.
     pub max: Option<i64>,
     /// For `kind=question` text fields: the fewest characters allowed.
+    #[serde(alias = "minLength")]
     pub min_length: Option<usize>,
     /// For `kind=question` text fields: the most characters allowed.
+    #[serde(alias = "maxLength")]
     pub max_length: Option<usize>,
     /// For select/multiselect questions: strings or `{label, value}` objects
     #[serde(default, alias = "options")]
@@ -68,6 +72,7 @@ pub struct UserInputAsk {
     /// For `kind=question`: the id of the section in `sections` the field sits in.
     pub section: Option<String>,
     /// For `kind=question`: show the field only while another field holds a given value.
+    #[serde(alias = "visibleWhen")]
     pub visible_when: Option<InputFieldCondition>,
     /// Headed groups of fields; a field joins one by naming its id in `section`.
     #[serde(default)]
@@ -81,7 +86,6 @@ pub struct UserInputAsk {
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
 pub struct InputFieldDraft {
     /// Key the answer comes back under.
     pub name: String,
@@ -97,14 +101,17 @@ pub struct InputFieldDraft {
     /// Hint shown in the empty field.
     pub placeholder: Option<String>,
     /// The value the field starts with.
+    #[serde(alias = "defaultValue")]
     pub default_value: Option<Value>,
     /// For number fields: the lowest value allowed.
     pub min: Option<i64>,
     /// For number fields: the highest value allowed.
     pub max: Option<i64>,
     /// For text fields: the fewest characters allowed.
+    #[serde(alias = "minLength")]
     pub min_length: Option<usize>,
     /// For text fields: the most characters allowed.
+    #[serde(alias = "maxLength")]
     pub max_length: Option<usize>,
     /// For select, radio and multiselect fields: strings or `{label, value}` objects.
     #[serde(default, alias = "options")]
@@ -112,6 +119,7 @@ pub struct InputFieldDraft {
     /// The id of the section in `sections` the field sits in.
     pub section: Option<String>,
     /// Show the field only while another field holds a given value.
+    #[serde(alias = "visibleWhen")]
     pub visible_when: Option<InputFieldCondition>,
     #[serde(default)]
     #[schemars(skip)]

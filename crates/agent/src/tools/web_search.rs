@@ -13,7 +13,6 @@ use crate::{
 };
 
 #[derive(Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
 pub struct WebSearchArgs {
     /// Search query string
     pub query: Option<String>,
@@ -21,6 +20,7 @@ pub struct WebSearchArgs {
     #[schemars(length(max = 5))]
     pub queries: Option<Vec<String>>,
     /// Results per query (default 5)
+    #[serde(alias = "maxResults")]
     #[schemars(range(min = 1, max = 20))]
     pub max_results: Option<u64>,
 }

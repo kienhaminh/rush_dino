@@ -83,7 +83,7 @@ fn unsupported_versions_invalid_columns_and_duplicate_names_are_rejected() {
     assert!(validate_input_spec(&spec(vec![impossible]))
         .expect_err("unbounded minLength may not exceed the text cap")
         .to_string()
-        .contains("minLength may not exceed"));
+        .contains("min_length may not exceed"));
 }
 
 #[test]

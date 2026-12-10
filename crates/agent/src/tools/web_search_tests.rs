@@ -246,7 +246,7 @@ async fn web_search_sends_tinyfish_header_and_parses_results() {
 
     let output: Value = serde_json::from_str(
         &tool
-            .execute(json!({ "query": "rust async", "maxResults": 2 }))
+            .execute(json!({ "query": "rust async", "max_results": 2 }))
             .await
             .unwrap(),
     )

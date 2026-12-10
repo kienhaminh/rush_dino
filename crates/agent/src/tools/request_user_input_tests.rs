@@ -146,7 +146,7 @@ async fn execute_validates_form_defaults_against_their_choices() {
                         "label": "Target",
                         "type": "select",
                         "choices": ["web", "mobile-gateway"],
-                        "defaultValue": "expo"
+                        "default_value": "expo"
                     }
                 ]
             }),

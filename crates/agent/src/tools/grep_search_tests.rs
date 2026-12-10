@@ -24,7 +24,7 @@ async fn grep_options_shape_the_matches() {
         (
             "content mode",
             RUST_FILES,
-            json!({"pattern": "fn main", "outputMode": "content"}),
+            json!({"pattern": "fn main", "output_mode": "content"}),
             |label, parsed| {
                 assert_eq!(parsed["count"], 1, "{label}");
                 let first = &parsed["results"][0];
@@ -38,18 +38,19 @@ async fn grep_options_shape_the_matches() {
         (
             "count mode",
             RUST_FILES,
-            json!({"pattern": "println!", "outputMode": "count"}),
+            json!({"pattern": "println!", "output_mode": "count"}),
             |label, parsed| assert_eq!(parsed["filesMatched"], 2, "{label}"),
         ),
         (
             "case insensitive",
             &[("test.txt", "Hello World\nhello world\n")],
-            json!({"pattern": "hello", "caseInsensitive": true, "outputMode": "content"}),
+            json!({"pattern": "hello", "case_insensitive": true, "output_mode": "content"}),
             |label, parsed| assert_eq!(parsed["count"], 2, "{label}"),
         ),
         (
             "context lines",
             &[("code.rs", "line1\nline2\nMATCH\nline4\nline5\n")],
+            // Older calls spelled the keys in camelCase.
             json!({"pattern": "MATCH", "outputMode": "content", "contextLines": 1}),
             |label, parsed| {
                 let first = &parsed["results"][0];
@@ -88,7 +89,7 @@ async fn skips_credentials_env_and_runtime_db() {
 
     let tool = GrepSearchTool::new(dir.path().to_path_buf());
     let result = tool
-        .execute(json!({"pattern": "TOKEN_SECRET", "outputMode": "content"}))
+        .execute(json!({"pattern": "TOKEN_SECRET", "output_mode": "content"}))
         .await
         .unwrap();
     let parsed: Value = serde_json::from_str(&result).unwrap();
