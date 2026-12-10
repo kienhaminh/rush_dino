@@ -44,7 +44,7 @@ async fn team_tasks_tool_creates_updates_and_dispatches_in_process() {
         .await
         .unwrap();
     let created: Value = serde_json::from_str(&created_raw).unwrap();
-    assert_eq!(created["createdBy"], "main");
+    assert_eq!(created["created_by"], "main");
     let task_id = created["id"].as_str().unwrap().to_owned();
 
     let dispatched_raw = tool
@@ -258,7 +258,7 @@ async fn board_rights_follow_the_branch() {
     )
     .await
     .unwrap();
-    assert_eq!(own["assignedAgent"], "dev");
+    assert_eq!(own["assigned_agent"], "dev");
 
     // dev lists only its own board.
     let listed = run(&tool, "dev", json!({"action": "list"})).await.unwrap();
@@ -290,7 +290,7 @@ async fn board_rights_follow_the_branch() {
     let board = run(&tool, "pm", json!({"action": "my_board"}))
         .await
         .unwrap();
-    assert_eq!(board["directReports"], json!(["dev", "qa"]));
+    assert_eq!(board["direct_reports"], json!(["dev", "qa"]));
     assert!(board["boards"]["dev"].as_array().unwrap().len() >= 2);
     assert!(board["boards"]["qa"].as_array().unwrap().len() == 1);
     let got = run(&tool, "dev", json!({"action": "get", "id": dev_id}))
@@ -306,7 +306,7 @@ async fn board_rights_follow_the_branch() {
     )
     .await
     .unwrap();
-    assert_eq!(req["sentTo"], "pm");
+    assert_eq!(req["sent_to"], "pm");
     let pm_inbox = store.inbox("pm", true).await.unwrap();
     assert!(pm_inbox
         .iter()
@@ -349,7 +349,7 @@ async fn bot_completes_its_task_and_sees_whats_next() {
     .await
     .unwrap();
     assert_eq!(done["task"]["status"], "done");
-    assert_eq!(done["nextOnBoard"]["title"], "B");
+    assert_eq!(done["next_on_board"]["title"], "B");
 }
 
 #[tokio::test]
@@ -380,7 +380,7 @@ async fn concurrent_dispatch_retry_keeps_one_inbox_brief() {
     );
     let first: Value = serde_json::from_str(&first.unwrap()).unwrap();
     let retry: Value = serde_json::from_str(&retry.unwrap()).unwrap();
-    assert_eq!(first["messageId"], retry["messageId"]);
+    assert_eq!(first["message_id"], retry["message_id"]);
     let pool = rushdino_common::test_db::file_pool(&dir.path().join("data.db"))
         .await
         .unwrap();

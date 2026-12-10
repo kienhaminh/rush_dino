@@ -39,7 +39,7 @@ async fn grep_options_shape_the_matches() {
             "count mode",
             RUST_FILES,
             json!({"pattern": "println!", "output_mode": "count"}),
-            |label, parsed| assert_eq!(parsed["filesMatched"], 2, "{label}"),
+            |label, parsed| assert_eq!(parsed["files_matched"], 2, "{label}"),
         ),
         (
             "case insensitive",
@@ -55,12 +55,12 @@ async fn grep_options_shape_the_matches() {
             |label, parsed| {
                 let first = &parsed["results"][0];
                 assert_eq!(
-                    first["contextBefore"].as_array().unwrap().len(),
+                    first["context_before"].as_array().unwrap().len(),
                     1,
                     "{label}"
                 );
                 assert_eq!(
-                    first["contextAfter"].as_array().unwrap().len(),
+                    first["context_after"].as_array().unwrap().len(),
                     1,
                     "{label}"
                 );

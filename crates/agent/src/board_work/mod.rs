@@ -90,7 +90,6 @@ pub(crate) enum Dispatch {
 }
 
 #[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
 pub(crate) struct MyBoard {
     pub me: String,
     pub reports_to: Option<String>,
@@ -100,7 +99,6 @@ pub(crate) struct MyBoard {
 }
 
 #[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
 pub(crate) struct WorkRequest {
     pub sent_to: String,
     pub message_id: String,

@@ -106,7 +106,7 @@ async fn main_updates_bot_display_name_preserving_all_other_fields() {
         .unwrap();
     let updated: Value = serde_json::from_str(&updated_raw).unwrap();
     assert_eq!(updated["id"], "paper-raptor");
-    assert_eq!(updated["displayName"], "Linh - Writer");
+    assert_eq!(updated["display_name"], "Linh - Writer");
 
     let saved = manager.get("paper-raptor").unwrap();
     assert_eq!(saved.display_name.as_deref(), Some("Linh - Writer"));
@@ -163,7 +163,7 @@ async fn main_creates_agent_validates_capabilities_and_rejects_missing_or_duplic
         .unwrap();
     let created: Value = serde_json::from_str(&created_raw).unwrap();
     assert_eq!(created["id"], "minh-researcher");
-    assert_eq!(created["displayName"], "Minh - Tech Researcher");
+    assert_eq!(created["display_name"], "Minh - Tech Researcher");
     assert!(manager.get("minh-researcher").is_some());
 
     // A duplicate id on create is refused with Conflict.
@@ -332,7 +332,7 @@ async fn only_main_in_operator_chat_sets_reporting_lines() {
         .await
         .unwrap();
     let set: Value = serde_json::from_str(&raw).unwrap();
-    assert_eq!(set["reportsTo"], "dev");
+    assert_eq!(set["reports_to"], "dev");
     let cycle = tool
         .execute_with_context(
             &main_ctx,

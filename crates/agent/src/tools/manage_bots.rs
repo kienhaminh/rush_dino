@@ -127,7 +127,7 @@ impl TypedTool for ManageBotsTool {
                     .admin
                     .set_reports_to(ctx, &input.name, reports_to.as_deref())
                     .await?;
-                Ok(json!({ "agent": bot, "reportsTo": manager }))
+                Ok(json!({ "agent": bot, "reports_to": manager }))
             }
         }
     }

@@ -15,7 +15,7 @@ use crate::{
     board_work::{BoardWork, Dispatch, NewSubtask, NewTask},
     bot_tasks::{BotTaskPriority, BotTaskStatus, UpdateBotTaskInput},
     team_ops::{normalize_agent_name, BotSummary},
-    tool_contract::{ToolCategory, ToolContext, ToolMetadata, TypedTool},
+    tool_contract::{snake_case_keys, ToolCategory, ToolContext, ToolMetadata, TypedTool},
 };
 
 #[derive(Deserialize, JsonSchema)]
@@ -165,6 +165,13 @@ impl TypedTool for TeamTasksTool {
     }
 
     async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Self::Output> {
+        // Tasks and notes are the board's HTTP records, serialized in camelCase.
+        self.run(ctx, args).await.map(snake_case_keys)
+    }
+}
+
+impl TeamTasksTool {
+    async fn run(&self, ctx: &ToolContext, args: TeamTasksArgs) -> Result<Value> {
         let board = self.board.for_turn(ctx).await?;
         match args.action {
             TeamTaskAction::List => {
@@ -223,7 +230,7 @@ impl TypedTool for TeamTasksTool {
             }
             TeamTaskAction::Dispatch => Ok(match board.dispatch(args.id, args.agent_id).await? {
                 Dispatch::AlreadyDispatched { task } => json!({
-                    "messageId": task.last_message_id,
+                    "message_id": task.last_message_id,
                     "task": task,
                     "status": "already_dispatched",
                 }),
@@ -234,9 +241,9 @@ impl TypedTool for TeamTasksTool {
                     blocked_reason,
                 } => json!({
                     "task": task,
-                    "messageId": message_id,
+                    "message_id": message_id,
                     "status": status,
-                    "blockedReason": blocked_reason,
+                    "blocked_reason": blocked_reason,
                 }),
                 Dispatch::Sent {
                     task,
@@ -245,10 +252,10 @@ impl TypedTool for TeamTasksTool {
                     overlaps,
                 } => json!({
                     "task": task,
-                    "messageId": message_id,
+                    "message_id": message_id,
                     "status": status,
-                    "blockedReason": null,
-                    "possibleOverlaps": overlaps,
+                    "blocked_reason": null,
+                    "possible_overlaps": overlaps,
                 }),
             }),
             TeamTaskAction::ListAgents => {
@@ -278,12 +285,12 @@ impl TypedTool for TeamTasksTool {
             }
             TeamTaskAction::Claim => {
                 let (task, overlaps) = board.claim(args.id, args.areas).await?;
-                Ok(json!({ "task": task, "possibleOverlaps": overlaps }))
+                Ok(json!({ "task": task, "possible_overlaps": overlaps }))
             }
             TeamTaskAction::Complete => {
                 let status = args.status.map(|s| s.as_str());
                 let (task, next) = board.complete(args.id, status, args.note).await?;
-                Ok(json!({ "task": task, "nextOnBoard": next }))
+                Ok(json!({ "task": task, "next_on_board": next }))
             }
             TeamTaskAction::TeamNow => Ok(json!({ "items": board.team_now().await? })),
             TeamTaskAction::RequestWork => Ok(json!(
@@ -308,7 +315,7 @@ impl TypedTool for TeamTasksTool {
             }
             TeamTaskAction::PauseAutopull => {
                 let (bot, paused) = board.pause_autopull(args.agent_id, args.paused).await?;
-                Ok(json!({ "agent": bot, "autopullPaused": paused }))
+                Ok(json!({ "agent": bot, "autopull_paused": paused }))
             }
         }
     }

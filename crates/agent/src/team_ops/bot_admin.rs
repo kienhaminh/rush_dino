@@ -24,7 +24,6 @@ use super::{
 
 /// A bot as other bots see it: its definition and its place in the org.
 #[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
 pub struct BotSummary {
     pub reports_to: Option<String>,
     pub direct_reports: Vec<String>,

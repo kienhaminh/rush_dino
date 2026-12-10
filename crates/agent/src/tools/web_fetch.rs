@@ -80,14 +80,14 @@ impl TypedTool for WebFetchTool {
             PageBody::TooLarge(error) => json!({
                 "url": args.url,
                 "status": page.status,
-                "contentType": page.content_type,
+                "content_type": page.content_type,
                 "error": error,
                 "truncated": true
             }),
             PageBody::Text { text, truncated } => json!({
                 "url": args.url,
                 "status": page.status,
-                "contentType": page.content_type,
+                "content_type": page.content_type,
                 "truncated": truncated,
                 "length": text.len(),
                 "text": text

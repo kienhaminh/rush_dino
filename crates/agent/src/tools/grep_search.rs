@@ -121,10 +121,10 @@ impl TypedTool for GrepSearchTool {
                             "text": m.text,
                         });
                         if !m.context_before.is_empty() {
-                            obj["contextBefore"] = json!(m.context_before);
+                            obj["context_before"] = json!(m.context_before);
                         }
                         if !m.context_after.is_empty() {
-                            obj["contextAfter"] = json!(m.context_after);
+                            obj["context_after"] = json!(m.context_after);
                         }
                         obj
                     })
@@ -149,7 +149,7 @@ impl TypedTool for GrepSearchTool {
                 json!({
                     "pattern": args.pattern,
                     "mode": "count",
-                    "filesMatched": results.len(),
+                    "files_matched": results.len(),
                     "results": results,
                 })
             }

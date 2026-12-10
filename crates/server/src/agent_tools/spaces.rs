@@ -7,7 +7,7 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use rushdino_agent::{ToolCategory, ToolContext, ToolMetadata, TypedTool};
+use rushdino_agent::{snake_case_keys, ToolCategory, ToolContext, ToolMetadata, TypedTool};
 use rushdino_common::{AppError, Result};
 
 use super::require_non_empty;
@@ -111,6 +111,13 @@ impl TypedTool for SpaceTool {
     }
 
     async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Self::Output> {
+        // Spaces, entries and Results are the HTTP records, serialized in camelCase.
+        self.run(ctx, args).await.map(snake_case_keys)
+    }
+}
+
+impl SpaceTool {
+    async fn run(&self, ctx: &ToolContext, args: SpaceArgs) -> Result<Value> {
         if matches!(args.action, SpaceAction::ListSpaces) {
             return Ok(json!({ "items": self.store.list().await? }));
         }

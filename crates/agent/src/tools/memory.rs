@@ -188,16 +188,16 @@ impl TypedTool for MemoryTool {
             MemoryAction::ReadSelf => {
                 let view = self.bot_self().read(ctx).await?;
                 Ok(json!({
-                    "botId": view.bot_id,
+                    "bot_id": view.bot_id,
                     "rules": view.rules,
-                    "selfNotes": view.self_notes,
+                    "self_notes": view.self_notes,
                 })
                 .to_string())
             }
             MemoryAction::UpdateSelfNotes => {
                 let (bot_id, version) = self.bot_self().update_notes(ctx, args.content).await?;
                 Ok(json!({
-                    "botId": bot_id,
+                    "bot_id": bot_id,
                     "version": version,
                     "saved": true,
                 })
@@ -206,7 +206,7 @@ impl TypedTool for MemoryTool {
             MemoryAction::UpdateSelfRules => {
                 let bot_id = self.bot_self().update_rules(ctx, args.content).await?;
                 Ok(json!({
-                    "botId": bot_id,
+                    "bot_id": bot_id,
                     "saved": true,
                 })
                 .to_string())

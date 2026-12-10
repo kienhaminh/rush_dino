@@ -7,7 +7,7 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::Value;
 
-use rushdino_agent::{ToolCategory, ToolContext, ToolMetadata, TypedTool};
+use rushdino_agent::{snake_case_keys, ToolCategory, ToolContext, ToolMetadata, TypedTool};
 use rushdino_common::{config::Provider, AppError, Result};
 
 use crate::capabilities_service::build_capabilities_response;
@@ -65,7 +65,10 @@ impl TypedTool for CapabilitiesTool {
             self.effective_profile_id.as_deref(),
             self.effective_provider_kind.as_ref(),
         )?;
-        serde_json::to_value(report).map_err(|e| AppError::Agent(e.to_string()))
+        // The same report the HTTP API serializes in camelCase.
+        serde_json::to_value(report)
+            .map(snake_case_keys)
+            .map_err(|e| AppError::Agent(e.to_string()))
     }
 }
 

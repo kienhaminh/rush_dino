@@ -132,8 +132,8 @@ pub use system_broker::{
     ShellLaunch, SystemBroker, UserInputBroker,
 };
 pub use tool_contract::{
-    ActionScope, IntoToolOutput, JsonOutput, Tool, ToolCategory, ToolContext, ToolInvocation,
-    ToolMetadata, ToolSource, TypedTool,
+    snake_case_keys, ActionScope, IntoToolOutput, JsonOutput, Tool, ToolCategory, ToolContext,
+    ToolInvocation, ToolMetadata, ToolSource, TypedTool,
 };
 pub use tool_registry::{ToolContributor, ToolRegistry};
 pub use usage_metrics_store::{UsageMetricSnapshot, UsageMetricsStore};

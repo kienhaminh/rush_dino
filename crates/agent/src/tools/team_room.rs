@@ -15,7 +15,7 @@ use crate::{
     agent_message_store::AgentMessageStore,
     team_ops::normalize_agent_name,
     team_room::{Plan, PlanTask, PostKind, RoomDraft, Rooms},
-    tool_contract::{ToolCategory, ToolContext, ToolMetadata, TypedTool},
+    tool_contract::{snake_case_keys, ToolCategory, ToolContext, ToolMetadata, TypedTool},
 };
 
 /// Rooms `list` returns.
@@ -133,6 +133,13 @@ impl TypedTool for TeamRoomTool {
     }
 
     async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Self::Output> {
+        // Rooms, tasks and posts are the HTTP records, serialized in camelCase.
+        self.run(ctx, args).await.map(snake_case_keys)
+    }
+}
+
+impl TeamRoomTool {
+    async fn run(&self, ctx: &ToolContext, args: TeamRoomArgs) -> Result<Value> {
         let actor = normalize_agent_name(ctx.actor_or_main());
         let room_id = || require_non_empty(args.room_id.clone(), "room_id");
         match args.action {

@@ -12,7 +12,7 @@ use super::arg_types::ModelTierArg;
 use crate::{
     agent_loops::{AgentLoopStore, BotRoutines, NewRoutine, UpdateAgentLoopInput},
     agent_manager::AgentManager,
-    tool_contract::{ToolCategory, ToolContext, ToolMetadata, TypedTool},
+    tool_contract::{snake_case_keys, ToolCategory, ToolContext, ToolMetadata, TypedTool},
 };
 
 #[derive(Deserialize, JsonSchema)]
@@ -118,7 +118,8 @@ impl TypedTool for RoutinesTool {
 
     async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Self::Output> {
         let routines = BotRoutines::for_turn(&self.store, &self.agent_manager, ctx);
-        Ok(match args.action {
+        // Routines and runs are the HTTP records, serialized in camelCase.
+        Ok(snake_case_keys(match args.action {
             RoutineAction::List => {
                 let items = routines.list(args.agent_id.as_deref()).await?;
                 json!({ "items": items })
@@ -166,7 +167,7 @@ impl TypedTool for RoutinesTool {
                 let id = routines.delete(args.id).await?;
                 json!({ "deleted": true, "id": id })
             }
-        }
+        })
         .to_string())
     }
 }
