@@ -470,6 +470,15 @@ impl BotTaskStore {
         message_id: &str,
         next_status: BotTaskStatus,
     ) -> Result<bool> {
+        let mut conn = self.pool.acquire().await?;
+        Self::sync_from_message_in(&mut conn, message_id, next_status).await
+    }
+
+    pub(crate) async fn sync_from_message_in(
+        conn: &mut sqlx::SqliteConnection,
+        message_id: &str,
+        next_status: BotTaskStatus,
+    ) -> Result<bool> {
         let now = now_rfc3339();
         let completed_at = (next_status == BotTaskStatus::Done).then(|| now.clone());
         let res = sqlx::query(
@@ -481,7 +490,7 @@ impl BotTaskStore {
         .bind(next_status.as_str())
         .bind(&now)
         .bind(&completed_at)
-        .execute(self.pool.as_ref())
+        .execute(conn)
         .await?;
         Ok(res.rows_affected() > 0)
     }

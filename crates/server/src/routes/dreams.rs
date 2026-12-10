@@ -110,12 +110,25 @@ fn pin_store(state: &AppState) -> PinnedInstructions {
 pub async fn list_pinned_instructions(State(state): State<AppState>) -> Result<Json<Value>> {
     let store = pin_store(&state);
     let pins = store.active().await?;
-    let delivered: HashSet<String> = store
-        .delivered()
-        .await?
-        .into_iter()
-        .map(|pin| pin.id)
+    // Team rows report delivery to Main; personal rows report delivery to their owner.
+    let owners: HashSet<&str> = pins
+        .iter()
+        .map(|pin| {
+            if pin.scope_owner.is_empty() {
+                "main"
+            } else {
+                pin.scope_owner.as_str()
+            }
+        })
         .collect();
+    let mut delivered = HashSet::new();
+    for owner in owners {
+        for pin in store.delivered_for(owner).await? {
+            if (pin.scope_owner.is_empty() && owner == "main") || pin.scope_owner == owner {
+                delivered.insert(pin.id);
+            }
+        }
+    }
     let pins: Vec<PinView> = pins
         .into_iter()
         .map(|pin| PinView {

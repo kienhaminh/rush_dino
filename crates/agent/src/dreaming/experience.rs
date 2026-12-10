@@ -3,10 +3,7 @@ use rushdino_common::{
     models::{Message, Role},
     AppError, Result,
 };
-use rushdino_providers::{
-    types::{ChatRequest, ThinkingLevel},
-    Provider,
-};
+use rushdino_providers::types::{ChatRequest, ThinkingLevel};
 use serde::Deserialize;
 use sqlx::SqlitePool;
 use uuid::Uuid;
@@ -148,15 +145,19 @@ async fn save(
 
 pub(super) struct Distiller<'a> {
     pub pool: &'a SqlitePool,
-    pub provider: &'a Provider,
-    pub model: &'a str,
+    pub routes: &'a super::routing::DreamRoutes<'a>,
     pub dream_id: &'a str,
     pub budget: u64,
     pub max_operations: usize,
 }
 
 impl Distiller<'_> {
-    async fn ask(&self, system: &str, input: &str) -> Result<String> {
+    async fn ask(
+        &self,
+        route: &super::routing::DreamRoute<'_>,
+        system: &str,
+        input: &str,
+    ) -> Result<String> {
         let request = ChatRequest {
             messages: vec![
                 Message::new(Uuid::new_v4().to_string(), Role::System, system),
@@ -165,14 +166,15 @@ impl Distiller<'_> {
             tools: None,
             temperature: Some(0.0),
             max_tokens: Some(250),
-            model: Some(self.model.to_owned()),
+            model: Some(route.choice.model.clone()),
             thinking_level: Some(ThinkingLevel::Off),
             prompt_cache_key: None,
             system_layers: None,
             mcp_bridge: None,
             cli_sandbox: Default::default(),
         };
-        let response = traced::chat(self.provider, request, Purpose::Dreaming, None).await?;
+        let response =
+            traced::chat(&route.choice.provider, request, Purpose::Dreaming, None).await?;
         let tokens = tokens_of(&response, &[system.to_owned(), input.to_owned()]);
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         runs::count_operations(
@@ -191,11 +193,15 @@ impl Distiller<'_> {
         Ok(response.content)
     }
 
-    async fn process(&self, exchange: &experience_sources::Exchange) -> Result<()> {
+    async fn process(
+        &self,
+        exchange: &experience_sources::Exchange,
+        route: &super::routing::DreamRoute<'_>,
+    ) -> Result<()> {
         let question: String = exchange.question.chars().take(INPUT_CHARS).collect();
         let answer: String = exchange.answer.chars().take(INPUT_CHARS).collect();
         let evidence = serde_json::json!({"question": question, "answer": answer}).to_string();
-        let raw = self.ask(EXTRACT, &evidence).await?;
+        let raw = self.ask(route, EXTRACT, &evidence).await?;
         let draft: Draft = serde_json::from_str(super::embedded_json(&raw).unwrap_or(&raw))
             .map_err(|e| AppError::Agent(format!("invalid experience extraction: {e}")))?;
         let lesson = draft
@@ -205,7 +211,7 @@ impl Distiller<'_> {
             .filter(|s| portable(s));
         let accepted = if let Some(lesson) = lesson {
             let input = serde_json::json!({"exchange": {"question": question, "answer": answer}, "proposed_lesson": lesson}).to_string();
-            let raw = self.ask(REVIEW, &input).await?;
+            let raw = self.ask(route, REVIEW, &input).await?;
             let review: Review =
                 serde_json::from_str(super::embedded_json(&raw).unwrap_or(&raw))
                     .map_err(|e| AppError::Agent(format!("invalid experience review: {e}")))?;
@@ -230,15 +236,26 @@ impl Distiller<'_> {
         let start = u64::try_from(runs::get(self.pool, self.dream_id).await?.tokens).unwrap_or(0);
         let exchanges = experience_sources::pending(self.pool, PAGE).await?;
         let mut completed = 0;
-        let mut failures = 0;
-        for exchange in exchanges.into_iter().take(self.max_operations) {
+        let mut failures = std::collections::HashMap::<String, usize>::new();
+        for exchange in exchanges {
+            if completed >= self.max_operations {
+                break;
+            }
             let spent = u64::try_from(runs::get(self.pool, self.dream_id).await?.tokens)
                 .unwrap_or(0)
                 .saturating_sub(start);
             if self.budget.saturating_sub(spent) < RESERVE {
                 break;
             }
-            if let Err(error) = self.process(&exchange).await {
+            let route = self.routes.get(&exchange.bot_id);
+            let result = match route {
+                Ok(_) if failures.get(&exchange.bot_id).copied().unwrap_or(0) >= 2 => Err(
+                    AppError::Agent("experience route deferred after repeated failures".into()),
+                ),
+                Ok(route) => self.process(&exchange, route).await,
+                Err(error) => Err(error),
+            };
+            if let Err(error) = result {
                 tracing::warn!(%error, "experience distillation deferred for an exchange");
                 // A transient or malformed model response remains retryable but cannot
                 // occupy the head of the queue on every subsequent dream.
@@ -247,12 +264,9 @@ impl Distiller<'_> {
                     .bind((chrono::Utc::now() + chrono::Duration::hours(1)).to_rfc3339())
                     .bind(&exchange.account_id)
                     .execute(self.pool).await?;
-                failures += 1;
-                if failures >= 2 {
-                    break;
-                }
+                *failures.entry(exchange.bot_id.clone()).or_default() += 1;
             } else {
-                failures = 0;
+                failures.remove(&exchange.bot_id);
                 completed += 1;
             }
         }

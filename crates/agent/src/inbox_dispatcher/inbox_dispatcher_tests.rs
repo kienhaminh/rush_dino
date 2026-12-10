@@ -959,6 +959,7 @@ async fn main_inbox_worker_does_not_consume_teammate_semaphore_permits() {
                 runtime: Arc::new(crate::runtime::AgentRuntime::new(pool.clone())),
                 system_broker: Arc::new(TestBroker),
                 jev: None,
+                decisions: None,
                 tracing_config: rushdino_common::config::TracingConfig::default(),
                 trace_secrets: Vec::new(),
                 shared_redactor: None,

@@ -16,6 +16,7 @@ use crate::{
 use rushdino_common::{AppError, Result};
 
 mod dispatch;
+mod follow_up;
 mod model_selection;
 mod turn;
 
@@ -127,7 +128,9 @@ impl InboxDispatcher {
         let (stop, mut stopped) = tokio::sync::watch::channel(false);
         let task = tokio::spawn(async move {
             let mut heartbeat = time::interval(Duration::from_secs(HEARTBEAT_INTERVAL_SECS));
+            heartbeat.set_missed_tick_behavior(time::MissedTickBehavior::Skip);
             let limit = Arc::new(tokio::sync::Semaphore::new(4));
+            let follow_up_limit = Arc::new(tokio::sync::Semaphore::new(2));
             let mut workers = tokio::task::JoinSet::<(String, Result<()>)>::new();
             let mut active = HashSet::new();
             let mut worker_names = HashMap::<tokio::task::Id, String>::new();
@@ -166,6 +169,13 @@ impl InboxDispatcher {
                     }
                 }
                 if heartbeat_fired {
+                    let goals = crate::heartbeat::HeartbeatStore::new(
+                        self.turn.conversation.pool().as_ref().clone(),
+                    );
+                    if let Err(error) = goals.enqueue_due(&self.store, chrono::Utc::now(), 8).await
+                    {
+                        tracing::warn!(%error, "could not enqueue due follow-ups");
+                    }
                     if let Err(error) = self.tick_agent_loops().await {
                         tracing::warn!(%error, "agent loops heartbeat tick error");
                     }
@@ -189,12 +199,20 @@ impl InboxDispatcher {
                     }
                     let dispatcher = self.clone();
                     let limit = limit.clone();
+                    let follow_up_limit = follow_up_limit.clone();
                     let worker_key = queue_key.clone();
                     let handle = workers.spawn(async move {
                         let result = async {
                             let is_main = queue_key == crate::agent_manager::MAIN_BOT_ID
                                 || queue_key.starts_with("main@");
-                            let _permit = if is_main {
+                            let _permit = if queue_key.starts_with(crate::heartbeat::QUEUE_PREFIX) {
+                                Some(
+                                    follow_up_limit
+                                        .acquire_owned()
+                                        .await
+                                        .map_err(|e| AppError::Agent(e.to_string()))?,
+                                )
+                            } else if is_main {
                                 None
                             } else {
                                 Some(

@@ -16,6 +16,7 @@ use super::{
 /// purpose, prompt-token estimate and start time.
 #[derive(Debug, Clone)]
 pub struct LlmCall {
+    pub(crate) identity: Option<super::ModelIdentity>,
     pub(crate) context: Option<super::request_context::RequestContext>,
     pub(crate) excerpt: String,
     pub(crate) prefix_digest: String,
@@ -29,6 +30,7 @@ pub struct LlmCall {
 impl LlmCall {
     pub fn start(request: &ChatRequest, purpose: Purpose) -> Self {
         Self {
+            identity: None,
             context: None,
             excerpt: super::excerpt_of_messages(&request.messages, 2000),
             prefix_digest: prefix_digest(request),

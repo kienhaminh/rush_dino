@@ -13,7 +13,7 @@ use tokio::sync::{Mutex, MutexGuard};
 struct CachedCredentials {
     stamp: Option<(SystemTime, u64)>,
     credentials: Arc<CredentialsConfig>,
-    env_key: [Option<String>; 4],
+    env_key: [Option<String>; 7],
     with_env: Arc<CredentialsConfig>,
 }
 
@@ -23,11 +23,14 @@ fn file_stamp(path: &Path) -> Option<(SystemTime, u64)> {
     Some((mtime, meta.len()))
 }
 
-fn current_env_key() -> [Option<String>; 4] {
+fn current_env_key() -> [Option<String>; 7] {
     [
         std::env::var("TINYFISH_API_KEY").ok(),
         std::env::var("TYPESAFE_API_KEY").ok(),
         std::env::var("GEMINI_API_KEY").ok(),
+        std::env::var("OPENAI_DECISIONS_API_KEY").ok(),
+        std::env::var("OPENAI_API_KEY").ok(),
+        std::env::var("OPENAI_BASE_URL").ok(),
         std::env::var(rushdino_common::config::API_SECRET_ENV).ok(),
     ]
 }

@@ -1,6 +1,6 @@
 //! Dream proposals are review-only, scoped to their evidence, and stale bases cannot be acknowledged.
 use crate::support::{
-    dreaming::{is_stage, DreamEnv},
+    dreaming::{is_stage, noul, request_text, DreamEnv},
     server::{open_db, write_artifact},
 };
 use reqwest::Method;
@@ -24,6 +24,17 @@ async fn dream_proposes_review_only_skill_diff_and_detects_stale_base() {
     std::fs::write(&path, BASE).unwrap();
     let pool = Arc::new(open_db(home.path()).await);
     let store = ObservationStore::new(pool);
+    env.api()
+        .post(
+            "/api/agents",
+            json!({
+                "name":"writer", "description":"Writes handoffs", "systemPrompt":"Write.",
+                "inboxEnabled":true, "create":true, "greet":false
+            }),
+        )
+        .await;
+    env.jev
+        .answer_with(|name, _, _| (name == "team_nomination").then(|| noul(0.05)));
     env.respond_with(|body| {
         if is_stage(body, "skill-proposal") { return Some(json!({"candidate": CANDIDATE, "rationale":"Blockers and next actions were omitted", "evidence":["o1","o2"]}).to_string()); }
         if is_stage(body, "propose") { return Some(json!({"operations":[]}).to_string()); }
@@ -62,11 +73,45 @@ async fn dream_proposes_review_only_skill_diff_and_detects_stale_base() {
             assert_eq!(first["status"], "completed", "{first}");
             let empty = env.skill_proposals().await;
             assert!(empty["proposals"].as_array().unwrap().is_empty());
+            store
+                .append(NewObservation {
+                    source_id: "peer-private-handoff".into(),
+                    provenance: Provenance::User,
+                    kind: ObservationKind::Correction,
+                    signal: None,
+                    content: "skill:handoff my private account label is lighthouse-42".into(),
+                    evidence: Evidence {
+                        agent_id: Some("writer".into()),
+                        ..Evidence::default()
+                    },
+                })
+                .await
+                .unwrap();
         }
     }
     let run = env.dream().await;
     assert_eq!(run["status"], "completed", "{run}");
     let listed = env.skill_proposals().await;
+    assert!(env
+        .jev
+        .requests
+        .lock()
+        .unwrap()
+        .iter()
+        .any(
+            |request| request["questions"].get("team_nomination").is_some()
+                && request["state"]["rule"]
+                    .as_str()
+                    .is_some_and(|text| text.contains("lighthouse-42"))
+        ));
+    assert!(env
+        .llm
+        .requests
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|request| is_stage(request, "skill-proposal"))
+        .all(|request| !request_text(request).contains("lighthouse-42")));
     let proposal = &listed["proposals"][0];
     assert_eq!(proposal["candidate"], CANDIDATE);
     assert_eq!(proposal["evidence"].as_array().unwrap().len(), 2);

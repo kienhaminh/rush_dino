@@ -823,6 +823,7 @@ impl SpaceStore {
             &file.conversation_id,
             &file.mission_id,
             prompt,
+            message.to_owned(),
             turn,
         )
         .await?;

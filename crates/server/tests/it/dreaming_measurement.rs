@@ -568,6 +568,13 @@ async fn historical_regressions_rerun_under_the_fixed_runtime_model() {
     );
     mark_regressions_from_previous_model(home.path(), &id).await;
     env.restart(home.path()).await;
+    // An unanswered check does not retire the rule or mark the new model as verified.
+    env.respond_with(|body| is_stage(body, "comprehend").then(|| "{}".to_owned()));
+    let unanswered = env.dream().await;
+    assert_eq!(unanswered["status"], "completed", "{unanswered}");
+    assert_eq!(record(&env.records().await, ENGLISH)["status"], "active");
+    assert_eq!(env.record_cases(&id).await.len(), tested.len());
+    model(&env, OWN_ISSUES);
     // The next binary's fixed Main model makes prior-model measurements stale.
     let dreamed = env.dream().await;
     assert_eq!(dreamed["status"], "completed", "{dreamed}");
@@ -657,4 +664,167 @@ async fn an_item_that_failed_the_regression_suite_does_not_return_untested() {
         "a fresh add passes the comprehension test instead: {journal:#}"
     );
     write_artifact("dreaming_measurement_regression_return.json", &journal);
+}
+
+#[tokio::test]
+async fn failed_measurement_retries_without_blocking_siblings_or_later_turns() {
+    use std::sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    };
+
+    let home = tempfile::tempdir().expect("temp home");
+    let env = DreamEnv::start(home.path(), |config| {
+        config.dreaming.min_opportunities = 100;
+        config.dreaming.harm_to_revert = 100;
+    })
+    .await;
+    evaluate(&env, |_, _| (true, true));
+    model(&env, OWN_ISSUES);
+    two_applied_items(&env).await;
+    let fail = Arc::new(AtomicBool::new(true));
+    let fail_jev = fail.clone();
+    env.jev.answer_with(move |name, _, state| {
+        if state["item"] == TITLE
+            && state["request"] == "Summarize the retro"
+            && fail_jev.load(Ordering::SeqCst)
+        {
+            return Some(json!({"type":"noul", "noul":"invalid"}));
+        }
+        match name {
+            "feedback" => Some(noul(
+                state["follow_up"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .starts_with("Actually") as u8 as f64,
+            )),
+            "faithful" | "opportunity" | "complied" => Some(noul(0.9)),
+            _ => None,
+        }
+    });
+    env.say("Summarize the retro", "Retro summary.").await;
+    env.say("Actually, that was wrong.", "Sorry.").await;
+    env.say("Summarize the demo", "Demo summary.").await;
+    env.say("Thanks.", "You're welcome.").await;
+    assert_eq!(env.dream().await["status"], "completed");
+    let records = env.records().await;
+    let english = record(&records, ENGLISH)["id"].as_str().unwrap();
+    let title = record(&records, TITLE)["id"].as_str().unwrap();
+    let english_rows = env.record_measurements(english).await;
+    let title_rows = env.record_measurements(title).await;
+    assert!(english_rows
+        .iter()
+        .any(|m| m["request"] == "Summarize the retro"));
+    assert!(!title_rows
+        .iter()
+        .any(|m| m["request"] == "Summarize the retro"));
+    assert!(title_rows
+        .iter()
+        .any(|m| m["request"] == "Summarize the demo"));
+    fail.store(false, Ordering::SeqCst);
+    assert_eq!(env.dream().await["status"], "completed");
+    let english_rows = env.record_measurements(english).await;
+    let title_rows = env.record_measurements(title).await;
+    for rows in [&english_rows, &title_rows] {
+        let retro: Vec<_> = rows
+            .iter()
+            .filter(|m| m["request"] == "Summarize the retro")
+            .collect();
+        assert_eq!(retro.len(), 1, "{rows:#?}");
+        assert_eq!(retro[0]["harm"], false);
+        assert_eq!(retro[0]["flagged"], true);
+    }
+    let status = env.dream().await;
+    assert!(
+        status["status"] == "completed" || status["status"] == "skipped",
+        "{status}"
+    );
+    assert_eq!(env.record_measurements(title).await.len(), title_rows.len());
+}
+
+#[tokio::test]
+async fn pending_follow_up_keeps_only_its_reply_attribution_provisional() {
+    use std::sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    };
+
+    let home = tempfile::tempdir().expect("temp home");
+    let env = DreamEnv::start(home.path(), |config| {
+        config.dreaming.min_opportunities = 100;
+        config.dreaming.harm_to_revert = 100;
+    })
+    .await;
+    evaluate(&env, |_, _| (true, true));
+    model(&env, OWN_ISSUES);
+    two_applied_items(&env).await;
+    let fail = Arc::new(AtomicBool::new(true));
+    let fail_jev = fail.clone();
+    env.jev.answer_with(move |name, _, state| {
+        if name == "feedback"
+            && state["follow_up"] == "Actually, that was wrong."
+            && fail_jev.load(Ordering::SeqCst)
+        {
+            return Some(json!({"type":"noul", "noul":"invalid"}));
+        }
+        match name {
+            "feedback" => Some(noul(
+                state["follow_up"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .starts_with("Actually") as u8 as f64,
+            )),
+            "faithful" | "opportunity" | "complied" => Some(noul(0.9)),
+            _ => None,
+        }
+    });
+    env.say("Summarize the retro", "Retro summary.").await;
+    env.say("Actually, that was wrong.", "Sorry.").await;
+    env.say("Summarize the demo", "Demo summary.").await;
+    env.say("Thanks.", "You're welcome.").await;
+    assert_eq!(env.dream().await["status"], "completed");
+    let records = env.records().await;
+    let english = record(&records, ENGLISH)["id"].as_str().unwrap();
+    let title = record(&records, TITLE)["id"].as_str().unwrap();
+    for id in [english, title] {
+        let rows = env.record_measurements(id).await;
+        let retro = rows
+            .iter()
+            .find(|m| m["request"] == "Summarize the retro")
+            .unwrap();
+        assert_eq!(retro["harm"], false);
+        assert_eq!(retro["flagged"], false);
+        assert!(rows.iter().any(|m| m["request"] == "Summarize the demo"));
+    }
+    let retro_judgments = || {
+        env.jev
+            .requests
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|request| {
+                request["state"]["request"] == "Summarize the retro"
+                    && request["questions"]["opportunity"].is_object()
+            })
+            .count()
+    };
+    let judged = retro_judgments();
+    assert_eq!(judged, 2);
+    fail.store(false, Ordering::SeqCst);
+    assert_eq!(env.dream().await["status"], "completed");
+    for id in [english, title] {
+        let rows = env.record_measurements(id).await;
+        let retro: Vec<_> = rows
+            .iter()
+            .filter(|m| m["request"] == "Summarize the retro")
+            .collect();
+        assert_eq!(retro.len(), 1);
+        assert_eq!(retro[0]["harm"], false);
+        assert_eq!(retro[0]["flagged"], true);
+    }
+    assert_eq!(
+        retro_judgments(),
+        judged,
+        "successful judgments must be reused"
+    );
 }

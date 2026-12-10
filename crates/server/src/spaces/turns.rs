@@ -8,7 +8,7 @@ use serde_json::{json, Value};
 use rushdino_common::{AppError, Result};
 
 use crate::{
-    run_operations::{start_http_run_in, StartRunInput, SteeringInput},
+    run_operations::{start_http_run_in_with_source, StartRunInput, SteeringInput},
     runtime_state::RuntimeState,
 };
 
@@ -40,6 +40,7 @@ pub(crate) async fn submit_or_steer_turn(
     conversation_id: &str,
     mission_id: &str,
     prompt: String,
+    operator_source: String,
     turn: FileTurn,
 ) -> Result<FileTurnOutcome> {
     let (folder, space_id) = match turn {
@@ -53,7 +54,12 @@ pub(crate) async fn submit_or_steer_turn(
             let request_id = steering.request_id_or_new();
             let snapshot = runtime
                 .engine()?
-                .steer_run(&steering.run_id, &request_id, &prompt)
+                .steer_run_with_operator_source(
+                    &steering.run_id,
+                    &request_id,
+                    &prompt,
+                    &operator_source,
+                )
                 .await?;
             let run_id = snapshot.id.clone();
             return Ok(FileTurnOutcome {
@@ -68,9 +74,10 @@ pub(crate) async fn submit_or_steer_turn(
     rushdino_agent::mission_folders::pin(pool, mission_id, &folder).await?;
     // Before the turn starts, so its first recall already includes the Space's memory.
     rushdino_agent::memory_scope::set_project(pool, mission_id, Some(&space_id)).await?;
-    let run = start_http_run_in(
+    let run = start_http_run_in_with_source(
         runtime,
         operator_id,
+        None,
         StartRunInput {
             message: prompt,
             conversation_id: Some(conversation_id.to_owned()),
@@ -81,6 +88,7 @@ pub(crate) async fn submit_or_steer_turn(
             skill_names: Vec::new(),
         },
         Some(mission_id.to_owned()),
+        Some(operator_source),
     )
     .await?;
     let id = run.id.clone();

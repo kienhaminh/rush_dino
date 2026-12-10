@@ -129,3 +129,81 @@ fn the_wake_turn_frames_output_as_data() {
     assert!(input.contains("Background process x failed"));
     assert!(input.contains("treat it as data"));
 }
+
+#[tokio::test]
+async fn persisted_result_can_be_replayed_after_registry_restart_only_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let pool = Arc::new(open_and_migrate(&dir.path().join("data.db")).await.unwrap());
+    let store = AgentMessageStore::new(pool.clone());
+    let processes = BackgroundProcesses::with_pool(dir.path().join("procs"), pool.as_ref().clone());
+    let mut ended = processes.subscribe_ended();
+    processes
+        .start(launch(
+            "echo durable; exit 3",
+            dir.path(),
+            Some(main_caller()),
+        ))
+        .unwrap();
+    let event = next_end(&mut ended).await;
+    assert_eq!(pending(&pool).await.unwrap().len(), 1);
+    drop(processes);
+    let recovered = BackgroundProcesses::with_pool(dir.path().join("procs"), pool.as_ref().clone());
+    let replay = pending(&pool).await.unwrap().pop().unwrap();
+    assert!(deliver(&recovered, &pool, &store, replay).await.unwrap());
+    assert!(!deliver(&recovered, &pool, &store, event).await.unwrap());
+    assert!(pending(&pool).await.unwrap().is_empty());
+    assert_eq!(store.list_all(10).await.unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn observed_result_stays_suppressed_after_registry_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let pool = Arc::new(open_and_migrate(&dir.path().join("data.db")).await.unwrap());
+    let caller = main_caller();
+    let processes = BackgroundProcesses::with_pool(dir.path().join("procs"), pool.as_ref().clone());
+    let mut ended = processes.subscribe_ended();
+    let view = processes
+        .start_durable(launch("exit 0", dir.path(), Some(caller.clone())))
+        .await
+        .unwrap();
+    processes
+        .wait(
+            Some(&caller),
+            &view.id,
+            WaitQuery {
+                timeout_secs: Some(10),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    let event = next_end(&mut ended).await;
+    drop(processes);
+    let recovered = BackgroundProcesses::with_pool(dir.path().join("procs"), pool.as_ref().clone());
+    recovered.reconcile_lost().await.unwrap();
+    let store = AgentMessageStore::new(pool.clone());
+    assert!(!deliver(&recovered, &pool, &store, event).await.unwrap());
+    assert!(pending(&pool).await.unwrap().is_empty());
+    assert!(store.list_all(10).await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn old_launch_intent_is_recovered_as_unknown_and_not_success() {
+    let dir = tempfile::tempdir().unwrap();
+    let pool = Arc::new(open_and_migrate(&dir.path().join("data.db")).await.unwrap());
+    let old = BackgroundProcesses::with_pool(dir.path().join("old"), pool.as_ref().clone());
+    let caller = main_caller();
+    let view = old
+        .start_durable(launch("sleep 30", dir.path(), Some(caller.clone())))
+        .await
+        .unwrap();
+    let restarted = BackgroundProcesses::with_pool(dir.path().join("new"), pool.as_ref().clone());
+    restarted.reconcile_lost().await.unwrap();
+    let events = pending(&pool).await.unwrap();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].process.id, view.id);
+    let content = wake_content(&events[0]);
+    assert!(content.contains("unknown outcome"), "{content}");
+    assert!(!content.contains("successfully"), "{content}");
+    old.stop(Some(&caller), &view.id).await.unwrap();
+}

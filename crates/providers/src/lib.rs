@@ -186,6 +186,19 @@ impl ProviderService {
         matches!(self, Self::CliHeadless(_))
     }
 
+    /// Whether a no-tools, no-MCP request using `ChannelRestricted` can be used for an
+    /// isolated model decision. Claude and Antigravity explicitly disable their native tools
+    /// and MCP in this configuration. Other CLI adapters have not established that contract.
+    pub fn supports_isolated_no_tools(&self) -> bool {
+        match self {
+            Self::CliHeadless(provider) => matches!(
+                provider.backend,
+                types::CliBackendKind::Claude | types::CliBackendKind::Antigravity
+            ),
+            _ => true,
+        }
+    }
+
     /// Stable provider name recorded with traces, usage and run snapshots.
     pub fn label(&self) -> &'static str {
         match self {

@@ -343,14 +343,19 @@ impl TraceContext {
             }
         }
         span.attributes_json = Some(attributes.to_string());
-        span.provider = Some(self.provider.clone());
-        span.model = Some(self.model.clone());
-        span.auth_method = Some(self.auth_method.clone());
+        let identity = call.identity.clone().unwrap_or_else(|| self.identity());
+        span.cost_micro_usd = Some(estimate_cost_micro_usd(
+            &identity.provider,
+            &identity.model,
+            usage,
+        ));
+        span.provider = Some(identity.provider);
+        span.model = Some(identity.model);
+        span.auth_method = Some(identity.auth_method);
         span.prompt_tokens = Some(i64::from(usage.prompt_tokens));
         span.completion_tokens = Some(i64::from(usage.completion_tokens));
         span.cache_read_tokens = usage.cache_read_tokens.map(i64::from);
         span.cache_write_tokens = usage.cache_write_tokens.map(i64::from);
-        span.cost_micro_usd = Some(estimate_cost_micro_usd(&self.provider, &self.model, usage));
         span.duration_ms = Some(timing.duration_ms);
         span.input_excerpt = Some(call.excerpt.clone());
         span.output_excerpt = Some(response_excerpt.to_owned());
@@ -394,9 +399,10 @@ impl TraceContext {
         span.attributes_json = Some(attributes.to_string());
         span.failure_class = class.map(|class| class.as_str().to_owned());
         self.note_child_failure(&span.span_id, class);
-        span.provider = Some(self.provider.clone());
-        span.model = Some(self.model.clone());
-        span.auth_method = Some(self.auth_method.clone());
+        let identity = call.identity.clone().unwrap_or_else(|| self.identity());
+        span.provider = Some(identity.provider);
+        span.model = Some(identity.model);
+        span.auth_method = Some(identity.auth_method);
         span.duration_ms = Some(duration_ms);
         span.input_excerpt = Some(call.excerpt.clone());
         span.output_excerpt = Some(message);

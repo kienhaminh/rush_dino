@@ -5,14 +5,12 @@ use rushdino_common::{
     AppError, Result,
 };
 use rushdino_providers::types::{ChatRequest, ThinkingLevel};
-use sqlx::Row;
 use uuid::Uuid;
 
 use crate::{
     dreaming::{
         embedded_json,
         gather::{tokens_of, user_speaker},
-        messages_of,
         records::DerivedRecord,
     },
     observations::Observation,
@@ -20,7 +18,10 @@ use crate::{
     tracing::{traced, Purpose},
 };
 
-use super::{Consolidator, Labels, Proposal};
+use super::{
+    add::{team_source, TeamSource},
+    Consolidator, Labels, Proposal,
+};
 
 /// Observations read per proposal call.
 pub(super) const BATCH: i64 = 20;
@@ -33,7 +34,7 @@ const PROPOSE_MAX_TOKENS: u32 = 3_000;
 const PROPOSE_INSTRUCTIONS: &str = "You maintain the assistant's derived Memory and Guidance \
 from Observations. Propose only these operations, as JSON {\"operations\":[...]}: \
 add {kind: memory|guidance, subject, attribute, scope: global|target:<name>, \
-polarity: positive|negative, conditions, target (Guidance only: main or agent:<bot_id> from the peer bots list), issue (Guidance only: the recurring problem it addresses, \
+polarity: positive|negative, conditions, target (Guidance only: the current bot or team), issue (Guidance only: the recurring problem it addresses, \
 in a few words), text, qualifiers: [conditions, negations, scopes, dates and \
 entities the text must keep], evidence: [o labels], near_miss (Guidance only: the q label of a recent request where its \
 condition does not hold)}; merge {records: [r labels], text, \
@@ -64,13 +65,32 @@ impl Consolidator<'_> {
             requests: HashMap::new(),
         };
         let mut lines = Vec::new();
-        lines.push("A claim's scope is global or target:<name>.".to_owned());
+        lines.push(
+            "A claim's scope is global or target:<name>. For a reusable working practice \
+             supported by an observation from one bot, you may propose a team draft with global \
+             scope. Main may admit it from one source only if review establishes a broadly useful \
+             practice; otherwise it waits for stronger support. Main counts as one bot. Verified \
+             system failures can also establish a shared technical constraint. When a \
+             new observation supports an existing waiting team rule, repeat its add with the same \
+             target and claim fields to attach it. Keep personal preferences and Space-specific \
+             instructions within their own scope."
+                .to_owned(),
+        );
+        let own_target = crate::dreaming::sim::target_scope_for_bot(self.scope_bot);
+        lines.push(format!("You are reviewing {own_target}'s work. Target personal guidance at {own_target}. Only nominate transferable rules for the team."));
         lines.push("Observations:".to_owned());
         for (index, observation) in batch.iter().enumerate() {
             let label = format!("o{}", index + 1);
+            let source = match team_source(self.pool, observation).await? {
+                TeamSource::Bot(bot) => format!("bot: {bot}"),
+                TeamSource::Operational => "operational system".to_owned(),
+                TeamSource::Space => "Space (not team eligible)".to_owned(),
+                TeamSource::Unknown => "unknown (not team eligible)".to_owned(),
+            };
             lines.push(format!(
-                "[{label}] ({}) {}",
+                "[{label}] ({}, {}) {}",
                 observation.provenance.as_str(),
+                source,
                 one_line(&observation.content)
             ));
             labels.observations.insert(label, observation);
@@ -95,10 +115,13 @@ impl Consolidator<'_> {
             labels.records.insert(label, record.id.clone());
         }
         lines.push("Pinned instructions:".to_owned());
-        for (index, pin) in pinned_instructions::active_snapshots(self.pool)
-            .await?
-            .into_iter()
-            .enumerate()
+        for (index, pin) in if self.scope_bot == crate::agent_manager::MAIN_BOT_ID {
+            pinned_instructions::active_snapshots(self.pool).await?
+        } else {
+            Vec::new()
+        }
+        .into_iter()
+        .enumerate()
         {
             let label = format!("p{}", index + 1);
             lines.push(format!(
@@ -110,27 +133,18 @@ impl Consolidator<'_> {
             labels.pins.insert(label, pin);
         }
         lines.push("Recent requests:".to_owned());
-        for (index, request) in self.recent_requests().await?.into_iter().enumerate() {
+        for (index, request) in self.recent_requests(batch).await?.into_iter().enumerate() {
             let label = format!("q{}", index + 1);
             lines.push(format!("[{label}] {}", one_line(&request)));
             labels.requests.insert(label, request);
         }
-        let peers = sqlx::query("SELECT id, display_name FROM bots WHERE id <> ?1 ORDER BY id")
-            .bind(crate::agent_manager::MAIN_BOT_ID)
-            .fetch_all(&**self.pool)
-            .await?;
-        if !peers.is_empty() {
-            lines.push("Peer bots:".to_owned());
-            for row in peers {
-                let id: String = row.try_get("id")?;
-                let display_name: String = row.try_get("display_name")?;
-                lines.push(format!("- agent:{id} ({})", one_line(&display_name)));
-            }
-        }
         let sim_lessons = crate::dreaming::sim::recent_for_prompt(self.pool, 10).await?;
         if !sim_lessons.is_empty() {
             lines.push("Prior improvement lessons (SIM):".to_owned());
-            for lesson in sim_lessons {
+            for lesson in sim_lessons.into_iter().filter(|lesson| {
+                lesson.target_scope == crate::dreaming::sim::target_scope_for_bot(self.scope_bot)
+                    || lesson.target_scope == "team"
+            }) {
                 let observed = lesson
                     .observed_effect
                     .as_deref()
@@ -146,6 +160,7 @@ impl Consolidator<'_> {
                 ));
             }
         }
+        let route = self.routes.get(self.scope_bot)?;
         let request = ChatRequest {
             messages: vec![
                 Message::new(
@@ -162,28 +177,58 @@ impl Consolidator<'_> {
             tools: None,
             temperature: Some(0.0),
             max_tokens: Some(PROPOSE_MAX_TOKENS),
-            model: Some(self.model.to_owned()),
+            model: Some(route.choice.model.clone()),
             thinking_level: Some(ThinkingLevel::Off),
             prompt_cache_key: None,
             system_layers: None,
             mcp_bridge: None,
             cli_sandbox: Default::default(),
         };
-        let response = traced::chat(self.provider, request, Purpose::Dreaming, None).await?;
+        let response =
+            traced::chat(&route.choice.provider, request, Purpose::Dreaming, None).await?;
         let tokens = tokens_of(&response, &lines);
         Ok((parse(&response.content)?, labels, tokens))
     }
 
     /// The newest requests in the scope's conversations, newest first, without quotes.
-    async fn recent_requests(&self) -> Result<Vec<String>> {
-        let rows: Vec<String> = sqlx::query_scalar(&format!(
-            "SELECT content FROM messages WHERE role='user' \
-             AND {} ORDER BY rowid DESC LIMIT ?1",
-            messages_of()
-        ))
-        .bind(REQUESTS_SHOWN)
-        .fetch_all(&**self.pool)
-        .await?;
+    pub(super) async fn recent_requests(
+        &self,
+        observations: &[Observation],
+    ) -> Result<Vec<String>> {
+        let mut conversations: Vec<String> = observations
+            .iter()
+            .filter_map(|o| o.evidence.conversation_id.clone())
+            .collect();
+        // Migrated questions have no conversation ID. Their answers belonged to Main,
+        // so use only Main's eligible operator conversations for near-miss requests.
+        if self.scope_bot == crate::agent_manager::MAIN_BOT_ID
+            && observations
+                .iter()
+                .any(super::super::routing::is_legacy_main_question)
+        {
+            let main_conversations: Vec<(String, String)> = sqlx::query_as(
+                "SELECT id, source FROM conversations WHERE owner_id='local' AND kind='user' \
+                 AND parent_id IS NULL AND ((id='desktop' AND source='desktop') \
+                 OR source='session' OR source='telegram_dm')",
+            )
+            .fetch_all(&**self.pool)
+            .await?;
+            for (id, source) in main_conversations {
+                if (source != "telegram_dm"
+                    || crate::operator_chat::is_dm(crate::agent_manager::MAIN_BOT_ID, &id))
+                    && !conversations.contains(&id)
+                {
+                    conversations.push(id);
+                }
+            }
+        }
+        let rows: Vec<String> = sqlx::query_scalar(
+            "SELECT content FROM messages WHERE role='user' AND conversation_id IN (SELECT value FROM json_each(?1)) \
+             AND NOT EXISTS (SELECT 1 FROM private_instruction_sources p WHERE p.message_id= \
+               CASE WHEN messages.id GLOB 'inbox-user:*' THEN substr(messages.id,12) ELSE messages.id END) \
+             ORDER BY rowid DESC LIMIT ?2")
+            .bind(serde_json::to_string(&conversations).map_err(|e| AppError::Agent(e.to_string()))?)
+            .bind(REQUESTS_SHOWN).fetch_all(&**self.pool).await?;
         Ok(rows
             .into_iter()
             .map(|content| user_speaker(&content).own.trim().to_owned())

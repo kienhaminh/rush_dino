@@ -240,13 +240,13 @@ fn new_bots_take_a_color_no_other_bot_shows_and_keep_it() {
 }
 
 #[test]
-fn newly_created_bots_default_to_gpt_6_2_sol_unless_tier_or_model_given() {
+fn newly_created_bots_inherit_unless_tier_or_model_given() {
     let dir = temp_dir();
     let manager = AgentManager::new(dir.clone());
 
     let plain =
         persist_teammate(&manager, persist_input("plain-bot", "Default model bot")).unwrap();
-    assert_eq!(plain.model.as_deref(), Some("gpt-6.2-sol"));
+    assert_eq!(plain.model, None);
     assert_eq!(plain.model_tier, None);
 
     let mut tiered = persist_input("tiered-bot", "Uses explicit tier");

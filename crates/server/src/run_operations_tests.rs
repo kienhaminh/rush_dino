@@ -386,20 +386,28 @@ async fn standalone_chat_survives_provider_refresh() {
         )
         .await
         .unwrap();
+        let run_id = run.data.unwrap().run.id;
         let result = super::wait(
             &state,
             None,
             serde_json::from_value(json!({
-                "id":run.data.unwrap().run.id,"until":"terminal","timeoutMs":10000
+                "id":run_id,"until":"terminal","timeoutMs":10000
             }))
             .unwrap(),
         )
         .await
         .unwrap();
-        assert_eq!(
-            serde_json::to_value(result.data.unwrap()).unwrap()["run"]["outcome"],
-            "success"
-        );
+        let outcome = serde_json::to_value(result.data.unwrap()).unwrap()["run"]["outcome"].clone();
+        if outcome != "success" {
+            let error: Option<String> =
+                sqlx::query_scalar("SELECT error FROM runtime_runs WHERE id = ?")
+                    .bind(&run_id)
+                    .fetch_one(state.pool().as_ref())
+                    .await
+                    .unwrap();
+            let error = error.map(|error| state.redactor().redact(&error));
+            panic!("{request}: outcome={outcome}, error={error:?}");
+        }
     }
     let messages = rushdino_agent::conversation::ConversationManager::new(state.pool())
         .display_messages("desktop")

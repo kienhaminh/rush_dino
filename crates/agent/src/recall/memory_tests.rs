@@ -8,6 +8,76 @@ use sqlx::SqlitePool;
 use super::*;
 use crate::runtime_context::ToolExecutionContext;
 
+#[tokio::test]
+async fn recall_excludes_observations_linked_to_a_personal_instruction() {
+    use crate::observations::{Evidence, NewObservation, ObservationKind, Provenance};
+    use crate::pinned_instructions::{NewPin, PinScope, PinnedInstructions, TrustedPinSource};
+
+    let pool = Arc::new(rushdino_common::test_db::memory_pool().await.unwrap());
+    sqlx::query("INSERT INTO conversations(id,title,kind,source,created_at,updated_at) VALUES ('chat','Chat','user','desktop','now','now')")
+        .execute(pool.as_ref()).await.unwrap();
+    sqlx::query("INSERT INTO messages(id,conversation_id,role,content,created_at) VALUES ('inbox-user:receipt','chat','user','Private rule','now'), ('reply','chat','assistant','Got it','now')")
+        .execute(pool.as_ref()).await.unwrap();
+    let observations = ObservationStore::new(pool.clone());
+    for (label, user_id, message_id, redacted) in [
+        ("direct", "receipt", "", false),
+        ("transcript", "", "inbox-user:receipt", false),
+        ("old summary", "later", "reply", false),
+        ("clean follow-up", "later", "reply", true),
+        ("still private", "receipt", "reply", true),
+        ("independent", "unrelated", "", false),
+    ] {
+        let evidence = Evidence {
+            user_message_id: Some(user_id.into()),
+            message_id: Some(message_id.into()),
+            derived_from: redacted
+                .then(|| "private-pin-context-redacted".into())
+                .into_iter()
+                .collect(),
+            ..Default::default()
+        };
+        observations
+            .append(NewObservation {
+                source_id: label.into(),
+                provenance: Provenance::User,
+                kind: ObservationKind::Correction,
+                signal: None,
+                content: format!("deploy {label}"),
+                evidence,
+            })
+            .await
+            .unwrap();
+    }
+    PinnedInstructions::new(pool, 2000)
+        .create_scoped(
+            NewPin {
+                text: "Private rule".into(),
+                ..Default::default()
+            },
+            TrustedPinSource {
+                bot_id: "alice".into(),
+                message_id: "receipt".into(),
+                conversation_id: "chat".into(),
+            },
+            PinScope::Personal("alice".into()),
+        )
+        .await
+        .unwrap();
+    let found = MemoryRecall::new(observations)
+        .run(&ToolExecutionContext::default(), json!({"query":"deploy"}))
+        .await
+        .unwrap();
+    let found: Value = serde_json::from_str(&found).unwrap();
+    let mut results: Vec<_> = found["observations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["content"].as_str().unwrap())
+        .collect();
+    results.sort_unstable();
+    assert_eq!(results, ["deploy clean follow-up", "deploy independent"]);
+}
+
 async fn record(pool: &SqlitePool, id: &str, memory_scope: &str, text: &str) {
     sqlx::query(
         "INSERT INTO derived_records (id,kind,subject,attribute,claim_scope,polarity,text,status,created_at,updated_at,memory_scope) \

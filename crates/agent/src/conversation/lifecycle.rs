@@ -225,6 +225,10 @@ impl ConversationManager {
             .bind(id)
             .execute(&mut *tx)
             .await?;
+        sqlx::query("DELETE FROM operator_run_sources WHERE run_id IN (SELECT id FROM runtime_runs WHERE conversation_id = ?)")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
         sqlx::query("DELETE FROM messages WHERE conversation_id = ?1")
             .bind(id)
             .execute(&mut *tx)

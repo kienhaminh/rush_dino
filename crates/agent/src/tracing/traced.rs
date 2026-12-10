@@ -44,7 +44,15 @@ pub async fn chat_with_context(
         ),
         (None, None) => (None, false),
     };
-    let call = LlmCall::start(&request, purpose).with_context(&request, parent.as_ref());
+    let mut call = LlmCall::start(&request, purpose).with_context(&request, parent.as_ref());
+    // One scheduled dream can issue requests on several provider profiles.
+    if matches!(purpose, Purpose::Dreaming | Purpose::Heartbeat) {
+        call.identity = Some(crate::background_model::trace_identity(
+            provider,
+            provider.label(),
+            request.model.as_deref().unwrap_or_else(|| provider.model()),
+        ));
+    }
     let result = crate::runtime::interrupt_on_abort(exec_ctx, async {
         if let Some(trace) = &parent {
             trace

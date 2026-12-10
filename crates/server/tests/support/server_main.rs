@@ -18,7 +18,15 @@ fn main() {
         .expect("test runtime");
     let result = runtime.block_on(rushdino_server::run_server_for_tests(
         api_secret,
-        dream_control::mount,
+        |app, state, addr| {
+            if let Some(path) = std::env::var_os("RUSHDINO_TEST_ENDPOINT_FILE") {
+                let path = std::path::PathBuf::from(path);
+                let pending = path.with_extension("tmp");
+                std::fs::write(&pending, addr.to_string()).expect("write bound test address");
+                std::fs::rename(pending, path).expect("publish bound test address");
+            }
+            dream_control::mount(app, state)
+        },
     ));
     if let Err(error) = result {
         eprintln!("test server error: {error}");
