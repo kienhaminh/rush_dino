@@ -33,8 +33,8 @@ use crate::client::{ApiClient, ApiError};
 use crate::fonts::MONO_FONT_FAMILY;
 use crate::state::AppState;
 use crate::theme::{
-    ActiveRushTheme, RADIUS_MD, RushTheme, TYPE_MICRO, TYPE_SECONDARY, action_icon,
-    destructive_button, dialog_entrance, dialog_surface, field_control, ghost_button,
+    ActiveRushTheme, NOTE_HIDE_AFTER, RADIUS_MD, RushTheme, TYPE_MICRO, TYPE_SECONDARY,
+    action_icon, destructive_button, dialog_entrance, dialog_surface, field_control, ghost_button,
     primary_button, secondary_button, section_heading, toolbar_title,
 };
 use gpui::{
@@ -361,7 +361,7 @@ impl TelegramDialog {
         self.copied = true;
         cx.notify();
         cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(Duration::from_secs(2)).await;
+            cx.background_executor().timer(NOTE_HIDE_AFTER).await;
             let _ = this.update(cx, |view, cx| {
                 view.copied = false;
                 cx.notify();
