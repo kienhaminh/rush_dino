@@ -104,6 +104,7 @@ pub fn render_inspector(
     // The row says what it is and opens the dialog, so it carries no hover tooltip.
     let telegram_line = telegram_summary(app_state.telegram_status.get(&active_bot_id), &bot_name);
 
+    let needs_provider = view.app_state().read(cx).needs_model_provider();
     let setup_rows = setup_rows(
         view.app_state().clone(),
         view.model_picker().clone(),
@@ -289,11 +290,14 @@ pub fn render_inspector(
                         },
                         rush,
                     ))
-                    .child(inspector_section(
-                        "Setup",
-                        inspector_box(setup_rows, rush),
-                        rush,
-                    ))
+                    // No model to pick until a provider is connected.
+                    .when(!needs_provider, |this| {
+                        this.child(inspector_section(
+                            "Setup",
+                            inspector_box(setup_rows, rush),
+                            rush,
+                        ))
+                    })
                     // Developer mode, Dino only (web `BotPanelDeveloper`).
                     .when(developer_mode && is_main_id(&active_bot_id), |this| {
                         this.child(inspector_section(
