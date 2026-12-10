@@ -2,7 +2,7 @@ use serde_json::json;
 
 use super::connectors::{
     ConnectorState, Tile, connector_detail, display_name, package_of, packages, parse_connectors,
-    parse_presets, tiles,
+    parse_presets, tile_detail, tiles,
 };
 
 #[test]
@@ -195,4 +195,11 @@ fn a_tile_says_what_its_connector_waits_for_or_how_many_tools_it_brings() {
         Some("Server exited")
     );
     assert_eq!(connector_detail(&list[3], false), None);
+    // On a tile the state already says a sign-in is needed.
+    assert_eq!(tile_detail(&list[1], false), None);
+    assert_eq!(
+        tile_detail(&list[1], true).as_deref(),
+        Some("Finish signing in in your browser.")
+    );
+    assert_eq!(tile_detail(&list[0], false).as_deref(), Some("30 tools"));
 }

@@ -289,6 +289,15 @@ pub fn connector_detail(connector: &Connector, signing_in: bool) -> Option<Strin
     }
 }
 
+/// What follows a tile's state: [`connector_detail`], except the sign-in its state already
+/// asks for.
+pub fn tile_detail(connector: &Connector, signing_in: bool) -> Option<String> {
+    match connector.state {
+        ConnectorState::SignInRequired(_) if !signing_in => None,
+        _ => connector_detail(connector, signing_in),
+    }
+}
+
 /// What the area under the grid shows.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Panel {
@@ -828,15 +837,15 @@ fn render_grid(
                         rush,
                         cx,
                     ),
-                    corner: status_line(
+                    corner: None,
+                    title: display_name(connector, &state.presets),
+                    detail: status_line(
                         connector.state.tone(),
                         connector.state.label(),
-                        None,
+                        tile_detail(connector, signing_in).as_deref(),
                         false,
                         rush,
                     ),
-                    title: display_name(connector, &state.presets),
-                    detail: connector_detail(connector, signing_in).unwrap_or_default(),
                     selected: state.panel.as_ref() == Some(&panel),
                 }
                 .render(panel, rush, cx)
@@ -861,9 +870,9 @@ fn render_grid(
                 TileView {
                     id: ("connector-tile", idx).into(),
                     logo: connector_logo(Some(&package.name), TILE_LOGO, rush, cx),
-                    corner: add.into_any_element(),
+                    corner: Some(add.into_any_element()),
                     title: package.label.clone(),
-                    detail: package.description.clone(),
+                    detail: tile_text(package.description.clone(), rush),
                     selected: state.panel.as_ref() == Some(&panel),
                 }
                 .render(panel, rush, cx)
@@ -877,9 +886,9 @@ fn render_grid(
                 TileView {
                     id: "connector-tile-custom".into(),
                     logo: connector_logo(None, TILE_LOGO, rush, cx),
-                    corner: add.into_any_element(),
+                    corner: Some(add.into_any_element()),
                     title: "Other MCP server".to_owned(),
-                    detail: "Any server that speaks MCP over HTTP.".to_owned(),
+                    detail: tile_text("Any server that speaks MCP over HTTP.".to_owned(), rush),
                     selected: state.panel == Some(Panel::Custom),
                 }
                 .render(Panel::Custom, rush, cx)
@@ -896,21 +905,34 @@ fn render_grid(
         .into_any_element()
 }
 
-/// One grid tile: the logo with its state or a + across the top, then the name and a line
-/// about it. Choosing the tile opens its panel under the grid.
+/// The line under a ready-made tile's name.
+fn tile_text(text: String, rush: &RushTheme) -> AnyElement {
+    div()
+        .w_full()
+        .min_w_0()
+        .text_size(TYPE_SECONDARY)
+        .line_height(px(18.0))
+        .text_color(rush.text_muted)
+        .child(text)
+        .into_any_element()
+}
+
+/// One grid tile: the logo with a + beside it when the connector can be added, then the name
+/// and a line about it (its state, once added). Choosing the tile opens its panel under the
+/// grid.
 struct TileView {
     id: ElementId,
     logo: AnyElement,
-    corner: AnyElement,
+    corner: Option<AnyElement>,
     title: String,
-    detail: String,
+    detail: AnyElement,
     selected: bool,
 }
 
 impl TileView {
     fn render(self, panel: Panel, rush: &RushTheme, cx: &mut Context<SettingsView>) -> AnyElement {
         let accent = rush.accent;
-        let hover = rush.item_raised;
+        let hover = rush.fill;
         v_flex()
             .id(self.id)
             .tab_index(0)
@@ -923,7 +945,7 @@ impl TileView {
             .gap_4()
             .rounded(RADIUS_LG)
             .bg(if self.selected {
-                rush.item_raised
+                rush.selection
             } else {
                 rush.item
             })
@@ -940,10 +962,11 @@ impl TileView {
                     .justify_between()
                     .gap_2()
                     .child(self.logo)
-                    .child(self.corner),
+                    .children(self.corner),
             )
             .child(
                 v_flex()
+                    .w_full()
                     .min_w_0()
                     .gap_1()
                     .child(
@@ -955,14 +978,7 @@ impl TileView {
                             .text_color(rush.text)
                             .child(self.title),
                     )
-                    .child(
-                        div()
-                            .text_size(TYPE_SECONDARY)
-                            .line_height(px(18.0))
-                            .text_color(rush.text_muted)
-                            .line_clamp(2)
-                            .child(self.detail),
-                    ),
+                    .child(self.detail),
             )
             .into_any_element()
     }
