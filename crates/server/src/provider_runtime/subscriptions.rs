@@ -3,7 +3,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use futures::{stream, StreamExt};
 use rushdino_common::{
     config::{AuthMethod, CredentialsConfig, Provider, ProviderProfile},
@@ -44,6 +44,13 @@ pub struct SubscriptionMetrics {
 
 /// How often the server refreshes subscription quota with no Metrics screen open.
 pub const REFRESH_EVERY: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// A cached reading older than this is out of date even when no refresh reported an error:
+/// refreshes run every [`REFRESH_EVERY`], so a reading this old means they stopped landing.
+const STALE_AFTER_SECS: i64 = 10 * 60;
+
+/// What a profile's card says when its sign-in can't give a token for the quota read.
+const UNRESOLVED_CREDENTIALS: &str = "Unable to resolve OAuth credentials";
 
 /// Collects subscription quota now and then every `every`, so Metrics is current when it opens.
 #[cfg_attr(not(feature = "test-support"), allow(dead_code))]
@@ -97,7 +104,11 @@ struct CachedQuotaRow {
     last_error: Option<String>,
 }
 
-fn apply_cached_row(entry: &mut SubscriptionMetrics, row: Option<&CachedQuotaRow>) {
+fn apply_cached_row(
+    entry: &mut SubscriptionMetrics,
+    row: Option<&CachedQuotaRow>,
+    now: DateTime<Utc>,
+) {
     entry.status = "unavailable".into();
     if let Some(row) = row {
         entry.error = row.last_error.clone();
@@ -110,7 +121,9 @@ fn apply_cached_row(entry: &mut SubscriptionMetrics, row: Option<&CachedQuotaRow
             entry.plan_type = snapshot.plan_type;
             entry.windows = snapshot.windows;
             entry.credits = snapshot.credits;
-            entry.status = if entry.error.is_some() {
+            entry.status = if entry.error.is_some()
+                || observed_too_long_ago(entry.observed_at.as_deref(), now)
+            {
                 "stale"
             } else {
                 "available"
@@ -118,6 +131,56 @@ fn apply_cached_row(entry: &mut SubscriptionMetrics, row: Option<&CachedQuotaRow
             .into();
         }
     }
+}
+
+/// True when a reading's `observed_at` is missing, unreadable, or older than [`STALE_AFTER_SECS`].
+fn observed_too_long_ago(observed_at: Option<&str>, now: DateTime<Utc>) -> bool {
+    observed_at
+        .and_then(|at| DateTime::parse_from_rfc3339(at).ok())
+        .is_none_or(|at| (now - at.with_timezone(&Utc)).num_seconds() > STALE_AFTER_SECS)
+}
+
+/// The cache key of a sign-in profile's reading: its provider, stored access token and endpoint,
+/// so a reading never outlives the account it was read for.
+fn stored_token_fingerprint(provider: &str, token: &str, profile: &ProviderProfile) -> String {
+    let endpoint = profile
+        .sign_in_endpoint()
+        .ok()
+        .flatten()
+        .unwrap_or_default();
+    sha256_null_delimited(&[provider, token, &endpoint])
+}
+
+/// What the card says when a sign-in profile can't give a token. Sign-in failures are written
+/// for the user ("…has expired. Sign in again in Settings → Providers."); anything else stays
+/// generic so no internal detail reaches the card.
+fn credential_error(error: &AppError) -> String {
+    match error {
+        AppError::ProviderFailed(failure) if !failure.message.trim().is_empty() => {
+            failure.message.clone()
+        }
+        _ => UNRESOLVED_CREDENTIALS.into(),
+    }
+}
+
+/// Records that a sign-in profile's quota read failed before it reached the provider, so the
+/// cached reading `read_cached` serves turns stale and carries the reason instead of passing
+/// for current. A reading of another account (another fingerprint) is dropped.
+async fn record_failure(
+    pool: &SqlitePool,
+    mut entry: SubscriptionMetrics,
+    fingerprint: &str,
+    error: String,
+) -> Result<SubscriptionMetrics> {
+    sqlx::query("INSERT INTO subscription_quota_cache (profile_id, fingerprint, attempted_at, last_error) VALUES (?, ?, ?, ?) ON CONFLICT(profile_id) DO UPDATE SET fingerprint=excluded.fingerprint, attempted_at=excluded.attempted_at, last_error=excluded.last_error, snapshot=CASE WHEN fingerprint=excluded.fingerprint THEN snapshot ELSE NULL END, observed_at=CASE WHEN fingerprint=excluded.fingerprint THEN observed_at ELSE NULL END")
+        .bind(&entry.profile_id)
+        .bind(fingerprint)
+        .bind(Utc::now().timestamp())
+        .bind(error)
+        .execute(pool)
+        .await?;
+    populate_from_cache(pool, &mut entry, fingerprint).await?;
+    Ok(entry)
 }
 
 async fn load_all_cached_quotas(
@@ -164,7 +227,7 @@ async fn populate_from_cache(
         }),
         None => None,
     };
-    apply_cached_row(entry, cached_row.as_ref());
+    apply_cached_row(entry, cached_row.as_ref(), Utc::now());
     Ok(())
 }
 
@@ -186,6 +249,7 @@ pub(crate) async fn read_cached(runtime: &RuntimeState) -> Result<Vec<Subscripti
         HashMap::new()
     };
 
+    let now = Utc::now();
     let mut output = Vec::new();
     for profile in &config.profiles {
         if profile.auth_method != AuthMethod::OAuth {
@@ -196,14 +260,9 @@ pub(crate) async fn read_cached(runtime: &RuntimeState) -> Result<Vec<Subscripti
             output.push(entry);
             continue;
         };
-        let endpoint = profile
-            .sign_in_endpoint()
-            .ok()
-            .flatten()
-            .unwrap_or_default();
-        let fingerprint = sha256_null_delimited(&[entry.provider.as_str(), token, &endpoint]);
+        let fingerprint = stored_token_fingerprint(&entry.provider, token, profile);
         let row = cached_quotas.get(&(entry.profile_id.clone(), fingerprint));
-        apply_cached_row(&mut entry, row);
+        apply_cached_row(&mut entry, row, now);
         output.push(entry);
     }
 
@@ -211,7 +270,7 @@ pub(crate) async fn read_cached(runtime: &RuntimeState) -> Result<Vec<Subscripti
         let mut entry = cli_entry(profile_id, profile_name, provider);
         let fingerprint = cli_fingerprint(profile_id, &bin);
         let row = cached_quotas.get(&(entry.profile_id.clone(), fingerprint));
-        apply_cached_row(&mut entry, row);
+        apply_cached_row(&mut entry, row, now);
         if entry.status != "unavailable" || entry.error.is_some() {
             output.push(entry);
         }
@@ -244,15 +303,16 @@ pub(crate) async fn collect_for_runtime(
         if profile.auth_method != AuthMethod::OAuth {
             continue;
         }
-        let mut entry = entry_for_profile(profile);
-        if non_empty_access_token(&credentials, &profile.id).is_none() {
+        let entry = entry_for_profile(profile);
+        let Some(token) = non_empty_access_token(&credentials, &profile.id) else {
             sqlx::query("DELETE FROM subscription_quota_cache WHERE profile_id = ?")
                 .bind(&profile.id)
                 .execute(pool.as_ref())
                 .await?;
             output.push(entry);
             continue;
-        }
+        };
+        let stored_fingerprint = stored_token_fingerprint(&entry.provider, token, profile);
         // A quota request runs no model, so any id fills the provider config's slot.
         let model = config.chat_model_for(&profile.id).unwrap_or("quota");
         match provider_config_from_profile_with_cache(
@@ -267,18 +327,27 @@ pub(crate) async fn collect_for_runtime(
         {
             // The resolved endpoint is already the official one (or a test mock).
             Ok(resolved) => {
-                pending.push((entry, resolved));
+                pending.push((entry, resolved, stored_fingerprint));
             }
-            Err(_) => {
-                entry.status = "unavailable".into();
-                entry.error = Some("Unable to resolve OAuth credentials".into());
-                output.push(entry);
+            // An expired sign-in must not leave the last reading passing for current.
+            Err(error) => {
+                output.push(
+                    record_failure(
+                        pool.as_ref(),
+                        entry,
+                        &stored_fingerprint,
+                        credential_error(&error),
+                    )
+                    .await?,
+                );
             }
         }
     }
     runtime.update_redactor(&credentials);
     let results = stream::iter(pending)
-        .map(|(entry, resolved)| refresh(pool.as_ref(), entry, resolved))
+        .map(|(entry, resolved, stored_fingerprint)| {
+            refresh(pool.as_ref(), entry, resolved, stored_fingerprint)
+        })
         .buffered(4)
         .collect::<Vec<_>>()
         .await;
@@ -409,19 +478,28 @@ async fn refresh(
     pool: &SqlitePool,
     mut entry: SubscriptionMetrics,
     config: ProviderConfig,
+    stored_fingerprint: String,
 ) -> Result<SubscriptionMetrics> {
     let (token, endpoint) = match &config {
         ProviderConfig::OpenAI {
             auth: auth @ (OpenAIAuth::Codex { .. } | OpenAIAuth::CodexProfile { .. }),
             base_url,
             ..
-        } => (auth.oauth_token().await?, base_url.as_deref().unwrap_or("")),
+        } => (auth.oauth_token().await, base_url.as_deref().unwrap_or("")),
         ProviderConfig::Anthropic {
             auth: auth @ (AnthropicAuth::OAuth { .. } | AnthropicAuth::OAuthProfile { .. }),
             base_url,
             ..
-        } => (auth.oauth_token().await?, base_url.as_deref().unwrap_or("")),
+        } => (auth.oauth_token().await, base_url.as_deref().unwrap_or("")),
         _ => unreachable!(),
+    };
+    // One profile's sign-in failing must not stop the other profiles' refresh.
+    let token = match token {
+        Ok(token) => token,
+        Err(error) => {
+            return record_failure(pool, entry, &stored_fingerprint, credential_error(&error))
+                .await;
+        }
     };
     let fingerprint = sha256_null_delimited(&[entry.provider.as_str(), token.as_str(), endpoint]);
     let now = Utc::now().timestamp();
@@ -443,3 +521,7 @@ async fn refresh(
     populate_from_cache(pool, &mut entry, &fingerprint).await?;
     Ok(entry)
 }
+
+#[cfg(test)]
+#[path = "subscriptions_tests.rs"]
+mod tests;
