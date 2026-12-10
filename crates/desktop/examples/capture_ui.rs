@@ -720,6 +720,11 @@ fn scenes() -> Vec<Scene> {
             false,
         ),
         scene(
+            "settings_connectors_many",
+            setup_settings_connectors_many,
+            true,
+        ),
+        scene(
             "settings_connectors_add_gmail",
             setup_settings_connectors_add_gmail,
             false,
@@ -2678,7 +2683,7 @@ fn setup_settings_connectors(state: &mut AppState) {
     }));
 }
 
-/// No connector yet: Gmail and Google Drive offered ready-made, each with a +.
+/// No connector yet: Gmail, Google Drive and any other server offered, each with a +.
 fn setup_settings_connectors_empty(state: &mut AppState) {
     setup_settings_general(state);
     state.active_settings_section = SettingsSectionKind::Connectors;
@@ -2690,7 +2695,34 @@ fn setup_settings_connectors_empty(state: &mut AppState) {
     }));
 }
 
-/// Gmail chosen: its sign-out and removal under the grid.
+/// A dozen connectors: the lists stay two columns of one-line rows, and a search field shows.
+fn setup_settings_connectors_many(state: &mut AppState) {
+    setup_settings_general(state);
+    state.active_settings_section = SettingsSectionKind::Connectors;
+    let mut list = connectors_fixture();
+    let more = json!([
+        { "name": "linear", "url": "https://mcp.linear.app/mcp", "oauth": true, "signed_in": true,
+          "status": { "kind": "connected" }, "tool_count": 23 },
+        { "name": "notion", "url": "https://mcp.notion.com/mcp", "oauth": true, "signed_in": true,
+          "status": { "kind": "connected" }, "tool_count": 15 },
+        { "name": "sentry", "url": "https://mcp.sentry.dev/mcp", "oauth": true, "signed_in": false,
+          "status": { "kind": "sign_in_required", "message": "Sign in to sentry in Settings › Connectors." }, "tool_count": 0 },
+        { "name": "wiki", "url": "https://wiki.example.com/mcp", "status": { "kind": "connecting" }, "tool_count": 0 },
+        { "name": "calendar", "url": "http://127.0.0.1:8932/mcp", "status": { "kind": "connected" }, "tool_count": 7 },
+        { "name": "figma", "url": "http://127.0.0.1:3845/mcp", "status": { "kind": "connected" }, "tool_count": 9 },
+    ]);
+    if let (Some(list), Some(more)) = (list.as_array_mut(), more.as_array()) {
+        list.extend(more.iter().cloned());
+    }
+    settings_snapshot::set(Some(SettingsFixture {
+        config: Some(settings_config_fixture()),
+        connectors: Some(Ok(list)),
+        connector_presets: Some(connector_presets_fixture()),
+        ..Default::default()
+    }));
+}
+
+/// Gmail chosen: its sign-out and removal under the list.
 fn setup_settings_connectors_gmail(state: &mut AppState) {
     setup_settings_general(state);
     state.active_settings_section = SettingsSectionKind::Connectors;

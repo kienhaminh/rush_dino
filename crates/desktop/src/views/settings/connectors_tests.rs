@@ -1,8 +1,8 @@
 use serde_json::json;
 
 use super::connectors::{
-    ConnectorState, Tile, connector_detail, display_name, package_of, packages, parse_connectors,
-    parse_presets, shown_name, tile_detail, tiles,
+    ConnectorState, Offer, SEARCH_FROM, connector_detail, display_name, matches_search, offers,
+    package_of, packages, parse_connectors, parse_presets, row_detail, shown_name, shows_search,
 };
 
 #[test]
@@ -136,16 +136,16 @@ fn presets_sharing_a_connector_name_make_one_package() {
 }
 
 #[test]
-fn packages_keep_their_tile_once_added_and_hand_added_servers_follow() {
+fn available_offers_the_packages_not_added_yet_then_any_server() {
     let presets = parse_presets(&google_presets());
     let packages = packages(&presets);
     let none = parse_connectors(&json!([])).expect("valid list");
     assert_eq!(
-        tiles(&none, &packages),
+        offers(&none, &packages),
         [
-            Tile::Package("gmail".to_owned()),
-            Tile::Package("drive".to_owned()),
-            Tile::Custom,
+            Offer::Package("gmail".to_owned()),
+            Offer::Package("drive".to_owned()),
+            Offer::Custom,
         ]
     );
 
@@ -156,13 +156,8 @@ fn packages_keep_their_tile_once_added_and_hand_added_servers_follow() {
     ]))
     .expect("valid list");
     assert_eq!(
-        tiles(&list, &packages),
-        [
-            Tile::Package("gmail".to_owned()),
-            Tile::Added("drive".to_owned()),
-            Tile::Added("wiki".to_owned()),
-            Tile::Custom,
-        ]
+        offers(&list, &packages),
+        [Offer::Package("gmail".to_owned()), Offer::Custom]
     );
     // Logos follow the package a connector was made from, found by its address.
     assert_eq!(package_of(&list[1], &presets), Some("drive"));
@@ -170,7 +165,7 @@ fn packages_keep_their_tile_once_added_and_hand_added_servers_follow() {
 }
 
 #[test]
-fn a_tile_says_what_its_connector_waits_for_or_how_many_tools_it_brings() {
+fn a_row_says_what_its_connector_waits_for_or_how_many_tools_it_brings() {
     let list = parse_connectors(&json!([
         { "name": "gmail", "status": { "kind": "connected" }, "tool_count": 30 },
         { "name": "drive", "oauth": true, "status": { "kind": "sign_in_required" } },
@@ -195,13 +190,24 @@ fn a_tile_says_what_its_connector_waits_for_or_how_many_tools_it_brings() {
         Some("Server exited")
     );
     assert_eq!(connector_detail(&list[3], false), None);
-    // On a tile the state already says a sign-in is needed.
-    assert_eq!(tile_detail(&list[1], false), None);
-    assert_eq!(
-        tile_detail(&list[1], true).as_deref(),
-        Some("Finish signing in in your browser.")
-    );
-    assert_eq!(tile_detail(&list[0], false).as_deref(), Some("30 tools"));
+    // A row always has a line: with nothing more to say, the state.
+    assert_eq!(row_detail(&list[0], false), "30 tools");
+    assert_eq!(row_detail(&list[3], false), "Connecting…");
+}
+
+#[test]
+fn search_matches_every_typed_word_and_shows_once_the_lists_grow() {
+    let words = ["Google Drive", "Find and read files, and make new ones."];
+    assert!(matches_search("", &words));
+    assert!(matches_search("  drive ", &words));
+    assert!(matches_search("GOOGLE files", &words));
+    assert!(!matches_search("drive mail", &words));
+
+    assert!(!shows_search(SEARCH_FROM - 1, ""));
+    assert!(shows_search(SEARCH_FROM, ""));
+    // Stays while a search is typed, so the last match can be cleared.
+    assert!(shows_search(1, "gm"));
+    assert!(!shows_search(1, "  "));
 }
 
 #[test]

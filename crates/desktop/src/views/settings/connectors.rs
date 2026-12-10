@@ -1,22 +1,20 @@
-//! Settings › Connectors: a grid of connectors with the service's logo. Ready-made ones
-//! (`GET /api/mcp/presets`, grouped into packages such as Gmail) carry a + to add them; added
-//! ones (`GET /api/mcp/status`) show their state, and choosing one opens its sign-in and
-//! removal under the grid. Connected tools are available to every bot. A sign-in comes back to a loopback
-//! address on this computer, and the desktop passes it on to the server, which may run
-//! elsewhere.
+//! Settings › Connectors: two compact lists, each row the service's logo, its name and one line.
+//! Your connectors (`GET /api/mcp/status`) show their state, and choosing one opens its
+//! sign-in and removal under the list. Available ones (`GET /api/mcp/presets`, grouped into
+//! packages such as Gmail) carry a + to add them. A search field shows once the lists grow.
+//! Connected tools are available to every bot. A sign-in comes back to a loopback address on
+//! this computer, and the desktop passes it on to the server, which may run elsewhere.
 
 use std::time::Duration;
 
 use gpui::{
     AnyElement, App, AppContext as _, Context, ElementId, Entity, FontWeight,
     InteractiveElement as _, IntoElement, ParentElement, StatefulInteractiveElement as _, Styled,
-    Window, div, px,
+    Subscription, Window, div, px,
 };
 use gpui_component::{
-    Disableable as _, Sizable as _,
-    button::Button,
-    h_flex,
-    input::{Input, InputState, TextareaState},
+    Disableable as _, Sizable as _, h_flex,
+    input::{Input, InputEvent, InputState, TextareaState},
     switch::Switch,
     v_flex,
 };
@@ -29,9 +27,9 @@ use crate::brand_logos::render_provider_logo;
 use crate::client::{ApiClient, ApiError, loopback_redirect::LoopbackRedirect};
 use crate::state::{NavSection, SettingsSectionKind};
 use crate::theme::{
-    RADIUS_LG, RADIUS_MD, RADIUS_PILL, RADIUS_SM, RushTheme, TYPE_HEADLINE, TYPE_MICRO,
-    TYPE_SECONDARY, action_icon, destructive_button, field_area, field_control_sm, ghost_button,
-    secondary_button,
+    RADIUS_MD, RADIUS_PILL, RADIUS_SM, RushTheme, TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY,
+    action_icon, destructive_button, field_area, field_control, field_control_sm, ghost_button,
+    secondary_button, section_label,
 };
 
 use super::components::{
@@ -234,38 +232,33 @@ pub fn packages(presets: &[Preset]) -> Vec<Package> {
     packages
 }
 
-/// One tile in the Connectors grid.
+/// Something the Available list offers to add.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Tile {
-    /// The connector of this name, already added.
-    Added(String),
+pub enum Offer {
     /// The package of this name, not added yet.
     Package(String),
     /// Adds a server by its address.
     Custom,
 }
 
-/// Packages keep their place whether added or not; connectors added by hand follow, then the
-/// tile that adds one by its address.
-pub fn tiles(list: &[Connector], packages: &[Package]) -> Vec<Tile> {
-    let added = |name: &str| list.iter().any(|c| c.name == name);
-    let mut tiles: Vec<Tile> = packages
+/// What can still be added: the packages without a connector of their name, in the server's
+/// order, then a server by its address.
+pub fn offers(list: &[Connector], packages: &[Package]) -> Vec<Offer> {
+    packages
         .iter()
-        .map(|p| {
-            if added(&p.name) {
-                Tile::Added(p.name.clone())
-            } else {
-                Tile::Package(p.name.clone())
-            }
-        })
-        .collect();
-    tiles.extend(
-        list.iter()
-            .filter(|c| !packages.iter().any(|p| p.name == c.name))
-            .map(|c| Tile::Added(c.name.clone())),
-    );
-    tiles.push(Tile::Custom);
-    tiles
+        .filter(|p| !list.iter().any(|c| c.name == p.name))
+        .map(|p| Offer::Package(p.name.clone()))
+        .chain(std::iter::once(Offer::Custom))
+        .collect()
+}
+
+/// Whether a row passes the search: each word of `query` is in one of `words`, case ignored.
+/// An empty query passes everything.
+pub fn matches_search(query: &str, words: &[&str]) -> bool {
+    let words = words.join(" ").to_lowercase();
+    query
+        .split_whitespace()
+        .all(|word| words.contains(&word.to_lowercase()))
 }
 
 /// The package a connector was made from, found by its address; picks its logo.
@@ -289,16 +282,12 @@ pub fn connector_detail(connector: &Connector, signing_in: bool) -> Option<Strin
     }
 }
 
-/// What follows a tile's state: [`connector_detail`], except the sign-in its state already
-/// asks for.
-pub fn tile_detail(connector: &Connector, signing_in: bool) -> Option<String> {
-    match connector.state {
-        ConnectorState::SignInRequired(_) if !signing_in => None,
-        _ => connector_detail(connector, signing_in),
-    }
+/// The line under an added connector's name: [`connector_detail`], else its state.
+pub fn row_detail(connector: &Connector, signing_in: bool) -> String {
+    connector_detail(connector, signing_in).unwrap_or_else(|| connector.state.label().to_owned())
 }
 
-/// What the area under the grid shows.
+/// The panel under a list: what its chosen row offers.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Panel {
     /// Sign-in and removal of the added connector of this name.
@@ -345,17 +334,26 @@ pub struct ConnectorsState {
     pub signing_in: Option<String>,
     sign_in_cancel: Option<oneshot::Sender<()>>,
     pub client_form: Option<ClientForm>,
-    /// `None`: only the grid.
+    /// `None`: only the lists.
     pub panel: Option<Panel>,
     pub confirm_remove: Option<String>,
     pub custom_oauth: bool,
     client_input: Entity<TextareaState>,
     name_input: Entity<InputState>,
     url_input: Entity<InputState>,
+    search_input: Entity<InputState>,
+    _search_change: Subscription,
 }
 
 impl ConnectorsState {
     pub fn new(window: &mut Window, cx: &mut Context<SettingsView>) -> Self {
+        let search_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Search connectors"));
+        let search_change = cx.subscribe(&search_input, |_, _, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change) {
+                cx.notify();
+            }
+        });
         Self {
             list: None,
             presets: Vec::new(),
@@ -376,6 +374,8 @@ impl ConnectorsState {
             name_input: cx.new(|cx| InputState::new(window, cx).placeholder("Name, such as wiki")),
             url_input: cx
                 .new(|cx| InputState::new(window, cx).placeholder("https://example.com/mcp")),
+            search_input,
+            _search_change: search_change,
         }
     }
 
@@ -392,7 +392,7 @@ impl ConnectorsState {
         self.confirm_remove = None;
     }
 
-    /// Opens `panel` under the grid, or closes it when it is open already.
+    /// Opens `panel` under its list, or closes it when it is open already.
     pub fn toggle(&mut self, panel: Panel) {
         self.confirm_remove = None;
         self.panel = (self.panel.as_ref() != Some(&panel)).then_some(panel);
@@ -750,38 +750,73 @@ impl SettingsView {
     }
 }
 
-const TILE_LOGO: f32 = 40.0;
-const ROW_LOGO: f32 = 24.0;
-/// Fits the logo row, the name and two lines under it (a state and two lines of detail), so
-/// rows stay even.
-const TILE_HEIGHT: f32 = 172.0;
-/// The + on a tile: a round secondary button.
-const ADD_BUTTON: f32 = 28.0;
+/// An added or offered connector's logo in the list.
+const ROW_LOGO: f32 = 32.0;
+/// The logo on the row in a connector's panel.
+const PANEL_LOGO: f32 = 24.0;
+/// Fits the name and one line under it, so every row is the same height.
+const ROW_HEIGHT: f32 = 56.0;
+/// A row's side padding. The lists sit this far outside the page column, so logos line up
+/// with the page title and a hovered row's fill has room around them.
+const ROW_INSET: f32 = 12.0;
+const SEARCH_WIDTH: f32 = 220.0;
+/// From this many rows on, a search field sits beside the page title.
+pub const SEARCH_FROM: usize = 9;
+const CUSTOM_TITLE: &str = "Other MCP server";
+const CUSTOM_DETAIL: &str = "Any MCP server over HTTP.";
+
+/// Whether the page shows its search field: once the list is long, or while a search is typed.
+pub fn shows_search(rows: usize, query: &str) -> bool {
+    rows >= SEARCH_FROM || !query.trim().is_empty()
+}
 
 pub fn render_connectors_section(
     view: &SettingsView,
     rush: &RushTheme,
     cx: &mut Context<SettingsView>,
 ) -> AnyElement {
-    let mut root = v_flex().w_full().gap_6().child(
-        v_flex()
-            .gap_1()
-            .child(page_header("Connectors", rush))
-            .child(
-                div()
-                    .text_size(TYPE_SECONDARY)
-                    .text_color(rush.text_muted)
-                    .child("Connect your apps. Their tools are available to every bot."),
-            ),
-    );
+    let query = view
+        .connectors
+        .search_input
+        .read(cx)
+        .value()
+        .trim()
+        .to_owned();
+    let rows = match view.connectors.list.as_ref() {
+        Some(Ok(list)) => list.len() + offers(list, &packages(&view.connectors.presets)).len(),
+        _ => 0,
+    };
+    let mut header = h_flex()
+        .w_full()
+        .items_end()
+        .justify_between()
+        .gap_4()
+        .child(
+            v_flex()
+                .min_w_0()
+                .gap_1()
+                .child(page_header("Connectors", rush))
+                .child(
+                    div()
+                        .text_size(TYPE_SECONDARY)
+                        .text_color(rush.text_muted)
+                        .child("Connect your apps. Their tools are available to every bot."),
+                ),
+        );
+    if shows_search(rows, &query) {
+        header = header.child(
+            div()
+                .w(px(SEARCH_WIDTH))
+                .flex_shrink_0()
+                .child(field_control(Input::new(&view.connectors.search_input)).cleanable(true)),
+        );
+    }
+    let mut root = v_flex().w_full().gap_6().child(header);
     if let Some((message, is_error)) = view.connectors.feedback.as_ref() {
         root = root.child(inline_feedback(message, *is_error, rush));
     }
-    root = root.child(render_grid(view, rush, cx));
-    if let Some(panel) = render_panel(view, rush, cx) {
-        root = root.child(panel);
-    }
-    root.into_any_element()
+    root.children(render_lists(view, &query, rush, cx))
+        .into_any_element()
 }
 
 fn note(text: &str, rush: &RushTheme) -> AnyElement {
@@ -799,115 +834,192 @@ fn package_logo(name: &str, size: f32, rush: &RushTheme, cx: &App) -> AnyElement
         .unwrap_or_else(|| text_mark(initial(name), size, 0.45, rush))
 }
 
-/// The + that adds a connector: round, so it reads as "add" at a glance.
-fn add_button(id: impl Into<ElementId>, label: String) -> Button {
-    secondary_button(id)
-        .icon(KitIcon::Plus)
-        .w(px(ADD_BUTTON))
-        .h(px(ADD_BUTTON))
-        .px_0()
-        .rounded(RADIUS_PILL)
-        .tooltip(label.clone())
-        .accessibility_label(label)
-}
-
-fn render_grid(
+/// Your connectors, then what can be added, each followed by the panel of its chosen row.
+fn render_lists(
     view: &SettingsView,
+    query: &str,
     rush: &RushTheme,
     cx: &mut Context<SettingsView>,
-) -> AnyElement {
+) -> Vec<AnyElement> {
     let list = match view.connectors.list.as_ref() {
-        None => return note("Loading connectors…", rush),
+        None => return vec![note("Loading connectors…", rush)],
         Some(Err(err)) => {
-            return v_flex()
-                .py_3()
-                .gap_3()
-                .items_start()
-                .child(inline_feedback(err, true, rush))
-                .child(
-                    secondary_button("connectors-retry")
-                        .label("Try again")
-                        .disabled(view.connectors.loading)
-                        .on_click(cx.listener(|this, _, _, cx| this.refresh_connectors(cx))),
-                )
-                .into_any_element();
+            return vec![
+                v_flex()
+                    .py_3()
+                    .gap_3()
+                    .items_start()
+                    .child(inline_feedback(err, true, rush))
+                    .child(
+                        secondary_button("connectors-retry")
+                            .label("Try again")
+                            .disabled(view.connectors.loading)
+                            .on_click(cx.listener(|this, _, _, cx| this.refresh_connectors(cx))),
+                    )
+                    .into_any_element(),
+            ];
         }
         Some(Ok(list)) => list,
     };
     let state = &view.connectors;
     let packages = packages(&state.presets);
-    let mut cells: Vec<AnyElement> = Vec::new();
-    for (idx, tile) in tiles(list, &packages).into_iter().enumerate() {
-        let cell = match tile {
-            Tile::Added(name) => {
-                let Some(connector) = list.iter().find(|c| c.name == name) else {
-                    continue;
-                };
-                let signing_in = state.signing_in.as_deref() == Some(name.as_str());
-                let panel = Panel::Connector(name);
-                TileView {
-                    id: ("connector-tile", idx).into(),
-                    logo: connector_mark(connector, &state.presets, TILE_LOGO, rush, cx),
-                    corner: None,
-                    title: shown_name(connector, &state.presets),
-                    detail: tile_state(&connector.state, tile_detail(connector, signing_in), rush),
-                    selected: state.panel.as_ref() == Some(&panel),
-                }
-                .render(panel, rush, cx)
-            }
-            Tile::Package(name) => {
+    let mut sections: Vec<AnyElement> = Vec::new();
+
+    let added: Vec<AnyElement> = list
+        .iter()
+        .enumerate()
+        .filter(|(_, c)| matches_search(query, &[&shown_name(c, &state.presets), &c.name]))
+        .map(|(idx, connector)| connector_row(view, idx, connector, rush, cx))
+        .collect();
+    if !added.is_empty() {
+        let panel = matches!(state.panel, Some(Panel::Connector(_)))
+            .then(|| render_panel(view, rush, cx))
+            .flatten();
+        sections.push(section("Your connectors", added, panel, rush));
+    }
+
+    let mut offered: Vec<AnyElement> = Vec::new();
+    for (idx, offer) in offers(list, &packages).into_iter().enumerate() {
+        match offer {
+            Offer::Package(name) => {
                 let Some(package) = packages.iter().find(|p| p.name == name) else {
                     continue;
                 };
-                let chosen = package.clone();
-                let add = add_button(("connector-add", idx), format!("Add {}", package.label))
-                    .disabled(state.busy)
-                    .on_click(cx.listener(
-                        move |this, _, _, cx| match chosen.variants.as_slice() {
-                            [only] => this.add_preset(only.clone(), cx),
-                            _ => {
-                                this.connectors.panel = Some(Panel::Package(chosen.name.clone()));
-                                cx.notify();
-                            }
-                        },
-                    ));
-                let panel = Panel::Package(name);
-                TileView {
-                    id: ("connector-tile", idx).into(),
-                    logo: package_logo(&package.name, TILE_LOGO, rush, cx),
-                    corner: Some(add.into_any_element()),
-                    title: package.label.clone(),
-                    detail: tile_text(package.description.clone(), rush),
-                    selected: state.panel.as_ref() == Some(&panel),
+                if matches_search(query, &[&package.label, &package.description]) {
+                    offered.push(package_row(view, idx, package, rush, cx));
                 }
-                .render(panel, rush, cx)
             }
-            Tile::Custom => {
-                let add = add_button("connector-add-custom", "Add an MCP server".to_owned())
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.connectors.panel = Some(Panel::Custom);
-                        cx.notify();
-                    }));
-                TileView {
-                    id: "connector-tile-custom".into(),
-                    logo: text_mark("MCP".to_owned(), TILE_LOGO, 0.27, rush),
-                    corner: Some(add.into_any_element()),
-                    title: "Other MCP server".to_owned(),
-                    detail: tile_text("Any MCP server over HTTP.".to_owned(), rush),
-                    selected: state.panel == Some(Panel::Custom),
+            Offer::Custom => {
+                if matches_search(query, &[CUSTOM_TITLE, CUSTOM_DETAIL]) {
+                    offered.push(custom_row(view, rush, cx));
                 }
-                .render(Panel::Custom, rush, cx)
             }
-        };
-        cells.push(cell);
+        }
     }
-    div()
+    if !offered.is_empty() {
+        let panel = matches!(state.panel, Some(Panel::Package(_) | Panel::Custom))
+            .then(|| render_panel(view, rush, cx))
+            .flatten();
+        sections.push(section("Available", offered, panel, rush));
+    }
+
+    if sections.is_empty() {
+        sections.push(note("No connectors match your search.", rush));
+    }
+    sections
+}
+
+/// A titled two-column list, and the panel of its chosen row under it.
+fn section(
+    title: &str,
+    rows: Vec<AnyElement>,
+    panel: Option<AnyElement>,
+    rush: &RushTheme,
+) -> AnyElement {
+    v_flex()
         .w_full()
-        .grid()
-        .grid_cols(3)
-        .gap_3()
-        .children(cells)
+        .gap_2()
+        .child(section_label(title.to_owned(), rush))
+        .child(
+            div()
+                .mx(px(-ROW_INSET))
+                .grid()
+                .grid_cols(2)
+                .gap_x_2()
+                .gap_y_1()
+                .children(rows),
+        )
+        .children(panel.map(|panel| div().w_full().pt_2().child(panel)))
         .into_any_element()
+}
+
+fn connector_row(
+    view: &SettingsView,
+    idx: usize,
+    connector: &Connector,
+    rush: &RushTheme,
+    cx: &mut Context<SettingsView>,
+) -> AnyElement {
+    let state = &view.connectors;
+    let title = shown_name(connector, &state.presets);
+    let signing_in = state.signing_in.as_deref() == Some(connector.name.as_str());
+    let panel = Panel::Connector(connector.name.clone());
+    let chosen = panel.clone();
+    let manage = action_icon(
+        ("connector-manage", idx),
+        KitIcon::Ellipsis,
+        format!("Manage {title}"),
+    )
+    .on_click(cx.listener(move |this, _, _, cx| {
+        this.connectors.toggle(chosen.clone());
+        cx.notify();
+    }));
+    RowView {
+        id: ("connector-row", idx).into(),
+        logo: connector_mark(connector, &state.presets, ROW_LOGO, rush, cx),
+        tone: Some(connector.state.tone()),
+        detail: row_detail(connector, signing_in),
+        title,
+        action: manage.into_any_element(),
+        selected: state.panel.as_ref() == Some(&panel),
+    }
+    .render(panel, rush, cx)
+}
+
+fn package_row(
+    view: &SettingsView,
+    idx: usize,
+    package: &Package,
+    rush: &RushTheme,
+    cx: &mut Context<SettingsView>,
+) -> AnyElement {
+    let state = &view.connectors;
+    let chosen = package.clone();
+    let add = action_icon(
+        ("connector-add", idx),
+        KitIcon::Plus,
+        format!("Add {}", package.label),
+    )
+    .disabled(state.busy)
+    .on_click(
+        cx.listener(move |this, _, _, cx| match chosen.variants.as_slice() {
+            [only] => this.add_preset(only.clone(), cx),
+            _ => {
+                this.connectors.panel = Some(Panel::Package(chosen.name.clone()));
+                cx.notify();
+            }
+        }),
+    );
+    let panel = Panel::Package(package.name.clone());
+    RowView {
+        id: ("connector-offer", idx).into(),
+        logo: package_logo(&package.name, ROW_LOGO, rush, cx),
+        tone: None,
+        detail: package.description.clone(),
+        title: package.label.clone(),
+        action: add.into_any_element(),
+        selected: state.panel.as_ref() == Some(&panel),
+    }
+    .render(panel, rush, cx)
+}
+
+fn custom_row(view: &SettingsView, rush: &RushTheme, cx: &mut Context<SettingsView>) -> AnyElement {
+    let add = action_icon("connector-add-custom", KitIcon::Plus, "Add an MCP server").on_click(
+        cx.listener(|this, _, _, cx| {
+            this.connectors.panel = Some(Panel::Custom);
+            cx.notify();
+        }),
+    );
+    RowView {
+        id: "connector-offer-custom".into(),
+        logo: text_mark("MCP".to_owned(), ROW_LOGO, 0.3, rush),
+        tone: None,
+        detail: CUSTOM_DETAIL.to_owned(),
+        title: CUSTOM_TITLE.to_owned(),
+        action: add.into_any_element(),
+        selected: view.connectors.panel == Some(Panel::Custom),
+    }
+    .render(Panel::Custom, rush, cx)
 }
 
 /// The logo of the service a connector was made from, else the first letter of its name.
@@ -926,18 +1038,19 @@ fn connector_mark(
     text_mark(initial(&connector.name), size, 0.45, rush)
 }
 
-/// A logo-sized raised square with a few letters on it, for servers without a logo of their
-/// own.
+/// A logo-sized tinted square with a few letters on it, for servers without a logo of their
+/// own. The tint darkens whatever is under it, so the square shows on a plain, hovered or
+/// chosen row alike.
 fn text_mark(text: String, size: f32, scale: f32, rush: &RushTheme) -> AnyElement {
     div()
         .size(px(size))
         .flex_shrink_0()
-        .rounded(if size >= TILE_LOGO {
+        .rounded(if size >= ROW_LOGO {
             RADIUS_MD
         } else {
             RADIUS_SM
         })
-        .bg(rush.item_raised)
+        .bg(rush.hair)
         .flex()
         .items_center()
         .justify_center()
@@ -948,123 +1061,97 @@ fn text_mark(text: String, size: f32, scale: f32, rush: &RushTheme) -> AnyElemen
         .into_any_element()
 }
 
-/// A connector's state on its tile: a dot and the state, then what it waits for or brings.
-fn tile_state(state: &ConnectorState, detail: Option<String>, rush: &RushTheme) -> AnyElement {
-    let tone = state.tone();
-    let dot = div().size(px(7.0)).flex_shrink_0().rounded(RADIUS_PILL);
-    let dot = if tone == DotTone::Idle {
+/// A connector's state as a small dot: filled, or a ring while it waits for a sign-in.
+fn state_dot(tone: DotTone, rush: &RushTheme) -> AnyElement {
+    let dot = div().size(px(6.0)).flex_shrink_0().rounded(RADIUS_PILL);
+    if tone == DotTone::Idle {
         dot.border_1().border_color(rush.text_subtle)
     } else {
         dot.bg(tone.color(rush))
-    };
-    v_flex()
-        .w_full()
-        .min_w_0()
-        .gap_0p5()
-        .child(
-            h_flex().items_center().gap_1p5().child(dot).child(
-                div()
-                    .text_size(TYPE_SECONDARY)
-                    .line_height(px(18.0))
-                    .text_color(rush.text_muted)
-                    .child(state.label()),
-            ),
-        )
-        .children(detail.map(|detail| {
-            div()
-                .w_full()
-                .min_w_0()
-                .text_size(TYPE_MICRO)
-                .line_height(px(16.0))
-                .text_color(rush.text_subtle)
-                .line_clamp(2)
-                .text_ellipsis()
-                .child(detail)
-        }))
-        .into_any_element()
+    }
+    .into_any_element()
 }
 
-/// The line under a ready-made tile's name.
-fn tile_text(text: String, rush: &RushTheme) -> AnyElement {
-    div()
-        .w_full()
-        .min_w_0()
-        .text_size(TYPE_SECONDARY)
-        .line_height(px(18.0))
-        .text_color(rush.text_muted)
-        .line_clamp(2)
-        .text_ellipsis()
-        .child(text)
-        .into_any_element()
-}
-
-/// One grid tile: the logo with a + beside it when the connector can be added, then the name
-/// and a line about it (its state, once added). Choosing the tile opens its panel under the
-/// grid.
-struct TileView {
+/// One row of a list: the logo, the name with one line under it (an added connector's state,
+/// else what it does), and an action at the end. Choosing the row opens its panel under the
+/// list.
+struct RowView {
     id: ElementId,
     logo: AnyElement,
-    corner: Option<AnyElement>,
     title: String,
-    detail: AnyElement,
+    /// The dot before the line, for an added connector.
+    tone: Option<DotTone>,
+    detail: String,
+    action: AnyElement,
     selected: bool,
 }
 
-impl TileView {
+impl RowView {
     fn render(self, panel: Panel, rush: &RushTheme, cx: &mut Context<SettingsView>) -> AnyElement {
         let accent = rush.accent;
-        let hover = rush.fill;
-        v_flex()
+        let rest = if self.selected {
+            rush.selection
+        } else {
+            gpui::transparent_black()
+        };
+        let hover = if self.selected {
+            rush.selection
+        } else {
+            rush.item
+        };
+        h_flex()
             .id(self.id)
             .tab_index(0)
-            .border_1()
-            .border_color(if self.selected {
-                accent
-            } else {
-                gpui::transparent_black()
-            })
-            .focus_visible(move |s| s.border_color(accent))
             .min_w_0()
-            .min_h(px(TILE_HEIGHT))
-            .p_5()
-            .gap_4()
-            .rounded(RADIUS_LG)
-            .bg(if self.selected {
-                rush.selection
-            } else {
-                rush.item
-            })
-            .cursor_pointer()
+            .h(px(ROW_HEIGHT))
+            .px(px(ROW_INSET))
+            .gap_3()
+            .items_center()
+            .rounded(RADIUS_MD)
+            .border_1()
+            .border_color(gpui::transparent_black())
+            .focus_visible(move |s| s.border_color(accent))
+            .bg(rest)
             .hover(move |s| s.bg(hover))
+            .cursor_pointer()
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.connectors.toggle(panel.clone());
                 cx.notify();
             }))
-            .child(
-                h_flex()
-                    .h(px(TILE_LOGO))
-                    .items_start()
-                    .justify_between()
-                    .gap_2()
-                    .child(self.logo)
-                    .children(self.corner),
-            )
+            .child(self.logo)
             .child(
                 v_flex()
-                    .w_full()
+                    .flex_1()
                     .min_w_0()
-                    .gap_1()
                     .child(
                         div()
                             .truncate()
-                            .text_size(TYPE_HEADLINE)
+                            .text_size(TYPE_BODY)
                             .line_height(px(20.0))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(rush.text)
                             .child(self.title),
                     )
-                    .child(self.detail),
+                    .child(
+                        h_flex()
+                            .w_full()
+                            .min_w_0()
+                            .items_center()
+                            .gap_1p5()
+                            .children(self.tone.map(|tone| state_dot(tone, rush)))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_size(TYPE_MICRO)
+                                    .line_height(px(16.0))
+                                    .text_color(rush.text_muted)
+                                    .child(self.detail),
+                            ),
+                    ),
             )
+            .child(self.action)
             .into_any_element()
     }
 }
@@ -1114,7 +1201,7 @@ fn render_package(
         .map(|(idx, preset)| {
             let chosen = preset.clone();
             settings_row_with_leading(
-                Some(package_logo(&package.name, ROW_LOGO, rush, cx)),
+                Some(package_logo(&package.name, PANEL_LOGO, rush, cx)),
                 preset.label.clone(),
                 None,
                 Some(preset.description.clone()),
@@ -1247,7 +1334,7 @@ fn render_manage_row(
         Some(connector_mark(
             connector,
             &state.presets,
-            ROW_LOGO,
+            PANEL_LOGO,
             rush,
             cx,
         )),
