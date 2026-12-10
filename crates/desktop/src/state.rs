@@ -21,6 +21,10 @@ use crate::models::{
 };
 use crate::theme::{AppearancePreference, apply_appearance};
 
+#[path = "state_moves.rs"]
+mod moves;
+pub use moves::{OpenedServer, TransferEndpoint, TransferServer};
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SettingsSectionKind {
@@ -155,6 +159,9 @@ pub struct AppState {
     pub file_windows: HashMap<(String, String), gpui::AnyWindowHandle>,
     /// Telegram status per bot id, for the inspector's Communication row.
     pub telegram_status: HashMap<String, BotTelegramStatus>,
+    /// Outside work (Telegram, routines, Dreaming) this server stopped for a move to another one.
+    pub hand_over: Option<crate::client::state_transfer::HandOver>,
+    pub resuming_hand_over: bool,
     /// Provider profiles and their model catalogs for the inspector's Setup selects.
     pub provider_profiles: Vec<ProviderProfileSummary>,
     pub provider_models: HashMap<String, Vec<AvailableModel>>,
@@ -369,6 +376,8 @@ impl AppState {
             brain: Default::default(),
             file_windows: HashMap::new(),
             telegram_status: HashMap::new(),
+            hand_over: None,
+            resuming_hand_over: false,
             provider_profiles: Vec::new(),
             provider_models: HashMap::new(),
             failed_provider_models: HashSet::new(),
@@ -726,6 +735,8 @@ impl AppState {
         self.board_task_id = None;
         self.brain = Default::default();
         self.telegram_status.clear();
+        self.hand_over = None;
+        self.resuming_hand_over = false;
         self.provider_profiles.clear();
         self.provider_models.clear();
         self.failed_provider_models.clear();
@@ -911,6 +922,7 @@ impl AppState {
         self.refresh_work(cx);
         self.refresh_telegram(cx);
         self.refresh_setup_catalog(cx);
+        self.refresh_hand_over(cx);
     }
 
     /// Forces a fresh reload of provider profiles and model catalogs (e.g. after saving keys).

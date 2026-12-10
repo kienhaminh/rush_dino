@@ -13,6 +13,7 @@ pub mod pairing;
 pub mod profiles;
 pub mod signer;
 pub mod spaces;
+pub mod state_transfer;
 pub mod uploads;
 
 pub use api::{ApiClient, ApiError, ConversationSseEvent, LiveStreamDeltaEvent};

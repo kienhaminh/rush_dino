@@ -57,13 +57,14 @@ impl HandOver {
     }
 }
 
-fn path(home: &Path) -> PathBuf {
+/// Where the hand-over of `home`'s state is recorded.
+pub(super) fn record_path(home: &Path) -> PathBuf {
     home.join(DIR).join(FILE)
 }
 
 /// The hand-over in progress or done on this server, if any.
 pub fn current(home: &Path) -> Option<HandOver> {
-    let raw = std::fs::read(path(home)).ok()?;
+    let raw = std::fs::read(record_path(home)).ok()?;
     serde_json::from_slice(&raw).ok()
 }
 
@@ -149,7 +150,7 @@ pub(crate) async fn resume(home: &Path, pool: &SqlitePool) -> Result<Option<Hand
         }
     }
     tx.commit().await?;
-    std::fs::remove_file(path(home))?;
+    std::fs::remove_file(record_path(home))?;
     Ok(Some(hand_over))
 }
 

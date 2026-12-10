@@ -5,7 +5,9 @@ use std::cell::RefCell;
 
 use serde_json::Value;
 
+use crate::client::state_transfer::{LinkedSpace, MoveFailure, MoveReport, Progress};
 use crate::models::{CliProviderStatus, UpdateStatusSnapshot};
+use crate::state::TransferServer;
 
 pub use super::connectors::Panel as ConnectorPanel;
 
@@ -34,6 +36,25 @@ pub struct SettingsFixture {
     /// Raw `/api/providers/clis/setup/:id` body with the CLI's name, shown as running on a
     /// server elsewhere.
     pub cli_setup: Option<(Value, String)>,
+    /// The Move data dialog, open.
+    pub move_data: Option<MoveDataFixture>,
+}
+
+/// The Move data dialog from its first server to its second, at `shown`.
+#[derive(Debug, Clone)]
+pub struct MoveDataFixture {
+    pub servers: Vec<TransferServer>,
+    pub linked: Vec<LinkedSpace>,
+    pub hand_over: bool,
+    pub shown: MoveDataShown,
+}
+
+#[derive(Debug, Clone)]
+pub enum MoveDataShown {
+    Choosing,
+    Running(Progress),
+    Done(MoveReport),
+    Failed(MoveFailure),
 }
 
 thread_local! {

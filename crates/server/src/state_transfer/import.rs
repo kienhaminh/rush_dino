@@ -29,6 +29,8 @@ const UNDO: &str = "undo.json";
 const JOURNAL: &str = "journal.json";
 const ABOUT: &str = "about.json";
 const LAST_RESULT: &str = "last-result.json";
+/// Where a backup keeps the hand-over record of the state it holds.
+const HAND_OVER_PATH: &str = "transfer/hand-over.json";
 
 /// A bundle that checked out and waits for the server's next start.
 #[derive(Debug, Clone, Serialize)]
@@ -656,6 +658,17 @@ async fn replace_state(
         }
         journal.create(&credentials_path)?;
         incoming.save_to_path(&credentials_path)?;
+    }
+
+    // A hand-over recorded here belongs to the state being replaced: the incoming state runs its
+    // own work. An undo brings the record back with the state it belongs to.
+    let record = super::hand_over::record_path(home);
+    if record.exists() {
+        journal.move_path(&record, &backup.join(HAND_OVER_PATH))?;
+    }
+    let staged_record = source.join(HAND_OVER_PATH);
+    if staged_record.is_file() {
+        journal.move_path(&staged_record, &record)?;
     }
     Ok(())
 }
