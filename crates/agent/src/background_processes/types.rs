@@ -30,7 +30,7 @@ pub mod reason {
     pub const MISSION_RETIRED: &str = "mission_retired";
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum State {
     Running,
@@ -41,7 +41,7 @@ pub enum State {
 }
 
 /// The agent that started a process, from its caller; the operator's processes have none.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Owner {
     pub actor: String,
@@ -71,7 +71,7 @@ impl Owner {
     }
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProcessView {
     pub id: String,
@@ -93,10 +93,12 @@ pub struct ProcessView {
 }
 
 /// A process that ended, with its last output lines, as sent to [`super::BackgroundProcesses::subscribe_ended`].
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProcessEnded {
     pub process: ProcessView,
     pub tail: Vec<String>,
+    #[serde(default)]
+    pub outcome_unknown: bool,
 }
 
 /// A command admitted to run in the background.
@@ -143,7 +145,7 @@ pub struct WaitQuery {
     pub timeout_secs: Option<u64>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum WaitResult {
     Matched,

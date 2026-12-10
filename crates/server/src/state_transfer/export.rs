@@ -452,6 +452,11 @@ async fn prepare_snapshot(path: &Path, options: &ExportOptions) -> Result<Prepar
                 .execute(&mut conn)
                 .await?;
         }
+        if present.iter().any(|table| table == "heartbeat_settings") {
+            sqlx::query("UPDATE heartbeat_settings SET enabled=0")
+                .execute(&mut conn)
+                .await?;
+        }
     }
     let mut counts = BTreeMap::new();
     for (label, table) in COUNTED {

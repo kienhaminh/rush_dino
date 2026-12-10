@@ -28,6 +28,7 @@ type TokenSourceEntry = (ProviderProfile, Arc<ProfileTokenProvider>);
 #[derive(Debug, Default)]
 pub(crate) struct TokenSourceCache {
     sources: RwLock<HashMap<TokenSourceKey, TokenSourceEntry>>,
+    pub(super) model_lists: super::subscription_models::SubscriptionModelsCache,
 }
 
 impl TokenSourceCache {

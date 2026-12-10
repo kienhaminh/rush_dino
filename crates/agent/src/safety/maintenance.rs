@@ -23,6 +23,19 @@ impl MaintenanceAdmission {
         start()
     }
 
+    pub async fn admit_async<T, F>(&self, start: impl FnOnce() -> F) -> Result<T>
+    where
+        F: std::future::Future<Output = Result<T>>,
+    {
+        let _admission = self.admission.lock().await;
+        if self.maintenance() {
+            return Err(AppError::Conflict(
+                "server is preparing for an update".to_owned(),
+            ));
+        }
+        start().await
+    }
+
     /// Closes admission without cancelling work already running.
     pub async fn set_maintenance(&self, maintenance: bool) {
         let _admission = self.admission.lock().await;

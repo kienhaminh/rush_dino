@@ -28,6 +28,144 @@ use crate::support::{
 
 const PINS: &str = "/api/pinned-instructions";
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn direct_chat_saves_scoped_instructions_on_the_first_turn_without_jev() {
+    use crate::support::{server::wait_until, tool_llm::ToolHarness};
+
+    const PERSONAL: &str = "Từ nay riêng em hãy dùng nhãn Mộc cho báo cáo.";
+    const TEAM: &str = "Từ nay cả team hãy dùng nhãn Lam cho báo cáo.";
+    const EDITOR: &str = "Riêng em từ nay hãy giữ nguyên tiêu đề khi biên tập.";
+    const SPACE: &str = "Riêng em hãy giữ nguyên đơn vị trên biểu đồ từ nay.";
+    const PROBE: &str = "Kiểm tra các chỉ dẫn hiện tại.";
+    let home = tempfile::tempdir().unwrap();
+    let h = ToolHarness::start(home.path(), |config| assert!(!config.agent.jev)).await;
+    *h.llm.tool_responder.lock().unwrap() = Some(Arc::new(|request| {
+        let last = request["messages"].as_array()?.last()?;
+        if last["role"] != "user" {
+            return None;
+        }
+        let text = last["content"].as_str()?;
+        let (_, receipt) = text.split_once(" | request ")?;
+        let (receipt, _) = receipt.split_once(']')?;
+        let (content, scope) = if text.contains(PERSONAL) {
+            (PERSONAL, "self")
+        } else if text.contains(TEAM) {
+            (TEAM, "team")
+        } else if text.contains(EDITOR) {
+            (EDITOR, "self")
+        } else if text.contains(SPACE) {
+            (SPACE, "self")
+        } else {
+            return None;
+        };
+        Some(json!({"tool":"memory", "args": {
+            "action":"remember_instruction", "content":content, "scope":scope,
+            "source_message_id":receipt, "attribute":"report label"
+        }}))
+    }));
+
+    h.api.turn("desktop", PERSONAL).await;
+    let first = h.api.get(PINS).await;
+    assert_eq!(first["pins"][0]["text"], PERSONAL, "{first}");
+    assert_eq!(first["pins"][0]["scopeOwner"], "main");
+    let judge_status = wait_until("pin tool metric", || async {
+        sqlx::query_scalar::<_, String>(
+            "SELECT judge_status FROM tool_invocations WHERE tool_name='memory' LIMIT 1",
+        )
+        .fetch_optional(h.state.pool().as_ref())
+        .await
+        .unwrap()
+    })
+    .await;
+    assert_eq!(judge_status, "skipped");
+    h.api.turn("desktop", TEAM).await;
+    let rows = h.api.get(PINS).await;
+    let pins = rows["pins"].as_array().unwrap();
+    assert_eq!(pins.len(), 2, "{rows}");
+    assert!(pins
+        .iter()
+        .any(|p| p["text"] == TEAM && p["scopeOwner"] == ""));
+
+    h.api
+        .post(
+            "/api/agents",
+            json!({
+                "name":"editor", "description":"Checks drafts", "systemPrompt":"Check drafts.",
+                "inboxEnabled":true, "greet":false, "create":true
+            }),
+        )
+        .await;
+    h.api
+        .post("/api/agents/editor/assign", json!({"message":PROBE}))
+        .await;
+    let peer_prompt = wait_until("peer provider request", || async {
+        let requests = h.llm.requests.lock().unwrap();
+        requests.iter().rev().find_map(|request| {
+            let messages = request["messages"].as_array()?;
+            if !messages.last()?["content"].as_str()?.contains(PROBE) {
+                return None;
+            }
+            Some(
+                messages
+                    .iter()
+                    .filter(|m| matches!(m["role"].as_str(), Some("system" | "developer")))
+                    .map(|m| m["content"].to_string())
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+            )
+        })
+    })
+    .await;
+    assert!(peer_prompt.contains(TEAM), "{peer_prompt}");
+    assert!(!peer_prompt.contains(PERSONAL), "{peer_prompt}");
+
+    h.api
+        .post("/api/agents/editor/assign", json!({"message":EDITOR}))
+        .await;
+    wait_until("peer's own instruction", || async {
+        let rows = h.api.get(PINS).await;
+        rows["pins"]
+            .as_array()?
+            .iter()
+            .find(|p| {
+                p["text"] == EDITOR && p["scopeOwner"] == "editor" && p["sourceBotId"] == "editor"
+            })
+            .cloned()
+    })
+    .await;
+
+    let space = h
+        .api
+        .post("/api/spaces", json!({"name":"Pin source"}))
+        .await;
+    let route = format!("/api/spaces/{}/files", space["id"].as_str().unwrap());
+    h.api
+        .post(&route, json!({"kind":"file", "name":"chart.txt"}))
+        .await;
+    let sent = h
+        .api
+        .post(
+            &format!("{route}/messages"),
+            json!({"path":"chart.txt", "message":SPACE}),
+        )
+        .await;
+    let terminal = h
+        .api
+        .wait_terminal(sent["run"]["id"].as_str().unwrap())
+        .await;
+    assert_eq!(terminal["state"], "completed", "{terminal}");
+    let rows = h.api.get(PINS).await;
+    assert!(
+        rows["pins"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p["text"] == SPACE && p["scopeOwner"] == "main"),
+        "{rows}"
+    );
+    h.stop().await;
+}
+
 fn active(list: &Value) -> Vec<(String, String)> {
     let mut pins: Vec<_> = list["pins"]
         .as_array()

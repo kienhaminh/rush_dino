@@ -447,6 +447,59 @@ async fn a_merge_adds_what_this_server_lacks_and_keeps_what_it_has() {
 }
 
 #[tokio::test]
+async fn merging_a_copy_preserves_instruction_audiences_and_pauses_only_incoming_watches() {
+    let goal = "INSERT INTO heartbeat_goals (id, request_key, chat_id, task_id, request, mode, condition, wake_at, initial_wake_at, status, created_at, updated_at)
+        VALUES ('goal', 'request', 'desktop', 'task', 'Check', 'once', 'unassigned', '2026-12-01', '2026-12-01', 'active', '2026-12-01', '2026-12-01')";
+    let team = "INSERT INTO pinned_instructions (id, text, attribute, created_at, updated_at)
+        VALUES ('team', 'Team wording', 'response tone', '2026-12-01', '2026-12-01')";
+    let personal =
+        "INSERT INTO pinned_instructions (id, text, attribute, scope_owner, created_at, updated_at)
+        VALUES ('mine', 'Personal wording', 'response tone', 'writer', '2026-12-01', '2026-12-01')";
+    let (_dir, pool, _) = merge(
+        &[team],
+        &["UPDATE heartbeat_settings SET enabled=0", goal, personal],
+    )
+    .await;
+    assert_eq!(
+        number(&pool, "SELECT enabled FROM heartbeat_settings").await,
+        1
+    );
+    assert_eq!(
+        text(&pool, "SELECT status FROM heartbeat_goals WHERE id='goal'").await,
+        "paused"
+    );
+    assert_eq!(
+        number(
+            &pool,
+            "SELECT count(*) FROM pinned_instructions WHERE attribute='response tone'"
+        )
+        .await,
+        2
+    );
+}
+
+#[tokio::test]
+async fn merging_conflicting_personal_pins_keeps_both_sources_private() {
+    let target_pin = "INSERT INTO pinned_instructions
+        (id, text, attribute, scope_owner, operator_message_id, created_at, updated_at) VALUES
+        ('target-pin','Current instruction','response tone','writer','target-msg','now','now')";
+    let source_pin = "INSERT INTO pinned_instructions
+        (id, text, attribute, scope_owner, operator_message_id, created_at, updated_at) VALUES
+        ('other-pin','Another instruction','response tone','writer','source-msg','now','now')";
+    let observations = "INSERT INTO observations
+        (id,source_id,provenance,kind,content,evidence_json,created_at) VALUES
+        ('private','obs1','user','feedback','Private text',json_object('userMessageId','inbox-user:source-msg'),'now'),
+        ('other','obs2','user','feedback','Other feedback',json_object('userMessageId','other-msg'),'now')";
+    let (_dir, pool, _) = merge(&[target_pin], &[source_pin, observations]).await;
+    assert_eq!(text(&pool, "SELECT id FROM pinned_instructions WHERE scope_owner='writer' AND superseded_by IS NULL").await,"target-pin");
+    assert_eq!(number(&pool, "SELECT count(*) FROM observations").await, 2);
+    assert_eq!(
+        text(&pool, "SELECT group_concat(id) FROM shareable_observations").await,
+        "other"
+    );
+}
+
+#[tokio::test]
 async fn dreaming_that_had_not_caught_up_reads_the_merged_rows_too() {
     let mut target = TARGET.to_vec();
     target.pop();

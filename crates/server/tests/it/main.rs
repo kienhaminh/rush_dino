@@ -106,3 +106,9 @@ mod web_search_failures;
 mod worktree_scripts;
 
 mod anthropic_history;
+
+mod dreaming_evaluators;
+mod dreaming_model_routes;
+mod dreaming_team_upgrade;
+mod heartbeat;
+mod routine_chat_delivery;

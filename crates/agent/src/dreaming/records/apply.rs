@@ -71,6 +71,27 @@ async fn apply_in(tx: &mut Transaction<'_, Sqlite>, change: &DreamChange) -> Res
         .clone()
         .ok_or_else(|| AppError::Conflict(format!("{} cannot be applied", change.operation)))?;
     let record = record_in(tx, &record_id).await?;
+    // A personal pin may have been saved after this change was staged.
+    if matches!(
+        change.operation.as_str(),
+        "add" | "merge" | "split" | "rephrase" | "return"
+    ) {
+        let ids: Vec<&String> = change
+            .evidence
+            .iter()
+            .chain(record.evidence.iter())
+            .collect();
+        let private: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM observations o WHERE o.id IN (SELECT value FROM json_each(?1)) \
+             AND NOT EXISTS (SELECT 1 FROM shareable_observations s WHERE s.id=o.id))",
+        ).bind(serde_json::to_string(&ids).map_err(|error| AppError::Agent(error.to_string()))?)
+            .fetch_one(&mut **tx).await?;
+        if private {
+            return Err(AppError::Conflict(
+                "personal instruction evidence cannot be promoted".into(),
+            ));
+        }
+    }
     if change.operation == "return" {
         if record.status != "retired" {
             return Err(AppError::Conflict(format!(
@@ -89,9 +110,15 @@ async fn apply_in(tx: &mut Transaction<'_, Sqlite>, change: &DreamChange) -> Res
         "add" | "merge" | "split" | "rephrase" | "return"
     ) {
         ensure_deliverable(&record)?;
+        ensure_team_eligible(tx, &record).await?;
         for id in created_by(change).iter().filter(|id| **id != record_id) {
-            ensure_deliverable(&record_in(tx, id).await?)?;
+            let part = record_in(tx, id).await?;
+            ensure_deliverable(&part)?;
+            ensure_team_eligible(tx, &part).await?;
         }
+    }
+    if change.operation == "reclassify" {
+        ensure_team_eligible(tx, &record).await?;
     }
     let creates = matches!(change.operation.as_str(), "add" | "merge" | "split");
     if !creates && change.operation != "return" && record.status != "active" {
@@ -240,6 +267,34 @@ fn ensure_deliverable(record: &DerivedRecord) -> Result<()> {
             "Guidance target {} is not supported for delivery in this scope",
             record.target.as_deref().unwrap_or("<missing>")
         )));
+    }
+    if record.kind == "guidance"
+        && record.target.as_deref() == Some("team")
+        && (record.claim_scope != "global" || record.memory_scope != crate::memory_scope::GENERAL)
+    {
+        return Err(AppError::Conflict(
+            "team Guidance requires global, general scope".to_owned(),
+        ));
+    }
+    Ok(())
+}
+
+/// Legacy team rows are not eligible merely because their target says team.
+async fn ensure_team_eligible(
+    tx: &mut Transaction<'_, Sqlite>,
+    record: &DerivedRecord,
+) -> Result<()> {
+    if record.kind == "guidance" && record.target.as_deref() == Some("team") {
+        let eligible: i64 =
+            sqlx::query_scalar("SELECT team_delivery_eligible FROM derived_records WHERE id=?1")
+                .bind(&record.id)
+                .fetch_one(&mut **tx)
+                .await?;
+        if eligible != 1 {
+            return Err(AppError::Conflict(
+                "team Guidance is not supported without collective evidence admission".to_owned(),
+            ));
+        }
     }
     Ok(())
 }

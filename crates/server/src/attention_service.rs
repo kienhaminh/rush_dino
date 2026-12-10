@@ -159,7 +159,38 @@ pub(crate) async fn collect_attention(state: &AppState) -> Result<AttentionRespo
         });
     }
 
-    // 4. Recent failed recurring routines (latest run per loop when currently failed).
+    // One blocker per follow-up awaiting restored access.
+    for row in sqlx::query(
+        "SELECT g.id, g.updated_at, c.id AS chat_id FROM heartbeat_goals g
+         LEFT JOIN conversations c ON c.id=g.chat_id AND c.kind='user' AND c.owner_id='local'
+           AND c.parent_id IS NULL AND c.archived_at IS NULL AND c.source IN ('desktop','session')
+         WHERE g.status='waiting_input' ORDER BY g.updated_at DESC LIMIT 50",
+    )
+    .fetch_all(pool.as_ref())
+    .await?
+    {
+        let chat: Option<String> = row.get("chat_id");
+        blockers += 1;
+        items.push(AttentionItem {
+            id: format!("follow-up:{}", row.get::<String, _>("id")),
+            kind: "blocker".into(),
+            severity: "medium".into(),
+            title: "Board follow-up needs attention".into(),
+            detail: if chat.is_none() {
+                "The original chat is unavailable."
+            } else {
+                "The Board task is unavailable. Resume the check after restoring access."
+            }
+            .into(),
+            agent_id: Some("main".into()),
+            conversation_id: chat,
+            loop_id: None,
+            request_id: None,
+            timestamp: row.get("updated_at"),
+        });
+    }
+
+    // Recent failed recurring routines (latest run per loop when currently failed).
     let loop_rows = sqlx::query(
         "SELECT id, agent_id, name, last_status, last_error, last_run_at, updated_at \
          FROM agent_loops \

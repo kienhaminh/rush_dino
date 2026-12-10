@@ -33,6 +33,7 @@ pub(crate) enum AdmissionOrigin {
     /// A gateway receipt. Keep its anchor with the queued job until its lane is ready.
     ChannelMessage(uuid::Uuid),
     Background,
+    Routine(bool),
 }
 
 /// Assistant runs queued in a conversation lane and not yet executing, by run ID.

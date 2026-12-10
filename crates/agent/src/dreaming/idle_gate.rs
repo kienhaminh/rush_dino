@@ -10,11 +10,17 @@ use sqlx::{Row, Sqlite, SqlitePool, Transaction};
 
 use super::{checks, records, sim};
 
+const TEAM_SCOPE: &str = "\0team";
+
 pub(crate) const STAGED_GATE_REASON: &str = "staged_bot_idle_wait";
 
 /// Returns the bot ID responsible for prompt delivery of `target` (`main` or `<bot_id>`).
 pub(crate) fn target_bot_id(target: Option<&str>) -> &str {
-    checks::guidance_agent_id(target).unwrap_or(crate::agent_manager::MAIN_BOT_ID)
+    if target == Some("team") {
+        TEAM_SCOPE
+    } else {
+        checks::guidance_agent_id(target).unwrap_or(crate::agent_manager::MAIN_BOT_ID)
+    }
 }
 
 /// Extracts `<bot_id>` from a peer-bot inbox conversation ID, ignoring outside channels.
@@ -63,6 +69,10 @@ pub(crate) async fn bot_ready_for_silent_commit(
     cooldown: Duration,
     now: DateTime<Utc>,
 ) -> Result<bool> {
+    if bot_id == TEAM_SCOPE {
+        // Work turns freeze their prompt, so publishing only affects future turns.
+        return Ok(true);
+    }
     let active_runs = sqlx::query(
         "SELECT conversation_id, session_id, source \
          FROM runtime_runs \

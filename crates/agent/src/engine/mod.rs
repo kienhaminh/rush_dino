@@ -100,6 +100,7 @@ pub struct AgentEngine {
     pub(crate) usage_metrics: Arc<UsageMetricsStore>,
     pub(crate) provider_name: String,
     pub(crate) jev: Option<Arc<JevClient>>,
+    pub(crate) decisions: Option<Arc<crate::dreaming::judge::DecisionsClient>>,
     pub(crate) session_ctx: Arc<SessionToolContext>,
     pub(crate) message_store: Arc<crate::agent_message_store::AgentMessageStore>,
     pub(crate) config: AgentConfig,
@@ -135,7 +136,7 @@ pub(crate) struct AssistantRunJob {
 
 #[derive(Default)]
 pub struct AssistantRunOverrides {
-    /// Original operator text before trusted adapter enrichment.
+    /// Original operator text for a prompt enriched by a trusted server adapter.
     pub operator_source: Option<String>,
     pub mission_id: Option<String>,
     pub provider: Option<Arc<Provider>>,
@@ -209,6 +210,7 @@ impl AgentEngine {
     ) -> Result<Self> {
         let provider = input.provider.clone();
         let jev = input.jev.clone();
+        let decisions = input.decisions.clone();
         let config = input.config.clone();
         let thinking_level_override = input
             .thinking_level_override
@@ -268,6 +270,7 @@ impl AgentEngine {
             usage_metrics,
             provider_name,
             jev,
+            decisions,
             session_ctx: deps.session_ctx,
             message_store: deps.message_store,
             config,
@@ -296,8 +299,10 @@ impl AgentEngine {
         Ok(crate::dreaming::Dreamer::new(
             self.pool.clone(),
             self.jev.clone(),
+            self.decisions.clone(),
             self.tracer.clone(),
             self.background.clone(),
+            self.agent_manager.clone(),
             Arc::new(base_prompt),
             self.home_dir.clone(),
             self.config.pinned_instructions_max_chars,

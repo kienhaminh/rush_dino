@@ -65,13 +65,15 @@ pub struct RoutinesArgs {
 pub struct RoutinesTool {
     store: AgentLoopStore,
     agent_manager: Arc<AgentManager>,
+    pool: Arc<SqlitePool>,
 }
 
 impl RoutinesTool {
     pub fn new(pool: Arc<SqlitePool>, agent_manager: Arc<AgentManager>) -> Self {
         Self {
-            store: AgentLoopStore::new(pool),
+            store: AgentLoopStore::new(pool.clone()),
             agent_manager,
+            pool,
         }
     }
 
@@ -179,6 +181,28 @@ impl TypedTool for RoutinesTool {
                 Ok(json!({ "items": items }).to_string())
             }
             RoutineAction::Create => {
+                // Only the runtime's authenticated chat context may select the destination.
+                let origin = ctx
+                    .root_chat
+                    .as_ref()
+                    .map(|root| root.conversation_id.as_str())
+                    .or(ctx.operator_chat_id.as_deref())
+                    .or_else(|| is_main.then_some(ctx.conversation_id.as_deref()).flatten());
+                let origin = match origin {
+                    Some(id) => {
+                        let exists: bool = sqlx::query_scalar(
+                            "SELECT EXISTS(SELECT 1 FROM conversations WHERE id=? AND owner_id='local' AND source IN ('desktop','session','desktop_peer') AND archived_at IS NULL)",
+                        ).bind(id).fetch_one(self.pool.as_ref()).await?;
+                        if !exists {
+                            return Err(forbidden(
+                                "routine_origin_unavailable",
+                                "the originating chat is unavailable",
+                            ));
+                        }
+                        Some(id)
+                    }
+                    None => None,
+                };
                 let requested = args
                     .agent_id
                     .as_deref()
@@ -196,7 +220,7 @@ impl TypedTool for RoutinesTool {
                 };
                 let created = self
                     .store
-                    .create(
+                    .create_with_origin(
                         &self.agent_manager,
                         CreateAgentLoopInput {
                             agent_id: target_agent,
@@ -210,6 +234,7 @@ impl TypedTool for RoutinesTool {
                             quiet_if_empty: args.quiet_if_empty,
                         },
                         now,
+                        origin,
                     )
                     .await?;
                 Ok(json!(created).to_string())

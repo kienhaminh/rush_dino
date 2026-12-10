@@ -465,66 +465,84 @@ impl EventTriggerStore {
             });
         }
 
-        if let Some(key) = dedupe_key.as_deref() {
-            let already_dispatched: bool = sqlx::query_scalar(
-                "SELECT EXISTS( \
-                   SELECT 1 FROM event_trigger_deliveries \
-                   WHERE trigger_id = ?1 AND dedupe_key = ?2 AND status = 'dispatched' \
-                 )",
-            )
-            .bind(&trigger.id)
-            .bind(key)
-            .fetch_one(self.pool.as_ref())
-            .await?;
-            if already_dispatched {
-                let delivery = self
-                    .record_delivery(
-                        &trigger.id,
-                        &event_type,
-                        Some(key),
-                        "deduped",
-                        None,
-                        Some("duplicate event key suppressed"),
-                        now,
-                    )
-                    .await?;
-                return Ok(FireEventTriggerOutcome {
-                    trigger,
-                    delivery,
-                    message: None,
-                });
-            }
+        // The safety store may share a single-connection pool with this store.
+        let budget_result = safety.check_spend_budget().await;
+        // Serialize admission, including the current trigger configuration and cooldown.
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        let row = sqlx::query(
+            "SELECT id, name, source, event_filter, target_bot_id, prompt_template, \
+             trust_level, cooldown_seconds, enabled, last_fired_at, created_at, updated_at \
+             FROM event_triggers WHERE id = ?1",
+        )
+        .bind(id)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or_else(|| AppError::NotFound(format!("event trigger {id}")))?;
+        let trigger = map_trigger(row)?;
+        if !trigger.enabled {
+            return Err(AppError::Conflict("event trigger is disabled".to_owned()));
         }
-
-        if trigger.cooldown_seconds > 0 {
-            if let Some(last) = trigger
+        validate_target_inbox(&trigger.target_bot_id, agent_manager)?;
+        if !event_matches(&trigger.event_filter, &event_type) {
+            tx.rollback().await?;
+            let delivery = self
+                .record_delivery(
+                    &trigger.id,
+                    &event_type,
+                    dedupe_key.as_deref(),
+                    "filtered",
+                    None,
+                    Some("event type did not match filter"),
+                    now,
+                )
+                .await?;
+            return Ok(FireEventTriggerOutcome {
+                trigger,
+                delivery,
+                message: None,
+            });
+        }
+        let duplicate = if let Some(key) = dedupe_key.as_deref() {
+            sqlx::query_scalar::<_, bool>("SELECT EXISTS(SELECT 1 FROM event_trigger_receipts WHERE trigger_id = ?1 AND dedupe_key = ?2)")
+                .bind(&trigger.id).bind(key).fetch_one(&mut *tx).await?
+        } else {
+            false
+        };
+        let cooling = trigger.cooldown_seconds > 0
+            && trigger
                 .last_fired_at
                 .as_deref()
                 .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
-                .map(|dt| dt.with_timezone(&Utc))
-            {
-                if now - last < Duration::seconds(trigger.cooldown_seconds) {
-                    let delivery = self
-                        .record_delivery(
-                            &trigger.id,
-                            &event_type,
-                            dedupe_key.as_deref(),
-                            "cooldown",
-                            None,
-                            Some("trigger inside cooldown window"),
-                            now,
-                        )
-                        .await?;
-                    return Ok(FireEventTriggerOutcome {
-                        trigger,
-                        delivery,
-                        message: None,
-                    });
-                }
-            }
+                .is_some_and(|last| {
+                    now - last.with_timezone(&Utc) < Duration::seconds(trigger.cooldown_seconds)
+                });
+        if duplicate || cooling {
+            tx.rollback().await?;
+            let (status, detail) = if duplicate {
+                ("deduped", "duplicate event key suppressed")
+            } else {
+                ("cooldown", "trigger inside cooldown window")
+            };
+            let delivery = self
+                .record_delivery(
+                    &trigger.id,
+                    &event_type,
+                    dedupe_key.as_deref(),
+                    status,
+                    None,
+                    Some(detail),
+                    now,
+                )
+                .await?;
+            return Ok(FireEventTriggerOutcome {
+                trigger,
+                delivery,
+                message: None,
+            });
         }
 
-        if let Err(err) = safety.check_spend_budget().await {
+        if let Err(err) = budget_result {
+            tx.rollback().await?;
             let detail = err.to_string();
             let _ = self
                 .record_delivery(
@@ -547,8 +565,9 @@ impl EventTriggerStore {
         let content = render_prompt(&trigger.prompt_template, &event_type, &input.payload);
         let from_sender = trigger_sender(&trigger.id);
         let conv_origin = trigger_conversation_id(&trigger.id);
-        let message = message_store
-            .send_structured(SendMessageOptions {
+        let message = crate::agent_message_store::insert_structured(
+            &mut tx,
+            SendMessageOptions {
                 from: from_sender,
                 to: trigger.target_bot_id.clone(),
                 content,
@@ -557,18 +576,20 @@ impl EventTriggerStore {
                 source_conversation_id: Some(conv_origin),
                 channel_card: Some(card),
                 ..Default::default()
-            })
-            .await?;
+            },
+        )
+        .await?;
 
         let now_str = now.to_rfc3339();
         sqlx::query("UPDATE event_triggers SET last_fired_at = ?2, updated_at = ?2 WHERE id = ?1")
             .bind(&trigger.id)
             .bind(&now_str)
-            .execute(self.pool.as_ref())
+            .execute(&mut *tx)
             .await?;
 
         let delivery = self
-            .record_delivery(
+            .record_delivery_tx(
+                &mut tx,
                 &trigger.id,
                 &event_type,
                 dedupe_key.as_deref(),
@@ -578,6 +599,12 @@ impl EventTriggerStore {
                 now,
             )
             .await?;
+        if let Some(key) = dedupe_key.as_deref() {
+            sqlx::query("INSERT INTO event_trigger_receipts (trigger_id, dedupe_key, delivery_id) VALUES (?1, ?2, ?3)")
+                .bind(&trigger.id).bind(key).bind(&delivery.id).execute(&mut *tx).await?;
+        }
+        tx.commit().await?;
+        message_store.notify_pending();
         let updated_trigger = self.get(&trigger.id).await?;
         Ok(FireEventTriggerOutcome {
             trigger: updated_trigger,
@@ -589,6 +616,25 @@ impl EventTriggerStore {
     #[allow(clippy::too_many_arguments)]
     async fn record_delivery(
         &self,
+        trigger_id: &str,
+        event_type: &str,
+        dedupe_key: Option<&str>,
+        status: &str,
+        message_id: Option<&str>,
+        detail: Option<&str>,
+        now: DateTime<Utc>,
+    ) -> Result<EventTriggerDelivery> {
+        let mut conn = self.pool.acquire().await?;
+        self.record_delivery_tx(
+            &mut conn, trigger_id, event_type, dedupe_key, status, message_id, detail, now,
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn record_delivery_tx(
+        &self,
+        conn: &mut sqlx::SqliteConnection,
         trigger_id: &str,
         event_type: &str,
         dedupe_key: Option<&str>,
@@ -612,7 +658,7 @@ impl EventTriggerStore {
         .bind(message_id)
         .bind(detail)
         .bind(&created_at)
-        .execute(self.pool.as_ref())
+        .execute(conn)
         .await?;
         Ok(EventTriggerDelivery {
             id,

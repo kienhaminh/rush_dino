@@ -31,6 +31,8 @@ pub struct CredentialsConfig {
     pub typesafe_api_key: Option<String>,
     /// Gemini API key for image generation.
     pub gemini_api_key: Option<String>,
+    /// Optional OpenAI API key used only for Decisions enrichment.
+    pub openai_decisions_api_key: Option<String>,
     /// The operator's HMAC-SHA256 API secret (hex-encoded 256-bit key). `rushdino init` or the
     /// server's first start writes it when it is missing (ADR 0063).
     pub api_secret: Option<String>,
@@ -72,6 +74,25 @@ fn non_empty(value: Option<&String>) -> Option<&str> {
     value
         .map(|value| value.trim())
         .filter(|value| !value.is_empty())
+}
+
+fn decisions_env_key(
+    dedicated: Option<String>,
+    openai: Option<String>,
+    base_url: Option<String>,
+) -> Option<String> {
+    let usable = |value: Option<String>| value.filter(|v| !v.trim().is_empty());
+    usable(dedicated).or_else(|| {
+        let base = base_url.as_deref().unwrap_or_default().trim();
+        if base.is_empty()
+            || base == "https://api.openai.com/v1"
+            || base == "https://api.openai.com/v1/"
+        {
+            usable(openai)
+        } else {
+            None
+        }
+    })
 }
 
 impl CredentialsConfig {
@@ -135,8 +156,8 @@ impl CredentialsConfig {
     }
 
     /// Fill in missing credential values from well-known environment variables.
-    /// Call this after `load` / `load_from_path` to support `TINYFISH_API_KEY`, `TYPESAFE_API_KEY`
-    /// and `GEMINI_API_KEY` env vars as fallbacks when `credentials.toml` doesn't contain them.
+    /// Call after loading to apply tool-key environment fallbacks. Decisions accepts a dedicated
+    /// key, or `OPENAI_API_KEY` only when `OPENAI_BASE_URL` names the default official endpoint.
     pub fn with_env_fallbacks(mut self) -> Self {
         let env_fallback = |field: &mut Option<String>, var: &str| {
             if field.as_deref().unwrap_or_default().is_empty() {
@@ -150,6 +171,13 @@ impl CredentialsConfig {
         env_fallback(&mut self.tinyfish_api_key, "TINYFISH_API_KEY");
         env_fallback(&mut self.typesafe_api_key, "TYPESAFE_API_KEY");
         env_fallback(&mut self.gemini_api_key, "GEMINI_API_KEY");
+        if non_empty(self.openai_decisions_api_key.as_ref()).is_none() {
+            self.openai_decisions_api_key = decisions_env_key(
+                std::env::var("OPENAI_DECISIONS_API_KEY").ok(),
+                std::env::var("OPENAI_API_KEY").ok(),
+                std::env::var("OPENAI_BASE_URL").ok(),
+            );
+        }
         if let Ok(secret) = std::env::var(API_SECRET_ENV) {
             if !secret.is_empty() {
                 self.api_secret = Some(secret);
@@ -241,6 +269,7 @@ impl CredentialsConfig {
             self.tinyfish_api_key.as_ref(),
             self.typesafe_api_key.as_ref(),
             self.gemini_api_key.as_ref(),
+            self.openai_decisions_api_key.as_ref(),
             self.api_secret.as_ref(),
         ] {
             if let Some(value) = non_empty(key) {
@@ -284,6 +313,7 @@ impl CredentialsConfig {
             "tinyfish_api_key",
             "typesafe_api_key",
             "gemini_api_key",
+            "openai_decisions_api_key",
             "api_secret",
         ];
         let profile_secret_fields = ["api_key", "access_token", "refresh_token"];

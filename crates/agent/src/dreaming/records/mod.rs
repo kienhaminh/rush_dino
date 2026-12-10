@@ -22,10 +22,12 @@ pub use undo::undo;
 pub(crate) use apply::{apply_auto, drop_change, insert_applied};
 pub(crate) use queries::{
     active_guidance, agent_guidance_section, current, edit_key, global_guidance_section,
-    guidance_section, pending_edits, retired_of_issue, search_memory, stale_regressions,
-    unfinished_edits, waiting_add, EditKey,
+    guidance_section, pending_edits, prompt_guidance_section, retired_of_issue, search_memory,
+    stale_regressions, waiting_add, EditKey,
 };
-pub(crate) use store::{attach, insert_case, insert_change, insert_record, settle_waiting};
+pub(crate) use store::{
+    attach, insert_case, insert_change, insert_record, settle_waiting, NewRegressionCase,
+};
 pub(crate) use undo::{
     admission, admission_subquery, blocked_evidence, canonical_attribute, last_admission_subquery,
     rejection_of, revert, turned_down_edit,
@@ -96,6 +98,8 @@ pub(crate) const PIN_OPERATIONS: [&str; 3] = ["pin_rephrase", "pin_retire", "pin
 #[serde(rename_all = "camelCase")]
 pub struct RegressionCase {
     pub change_id: String,
+    #[serde(skip)]
+    pub(crate) bot_id: String,
     /// The request shown to the runtime model.
     pub episode: String,
     /// Whether the item applies to it.

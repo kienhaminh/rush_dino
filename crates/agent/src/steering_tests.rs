@@ -153,3 +153,29 @@ async fn closing_and_admission_have_one_winner_and_exact_retries_survive_closure
         assert!(admit(&manager, &run, "new", "too late").await.is_err());
     }
 }
+
+#[tokio::test]
+async fn enriched_steering_persists_only_explicit_operator_text() {
+    let pool = Arc::new(rushdino_common::test_db::memory_pool().await.unwrap());
+    let manager = ConversationManager::new(pool.clone());
+    seed(&pool, "space").await;
+    super::admit_with_source(
+        &manager,
+        "space",
+        "request",
+        "[generated header]\nAlways use Korean.",
+        Some("Always use Korean."),
+    )
+    .await
+    .unwrap();
+    let (content, original): (String, String) = sqlx::query_as(
+        "SELECT m.content, o.content FROM run_steering s JOIN messages m ON m.id=s.message_id JOIN operator_message_sources o ON o.message_id=m.id WHERE s.run_id='space'",
+    ).fetch_one(pool.as_ref()).await.unwrap();
+    assert_eq!(content, "[generated header]\nAlways use Korean.");
+    assert_eq!(original, "Always use Korean.");
+    assert!(
+        super::admit_with_source(&manager, "space", "bad", "[header] hello", Some("invented"))
+            .await
+            .is_err()
+    );
+}

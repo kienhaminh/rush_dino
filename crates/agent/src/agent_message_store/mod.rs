@@ -2,6 +2,7 @@
 
 mod queries;
 mod send;
+pub(crate) use send::insert_structured;
 
 use std::sync::Arc;
 
@@ -213,6 +214,10 @@ impl AgentMessageStore {
             message_notify: notify,
             telegram_card_notify: Arc::new(tokio::sync::Notify::new()),
         }
+    }
+
+    pub(crate) fn notify_pending(&self) {
+        self.message_notify.notify_one();
     }
 
     pub(crate) fn telegram_card_reply_notify(&self) -> Arc<tokio::sync::Notify> {

@@ -72,6 +72,8 @@ pub struct ToolExecutionContext {
     pub hop_count: u8,
     /// Active provider bound to this turn (used by HTML summarization in `web_fetch`).
     pub turn_provider: Option<Arc<Provider>>,
+    /// Model actually selected for this turn, including its per-chat override.
+    pub turn_model: Option<String>,
     /// Runtime SQLite pool for active-run abort checks & steering injection during the turn.
     pub run_pool: Option<Arc<SqlitePool>>,
     /// Event-driven cancellation signal for the active run and its descendants.

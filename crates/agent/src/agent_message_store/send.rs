@@ -257,7 +257,7 @@ impl AgentMessageStore {
             self.telegram_card_notify.notify_waiters();
         }
         if pending {
-            self.message_notify.notify_one();
+            self.notify_pending();
         }
         Ok(())
     }
@@ -423,7 +423,7 @@ impl AgentMessageStore {
     }
 }
 
-async fn insert_structured(
+pub(crate) async fn insert_structured(
     conn: &mut SqliteConnection,
     opts: SendMessageOptions,
 ) -> Result<AgentMessage> {

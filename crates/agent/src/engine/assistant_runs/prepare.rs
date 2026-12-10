@@ -31,6 +31,7 @@ pub(super) fn resolve_turn(
         (AdmissionOrigin::DirectOperator, _) => Turn::Agent,
         (
             AdmissionOrigin::Untrusted
+            | AdmissionOrigin::Routine(_)
             | AdmissionOrigin::TelegramCardSelection
             | AdmissionOrigin::ChannelMessage(_),
             _,
@@ -97,7 +98,12 @@ impl AgentEngine {
                 &model_key,
                 &excluded_ids,
             ),
-            self.build_conversation_system_prompt(selected_skills, background, source.as_deref()),
+            self.build_conversation_system_prompt(
+                selected_skills,
+                background,
+                source.as_deref(),
+                turn == Turn::Main
+            ),
             async {
                 if outside {
                     return None;
@@ -190,14 +196,9 @@ impl AgentEngine {
             .map_err(|error| AppError::Agent(format!("invalid run admission time: {error}")))?
             .with_timezone(&chrono::Utc);
         if persist_user_message {
-            self.save_user_message_with_follow_up(
-                conversation_id,
-                run_id,
-                &user_msg,
-                user_input,
-                turn == Turn::Main && speaks_for_user,
-            )
-            .await?;
+            self.conversation
+                .save_message_idempotent(conversation_id, &user_msg)
+                .await?;
         } else {
             user_msg.is_ephemeral = Some(true);
         }

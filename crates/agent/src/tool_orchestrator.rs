@@ -131,6 +131,37 @@ async fn run_guarded(
     event_tx: Option<&mpsc::Sender<StreamingEvent>>,
     redactor: Option<&rushdino_security::SecretRedactor>,
 ) -> (String, bool, i64, Option<ToolFailure>, Option<RichContent>) {
+    let provisional_routine = crate::agent_loops::is_provisional_context(&invocation.context);
+    let action = invocation
+        .arguments
+        .get("action")
+        .and_then(serde_json::Value::as_str);
+    let publishes_or_delegates = match invocation.tool_name.as_str() {
+        "message_agent" | "channel_react" | "send_user" | "request_user_input" => true,
+        "channel_send" => ["channel_id", "text", "caption", "media", "buttons"]
+            .iter()
+            .any(|key| {
+                invocation
+                    .arguments
+                    .get(key)
+                    .is_some_and(|value| !value.is_null())
+            }),
+        "team_room" => !matches!(action, Some("status" | "list")),
+        "team_tasks" => matches!(action, Some("dispatch" | "request_work")),
+        "background_process" => action == Some("start"),
+        _ => false,
+    };
+    if provisional_routine && publishes_or_delegates {
+        let message = "This action is unavailable while a routine result is provisional; complete the routine without starting asynchronous work or publishing messages.";
+        emit_tool_end(event_tx, invocation, message, true).await;
+        return (
+            message.to_owned(),
+            true,
+            0,
+            Some(ToolFailure::new("action_blocked", true)),
+            None,
+        );
+    }
     let redacted_args = || match redactor {
         Some(redactor) => redactor.redact(args_str),
         None => args_str.to_owned(),

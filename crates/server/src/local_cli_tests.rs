@@ -126,6 +126,13 @@ fn from_config_prefers_configured_bin_dirs_and_home_local_bin() {
 }
 
 #[test]
+fn model_selection_in_tests_only_searches_fixture_directories() {
+    let probe = LocalCliProbe::for_model_selection(&LocalClisConfig::default());
+    assert!(probe.search_dirs.is_empty());
+    assert_eq!(probe.home, std::env::temp_dir());
+}
+
+#[test]
 fn discover_system_paths_false_searches_only_configured_bin_dirs() {
     let temp = tempfile::tempdir().expect("tempdir");
     let custom_bin = temp.path().join("only-here");

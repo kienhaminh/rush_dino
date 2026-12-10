@@ -1,5 +1,5 @@
 //! An isolated server child process and polling/artifact helpers for E2E tests.
-use std::{path::Path, time::Duration};
+use std::{net::SocketAddr, path::Path, time::Duration};
 
 use serde_json::Value;
 
@@ -100,7 +100,7 @@ async fn spawn_server(
             command.env_remove(name);
         }
     }
-    // Tests must not inherit evaluator credentials from the operator's environment.
+    // Evaluators are discovered automatically. Each test supplies its own connections.
     for name in [
         "TYPESAFE_API_KEY",
         "OPENAI_DECISIONS_API_KEY",
@@ -108,18 +108,44 @@ async fn spawn_server(
     ] {
         command.env_remove(name);
     }
-    let child = command
+    // With port zero the child owns its socket continuously, including during parallel starts.
+    let endpoint_dir = (port == 0).then(|| tempfile::tempdir().expect("test endpoint directory"));
+    let endpoint_file = endpoint_dir.as_ref().map(|dir| dir.path().join("endpoint"));
+    if let Some(path) = &endpoint_file {
+        command.env("RUSHDINO_TEST_ENDPOINT_FILE", path);
+    }
+    let mut child = command
         .env("RUSHDINO_HOME", home)
         .env("RUST_LOG", "warn")
         .envs(envs.iter().copied())
         .kill_on_drop(true)
         .spawn()
         .expect("spawn the server");
-    let api = Signed::new(format!("http://127.0.0.1:{port}"), secret);
-    wait_until("server to answer /healthz", || async {
-        api.healthy().await.then_some(())
-    })
-    .await;
+    let ready = async {
+        let addr = match &endpoint_file {
+            Some(path) => {
+                wait_until("server to publish its bound address", || async {
+                    match tokio::fs::read_to_string(path).await {
+                        Ok(addr) => Some(addr.parse::<SocketAddr>().expect("bound test address")),
+                        Err(err) if err.kind() == std::io::ErrorKind::NotFound => None,
+                        Err(err) => panic!("could not read bound test address: {err}"),
+                    }
+                })
+                .await
+            }
+            None => SocketAddr::from(([127, 0, 0, 1], port)),
+        };
+        let api = Signed::new(format!("http://{addr}"), secret);
+        wait_until("server to answer /healthz", || async {
+            api.healthy().await.then_some(())
+        })
+        .await;
+        api
+    };
+    let api = tokio::select! {
+        status = child.wait() => panic!("server exited before becoming ready: {}", status.expect("wait for server")),
+        api = ready => api,
+    };
     ServerProcess { child, api }
 }
 

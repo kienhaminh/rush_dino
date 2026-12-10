@@ -138,6 +138,7 @@ fn secret_values_and_masked_json_cover_every_secret_and_keep_expiry() {
         tinyfish_api_key: Some("  tinyfish-key  ".into()),
         typesafe_api_key: Some("ts-key".into()),
         gemini_api_key: Some("gem-key".into()),
+        openai_decisions_api_key: Some("decisions-key".into()),
         api_secret: Some("hex-secret".into()),
         ..Default::default()
     };
@@ -162,6 +163,7 @@ fn secret_values_and_masked_json_cover_every_secret_and_keep_expiry() {
         "tinyfish-key",
         "ts-key",
         "gem-key",
+        "decisions-key",
         "hex-secret",
         "bot-tok-1",
         "p-api",
@@ -170,18 +172,75 @@ fn secret_values_and_masked_json_cover_every_secret_and_keep_expiry() {
     ] {
         assert!(secrets.contains(&expected.to_owned()), "missing {expected}");
     }
-    assert_eq!(secrets.len(), 8);
+    assert_eq!(secrets.len(), 9);
 
     let masked = creds.masked_json();
     assert_eq!(masked["tinyfish_api_key"], REDACTED_SECRET);
     assert_eq!(masked["typesafe_api_key"], REDACTED_SECRET);
     assert_eq!(masked["gemini_api_key"], REDACTED_SECRET);
+    assert_eq!(masked["openai_decisions_api_key"], REDACTED_SECRET);
     assert_eq!(masked["api_secret"], REDACTED_SECRET);
     assert_eq!(masked["telegram_bot_tokens"]["main"], REDACTED_SECRET);
     assert_eq!(masked["profiles"]["p1"]["api_key"], REDACTED_SECRET);
     assert_eq!(masked["profiles"]["p1"]["access_token"], REDACTED_SECRET);
     assert_eq!(masked["profiles"]["p1"]["refresh_token"], REDACTED_SECRET);
     assert_eq!(masked["profiles"]["p1"]["token_expires_at"], 1_700_000_000);
+}
+
+#[test]
+fn decisions_key_persists_and_environment_fallback_respects_gateway() {
+    let home = tempfile::tempdir().unwrap();
+    let path = home.path().join("credentials.toml");
+    let creds = CredentialsConfig {
+        openai_decisions_api_key: Some("saved".into()),
+        ..Default::default()
+    };
+    creds.save_to_path(&path).unwrap();
+    assert_eq!(
+        CredentialsConfig::load_from_path(&path)
+            .unwrap()
+            .openai_decisions_api_key
+            .as_deref(),
+        Some("saved")
+    );
+    for (dedicated, openai, base, expected) in [
+        (
+            Some("dedicated"),
+            Some("gateway"),
+            Some("https://gateway.example/v1"),
+            Some("dedicated"),
+        ),
+        (None, Some("official"), None, Some("official")),
+        (
+            None,
+            Some("official"),
+            Some("https://api.openai.com/v1/"),
+            Some("official"),
+        ),
+        (
+            None,
+            Some("gateway"),
+            Some("https://gateway.example/v1"),
+            None,
+        ),
+        (
+            None,
+            Some("gateway"),
+            Some("https://api.openai.com.evil/v1"),
+            None,
+        ),
+        (Some("  "), Some("official"), None, Some("official")),
+    ] {
+        assert_eq!(
+            decisions_env_key(
+                dedicated.map(str::to_owned),
+                openai.map(str::to_owned),
+                base.map(str::to_owned)
+            )
+            .as_deref(),
+            expected
+        );
+    }
 }
 
 #[test]

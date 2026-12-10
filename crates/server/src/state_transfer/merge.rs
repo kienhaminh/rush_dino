@@ -23,6 +23,7 @@ pub(super) const KEPT_AS_IS: &[&str] = &[
     "dream_checkpoints",
     "dream_skill_checkpoints",
     "epoch_retention_state",
+    "heartbeat_settings",
     "memory_file_import",
     "operator",
 ];
@@ -41,7 +42,7 @@ const FIRST: &[&str] = &["conversations", "messages"];
 
 /// Columns that name a conversation.
 pub(super) const CONVERSATION_REFS: &[(&str, &str)] = &[
-    ("peer_assignment_receipts", "conversation_id"),
+    ("agent_loops", "origin_chat_id"),
     ("context_hub_sources", "conversation_id"),
     ("context_handoff_source_grants", "target_conversation"),
     ("context_handoff_snapshots", "scope_chat"),
@@ -54,7 +55,9 @@ pub(super) const CONVERSATION_REFS: &[(&str, &str)] = &[
     ("conversation_feed_generations", "conversation_id"),
     ("conversations", "parent_id"),
     ("guidance_measurements", "conversation_id"),
+    ("heartbeat_goals", "chat_id"),
     ("messages", "conversation_id"),
+    ("peer_assignment_receipts", "conversation_id"),
     ("pinned_instructions", "conversation_id"),
     ("runtime_runs", "conversation_id"),
     ("space_files", "conversation_id"),
@@ -191,7 +194,8 @@ pub(super) const MATCHES: &[Match] = &[
         id: "id",
         pairs: "SELECT s.id, MIN(m.id) FROM src.derived_records s JOIN main.derived_records m \
                 ON m.kind = s.kind AND m.subject = s.subject AND m.attribute = s.attribute \
-                AND m.text = s.text \
+                AND m.text = s.text AND m.target IS s.target AND m.memory_scope = s.memory_scope \
+                AND m.team_delivery_eligible = s.team_delivery_eligible \
                 WHERE m.id <> s.id AND s.id NOT IN (SELECT id FROM main.derived_records) \
                 GROUP BY s.id",
         refs: &[
@@ -211,7 +215,10 @@ pub(super) const MATCHES: &[Match] = &[
                 JOIN main.observations m ON m.source_id = s.source_id \
                 WHERE m.id <> s.id AND s.id NOT IN (SELECT id FROM main.observations) \
                 GROUP BY s.id",
-        refs: &[("dream_skill_skipped_observations", "observation_id")],
+        refs: &[
+            ("dream_skill_skipped_observations", "observation_id"),
+            ("dream_team_nominations", "observation_id"),
+        ],
     },
     Match {
         name: "agenda",
@@ -230,7 +237,8 @@ pub(super) const MATCHES: &[Match] = &[
         id: "id",
         pairs: "SELECT s.id, MIN(m.id) FROM src.pinned_instructions s \
                 JOIN main.pinned_instructions m ON m.source_message_id = s.source_message_id \
-                OR (s.superseded_by IS NULL AND s.removed_at IS NULL \
+                OR m.scoped_dedupe_key = s.scoped_dedupe_key \
+                OR (s.superseded_by IS NULL AND s.removed_at IS NULL AND m.scope_owner = s.scope_owner \
                 AND m.superseded_by IS NULL AND m.removed_at IS NULL \
                 AND m.subject = s.subject AND m.attribute = s.attribute) \
                 WHERE m.id <> s.id AND s.id NOT IN (SELECT id FROM main.pinned_instructions) \
@@ -503,6 +511,12 @@ async fn merge_table(
                 "COALESCE((SELECT new FROM temp.\"merge_{found}\" WHERE old = s.\"{column}\"), \
                  s.\"{column}\")"
             ),
+            // A copied bundle has its heartbeat switched off. Importing it into an already
+            // running installation must not start the source's watches on a second server.
+            (None, None) if table == "heartbeat_goals" && column == "status" => {
+                "CASE WHEN s.status = 'active' AND (SELECT enabled FROM src.heartbeat_settings WHERE id = 1) = 0 \
+                 THEN 'paused' ELSE s.status END".to_owned()
+            }
             (None, None) => format!("s.\"{column}\""),
         });
         names.push(format!("\"{column}\""));

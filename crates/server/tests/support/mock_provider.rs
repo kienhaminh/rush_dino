@@ -22,7 +22,7 @@ use rushdino_common::{
 use serde_json::{json, Value};
 
 const SECRET: &str = "mock-provider-operator-secret";
-const MODEL: &str = "gpt-6.2-astra";
+pub const MODEL: &str = "gpt-6.2-astra";
 
 type Requests = Arc<Mutex<Vec<Value>>>;
 

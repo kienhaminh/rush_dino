@@ -412,7 +412,7 @@ mod authority {
         background_scope::BackgroundKind,
         caller::Turn,
         engine::{deps::EngineBuildInput, AgentConfig, AgentEngine},
-        pinned_instructions::{NewPin, PinnedInstructions},
+        pinned_instructions::{NewPin, PinScope, PinnedInstructions, TrustedPinSource},
         runtime::{AgentRuntime, AssistantRunParams, RunOriginMetadata},
         system_broker::{
             ImageGenerator, InputRequest, InputRequestResult, ShellExecRequest, ShellExecResult,
@@ -468,6 +468,7 @@ mod authority {
                 runtime,
                 system_broker: Arc::new(TestBroker),
                 jev: None,
+                decisions: None,
                 tracing_config: TracingConfig::default(),
                 trace_secrets: Vec::new(),
                 shared_redactor: None,
@@ -564,6 +565,22 @@ mod authority {
             .await
             .unwrap();
 
+        PinnedInstructions::new(engine.pool.clone(), 2000)
+            .create_scoped(
+                NewPin {
+                    text: "PERSONAL_MAIN_INSTRUCTION".into(),
+                    ..Default::default()
+                },
+                TrustedPinSource {
+                    bot_id: "main".into(),
+                    message_id: "operator-message".into(),
+                    conversation_id: "desktop".into(),
+                },
+                PinScope::Personal("main".into()),
+            )
+            .await
+            .unwrap();
+
         for (run_id, conv_id, origin, expected_turn, expect_pin) in [
             (
                 "r-op-desktop",
@@ -630,6 +647,11 @@ mod authority {
                 .unwrap();
             assert_eq!(prepared.turn, expected_turn, "{run_id}");
             let sys = &prepared.messages[0].content;
+            assert_eq!(
+                sys.contains("PERSONAL_MAIN_INSTRUCTION"),
+                expected_turn == Turn::Main,
+                "{run_id}"
+            );
             assert_eq!(
                 sys.contains("SECRET_OFFICE_PIN_NEVER_FOR_CHANNELS"),
                 expect_pin,
