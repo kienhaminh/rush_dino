@@ -220,7 +220,7 @@ An operator-owned declarative evaluation suite covering core paths, failure hold
 Summarizing older model context while retaining the full stored chat transcript and the latest exchange. Idle sessions throughout the system use Settings → General's enabled state, inactivity period and context threshold (default: enabled, 45 minutes, no minimum context occupancy); active or waiting work postpones it. See [Context](features/context.md).
 
 **Developer mode**:
-A desktop app setting, off by default, that shows the diagnostic tools: message traces, the context breakdown and sent request, the Activity Monitor, detailed Metrics tabs and the read-only configuration. It changes only what is shown, never what is recorded. See [Desktop app](features/desktop-app.md#developer-mode).
+A desktop app setting, off by default, that shows the diagnostic tools: message traces, the context breakdown and sent request, the Activity Monitor, detailed Metrics tabs, Brain's Learning tab and the read-only configuration. It changes only what is shown, never what is recorded. See [Desktop app](features/desktop-app.md#developer-mode).
 _Avoid_: Debug mode, advanced mode
 
 ### Operations and delivery

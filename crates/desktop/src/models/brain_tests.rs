@@ -753,3 +753,12 @@ fn staged_memory_and_learning_helpers_format_cleanly() {
         "The skill changed since this proposal was drafted."
     );
 }
+
+#[test]
+fn learning_tab_shows_only_in_developer_mode() {
+    assert_eq!(
+        BrainTab::shown(false),
+        [BrainTab::Memory, BrainTab::Knowledge, BrainTab::Skills]
+    );
+    assert_eq!(BrainTab::shown(true), BrainTab::ALL);
+}

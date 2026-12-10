@@ -119,11 +119,12 @@ pub fn detect_cadence(routine: Option<&RoutineLoop>) -> Cadence {
 }
 
 pub fn schedule_label(routine: &RoutineLoop) -> String {
-    let tz = routine
-        .timezone
-        .as_deref()
-        .map(|tz| format!(" ({tz})"))
-        .unwrap_or_default();
+    // Local time goes without saying; only a routine saved in UTC says so.
+    let tz = if routine.timezone.as_deref() == Some("UTC") {
+        " (UTC)"
+    } else {
+        ""
+    };
     if let Some(cron) = routine.cron_expr.as_deref() {
         let base = match cron {
             "0 * * * *" => "Hourly".to_owned(),
@@ -176,21 +177,16 @@ pub fn format_stamp(iso: &str) -> String {
 pub struct RoutineDraft {
     pub name: String,
     pub prompt: String,
-    /// `""` is the bot's default tier.
+    /// `""` is the bot's default tier. The form no longer offers a choice; an edit keeps the
+    /// tier a routine was saved with.
     pub model_tier: String,
     pub cadence: Cadence,
+    /// New routines run on local time; an edit keeps a routine saved in UTC.
     pub timezone: Timezone,
     pub interval_secs: String,
     pub cron_expr: String,
     pub quiet_if_empty: bool,
 }
-
-pub const MODEL_TIERS: [(&str, &str); 4] = [
-    ("", "Agent default"),
-    ("fast", "Fast"),
-    ("balanced", "Balanced"),
-    ("deep", "Deep"),
-];
 
 impl RoutineDraft {
     pub fn new() -> Self {

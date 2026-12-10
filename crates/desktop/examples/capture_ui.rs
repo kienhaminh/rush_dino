@@ -3663,6 +3663,8 @@ fn setup_brain_skill_proposals(state: &mut AppState) {
 fn setup_brain_learning(state: &mut AppState) {
     state.active_section = NavSection::Brain;
     state.brain = learning_fixture();
+    // Learning is a Developer mode tab.
+    state.developer_mode = true;
 }
 
 // ---------------------------------------------------------------------------------------------
