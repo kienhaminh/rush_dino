@@ -4,6 +4,8 @@
 mod folder_browser;
 mod load;
 mod overview;
+mod policies;
+mod releases;
 mod server_folders;
 
 use std::collections::HashSet;
@@ -57,6 +59,12 @@ struct NewEntryDraft {
 pub struct SpacesView {
     app_state: Entity<AppState>,
     filter: FileFilter,
+    knowledge_open: bool,
+    knowledge_authoring: bool,
+    release_history: bool,
+    knowledge_title: Entity<InputState>,
+    knowledge_path: Entity<InputState>,
+    library_search: Entity<InputState>,
     /// The directory currently shown, scoped to its Space.
     target_folder: Option<(String, String)>,
     new_entry: Option<NewEntryDraft>,
@@ -76,6 +84,15 @@ impl SpacesView {
     pub fn new(app_state: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let search =
             cx.new(|cx| InputState::new(window, cx).placeholder("Search spaces and files"));
+        let knowledge_title = cx.new(|cx| InputState::new(window, cx).placeholder("Page title"));
+        let knowledge_path =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Path, e.g. notes/lesson.md"));
+        let library_search = cx.new(|cx| InputState::new(window, cx).placeholder("Search Library"));
+        let library_search_sub = cx.subscribe(&library_search, |_, _, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change) {
+                cx.notify();
+            }
+        });
         let search_sub = cx.subscribe(&search, |this, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
                 this.search_limit = SEARCH_PAGE_SIZE;
@@ -91,6 +108,12 @@ impl SpacesView {
         Self {
             app_state,
             filter: FileFilter::All,
+            knowledge_open: false,
+            knowledge_authoring: false,
+            release_history: false,
+            knowledge_title,
+            knowledge_path,
+            library_search,
             target_folder: None,
             new_entry: None,
             new_space: None,
@@ -102,7 +125,7 @@ impl SpacesView {
             folder_limit: folder_browser::FOLDER_PAGE,
             file_limit: folder_browser::FILE_PAGE,
             focus_handle: cx.focus_handle(),
-            _subscriptions: vec![state_sub, search_sub],
+            _subscriptions: vec![state_sub, search_sub, library_search_sub],
         }
     }
 
@@ -115,6 +138,8 @@ impl SpacesView {
         self.new_space_subscription = None;
         self.new_entry = None;
         self.filter = FileFilter::All;
+        self.knowledge_open = false;
+        self.knowledge_authoring = false;
         self.target_folder = None;
         self.reset_listing();
         self.app_state
@@ -127,6 +152,8 @@ impl SpacesView {
         self.new_space_subscription = None;
         self.new_entry = None;
         self.filter = FileFilter::All;
+        self.knowledge_open = false;
+        self.knowledge_authoring = false;
         self.target_folder = None;
         self.app_state.update(cx, |state, cx| {
             state.spaces.selected = None;
@@ -556,7 +583,7 @@ impl SpacesView {
                             .on_click(on(|this, _, cx| this.new_file(NewFileKind::Song, cx))),
                     )
                     .item(
-                        item("Doc", KitIcon::FileText, "")
+                        item("Markdown document", KitIcon::FileText, "")
                             .on_click(on(|this, _, cx| this.new_file(NewFileKind::Doc, cx))),
                     )
                     .separator()
@@ -703,82 +730,592 @@ impl SpacesView {
                 rush.text_subtle,
             );
         }
-        let rows = items.into_iter().enumerate().map(|(ix, item)| {
-            let detail = if item.summary.is_empty() {
-                item.path
-                    .clone()
-                    .or(item.conversation_title)
-                    .unwrap_or_else(|| item.kind.label().to_owned())
-            } else {
-                item.summary
-            };
-            let when = crate::models::spaces::ago(&item.created_at, now);
-            let who = item.bot_name.clone().unwrap_or_default();
-            let meta = match (who.is_empty(), when.is_empty()) {
-                (false, false) => format!("{who} · {when}"),
-                (false, true) => who,
-                (true, _) => when,
-            };
-            let space_id = space.id.clone();
-            let title = item.title;
-            let path = item.path.filter(|_| !missing);
-            let url = item
-                .url
-                .filter(|url| url.starts_with("https://") || url.starts_with("http://"));
-            h_flex()
-                .id(SharedString::from(format!("space-result-{ix}")))
-                .h(px(ROW_HEIGHT + 1.0))
-                .px_3()
-                .gap_3()
-                .items_center()
-                .bg(rush.item)
-                .when(path.is_some() || url.is_some(), |s| {
-                    s.cursor_pointer().hover(|s| s.bg(rush.item_raised))
-                })
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    if let Some(path) = &path {
-                        this.app_state
-                            .update(cx, |state, cx| state.open_file_window(&space_id, path, cx));
-                    } else if let Some(url) = &url {
-                        let _ = open::that(url);
-                    }
-                }))
-                .child(file_icon(kind_icon(item.kind), false, rush))
-                .child(
-                    v_flex()
-                        .flex_1()
-                        .min_w_0()
-                        .child(
-                            div()
-                                .truncate()
-                                .text_size(TYPE_BODY)
-                                .text_color(rush.text)
-                                .child(title),
-                        )
-                        .child(
-                            div()
-                                .truncate()
-                                .text_size(TYPE_MICRO)
-                                .text_color(rush.text_subtle)
-                                .child(detail),
-                        ),
-                )
-                .child(
-                    div()
-                        .min_w_0()
-                        .max_w(px(140.0))
-                        .truncate()
-                        .text_size(TYPE_MICRO)
-                        .text_color(rush.text_subtle)
-                        .child(meta),
-                )
-                .into_any_element()
-        });
+        let query = self.library_search.read(cx).value().to_lowercase();
+        let rows = items
+            .into_iter()
+            .filter(|item| {
+                query.is_empty()
+                    || format!(
+                        "{} {} {} {} {} {}",
+                        item.title,
+                        item.summary,
+                        item.path.as_deref().unwrap_or_default(),
+                        item.bot_name.as_deref().unwrap_or_default(),
+                        item.conversation_title.as_deref().unwrap_or_default(),
+                        item.manifest
+                            .as_ref()
+                            .map(|files| files
+                                .iter()
+                                .map(|file| format!("{} {}", file.path, file.source_id))
+                                .collect::<Vec<_>>()
+                                .join(" "))
+                            .unwrap_or_default()
+                    )
+                    .to_lowercase()
+                    .contains(&query)
+            })
+            .enumerate()
+            .map(|(ix, item)| {
+                let mut detail = if item.summary.is_empty() {
+                    item.path
+                        .clone()
+                        .or(item.conversation_title)
+                        .unwrap_or_else(|| item.kind.label().to_owned())
+                } else {
+                    item.summary
+                };
+                if item.source_id.is_some() || item.manifest.is_some() {
+                    detail = format!("Delivered version · {detail}");
+                } else if item.path.is_some() {
+                    detail = format!("Working file only · {detail}");
+                }
+                let when = crate::models::spaces::ago(&item.created_at, now);
+                let who = item.bot_name.clone().unwrap_or_default();
+                let meta = match (who.is_empty(), when.is_empty()) {
+                    (false, false) => format!("{who} · {when}"),
+                    (false, true) => who,
+                    (true, _) => when,
+                };
+                let space_id = space.id.clone();
+                let working_space_id = space_id.clone();
+                let app_state = self.app_state.clone();
+                let title = item.title;
+                let viewer_title = title.clone();
+                let path = item.path.filter(|_| !missing);
+                let working_path = path.clone();
+                let source = item
+                    .source_id
+                    .or_else(|| {
+                        item.manifest
+                            .as_ref()
+                            .filter(|files| files.len() == 1)
+                            .map(|files| files[0].source_id.clone())
+                    })
+                    .map(|id| format!("rushdino://source/{id}"));
+                let project = item.manifest.filter(|files| files.len() != 1);
+                let url = item
+                    .url
+                    .filter(|url| url.starts_with("https://") || url.starts_with("http://"));
+                h_flex()
+                    .id(SharedString::from(format!("space-result-{ix}")))
+                    .h(px(ROW_HEIGHT + 1.0))
+                    .px_3()
+                    .gap_3()
+                    .items_center()
+                    .bg(rush.item)
+                    .when(
+                        source.is_some() || project.is_some() || path.is_some() || url.is_some(),
+                        |s| s.cursor_pointer().hover(|s| s.bg(rush.item_raised)),
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if let Some(source) = &source {
+                            crate::views::links::open_message_link(source, cx);
+                        } else if let Some(files) = &project {
+                            crate::views::revision_view::open_project(
+                                viewer_title.clone(),
+                                files.clone(),
+                                cx,
+                            );
+                        } else if let Some(path) = &path {
+                            this.app_state.update(cx, |state, cx| {
+                                state.open_file_window(&space_id, path, cx)
+                            });
+                        } else if let Some(url) = &url {
+                            let _ = open::that(url);
+                        }
+                    }))
+                    .context_menu(move |menu, _, _| {
+                        let path = working_path.clone();
+                        let space_id = working_space_id.clone();
+                        let app_state = app_state.clone();
+                        menu.when_some(path, |menu, path| {
+                            menu.item(PopupMenuItem::new("Open working file").on_click(
+                                move |_, _, cx| {
+                                    app_state.update(cx, |state, cx| {
+                                        state.open_file_window(&space_id, &path, cx)
+                                    });
+                                },
+                            ))
+                        })
+                    })
+                    .child(file_icon(kind_icon(item.kind), false, rush))
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .truncate()
+                                    .text_size(TYPE_BODY)
+                                    .text_color(rush.text)
+                                    .child(title),
+                            )
+                            .child(
+                                div()
+                                    .truncate()
+                                    .text_size(TYPE_MICRO)
+                                    .text_color(rush.text_subtle)
+                                    .child(detail),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .min_w_0()
+                            .max_w(px(140.0))
+                            .truncate()
+                            .text_size(TYPE_MICRO)
+                            .text_color(rush.text_subtle)
+                            .child(meta),
+                    )
+                    .into_any_element()
+            });
         v_flex()
             .gap_px()
             .rounded(RADIUS_LG)
             .overflow_hidden()
             .children(rows)
+            .into_any_element()
+    }
+
+    fn render_library_search(
+        &self,
+        space: &FolderSpace,
+        padding: gpui::Pixels,
+        rush: RushTheme,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let state = self.app_state.read(cx);
+        let query = self.library_search.read(cx).value().to_lowercase();
+        let rows: Vec<_> = match state.spaces.trees.get(&space.id) {
+            Some(Load::Ready(tree)) => tree
+                .entries
+                .iter()
+                .filter(|entry| {
+                    !entry.is_folder()
+                        && format!(
+                            "{} {} {}",
+                            entry.path,
+                            entry.kind.label(),
+                            entry.last_editor.as_deref().unwrap_or_default()
+                        )
+                        .to_lowercase()
+                        .contains(&query)
+                })
+                .take(100)
+                .map(|entry| {
+                    let id = space.id.clone();
+                    let path = entry.path.clone();
+                    h_flex()
+                        .id(SharedString::from(format!("library-search-{}", entry.path)))
+                        .px_3()
+                        .py_2()
+                        .gap_3()
+                        .bg(rush.item)
+                        .cursor_pointer()
+                        .hover(|row| row.bg(rush.item_raised))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.app_state
+                                .update(cx, |state, cx| state.open_file_window(&id, &path, cx))
+                        }))
+                        .child(file_icon(kind_icon(entry.kind), false, rush))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .text_size(TYPE_BODY)
+                                .child(entry.path.clone()),
+                        )
+                        .child(
+                            div()
+                                .text_size(TYPE_MICRO)
+                                .text_color(rush.text_subtle)
+                                .child("Working file"),
+                        )
+                        .into_any_element()
+                })
+                .collect(),
+            _ => Vec::new(),
+        };
+        div()
+            .id("library-search-results")
+            .size_full()
+            .overflow_y_scroll()
+            .px(padding)
+            .pb(padding)
+            .child(
+                v_flex()
+                    .gap_3()
+                    .child(section_heading("Working files", rush))
+                    .when(rows.is_empty(), |v| {
+                        v.child(note("No matching files.", rush.text_subtle))
+                    })
+                    .children(rows)
+                    .child(section_heading("Deliveries and versions", rush))
+                    .child(self.render_results(space, rush, cx))
+                    .child(section_heading("Handoffs", rush))
+                    .child(self.render_handoffs(space, rush, cx)),
+            )
+            .into_any_element()
+    }
+
+    fn render_handoffs(
+        &self,
+        space: &FolderSpace,
+        rush: RushTheme,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let state = self.app_state.read(cx);
+        let query = self.library_search.read(cx).value().to_lowercase();
+        match state.spaces.handoffs.get(&space.id) {
+            Some(Load::Ready(items)) => {
+                let rows: Vec<_> = items
+                    .iter()
+                    .filter(|item| {
+                        query.is_empty()
+                            || format!("{} {} {}", item.content, item.author, item.recipient)
+                                .to_lowercase()
+                                .contains(&query)
+                    })
+                    .map(|item| {
+                        let id = item.id.clone();
+                        v_flex()
+                            .id(SharedString::from(format!("handoff-{id}")))
+                            .px_3()
+                            .py_2()
+                            .bg(rush.item)
+                            .cursor_pointer()
+                            .hover(|row| row.bg(rush.item_raised))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.app_state.update(cx, |state, cx| {
+                                    state.open_handoff_history(id.clone(), cx)
+                                })
+                            }))
+                            .child(div().text_size(TYPE_BODY).child(item.content.clone()))
+                            .child(
+                                div()
+                                    .text_size(TYPE_MICRO)
+                                    .text_color(rush.text_subtle)
+                                    .child(format!("{} → {}", item.author, item.recipient)),
+                            )
+                            .into_any_element()
+                    })
+                    .collect();
+                if rows.is_empty() {
+                    note("No matching handoffs.", rush.text_subtle)
+                } else {
+                    v_flex().gap_px().children(rows).into_any_element()
+                }
+            }
+            Some(Load::Failed(error)) => note(error, rush.danger),
+            _ => note("Reading handoffs…", rush.text_subtle),
+        }
+    }
+
+    fn render_knowledge(
+        &self,
+        space: &FolderSpace,
+        padding: gpui::Pixels,
+        rush: RushTheme,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let pages = self
+            .app_state
+            .read(cx)
+            .spaces
+            .knowledge
+            .get(&space.id)
+            .cloned()
+            .unwrap_or_default();
+        let query = self.search.read(cx).value().to_lowercase();
+        let list = match pages {
+            Load::Ready(pages) => {
+                let rows: Vec<_> = pages
+                    .into_iter()
+                    .filter(|page| {
+                        query.is_empty()
+                            || format!(
+                                "{} {} {} {}",
+                                page.title,
+                                page.path,
+                                page.page_type.as_deref().unwrap_or_default(),
+                                page.snippet
+                            )
+                            .to_lowercase()
+                            .contains(&query)
+                    })
+                    .map(|page| {
+                        let id = space.id.clone();
+                        let path = page.path.clone();
+                        let revision = page.revision.clone();
+                        let working_id = id.clone();
+                        let working_path = path.clone();
+                        let share_id = id.clone();
+                        let share_path = path.clone();
+                        let share_revision = revision.clone();
+                        let app_state = self.app_state.clone();
+                        let policy_page = page
+                            .page_type
+                            .as_deref()
+                            .is_some_and(|kind| kind.eq_ignore_ascii_case("policy"))
+                            .then(|| page.clone());
+                        let policy_state = app_state.clone();
+                        h_flex()
+                            .id(SharedString::from(format!("knowledge-{}", page.path)))
+                            .px_3()
+                            .py_2()
+                            .gap_3()
+                            .items_center()
+                            .bg(rush.item)
+                            .cursor_pointer()
+                            .hover(|row| row.bg(rush.item_raised))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.app_state.update(cx, |state, cx| {
+                                    state.open_knowledge_revision(
+                                        id.clone(),
+                                        path.clone(),
+                                        revision.clone(),
+                                        cx,
+                                    )
+                                });
+                            }))
+                            .context_menu(move |menu, _, _| {
+                                let app_state = app_state.clone();
+                                let id = working_id.clone();
+                                let path = working_path.clone();
+                                let sharing_state = app_state.clone();
+                                let share_id = share_id.clone();
+                                let share_path = share_path.clone();
+                                let share_revision = share_revision.clone();
+                                let verify_state = app_state.clone();
+                                let verify_id = share_id.clone();
+                                let verify_path = share_path.clone();
+                                let verify_revision = share_revision.clone();
+                                let mut menu = menu;
+                                if let Some(page) = policy_page.clone() {
+                                    let state = policy_state.clone();
+                                    menu = menu.item(PopupMenuItem::new("Manage rule").on_click(
+                                        move |_, window, cx| {
+                                            policies::open(state.clone(), page.clone(), window, cx);
+                                        },
+                                    ));
+                                }
+                                menu.item(PopupMenuItem::new("Open working file").on_click(
+                                    move |_, _, cx| {
+                                        app_state.update(cx, |state, cx| {
+                                            state.open_file_window(&id, &path, cx)
+                                        });
+                                    },
+                                ))
+                                .item(PopupMenuItem::new("Share with team").on_click(
+                                    move |_, _, cx| {
+                                        sharing_state.update(cx, |state, cx| {
+                                            state.share_knowledge(
+                                                share_id.clone(),
+                                                share_path.clone(),
+                                                share_revision.clone(),
+                                                cx,
+                                            )
+                                        });
+                                    },
+                                ))
+                                .item(
+                                    PopupMenuItem::new("Verify revision").on_click(
+                                        move |_, _, cx| {
+                                            verify_state.update(cx, |state, cx| {
+                                                state.verify_knowledge(
+                                                    verify_id.clone(),
+                                                    verify_path.clone(),
+                                                    verify_revision.clone(),
+                                                    cx,
+                                                )
+                                            });
+                                        },
+                                    ),
+                                )
+                            })
+                            .child(file_icon(KitIcon::FileText, false, rush))
+                            .child(
+                                v_flex()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .child(
+                                        div()
+                                            .truncate()
+                                            .text_size(TYPE_BODY)
+                                            .text_color(rush.text)
+                                            .child(page.title),
+                                    )
+                                    .child(
+                                        div()
+                                            .truncate()
+                                            .text_size(TYPE_MICRO)
+                                            .text_color(rush.text_subtle)
+                                            .child(
+                                                [
+                                                    Some(page.path.as_str()),
+                                                    page.page_type.as_deref(),
+                                                    page.status.as_deref(),
+                                                    page.reviewed_at.as_deref().map(|_| "Verified"),
+                                                    page.stale.then_some("Review overdue"),
+                                                    page.superseded_by
+                                                        .as_deref()
+                                                        .map(|_| "Superseded"),
+                                                ]
+                                                .into_iter()
+                                                .flatten()
+                                                .collect::<Vec<_>>()
+                                                .join(" · "),
+                                            ),
+                                    ),
+                            )
+                            .into_any_element()
+                    })
+                    .collect();
+                if rows.is_empty() {
+                    note("No matching Knowledge pages.", rush.text_subtle)
+                } else {
+                    v_flex().gap_px().children(rows).into_any_element()
+                }
+            }
+            Load::Failed(err) => note(&err, rush.danger),
+            _ => note("Reading Knowledge…", rush.text_subtle),
+        };
+        let space_id = space.id.clone();
+        let export_id = space.id.clone();
+        let history_id = space.id.clone();
+        let error = self.app_state.read(cx).spaces.action_error.clone();
+        let notice = self.app_state.read(cx).spaces.action_notice.clone();
+        v_flex()
+            .size_full()
+            .child(
+                h_flex()
+                    .px(padding)
+                    .pt(padding)
+                    .pb_4()
+                    .gap_3()
+                    .child(section_heading("Knowledge", rush))
+                    .child(Input::new(&self.search))
+                    .child(
+                        secondary_button("knowledge-import")
+                            .label("Import bundle")
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                let choice = cx.prompt_for_paths(PathPromptOptions {
+                                    files: true,
+                                    directories: false,
+                                    multiple: false,
+                                    prompt: Some("Import Knowledge bundle".into()),
+                                });
+                                let state = this.app_state.clone();
+                                cx.spawn_in(window, async move |_, cx| {
+                                    if let Ok(Ok(Some(paths))) = choice.await
+                                        && let Some(path) = paths.into_iter().next()
+                                    {
+                                        state.update(cx, |state, cx| {
+                                            state.import_knowledge_bundle(path, cx)
+                                        });
+                                    }
+                                })
+                                .detach();
+                            })),
+                    )
+                    .child(
+                        secondary_button("knowledge-export")
+                            .label("Export bundle")
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                let dir = dirs::document_dir().unwrap_or_else(std::env::temp_dir);
+                                let choice = cx.prompt_for_new_path(&dir, Some("Knowledge.zip"));
+                                let state = this.app_state.clone();
+                                let id = export_id.clone();
+                                cx.spawn_in(window, async move |_, cx| {
+                                    if let Ok(Ok(Some(path))) = choice.await {
+                                        state.update(cx, |state, cx| {
+                                            state.export_knowledge_bundle(id, path, cx)
+                                        });
+                                    }
+                                })
+                                .detach();
+                            })),
+                    )
+                    .child(
+                        secondary_button("knowledge-history")
+                            .label(if self.release_history {
+                                "Pages"
+                            } else {
+                                "Releases"
+                            })
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.release_history = !this.release_history;
+                                if this.release_history {
+                                    this.app_state.update(cx, |state, cx| {
+                                        state.load_releases(history_id.clone(), cx)
+                                    });
+                                }
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        secondary_button("knowledge-new")
+                            .label("New page")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.knowledge_authoring = !this.knowledge_authoring;
+                                cx.notify();
+                            })),
+                    ),
+            )
+            .when(self.knowledge_authoring, |page| {
+                page.child(
+                    v_flex()
+                        .px(padding)
+                        .pb_4()
+                        .gap_2()
+                        .child(Input::new(&self.knowledge_title))
+                        .child(Input::new(&self.knowledge_path))
+                        .child(
+                            secondary_button("knowledge-create")
+                                .label("Create page")
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    let title = this.knowledge_title.read(cx).value().to_string();
+                                    let path = this.knowledge_path.read(cx).value().to_string();
+                                    this.app_state.update(cx, |state, cx| {
+                                        state.create_knowledge(space_id.clone(), path, title, cx)
+                                    });
+                                })),
+                        ),
+                )
+            })
+            .when_some(error, |page, error| {
+                page.child(
+                    div()
+                        .px(padding)
+                        .pb_3()
+                        .text_color(rush.danger)
+                        .child(error),
+                )
+            })
+            .when_some(notice, |page, notice| {
+                page.child(
+                    div()
+                        .px(padding)
+                        .pb_3()
+                        .text_color(rush.text_subtle)
+                        .child(notice),
+                )
+            })
+            .child(
+                div()
+                    .id("knowledge-list")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .px(padding)
+                    .pb(padding)
+                    .child(if self.release_history {
+                        self.render_releases(&space.id, rush, cx)
+                    } else {
+                        list
+                    }),
+            )
             .into_any_element()
     }
 
@@ -975,6 +1512,31 @@ impl Render for SpacesView {
                     .text_color(rush.text)
                     .child(title),
             )
+            .when_some(space.as_ref(), |row, space| {
+                let id = space.id.clone();
+                row.when(!self.knowledge_open, |row| {
+                    row.child(Input::new(&self.library_search))
+                })
+                .child(
+                    secondary_button("space-library-tab")
+                        .label("Library")
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.knowledge_open = false;
+                            cx.notify();
+                        })),
+                )
+                .child(
+                    secondary_button("space-knowledge-tab")
+                        .label("Knowledge")
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.knowledge_open = true;
+                            this.release_history = false;
+                            this.app_state
+                                .update(cx, |state, cx| state.load_space_knowledge(&id, cx));
+                            cx.notify();
+                        })),
+                )
+            })
             .when(show_actions, |row| {
                 row.child(
                     header_icon_button("overview-refresh", KitIcon::RotateCw, "Refresh spaces")
@@ -1003,6 +1565,10 @@ impl Render for SpacesView {
                 )
             });
         let body = match space {
+            Some(space) if self.knowledge_open => self.render_knowledge(&space, padding, rush, cx),
+            Some(space) if !self.library_search.read(cx).value().trim().is_empty() => {
+                self.render_library_search(&space, padding, rush, cx)
+            }
             Some(space) => self.render_folder(&space, padding, rush, cx),
             None => self.render_overview(padding, rush, cx),
         };

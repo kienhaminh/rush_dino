@@ -3,31 +3,37 @@
 //! One line by default; from two lines, or with attachments, it becomes a rectangle with its
 //! actions on a row below. No bot picker and no @ button: the placeholder hints @, which opens
 //! a picker of files, folders and Spaces anchored right above the box. + attaches files. An
-//! empty box shows a round mic (dictation); typing swaps it for a round up-arrow send that pops
+//! empty box shows a mic for dictation; typing swaps it for a round up-arrow send that pops
 //! in; while the team works and the box is empty, a round stop ends the turn.
 
 mod dictation;
 pub mod mention;
 
-use std::time::{Duration, Instant};
+use std::{
+    collections::HashMap,
+    path::PathBuf,
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
 
 use gpui::{
     Animation, AnimationExt as _, AnyElement, AppContext as _, Context, Entity, EventEmitter,
     ExternalPaths, FocusHandle, Focusable, InteractiveElement as _, IntoElement,
-    ParentElement as _, PathPromptOptions, Pixels, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Window, canvas, div,
+    ParentElement as _, PathPromptOptions, Pixels, Render, SharedString, SpringAnimation,
+    SpringConfig, StatefulInteractiveElement as _, Styled as _, Subscription, Window, canvas, div,
     prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
     Icon, IconName, h_flex,
     input::{
-        Enter, Escape, InlineToken, InputEvent, InputToken, MoveDown, MoveUp, Textarea,
-        TextareaState,
+        Enter, Escape, InlineToken, InputContent, InputEvent, InputToken, MoveDown, MoveUp,
+        Textarea, TextareaState,
     },
     v_flex,
 };
 use gpui_kit_assets::IconName as KitIcon;
 
+use crate::client::composer_drafts::{ComposerDraft, ComposerDraftStore, ComposerToken};
 use crate::client::dictation::{
     DictationDraftAnchor, DictationPhase, DictationWsSession, bridge::WebRtcBridge,
 };
@@ -43,8 +49,6 @@ use mention::{
 
 /// Round action buttons (mic, send, stop).
 const ROUND: f32 = 28.0;
-/// How long the send arrow takes to pop in over the mic.
-const POP_IN: Duration = Duration::from_millis(180);
 /// Rows of text before the box scrolls.
 const MAX_LINES: usize = 8;
 
@@ -81,6 +85,8 @@ impl Attachment {
 pub struct ComposerMessage {
     pub text: String,
     pub attachments: Vec<Attachment>,
+    pub request_id: String,
+    pub draft: Option<(String, ComposerDraft)>,
 }
 
 impl ComposerMessage {
@@ -108,6 +114,14 @@ pub fn attached_text(text: &str, paths: &[String]) -> String {
     format!("{text}\n\nAttached:\n{}", list.join("\n"))
 }
 
+/// Source references occupy their own lines so the server can associate them with a turn.
+pub fn attached_source_text(text: &str, paths: &[String]) -> String {
+    if paths.is_empty() {
+        return text.to_owned();
+    }
+    format!("{text}\n\nAttached:\n{}", paths.join("\n"))
+}
+
 pub enum ComposerEvent {
     Send(ComposerMessage),
     Stop,
@@ -120,12 +134,85 @@ struct Mention {
     highlighted: usize,
 }
 
+#[derive(Default)]
+struct DraftState {
+    drafts: HashMap<String, ComposerDraft>,
+    pending: HashMap<String, Vec<(String, PathBuf, Option<PathBuf>)>>,
+    ordered: HashMap<String, Vec<Attachment>>,
+    errors: HashMap<String, String>,
+}
+
+type PendingFiles = Vec<(String, PathBuf, Option<PathBuf>)>;
+
+fn durable_paths(attachments: &[Attachment], pending: &PendingFiles) -> Vec<PathBuf> {
+    attachments
+        .iter()
+        .map(|a| PathBuf::from(&a.path))
+        .filter_map(
+            |path| match pending.iter().find(|(_, original, _)| original == &path) {
+                Some((_, _, snapshot)) => snapshot.clone(),
+                None => Some(path),
+            },
+        )
+        .collect()
+}
+
+/// The text the send action produces, reconstructed from a persisted draft.
+fn draft_payload_text(draft: &ComposerDraft) -> Option<String> {
+    let mut result = String::new();
+    let mut offset = 0;
+    for token in &draft.tokens {
+        result.push_str(draft.text.get(offset..token.start)?);
+        draft.text.get(token.start..token.end)?;
+        result.push_str(&token_reference(&token.id, &token.text));
+        offset = token.end;
+    }
+    result.push_str(draft.text.get(offset..)?);
+    Some(result.trim().to_owned())
+}
+
+fn record_snapshot(
+    state: &mut DraftState,
+    scope: &str,
+    id: &str,
+    snapshot: &std::path::Path,
+) -> bool {
+    let Some((_, _, saved)) = state
+        .pending
+        .get_mut(scope)
+        .and_then(|items| items.iter_mut().find(|(item, _, _)| item == id))
+    else {
+        return false;
+    };
+    *saved = Some(snapshot.to_owned());
+    let paths = durable_paths(
+        state.ordered.get(scope).map_or(&[], Vec::as_slice),
+        state.pending.get(scope).expect("pending entry exists"),
+    );
+    let draft = state
+        .drafts
+        .entry(scope.to_owned())
+        .or_insert_with(Composer::empty_draft);
+    draft.attachments = paths;
+    draft.request_id = uuid::Uuid::new_v4().to_string();
+    true
+}
+
+fn draft_is_unchanged(
+    state: &DraftState,
+    current: Option<&str>,
+    scope: &str,
+    expected: &ComposerDraft,
+) -> bool {
+    current == Some(scope)
+        && state.drafts.get(scope) == Some(expected)
+        && !state.pending.get(scope).is_some_and(|p| !p.is_empty())
+}
+
 pub struct Composer {
     app_state: Entity<AppState>,
     pub(crate) input: Entity<TextareaState>,
     pub(crate) has_text: bool,
-    /// Bumped each time the box gains text, so the send arrow pops in once per time.
-    pop_generation: u64,
     attachments: Vec<Attachment>,
     /// A file window's selection, attached by itself ("Chorus, line 2").
     selection: Option<String>,
@@ -138,7 +225,13 @@ pub struct Composer {
     /// failed send keeps the text; while a send is out, another one waits.
     hold_until_sent: bool,
     /// The text of the send that is out, when the host holds the box.
-    in_flight: Option<String>,
+    in_flight: Option<ComposerMessage>,
+    retry_draft: Option<(String, Vec<Attachment>, String)>,
+    draft_scope: Option<String>,
+    draft_state: Arc<Mutex<DraftState>>,
+    restoring_draft: bool,
+    draft_error: Option<String>,
+    draft_load_failed: bool,
     drag_over: bool,
     /// How many files the drag over the box carries.
     drag_count: usize,
@@ -197,7 +290,6 @@ impl Composer {
             app_state,
             input,
             has_text: false,
-            pop_generation: 0,
             attachments: Vec::new(),
             selection: None,
             working: false,
@@ -205,6 +297,12 @@ impl Composer {
             mention: None,
             hold_until_sent: false,
             in_flight: None,
+            retry_draft: None,
+            draft_scope: None,
+            draft_state: Arc::new(Mutex::new(DraftState::default())),
+            restoring_draft: false,
+            draft_error: None,
+            draft_load_failed: false,
             drag_over: false,
             drag_count: 0,
             text_width: px(0.0),
@@ -237,16 +335,208 @@ impl Composer {
         self
     }
 
-    /// The held send landed (`ok`) or failed. On success the box clears, unless the user has
-    /// typed something else since.
-    pub fn finish_send(&mut self, ok: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(sent) = self.in_flight.take() else {
+    /// Restore a conversation's editable draft. Pending file copies continue for their
+    /// original scope even when the user navigates elsewhere.
+    pub fn set_draft_scope(
+        &mut self,
+        scope: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.draft_scope == scope {
+            return;
+        }
+        self.draft_scope = scope.clone();
+        self.retry_draft = None;
+        self.draft_error = None;
+        self.draft_load_failed = false;
+        let mut load_error = None;
+        let draft = scope.as_ref().and_then(|key| {
+            let mut state = self.draft_state.lock().unwrap_or_else(|e| e.into_inner());
+            if !state.drafts.contains_key(key) {
+                match ComposerDraftStore::default().load(key) {
+                    Ok(Some(draft)) => {
+                        state.drafts.insert(key.clone(), draft);
+                    }
+                    Ok(None) => {}
+                    Err(err) => load_error = Some(err),
+                }
+            }
+            state
+                .drafts
+                .get(key)
+                .cloned()
+                .map(|draft| (draft, state.ordered.get(key).cloned()))
+        });
+        if let Some(err) = load_error {
+            log::error!("Could not load composer draft: {err:#}");
+            self.draft_load_failed = true;
+            self.draft_error = Some(
+                "Could not load this draft. Check storage and reopen this conversation.".into(),
+            );
+        }
+        if let Some(scope) = &scope
+            && let Some(error) = self
+                .draft_state
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .errors
+                .remove(scope)
+        {
+            self.draft_error = Some(error);
+        }
+        let (draft, ordered) = draft.unwrap_or_else(|| (Self::empty_draft(), None));
+        let mut content = InputContent::new(draft.text.clone());
+        for token in &draft.tokens {
+            match content.clone().with_token(
+                token.start..token.end,
+                InlineToken::new(token.id.clone(), token.text.clone()),
+            ) {
+                Ok(updated) => content = updated,
+                Err(err) => log::warn!("Could not restore composer mention: {err:?}"),
+            }
+        }
+        self.restoring_draft = true;
+        self.input
+            .update(cx, |input, cx| input.set_value(content, window, cx));
+        self.restoring_draft = false;
+        self.has_text = !draft.text.trim().is_empty();
+        self.attachments = ordered.unwrap_or_else(|| {
+            draft
+                .attachments
+                .iter()
+                .map(|path| Attachment::from_path(path))
+                .collect()
+        });
+        self.mention = None;
+        cx.notify();
+    }
+
+    fn empty_draft() -> ComposerDraft {
+        ComposerDraft {
+            text: String::new(),
+            attachments: Vec::new(),
+            tokens: Vec::new(),
+            request_id: uuid::Uuid::new_v4().to_string(),
+        }
+    }
+
+    fn persist_draft(&mut self, cx: &gpui::App) {
+        if self.restoring_draft || self.draft_load_failed {
+            return;
+        }
+        let Some(scope) = &self.draft_scope else {
             return;
         };
-        if ok && self.message_text(cx) == sent {
-            self.clear(window, cx);
+        let input = self.input.read(cx);
+        let mut state = self.draft_state.lock().unwrap_or_else(|e| e.into_inner());
+        let pending = state.pending.get(scope).cloned().unwrap_or_default();
+        state
+            .ordered
+            .insert(scope.clone(), self.attachments.clone());
+        let old = state
+            .drafts
+            .get(scope)
+            .cloned()
+            .unwrap_or_else(Self::empty_draft);
+        let mut draft = ComposerDraft {
+            text: input.value().to_string(),
+            attachments: durable_paths(&self.attachments, &pending),
+            tokens: input
+                .tokens()
+                .iter()
+                .map(|span| ComposerToken {
+                    start: span.range().start,
+                    end: span.range().end,
+                    id: span.token().id().to_string(),
+                    text: span.token().text().to_string(),
+                })
+                .collect(),
+            request_id: old.request_id.clone(),
+        };
+        if draft_payload_text(&draft)
+            .zip(draft_payload_text(&old))
+            .is_none_or(|(new, old)| new != old)
+            || draft.attachments != old.attachments
+            || old.request_id.is_empty()
+        {
+            draft.request_id = uuid::Uuid::new_v4().to_string();
+        }
+        if draft == old && state.drafts.contains_key(scope) && self.draft_error.is_none() {
+            return;
+        }
+        if let Err(err) = ComposerDraftStore::default().save(scope, &draft) {
+            log::error!("Could not save composer draft: {err:#}");
+            self.draft_error =
+                Some("Could not save this draft. Check storage and try again.".into());
+        } else {
+            self.draft_error = None;
+        }
+        state.drafts.insert(scope.clone(), draft);
+    }
+
+    pub fn finish_send_for(
+        &mut self,
+        request_id: &str,
+        ok: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self
+            .in_flight
+            .as_ref()
+            .is_none_or(|sent| sent.request_id != request_id)
+        {
+            return;
+        }
+        let sent = self.in_flight.take().expect("checked above");
+        if ok {
+            self.retry_draft = None;
+            let unchanged = sent.draft.as_ref().map_or_else(
+                || {
+                    self.draft_scope.is_none()
+                        && self.message_text(cx) == sent.text
+                        && self.attachments == sent.attachments
+                },
+                |(scope, expected)| {
+                    let state = self.draft_state.lock().unwrap_or_else(|e| e.into_inner());
+                    draft_is_unchanged(&state, self.draft_scope.as_deref(), scope, expected)
+                },
+            );
+            if unchanged {
+                self.clear(window, cx);
+            }
+            if let Some((scope, expected)) = sent.draft {
+                let mut state = self.draft_state.lock().unwrap_or_else(|e| e.into_inner());
+                if state.drafts.get(&scope) == Some(&expected) {
+                    state.drafts.remove(&scope);
+                } else if let Some(mut current) = state.drafts.get(&scope).cloned()
+                    && current.request_id == request_id
+                {
+                    // The accepted submission consumed this identity. Preserve edits made
+                    // while it was pending, but give the remaining draft a fresh identity.
+                    current.request_id = uuid::Uuid::new_v4().to_string();
+                    if let Err(err) = ComposerDraftStore::default().save(&scope, &current) {
+                        log::error!("Could not save remaining composer draft: {err:#}");
+                        let message =
+                            "Could not save this draft. Check storage and try again.".to_owned();
+                        if self.draft_scope.as_deref() == Some(scope.as_str()) {
+                            self.draft_error = Some(message);
+                        } else {
+                            state.errors.insert(scope.clone(), message);
+                        }
+                    }
+                    state.drafts.insert(scope, current);
+                }
+            }
         }
         cx.notify();
+    }
+
+    pub fn finish_send(&mut self, ok: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(id) = self.in_flight.as_ref().map(|sent| sent.request_id.clone()) {
+            self.finish_send_for(&id, ok, window, cx);
+        }
     }
 
     pub fn set_working(&mut self, working: bool, label: Option<String>, cx: &mut Context<Self>) {
@@ -269,8 +559,17 @@ impl Composer {
         self.input
             .update(cx, |input, cx| input.set_value("", window, cx));
         self.attachments.clear();
+        self.retry_draft = None;
         self.has_text = false;
         self.mention = None;
+        if let Some(scope) = &self.draft_scope {
+            self.draft_state
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .pending
+                .remove(scope);
+        }
+        self.persist_draft(cx);
         cx.notify();
     }
 
@@ -279,12 +578,127 @@ impl Composer {
         paths: impl IntoIterator<Item = std::path::PathBuf>,
         cx: &mut Context<Self>,
     ) {
+        if self.draft_load_failed {
+            return;
+        }
         for path in paths {
             let attachment = Attachment::from_path(&path);
-            if !self.attachments.contains(&attachment) {
-                self.attachments.push(attachment);
+            if self.attachments.contains(&attachment) {
+                continue;
             }
+            self.attachments.push(attachment);
+            let Some(scope) = self.draft_scope.clone() else {
+                continue;
+            };
+            let id = uuid::Uuid::new_v4().to_string();
+            {
+                let mut state = self.draft_state.lock().unwrap_or_else(|e| e.into_inner());
+                state.pending.entry(scope.clone()).or_default().push((
+                    id.clone(),
+                    path.clone(),
+                    None,
+                ));
+            }
+            self.persist_draft(cx);
+            let state = self.draft_state.clone();
+            let guard = crate::client::staging::begin();
+            let task = cx.background_executor().spawn(async move {
+                let mut result = ComposerDraftStore::default().snapshot(&path);
+                let mut state = state.lock().unwrap_or_else(|e| e.into_inner());
+                let still_pending = state
+                    .pending
+                    .get(&scope)
+                    .is_some_and(|items| items.iter().any(|(item, _, _)| item == &id));
+                if still_pending {
+                    if let Ok(snapshot) = &result {
+                        record_snapshot(&mut state, &scope, &id, snapshot);
+                        let draft = state
+                            .drafts
+                            .get_mut(&scope)
+                            .expect("snapshot updated draft");
+                        if let Err(err) = ComposerDraftStore::default().save(&scope, draft) {
+                            log::error!("Could not save attached file: {err:#}");
+                            draft.attachments.retain(|path| path != snapshot);
+                            result = Err(err);
+                        }
+                    }
+                    if result.is_err()
+                        && let Some((_, _, saved)) = state
+                            .pending
+                            .get_mut(&scope)
+                            .and_then(|items| items.iter_mut().find(|(item, _, _)| item == &id))
+                    {
+                        *saved = None;
+                    }
+                }
+                drop(state);
+                drop(guard);
+                (scope, path, id, result, still_pending)
+            });
+            cx.spawn(async move |this, cx| {
+                let (scope, path, id, result, still_pending) = task.await;
+                let _ = this.update(cx, |this, cx| {
+                    if !still_pending {
+                        return;
+                    }
+                    {
+                        let mut state = this.draft_state.lock().unwrap_or_else(|e| e.into_inner());
+                        if !state
+                            .pending
+                            .get(&scope)
+                            .is_some_and(|items| items.iter().any(|(item, _, _)| item == &id))
+                        {
+                            return;
+                        }
+                        if let Some(items) = state.pending.get_mut(&scope) {
+                            items.retain(|(item, _, _)| item != &id);
+                        }
+                        if let Some(items) = state.ordered.get_mut(&scope)
+                            && let Some(index) = items
+                                .iter()
+                                .position(|item| item.path == path.to_string_lossy())
+                        {
+                            match &result {
+                                Ok(snapshot) => items[index] = Attachment::from_path(snapshot),
+                                Err(_) => {
+                                    items.remove(index);
+                                }
+                            }
+                        }
+                        if result.is_err() && this.draft_scope.as_ref() != Some(&scope) {
+                            state.errors.insert(
+                                scope.clone(),
+                                "Could not save the attachment. Please attach it again.".into(),
+                            );
+                        }
+                    }
+                    if this.draft_scope.as_ref() != Some(&scope) {
+                        return;
+                    }
+                    if let Some(index) = this
+                        .attachments
+                        .iter()
+                        .position(|a| a.path == path.to_string_lossy())
+                    {
+                        match result {
+                            Ok(snapshot) => {
+                                this.attachments[index] = Attachment::from_path(&snapshot)
+                            }
+                            Err(err) => {
+                                this.attachments.remove(index);
+                                log::error!("Could not copy attachment: {err:#}");
+                                this.draft_error = Some(
+                                    "Could not save the attachment. Please attach it again.".into(),
+                                );
+                            }
+                        }
+                    }
+                    cx.notify();
+                });
+            })
+            .detach();
         }
+        self.persist_draft(cx);
         cx.notify();
     }
 
@@ -293,13 +707,8 @@ impl Composer {
             let input = self.input.read(cx);
             (input.value().to_string(), input.cursor())
         };
-        let has_text = !text.trim().is_empty();
-        if has_text != self.has_text {
-            self.has_text = has_text;
-            if has_text {
-                self.pop_generation = self.pop_generation.wrapping_add(1);
-            }
-        }
+        self.has_text = !text.trim().is_empty();
+        self.persist_draft(cx);
         self.mention = mention_query(&text, cursor).map(|(at, query)| {
             let list = mention_items(&self.app_state.read(cx).spaces, query);
             let highlighted = self
@@ -365,6 +774,7 @@ impl Composer {
             }
         });
         self.mention = None;
+        self.persist_draft(cx);
         cx.notify();
     }
 
@@ -384,23 +794,67 @@ impl Composer {
         out.trim().to_owned()
     }
 
+    fn copying_attachments(&self) -> bool {
+        self.draft_scope.as_ref().is_some_and(|scope| {
+            self.draft_state
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .pending
+                .get(scope)
+                .is_some_and(|items| !items.is_empty())
+        })
+    }
+
     fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.dictation_phase.is_active() || !self.app_state.read(cx).server_status.is_ready() {
+        if self.draft_error.is_some() && !self.draft_load_failed {
+            self.persist_draft(cx);
+        }
+        if self.draft_load_failed || self.draft_error.is_some() {
+            cx.notify();
+            return;
+        }
+        if self.dictation_phase.is_active()
+            || (!self.app_state.read(cx).server_status.is_ready() && self.attachments.is_empty())
+        {
             return;
         }
         let text = self.message_text(cx);
         if text.is_empty() && self.attachments.is_empty() {
             return;
         }
-        if self.in_flight.is_some() {
+        if self.in_flight.is_some() || self.copying_attachments() {
             return;
         }
+        let draft = self.draft_scope.as_ref().and_then(|scope| {
+            self.draft_state
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .drafts
+                .get(scope)
+                .cloned()
+                .map(|draft| (scope.clone(), draft))
+        });
+        let request_id = if let Some((_, draft)) = &draft {
+            draft.request_id.clone()
+        } else {
+            match &self.retry_draft {
+                Some((old_text, old_attachments, id))
+                    if *old_text == text && *old_attachments == self.attachments =>
+                {
+                    id.clone()
+                }
+                _ => uuid::Uuid::new_v4().to_string(),
+            }
+        };
+        self.retry_draft = Some((text.clone(), self.attachments.clone(), request_id.clone()));
         let message = ComposerMessage {
             text: text.clone(),
             attachments: self.attachments.clone(),
+            request_id,
+            draft,
         };
-        if self.hold_until_sent {
-            self.in_flight = Some(text);
+        if self.hold_until_sent || !self.attachments.is_empty() {
+            self.in_flight = Some(message.clone());
             cx.emit(ComposerEvent::Send(message));
             cx.notify();
         } else {
@@ -463,35 +917,11 @@ impl Composer {
                 .justify_center()
                 .cursor_pointer()
         };
-        let server_ready = self.app_state.read(cx).server_status.is_ready();
-        if self.has_text || !self.attachments.is_empty() {
-            let button = base("send")
-                .bg(rush.primary)
-                .text_color(rush.on_primary)
-                .hover(|s| s.bg(rush.primary_hover))
-                .when(!server_ready, |s| s.opacity(0.45))
-                .tooltip(|window, cx| {
-                    gpui_component::tooltip::Tooltip::new("Send").build(window, cx)
-                })
-                .on_click(cx.listener(|this, _, window, cx| this.send(window, cx)))
-                .child(Icon::new(IconName::ArrowUp).size(px(15.0)));
-            // The arrow scales in with a small overshoot, then settles.
-            return button
-                .with_animation(
-                    SharedString::from(format!("{}-pop-{}", self.id, self.pop_generation)),
-                    Animation::new(POP_IN),
-                    |el, t| {
-                        let scale = if t < 0.66 {
-                            0.4 + 0.7 * (t / 0.66)
-                        } else {
-                            1.1 - 0.1 * ((t - 0.66) / 0.34)
-                        };
-                        el.size(px(ROUND * scale)).opacity(t.min(1.0))
-                    },
-                )
-                .into_any_element();
-        }
-        if self.working {
+        let server_ready =
+            self.app_state.read(cx).server_status.is_ready() || !self.attachments.is_empty();
+        let has_content = self.has_text || !self.attachments.is_empty();
+        let copying = self.copying_attachments();
+        if self.working && !has_content {
             return base("stop")
                 .bg(rush.primary)
                 .text_color(rush.on_primary)
@@ -507,16 +937,71 @@ impl Composer {
             self.dictation_phase,
             DictationPhase::Checking | DictationPhase::Connecting
         );
-        base("mic")
-            .bg(rush.fill)
-            .text_color(rush.icon)
-            .hover(|s| s.bg(rush.selection).text_color(rush.text))
-            .when(!server_ready || busy, |s| s.opacity(0.45))
-            .tooltip(|window, cx| {
-                gpui_component::tooltip::Tooltip::new("Dictate").build(window, cx)
+        let button = if has_content {
+            base("send")
+                .group("composer-send")
+                .tooltip(move |window, cx| {
+                    gpui_component::tooltip::Tooltip::new(if copying {
+                        "Saving attachments…"
+                    } else {
+                        "Send"
+                    })
+                    .build(window, cx)
+                })
+                .when(!copying, |button| {
+                    button.on_click(cx.listener(|this, _, window, cx| this.send(window, cx)))
+                })
+        } else {
+            base("mic")
+        };
+        let dictate = cx.listener(|this, _, window, cx| this.toggle_dictation(window, cx));
+        // One spring keeps its position and velocity if typing interrupts a deletion.
+        // The arrow pops in, but returns without bouncing before revealing the mic.
+        const MIC_PHASE: f32 = 0.25;
+        let damping = if has_content { 42.0 } else { 70.0 };
+        let motion = SpringAnimation::new(SpringConfig::new(1200.0, damping, 1.0))
+            .to(if has_content { 1.0 } else { 0.0 })
+            .from(if has_content { MIC_PHASE } else { 0.0 });
+        button
+            .when(!server_ready || (!has_content && busy) || copying, |s| {
+                s.opacity(0.45)
             })
-            .on_click(cx.listener(|this, _, window, cx| this.toggle_dictation(window, cx)))
-            .child(Icon::new(KitIcon::Mic).size(px(15.0)))
+            .with_spring(
+                SharedString::from(format!("{}-send-motion", self.id)),
+                motion,
+                move |button, phase| {
+                    if phase <= MIC_PHASE {
+                        let opacity = (1.0 - phase / MIC_PHASE).clamp(0.0, 1.0);
+                        return button
+                            .text_color(rush.icon)
+                            .when(!has_content, |s| {
+                                s.hover(|s| s.bg(rush.fill).text_color(rush.text))
+                                    .tooltip(|window, cx| {
+                                        gpui_component::tooltip::Tooltip::new("Dictate")
+                                            .build(window, cx)
+                                    })
+                                    .on_click(dictate)
+                            })
+                            .child(Icon::new(KitIcon::Mic).size(px(15.0)).opacity(opacity));
+                    }
+                    let progress = (phase - MIC_PHASE) / (1.0 - MIC_PHASE);
+                    let scale = 0.4 + 0.6 * progress;
+                    button.child(
+                        div()
+                            .flex_shrink_0()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .size(px(ROUND * scale))
+                            .rounded(RADIUS_PILL)
+                            .bg(rush.primary)
+                            .text_color(rush.on_primary)
+                            .group_hover("composer-send", |s| s.bg(rush.primary_hover))
+                            .opacity(progress.min(1.0))
+                            .child(Icon::new(IconName::ArrowUp).size(px(15.0 * scale))),
+                    )
+                },
+            )
             .into_any_element()
     }
 
@@ -540,7 +1025,7 @@ impl Composer {
             .into_any_element()
     }
 
-    fn render_textarea(&self, rush: RushTheme, cx: &mut Context<Self>) -> AnyElement {
+    fn render_textarea(&self, rush: RushTheme, cx: &mut Context<Self>) -> gpui::Div {
         let entity = cx.entity().downgrade();
         let width_probe = canvas(
             move |bounds, _, cx| {
@@ -570,7 +1055,6 @@ impl Composer {
                             .border_color(rush.accent_surface)
                     }),
             )
-            .into_any_element()
     }
 
     fn render_chips(&self, rush: RushTheme, cx: &mut Context<Self>) -> AnyElement {
@@ -609,7 +1093,20 @@ impl Composer {
                         .hover(|s| s.bg(rush.fill).text_color(rush.text))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             if ix < this.attachments.len() {
-                                this.attachments.remove(ix);
+                                let removed = this.attachments.remove(ix);
+                                if let Some(scope) = &this.draft_scope
+                                    && let Some(items) = this
+                                        .draft_state
+                                        .lock()
+                                        .unwrap_or_else(|e| e.into_inner())
+                                        .pending
+                                        .get_mut(scope)
+                                {
+                                    items.retain(|(_, path, _)| {
+                                        path.to_string_lossy() != removed.path
+                                    });
+                                }
+                                this.persist_draft(cx);
                                 cx.notify();
                             }
                         }))
@@ -1004,6 +1501,18 @@ impl Render for Composer {
         v_flex()
             .w_full()
             .gap_1p5()
+            .when_some(self.draft_error.clone(), |this, message| {
+                this.child(
+                    h_flex()
+                        .gap_2()
+                        .px_1()
+                        .items_center()
+                        .text_size(TYPE_MICRO)
+                        .text_color(rush.danger)
+                        .child(Icon::new(IconName::CircleAlert).size(px(13.0)))
+                        .child(div().flex_1().min_w_0().child(message)),
+                )
+            })
             .when_some(self.dictation_error.clone(), |this, message| {
                 this.child(
                     h_flex()

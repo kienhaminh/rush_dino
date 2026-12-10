@@ -340,6 +340,22 @@ fn who_can_use_it_follows_scope_and_target() {
     assert_eq!(target_bot("skill:deploy"), None);
 }
 
+#[test]
+fn personal_pins_appear_under_the_addressed_bot_and_legacy_pins_under_general() {
+    let own: PinnedInstruction = serde_json::from_value(serde_json::json!({
+        "id": "owned", "scopeOwner": "writer", "sourceBotId": "writer", "sourceMessageId": "m1"
+    }))
+    .unwrap();
+    let old: PinnedInstruction = serde_json::from_value(serde_json::json!({
+        "id": "legacy", "sourceMessageId": "m0"
+    }))
+    .unwrap();
+    let entries = memory_entries(&[], &[own, old], &[]);
+    assert_eq!(entries[0].scope, "bot:writer");
+    assert_eq!(entries[0].actor, "writer");
+    assert_eq!(entries[1].scope, "general");
+}
+
 // Failure cases: backticks show in a row, an unclosed backtick swallows the rest of the text,
 // or punctuation after a code span wraps onto its own line.
 #[test]

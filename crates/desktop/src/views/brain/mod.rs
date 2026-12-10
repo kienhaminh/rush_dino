@@ -3,6 +3,7 @@
 //! shows when wanted; the tab's list under a header row; and an inspector.
 //! Rules live in `crate::models::brain`; data lives on `AppState::brain` (see `load`).
 
+mod knowledge;
 mod learning;
 mod load;
 mod memory;
@@ -80,6 +81,7 @@ pub struct BrainView {
     agenda_scope: Entity<InputState>,
     agenda_query: Entity<InputState>,
     agenda_summary: Entity<InputState>,
+    knowledge_reason: Entity<InputState>,
     focus_handle: FocusHandle,
     tab: BrainTab,
     learning_section: LearningSection,
@@ -111,6 +113,8 @@ impl BrainView {
             cx.new(|cx| InputState::new(window, cx).placeholder("Focused web search query"));
         let agenda_summary =
             cx.new(|cx| InputState::new(window, cx).placeholder("Short gap description"));
+        let knowledge_reason =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Reason for rejecting or undoing"));
         let search_sub = cx.subscribe(&search, |this, input, event: &InputEvent, cx| match event {
             InputEvent::Change => {
                 this.query = input.read(cx).value().to_string();
@@ -146,6 +150,7 @@ impl BrainView {
             agenda_scope,
             agenda_query,
             agenda_summary,
+            knowledge_reason,
             focus_handle: cx.focus_handle(),
             tab: BrainTab::Memory,
             learning_section: LearningSection::default(),
@@ -182,6 +187,12 @@ impl BrainView {
             return;
         }
         self.tab = tab;
+        if tab == BrainTab::Knowledge {
+            self.app_state.update(cx, |state, cx| {
+                state.load_shared_knowledge(cx);
+                state.load_knowledge_promotions(cx);
+            });
+        }
         self.selected = None;
         self.history = false;
         self.agenda_form_open = false;
@@ -196,9 +207,6 @@ impl BrainView {
 
     /// Shows the search field and moves focus into it; Knowledge has nothing to search.
     fn open_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.tab == BrainTab::Knowledge {
-            return;
-        }
         self.search_open = true;
         self.search.update(cx, |s, cx| s.focus(window, cx));
         cx.notify();
@@ -206,7 +214,7 @@ impl BrainView {
 
     /// The search field is on screen: asked for, or holding a query.
     fn search_shown(&self) -> bool {
-        self.tab != BrainTab::Knowledge && (self.search_open || !self.query.is_empty())
+        self.search_open || !self.query.is_empty()
     }
 
     pub(super) fn select(
@@ -248,7 +256,7 @@ impl BrainView {
                 }
                 cx.stop_propagation();
             }
-            "/" if !typing && self.tab != BrainTab::Knowledge && !modifiers.modified() => {
+            "/" if !typing && !modifiers.modified() => {
                 self.open_search(window, cx);
                 cx.stop_propagation();
             }
@@ -356,11 +364,7 @@ impl BrainView {
 
     /// The notch keeps Show sidebar, and Search where the tab has something to search.
     fn notch_buttons(&self) -> usize {
-        if self.tab == BrainTab::Knowledge {
-            1
-        } else {
-            2
-        }
+        2
     }
 
     fn render_side(
@@ -399,11 +403,7 @@ impl BrainView {
             })
             .flatten();
 
-        let header_buttons = if self.tab == BrainTab::Knowledge {
-            Vec::new()
-        } else {
-            vec![self.search_button("brain-side-search", cx)]
-        };
+        let header_buttons = vec![self.search_button("brain-side-search", cx)];
 
         v_flex()
             .id("brain-side")
@@ -575,7 +575,12 @@ impl Render for BrainView {
                     rush,
                     window,
                 ))
-                .child(div().flex_1().min_h_0().child(parts::knowledge_empty(rush)))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .child(knowledge::render(self, rush, window, cx)),
+                )
                 .into_any_element(),
             BrainTab::Skills => skills::render(self, &data, &context, floating, rush, window, cx),
             BrainTab::Learning => {
@@ -588,9 +593,7 @@ impl Render for BrainView {
         }
 
         let mut notch = vec![sidebar_toggle("brain-show-sidebar", true).into_any_element()];
-        if self.tab != BrainTab::Knowledge {
-            notch.push(self.search_button("brain-notch-search", cx));
-        }
+        notch.push(self.search_button("brain-notch-search", cx));
         let sidebar =
             (!collapsed).then(|| self.render_side(&data, &context.names, rush, window, cx));
 

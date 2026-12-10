@@ -9,6 +9,7 @@ mod design_inspector;
 use design::Panel;
 mod song;
 mod text;
+pub(crate) use text::{markdown_body, markdown_link};
 mod vector_paint;
 
 use std::future::Future;
@@ -25,7 +26,7 @@ use gpui_kit_assets::IconName as KitIcon;
 use serde_json::Value;
 
 use crate::client::ApiError;
-use crate::client::uploads::{UploadTarget, save_for_viewer};
+use crate::client::uploads::save_for_viewer;
 use crate::models::canvas::CanvasState;
 use crate::models::canvas_cursors::CursorBoard;
 use crate::models::spaces::{
@@ -43,7 +44,7 @@ use crate::theme::{
     action_icon,
 };
 use crate::views::chat::avatar::render_bot_avatar;
-use crate::views::composer::{Composer, ComposerEvent, ComposerMessage, attached_text};
+use crate::views::composer::{Composer, ComposerEvent, ComposerMessage};
 use crate::views::team_feed::{FeedData, FeedHost, FeedState, render_feed};
 
 /// How often an open file rereads its team thread and its contents.
@@ -156,17 +157,7 @@ impl AppState {
             return;
         }
         let key = (space_id.to_owned(), path.to_owned());
-        if let Some(handle) = self.file_windows.get(&key).copied() {
-            if handle
-                .update(cx, |_, window, _| window.activate_window())
-                .is_ok()
-            {
-                return;
-            }
-            self.file_windows.remove(&key);
-        }
         let app_state = cx.entity();
-        let (space_id, path) = key.clone();
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
                 None,
@@ -176,22 +167,42 @@ impl AppState {
             window_min_size: Some(size(px(860.0), px(520.0))),
             app_id: Some(crate::macos_app::APP_BUNDLE_ID.to_owned()),
             titlebar: Some(gpui::TitlebarOptions {
-                title: Some(file_name(&path).to_owned().into()),
+                title: Some(file_name(path).to_owned().into()),
                 traffic_light_position: Some(TRAFFIC_LIGHTS_ORIGIN),
                 ..TitleBar::title_bar_options()
             }),
             ..TitleBar::window_options()
         };
-        let opened = cx.open_window(options, move |window, cx| {
-            let view = cx.new(|cx| FileWindow::new(app_state, space_id, path, kind, window, cx));
-            cx.new(|cx| Root::new(view, window, cx))
-        });
-        match opened {
-            Ok(handle) => {
-                self.file_windows.insert(key, handle.into());
+        // FileWindow reads AppState during construction. Open after the caller's mutable
+        // AppState update finishes, and coalesce requests for the same file in this turn.
+        cx.defer(move |cx| {
+            let previous = app_state.read(cx).file_windows.get(&key).copied();
+            if previous.is_some_and(|handle| {
+                handle
+                    .update(cx, |_, window, _| window.activate_window())
+                    .is_ok()
+            }) {
+                return;
             }
-            Err(err) => self.spaces.action_error = Some(format!("Could not open the file: {err}")),
-        }
+            let (space_id, path) = key.clone();
+            let state = app_state.clone();
+            let opened = cx.open_window(options, move |window, cx| {
+                let view = cx.new(|cx| FileWindow::new(state, space_id, path, kind, window, cx));
+                cx.new(|cx| Root::new(view, window, cx))
+            });
+            app_state.update(cx, |state, cx| {
+                match opened {
+                    Ok(handle) => {
+                        state.file_windows.insert(key, handle.into());
+                    }
+                    Err(err) => {
+                        state.file_windows.remove(&key);
+                        state.spaces.action_error = Some(format!("Could not open the file: {err}"));
+                    }
+                }
+                cx.notify();
+            });
+        });
     }
 
     /// A file no window edits: images, PDFs and audio open in the system's viewer; anything
@@ -330,7 +341,7 @@ pub struct FileWindow {
     focus: FocusHandle,
     window_handle: gpui::AnyWindowHandle,
     /// The server connection the window opened on.
-    connection: u64,
+    connection: Option<crate::state::ServerIdentity>,
     /// The user chose to close without saving, or the save before closing landed.
     close_confirmed: bool,
     /// Close the window once the pending save lands.
@@ -350,15 +361,19 @@ impl FileWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let connection = app_state.read(cx).server_identity();
+        let scope = app_state.read(cx).file_draft_scope(&space_id, &path);
         let composer = cx.new(|cx| {
-            Composer::new(
+            let mut composer = Composer::new(
                 app_state.clone(),
                 "file-composer",
                 "Ask the team, @ to tag…",
                 window,
                 cx,
             )
-            .hold_until_sent()
+            .hold_until_sent();
+            composer.set_draft_scope(scope, window, cx);
+            composer
         });
         let composer_sub = cx.subscribe(
             &composer,
@@ -389,7 +404,6 @@ impl FileWindow {
                 }
             }
         });
-        let connection = app_state.read(cx).connection_generation;
         Self::guard_close(window, cx);
         let key = (space_id.clone(), path.clone());
         let release = cx.on_release(move |this: &mut Self, cx: &mut App| {
@@ -434,7 +448,7 @@ impl FileWindow {
     /// The Space is gone from a loaded list, or the app now talks to another server.
     fn orphaned(&self, cx: &App) -> bool {
         let state = self.app_state.read(cx);
-        state.connection_generation != self.connection
+        state.server_identity() != self.connection
             || (state.spaces.loaded
                 && state.spaces.list_error.is_none()
                 && state.spaces.space(&self.space_id).is_none())
@@ -670,46 +684,58 @@ impl FileWindow {
         }
     }
 
-    /// A server on another machine gets the attached files first, then the message naming them.
+    /// Stage attachment bytes before handing delivery to the shared worker.
     fn send_composed(&mut self, message: ComposerMessage, cx: &mut Context<Self>) {
-        let remote = self.app_state.read(cx).server_is_remote();
-        if message.attachments.is_empty() || !remote {
-            self.send(message.into_text(), cx);
+        let request_id = message.request_id.clone();
+        if message.attachments.is_empty() {
+            self.send(message.into_text(), request_id, cx);
             return;
         }
-        let Some(api) = self.api(cx).filter(|_| !self.sending) else {
-            self.finish_composer(false, cx);
-            return;
-        };
-        self.sending = true;
-        self.error = None;
-        let files = message.attachment_paths();
-        spawn_api(
-            &self.app_state,
-            cx,
-            async move { api.upload(UploadTarget::Chat, files).await },
-            move |this, result, cx| {
-                this.sending = false;
-                match result {
-                    Ok(paths) => this.send(attached_text(&message.text, &paths), cx),
-                    Err(err) => {
-                        this.error =
-                            Some(format!("Could not send the attachments: {}", err.message));
-                        this.finish_composer(false, cx);
-                    }
-                }
-            },
-        );
-    }
-
-    fn send(&mut self, message: String, cx: &mut Context<Self>) {
         if self.design.dirty() {
             self.error = Some("Save your edits before sending them to the team.".into());
-            self.finish_composer(false, cx);
+            self.finish_composer(request_id, false, cx);
+            return;
+        }
+        if self.thread.conversation_id.is_empty() {
+            self.error = Some("The file chat is still loading. Try again.".into());
+            self.finish_composer(request_id, false, cx);
+            return;
+        }
+        let target = crate::client::source_drafts::DraftTarget::Space {
+            space_id: self.space_id.clone(),
+            path: self.path.clone(),
+            conversation: self.thread.conversation_id.clone(),
+            run_id: self.run_id(),
+            selection: self.file_message_request(String::new()).selection,
+        };
+        let composer = self.composer.clone();
+        let handle = self.window_handle;
+        self.app_state.update(cx, |state, cx| {
+            state.stage_attachment_draft(
+                message,
+                target,
+                move |_, ok, cx| {
+                    cx.defer(move |cx| {
+                        let _ = handle.update(cx, |_, window, cx| {
+                            composer.update(cx, |composer, cx| {
+                                composer.finish_send_for(&request_id, ok, window, cx)
+                            });
+                        });
+                    });
+                },
+                cx,
+            );
+        });
+    }
+
+    fn send(&mut self, message: String, request_id: String, cx: &mut Context<Self>) {
+        if self.design.dirty() {
+            self.error = Some("Save your edits before sending them to the team.".into());
+            self.finish_composer(request_id, false, cx);
             return;
         }
         let Some(api) = self.api(cx).filter(|_| !self.sending) else {
-            self.finish_composer(false, cx);
+            self.finish_composer(request_id, false, cx);
             return;
         };
         self.sending = true;
@@ -724,26 +750,28 @@ impl FileWindow {
                 api.space_file_message(&id, request, run_id.as_deref())
                     .await
             },
-            |this, result, cx| {
+            move |this, result, cx| {
                 this.sending = false;
                 let ok = result.is_ok();
                 match result {
                     Ok(_) => this.refresh(cx),
-                    Err(err) => this.error = Some(err.message),
+                    Err(err) => this.error = Some(format!("Could not send: {}", err.message)),
                 }
-                this.finish_composer(ok, cx);
+                this.finish_composer(request_id, ok, cx);
             },
         );
     }
 
     /// Tells the chat box whether its held message reached the server.
     /// Deferred, since a send can fail while the window is still handling the chat box's event.
-    fn finish_composer(&mut self, ok: bool, cx: &mut Context<Self>) {
+    fn finish_composer(&mut self, request_id: String, ok: bool, cx: &mut Context<Self>) {
         let composer = self.composer.clone();
         let handle = self.window_handle;
         cx.defer(move |cx| {
             let _ = handle.update(cx, |_, window, cx| {
-                composer.update(cx, |composer, cx| composer.finish_send(ok, window, cx));
+                composer.update(cx, |composer, cx| {
+                    composer.finish_send_for(&request_id, ok, window, cx)
+                });
             });
         });
     }
