@@ -108,16 +108,12 @@ impl TypedTool for UpdatePlanTool {
         crate::ActionScope::Conversation
     }
 
-    fn prompt_guide(&self) -> Option<&str> {
-        Some("When a request takes more than one action, first work out what it needs and call `update_plan` with 2 to 6 short action titles in the user's language (such as `Read the chat code`), the first one `in_progress`. As you work, call it again with the whole plan: mark a step `done` when it is finished and the next one `in_progress` before you start it, and add, drop or rename steps when the work changes. The user sees only the title of the step in progress as your status, so keep titles short and concrete. Skip the plan for a quick answer or a single step.")
-    }
-
     fn metadata(&self) -> ToolMetadata {
         ToolMetadata::builtin("update_plan", ToolCategory::Runtime)
     }
 
     fn description(&self) -> &str {
-        "Keep a short step plan for the current request. Send the whole plan every call: steps in order, each with a short action title in the user's language and a status (`pending`, `in_progress`, `done`), at most one `in_progress`. The user sees only the title of the step in progress as your status, never the plan."
+        "Keep a short step plan when a request takes more than one action; skip it for a quick answer or a single step. Send the whole plan every call: steps in order, each with a short action title in the user's language and a status (`pending`, `in_progress`, `done`), at most one `in_progress`. Mark a step `done` when it is finished and the next one `in_progress` before you start it, and add, drop or rename steps as the work changes. The user sees only the title of the step in progress as your status, never the plan."
     }
 
     async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Self::Output> {

@@ -164,10 +164,6 @@ impl TypedTool for MemoryTool {
         "memory"
     }
 
-    fn prompt_guide(&self) -> Option<&str> {
-        Some("Use `memory` to search distilled memory, past conversations, or inbox messages, and to self-manage your working rules and seat notes (`read_self`, `update_self_notes`, `update_self_rules`) as you learn workspace conventions or lessons.")
-    }
-
     fn metadata(&self) -> ToolMetadata {
         ToolMetadata::builtin("memory", ToolCategory::Registered)
     }
@@ -198,7 +194,8 @@ impl TypedTool for MemoryTool {
         "Find lessons from your own past conversations that you can apply in any chat (`search_experience`), \
          search long-term Memory/Observations (`search_memory`), search/read conversation history \
          (`search_history`, `read_history`, `get_history`), check your unread inbox (`inbox`), or \
-         read and update your own working rules and seat notes (`read_self`, `update_self_notes`, `update_self_rules`)."
+         read and update your own working rules and seat notes (`read_self`, `update_self_notes`, `update_self_rules`) \
+         as you learn workspace conventions or lessons."
     }
 
     async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Self::Output> {

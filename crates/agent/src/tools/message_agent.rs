@@ -81,17 +81,14 @@ impl TypedTool for MessageAgentTool {
         crate::ActionScope::Conversation
     }
 
-    fn prompt_guide(&self) -> Option<&str> {
-        Some("Coordinate bots via `message_agent` with clear scope and expected proof, then synthesize results into one clear answer.")
-    }
-
     fn metadata(&self) -> ToolMetadata {
         ToolMetadata::builtin("message_agent", ToolCategory::Agents).with_concurrency_safe(true)
     }
 
     fn description(&self) -> &str {
         "Send a structured message to a teammate (or `main`) in their inbox. \
-         Teammates wake up automatically, execute in their own workspace, and reply back when finished."
+         Teammates wake up automatically, execute in their own workspace, and reply back when finished. \
+         Give clear scope and expected proof, then combine the replies into one answer."
     }
 
     async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Self::Output> {

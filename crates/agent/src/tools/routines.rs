@@ -108,10 +108,6 @@ impl TypedTool for RoutinesTool {
         "routines"
     }
 
-    fn prompt_guide(&self) -> Option<&str> {
-        Some("Manage recurring scheduled routines and run history via `routines` (`list`, `get`, `list_runs`, `create`, `update`, `delete`).")
-    }
-
     fn metadata(&self) -> ToolMetadata {
         ToolMetadata::builtin("routines", ToolCategory::Registered)
     }

@@ -41,10 +41,6 @@ impl TypedTool for SkillSearchTool {
         "skill_search"
     }
 
-    fn prompt_guide(&self) -> Option<&str> {
-        Some("Search installed skills live with `skill_search` and load with `skill_load` before following one.")
-    }
-
     fn metadata(&self) -> ToolMetadata {
         ToolMetadata::builtin("skill_search", ToolCategory::Skills).with_concurrency_safe(true)
     }

@@ -156,10 +156,6 @@ impl TypedTool for TeamRoomTool {
         "team_room"
     }
 
-    fn prompt_guide(&self) -> Option<&str> {
-        Some("When a request needs several bots to think it through together (unclear scope, real trade-offs, or work that splits across areas), open a team room with `team_room` `open` instead of messaging bots one by one: you lead it, write the brief and the done criteria, and invite 2 to 5 bots whose skills fit. Each writes its own analysis, they critique each other, the room wakes you to `decide` the plan and split it into tasks with `depends_on`, the room starts the tasks, gets each one reviewed, and wakes you for blocked tasks and for the one final answer. A clear, small request needs no room. When a room wakes you, its input says what that step needs; follow it.")
-    }
-
     fn metadata(&self) -> ToolMetadata {
         ToolMetadata::builtin("team_room", ToolCategory::Agents)
     }
@@ -172,7 +168,9 @@ impl TypedTool for TeamRoomTool {
     }
 
     fn description(&self) -> &str {
-        "Work a request as a team: `open` a room (you lead) with the bots to invite; each writes its \
+        "Use it when a request needs several bots to think it through together (unclear scope, real \
+         trade-offs, or work that splits across areas) instead of messaging them one by one; a clear, \
+         small request needs no room. Work it as a team: `open` a room (you lead) with the bots to invite; each writes its \
          own analysis, they critique each other, you `decide` the plan and split it into tasks that \
          wait for each other, the server starts and reviews them, and you give one final answer. Bots \
          in a room `post` updates or questions, reviewers `review`, the lead may `continue_debate`, \

@@ -173,10 +173,6 @@ impl TypedTool for FileWriteTool {
         "write"
     }
 
-    fn prompt_guide(&self) -> Option<&str> {
-        Some("When no dedicated tool covers an authorized step, use `write` to create a small script in the current workspace and run it with `bash`. Pass URLs and other external inputs as data. Check the exit status and verify the output before using it.")
-    }
-
     fn metadata(&self) -> ToolMetadata {
         ToolMetadata::builtin("write", ToolCategory::Files)
     }

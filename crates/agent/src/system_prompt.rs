@@ -1,5 +1,3 @@
-use rushdino_providers::types::ToolDefinition;
-
 #[derive(Clone)]
 pub struct SkillEntry {
     pub name: String,
@@ -22,7 +20,6 @@ pub struct SystemPromptParams {
     pub agent_rules: Option<String>,
     pub self_notes: Option<String>,
     pub assigned_skills: Option<String>,
-    pub tool_defs: Vec<ToolDefinition>,
     /// The guides the turn's tools bring (`SessionToolContext::active_prompt_guides`).
     pub tool_guides: Vec<String>,
     pub skills: Vec<SkillEntry>,
@@ -47,36 +44,23 @@ fn build_core_rules_section() -> Vec<String> {
     ]
 }
 
-/// The tool index and each tool's own guide ([`crate::tool_contract::Tool::prompt_guide`], in
-/// tool-name order). Expects `tools` sorted by name (caller's responsibility). Names no tool.
-fn build_tooling_section(tools: &[ToolDefinition], guides: &[String]) -> Vec<String> {
-    if tools.is_empty() {
+/// The guides the turn's tools bring ([`crate::tool_contract::Tool::prompt_guide`], in tool-name
+/// order). Names no tool: the tool schemas already list them.
+fn build_tooling_section(guides: &[String]) -> Vec<String> {
+    let guides: Vec<String> = guides
+        .iter()
+        .map(|guide| guide.trim())
+        .filter(|guide| !guide.is_empty())
+        .map(str::to_owned)
+        .collect();
+    if guides.is_empty() {
         return vec![];
     }
-    let mut lines = vec![
-        "## Tooling".to_owned(),
-        format!(
-            "Tool name index: {}",
-            tools
-                .iter()
-                .map(|tool| tool.name.as_str())
-                .collect::<Vec<_>>()
-                .join(", ")
-        ),
-    ];
-    lines.extend(
-        guides
-            .iter()
-            .map(|guide| guide.trim())
-            .filter(|guide| !guide.is_empty())
-            .map(str::to_owned),
-    );
-    lines.push(OPERATOR_ADMIN_NOTE.to_owned());
+    let mut lines = vec!["## Tooling".to_owned()];
+    lines.extend(guides);
     lines.push(String::new());
     lines
 }
-
-const OPERATOR_ADMIN_NOTE: &str = "Main in operator chat may create or update bots via `team_tasks` (`create_agent`, `update_agent`); deleting bots, installing/removing skills, editing host config or credentials, and invoking `rushdino` admin CLI commands are operator-only actions in the RushDino app (agents never authenticate to HTTP APIs or invoke `rushdino` admin subcommands).";
 
 fn build_agents_section(agents: &[AgentEntry]) -> Vec<String> {
     if agents.is_empty() {
@@ -142,11 +126,8 @@ fn push_optional_section(lines: &mut Vec<String>, title: Option<&str>, body: Opt
 /// Builds a single flat, deterministic system prompt from live configuration, tools, skills, peer
 /// bots, workspace path, guidance, and pinned instructions.
 pub fn build_system_prompt(params: SystemPromptParams) -> String {
-    let mut sorted_tools = params.tool_defs;
-    sorted_tools.sort_by(|a, b| a.name.cmp(&b.name));
-
     let mut lines = build_core_rules_section();
-    lines.extend(build_tooling_section(&sorted_tools, &params.tool_guides));
+    lines.extend(build_tooling_section(&params.tool_guides));
 
     push_optional_section(&mut lines, None, Some(&params.agent_prompt));
     push_optional_section(

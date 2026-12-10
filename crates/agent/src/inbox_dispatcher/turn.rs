@@ -184,8 +184,11 @@ impl InboxDispatcher {
                 .join("\n\n")
         });
 
-        let tool_defs = scoped_ctx.active_definitions();
-        let prompt_skills = if tool_defs.iter().any(|t| t.name == "skill_search") {
+        let prompt_skills = if scoped_ctx
+            .active_definitions()
+            .iter()
+            .any(|t| t.name == "skill_search")
+        {
             Vec::new()
         } else {
             resolve_skills_for_prompt(self.turn.skill_manager.as_ref()).await
@@ -196,11 +199,10 @@ impl InboxDispatcher {
             &self.turn.config.system_prompt,
             &agent_workspace,
             prompt_skills,
-            tool_defs,
+            scoped_ctx.active_prompt_guides(),
             Some(&template),
             &peers,
         );
-        params.tool_guides = scoped_ctx.active_prompt_guides();
         params.self_notes = self_notes;
         params.assigned_skills = assigned_skills;
         if !agent_guidance.trim().is_empty() {

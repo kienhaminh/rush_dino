@@ -139,10 +139,6 @@ impl TypedTool for ChannelRolesTool {
         "channel_roles"
     }
 
-    fn prompt_guide(&self) -> Option<&str> {
-        Some("When the operator asks to change who leads an outside channel, a seat's role, or a person's role there, use `channel_roles` (Main in operator chat only).")
-    }
-
     fn metadata(&self) -> ToolMetadata {
         ToolMetadata::server_core("channel_roles", ToolCategory::Messaging)
     }

@@ -52,7 +52,7 @@ fn system_text(request: &Value) -> String {
 }
 
 #[tokio::test]
-async fn main_turns_send_the_basic_tools_and_point_at_the_cli() {
+async fn main_turns_send_the_basic_tools() {
     let captured: Captured = Arc::default();
     let mock = serve(
         Router::new()
@@ -145,8 +145,8 @@ async fn main_turns_send_the_basic_tools_and_point_at_the_cli() {
     }
     let system = system_text(&request);
     assert!(
-        system.contains("team_tasks") && system.contains("operator-only"),
-        "{system}"
+        !system.contains("Tool name index") && !system.contains("operator-only"),
+        "the tool schemas list the tools and the server refuses operator-only actions: {system}"
     );
     assert!(!system.contains("Use tool_search"), "{system}");
 

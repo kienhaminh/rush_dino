@@ -60,16 +60,12 @@ impl TypedTool for SendUserTool {
         crate::ActionScope::Conversation
     }
 
-    fn prompt_guide(&self) -> Option<&str> {
-        Some("Use `send_user` whenever the user should hear from you while you work (acknowledgements, progress, blockers). Give your answer either with `send_user` and `final: true`, which ends your turn, or as your closing text, never both. Plain text alongside tool calls is internal.")
-    }
-
     fn metadata(&self) -> ToolMetadata {
         ToolMetadata::builtin("send_user", ToolCategory::Messaging)
     }
 
     fn description(&self) -> &str {
-        "Send text directly to the user in the active conversation: a brief acknowledgement, a meaningful progress update or blocker, or your answer. For Telegram photos and videos, use channel_send with media and an optional caption. Set `final: true` on a text answer to end your turn after it is sent."
+        "Send text directly to the user in the active conversation: a brief acknowledgement, a meaningful progress update or blocker, or your answer. For Telegram photos and videos, use channel_send with media and an optional caption. Set `final: true` on a text answer to end your turn after it is sent. Give your answer either this way or as your closing text, never both; plain text alongside tool calls stays internal."
     }
 
     async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Self::Output> {

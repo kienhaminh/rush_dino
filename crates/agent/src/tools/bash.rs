@@ -194,7 +194,7 @@ impl TypedTool for ShellExecTool {
 
     fn description(&self) -> &str {
         "Execute a bash command and return its output (exit status, stdout, stderr). \
-         Run your own scripts with an installed interpreter, or use shell commands for tests, git, builds, and system tasks. \
+         Run your own scripts with an installed interpreter (when no dedicated tool covers a step, write a small one in the workspace and pass URLs and other outside inputs to it as data), or use shell commands for tests, git, builds, and system tasks. \
          The command starts in the workspace and runs under runtime guardrails. It runs to \
          completion and its process group is killed when it ends: start servers and watchers \
          with the `background_process` tool (`action: \"start\"`), never with `&` or `nohup`."
