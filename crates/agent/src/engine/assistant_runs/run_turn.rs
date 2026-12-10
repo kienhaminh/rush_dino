@@ -185,6 +185,8 @@ impl AgentEngine {
         };
         let tool_context = ToolExecutionContext {
             operator_messages: Arc::new(std::sync::RwLock::new(operator_messages)),
+            source_reads: Default::default(),
+            tool_call_id: None,
             action_request: matches!(origin, AdmissionOrigin::DirectOperator)
                 .then(|| Arc::from(user_input)),
             generated_channel_images: None,

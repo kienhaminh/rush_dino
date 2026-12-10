@@ -92,6 +92,22 @@ pub struct SpaceResult {
     pub conversation_id: Option<String>,
     pub conversation_title: Option<String>,
     pub created_at: String,
+    /// Immutable delivered files, absent on older path-only Results.
+    pub manifest: Option<Vec<ResultFile>>,
+    pub sources: Option<Vec<String>>,
+    pub knowledge_reads: Option<serde_json::Value>,
+    pub skill_reads: Option<serde_json::Value>,
+    pub run_id: Option<String>,
+    pub operation_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ResultFile {
+    pub path: String,
+    pub source_id: String,
+    pub sha256: String,
+    pub size: u64,
 }
 
 #[derive(Debug, Clone)]
@@ -123,6 +139,7 @@ pub struct Presence {
 pub struct FileMessageRequest {
     pub path: String,
     pub message: String,
+    pub request_id: Option<String>,
     /// What the operator has selected in the file's editor (a frame, a bar range, a paragraph).
     pub selection: Option<String>,
     #[schemars(skip)]
@@ -225,7 +242,7 @@ impl SpaceStore {
 
     /// The Space's folder, checked again on every use: a folder moved or swapped since it was
     /// added never serves files or runs a turn.
-    fn folder(&self, space: &Space) -> Result<PathBuf> {
+    pub(super) fn folder(&self, space: &Space) -> Result<PathBuf> {
         if space.managed {
             let id = Uuid::parse_str(&space.id)
                 .map_err(|_| AppError::Validation("invalid managed Space id".into()))?;
@@ -284,9 +301,10 @@ impl SpaceStore {
     }
 
     pub(crate) async fn id_for_folder(&self, folder: &Path) -> Result<String> {
-        let path = folder.canonicalize()?;
+        // Mission admission already pinned a canonical path. Looking it up verbatim
+        // keeps its identity when the folder is offline or later becomes a symlink.
         sqlx::query_scalar("SELECT id FROM spaces WHERE path = ?1")
-            .bind(path.to_string_lossy().as_ref())
+            .bind(folder.to_string_lossy().as_ref())
             .fetch_optional(self.pool.as_ref())
             .await?
             .ok_or_else(|| {
@@ -521,6 +539,21 @@ impl SpaceStore {
             files::write_file(&folder, raw_path, content, expected_modified_at, writer).await?;
         self.record_edit(id, &entry.path, editor).await?;
         self.with_editor(id, entry).await
+    }
+
+    pub(crate) async fn write_cas(
+        &self,
+        id: &str,
+        path: &str,
+        content: String,
+        expected_revision: Option<&str>,
+        editor: &str,
+    ) -> Result<(TreeEntry, String)> {
+        let (_, folder) = self.space_and_folder(id).await?;
+        let (entry, digest) =
+            files::write_cas(&folder, path, content, expected_revision.map(str::to_owned)).await?;
+        self.record_edit(id, &entry.path, editor).await?;
+        Ok((self.with_editor(id, entry).await?, digest))
     }
 
     pub(crate) async fn create_folder(
@@ -799,6 +832,11 @@ impl SpaceStore {
         id: &str,
         payload: FileMessageRequest,
     ) -> Result<Value> {
+        if let Some(request_id) = &payload.request_id {
+            if request_id.trim().is_empty() || request_id.len() > 256 {
+                return Err(AppError::Validation("invalid requestId".into()));
+            }
+        }
         let message = require_turn_message(&payload.message)?;
         let file = self.open_row(id, &payload.path).await?;
         let (space, folder) = self.space_and_folder(id).await?;
@@ -811,10 +849,23 @@ impl SpaceStore {
             message,
         );
         let turn = match payload.steering {
-            Some(steering) => FileTurn::Steer(steering),
+            Some(mut steering) => {
+                if let Some(request_id) = payload.request_id {
+                    if steering
+                        .request_id
+                        .as_ref()
+                        .is_some_and(|id| id != &request_id)
+                    {
+                        return Err(AppError::Validation("conflicting requestId values".into()));
+                    }
+                    steering.request_id = Some(request_id);
+                }
+                FileTurn::Steer(steering)
+            }
             None => FileTurn::Start {
                 folder,
                 space_id: file.space_id.clone(),
+                request_id: payload.request_id,
             },
         };
         let outcome = submit_or_steer_turn(
@@ -847,16 +898,30 @@ impl SpaceStore {
 
     /// The Space's Results, newest first.
     pub(crate) async fn results(&self, id: &str) -> Result<Vec<SpaceResult>> {
+        self.matching_results(id, None, None).await
+    }
+
+    pub(crate) async fn matching_results(
+        &self,
+        id: &str,
+        conversation: Option<&str>,
+        result_id: Option<&str>,
+    ) -> Result<Vec<SpaceResult>> {
         self.get(id).await?;
         let rows = sqlx::query(
             "SELECT r.id, r.space_id, r.title, r.path, r.url, r.summary, r.bot_id, \
-             r.conversation_id, r.created_at, b.display_name AS bot_name, c.title AS conversation_title \
+             r.conversation_id, r.created_at, b.display_name AS bot_name, c.title AS conversation_title, \
+             receipt.manifest_json, receipt.sources_json, receipt.knowledge_reads_json, receipt.skill_reads_json, receipt.run_id, receipt.operation_id \
              FROM space_results r \
+             LEFT JOIN context_result_receipts receipt ON receipt.result_id = r.id \
              LEFT JOIN bots b ON b.id = r.bot_id \
              LEFT JOIN conversations c ON c.id = r.conversation_id \
-             WHERE r.space_id = ?1 ORDER BY r.created_at DESC, r.id ASC",
+             WHERE r.space_id = ?1 AND (?2 IS NULL OR r.conversation_id = ?2) \
+             AND (?3 IS NULL OR r.id = ?3) ORDER BY r.created_at DESC, r.id ASC",
         )
         .bind(id)
+        .bind(conversation)
+        .bind(result_id)
         .fetch_all(self.pool.as_ref())
         .await?;
         rows.iter()
@@ -883,6 +948,28 @@ impl SpaceStore {
                     conversation_id: row.try_get("conversation_id")?,
                     conversation_title: row.try_get("conversation_title")?,
                     created_at: row.try_get("created_at")?,
+                    manifest: row
+                        .try_get::<Option<String>, _>("manifest_json")?
+                        .map(|s| serde_json::from_str(&s))
+                        .transpose()
+                        .map_err(|e| AppError::Agent(e.to_string()))?,
+                    sources: row
+                        .try_get::<Option<String>, _>("sources_json")?
+                        .map(|s| serde_json::from_str(&s))
+                        .transpose()
+                        .map_err(|e| AppError::Agent(e.to_string()))?,
+                    knowledge_reads: row
+                        .try_get::<Option<String>, _>("knowledge_reads_json")?
+                        .map(|s| serde_json::from_str(&s))
+                        .transpose()
+                        .map_err(|e| AppError::Agent(e.to_string()))?,
+                    skill_reads: row
+                        .try_get::<Option<String>, _>("skill_reads_json")?
+                        .map(|s| serde_json::from_str(&s))
+                        .transpose()
+                        .map_err(|e| AppError::Agent(e.to_string()))?,
+                    run_id: row.try_get("run_id")?,
+                    operation_id: row.try_get("operation_id")?,
                 })
             })
             .collect()
@@ -890,6 +977,7 @@ impl SpaceStore {
 
     /// Lists something the bots made as a Result of the Space. A path must name an existing
     /// entry; a URL must be http(s).
+    #[cfg(test)]
     pub(crate) async fn save_result(&self, id: &str, input: NewResult) -> Result<SpaceResult> {
         let (_, folder) = self.space_and_folder(id).await?;
         let title = input.title.trim();
@@ -957,6 +1045,187 @@ impl SpaceStore {
             .await?
             .into_iter()
             .find(|result| result.id == result_id)
+            .ok_or_else(|| AppError::Agent("the Result was not saved".into()))
+    }
+
+    /// Publish an immutable group of files and the run's observed source revisions atomically.
+    pub(crate) async fn publish_result(
+        &self,
+        id: &str,
+        input: NewResult,
+        paths: Vec<String>,
+        operation_id: &str,
+        run_id: Option<&str>,
+        evidence: rushdino_agent::RunEvidence,
+    ) -> Result<SpaceResult> {
+        use sha2::{Digest, Sha256};
+        use tokio::io::AsyncReadExt;
+
+        if operation_id.trim().is_empty()
+            || operation_id.len() > 200
+            || (paths.is_empty() && input.url.is_none())
+            || paths.len() > 100
+        {
+            return Err(AppError::Validation(
+                "a Result needs an operation ID and a URL or up to 100 files".into(),
+            ));
+        }
+        if input.title.trim().is_empty()
+            || input.title.chars().count() > 200
+            || input.summary.chars().count() > 4000
+        {
+            return Err(AppError::Validation(
+                "invalid Result title or summary".into(),
+            ));
+        }
+        if let Some(url) = &input.url {
+            if url.len() > 2048
+                || !url::Url::parse(url)
+                    .ok()
+                    .is_some_and(|u| matches!(u.scheme(), "http" | "https") && u.host().is_some())
+            {
+                return Err(AppError::Validation(
+                    "a Result link must be an http(s) URL of at most 2048 characters".into(),
+                ));
+            }
+        }
+        let conversation = input
+            .conversation_id
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| AppError::Validation("a snapshot requires a conversation".into()))?;
+        let mut paths = paths
+            .into_iter()
+            .map(|p| files::clean_path(&p))
+            .collect::<Result<Vec<_>>>()?;
+        paths.sort();
+        if paths.windows(2).any(|pair| pair[0] == pair[1]) {
+            return Err(AppError::Validation("duplicate Result path".into()));
+        }
+        // Check a committed receipt before touching the working folder: a disconnected client
+        // can recover its delivery even if the files or linked folder have since moved.
+        let request_hash = hex::encode(Sha256::digest(
+            serde_json::to_vec(&(
+                id,
+                input.title.trim(),
+                input.summary.trim(),
+                &input.path,
+                &input.url,
+                &input.bot_id,
+                conversation,
+                &paths,
+            ))
+            .map_err(|e| AppError::Agent(e.to_string()))?,
+        ));
+        if let Some(row) = sqlx::query(
+            "SELECT result_id, request_hash FROM context_result_receipts WHERE operation_id = ?",
+        )
+        .bind(operation_id)
+        .fetch_optional(self.pool.as_ref())
+        .await?
+        {
+            let old_hash: String = row.try_get("request_hash")?;
+            let result_id: String = row.try_get("result_id")?;
+            if old_hash != request_hash {
+                return Err(AppError::Conflict(
+                    "operation ID reused with different Result".into(),
+                ));
+            }
+            return self
+                .matching_results(id, Some(conversation), Some(&result_id))
+                .await?
+                .into_iter()
+                .next()
+                .ok_or_else(|| AppError::NotFound("Result".into()));
+        }
+        let folder = if paths.is_empty() {
+            None
+        } else {
+            Some(self.space_and_folder(id).await?.1)
+        };
+        let primary_path = input.path.clone().or_else(|| paths.first().cloned());
+        // The staged bytes are temporary disk files; only chunks are held in memory.
+        let staged = if let Some(folder) = folder {
+            files::stage_snapshot(&folder, paths, crate::context_hub::SOURCE_MAX).await?
+        } else {
+            Vec::new()
+        };
+        let mut connection = self.pool.acquire().await?;
+        let publication: Result<String> = async {
+            let mut tx = sqlx::Connection::begin_with(&mut *connection, "BEGIN IMMEDIATE").await?;
+            if let Some(row) = sqlx::query(
+                "SELECT result_id, request_hash FROM context_result_receipts WHERE operation_id = ?",
+            )
+            .bind(operation_id)
+            .fetch_optional(&mut *tx)
+            .await?
+            {
+                let old_hash: String = row.try_get("request_hash")?;
+                let result_id: String = row.try_get("result_id")?;
+                if old_hash != request_hash {
+                    return Err(AppError::Conflict(
+                        "operation ID reused with different Result".into(),
+                    ));
+                }
+                tx.commit().await?;
+                return Ok(result_id);
+            }
+            let result_id = Uuid::new_v4().to_string();
+            let mut manifest = Vec::new();
+            for (path, temp, digest, size) in staged {
+                let mut temp = tokio::fs::File::from_std(temp);
+                let source_id = hex::encode(Sha256::digest(Uuid::new_v4().as_bytes()));
+                let name = Path::new(&path)
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .ok_or_else(|| AppError::Validation("invalid filename".into()))?;
+                sqlx::query("INSERT INTO context_hub_sources (id, conversation_id, name, size, sha256, written, ready, updated_at) VALUES (?, ?, ?, ?, ?, ?, 1, unixepoch())")
+                    .bind(&source_id).bind(conversation).bind(name).bind(size as i64).bind(&digest).bind(size as i64).execute(&mut *tx).await?;
+                let mut offset = 0u64;
+                let mut chunk = vec![0; crate::context_hub::PIECE_MAX];
+                while offset < size {
+                    let length = ((size - offset) as usize).min(chunk.len());
+                    temp.read_exact(&mut chunk[..length]).await?;
+                    sqlx::query(
+                        "INSERT INTO context_hub_pieces (source_id, offset, bytes) VALUES (?, ?, ?)",
+                    )
+                    .bind(&source_id)
+                    .bind(offset as i64)
+                    .bind(&chunk[..length])
+                    .execute(&mut *tx)
+                    .await?;
+                    offset += length as u64;
+                }
+                manifest.push(ResultFile {
+                    path,
+                    source_id,
+                    sha256: digest,
+                    size,
+                });
+            }
+            sqlx::query("INSERT INTO space_results (id, space_id, title, path, url, summary, bot_id, conversation_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
+                .bind(&result_id).bind(id).bind(input.title.trim()).bind(&primary_path).bind(&input.url).bind(input.summary.trim()).bind(&input.bot_id).bind(conversation).bind(now_iso()).execute(&mut *tx).await?;
+            sqlx::query("INSERT INTO context_result_receipts (result_id, operation_id, request_hash, run_id, manifest_json, sources_json, knowledge_reads_json, skill_reads_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+                .bind(&result_id).bind(operation_id).bind(request_hash).bind(run_id)
+                .bind(serde_json::to_string(&manifest).map_err(|e| AppError::Agent(e.to_string()))?)
+                .bind(serde_json::to_string(&evidence.sources).map_err(|e| AppError::Agent(e.to_string()))?)
+                .bind(serde_json::to_string(&evidence.knowledge_reads).map_err(|e| AppError::Agent(e.to_string()))?)
+                .bind(serde_json::to_string(&evidence.skill_reads).map_err(|e| AppError::Agent(e.to_string()))?).execute(&mut *tx).await?;
+            tx.commit().await?;
+            Ok(result_id)
+        }
+        .await;
+        // SQLite may implicitly roll back on SQLITE_FULL or IOERR. Discard the
+        // handle on database errors so the driver's stale savepoint depth cannot poison retries.
+        if matches!(&publication, Err(AppError::Db(_))) {
+            connection.close_on_drop();
+        }
+        drop(connection);
+        let result_id = publication?;
+        self.matching_results(id, Some(conversation), Some(&result_id))
+            .await?
+            .into_iter()
+            .next()
             .ok_or_else(|| AppError::Agent("the Result was not saved".into()))
     }
 
@@ -1096,3 +1365,7 @@ pub(crate) fn file_prompt(
 #[cfg(test)]
 #[path = "store_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "result_tests.rs"]
+mod result_tests;

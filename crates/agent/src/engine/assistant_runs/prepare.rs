@@ -121,6 +121,36 @@ impl AgentEngine {
         let mut prior_history = prior_res?;
         prior_history.extend(other_channel?);
         let mut system_message = system_res?;
+        let hub_timing = rushdino_common::timing::Stage::new("context_hub", "prepare");
+        let handoff = crate::context_handoff::snapshot_with_receipt(
+            &self.pool,
+            &format!("run:{run_id}"),
+            "main",
+            Some(conversation_id),
+            mission_id,
+            match origin {
+                AdmissionOrigin::ChannelMessage(receipt) => Some(receipt.to_string()),
+                _ => None,
+            }
+            .as_deref(),
+        )
+        .await?;
+        if !handoff.is_empty() {
+            let mut data = Message::new(format!("handoff:{run_id}"), Role::User, handoff);
+            data.is_ephemeral = Some(true);
+            prior_history.push(data);
+        }
+        system_message.content.push_str(
+            &crate::context_policy::for_turn(
+                &self.pool,
+                run_id,
+                "main",
+                conversation_id,
+                mission_id,
+            )
+            .await?,
+        );
+        hub_timing.finish();
         if let (AdmissionOrigin::ChannelMessage(receipt), Some(channel_id)) = (
             origin,
             crate::channel_turn::channel_of_conversation(conversation_id),

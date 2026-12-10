@@ -22,6 +22,8 @@ mod codex_images;
 mod codex_oauth;
 mod config_service;
 mod config_store;
+mod context_admin;
+pub mod context_hub;
 mod conversation_updates;
 mod devices;
 mod dream_schedule;
@@ -34,6 +36,8 @@ mod input_guard;
 pub mod input_request_gate;
 #[cfg(not(feature = "test-support"))]
 mod input_request_gate;
+mod knowledge;
+mod knowledge_bundle;
 mod local_cli;
 mod mcp_connectors;
 mod mcp_manager;

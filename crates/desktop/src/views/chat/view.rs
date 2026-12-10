@@ -45,6 +45,7 @@ pub struct ChatView {
     app_state: Entity<AppState>,
     search_input: Entity<InputState>,
     composer: Entity<Composer>,
+    window_handle: gpui::AnyWindowHandle,
     pub(crate) transcript_list: ListState,
     pub(crate) transcript_rows: Arc<Vec<TranscriptRow>>,
     pub(crate) transcript_row_keys: Vec<String>,
@@ -89,19 +90,25 @@ impl ChatView {
     pub fn new(app_state: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let search_input = cx.new(|cx| InputState::new(window, cx).placeholder("Search bots…"));
         let composer = cx.new(|cx| {
-            Composer::new(
+            let mut composer = Composer::new(
                 app_state.clone(),
                 "chat-composer",
                 "Message Dino…",
                 window,
                 cx,
-            )
+            );
+            composer.set_draft_scope(app_state.read(cx).chat_draft_scope(), window, cx);
+            composer
         });
 
         let last_conversation_id = app_state.read(cx).active_conversation_id.clone();
         let last_message_count = app_state.read(cx).messages.len();
 
-        let state_sub = cx.observe(&app_state, |this, state, cx| {
+        let state_sub = cx.observe_in(&app_state, window, |this, state, window, cx| {
+            let scope = state.read(cx).chat_draft_scope();
+            this.composer.update(cx, |composer, cx| {
+                composer.set_draft_scope(scope, window, cx)
+            });
             this.on_app_state_changed(&state, cx);
         });
 
@@ -145,6 +152,7 @@ impl ChatView {
             app_state,
             search_input,
             composer,
+            window_handle: window.window_handle(),
             transcript_list,
             transcript_rows: Arc::new(Vec::new()),
             transcript_row_keys: Vec::new(),
@@ -464,16 +472,30 @@ impl ChatView {
         cx.notify();
     }
 
-    /// A server on another machine gets the attached files first, then the message naming them.
+    /// Upload attachments before sending the message that references them.
     fn send_composed(&mut self, message: ComposerMessage, cx: &mut Context<Self>) {
-        if message.attachments.is_empty() || !self.app_state.read(cx).server_is_remote() {
+        if message.attachments.is_empty() {
             self.send_text(message.into_text(), cx);
             return;
         }
         self.follow_tail = true;
-        let files = message.attachment_paths();
+        let request_id = message.request_id.clone();
+        let composer = self.composer.clone();
+        let handle = self.window_handle;
         self.app_state.update(cx, |state, cx| {
-            state.send_message_with_files(message.text, files, cx)
+            state.send_message_with_files(
+                message,
+                move |_, ok, cx| {
+                    cx.defer(move |cx| {
+                        let _ = handle.update(cx, |_, window, cx| {
+                            composer.update(cx, |composer, cx| {
+                                composer.finish_send_for(&request_id, ok, window, cx)
+                            });
+                        });
+                    });
+                },
+                cx,
+            )
         });
         self.scroll_to_bottom(cx);
     }

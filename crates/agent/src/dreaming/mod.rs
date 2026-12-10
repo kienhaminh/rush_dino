@@ -13,6 +13,7 @@ pub(crate) mod idle_gate;
 pub mod judge;
 pub mod measure;
 mod private_pins;
+pub mod promotion;
 pub mod records;
 pub mod research;
 pub(crate) mod routing;

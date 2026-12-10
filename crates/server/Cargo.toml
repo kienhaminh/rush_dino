@@ -44,6 +44,8 @@ futures.workspace = true
 flate2 = "1"
 serde.workspace = true
 serde_json.workspace = true
+serde_yaml = "0.9"
+zip = { version = "2.6.1", default-features = false, features = ["flate2", "deflate-flate2"] }
 sqlx.workspace = true
 sysinfo = { version = "0.38.2", default-features = false, features = ["system", "disk"] }
 tokio.workspace = true

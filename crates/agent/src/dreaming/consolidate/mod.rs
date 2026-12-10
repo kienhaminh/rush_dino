@@ -100,6 +100,7 @@ pub(super) struct Plan {
     pub(super) cases: Vec<(String, String, String, bool, String, String)>,
     /// Operations written, toward the dream's bound.
     pub(super) operations: usize,
+    promotions: Vec<DerivedRecord>,
     /// Tokens spent on comprehension tests.
     pub tokens: u64,
     retry_upserts: Vec<(String, String)>,
@@ -515,6 +516,7 @@ impl Consolidator<'_> {
         plan: &mut Plan,
     ) -> Checked<()> {
         match proposed.op.as_str() {
+            "promote" => self.propose_promotion(proposed, labels, known, plan).await,
             "add" => self.add(proposed, labels, known, plan).await,
             "rephrase" => self.rephrase(proposed, labels, known, plan).await,
             "merge" => self.merge(proposed, labels, known, plan).await,
@@ -528,6 +530,40 @@ impl Consolidator<'_> {
             "flag_conflict" => self.flag_conflict(proposed, labels, known, plan),
             other => Err(Stop::Drop(format!("{other} is not an operation"))),
         }
+    }
+
+    async fn propose_promotion(
+        &self,
+        proposed: &Proposed,
+        labels: &Labels<'_>,
+        known: &[DerivedRecord],
+        plan: &mut Plan,
+    ) -> Checked<()> {
+        let record = proposed
+            .record
+            .as_deref()
+            .and_then(|label| labels.records.get(label))
+            .and_then(|id| known.iter().find(|record| &record.id == id))
+            .ok_or_else(|| Stop::Drop("promotion must name a visible Memory".into()))?;
+        if record.kind != "memory"
+            || record.status != "active"
+            || record.version < 1
+            || !record
+                .memory_scope
+                .strip_prefix("project:")
+                .is_some_and(|id| !id.is_empty())
+            || record.evidence.is_empty()
+        {
+            return Err(Stop::Drop(
+                "promotion requires active evidence-backed Space Memory".into(),
+            ));
+        }
+        if plan.promotions.iter().any(|item| item.id == record.id) {
+            return Ok(());
+        }
+        plan.promotions.push(record.clone());
+        plan.operations += 1;
+        Ok(())
     }
 
     pub(super) fn change(&self, operation: &str, status: &str) -> DreamChange {
@@ -672,6 +708,9 @@ impl Consolidator<'_> {
             .bind(key)
             .execute(&mut *tx)
             .await?;
+        }
+        for record in &plan.promotions {
+            super::promotion::insert_proposal(&mut tx, self.dream_id, record).await?;
         }
         for record in &plan.records {
             records::insert_record(&mut tx, record).await?;

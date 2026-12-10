@@ -54,6 +54,8 @@ request snapshot owned by its trace span, fetched only on demand; it does not
 reconstruct historical model input from the current conversation or workspace.
 Rules: [SQLite pool](features/operations.md#sqlite-pool), [Tracing](features/desktop-app.md#tracing).
 
+A Space folder owns working documents. SQLite retains immutable source bytes, Result receipts, Knowledge revisions, access decisions and handoffs. A real trigger freezes the recipient’s applicable policies, Knowledge release and handoff revisions before the first model call. Publishing context for another bot writes these records without starting a turn. [Context Hub](features/spaces.md#context-hub)
+
 ### Models
 
 Main resolves its default model and agent runtime configuration through one fallible

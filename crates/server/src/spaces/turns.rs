@@ -15,7 +15,11 @@ use crate::{
 /// A fresh turn (`prompt`, pinned to `folder`, recalling the Space `space_id`'s memory) or, with
 /// `steering`, a message for a running one.
 pub(crate) enum FileTurn {
-    Start { folder: PathBuf, space_id: String },
+    Start {
+        folder: PathBuf,
+        space_id: String,
+        request_id: Option<String>,
+    },
     Steer(SteeringInput),
 }
 
@@ -43,7 +47,7 @@ pub(crate) async fn submit_or_steer_turn(
     operator_source: String,
     turn: FileTurn,
 ) -> Result<FileTurnOutcome> {
-    let (folder, space_id) = match turn {
+    let (folder, space_id, request_id) = match turn {
         FileTurn::Steer(steering) => {
             let target = runtime.agent_runtime().get_run(&steering.run_id).await?;
             if target.conversation_id.as_deref() != Some(conversation_id) {
@@ -67,7 +71,11 @@ pub(crate) async fn submit_or_steer_turn(
                 steered: true,
             });
         }
-        FileTurn::Start { folder, space_id } => (folder, space_id),
+        FileTurn::Start {
+            folder,
+            space_id,
+            request_id,
+        } => (folder, space_id, request_id),
     };
     let pool = runtime.pool();
     let pool = pool.as_ref();
@@ -77,7 +85,7 @@ pub(crate) async fn submit_or_steer_turn(
     let run = start_http_run_in_with_source(
         runtime,
         operator_id,
-        None,
+        request_id,
         StartRunInput {
             message: prompt,
             conversation_id: Some(conversation_id.to_owned()),

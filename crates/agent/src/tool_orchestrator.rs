@@ -29,13 +29,14 @@ pub(crate) struct ExecutionOutcome {
 }
 
 pub(crate) async fn execute_invocation(
-    invocation: ToolInvocation,
+    mut invocation: ToolInvocation,
     registry: Arc<ToolRegistry>,
     base_taint: TaintLevel,
     event_tx: Option<mpsc::Sender<StreamingEvent>>,
     observer: Option<ToolCallObserver>,
     redactor: Option<Arc<rushdino_security::SecretRedactor>>,
 ) -> ExecutionOutcome {
+    invocation.context.tool_call_id = Some(invocation.call_id.clone());
     if let Err(error) = crate::runtime::check_active_execution(Some(&invocation.context)).await {
         return ExecutionOutcome {
             invocation,

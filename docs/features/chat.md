@@ -47,6 +47,12 @@ Why: reading the whole transcript on every change grows with the conversation, a
 
 Related: [Harness](tools-and-commands.md#harness), [Workspace](desktop-app.md#workspace), [Fast local chat](../architecture.md#fast-local-chat).
 
+### Context Hub attachments
+
+Desktop file attachments belong to the conversation where they were sent. The server stores immutable byte pieces and their metadata in SQLite. The scoped revision ID incorporates the conversation, filename and content digest. A changed file with the same name gets a new ID. Completed sources survive server restarts. An unfinished upload expires after 24 hours of inactivity when a later upload starts.
+
+The bot reads a revision with `context_source`. It returns bounded byte ranges as UTF-8 or base64, the SHA-256 checksum, a link and the next byte offset. Direct reads check the conversation. Delegated reads check the server's root chat and run. A channel bot can read an explicitly granted revision while processing a message in its assigned channel. Revoking the grant or removing its seat ends that access. Background turns have no attachment access. The run associates successful reads with its final answer, including answers delivered with `send_user`. The saved result links to the original as `rushdino://source/<revision-id>`.
+
 ## Code
 
 | Path | Holds |

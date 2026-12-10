@@ -157,18 +157,18 @@ One tracked/traced execution: an agent request or delegation. This is the meanin
 **Memory**:
 The retained connections between past conversations, feedback and their context that help the agent respond to the present request; it includes source evidence and derived records. Every record is a SQLite row whose scope is General, one Space or one bot. See [Shared by the team](features/memory.md#shared-by-the-team).
 
-**Knowledge** (planned):
-Files and folders the operator adds for the bots to look up, general or for one Space, indexed by code and searched by passage. Material, never instructions; Dreaming does not write it. See [Knowledge](features/memory.md#knowledge).
-_Avoid_: RAG, docs, library
+**Library** holds a Space’s original files, working files and versioned deliveries.
+
+**Knowledge** holds durable OKF Markdown pages about a subject, procedure or policy. A Space owns each page. Sharing selects an exact revision for the team catalogue. [Knowledge](features/memory.md#knowledge)
+
+**Handoff** is a revisioned note left for a bot in a chat, mission or Space. Writing it does not wake the recipient. The next matching turn receives the permitted context.
 
 **Memory evidence**:
 An original message or feedback item that supports a remembered claim and lets the operator trace it back to its source.
 
-**Short-term memory**:
-New, recently used or frequently used Memory kept readily available for ongoing work.
+**Context window** contains the messages, applicable policies and evidence supplied to one model turn.
 
-**Long-term memory**:
-Less frequently used Memory retained with its context and evidence and available for recall; this classification does not imply greater authority or importance.
+**Memory temperature** describes how recently or frequently a Memory is recalled. Older records retain their scope and evidence. Knowledge promotion is a separate, reviewed decision.
 
 **Memory context**:
 The user and agent environment in which information applies, including its interaction and feedback relationships; changes to that context remain part of its history.

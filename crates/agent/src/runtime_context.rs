@@ -30,6 +30,10 @@ pub struct ToolExecutionContext {
     pub actor_id: String,
     /// Trusted messages admitted to this run; never inherited by delegated turns.
     pub operator_messages: Arc<RwLock<Vec<OperatorMessage>>>,
+    /// Successful source reads by this run, also shared with the local CLI tool bridge.
+    pub source_reads: crate::source_reads::SourceReads,
+    /// Current invocation, set by the tool dispatcher. Identifies a replay within a run.
+    pub tool_call_id: Option<String>,
     /// Current request as presented to this turn, captured before any model output. It is
     /// evidence for reviewing an action, never proof of the sender's identity or authority.
     pub action_request: Option<Arc<str>>,
