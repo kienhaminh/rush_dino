@@ -1,7 +1,5 @@
 use rushdino_common::{AppError, Result};
 
-use crate::agent_manager::AgentTemplate;
-
 /// Temperaments handed out when nobody chose one. The `avatar` skill defines what each looks like.
 pub const DEFAULT_TEMPERAMENTS: [&str; 10] = [
     "eager",
@@ -16,33 +14,16 @@ pub const DEFAULT_TEMPERAMENTS: [&str; 10] = [
     "stern",
 ];
 
-/// Checks a definition's tools and skills (ADR 0045): a tool the live configuration disables
-/// or a skill that is unavailable is refused.
-/// Other tool names are dropped when the agent runs, so they are not refused here.
+/// Refuse unavailable configured skills.
 pub fn validate_capabilities(
-    registry: &crate::tool_registry::ToolRegistry,
     skills: &crate::skill_manager::SkillManager,
-    tools: Option<&str>,
     configured_skills: Option<&str>,
 ) -> Result<()> {
-    let names = |list: Option<&str>| {
-        list.unwrap_or_default()
-            .split(',')
-            .map(str::trim)
-            .filter(|name| !name.is_empty())
-            .map(str::to_owned)
-            .collect::<Vec<_>>()
-    };
-    if let Some(name) = names(tools)
-        .into_iter()
-        .find(|name| registry.is_disabled(name))
-    {
-        return Err(AppError::Validation(format!(
-            "tool is unavailable to teammates: {name}"
-        )));
-    }
-    if let Some(name) = names(configured_skills)
-        .into_iter()
+    if let Some(name) = configured_skills
+        .unwrap_or_default()
+        .split(',')
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
         .find(|name| skills.is_disabled(name) || skills.load(name).is_err())
     {
         return Err(AppError::Validation(format!(
@@ -119,29 +100,7 @@ pub fn normalize_agent_name(raw: &str) -> String {
         .join("-")
 }
 
-/// Resolves a bot's optional `tools` allowlist: non-empty input sets it, an empty/whitespace
-/// string clears any prior restriction back to `None` (full tools), and `None` keeps `existing`.
-pub fn resolve_configured_tools(requested: Option<&str>, existing: Option<&str>) -> Option<String> {
-    match requested {
-        Some(raw) => {
-            let trimmed = raw.trim();
-            (!trimmed.is_empty()).then(|| trimmed.to_owned())
-        }
-        None => existing
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_owned),
-    }
-}
-
-/// True when this teammate can work local files or structured data.
-pub fn teammate_is_data_capable(template: &AgentTemplate) -> bool {
-    let trimmed = template.tools.as_deref().map(str::trim).unwrap_or("");
-    if trimmed.is_empty() {
-        return true;
-    }
-    trimmed
-        .split(',')
-        .map(str::trim)
-        .any(|tool| matches!(tool, "read" | "write" | "edit" | "bash" | "glob" | "grep"))
+/// All bots can work with local files and structured data.
+pub fn teammate_is_data_capable(_template: &crate::agent_manager::AgentTemplate) -> bool {
+    true
 }

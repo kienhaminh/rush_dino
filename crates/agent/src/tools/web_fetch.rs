@@ -16,7 +16,7 @@ use rushdino_providers::{
 };
 use rushdino_security::validation::{validate_and_resolve_url_async, ValidationError};
 
-use crate::tool_contract::{ToolAvailability, ToolCategory, ToolContext, ToolMetadata, TypedTool};
+use crate::tool_contract::{ToolCategory, ToolContext, ToolMetadata, TypedTool};
 
 const DEFAULT_MAX_CHARS: usize = 50_000;
 const DEFAULT_MAX_RESPONSE_BYTES: usize = 2_000_000;
@@ -79,13 +79,12 @@ impl TypedTool for WebFetchTool {
         "web_fetch"
     }
 
+    fn action_scope(&self, _args: &serde_json::Value) -> crate::ActionScope {
+        crate::ActionScope::Conversation
+    }
+
     fn metadata(&self) -> ToolMetadata {
-        ToolMetadata::builtin(
-            "web_fetch",
-            ToolCategory::Web,
-            ToolAvailability::FullWorkspace,
-        )
-        .with_concurrency_safe(true)
+        ToolMetadata::builtin("web_fetch", ToolCategory::Web).with_concurrency_safe(true)
     }
 
     fn description(&self) -> &str {
@@ -102,12 +101,19 @@ impl TypedTool for WebFetchTool {
             .min(self.max_chars);
 
         let mut current_url_str = args.url.clone();
+        // A public link supplied in a group must stay on the public network at every hop.
+        let from_channel = crate::channel_turn::channel_of_context(ctx).is_some();
+        let allowed_hosts: &[String] = if from_channel {
+            &[]
+        } else {
+            &self.allowed_external_hosts
+        };
         let mut hops = 0usize;
         const MAX_REDIRECTS: usize = 3;
 
         let mut res = loop {
             let (url, resolved_addrs) =
-                validate_and_resolve_url_async(&current_url_str, &self.allowed_external_hosts)
+                validate_and_resolve_url_async(&current_url_str, allowed_hosts)
                     .await
                     .map_err(|e: ValidationError| {
                         AppError::Validation(format!("web_fetch URL blocked: {e}"))
@@ -221,7 +227,11 @@ impl TypedTool for WebFetchTool {
         } else if content_type.contains("text/html") {
             let scoped = extract_main_content(&extracted);
             let plain = strip_html(&scoped);
-            let provider = ctx.turn_provider.clone().or_else(|| self.provider.clone());
+            let provider = ctx
+                .turn_provider
+                .clone()
+                .or_else(|| self.provider.clone())
+                .filter(|provider| !(from_channel && provider.is_cli_headless()));
             extracted = if let Some(provider) = provider {
                 match extract_with_llm(&provider, url_str, &plain, ctx).await {
                     Ok(summary) => summary,

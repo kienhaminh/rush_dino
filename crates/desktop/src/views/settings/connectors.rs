@@ -1,6 +1,6 @@
 //! Settings › Connectors: the operator's MCP servers (`GET /api/mcp/status`), ready-made ones
-//! to add (`GET /api/mcp/presets`), signing in to them in the browser, and which bots besides
-//! Main may use them. A sign-in comes back to a loopback address on this computer, and the
+//! to add (`GET /api/mcp/presets`) and signing in to them in the browser.
+//! A sign-in comes back to a loopback address on this computer, and the
 //! desktop passes it on to the server, which may run elsewhere.
 
 use std::time::Duration;
@@ -20,7 +20,6 @@ use serde_json::{Value, json};
 use tokio::sync::oneshot;
 
 use crate::client::{ApiClient, ApiError, loopback_redirect::LoopbackRedirect};
-use crate::models::AgentSummary;
 use crate::state::{NavSection, SettingsSectionKind};
 use crate::theme::{
     RushTheme, TYPE_MICRO, action_icon, destructive_button, field_area, field_control_sm,
@@ -35,7 +34,6 @@ use super::{SettingsView, count_noun};
 pub const CONNECTORS_REFRESH: Duration = Duration::from_secs(10);
 /// How long the browser has to come back from a sign-in.
 const SIGN_IN_TIMEOUT: Duration = Duration::from_secs(10 * 60);
-const MAIN_BOT: &str = "main";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ConnectorState {
@@ -76,22 +74,11 @@ pub struct Connector {
     pub oauth: bool,
     pub signed_in: bool,
     pub scopes: Vec<String>,
-    /// Bots besides Main that may use it; `None`: every bot.
-    pub bots: Option<Vec<String>>,
 }
 
 impl Connector {
     pub fn tools_label(&self) -> String {
         count_noun(self.tool_count as usize, "tool", "tools")
-    }
-
-    /// Whether bot `bot` may use it.
-    pub fn open_to(&self, bot: &str) -> bool {
-        bot == MAIN_BOT
-            || self
-                .bots
-                .as_ref()
-                .is_none_or(|bots| bots.iter().any(|b| b == bot))
     }
 }
 
@@ -167,10 +154,6 @@ pub fn parse_connectors(value: &Value) -> Result<Vec<Connector>, String> {
                     .and_then(Value::as_bool)
                     .unwrap_or(false),
                 scopes: strings(item.get("scopes")),
-                bots: item
-                    .get("bots")
-                    .filter(|bots| bots.is_array())
-                    .map(|bots| strings(Some(bots))),
             }
         })
         .collect())
@@ -216,27 +199,6 @@ pub fn display_name(connector: &Connector, presets: &[Preset]) -> String {
         .unwrap_or_else(|| connector.name.clone())
 }
 
-/// Who may use a connector: "Main only", "Main and Writer", "Main and 3 bots", "Every bot".
-pub fn audience_label(bots: Option<&[String]>, agents: &[AgentSummary]) -> String {
-    match bots {
-        None => "Every bot".to_owned(),
-        Some([]) => "Main only".to_owned(),
-        Some([bot]) => {
-            let name = agents
-                .iter()
-                .find(|a| a.id == *bot)
-                .map_or(bot.as_str(), |a| a.name.as_str());
-            format!("Main and {name}")
-        }
-        Some(bots) => format!("Main and {} bots", bots.len()),
-    }
-}
-
-/// Bots besides Main, in the order the server lists them.
-fn other_bots(agents: &[AgentSummary]) -> Vec<&AgentSummary> {
-    agents.iter().filter(|a| a.id != MAIN_BOT).collect()
-}
-
 /// The connector's OAuth client is asked for.
 pub struct ClientForm {
     pub connector: String,
@@ -254,7 +216,6 @@ pub struct ConnectorsState {
     pub signing_in: Option<String>,
     sign_in_cancel: Option<oneshot::Sender<()>>,
     pub client_form: Option<ClientForm>,
-    pub bots_open: Option<String>,
     pub confirm_remove: Option<String>,
     pub custom_open: bool,
     pub custom_oauth: bool,
@@ -274,7 +235,6 @@ impl ConnectorsState {
             signing_in: None,
             sign_in_cancel: None,
             client_form: None,
-            bots_open: None,
             confirm_remove: None,
             custom_open: false,
             custom_oauth: false,
@@ -298,7 +258,6 @@ impl ConnectorsState {
         self.busy = false;
         self.feedback = None;
         self.client_form = None;
-        self.bots_open = None;
         self.confirm_remove = None;
         self.custom_open = false;
     }
@@ -646,29 +605,6 @@ impl SettingsView {
             |_, _| {},
         );
     }
-
-    fn set_connector_bot(&mut self, name: String, bot: String, on: bool, cx: &mut Context<Self>) {
-        let agents = self.app_state.read(cx).agents.clone();
-        let Some(connector) = self.connectors.connector(&name) else {
-            return;
-        };
-        let mut bots: Vec<String> = match &connector.bots {
-            Some(bots) => bots.clone(),
-            None => other_bots(&agents).iter().map(|a| a.id.clone()).collect(),
-        };
-        bots.retain(|b| *b != bot);
-        if on {
-            bots.push(bot);
-        }
-        self.connector_action(
-            cx,
-            Method::PATCH,
-            format!("/api/mcp/servers/{}", segment(&name)),
-            json!({ "bots": bots }),
-            None,
-            |_, _| {},
-        );
-    }
 }
 
 pub fn render_connectors_section(
@@ -715,15 +651,9 @@ fn render_connector_list(
             rush,
         )],
         Some(Ok(list)) => {
-            let agents = view.app_state.read(cx).agents.clone();
             let mut rows = Vec::new();
             for (idx, connector) in list.iter().enumerate() {
-                rows.push(render_connector_row(
-                    view, idx, connector, &agents, rush, cx,
-                ));
-                if view.connectors.bots_open.as_deref() == Some(connector.name.as_str()) {
-                    rows.extend(render_bot_rows(view, idx, connector, &agents, rush, cx));
-                }
+                rows.push(render_connector_row(view, idx, connector, rush, cx));
                 if view
                     .connectors
                     .client_form
@@ -740,7 +670,7 @@ fn render_connector_list(
     settings_group(
         None,
         None,
-        Some("A connector reaches Main and only the bots you turn on for it."),
+        Some("Connected tools are available to every bot."),
         rows,
         rush,
     )
@@ -751,7 +681,6 @@ fn render_connector_row(
     view: &SettingsView,
     idx: usize,
     connector: &Connector,
-    agents: &[AgentSummary],
     rush: &RushTheme,
     cx: &mut Context<SettingsView>,
 ) -> AnyElement {
@@ -804,16 +733,6 @@ fn render_connector_row(
                     .into_any_element(),
             );
         }
-        let target = name.clone();
-        trailing.push(
-            action_icon(("connector-bots", idx), KitIcon::Users, "Choose bots")
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    let open = this.connectors.bots_open.as_deref() == Some(target.as_str());
-                    this.connectors.bots_open = (!open).then(|| target.clone());
-                    cx.notify();
-                }))
-                .into_any_element(),
-        );
         if connector.oauth && connector.signed_in {
             let target = name.clone();
             trailing.push(
@@ -832,7 +751,6 @@ fn render_connector_row(
                 "Remove connector",
             )
             .on_click(cx.listener(move |this, _, _, cx| {
-                this.connectors.bots_open = None;
                 this.connectors.confirm_remove = Some(target.clone());
                 cx.notify();
             }))
@@ -851,12 +769,8 @@ fn render_connector_row(
         match &connector.state {
             ConnectorState::Error(message) if !message.trim().is_empty() => message.clone(),
             ConnectorState::SignInRequired(_) => "Sign in to use it.".to_owned(),
-            ConnectorState::Connected => format!(
-                "{} · {}",
-                connector.tools_label(),
-                audience_label(connector.bots.as_deref(), agents)
-            ),
-            _ => audience_label(connector.bots.as_deref(), agents),
+            ConnectorState::Connected => connector.tools_label(),
+            _ => String::new(),
         }
     };
     settings_row(
@@ -868,59 +782,11 @@ fn render_connector_row(
             false,
             rush,
         )),
-        Some(detail),
+        (!detail.is_empty()).then_some(detail),
         trailing,
         rush,
     )
     .into_any_element()
-}
-
-fn render_bot_rows(
-    view: &SettingsView,
-    idx: usize,
-    connector: &Connector,
-    agents: &[AgentSummary],
-    rush: &RushTheme,
-    cx: &mut Context<SettingsView>,
-) -> Vec<AnyElement> {
-    let busy = view.connectors.busy;
-    let mut rows = vec![
-        settings_row(
-            "Main",
-            None,
-            Some("Main can always use it.".to_owned()),
-            [Switch::new(("connector-bot-main", idx))
-                .checked(true)
-                .small()
-                .color(rush.accent)
-                .disabled(true)
-                .into_any_element()],
-            rush,
-        )
-        .into_any_element(),
-    ];
-    for (bot_idx, agent) in other_bots(agents).into_iter().enumerate() {
-        let (name, bot) = (connector.name.clone(), agent.id.clone());
-        rows.push(
-            settings_row(
-                agent.name.clone(),
-                None,
-                None,
-                [Switch::new(("connector-bot", idx * 1000 + bot_idx))
-                    .checked(connector.open_to(&agent.id))
-                    .small()
-                    .color(rush.accent)
-                    .disabled(busy)
-                    .on_change(cx.listener(move |this, checked: &bool, _, cx| {
-                        this.set_connector_bot(name.clone(), bot.clone(), *checked, cx);
-                    }))
-                    .into_any_element()],
-                rush,
-            )
-            .into_any_element(),
-        );
-    }
-    rows
 }
 
 fn render_client_form(

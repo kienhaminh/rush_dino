@@ -358,7 +358,7 @@ async fn agent_caller_assign_propagates_mission_and_context() {
 }
 
 #[test]
-fn teammates_default_to_unrestricted_tools_and_empty_string_clears_custom_list() {
+fn legacy_tool_assignments_are_ignored() {
     let dir = temp_dir();
     let manager = AgentManager::new(dir.clone());
 
@@ -375,40 +375,20 @@ fn teammates_default_to_unrestricted_tools_and_empty_string_clears_custom_list()
     assert_eq!(default_bot.tools, None);
     assert!(teammate_is_data_capable(&default_bot));
 
-    let restricted = persist_teammate(
+    let mut legacy = default_bot;
+    legacy.tools = Some("__no_tools__".to_owned());
+    manager.save(&legacy).unwrap();
+    assert!(teammate_is_data_capable(&legacy));
+    let saved = persist_teammate(
         &manager,
         PersistTeammateInput {
             name: "full-bot".to_owned(),
-            tools: Some("read, bash".to_owned()),
             ..PersistTeammateInput::default()
         },
     )
     .unwrap();
-    assert_eq!(restricted.tools.as_deref(), Some("read, bash"));
-
-    let cleared = persist_teammate(
-        &manager,
-        PersistTeammateInput {
-            name: "full-bot".to_owned(),
-            tools: Some("   ".to_owned()),
-            ..PersistTeammateInput::default()
-        },
-    )
-    .unwrap();
-    assert_eq!(cleared.tools, None);
-    assert!(teammate_is_data_capable(&cleared));
-
-    let disabled = persist_teammate(
-        &manager,
-        PersistTeammateInput {
-            name: "mute-bot".to_owned(),
-            tools: Some("__no_tools__".to_owned()),
-            ..PersistTeammateInput::default()
-        },
-    )
-    .unwrap();
-    assert_eq!(disabled.tools.as_deref(), Some("__no_tools__"));
-    assert!(!teammate_is_data_capable(&disabled));
+    assert_eq!(saved.tools, None);
+    assert!(teammate_is_data_capable(&saved));
 
     let _ = std::fs::remove_dir_all(&dir);
 }

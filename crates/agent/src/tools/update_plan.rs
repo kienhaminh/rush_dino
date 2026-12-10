@@ -9,7 +9,7 @@ use sqlx::SqlitePool;
 
 use crate::{
     runtime::{store::RunStore, RunPlanStep, RunPlanStepStatus},
-    tool_contract::{ToolAvailability, ToolCategory, ToolContext, ToolMetadata, TypedTool},
+    tool_contract::{ToolCategory, ToolContext, ToolMetadata, TypedTool},
 };
 
 /// Most steps a plan may hold.
@@ -104,12 +104,12 @@ impl TypedTool for UpdatePlanTool {
         "update_plan"
     }
 
+    fn action_scope(&self, _args: &serde_json::Value) -> crate::ActionScope {
+        crate::ActionScope::Conversation
+    }
+
     fn metadata(&self) -> ToolMetadata {
-        ToolMetadata::builtin(
-            "update_plan",
-            ToolCategory::Runtime,
-            ToolAvailability::BaseBot,
-        )
+        ToolMetadata::builtin("update_plan", ToolCategory::Runtime)
     }
 
     fn description(&self) -> &str {

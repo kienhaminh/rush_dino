@@ -1,5 +1,5 @@
 //! Declarative tool contract (Layer 1): typed argument/output schemas (`schemars`),
-//! source & availability metadata, explicit `ToolContext`, and dynamic dispatch trait.
+//! source metadata, explicit `ToolContext`, and dynamic dispatch trait.
 
 use std::{
     any::TypeId,
@@ -102,23 +102,11 @@ impl ToolCategory {
     }
 }
 
-/// Controls which bots receive a tool by default.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ToolAvailability {
-    /// Always available to Main and every peer bot unless `__no_tools__` or disabled.
-    BaseBot,
-    /// Available to Main and unrestricted bots, or when explicitly named on restricted teammates.
-    FullWorkspace,
-    /// Dynamic external tool (MCP) offered according to the active MCP configuration.
-    Contextual,
-}
-
 /// Declarative metadata advertised by every registered tool.
 #[derive(Debug, Clone)]
 pub struct ToolMetadata {
     pub name: Cow<'static, str>,
     pub category: ToolCategory,
-    pub availability: ToolAvailability,
     pub source: ToolSource,
     pub max_calls_per_turn: Option<usize>,
     pub concurrency_safe: bool,
@@ -126,15 +114,10 @@ pub struct ToolMetadata {
 }
 
 impl ToolMetadata {
-    pub fn builtin(
-        name: impl Into<Cow<'static, str>>,
-        category: ToolCategory,
-        availability: ToolAvailability,
-    ) -> Self {
+    pub fn builtin(name: impl Into<Cow<'static, str>>, category: ToolCategory) -> Self {
         Self {
             name: name.into(),
             category,
-            availability,
             source: ToolSource::BuiltIn,
             max_calls_per_turn: None,
             concurrency_safe: false,
@@ -146,7 +129,6 @@ impl ToolMetadata {
         Self {
             name: name.into(),
             category,
-            availability: ToolAvailability::BaseBot,
             source: ToolSource::ServerCore,
             max_calls_per_turn: None,
             concurrency_safe: false,
@@ -158,7 +140,6 @@ impl ToolMetadata {
         Self {
             name: name.into(),
             category: ToolCategory::Registered,
-            availability: ToolAvailability::Contextual,
             source: ToolSource::Mcp(server.into()),
             max_calls_per_turn: None,
             concurrency_safe: false,
@@ -191,6 +172,14 @@ pub struct ToolInvocation {
     pub context: ToolContext,
 }
 
+/// Data and effects reachable by this specific call. Conversation-scoped handlers enforce
+/// their own resource binding, e.g. the current Telegram destination or a public URL.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ActionScope {
+    Conversation,
+    Workspace,
+}
+
 /// Object-safe tool contract held in [`crate::tool_registry::ToolRegistry`].
 #[async_trait]
 pub trait Tool: Send + Sync {
@@ -198,11 +187,14 @@ pub trait Tool: Send + Sync {
     fn description(&self) -> &str;
     fn parameters(&self) -> Value;
 
+    fn action_scope(&self, _args: &Value) -> ActionScope {
+        ActionScope::Workspace
+    }
+
     fn metadata(&self) -> ToolMetadata {
         ToolMetadata {
             name: Cow::Owned(self.name().to_owned()),
             category: ToolCategory::Registered,
-            availability: ToolAvailability::Contextual,
             source: ToolSource::BuiltIn,
             max_calls_per_turn: self.max_calls_per_turn(),
             concurrency_safe: self.concurrency_safe(),
@@ -214,12 +206,6 @@ pub trait Tool: Send + Sync {
     /// loop (one user turn). `None` means unlimited.
     fn max_calls_per_turn(&self) -> Option<usize> {
         None
-    }
-
-    /// Whether bot `bot` may have this tool at all, whatever its tool list says. Main always
-    /// may; an operator's connector can leave other bots out.
-    fn open_to(&self, _bot: &str) -> bool {
-        true
     }
 
     /// Only reads, so it may run alongside other such calls from the same
@@ -295,6 +281,10 @@ pub trait TypedTool: Send + Sync {
     fn description(&self) -> &str;
     fn metadata(&self) -> ToolMetadata;
 
+    fn action_scope(&self, _args: &Value) -> ActionScope {
+        ActionScope::Workspace
+    }
+
     fn concurrency_safe_for_args(&self, _args: &Value) -> bool {
         self.metadata().concurrency_safe
     }
@@ -318,6 +308,10 @@ impl<T: TypedTool> Tool for T {
 
     fn metadata(&self) -> ToolMetadata {
         TypedTool::metadata(self)
+    }
+
+    fn action_scope(&self, args: &Value) -> ActionScope {
+        TypedTool::action_scope(self, args)
     }
 
     fn max_calls_per_turn(&self) -> Option<usize> {
@@ -502,8 +496,7 @@ mod tests {
         }
 
         fn metadata(&self) -> ToolMetadata {
-            ToolMetadata::builtin("echo", ToolCategory::Registered, ToolAvailability::BaseBot)
-                .with_concurrency_safe(true)
+            ToolMetadata::builtin("echo", ToolCategory::Registered).with_concurrency_safe(true)
         }
 
         async fn call(&self, _ctx: &ToolContext, args: Self::Args) -> Result<Self::Output> {

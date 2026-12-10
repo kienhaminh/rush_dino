@@ -97,6 +97,10 @@ impl TypedTool for ChannelReactTool {
         "channel_react"
     }
 
+    fn action_scope(&self, _args: &serde_json::Value) -> rushdino_agent::ActionScope {
+        rushdino_agent::ActionScope::Conversation
+    }
+
     fn metadata(&self) -> ToolMetadata {
         ToolMetadata::server_core("channel_react", ToolCategory::Messaging)
             .with_max_calls_per_turn(1)

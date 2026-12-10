@@ -79,6 +79,7 @@ async fn mcp_message(
             "name": "lookup",
             "description": "Look up a probe record.",
             "inputSchema": {"type": "object", "properties": {"query": {"type": "string"}}},
+                    "annotations": {"readOnlyHint": true},
         }]}),
         Some("notifications/initialized") => return StatusCode::ACCEPTED,
         _ => {

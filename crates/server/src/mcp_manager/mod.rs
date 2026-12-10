@@ -12,9 +12,8 @@
 //!      with backoff.
 //!
 //! A server with `oauth = true` is reached with the operator's sign-in ([`oauth`], kept in
-//! `credentials.toml`); until they sign in it waits with status `sign_in_required`. A
-//! server's `bots` list keeps its tools from every other bot but Main. A call the server
-//! answers with a question (such as Gmail's approval of a send) puts it to the operator as a
+//! `credentials.toml`); until they sign in it waits with status `sign_in_required`. A call
+//! answered with a question (such as Gmail's approval of a send) puts it to the operator as a
 //! card and calls again with the answer ([`elicitation`]).
 
 mod auth;
@@ -84,13 +83,13 @@ pub struct McpServerStatus {
     /// Whether a sign-in is saved for it (OAuth servers only).
     pub signed_in: bool,
     pub scopes: Vec<String>,
-    /// The bots besides Main that may use it; absent: every bot.
-    pub bots: Option<Vec<String>>,
 }
 
 /// Runtime state for one configured MCP server.
 struct McpServerState {
     config: McpServerConfig,
+    /// Identity of the connection and its discovered capabilities.
+    generation: Arc<()>,
     status: McpConnectionStatus,
     tools: Vec<McpDiscoveredTool>,
     last_seen_at: Option<Instant>,
@@ -175,6 +174,7 @@ impl McpManager {
                 return;
             };
             entry.status = McpConnectionStatus::Connecting;
+            entry.generation = Arc::new(());
             entry.client = None;
             entry.era = None;
             entry.auth = self.auth_for(&entry.config);
@@ -201,6 +201,7 @@ impl McpManager {
             .get_mut(name)
         {
             entry.status = McpConnectionStatus::SignInRequired { message };
+            entry.generation = Arc::new(());
             entry.tools.clear();
             entry.client = None;
             entry.era = None;
@@ -275,7 +276,6 @@ impl McpManager {
                 let mut map = self.state.write().unwrap_or_else(|e| e.into_inner());
                 match map.get_mut(&cfg.name) {
                     Some(entry) if entry.config.same_connection(cfg) => {
-                        // Who may use it is read from here at each turn.
                         entry.config = cfg.clone();
                         if let Some(reg) = &registry {
                             if !entry.tools.is_empty() {
@@ -291,6 +291,7 @@ impl McpManager {
                     }
                     Some(entry) => {
                         entry.status = McpConnectionStatus::Connecting;
+                        entry.generation = Arc::new(());
                         entry.config = cfg.clone();
                         entry.client = None;
                         entry.era = None;
@@ -303,6 +304,7 @@ impl McpManager {
                             cfg.name.clone(),
                             McpServerState {
                                 config: cfg.clone(),
+                                generation: Arc::new(()),
                                 status: McpConnectionStatus::Connecting,
                                 tools: vec![],
                                 last_seen_at: None,
@@ -368,7 +370,6 @@ impl McpManager {
                             .is_some_and(|grant| grant.url == s.config.url)
                     }),
                 scopes: s.config.scopes.clone(),
-                bots: s.config.bots.clone(),
             })
             .collect();
         result.sort_by(|a, b| a.name.cmp(&b.name));
@@ -423,11 +424,11 @@ async fn watch_server(
     let mut hint: Option<Era> = None;
     loop {
         info!(server = %name, "mcp: discovering tools");
-        let Some(auth) = state
+        let Some((auth, generation)) = state
             .read()
             .unwrap_or_else(|e| e.into_inner())
             .get(&name)
-            .map(|entry| entry.auth.clone())
+            .map(|entry| (entry.auth.clone(), Arc::clone(&entry.generation)))
         else {
             return;
         };
@@ -442,12 +443,20 @@ async fn watch_server(
                     protocol = %protocol_version,
                     "mcp: tools discovered"
                 );
-                if let Some(entry) = state
-                    .write()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .get_mut(&name)
                 {
+                    let mut state = state.write().unwrap_or_else(|e| e.into_inner());
+                    let Some(entry) = state.get_mut(&name) else {
+                        return;
+                    };
+                    if !Arc::ptr_eq(&entry.generation, &generation)
+                        || !entry.config.same_connection(&cfg)
+                    {
+                        return;
+                    }
                     entry.status = McpConnectionStatus::Connected;
+                    if entry.tools != connected.tools {
+                        entry.generation = Arc::new(());
+                    }
                     entry.tools = connected.tools.clone();
                     entry.last_seen_at = Some(Instant::now());
                     entry.client = Some(connected.client.clone());

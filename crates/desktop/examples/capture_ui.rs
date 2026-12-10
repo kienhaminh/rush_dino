@@ -3818,7 +3818,6 @@ fn fixture_agent(
         description: description.to_owned(),
         system_prompt: format!("You are {name}."),
         rules: None,
-        tools: None,
         inbox_enabled: true,
         data_capable: false,
         claim_tags: None,

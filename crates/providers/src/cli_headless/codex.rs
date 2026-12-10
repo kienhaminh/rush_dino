@@ -68,9 +68,25 @@ pub(super) async fn stream(
 fn sandbox_args(sandbox: &CliSandbox, scratch: &Path) -> Vec<OsString> {
     let mut args: Vec<OsString> = Vec::new();
     match sandbox {
-        CliSandbox::ReadOnly => {
+        CliSandbox::ChannelRestricted | CliSandbox::ReadOnly => {
             args.extend(["--sandbox".into(), "read-only".into(), "--cd".into()]);
             args.push(scratch.into());
+            if *sandbox == CliSandbox::ChannelRestricted {
+                args.push("--ignore-user-config".into());
+                for feature in [
+                    "shell_tool",
+                    "unified_exec",
+                    "view_image",
+                    "apps",
+                    "plugins",
+                    "hooks",
+                    "computer_use",
+                    "browser_use",
+                    "multi_agent",
+                ] {
+                    args.extend(["--disable".into(), feature.into()]);
+                }
+            }
         }
         CliSandbox::WorkspaceWrite { root } => {
             args.extend(["--sandbox".into(), "workspace-write".into(), "--cd".into()]);

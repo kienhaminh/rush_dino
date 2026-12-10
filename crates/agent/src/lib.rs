@@ -1,3 +1,5 @@
+pub mod action_origin;
+mod action_review;
 mod agent_loops;
 pub mod agent_manager;
 pub mod agent_message_store;
@@ -120,7 +122,7 @@ pub use system_broker::{
     ShellLaunch, SystemBroker, UserInputBroker,
 };
 pub use tool_contract::{
-    IntoToolOutput, JsonOutput, Tool, ToolAvailability, ToolCategory, ToolContext, ToolInvocation,
+    ActionScope, IntoToolOutput, JsonOutput, Tool, ToolCategory, ToolContext, ToolInvocation,
     ToolMetadata, ToolSource, TypedTool,
 };
 pub use tool_registry::{ToolContributor, ToolRegistry};

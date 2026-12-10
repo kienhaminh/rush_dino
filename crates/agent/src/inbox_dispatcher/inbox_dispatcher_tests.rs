@@ -303,6 +303,12 @@ async fn poll_once_retains_multi_turn_history_across_inbox_messages() {
     fs::create_dir_all(&temp_dir).unwrap();
     seed_agent(&pool, &temp_dir, "writer", true).await;
 
+    // Legacy explicit lists and the sentinel must not restrict actual turns.
+    sqlx::query("UPDATE bots SET tools = 'read' WHERE id = 'writer'")
+        .execute(pool.as_ref())
+        .await
+        .unwrap();
+
     let captured = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
     let captured_srv = captured.clone();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -341,7 +347,19 @@ async fn poll_once_retains_multi_turn_history_across_inbox_messages() {
     )));
     let store = Arc::new(AgentMessageStore::new(pool.clone()));
     let registry = Arc::new(ToolRegistry::new());
-    let session_ctx = Arc::new(SessionToolContext::new(vec![]));
+    let states = Arc::new(crate::file_state::FileStateStore::default());
+    registry.insert(Arc::new(crate::tools::file_read::FileReadTool::new(
+        temp_dir.clone(),
+        states.clone(),
+    )));
+    registry.insert(Arc::new(crate::tools::file_write::FileWriteTool::new(
+        temp_dir.clone(),
+        states,
+    )));
+    let session_ctx = Arc::new(SessionToolContext::with_external(
+        registry.enabled_tools(),
+        registry.clone(),
+    ));
     let dispatcher = InboxDispatcher::new(
         turn_ctx(
             &pool,
@@ -370,6 +388,12 @@ async fn poll_once_retains_multi_turn_history_across_inbox_messages() {
         .unwrap();
     dispatcher.poll_once().await.unwrap();
 
+    sqlx::query("UPDATE bots SET tools = '__no_tools__' WHERE id = 'writer'")
+        .execute(pool.as_ref())
+        .await
+        .unwrap();
+    dispatcher.turn.agent_manager.hydrate().await.unwrap();
+
     store
         .send(
             "main",
@@ -385,6 +409,20 @@ async fn poll_once_retains_multi_turn_history_across_inbox_messages() {
     {
         let requests = captured.lock().unwrap();
         assert_eq!(requests.len(), 2);
+        for request in requests.iter() {
+            let body = request.split_once("\r\n\r\n").unwrap().1;
+            let payload: serde_json::Value = serde_json::from_str(body).unwrap();
+            let names: Vec<_> = payload["tools"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter_map(|tool| tool["function"]["name"].as_str())
+                .collect();
+            assert!(
+                names.contains(&"read") && names.contains(&"write"),
+                "{names:?}"
+            );
+        }
         assert!(
             requests[1].contains("FIRST_TURN_SECRET_42"),
             "second inbox turn must carry prior user message: {}",

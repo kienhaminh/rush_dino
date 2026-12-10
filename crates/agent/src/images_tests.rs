@@ -287,3 +287,43 @@ async fn channel_images_are_saved_in_the_speaking_bots_workspace() {
         .await
         .is_err());
 }
+
+#[tokio::test]
+async fn channel_image_tool_records_original_bytes_for_the_current_turn() {
+    use crate::{
+        images::GeneratedChannelImages, runtime_context::ToolExecutionContext,
+        tool_contract::TypedTool, tools::generate_image::GenerateImageTool,
+    };
+    use sha2::{Digest, Sha256};
+    use std::sync::Arc;
+    let dir = tempdir().unwrap();
+    let home = dir.path().canonicalize().unwrap();
+    let workspace = home.join("agents/alice/workspace");
+    std::fs::create_dir_all(&workspace).unwrap();
+    let tool = GenerateImageTool::new(Arc::new(
+        ImageGenerator::new(None, home.join("images"))
+            .with_runtime_home(home)
+            .with_image_broker(Arc::new(ImageBroker(SaveAction::None))),
+    ));
+    let images = Arc::new(GeneratedChannelImages::default());
+    let ctx = ToolExecutionContext {
+        actor_id: "alice".into(),
+        conversation_id: Some("channel-shop".into()),
+        channel_receipt_id: Some("receipt".into()),
+        workspace_override: Some(workspace),
+        generated_channel_images: Some(images.clone()),
+        ..Default::default()
+    };
+    let output = tool
+        .call(
+            &ctx,
+            serde_json::from_value(json!({"prompt":"cat", "name":"cat", "provider":"codex"}))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let path = std::path::Path::new(output["path"].as_str().unwrap());
+    let expected: [u8; 32] = Sha256::digest(std::fs::read(path).unwrap()).into();
+    assert_eq!(images.digest(path), Some(expected));
+    assert!(output.get("digest").is_none());
+}

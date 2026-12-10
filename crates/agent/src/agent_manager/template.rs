@@ -212,8 +212,8 @@ pub struct AgentTemplate {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rules: Option<String>,
     pub icon: Option<String>,
-    /// Informational list of tools available to this bot (e.g. "shell,web_search").
-    #[serde(default)]
+    /// Legacy database column; ignored by normal bot turns.
+    #[serde(default, skip_serializing)]
     pub tools: Option<String>,
     /// Informational list of skills available to this bot (e.g. "writing").
     #[serde(default)]

@@ -153,30 +153,14 @@ fn retired_brave_search_endpoint_still_loads_and_is_dropped_on_save() {
 }
 
 #[test]
-fn mcp_servers_written_before_connectors_keep_every_bot() {
+fn legacy_mcp_bot_assignments_are_ignored_and_dropped_on_save() {
     let config = load(
-        "[[mcp_servers]]\nname = \"wiki\"\nurl = \"https://wiki.example/mcp\"\n\n[[mcp_servers]]\nname = \"gmail\"\nurl = \"https://gmailmcp.googleapis.com/mcp/v1\"\noauth = true\nscopes = [\"https://www.googleapis.com/auth/gmail.readonly\"]\nbots = [\"writer\"]\n",
+        "[[mcp_servers]]\nname = \"gmail\"\nurl = \"https://gmailmcp.googleapis.com/mcp/v1\"\noauth = true\nscopes = [\"https://www.googleapis.com/auth/gmail.readonly\"]\nbots = [\"writer\"]\n",
     );
-    let wiki = &config.mcp_servers[0];
-    assert!(!wiki.oauth && wiki.bots.is_none());
-    assert!(wiki.open_to("main") && wiki.open_to("anyone"));
-    let gmail = &config.mcp_servers[1];
+    let gmail = &config.mcp_servers[0];
     assert!(gmail.oauth);
-    assert!(gmail.open_to("main") && gmail.open_to("writer"));
-    assert!(!gmail.open_to("anyone"));
-    let mut wider = gmail.clone();
-    wider.bots = None;
-    assert!(
-        wider.same_connection(gmail),
-        "who may use it is not the connection"
-    );
-    wider.scopes.clear();
-    assert!(!wider.same_connection(gmail));
-
     let saved = toml::to_string(&config).unwrap();
-    let wiki_saved = saved.split("[[mcp_servers]]").nth(1).unwrap();
-    assert!(
-        !wiki_saved.contains("oauth") && !wiki_saved.contains("bots"),
-        "{saved}"
-    );
+    assert!(!saved.contains("bots"), "{saved}");
+    let reloaded = load(&saved);
+    assert!(gmail.same_connection(&reloaded.mcp_servers[0]));
 }

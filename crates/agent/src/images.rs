@@ -5,7 +5,7 @@
 use std::{
     io::Write,
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, Mutex},
     time::Duration,
 };
 
@@ -14,6 +14,7 @@ use base64::Engine as _;
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 
 use rushdino_common::{
     provider_failure::ProviderFailure, service_usage::ServiceUsageStore, AppError, Result,
@@ -52,6 +53,9 @@ pub struct ImageRequest {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GeneratedImage {
+    /// Digest of the backend bytes, captured before the file is exposed.
+    #[serde(skip)]
+    pub(crate) digest: [u8; 32],
     /// The backend that made it: `codex`, `antigravity` or `gemini`.
     pub provider: &'static str,
     pub path: PathBuf,
@@ -59,6 +63,22 @@ pub struct GeneratedImage {
     pub notes: Vec<String>,
     /// Why each earlier backend was skipped under `auto`.
     pub fallback: Vec<String>,
+}
+
+/// Images created during one channel turn, held only in trusted runtime memory.
+#[derive(Default)]
+pub struct GeneratedChannelImages(Mutex<std::collections::HashMap<PathBuf, [u8; 32]>>);
+
+impl GeneratedChannelImages {
+    pub fn record(&self, path: PathBuf, digest: [u8; 32]) {
+        if let Ok(mut images) = self.0.lock() {
+            images.insert(path, digest);
+        }
+    }
+
+    pub fn digest(&self, path: &Path) -> Option<[u8; 32]> {
+        self.0.lock().ok()?.get(path).copied()
+    }
 }
 
 pub struct ImageGenerator {
@@ -278,6 +298,7 @@ impl ImageGenerator {
                 let output_path = destination.save(filename, &bytes)?;
                 return Ok(GeneratedImage {
                     provider: "gemini",
+                    digest: Sha256::digest(&bytes).into(),
                     path: output_path,
                     notes: text_lines,
                     fallback: Vec::new(),

@@ -19,7 +19,7 @@ use rushdino_security::validation::validate_url;
 
 use crate::{
     tool_call_metrics::NOT_CONFIGURED,
-    tool_contract::{ToolAvailability, ToolCategory, ToolContext, ToolMetadata, TypedTool},
+    tool_contract::{ToolCategory, ToolContext, ToolMetadata, TypedTool},
 };
 
 const MAX_QUERIES: usize = 5;
@@ -249,15 +249,15 @@ impl TypedTool for WebSearchTool {
         "web_search"
     }
 
+    fn action_scope(&self, _args: &serde_json::Value) -> crate::ActionScope {
+        crate::ActionScope::Conversation
+    }
+
     fn metadata(&self) -> ToolMetadata {
-        ToolMetadata::builtin(
-            "web_search",
-            ToolCategory::Web,
-            ToolAvailability::FullWorkspace,
-        )
-        .with_concurrency_safe(true)
-        .with_max_calls_per_turn(1)
-        .with_timeout(CALL_TIMEOUT)
+        ToolMetadata::builtin("web_search", ToolCategory::Web)
+            .with_concurrency_safe(true)
+            .with_max_calls_per_turn(1)
+            .with_timeout(CALL_TIMEOUT)
     }
 
     fn description(&self) -> &str {

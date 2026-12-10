@@ -14,7 +14,7 @@ use crate::{
         InputRequestStatus, SharedShellExecutor, SharedUserInputBroker, ShellExecRequest,
         ShellExecResult,
     },
-    tool_contract::{ToolAvailability, ToolCategory, ToolContext, ToolMetadata, TypedTool},
+    tool_contract::{ToolCategory, ToolContext, ToolMetadata, TypedTool},
 };
 
 #[derive(Deserialize, JsonSchema)]
@@ -185,7 +185,7 @@ impl TypedTool for ShellExecTool {
     }
 
     fn metadata(&self) -> ToolMetadata {
-        ToolMetadata::builtin("bash", ToolCategory::Runtime, ToolAvailability::BaseBot)
+        ToolMetadata::builtin("bash", ToolCategory::Runtime)
     }
 
     fn description(&self) -> &str {

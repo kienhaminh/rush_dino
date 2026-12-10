@@ -142,9 +142,9 @@ pub fn user_message(input: &str) -> Message {
 }
 
 impl super::AgentEngine {
-    /// Main's basic tools (ADR 0045).
+    /// The shared workspace tools for a normal Main turn.
     pub(crate) fn main_tooling(&self) -> std::sync::Arc<SessionToolContext> {
-        std::sync::Arc::new(self.session_ctx.for_main())
+        std::sync::Arc::new(self.session_ctx.workspace())
     }
 
     /// Main's base prompt without guidance/pins — used by Dreaming comprehension tests so
@@ -182,7 +182,7 @@ impl super::AgentEngine {
         let agents = self.agent_manager.list();
         let tools = match background {
             Some(kind) => self.background_tooling(kind),
-            None => self.session_ctx.for_main(),
+            None => self.session_ctx.workspace(),
         };
         let tool_defs = tools.active_definitions();
         let skills = if tool_defs.iter().any(|t| t.name == "skill_search") {

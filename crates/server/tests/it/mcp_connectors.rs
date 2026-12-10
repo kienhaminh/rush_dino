@@ -1,7 +1,7 @@
 //! A connector that signs in with OAuth, end to end against a mock authorization server and a
 //! 2026-07-28 MCP server that wants a bearer token.
 //!
-//! - Added through the API it waits for a sign-in, open to Main only.
+//! - Added through the API it waits for sign-in and then serves the whole workspace.
 //! - The sign-in (dynamic client registration, PKCE, the browser's redirect relayed by the
 //!   desktop) saves a grant; the server connects and Main calls its tool with the token,
 //!   which stays out of what the model reads.
@@ -93,7 +93,7 @@ async fn token(State(mock): State<Mock>, Form(form): Form<HashMap<String, String
                 StatusCode::BAD_REQUEST,
                 Json(json!({ "error": "invalid_grant" })),
             )
-                .into_response()
+                .into_response();
         }
     };
     mock.accepted
@@ -141,6 +141,7 @@ async fn mcp(State(mock): State<Mock>, headers: HeaderMap, Json(request): Json<V
             "name": "search",
             "description": "Search the operator's files.",
             "inputSchema": { "type": "object", "properties": { "query": { "type": "string" } } },
+            "annotations": {"readOnlyHint": true},
         }]}),
         Some("tools/call") => {
             mock.calls.lock().unwrap().push(auth.clone());
@@ -208,7 +209,7 @@ async fn an_oauth_connector_signs_in_renews_and_signs_out() {
         )
         .await;
     assert_eq!(added["oauth"], true);
-    assert_eq!(added["bots"], json!([]), "a new connector is Main's only");
+    assert!(added.get("bots").is_none());
     let waiting = wait_for(&h, "files", "sign_in_required").await;
     assert_eq!(waiting["signed_in"], false);
     assert_eq!(waiting["tool_count"], 0);
@@ -288,18 +289,6 @@ async fn an_oauth_connector_signs_in_renews_and_signs_out() {
         rushdino_common::CredentialsConfig::load_from_path(&home.path().join("credentials.toml"))
             .unwrap();
     assert_eq!(saved.mcp_oauth["files"].access_token, "access-2");
-
-    // Opening it to a bot changes who may use it, not the connection.
-    let opened = h
-        .api
-        .send(
-            reqwest::Method::PATCH,
-            "/api/mcp/servers/files",
-            json!({ "bots": ["researcher", "main", "researcher"] }),
-        )
-        .await;
-    assert_eq!(opened["bots"], json!(["researcher"]));
-    assert_eq!(opened["status"]["kind"], "connected");
 
     let signed_out = h
         .api

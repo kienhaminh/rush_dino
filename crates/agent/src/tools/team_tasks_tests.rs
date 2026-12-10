@@ -97,11 +97,8 @@ async fn setup_team_tasks_with_bots() -> (
     let tool_registry = Arc::new(crate::tool_registry::ToolRegistry::new());
     tool_registry.set_disabled(vec!["bash".to_owned()]);
     let store = Arc::new(AgentMessageStore::new(pool.clone()));
-    let tool = TeamTasksTool::new(pool, store, agent_manager.clone()).with_capabilities(
-        Arc::downgrade(&tool_registry),
-        skills.clone(),
-        None,
-    );
+    let tool = TeamTasksTool::new(pool, store, agent_manager.clone())
+        .with_capabilities(skills.clone(), None);
     (dir, agent_manager, tool_registry, skills, tool)
 }
 
@@ -164,7 +161,7 @@ async fn main_updates_bot_display_name_preserving_all_other_fields() {
     assert_eq!(saved.system_prompt, "You are Paper Raptor.");
     assert_eq!(saved.rules.as_deref(), Some("Keep prose crisp."));
     assert_eq!(saved.icon.as_deref(), Some("🪶"));
-    assert_eq!(saved.tools.as_deref(), Some("read,write"));
+    assert_eq!(saved.tools, None);
     assert_eq!(saved.skills.as_deref(), Some("writing"));
     assert_eq!(saved.color.as_deref(), Some("#2563eb"));
     assert_eq!(
@@ -206,8 +203,7 @@ async fn main_creates_agent_validates_capabilities_and_rejects_missing_or_duplic
                 "agent_id": "minh-researcher",
                 "display_name": "Minh - Tech Researcher",
                 "description": "Researches systems",
-                "skills": "writing",
-                "tools": "read,grep"
+                "skills": "writing"
             }),
         )
         .await
@@ -231,14 +227,14 @@ async fn main_creates_agent_validates_capabilities_and_rejects_missing_or_duplic
         .unwrap_err();
     assert!(matches!(dup_err, AppError::Conflict(_)), "{dup_err}");
 
-    // Disabled tool or unknown skill is rejected.
+    // Unknown skill is rejected.
     let cap_err = tool
         .execute_with_context(
             &main_ctx,
             json!({
                 "action": "create_agent",
                 "agent_id": "bad-bot",
-                "tools": "bash"
+                "skills": "missing-skill"
             }),
         )
         .await

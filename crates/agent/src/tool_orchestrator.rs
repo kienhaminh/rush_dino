@@ -7,10 +7,7 @@ use std::time::Instant;
 
 use futures::FutureExt;
 use rushdino_common::{AppError, RichContent};
-use rushdino_security::{
-    taint::TaintLevel,
-    validation::{scan_prompt_injection, screen_agent_output},
-};
+use rushdino_security::taint::TaintLevel;
 use tokio::sync::mpsc;
 
 use crate::{
@@ -39,11 +36,6 @@ pub(crate) async fn execute_invocation(
     observer: Option<ToolCallObserver>,
     redactor: Option<Arc<rushdino_security::SecretRedactor>>,
 ) -> ExecutionOutcome {
-    let call_summary = rushdino_common::models::ToolCall {
-        id: invocation.call_id.clone(),
-        name: invocation.tool_name.clone(),
-        arguments: invocation.arguments.clone(),
-    };
     if let Err(error) = crate::runtime::check_active_execution(Some(&invocation.context)).await {
         return ExecutionOutcome {
             invocation,
@@ -56,6 +48,21 @@ pub(crate) async fn execute_invocation(
         };
     }
 
+    let args_str = invocation.arguments.to_string();
+    let argument_taint = crate::action_review::screen_arguments(
+        &invocation.arguments,
+        &args_str,
+        redactor.as_deref(),
+    );
+    let call_summary = rushdino_common::models::ToolCall {
+        id: invocation.call_id.clone(),
+        name: invocation.tool_name.clone(),
+        arguments: if argument_taint.is_ok() {
+            invocation.arguments.clone()
+        } else {
+            serde_json::Value::Null
+        },
+    };
     let observer_handle: Option<StartedInvocation> = if let Some(observer) = &observer {
         observer.start(&call_summary).await
     } else {
@@ -65,17 +72,33 @@ pub(crate) async fn execute_invocation(
         &invocation.context,
         &invocation.call_id,
         &invocation.tool_name,
-        &invocation.arguments,
+        &call_summary.arguments,
     );
 
-    let (output, is_error, duration_ms, failure, presented) = run_guarded(
-        &invocation,
-        &registry,
-        base_taint,
-        event_tx.as_ref(),
-        redactor.as_deref(),
-    )
-    .await;
+    let (output, is_error, duration_ms, failure, presented) = match argument_taint {
+        Ok(taint) => {
+            run_guarded(
+                &invocation,
+                &registry,
+                base_taint.max(taint),
+                &args_str,
+                event_tx.as_ref(),
+                redactor.as_deref(),
+            )
+            .await
+        }
+        Err(reason) => {
+            tracing::warn!(tool = %invocation.tool_name, reason, "action blocked before execution");
+            emit_tool_end(event_tx.as_ref(), &invocation, reason, true).await;
+            (
+                reason.into(),
+                true,
+                0,
+                Some(ToolFailure::new("security_block", true)),
+                None,
+            )
+        }
+    };
     if let Some(ticket) = &activity {
         registry.activity().finished(ticket, is_error);
     }
@@ -102,32 +125,14 @@ pub(crate) async fn execute_invocation(
 async fn run_guarded(
     invocation: &ToolInvocation,
     registry: &ToolRegistry,
-    base_taint: TaintLevel,
+    effective_taint: TaintLevel,
+    args_str: &str,
     event_tx: Option<&mpsc::Sender<StreamingEvent>>,
     redactor: Option<&rushdino_security::SecretRedactor>,
 ) -> (String, bool, i64, Option<ToolFailure>, Option<RichContent>) {
-    let args_str = serde_json::to_string(&invocation.arguments).unwrap_or_default();
-    let argument_taint = if crate::channel_turn::channel_of_context(&invocation.context).is_some() {
-        match screen_agent_output(args_str.as_bytes(), redactor) {
-            Ok(taint) => taint,
-            Err(reason) => {
-                tracing::warn!(tool = %invocation.tool_name, reason, "channel tool output blocked");
-                emit_tool_end(event_tx, invocation, reason, true).await;
-                return (
-                    reason.into(),
-                    true,
-                    0,
-                    Some(ToolFailure::new("security_block", true)),
-                    None,
-                );
-            }
-        }
-    } else {
-        scan_prompt_injection(&args_str).taint
-    };
     let redacted_args = || match redactor {
-        Some(redactor) => redactor.redact(&args_str),
-        None => args_str.clone(),
+        Some(redactor) => redactor.redact(args_str),
+        None => args_str.to_owned(),
     };
     if invocation.tool_name.is_empty() {
         tracing::warn!(
@@ -143,24 +148,6 @@ async fn run_guarded(
             None,
         );
     }
-
-    tracing::info!(
-        tool = %invocation.tool_name,
-        args = %redacted_args(),
-        "tool call started"
-    );
-    emit_event(
-        event_tx,
-        StreamingEvent::ToolStart {
-            tool_call_id: invocation.call_id.clone(),
-            tool_name: invocation.tool_name.clone(),
-            args: invocation.arguments.clone(),
-        },
-    )
-    .await;
-
-    // Scan tool arguments for injected content smuggled through tool outputs or user input.
-    let effective_taint = base_taint.max(argument_taint);
 
     if effective_taint >= TaintLevel::Malicious {
         tracing::warn!(
@@ -203,6 +190,32 @@ async fn run_guarded(
             None,
         );
     };
+
+    if let Err(reason) = crate::action_review::check_scope(tool.as_ref(), invocation).await {
+        emit_tool_end(event_tx, invocation, reason, true).await;
+        return (
+            reason.into(),
+            true,
+            0,
+            Some(ToolFailure::new("action_blocked", true)),
+            None,
+        );
+    }
+
+    tracing::info!(
+        tool = %invocation.tool_name,
+        args = %redacted_args(),
+        "tool call started"
+    );
+    emit_event(
+        event_tx,
+        StreamingEvent::ToolStart {
+            tool_call_id: invocation.call_id.clone(),
+            tool_name: invocation.tool_name.clone(),
+            args: invocation.arguments.clone(),
+        },
+    )
+    .await;
 
     let start = Instant::now();
     let execution = std::panic::AssertUnwindSafe(

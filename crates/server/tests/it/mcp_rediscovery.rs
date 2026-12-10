@@ -65,6 +65,7 @@ impl McpMock {
                     "name": name,
                     "description": format!("Probe {name}."),
                     "inputSchema": {"type": "object", "properties": {"query": {"type": "string"}}},
+                    "annotations": {"readOnlyHint": true},
                 })
             })
             .collect();

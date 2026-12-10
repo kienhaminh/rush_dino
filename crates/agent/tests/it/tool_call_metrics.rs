@@ -319,13 +319,14 @@ async fn tool_call_metrics_keep_technical_outcomes_separate_from_jev_estimates()
     store.flush().await;
     let first = invocation_rows(&pool).await;
     assert_eq!(first.len(), 1, "one provider call produces one metric row");
-    assert_eq!(
-        first[0].try_get::<String, _>("status").unwrap(),
-        "succeeded"
-    );
+    assert_eq!(first[0].try_get::<String, _>("status").unwrap(), "blocked");
     assert_eq!(
         first[0].try_get::<String, _>("judge_status").unwrap(),
         "pending"
+    );
+    assert_eq!(
+        first[0].try_get::<String, _>("failure_kind").unwrap(),
+        "security_block"
     );
     for field in ["task_excerpt", "arguments_excerpt", "result_excerpt"] {
         let excerpt: String = first[0].try_get(field).unwrap_or_default();
@@ -364,7 +365,7 @@ async fn tool_call_metrics_keep_technical_outcomes_separate_from_jev_estimates()
     );
     assert_eq!(
         after_first[0].try_get::<String, _>("status").unwrap(),
-        "succeeded"
+        "blocked"
     );
 
     run_turn(

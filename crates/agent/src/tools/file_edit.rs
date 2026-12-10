@@ -10,7 +10,7 @@ use rushdino_security::validation::validate_path;
 use crate::{
     file_edit_ops::{self, Edit},
     file_state::{session_key, FileStateStore},
-    tool_contract::{ToolAvailability, ToolCategory, ToolContext, ToolMetadata, TypedTool},
+    tool_contract::{ToolCategory, ToolContext, ToolMetadata, TypedTool},
 };
 
 #[derive(Deserialize, JsonSchema)]
@@ -149,7 +149,7 @@ impl TypedTool for FileEditTool {
     }
 
     fn metadata(&self) -> ToolMetadata {
-        ToolMetadata::builtin("edit", ToolCategory::Files, ToolAvailability::FullWorkspace)
+        ToolMetadata::builtin("edit", ToolCategory::Files)
     }
 
     fn description(&self) -> &str {

@@ -8,7 +8,7 @@ use serde_json::json;
 
 use crate::{
     skill_manager::SkillManager,
-    tool_contract::{ToolAvailability, ToolCategory, ToolContext, ToolMetadata, TypedTool},
+    tool_contract::{ToolCategory, ToolContext, ToolMetadata, TypedTool},
 };
 
 #[derive(Deserialize, JsonSchema)]
@@ -38,12 +38,7 @@ impl TypedTool for SkillLoadTool {
     }
 
     fn metadata(&self) -> ToolMetadata {
-        ToolMetadata::builtin(
-            "skill_load",
-            ToolCategory::Skills,
-            ToolAvailability::BaseBot,
-        )
-        .with_concurrency_safe(true)
+        ToolMetadata::builtin("skill_load", ToolCategory::Skills).with_concurrency_safe(true)
     }
 
     fn description(&self) -> &str {

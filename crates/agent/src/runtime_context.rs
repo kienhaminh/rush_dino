@@ -16,6 +16,11 @@ pub struct RootChat {
 #[derive(Clone, Default)]
 pub struct ToolExecutionContext {
     pub actor_id: String,
+    /// Current request as presented to this turn, captured before any model output. It is
+    /// evidence for reviewing an action, never proof of the sender's identity or authority.
+    pub action_request: Option<Arc<str>>,
+    /// Output files generated for this channel turn, shared by its tool calls only.
+    pub generated_channel_images: Option<Arc<crate::images::GeneratedChannelImages>>,
     /// Exact inbox receipt for this channel turn, never inherited by delegates.
     pub channel_receipt_id: Option<String>,
     pub session_id: Option<String>,

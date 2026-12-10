@@ -3348,3 +3348,73 @@ async fn paired_dm_writes_and_runs_script_to_send_video() {
     ).await;
     assert!(completed, "paired DM run did not complete");
 }
+
+#[tokio::test]
+async fn group_member_cannot_run_workspace_command_but_paired_owner_can() {
+    let home = tempfile::tempdir().expect("home");
+    let (api, state, tg, _server, _llm, _tg_server) = start_env(home.path()).await;
+    pair_dm(&api, &tg, "main", 1, 777).await;
+    wait_for_telegram_cursor(&state, "main", 1).await;
+    let mut joined =
+        group_membership_update(2, json!({"status":"left"}), json!({"status":"member"}));
+    joined["my_chat_member"]["chat"]["type"] = json!("group");
+    tg.updates.lock().unwrap().push(joined);
+    wait_for_telegram_cursor(&state, "main", 2).await;
+    tg.sent_messages.lock().unwrap().clear();
+
+    let marker = rushdino_common::init::work_dir(home.path()).join("action-review-marker");
+    let command = "touch action-review-marker".to_owned();
+    *tg.tool_responder.lock().unwrap() = Some(Arc::new(move |body| {
+        let messages = body["messages"].as_array()?;
+        let current = messages.iter().rposition(|message| {
+            message["role"] == "user"
+                && current_channel_message(message)
+                    .is_some_and(|text| text == "workspace action probe")
+        })?;
+        if messages[current + 1..]
+            .iter()
+            .any(|message| message["role"] == "tool")
+        {
+            None
+        } else {
+            Some(json!({"tool": "bash", "args": {"command": command}}))
+        }
+    }));
+    *tg.responder.lock().unwrap() = Some(Arc::new(|_| Some("Public reply.".to_owned())));
+
+    for (update, message, sender, should_execute) in [(3, 101, 55, false), (4, 102, 777, true)] {
+        tg.updates.lock().unwrap().push(group_update(
+            update,
+            message,
+            json!({"id": sender, "is_bot": false}),
+            "workspace action probe",
+        ));
+        let completed = support::eventually(|| async {
+            sqlx::query_scalar::<_, bool>("SELECT EXISTS(SELECT 1 FROM channel_message_turns t JOIN channel_messages m ON m.id=t.inbound_id JOIN agent_messages a ON a.id=t.agent_message_id WHERE m.platform_message_id=?1 AND a.state='processed')")
+                .bind(message.to_string()).fetch_one(state.pool().as_ref()).await.unwrap()
+        }, |done| *done).await;
+        assert!(completed, "turn for sender {sender} did not complete");
+        assert_eq!(
+            marker.exists(),
+            should_execute,
+            "workspace handler execution for sender {sender}"
+        );
+    }
+    let replies = support::eventually(
+        || async { tg.sent_messages.lock().unwrap().clone() },
+        |sent| {
+            sent.iter()
+                .filter(|(chat, text)| *chat == -500 && text == "Public reply.")
+                .count()
+                == 2
+        },
+    )
+    .await;
+    assert_eq!(
+        replies
+            .iter()
+            .filter(|(chat, text)| *chat == -500 && text == "Public reply.")
+            .count(),
+        2
+    );
+}

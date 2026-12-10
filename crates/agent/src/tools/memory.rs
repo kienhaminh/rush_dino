@@ -16,7 +16,7 @@ use crate::{
     observations::ObservationStore,
     recall::{history::HistoryRecall, memory::MemoryRecall},
     team_inbox::TeamInbox,
-    tool_contract::{ToolAvailability, ToolCategory, ToolContext, ToolMetadata, TypedTool},
+    tool_contract::{ToolCategory, ToolContext, ToolMetadata, TypedTool},
 };
 
 const SELF_NOTES_WRITE_MAX_CHARS: usize = 8000;
@@ -164,11 +164,7 @@ impl TypedTool for MemoryTool {
     }
 
     fn metadata(&self) -> ToolMetadata {
-        ToolMetadata::builtin(
-            "memory",
-            ToolCategory::Registered,
-            ToolAvailability::BaseBot,
-        )
+        ToolMetadata::builtin("memory", ToolCategory::Registered)
     }
 
     fn concurrency_safe_for_args(&self, args: &Value) -> bool {

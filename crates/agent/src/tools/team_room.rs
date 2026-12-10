@@ -16,7 +16,7 @@ use crate::{
     agent_message_store::{AgentMessageStore, SendMessageOptions},
     team_ops::{normalize_agent_name, OPERATOR_ID},
     team_room::{self, OpenRoom, Plan, PlanTask, PostKind, Provenance, Rooms},
-    tool_contract::{ToolAvailability, ToolCategory, ToolContext, ToolMetadata, TypedTool},
+    tool_contract::{ToolCategory, ToolContext, ToolMetadata, TypedTool},
 };
 
 /// Rooms `list` returns.
@@ -157,7 +157,7 @@ impl TypedTool for TeamRoomTool {
     }
 
     fn metadata(&self) -> ToolMetadata {
-        ToolMetadata::builtin("team_room", ToolCategory::Agents, ToolAvailability::BaseBot)
+        ToolMetadata::builtin("team_room", ToolCategory::Agents)
     }
 
     fn concurrency_safe_for_args(&self, args: &Value) -> bool {

@@ -19,7 +19,7 @@ impl AgentManager {
             return Ok(());
         };
         let rows = sqlx::query(
-            "SELECT id, display_name, description, system_prompt, rules, icon, tools, skills, \
+            "SELECT id, display_name, description, system_prompt, rules, icon, skills, \
              color, avatar_json, profile_id, model, model_tier, effort, inbox_enabled, claim_tags, temperament \
              FROM bots ORDER BY id",
         )
@@ -42,7 +42,7 @@ impl AgentManager {
                 system_prompt: row.get("system_prompt"),
                 rules: row.get("rules"),
                 icon: row.get("icon"),
-                tools: row.get("tools"),
+                tools: None,
                 skills: row.get("skills"),
                 color: row.get("color"),
                 avatar,
@@ -130,17 +130,16 @@ impl AgentManager {
                 .and_then(|avatar| serde_json::to_string(avatar).ok());
             sqlx::query(
                 "INSERT INTO bots (
-                    id, display_name, description, system_prompt, rules, icon, tools, skills,
+                    id, display_name, description, system_prompt, rules, icon, skills,
                     color, avatar_json, profile_id, model, model_tier, effort, inbox_enabled, claim_tags,
                     temperament, created_at, updated_at
-                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                  ON CONFLICT(id) DO UPDATE SET
                     display_name = excluded.display_name,
                     description = excluded.description,
                     system_prompt = excluded.system_prompt,
                     rules = excluded.rules,
                     icon = excluded.icon,
-                    tools = excluded.tools,
                     skills = excluded.skills,
                     color = excluded.color,
                     avatar_json = excluded.avatar_json,
@@ -159,7 +158,6 @@ impl AgentManager {
             .bind(&template.system_prompt)
             .bind(template.rules.as_deref())
             .bind(template.icon.as_deref())
-            .bind(template.tools.as_deref())
             .bind(template.skills.as_deref())
             .bind(template.color.as_deref())
             .bind(avatar_json.as_deref())

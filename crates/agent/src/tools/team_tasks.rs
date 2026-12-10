@@ -1,4 +1,4 @@
-use std::sync::{Arc, Weak};
+use std::sync::Arc;
 
 use async_trait::async_trait;
 use rushdino_providers::Provider;
@@ -22,8 +22,7 @@ use crate::{
         create_agent_for_caller, ensure_main_operator_turn_to, normalize_agent_name,
         update_agent_for_caller, BotCapabilityContext, PersistTeammateInput,
     },
-    tool_contract::{ToolAvailability, ToolCategory, ToolContext, ToolMetadata, TypedTool},
-    tool_registry::ToolRegistry,
+    tool_contract::{ToolCategory, ToolContext, ToolMetadata, TypedTool},
 };
 
 #[derive(Deserialize, JsonSchema)]
@@ -135,8 +134,6 @@ pub struct TeamTasksArgs {
     pub rules: Option<String>,
     /// Comma-separated skills (`create_agent`, `update_agent`)
     pub skills: Option<String>,
-    /// Comma-separated tools allowlist (`create_agent`, `update_agent`; pass empty string to clear)
-    pub tools: Option<String>,
     /// Bot icon emoji (`create_agent`, `update_agent`)
     pub icon: Option<String>,
     /// Bot accent color (`create_agent`, `update_agent`; pass empty string to clear)
@@ -193,7 +190,6 @@ pub struct TeamTasksTool {
     inbox: TeamInbox,
     /// One dispatch at a time, so a retry sees the first one's brief instead of sending another.
     dispatch_lock: tokio::sync::Mutex<()>,
-    tool_registry: Option<Weak<ToolRegistry>>,
     skills: Option<Arc<SkillManager>>,
     provider: Option<Arc<Provider>>,
 }
@@ -212,7 +208,6 @@ impl TeamTasksTool {
             dispatch_lock: tokio::sync::Mutex::new(()),
             inbox: TeamInbox::new(message_store, agent_manager.clone()),
             agent_manager,
-            tool_registry: None,
             skills: None,
             provider: None,
         }
@@ -220,11 +215,9 @@ impl TeamTasksTool {
 
     pub fn with_capabilities(
         mut self,
-        tool_registry: Weak<ToolRegistry>,
         skills: Arc<SkillManager>,
         provider: Option<Arc<Provider>>,
     ) -> Self {
-        self.tool_registry = Some(tool_registry);
         self.skills = Some(skills);
         self.provider = provider;
         self
@@ -259,7 +252,6 @@ impl TeamTasksTool {
             system_prompt: args.system_prompt.unwrap_or_default(),
             rules: args.rules,
             icon: args.icon,
-            tools: args.tools,
             skills: args.skills,
             color: args.color,
             avatar: args.avatar,
@@ -271,9 +263,7 @@ impl TeamTasksTool {
             effort: args.effort,
             ..PersistTeammateInput::default()
         };
-        let registry_arc = self.tool_registry.as_ref().and_then(Weak::upgrade);
         let caps = BotCapabilityContext {
-            tool_registry: registry_arc.as_deref(),
             skill_manager: self.skills.as_deref(),
             provider: self.provider.as_deref(),
         };
@@ -305,11 +295,7 @@ impl TypedTool for TeamTasksTool {
     }
 
     fn metadata(&self) -> ToolMetadata {
-        ToolMetadata::builtin(
-            "team_tasks",
-            ToolCategory::Registered,
-            ToolAvailability::BaseBot,
-        )
+        ToolMetadata::builtin("team_tasks", ToolCategory::Registered)
     }
 
     fn concurrency_safe_for_args(&self, args: &Value) -> bool {
@@ -894,7 +880,6 @@ fn bot_summary_in(agent: AgentTemplate, org: &Org) -> Value {
         "color": agent.color,
         "avatar": agent.avatar,
         "claimTags": agent.claim_tags,
-        "tools": agent.tools,
         "skills": agent.skills,
         "inboxEnabled": agent.inbox_enabled,
         "modelTier": agent.model_tier,

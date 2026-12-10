@@ -19,7 +19,7 @@ use crate::{
     engine::AgentConfig,
     react_loop::{run_react_loop, StreamingEvent},
     runtime_context::ToolExecutionContext,
-    tool_contract::{Tool, ToolAvailability, ToolCategory, ToolContext, ToolMetadata},
+    tool_contract::{Tool, ToolCategory, ToolContext, ToolMetadata},
     tool_registry::{SessionToolContext, ToolRegistry},
 };
 
@@ -46,16 +46,16 @@ impl Tool for EchoTool {
     }
 
     fn metadata(&self) -> ToolMetadata {
-        ToolMetadata::builtin(
-            "echo_value",
-            ToolCategory::Runtime,
-            ToolAvailability::BaseBot,
-        )
+        ToolMetadata::builtin("echo_value", ToolCategory::Runtime)
     }
 
     async fn execute_with_context(&self, _ctx: &ToolContext, args: Value) -> Result<String> {
         let value = args["value"].as_str().unwrap_or("");
         Ok(format!("echoed:{value}"))
+    }
+
+    fn action_scope(&self, _args: &Value) -> crate::ActionScope {
+        crate::ActionScope::Conversation
     }
 }
 

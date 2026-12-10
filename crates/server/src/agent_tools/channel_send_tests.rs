@@ -204,3 +204,80 @@ async fn observers_unseated_bots_and_inactive_channels_are_refused() {
         .unwrap_err();
     assert!(background.to_string().contains("background"));
 }
+
+#[tokio::test]
+async fn channel_media_requires_owner_or_unchanged_image_generated_in_this_turn() {
+    use rushdino_agent::images::GeneratedChannelImages;
+    use sha2::{Digest, Sha256};
+    let (dir, pool) = pool_with_channels().await;
+    let workspace = dir
+        .path()
+        .canonicalize()
+        .unwrap()
+        .join("agents/sales/workspace");
+    std::fs::create_dir_all(&workspace).unwrap();
+    let path = workspace.join("generated.png");
+    image::RgbImage::new(2, 2).save(&path).unwrap();
+    let images = Arc::new(GeneratedChannelImages::default());
+    let mut ctx = channel_turn("sales", "vip");
+    ctx.workspace_override = Some(workspace.clone());
+    ctx.channel_receipt_id = Some("receipt".into());
+    ctx.run_pool = Some(pool.clone());
+    ctx.generated_channel_images = Some(images.clone());
+    let tool = ChannelSendTool::new(
+        pool.clone(),
+        dir.path().into(),
+        Default::default(),
+        Default::default(),
+    );
+    let photo = || json!({"media": {"kind":"photo", "path":"generated.png"}});
+    assert!(tool.execute_with_context(&ctx, photo()).await.is_err());
+    assert!(tool
+        .execute_with_context(
+            &ctx,
+            json!({"media": {"kind":"photo", "file_id":"private-id"}})
+        )
+        .await
+        .is_err());
+    assert!(tool
+        .execute_with_context(
+            &ctx,
+            json!({"media": {"kind":"photo", "url":"https://example.com/image.png"}})
+        )
+        .await
+        .is_ok());
+    images.record(
+        path.clone(),
+        Sha256::digest(std::fs::read(&path).unwrap()).into(),
+    );
+    assert!(tool.execute_with_context(&ctx, photo()).await.is_ok());
+    image::RgbImage::from_pixel(2, 2, image::Rgb([42, 0, 0]))
+        .save(&path)
+        .unwrap();
+    assert!(tool.execute_with_context(&ctx, photo()).await.is_err());
+    let mut next_turn = ctx.clone();
+    next_turn.generated_channel_images = Some(Arc::new(GeneratedChannelImages::default()));
+    assert!(tool
+        .execute_with_context(&next_turn, photo())
+        .await
+        .is_err());
+    for sql in [
+        "INSERT INTO bot_telegram_connections(agent_id,enabled,allowed_chat_id) VALUES ('sales',1,42)",
+        "INSERT INTO channel_messages(id,channel_id,direction,sender_user_id,text,state,bot_id,agent_message_id) VALUES ('in','vip','in','42','hello','routed','sales','receipt')",
+        "INSERT INTO agent_messages(id,from_agent,to_agent,content,state,created_at) VALUES ('receipt','channel:vip','sales','hello','processing','now')",
+        "INSERT INTO channel_message_turns(inbound_id,bot_id,agent_message_id) VALUES ('in','sales','receipt')",
+    ] { sqlx::query(sql).execute(pool.as_ref()).await.unwrap(); }
+    assert!(tool.execute_with_context(&ctx, photo()).await.is_ok());
+    assert!(tool
+        .execute_with_context(
+            &ctx,
+            json!({"media": {"kind":"photo", "file_id":"private-id"}})
+        )
+        .await
+        .is_ok());
+    sqlx::query("UPDATE bot_telegram_connections SET allowed_chat_id=43 WHERE agent_id='sales'")
+        .execute(pool.as_ref())
+        .await
+        .unwrap();
+    assert!(tool.execute_with_context(&ctx, photo()).await.is_err());
+}

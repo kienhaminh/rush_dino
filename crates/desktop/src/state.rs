@@ -1824,7 +1824,6 @@ mod tests {
             description: String::new(),
             system_prompt: String::new(),
             rules: None,
-            tools: None,
             inbox_enabled: false,
             data_capable: false,
             claim_tags: None,

@@ -10,7 +10,7 @@ use rushdino_common::Result;
 use crate::{
     caller::Caller,
     images::{ImageGenerator, ImageRequest},
-    tool_contract::{ToolAvailability, ToolCategory, ToolContext, ToolMetadata, TypedTool},
+    tool_contract::{ActionScope, ToolCategory, ToolContext, ToolMetadata, TypedTool},
 };
 
 #[derive(Deserialize, JsonSchema)]
@@ -129,12 +129,12 @@ impl TypedTool for GenerateImageTool {
     }
 
     fn metadata(&self) -> ToolMetadata {
-        ToolMetadata::builtin(
-            "generate_image",
-            ToolCategory::Registered,
-            ToolAvailability::BaseBot,
-        )
-        .with_timeout(Duration::from_secs(240))
+        ToolMetadata::builtin("generate_image", ToolCategory::Registered)
+            .with_timeout(Duration::from_secs(240))
+    }
+
+    fn action_scope(&self, _args: &Value) -> ActionScope {
+        ActionScope::Conversation
     }
 
     fn description(&self) -> &str {
@@ -173,6 +173,14 @@ impl TypedTool for GenerateImageTool {
             )
             .await?;
 
+        if ctx.delegation_depth == 0
+            && ctx.channel_receipt_id.is_some()
+            && crate::channel_turn::channel_of_context(ctx).is_some()
+        {
+            if let Some(images) = &ctx.generated_channel_images {
+                images.record(generated.path.clone(), generated.digest);
+            }
+        }
         Ok(json!(generated))
     }
 }

@@ -12,7 +12,7 @@ use rushdino_common::{AppError, Result};
 use crate::{
     file_edit_ops,
     file_state::{session_key, FileStateStore},
-    tool_contract::{ToolAvailability, ToolCategory, ToolContext, ToolMetadata, TypedTool},
+    tool_contract::{ToolCategory, ToolContext, ToolMetadata, TypedTool},
 };
 
 #[derive(Deserialize, JsonSchema)]
@@ -174,11 +174,7 @@ impl TypedTool for FileWriteTool {
     }
 
     fn metadata(&self) -> ToolMetadata {
-        ToolMetadata::builtin(
-            "write",
-            ToolCategory::Files,
-            ToolAvailability::FullWorkspace,
-        )
+        ToolMetadata::builtin("write", ToolCategory::Files)
     }
 
     fn description(&self) -> &str {

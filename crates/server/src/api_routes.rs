@@ -401,7 +401,7 @@ api_routes! {
         POST routes::connectors::add [body crate::mcp_connectors::NewConnector] => "Add a connector (an MCP server)",
     }
     "/api/mcp/servers/:name" {
-        PATCH routes::connectors::update [body crate::mcp_connectors::ConnectorPatch] => "Change a connector's address, scopes or bots",
+        PATCH routes::connectors::update [body crate::mcp_connectors::ConnectorPatch] => "Change a connector's address or scopes",
         DELETE routes::connectors::remove => "Remove a connector and revoke its sign-in",
     }
     "/api/mcp/servers/:name/oauth-client" {

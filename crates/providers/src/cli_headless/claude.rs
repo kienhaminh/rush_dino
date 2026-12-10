@@ -4,7 +4,7 @@ use rushdino_common::{provider_failure::ProviderFailure, Result};
 use serde_json::{json, Value};
 use tokio::sync::mpsc;
 
-use crate::types::{ChatChunk, ChatRequest, ThinkingLevel, Usage};
+use crate::types::{ChatChunk, ChatRequest, CliSandbox, ThinkingLevel, Usage};
 
 use super::{
     build_cli_command, done_chunk, extract_system_prompt, first_non_empty_stderr,
@@ -38,6 +38,15 @@ pub(super) async fn stream(
         "",
     ]);
 
+    if request.cli_sandbox == CliSandbox::ChannelRestricted {
+        cmd.current_dir(temp.path());
+        cmd.args([
+            "--restricted",
+            "--disable-slash-commands",
+            "--strict-mcp-config",
+        ]);
+    }
+
     if let Some(system_prompt) = extract_system_prompt(&request) {
         let prompt_path = temp.write_secret_file("system-prompt.txt", &system_prompt)?;
         cmd.arg("--system-prompt-file").arg(prompt_path);
@@ -62,7 +71,9 @@ pub(super) async fn stream(
         let mcp_path = temp.write_secret_file("mcp-config.json", &mcp_json.to_string())?;
         let allowed_pattern = format!("mcp__{}__*", bridge.server_name);
         cmd.arg("--mcp-config").arg(mcp_path);
-        cmd.arg("--strict-mcp-config");
+        if request.cli_sandbox != CliSandbox::ChannelRestricted {
+            cmd.arg("--strict-mcp-config");
+        }
         cmd.args(["--allowedTools", &allowed_pattern]);
         cmd.args(["--disallowedTools", DISALLOWED_CLI_TOOLS]);
     }

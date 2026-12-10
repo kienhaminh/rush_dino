@@ -101,20 +101,11 @@ impl super::AgentEngine {
         } else {
             self.agent_manager.get(&slug)
         };
-        let tools = crate::team_ops::resolve_configured_tools(
-            input.tools.as_deref(),
-            existing.as_ref().and_then(|agent| agent.tools.as_deref()),
-        );
         let skills = input
             .skills
             .as_deref()
             .or_else(|| existing.as_ref().and_then(|agent| agent.skills.as_deref()));
-        crate::team_ops::validate_capabilities(
-            &self.tool_registry,
-            &self.skill_manager,
-            tools.as_deref(),
-            skills,
-        )?;
+        crate::team_ops::validate_capabilities(&self.skill_manager, skills)?;
         let unset = |v: &Option<String>| v.as_deref().is_none_or(|s| s.trim().is_empty());
         if existing.is_none() && !is_main && unset(&input.model) && unset(&input.model_tier) {
             input.model = Some(crate::model_choice::default_bot_model(&self.provider).to_owned());

@@ -4,8 +4,8 @@ use std::{
 };
 
 pub use crate::tool_contract::{
-    IntoToolOutput, JsonOutput, Tool, ToolAvailability, ToolCategory, ToolContext, ToolInvocation,
-    ToolMetadata, ToolSource, TypedTool,
+    IntoToolOutput, JsonOutput, Tool, ToolCategory, ToolContext, ToolInvocation, ToolMetadata,
+    ToolSource, TypedTool,
 };
 use rushdino_providers::types::ToolDefinition;
 
@@ -234,18 +234,6 @@ impl Default for ToolRegistry {
     }
 }
 
-/// Parse a teammate's comma-separated `tools` field.
-pub fn parse_tool_list(tools: &Option<String>) -> Vec<String> {
-    tools
-        .as_deref()
-        .unwrap_or("")
-        .split(',')
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned)
-        .collect()
-}
-
 /// Deduplicates tools by name while preserving first-wins priority order.
 fn dedup_tools<I: IntoIterator<Item = Arc<dyn Tool>>>(iter: I) -> Vec<Arc<dyn Tool>> {
     let mut seen = HashSet::new();
@@ -289,20 +277,14 @@ impl SessionToolContext {
         }
     }
 
-    /// Main's harness: all `BaseBot` and `FullWorkspace` tools plus live enabled external tools.
-    pub fn for_main(&self) -> Self {
+    /// The shared workspace catalog: registered core tools and live external sources.
+    pub fn workspace(&self) -> Self {
+        let tools = self
+            .external
+            .as_ref()
+            .map_or_else(|| self.tools.clone(), |registry| registry.enabled_tools());
         Self {
-            tools: dedup_tools(
-                self.tools
-                    .iter()
-                    .filter(|tool| {
-                        matches!(
-                            tool.metadata().availability,
-                            ToolAvailability::BaseBot | ToolAvailability::FullWorkspace
-                        )
-                    })
-                    .cloned(),
-            ),
+            tools: dedup_tools(tools),
             external: self.external.clone(),
             tool_metrics: self.tool_metrics.clone(),
             cached_base_defs: OnceLock::new(),
@@ -336,6 +318,12 @@ impl SessionToolContext {
     pub(crate) fn inherit_tool_metrics(mut self, source: &Self) -> Self {
         self.tool_metrics = source.tool_metrics.clone();
         self
+    }
+
+    pub(crate) fn secret_redactor(&self) -> Option<Arc<rushdino_security::SecretRedactor>> {
+        self.tool_metrics
+            .as_ref()
+            .map(|store| store.secret_redactor())
     }
 
     pub(crate) fn tool_observer(
@@ -396,45 +384,6 @@ impl SessionToolContext {
                 )
             })
             .collect()
-    }
-
-    /// Teammate `bot`'s tools: those its tool list `allowed` names (all when empty) that are
-    /// open to it.
-    pub fn for_teammate(&self, bot: &str, allowed: &[&str]) -> Self {
-        let no_tools = !allowed.is_empty() && allowed.iter().all(|name| name.starts_with("__"));
-        let unrestricted = allowed.is_empty();
-        let mut tools: Vec<Arc<dyn Tool>> = self
-            .tools
-            .iter()
-            .filter(|tool| {
-                if no_tools {
-                    return false;
-                }
-                match tool.metadata().availability {
-                    ToolAvailability::BaseBot => true,
-                    ToolAvailability::FullWorkspace => {
-                        unrestricted || allowed.contains(&tool.name())
-                    }
-                    ToolAvailability::Contextual => false,
-                }
-            })
-            .cloned()
-            .collect();
-        if let Some(external) = &self.external {
-            if !no_tools {
-                for tool in external.enabled_external_tools() {
-                    if (unrestricted || allowed.contains(&tool.name())) && tool.open_to(bot) {
-                        tools.push(tool);
-                    }
-                }
-            }
-        }
-        Self {
-            tools: dedup_tools(tools),
-            external: None,
-            tool_metrics: self.tool_metrics.clone(),
-            cached_base_defs: OnceLock::new(),
-        }
     }
 
     /// The turn's registry: this context's tools the live configuration still offers.

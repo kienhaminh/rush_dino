@@ -11,7 +11,7 @@ use rushdino_common::{AppError, Result};
 
 use crate::{
     channel_turn::channel_of_context,
-    tool_contract::{ToolAvailability, ToolCategory, ToolContext, ToolMetadata, TypedTool},
+    tool_contract::{ToolCategory, ToolContext, ToolMetadata, TypedTool},
 };
 
 pub struct ChannelDeliveryTool {
@@ -44,12 +44,12 @@ impl TypedTool for ChannelDeliveryTool {
         "channel_delivery"
     }
 
+    fn action_scope(&self, _args: &serde_json::Value) -> crate::ActionScope {
+        crate::ActionScope::Conversation
+    }
+
     fn metadata(&self) -> ToolMetadata {
-        ToolMetadata::builtin(
-            "channel_delivery",
-            ToolCategory::Messaging,
-            ToolAvailability::BaseBot,
-        )
+        ToolMetadata::builtin("channel_delivery", ToolCategory::Messaging)
     }
 
     fn description(&self) -> &str {

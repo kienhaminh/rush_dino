@@ -29,7 +29,6 @@ async fn setup_store() -> (
             name: "reviewer".into(),
             description: Some("Reviews PRs".into()),
             system_prompt: "You review code.".into(),
-            tools: Some("read".into()),
             inbox_enabled: Some(true),
             ..Default::default()
         },

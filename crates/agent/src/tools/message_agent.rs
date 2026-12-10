@@ -11,7 +11,7 @@ use crate::{
     agent_manager::AgentManager,
     agent_message_store::AgentMessageStore,
     team_inbox::{SendAgentMessageInput, TeamInbox},
-    tool_contract::{ToolAvailability, ToolCategory, ToolContext, ToolMetadata, TypedTool},
+    tool_contract::{ToolCategory, ToolContext, ToolMetadata, TypedTool},
 };
 
 #[derive(Deserialize, JsonSchema)]
@@ -77,13 +77,12 @@ impl TypedTool for MessageAgentTool {
         "message_agent"
     }
 
+    fn action_scope(&self, _args: &serde_json::Value) -> crate::ActionScope {
+        crate::ActionScope::Conversation
+    }
+
     fn metadata(&self) -> ToolMetadata {
-        ToolMetadata::builtin(
-            "message_agent",
-            ToolCategory::Agents,
-            ToolAvailability::BaseBot,
-        )
-        .with_concurrency_safe(true)
+        ToolMetadata::builtin("message_agent", ToolCategory::Agents).with_concurrency_safe(true)
     }
 
     fn description(&self) -> &str {
