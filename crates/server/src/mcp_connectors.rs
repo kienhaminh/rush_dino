@@ -34,6 +34,16 @@ const RAILWAY_SCOPES: [&str; 4] = [
     "support:write",
     "offline_access",
 ];
+/// What GitHub's read-only tools need: `repo` is GitHub's only way to read private repositories.
+const GITHUB_READ_SCOPES: [&str; 7] = [
+    "repo",
+    "read:org",
+    "read:user",
+    "user:email",
+    "read:packages",
+    "read:project",
+    "notifications",
+];
 /// Every Supabase scope that only reads.
 const SUPABASE_READ_SCOPES: [&str; 8] = [
     "organizations:read",
@@ -108,6 +118,25 @@ pub(crate) fn presets(state: &AppState) -> Result<Vec<Preset>> {
                 .map(|s| format!("{DRIVE_SCOPE}{s}"))
                 .collect(),
             client_setup: google(),
+        },
+        Preset {
+            id: "github",
+            label: "GitHub",
+            description: "Work with repos, issues and PRs.",
+            name: "github",
+            url: "https://api.githubcopilot.com/mcp/",
+            // The server's own list, every scope it has.
+            scopes: Vec::new(),
+            client_setup: None,
+        },
+        Preset {
+            id: "github_readonly",
+            label: "GitHub (read only)",
+            description: "Read repos, issues and PRs; nothing can be changed.",
+            name: "github",
+            url: "https://api.githubcopilot.com/mcp/readonly",
+            scopes: owned(&GITHUB_READ_SCOPES),
+            client_setup: None,
         },
         Preset {
             id: "railway",

@@ -771,6 +771,11 @@ fn scenes() -> Vec<Scene> {
             false,
         ),
         scene(
+            "settings_connectors_add_github",
+            setup_settings_connectors_add_github,
+            false,
+        ),
+        scene(
             "settings_connectors_add_supabase",
             setup_settings_connectors_add_supabase,
             false,
@@ -2793,6 +2798,11 @@ fn connector_presets_fixture() -> serde_json::Value {
           "scopes": ["https://www.googleapis.com/auth/gmail.readonly"], "client_setup": setup },
         { "id": "drive", "label": "Google Drive", "description": "Read files; edit the ones it made.", "name": "drive",
           "url": "https://drivemcp.googleapis.com/mcp/v1", "scopes": DRIVE_SCOPES, "client_setup": setup },
+        { "id": "github", "label": "GitHub", "description": "Work with repos, issues and PRs.",
+          "name": "github", "url": "https://api.githubcopilot.com/mcp/", "scopes": [] },
+        { "id": "github_readonly", "label": "GitHub (read only)",
+          "description": "Read repos, issues and PRs; nothing can be changed.", "name": "github",
+          "url": "https://api.githubcopilot.com/mcp/readonly", "scopes": ["repo", "read:org", "read:user"] },
         { "id": "railway", "label": "Railway", "description": "Deploy services; read their logs.",
           "name": "railway", "url": "https://mcp.railway.com", "scopes": RAILWAY_SCOPES },
         { "id": "vercel", "label": "Vercel", "description": "Manage deployments; read logs.",
@@ -2902,8 +2912,8 @@ fn setup_settings_connectors(state: &mut AppState) {
     }));
 }
 
-/// No connector yet: Gmail, Google Drive, Railway, Vercel, Supabase and any other server offered,
-/// each with a +.
+/// No connector yet: Gmail, Google Drive, GitHub, Railway, Vercel, Supabase and any other server
+/// offered, each with a +.
 fn setup_settings_connectors_empty(state: &mut AppState) {
     setup_settings_general(state);
     state.active_settings_section = SettingsSectionKind::Connectors;
@@ -2969,6 +2979,19 @@ fn setup_settings_connectors_add_gmail(state: &mut AppState) {
         connectors: Some(Ok(json!([]))),
         connector_presets: Some(connector_presets_fixture()),
         connector_panel: Some(ConnectorPanel::Package("gmail".to_owned())),
+        ..Default::default()
+    }));
+}
+
+/// The + on GitHub: full access or read only.
+fn setup_settings_connectors_add_github(state: &mut AppState) {
+    setup_settings_general(state);
+    state.active_settings_section = SettingsSectionKind::Connectors;
+    settings_snapshot::set(Some(SettingsFixture {
+        config: Some(settings_config_fixture()),
+        connectors: Some(Ok(json!([]))),
+        connector_presets: Some(connector_presets_fixture()),
+        connector_panel: Some(ConnectorPanel::Package("github".to_owned())),
         ..Default::default()
     }));
 }

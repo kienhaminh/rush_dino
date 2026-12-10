@@ -399,6 +399,8 @@ async fn connectors_refuse_bad_input() {
             "gmail",
             "gmail_readonly",
             "drive",
+            "github",
+            "github_readonly",
             "railway",
             "vercel",
             "supabase",

@@ -656,6 +656,15 @@ async fn token_request(
         .map_err(|_| OAuthError::Other(anyhow::anyhow!("the token request timed out")))??;
     let status = response.status();
     let body: Value = response.json().await.unwrap_or(Value::Null);
+    // GitHub answers a refused token request with 200 and an `error`.
+    let refused_with_ok = status.is_success() && body.get("error").is_some_and(Value::is_string);
+    if refused_with_ok {
+        let text = oauth_error_text(&body, status);
+        return Err(OAuthError::Refused(format!(
+            "{} refused the token request ({text})",
+            grant.issuer
+        )));
+    }
     if !status.is_success() {
         let text = oauth_error_text(&body, status);
         return Err(if status.is_client_error() {

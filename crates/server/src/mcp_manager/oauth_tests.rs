@@ -38,6 +38,8 @@ struct Mock {
     metadata_documents: Arc<Mutex<bool>>,
     /// Say the token endpoint takes only client secrets, as Supabase's does.
     secrets_only: Arc<Mutex<bool>>,
+    /// Refuse token requests with 200 and an `error`, as GitHub does.
+    refuses_with_ok: Arc<Mutex<bool>>,
 }
 
 impl Mock {
@@ -109,9 +111,14 @@ async fn token(
         .lock()
         .unwrap()
         .push((form.clone(), basic));
+    let refusal_status = if *mock.refuses_with_ok.lock().unwrap() {
+        StatusCode::OK
+    } else {
+        StatusCode::BAD_REQUEST
+    };
     let refused = |error: &str| {
         (
-            StatusCode::BAD_REQUEST,
+            refusal_status,
             Json(json!({ "error": error, "error_description": "mock refused" })),
         )
             .into_response()
@@ -463,6 +470,26 @@ async fn refuses_answers_that_are_not_this_sign_ins() {
     assert!(mock.token_requests.lock().unwrap().is_empty());
 
     finish(&http, &pending, &good, 0).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_refusal_sent_with_200_is_still_a_refusal() {
+    let mock = Mock::default();
+    *mock.refuses_with_ok.lock().unwrap() = true;
+    let base = serve(mock.clone()).await;
+    let http = reqwest::Client::new();
+    let url = format!("{base}/mcp");
+    let (pending, auth_url) = begin(&http, "files", &url, &[], &HashMap::new(), REDIRECT)
+        .await
+        .unwrap();
+    let stale = approve(&mock, &auth_url, Some(&base)).replace("code-1", "code-0");
+
+    match finish(&http, &pending, &stale, 0).await {
+        Err(OAuthError::Refused(message)) => {
+            assert!(message.contains("invalid_grant: mock refused"), "{message}");
+        }
+        other => panic!("expected a refusal, got {other:?}"),
+    }
 }
 
 #[tokio::test]
