@@ -890,10 +890,10 @@ fn render_grid(
                     }));
                 TileView {
                     id: "connector-tile-custom".into(),
-                    logo: text_mark("MCP".to_owned(), TILE_LOGO, 0.3, rush),
+                    logo: text_mark("MCP".to_owned(), TILE_LOGO, 0.27, rush),
                     corner: Some(add.into_any_element()),
                     title: "Other MCP server".to_owned(),
-                    detail: tile_text("Any server that speaks MCP over HTTP.".to_owned(), rush),
+                    detail: tile_text("Any MCP server over HTTP.".to_owned(), rush),
                     selected: state.panel == Some(Panel::Custom),
                 }
                 .render(Panel::Custom, rush, cx)
