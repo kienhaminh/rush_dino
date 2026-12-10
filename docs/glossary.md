@@ -23,7 +23,7 @@ A bot's own identity on one outside platform, such as its Telegram BotFather tok
 _Avoid_: Integration, connector
 
 **Connector**:
-An MCP server the operator added, such as Gmail or Google Drive, whose tools bots can call; signed in with OAuth when it asks, and open to Main and the bots chosen for it. See [Tools and commands](features/tools-and-commands.md#mcp-servers).
+An MCP server the operator added, such as Gmail, Google Drive or GitHub, whose tools bots can call; signed in with OAuth when it asks, and open to Main and the bots chosen for it. See [Tools and commands](features/tools-and-commands.md#mcp-servers).
 _Avoid_: Integration, plugin, app
 
 **Seat**:

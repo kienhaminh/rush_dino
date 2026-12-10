@@ -570,3 +570,33 @@ fn reads_bearer_challenges_and_issuers() {
     assert!(!covers("https://gmailmcp.googleapis.com/mc", &server));
     assert!(!covers("https://drivemcp.googleapis.com/mcp/v1", &server));
 }
+
+#[test]
+fn github_clients_send_their_secret_in_the_form() {
+    let server = |issuer: &str| AuthServer {
+        issuer: issuer.to_owned(),
+        authorization_endpoint: format!("{issuer}/authorize"),
+        token_endpoint: format!("{issuer}/access_token"),
+        registration_endpoint: None,
+        revocation_endpoint: None,
+        token_endpoint_auth_methods: Vec::new(),
+        iss_parameter_supported: true,
+        client_metadata_documents: false,
+    };
+    let client = McpOAuthClient {
+        client_id: "Ov23li".into(),
+        client_secret: Some("secret".into()),
+    };
+    let github = pre_registered(&client, &server(GITHUB_ISSUER));
+    assert_eq!(github.auth_method, "client_secret_post");
+    let other = pre_registered(&client, &server("https://auth.example"));
+    assert_eq!(other.auth_method, "client_secret_basic");
+    let public = McpOAuthClient {
+        client_secret: None,
+        ..client
+    };
+    assert_eq!(
+        pre_registered(&public, &server(GITHUB_ISSUER)).auth_method,
+        "none"
+    );
+}

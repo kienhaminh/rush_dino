@@ -27,6 +27,10 @@ const GOOGLE_ISSUER: &str = "https://accounts.google.com";
 const GOOGLE_CLIENT_SETUP_URL: &str = "https://console.cloud.google.com/auth/overview/personal?apis=ws,wsmcp,tasksmcp&clientType=desktop&isAgent=true";
 const GMAIL_SCOPE: &str = "https://www.googleapis.com/auth/gmail.";
 const DRIVE_SCOPE: &str = "https://www.googleapis.com/auth/drive.";
+const GITHUB_ISSUER: &str = "https://github.com/login/oauth";
+/// Registers a GitHub OAuth app. Its callback URL is `http://127.0.0.1/callback`: GitHub lets a
+/// loopback redirect use any port.
+const GITHUB_CLIENT_SETUP_URL: &str = "https://github.com/settings/applications/new";
 /// What Railway's MCP server asks for, plus a refresh token so a sign-in outlasts the hour.
 const RAILWAY_SCOPES: [&str; 4] = [
     "workspace:member",
@@ -87,6 +91,13 @@ pub(crate) fn presets(state: &AppState) -> Result<Vec<Preset>> {
             client_saved: credentials.mcp_oauth_clients.contains_key(GOOGLE_ISSUER),
         })
     };
+    let github = || {
+        Some(ClientSetup {
+            issuer: GITHUB_ISSUER,
+            url: GITHUB_CLIENT_SETUP_URL,
+            client_saved: credentials.mcp_oauth_clients.contains_key(GITHUB_ISSUER),
+        })
+    };
     let gmail = |scopes: &[&str]| scopes.iter().map(|s| format!("{GMAIL_SCOPE}{s}")).collect();
     Ok(vec![
         Preset {
@@ -127,7 +138,7 @@ pub(crate) fn presets(state: &AppState) -> Result<Vec<Preset>> {
             url: "https://api.githubcopilot.com/mcp/",
             // The server's own list, every scope it has.
             scopes: Vec::new(),
-            client_setup: None,
+            client_setup: github(),
         },
         Preset {
             id: "github_readonly",
@@ -136,7 +147,7 @@ pub(crate) fn presets(state: &AppState) -> Result<Vec<Preset>> {
             name: "github",
             url: "https://api.githubcopilot.com/mcp/readonly",
             scopes: owned(&GITHUB_READ_SCOPES),
-            client_setup: None,
+            client_setup: github(),
         },
         Preset {
             id: "railway",

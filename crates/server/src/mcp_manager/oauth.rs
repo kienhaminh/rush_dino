@@ -25,6 +25,9 @@ const TOKEN_TIMEOUT: Duration = Duration::from_secs(30);
 /// Refresh this long before the server says the access token expires.
 pub(super) const EXPIRY_MARGIN_SECS: i64 = 60;
 const GOOGLE_ISSUER: &str = "https://accounts.google.com";
+/// GitHub's metadata names no token endpoint auth methods, so RFC 8414 would mean HTTP Basic,
+/// but GitHub documents the client secret in the form.
+const GITHUB_ISSUER: &str = "https://github.com/login/oauth";
 /// RushDino's client ID metadata document: its URL is the `client_id` wherever an authorization
 /// server takes one, so no client is registered per sign-in. Published from
 /// `deploy/pages/oauth/client.json` (see `deploy/pages/README.md`).
@@ -529,6 +532,7 @@ fn pre_registered(client: &McpOAuthClient, server: &AuthServer) -> ClientCredent
         .filter(|secret| !secret.trim().is_empty());
     let auth_method = match &secret {
         None => "none",
+        Some(_) if server.issuer == GITHUB_ISSUER => "client_secret_post",
         Some(_) if server.token_endpoint_auth_methods.is_empty() => "client_secret_basic",
         Some(_)
             if server

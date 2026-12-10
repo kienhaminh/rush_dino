@@ -776,6 +776,11 @@ fn scenes() -> Vec<Scene> {
             false,
         ),
         scene(
+            "settings_connectors_github_client",
+            setup_settings_connectors_github_client,
+            false,
+        ),
+        scene(
             "settings_connectors_add_supabase",
             setup_settings_connectors_add_supabase,
             false,
@@ -2790,6 +2795,11 @@ fn connector_presets_fixture() -> serde_json::Value {
         "url": "https://console.cloud.google.com/auth/overview/personal?apis=ws,wsmcp,tasksmcp&clientType=desktop&isAgent=true",
         "client_saved": true,
     });
+    let github = json!({
+        "issuer": "https://github.com/login/oauth",
+        "url": "https://github.com/settings/applications/new",
+        "client_saved": false,
+    });
     json!([
         { "id": "gmail", "label": "Gmail", "description": "Read, search, draft and label mail.", "name": "gmail",
           "url": "https://gmailmcp.googleapis.com/mcp/v1", "scopes": GMAIL_SCOPES, "client_setup": setup },
@@ -2799,10 +2809,11 @@ fn connector_presets_fixture() -> serde_json::Value {
         { "id": "drive", "label": "Google Drive", "description": "Read files; edit the ones it made.", "name": "drive",
           "url": "https://drivemcp.googleapis.com/mcp/v1", "scopes": DRIVE_SCOPES, "client_setup": setup },
         { "id": "github", "label": "GitHub", "description": "Work with repos, issues and PRs.",
-          "name": "github", "url": "https://api.githubcopilot.com/mcp/", "scopes": [] },
+          "name": "github", "url": "https://api.githubcopilot.com/mcp/", "scopes": [], "client_setup": github },
         { "id": "github_readonly", "label": "GitHub (read only)",
           "description": "Read repos, issues and PRs; nothing can be changed.", "name": "github",
-          "url": "https://api.githubcopilot.com/mcp/readonly", "scopes": ["repo", "read:org", "read:user"] },
+          "url": "https://api.githubcopilot.com/mcp/readonly", "scopes": ["repo", "read:org", "read:user"],
+          "client_setup": github },
         { "id": "railway", "label": "Railway", "description": "Deploy services; read their logs.",
           "name": "railway", "url": "https://mcp.railway.com", "scopes": RAILWAY_SCOPES },
         { "id": "vercel", "label": "Vercel", "description": "Manage deployments; read logs.",
@@ -2992,6 +3003,23 @@ fn setup_settings_connectors_add_github(state: &mut AppState) {
         connectors: Some(Ok(json!([]))),
         connector_presets: Some(connector_presets_fixture()),
         connector_panel: Some(ConnectorPanel::Package("github".to_owned())),
+        ..Default::default()
+    }));
+}
+
+/// GitHub just added: its OAuth app is asked for, with GitHub's own help and setup link.
+fn setup_settings_connectors_github_client(state: &mut AppState) {
+    setup_settings_general(state);
+    state.active_settings_section = SettingsSectionKind::Connectors;
+    settings_snapshot::set(Some(SettingsFixture {
+        config: Some(settings_config_fixture()),
+        connectors: Some(Ok(json!([
+            { "name": "github", "url": "https://api.githubcopilot.com/mcp/", "oauth": true, "signed_in": false,
+              "status": { "kind": "sign_in_required", "message": "Sign in to github in Settings › Connectors." },
+              "tool_count": 0 },
+        ]))),
+        connector_presets: Some(connector_presets_fixture()),
+        connector_client_form: Some("github".to_owned()),
         ..Default::default()
     }));
 }

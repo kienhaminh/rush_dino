@@ -23,6 +23,8 @@ pub struct SettingsFixture {
     pub connector_panel: Option<ConnectorPanel>,
     /// The connector whose removal waits to be confirmed.
     pub connector_removing: Option<String>,
+    /// The connector whose OAuth client is asked for.
+    pub connector_client_form: Option<String>,
     /// Seeded `/api/providers/clis` result for `capture_ui`.
     pub cli_providers: Option<Result<Vec<CliProviderStatus>, String>>,
     /// Seeded `/api/version/status` snapshot for `capture_ui`.
