@@ -33,6 +33,11 @@ pub struct SettingsFixture {
     pub devices: Option<Value>,
     pub pair_requests: Option<Value>,
     pub connect_code: Option<String>,
+    /// Raw `/api/security/checkpoints` and `/api/security/grants` bodies, and the checkpoint
+    /// whose undo waits to be confirmed.
+    pub checkpoints: Option<Value>,
+    pub grants: Option<Value>,
+    pub checkpoint_undoing: Option<String>,
     /// Raw `/api/providers/clis/setup/:id` body with the CLI's name, shown as running on a
     /// server elsewhere.
     pub cli_setup: Option<(Value, String)>,
