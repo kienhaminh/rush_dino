@@ -3,7 +3,7 @@ title: "Desktop app"
 description: "The operator's surface: how it starts and what it shows."
 ---
 
-The GPUI desktop app is the only operator surface. It launches its own local server and calls the server's routes; the `rushdino` CLI ships the server alone. The desktop app is released for macOS and Windows; Linux runs the server headless.
+The GPUI desktop app is the only operator surface. It connects to a local or remote server and calls the server's routes; the `rushdino` CLI ships the server alone. The desktop app is released for macOS and Windows; Linux runs the server headless.
 
 <Info>**Status:** Built: Home, Board, Brain, Channels, Spaces (folders of files, one window per file), Settings with Metrics, and Developer mode. Gaps are listed under Desktop app in [tech debt](../tech-debt.md).</Info>
 
@@ -21,7 +21,8 @@ Why: self-improvement needs the parent/child structure across Main and teammates
 
 ### Launch
 
-- **The app starts its own server.** It runs the `rushdino` binary bundled in the app (or the one `RUSHDINO_SERVER_BIN` names, else one beside the app or on `PATH`) on a free loopback port, waits for it to be healthy, and stops it when the app exits. A server it did not start can be named instead, for development.
+- **The app connects to a local user service.** It uses the bundled `rushdino` binary (or `RUSHDINO_SERVER_BIN`, a sibling binary, or one on `PATH`) to connect to or start the per-user service. It verifies its data directory and authenticates before using it. When service installation fails and no older database owner was found, it starts an app-bound server on a free loopback port; that server stops when the app exits. If service state is uncertain, the app stops and asks the operator to check it. A selected remote server takes precedence. Scheduled work resumes after the machine wakes or starts; execution while the machine is off needs an independent running server.
+- **Old local servers need a safe handoff.** Before starting a service against an existing database, the app checks whether another process has it open: macOS and Linux use the system `lsof` (Linux needs it installed), and Windows attempts an exclusive read-open. If the check finds an owner or cannot establish one, the app asks the operator to close older servers or inspect the service. This snapshot cannot rule out an older server that closes its database handle or starts concurrently after the check. Linux and Windows operating-system checks have not yet been verified in this development environment.
 - **Every request is signed.** The app signs each request to the server it starts with that server's API secret (Operator HMAC). A remote server knows each desktop by a key of its own: the app makes an Ed25519 device key when it connects, keeps it in the OS keychain under the saved server profile, and signs every request with it. Debug builds (`cargo run`) keep it instead in `dev-device-keys.json` beside `servers.json`, readable only by the user, because macOS asks for the login password whenever a rebuilt binary reads the keychain; a key an earlier build put in the keychain is copied into that file the first time it is needed. There is no second browser listener; remote servers are reached only over private Tailscale Serve.
 - **Connecting to a remote server takes one code.** The connect screen takes a one-time connect code (`rdc1-…`, made by `rushdino connect-code`, by Settings › Devices on a desktop already connected, or set as `RUSHDINO_SETUP_CODE` on a container); the code carries the server address, so pasting it fills the address in. Without a code the app shows a 6-character pairing code to approve on the server or on another connected desktop. **Find on tailnet** asks the local Tailscale for this computer and its online peers and lists those whose `/healthz` answers as RushDino.
 - **Old profiles move to a device key on their own.** A remote profile saved before device keys still holds the operator secret; on the next connection to a server that knows device keys, the app registers a key of its own with it and keeps only the key in the keychain. If the keychain refuses the key, the new device is revoked again and the app keeps the secret for now.
@@ -29,7 +30,7 @@ Why: self-improvement needs the parent/child structure across Main and teammates
 - **Provider sign-in leaves the app only for the provider's page.** OpenAI sign-in returns to a local callback the server listens on while a sign-in waits, else the operator pastes the redirect; Anthropic shows a code to paste; OpenRouter's callback is caught by the app's own local listener. See [Models](models.md).
 - **Standard menus.** On macOS the app, File, Edit, View and Window menus carry the standard shortcuts (⌘, Settings, ⌘N new conversation, ⌘\ toggle sidebar, ⌘W, ⌘M, ⌘H, ⌘Q); every shortcut is reachable from a menu item.
 
-Why: one native app that owns its server is the simplest way in for a single operator on one machine; a second, browser-based surface needed its own gateway, credentials and remote-access rules for little gain.
+Why: a user service can continue scheduled work after the app closes, while the app-bound fallback remains usable when a service cannot run.
 
 ### Working with a server elsewhere
 

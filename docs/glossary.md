@@ -177,16 +177,16 @@ The user and agent environment in which information applies, including its inter
 A short, ephemeral pointer placed just before the user's message when Memory clearly relates to it: at most one Memory item, cut short, with the command to read further. See [Recall hint](features/context.md#recall-hint).
 
 **Dreaming**:
-The scheduled overnight or idle background pass that silently writes derived Memory and Guidance items without waking sleeping bots, apart from the one-time import of the old Memory files. See [Dreaming](features/memory.md#dreaming).
+A scheduled overnight or idle background pass. Each bot learns with its working model. Main synthesizes team Guidance from reviewed nominations. The pass updates durable Memory and Guidance silently. See [Dreaming](features/memory.md#dreaming).
 
 **Pinned instruction**:
-An explicit user instruction or correction that reaches briefs and Main's context in the user's own words without waiting for Dreaming, install-wide; a newer one on the same claim key supersedes it. Dreaming maintains it: it may rephrase it faithfully, merge, retire or delete it, keeping the user's original words in the changelog.
+A standing instruction saved in the operator’s own words by the bot in the conversation. It applies to that bot by default, or to the whole team when the operator says so. A newer instruction on the same topic supersedes the older one in that scope. See [Memory](features/memory.md#provenance-and-pinned-instructions).
 
 **Observation**:
 An immutable record a dream extracts from a turn in the day's messages or work that carries feedback (a user correction or instruction, or a failed tool), linked to that turn and its speaker's provenance; foreground work writes none.
 
 **Guidance item**:
-One learned instruction in the form "when ‹condition›, ‹action›" with a target, evidence and Issue, admitted once it passes a comprehension test (the runtime prompt applies it to a held-out episode and not to a near-miss; it is dropped after two failed rephrases). Targets are `main`, `team`, `agent:*`, `skill:*` and `tool:*`; only `main` Guidance is delivered, and Dreaming applies items by itself, with a changelog entry and an operator undo. Applied items reach Main's prompt on subsequent turns. Dreams measure items, revert harmful ones, retire weak ones and keep each scope within its Guidance budget.
+One learned instruction in the form "when ‹condition›, ‹action›" with a target, evidence and Issue, admitted once it passes a comprehension test (the runtime prompt applies it to a held-out episode and not to a near-miss; it is dropped after two failed rephrases). Dreaming delivers Guidance to Main, a named bot, or the whole team. A shared lesson can come from one bot when its reviewed evidence establishes a practice that applies across bots and the wording passes team review. Each bot receives admitted team rules in its next working context. Dreaming journals changes and the operator can undo them. Skill and tool targets are reserved. Dreams measure items, revert harmful ones, retire weak ones and keep each scope within its Guidance budget.
 _Avoid_: Lesson
 
 ### Quality and improvement
