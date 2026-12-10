@@ -178,6 +178,9 @@ api_routes! {
         GET routes::agents::list_agents => "List agents",
         POST routes::agents::persist_agent [body rushdino_agent::PersistTeammateInput] => "Create or update a peer bot",
     }
+    "/api/agents/:id/service-identities" {
+        GET routes::agents::list_service_identities => "List the service identities of this bot account",
+    }
     "/api/agents/main" {
         GET routes::agents::get_main_agent => "Get primary bot (main)",
         DELETE routes::agents::delete_main_agent => "Reject deleting primary bot (main)",

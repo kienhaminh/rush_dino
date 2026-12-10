@@ -91,3 +91,64 @@ async fn terminal_runtime_stops_stale_request_roots_without_rewriting_span_evide
         assert_eq!(persisted, span_status);
     }
 }
+
+#[tokio::test]
+async fn service_filters_match_one_association_and_preserve_pagination() {
+    let pool = rushdino_common::test_db::memory_pool().await.unwrap();
+    for (account, service, identity) in [("a", "telegram", "tg-a"), ("b", "discord", "dc-b")] {
+        sqlx::query("INSERT INTO bot_service_identities(account_id,service_key,service_identity_id) VALUES(?,?,?)")
+            .bind(account).bind(service).bind(identity).execute(&pool).await.unwrap();
+    }
+    for id in ["one", "two", "untagged"] {
+        sqlx::query("INSERT INTO trace_spans(span_id,trace_id,kind,name,status,agent_id,started_at,created_at) VALUES(?,?,'request','test','ok','agent','2026-11-05','2026-11-05')")
+            .bind(id).bind(id).execute(&pool).await.unwrap();
+    }
+    for (trace, account, service, identity) in [
+        ("one", "a", "telegram", "tg-a"),
+        ("one", "b", "discord", "dc-b"),
+        ("two", "a", "telegram", "tg-a"),
+    ] {
+        sqlx::query("INSERT INTO trace_bot_services(trace_id,account_id,service_key,service_identity_id) VALUES(?,?,?,?)")
+            .bind(trace).bind(account).bind(service).bind(identity).execute(&pool).await.unwrap();
+    }
+    let mut filter = TraceListFilter {
+        service_identity_id: Some("tg-a".into()),
+        agent_id: Some("agent".into()),
+        limit: 1,
+        ..Default::default()
+    };
+    let (first, total) = list_roots(&pool, &filter).await.unwrap();
+    assert_eq!(total, 2);
+    assert_eq!(first.len(), 1);
+    filter.offset = 1;
+    let (second, total) = list_roots(&pool, &filter).await.unwrap();
+    assert_eq!(total, 2);
+    assert_ne!(first[0].trace_id, second[0].trace_id);
+    let one = first
+        .iter()
+        .chain(&second)
+        .find(|root| root.trace_id == "one")
+        .unwrap();
+    assert_eq!(one.bot_services.len(), 2);
+    assert_eq!(
+        super::get_bot_services(&pool, "one").await.unwrap(),
+        one.bot_services
+    );
+    filter.service_key = Some("discord".into());
+    assert_eq!(list_roots(&pool, &filter).await.unwrap().1, 0);
+    filter.service_identity_id = None;
+    filter.offset = 0;
+    let (discord, total) = list_roots(&pool, &filter).await.unwrap();
+    assert_eq!(total, 1);
+    assert_eq!(discord[0].trace_id, "one");
+    filter.service_key = None;
+    filter.limit = 10;
+    let (all, total) = list_roots(&pool, &filter).await.unwrap();
+    assert_eq!(total, 3);
+    assert!(all
+        .iter()
+        .find(|r| r.trace_id == "untagged")
+        .unwrap()
+        .bot_services
+        .is_empty());
+}

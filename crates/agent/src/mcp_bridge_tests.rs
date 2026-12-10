@@ -51,6 +51,11 @@ impl Tool for EchoTool {
 
     async fn execute_with_context(&self, _ctx: &ToolContext, args: Value) -> Result<String> {
         let value = args["value"].as_str().unwrap_or("");
+        if value == "report-trace" {
+            return Ok(crate::tracing::scope::current()
+                .map(|trace| trace.trace_id.clone())
+                .unwrap_or_default());
+        }
         Ok(format!("echoed:{value}"))
     }
 
@@ -90,6 +95,22 @@ async fn mcp_bridge_enforces_bearer_auth_and_executes_allowed_tools() {
         .unwrap(),
     );
     let (event_tx, mut event_rx) = mpsc::channel(16);
+    let dir = tempfile::tempdir().unwrap();
+    let pool = Arc::new(
+        rushdino_common::test_db::file_pool(&dir.path().join("bridge.db"))
+            .await
+            .unwrap(),
+    );
+    let store = crate::tracing::TraceStore::new(pool, vec![], 2000, 32);
+    let trace = crate::tracing::TraceContext::new(
+        store,
+        "bridge-trace",
+        None,
+        "test",
+        "test",
+        "test",
+        None,
+    );
 
     let channel_ctx = ToolExecutionContext {
         conversation_id: Some("inbox-main@channel-shop".into()),
@@ -100,7 +121,7 @@ async fn mcp_bridge_enforces_bearer_auth_and_executes_allowed_tools() {
         channel_ctx,
         TaintLevel::UserInput,
         Some(event_tx),
-        None,
+        Some(trace),
         None,
         provider,
         vec![echo_def()],
@@ -217,6 +238,19 @@ async fn mcp_bridge_enforces_bearer_auth_and_executes_allowed_tools() {
     }
     assert!(saw_start && saw_end, "expected tool start and end events");
 
+    let traced: Value = client
+        .post(&endpoint.url)
+        .bearer_auth(&endpoint.bearer_token)
+        .json(&json!({"jsonrpc":"2.0", "id":6, "method":"tools/call",
+            "params":{"name":"echo_value","arguments":{"value":"report-trace"}}}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(traced["result"]["content"][0]["text"], "bridge-trace");
+
     let blocked: Value = client
         .post(&endpoint.url)
         .bearer_auth(&endpoint.bearer_token)
@@ -232,7 +266,7 @@ async fn mcp_bridge_enforces_bearer_auth_and_executes_allowed_tools() {
     );
 
     let (timing, _) = bridge.close().await;
-    assert_eq!(timing.len(), 2);
+    assert_eq!(timing.len(), 3);
     assert_eq!(timing[0].tool_name, "echo_value");
     assert_eq!(timing[0].result, "echoed:hello");
 }

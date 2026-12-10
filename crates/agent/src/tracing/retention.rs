@@ -176,6 +176,27 @@ pub async fn run(
             }
         }
     }
+    // Associations can precede asynchronously flushed spans. Only sweep old
+    // orphans, including those whose spans were dropped before ever reaching disk.
+    loop {
+        let mut service_tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+        let deleted = sqlx::query(
+            "DELETE FROM trace_bot_services WHERE rowid IN ( \
+                 SELECT rowid FROM trace_bot_services WHERE created_at < ?1 \
+                 AND NOT EXISTS (SELECT 1 FROM trace_spans s WHERE s.trace_id = trace_bot_services.trace_id) \
+                 LIMIT ?2 \
+             )",
+        )
+        .bind(&cutoff)
+        .bind(DELETE_CHUNK_SIZE)
+        .execute(&mut *service_tx)
+        .await?
+        .rows_affected();
+        service_tx.commit().await?;
+        if deleted < DELETE_CHUNK_SIZE as u64 {
+            break;
+        }
+    }
     Ok(RetentionReport {
         days_rolled_up,
         spans_deleted,

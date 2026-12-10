@@ -51,9 +51,13 @@ impl AgentEngine {
         } else {
             None
         };
-        self.conversation
-            .save_message(conversation_id, message)
-            .await?;
+        if !self
+            .conversation
+            .save_message_idempotent(conversation_id, message)
+            .await?
+        {
+            return Ok(());
+        }
         spawn(
             &self.pool,
             &self.jev,

@@ -200,25 +200,21 @@ impl super::AgentEngine {
         );
         let task_memory = crate::agent_task_memory::AgentTaskMemory::new(self.pool.clone());
         let pins = self.pinned_instructions();
-        let (guidance_res, pins_res, self_notes) = tokio::join!(
-            crate::dreaming::records::global_guidance_section(&self.pool, "main"),
-            async {
-                if source != Some("channel") {
-                    pins.section().await
-                } else {
-                    Ok(None)
-                }
-            },
-            task_memory.load_bot_memory("main"),
-        );
-        let guidance = guidance_res?;
-        if !guidance.trim().is_empty() {
-            params.guidance = Some(guidance);
+        if source != Some("channel") {
+            let (guidance, pins, self_notes) = tokio::join!(
+                crate::dreaming::records::global_guidance_section(&self.pool, "main"),
+                pins.section(),
+                task_memory.load_bot_memory("main"),
+            );
+            let guidance = guidance?;
+            if !guidance.trim().is_empty() {
+                params.guidance = Some(guidance);
+            }
+            if let Some(body) = pins? {
+                params.pinned_instructions = Some(crate::pinned_instructions::titled(&body));
+            }
+            params.self_notes = self_notes;
         }
-        if let Some(body) = pins_res? {
-            params.pinned_instructions = Some(crate::pinned_instructions::titled(&body));
-        }
-        params.self_notes = self_notes;
 
         let mut content = build_system_prompt(params);
         if source == Some("background") {

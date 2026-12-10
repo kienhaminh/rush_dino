@@ -23,6 +23,30 @@ async fn memory_tool_searches_memory_and_blocks_background_inbox() {
     let store = Arc::new(AgentMessageStore::new(pool.clone()));
     let tool = MemoryTool::new(pool, store, agent_manager);
 
+    let lookup = json!({"action": "search_experience", "query": "alpha_recall_marker"});
+    assert_eq!(
+        Tool::action_scope(&tool, &lookup),
+        crate::ActionScope::PublicOrCurrentChat
+    );
+    assert_eq!(
+        Tool::action_scope(&tool, &json!({"action":"search_memory"})),
+        crate::ActionScope::Workspace,
+    );
+    let experiences = tool
+        .execute_with_context(
+            &ToolExecutionContext {
+                actor_id: "main".into(),
+                ..Default::default()
+            },
+            lookup,
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(&experiences).unwrap(),
+        json!({"lessons":[]})
+    );
+
     let res = tool
         .execute(json!({
             "action": "search_memory",

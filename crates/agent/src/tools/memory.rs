@@ -26,6 +26,7 @@ const SELF_RULES_WRITE_MAX_CHARS: usize = 4000;
 #[serde(rename_all = "snake_case")]
 pub enum MemoryAction {
     SearchMemory,
+    SearchExperience,
     SearchHistory,
     ReadHistory,
     GetHistory,
@@ -39,7 +40,7 @@ pub enum MemoryAction {
 pub struct MemoryArgs {
     /// Recall, inbox, or self-management action to execute
     pub action: MemoryAction,
-    /// Search terms (`search_memory`, `search_history`)
+    /// Search terms (`search_memory`, `search_experience`, `search_history`)
     pub query: Option<String>,
     /// Maximum results to return
     pub limit: Option<i64>,
@@ -167,11 +168,19 @@ impl TypedTool for MemoryTool {
         ToolMetadata::builtin("memory", ToolCategory::Registered)
     }
 
+    fn action_scope(&self, args: &Value) -> crate::ActionScope {
+        match args.get("action").and_then(Value::as_str) {
+            Some("search_experience") => crate::ActionScope::PublicOrCurrentChat,
+            _ => crate::ActionScope::Workspace,
+        }
+    }
+
     fn concurrency_safe_for_args(&self, args: &Value) -> bool {
         matches!(
             args.get("action").and_then(Value::as_str),
             Some(
                 "search_memory"
+                    | "search_experience"
                     | "search_history"
                     | "read_history"
                     | "get_history"
@@ -182,13 +191,25 @@ impl TypedTool for MemoryTool {
     }
 
     fn description(&self) -> &str {
-        "Search long-term Memory/Observations (`search_memory`), search/read conversation history \
+        "Find lessons from your own past conversations that you can apply in any chat (`search_experience`), \
+         search long-term Memory/Observations (`search_memory`), search/read conversation history \
          (`search_history`, `read_history`, `get_history`), check your unread inbox (`inbox`), or \
          read and update your own working rules and seat notes (`read_self`, `update_self_notes`, `update_self_rules`)."
     }
 
     async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Self::Output> {
         match args.action {
+            MemoryAction::SearchExperience => {
+                let query = args
+                    .query
+                    .filter(|s| !s.trim().is_empty())
+                    .ok_or_else(|| AppError::Validation("query is required".to_owned()))?;
+                let limit = args.limit.unwrap_or(10).clamp(1, 50) as usize;
+                let lessons =
+                    crate::dreaming::experience::search(&self.pool, &ctx.actor_id, &query, limit)
+                        .await?;
+                Ok(json!({ "lessons": lessons }).to_string())
+            }
             MemoryAction::SearchMemory => {
                 let mut forward = Map::new();
                 if let Some(q) = args.query {

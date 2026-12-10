@@ -365,3 +365,47 @@ async fn saturated_span_buffer_never_fails_the_turn() {
 
     write_artifact("traces_backpressure.json", &json!({"traceId": trace_id}));
 }
+
+#[tokio::test]
+async fn service_identity_filters_and_details_use_camel_case_wire_contract() {
+    let home = tempfile::tempdir().unwrap();
+    let (app, state) = support::build_test_app_with_state(
+        home.path(),
+        AppConfig::default(),
+        CredentialsConfig::default(),
+    )
+    .await;
+    let pool = state.pool();
+    sqlx::query("INSERT INTO bot_service_identities(account_id,service_key,service_identity_id) VALUES('account','telegram','identity')").execute(pool.as_ref()).await.unwrap();
+    sqlx::query("INSERT INTO trace_spans(span_id,trace_id,kind,name,status,started_at,created_at) VALUES('root','trace','request','test','ok','2026-11-05','2026-11-05')").execute(pool.as_ref()).await.unwrap();
+    sqlx::query("INSERT INTO trace_bot_services(trace_id,account_id,service_key,service_identity_id) VALUES('trace','account','telegram','identity')").execute(pool.as_ref()).await.unwrap();
+    let base = serve(app).await;
+    let list: Value = reqwest::get(format!(
+        "{base}/api/traces?serviceKey=telegram&serviceIdentityId=identity"
+    ))
+    .await
+    .unwrap()
+    .json()
+    .await
+    .unwrap();
+    assert_eq!(list["total"], 1);
+    let expected =
+        json!([{"accountId":"account","serviceKey":"telegram","serviceIdentityId":"identity"}]);
+    assert_eq!(list["items"][0]["botServices"], expected);
+    let detail: Value = reqwest::get(format!("{base}/api/traces/trace"))
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(detail["botServices"], expected);
+    let no_match: Value = reqwest::get(format!(
+        "{base}/api/traces?serviceKey=discord&serviceIdentityId=identity"
+    ))
+    .await
+    .unwrap()
+    .json()
+    .await
+    .unwrap();
+    assert_eq!(no_match["total"], 0);
+}
