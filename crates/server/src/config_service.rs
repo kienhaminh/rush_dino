@@ -115,6 +115,20 @@ pub(crate) async fn patch_config(state: &AppState, patch: Value) -> Result<Value
     config_response(&updated, credentials)
 }
 
+/// Rebuilds the runtime from config.toml and credentials.toml as they are on disk now, and
+/// says whether Main can chat afterwards.
+pub(crate) async fn reload_from_disk(state: &AppState) -> Result<Value> {
+    crate::refresh_engine_provider(state).await?;
+    state
+        .telegram
+        .reload_tokens(&state.config_store().load_credentials()?);
+    let runtime = state.runtime_status();
+    Ok(serde_json::json!({
+        "chatReady": runtime.chat_ready,
+        "runtimeUnavailableError": runtime.unavailable_error,
+    }))
+}
+
 pub(crate) async fn set_thinking_level(
     state: &AppState,
     level: rushdino_providers::types::ThinkingLevel,

@@ -29,6 +29,12 @@ pub async fn patch_config(
     Ok(Json(config_service::patch_config(&state, patch).await?))
 }
 
+/// POST /api/config/reload — read config.toml and credentials.toml again after they were edited
+/// outside the server (`rushdino configure`), so a new provider works without a restart.
+pub async fn reload_config(State(state): State<AppState>) -> Result<Json<Value>> {
+    Ok(Json(config_service::reload_from_disk(&state).await?))
+}
+
 /// GET /api/credentials — return CredentialsConfig with all secret fields masked as "***".
 pub async fn get_credentials(State(state): State<AppState>) -> Result<Json<Value>> {
     Ok(Json(config_service::read_credentials(&state)?))

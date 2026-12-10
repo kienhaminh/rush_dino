@@ -55,7 +55,7 @@ See `scripts/` for local dev watcher/bundle tooling and [docs/windows.md](docs/w
 
 ## Providers, CLI & updates
 
-- **Providers:** Connect OpenAI or Anthropic via Desktop `Settings › Providers` (subscription sign-in), or OpenRouter / OpenCode / Vercel AI Gateway via API key (`rushdino configure --provider <id> --api-key-stdin`).
+- **Providers:** Chat needs a subscription sign-in (OpenAI or Anthropic, in Desktop `Settings › Providers`) or a signed-in coding CLI (Claude Code, Codex, Antigravity, OpenCode). OpenRouter / OpenCode / Vercel AI Gateway add models via API key (`rushdino configure --provider <id> --api-key-stdin`); a running server picks the change up at once.
 - **CLI:** Run `rushdino --help` for service and pairing commands (`init`, `start`, `stop`, `restart`, `status`, `pair`, `updates`, `doctor`, `configure`) alongside resource commands (`session`, `agent`, `task`, `memory`, `skill`, `space`, `run`, `process`, `config`).
 - **Updates:** Managed CLI installs verify SHA-256 checksums and auto-update when idle (`rushdino updates status|mode|check|apply|retry`).
 

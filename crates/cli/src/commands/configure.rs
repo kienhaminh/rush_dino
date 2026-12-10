@@ -138,14 +138,63 @@ pub async fn run(args: ConfigureArgs) -> Result<()> {
     if saved_keys {
         println!("{} Credentials saved.", "✔".green());
     }
-    if crate::service::detect().is_ok_and(|manager| manager.is_running()) {
-        println!(
+    match reload_running_server().await {
+        Reload::Done { chat_ready: true } => {
+            println!("{} The running server uses it now.", "✔".green());
+        }
+        Reload::Done { chat_ready: false } => {
+            println!("{} The running server uses it now.", "✔".green());
+            println!(
+                "{} Chat still needs a sign-in: connect OpenAI or Anthropic in RushDino Desktop \
+                 (Settings › Providers), or sign in to a coding CLI such as Claude Code or Codex.",
+                "i".yellow()
+            );
+        }
+        Reload::NotRunning => {}
+        Reload::Failed => println!(
             "{} Run {} for the change to take effect.",
             "i".yellow(),
             "rushdino restart".yellow()
-        );
+        ),
     }
     Ok(())
+}
+
+enum Reload {
+    Done {
+        chat_ready: bool,
+    },
+    /// No server answers on this home's address; it reads the files when it starts.
+    NotRunning,
+    Failed,
+}
+
+/// Asks the server running on this home to read the saved files again, so the change works
+/// without a restart.
+async fn reload_running_server() -> Reload {
+    let Ok(client) = crate::api_client::ApiClient::try_new() else {
+        return Reload::Failed;
+    };
+    if client
+        .get_with_timeout("/healthz", std::time::Duration::from_secs(2))
+        .await
+        .is_err()
+    {
+        return if crate::service::detect().is_ok_and(|manager| manager.is_running()) {
+            Reload::Failed
+        } else {
+            Reload::NotRunning
+        };
+    }
+    match client
+        .post("/api/config/reload", serde_json::json!({}))
+        .await
+    {
+        Ok(reply) => Reload::Done {
+            chat_ready: reply["chatReady"].as_bool().unwrap_or(false),
+        },
+        Err(_) => Reload::Failed,
+    }
 }
 
 fn profile_from_flags(args: &ConfigureArgs, kind: Provider) -> Result<NewProfile> {
