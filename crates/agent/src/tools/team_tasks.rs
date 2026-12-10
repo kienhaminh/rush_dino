@@ -13,7 +13,7 @@ use crate::{
     agent_manager::AgentManager,
     agent_message_store::AgentMessageStore,
     board_work::{BoardWork, Dispatch, NewSubtask, NewTask},
-    bot_tasks::{BotTaskStatus, UpdateBotTaskInput},
+    bot_tasks::{BotTaskPriority, BotTaskStatus, UpdateBotTaskInput},
     team_ops::{normalize_agent_name, BotSummary},
     tool_contract::{ToolCategory, ToolContext, ToolMetadata, TypedTool},
 };
@@ -70,26 +70,6 @@ impl TeamTaskStatusArg {
 }
 
 #[derive(Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum TeamTaskPriorityArg {
-    Low,
-    Medium,
-    High,
-    Urgent,
-}
-
-impl TeamTaskPriorityArg {
-    fn as_str(&self) -> &'static str {
-        match self {
-            Self::Low => "low",
-            Self::Medium => "medium",
-            Self::High => "high",
-            Self::Urgent => "urgent",
-        }
-    }
-}
-
-#[derive(Deserialize, JsonSchema)]
 pub struct TeamTasksArgs {
     /// Operation to execute
     pub action: TeamTaskAction,
@@ -102,7 +82,7 @@ pub struct TeamTasksArgs {
     /// Filter status (`list`) or target status (`create`, `update`)
     pub status: Option<TeamTaskStatusArg>,
     /// Task priority (`create`, `update`)
-    pub priority: Option<TeamTaskPriorityArg>,
+    pub priority: Option<BotTaskPriority>,
     /// Assigned bot id (`create`, `update`)
     pub assigned_agent: Option<String>,
     /// Column position (`update`)

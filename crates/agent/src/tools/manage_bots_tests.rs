@@ -373,3 +373,46 @@ async fn only_main_in_an_operator_chat_is_offered_the_tool() {
         assert!(!Tool::offered(&tool, &ctx), "{ctx:?}");
     }
 }
+
+#[tokio::test]
+async fn create_takes_lists_and_closed_choices() {
+    let (_dir, manager, tool) = setup().await;
+    tool.execute_with_context(
+        &main_operator_turn(),
+        json!({
+            "action": "create",
+            "agent_id": "lan-writer",
+            "skills": ["writing"],
+            "claim_tags": ["docs", "copy"],
+            "model_tier": "deep",
+            "effort": "high"
+        }),
+    )
+    .await
+    .unwrap();
+    let saved = manager.get("lan-writer").unwrap();
+    assert_eq!(saved.skills.as_deref(), Some("writing"));
+    assert_eq!(saved.claim_tags.as_deref(), Some("docs,copy"));
+    assert_eq!(saved.model_tier.as_deref(), Some("deep"));
+    assert_eq!(
+        saved.effort,
+        Some(rushdino_providers::types::ThinkingLevel::High)
+    );
+
+    // `default` clears the bot's own effort.
+    tool.execute_with_context(
+        &main_operator_turn(),
+        json!({"action": "update", "agent_id": "lan-writer", "effort": "default"}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(manager.get("lan-writer").unwrap().effort, None);
+
+    let unknown_tier = tool
+        .execute_with_context(
+            &main_operator_turn(),
+            json!({"action": "update", "agent_id": "lan-writer", "model_tier": "huge"}),
+        )
+        .await;
+    assert!(unknown_tier.is_err());
+}

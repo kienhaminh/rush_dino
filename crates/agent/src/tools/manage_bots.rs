@@ -5,7 +5,10 @@ use serde_json::{json, Value};
 
 use rushdino_common::Result;
 
-use super::require_non_empty;
+use super::{
+    arg_types::{deserialize_names, EffortArg, ModelTierArg},
+    require_non_empty,
+};
 use crate::{
     agent_manager::BotAvatarSpec,
     team_ops::{is_main_operator_turn, BotAdmin, PersistTeammateInput},
@@ -27,7 +30,7 @@ pub enum ManageBotsAction {
 pub struct ManageBotsArgs {
     pub action: ManageBotsAction,
     /// Bot id, a lowercase slug such as `minh-researcher`
-    pub agent_id: Option<String>,
+    pub agent_id: String,
     /// Name shown to people
     pub display_name: Option<String>,
     /// What the bot does
@@ -36,25 +39,25 @@ pub struct ManageBotsArgs {
     pub system_prompt: Option<String>,
     /// The bot's own rules (empty string clears)
     pub rules: Option<String>,
-    /// Comma-separated skill names
-    pub skills: Option<String>,
+    /// Skill names (an empty list clears)
+    #[serde(default, deserialize_with = "deserialize_names")]
+    pub skills: Option<Vec<String>>,
     /// Emoji icon
     pub icon: Option<String>,
     /// Accent color (empty string clears)
     pub color: Option<String>,
     pub avatar: Option<BotAvatarSpec>,
-    /// Comma-separated tags of board work the bot picks up
-    pub claim_tags: Option<String>,
+    /// Tags of board work the bot picks up (an empty list clears)
+    #[serde(default, deserialize_with = "deserialize_names")]
+    pub claim_tags: Option<Vec<String>>,
     /// Whether the bot takes work from other bots
     pub inbox_enabled: Option<bool>,
-    /// Model capability tier: `fast`, `balanced` or `deep`
-    pub model_tier: Option<String>,
+    pub model_tier: Option<ModelTierArg>,
     /// Provider profile id (empty string clears)
     pub profile_id: Option<String>,
     /// Pinned model id (empty string clears)
     pub model: Option<String>,
-    /// Reasoning effort: `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max` or `adaptive`
-    pub effort: Option<String>,
+    pub effort: Option<EffortArg>,
     /// Manager bot id; `main` puts the bot directly under Main
     pub reports_to: Option<String>,
 }
@@ -92,7 +95,7 @@ impl TypedTool for ManageBotsTool {
     }
 
     async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Self::Output> {
-        let bot = require_non_empty(args.agent_id, "agent_id")?;
+        let bot = require_non_empty(Some(args.agent_id), "agent_id")?;
         let reports_to = args.reports_to;
         let input = PersistTeammateInput {
             name: bot,
@@ -101,15 +104,15 @@ impl TypedTool for ManageBotsTool {
             system_prompt: args.system_prompt.unwrap_or_default(),
             rules: args.rules,
             icon: args.icon,
-            skills: args.skills,
+            skills: args.skills.map(|names| names.join(",")),
             color: args.color,
             avatar: args.avatar,
             inbox_enabled: args.inbox_enabled,
-            claim_tags: args.claim_tags,
+            claim_tags: args.claim_tags.map(|names| names.join(",")),
             profile_id: args.profile_id,
             model: args.model,
-            model_tier: args.model_tier,
-            effort: args.effort,
+            model_tier: args.model_tier.map(|tier| tier.as_str().to_owned()),
+            effort: args.effort.map(|effort| effort.as_str().to_owned()),
             ..PersistTeammateInput::default()
         };
         match args.action {

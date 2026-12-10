@@ -8,6 +8,7 @@ use sqlx::SqlitePool;
 
 use rushdino_common::Result;
 
+use super::arg_types::ModelTierArg;
 use crate::{
     agent_loops::{AgentLoopStore, BotRoutines, NewRoutine, UpdateAgentLoopInput},
     agent_manager::AgentManager,
@@ -23,6 +24,24 @@ pub enum RoutineAction {
     Create,
     Update,
     Delete,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, JsonSchema)]
+pub enum TimezoneArg {
+    #[serde(rename = "UTC", alias = "utc")]
+    Utc,
+    /// The computer's local time
+    #[serde(rename = "local")]
+    Local,
+}
+
+impl TimezoneArg {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Utc => "UTC",
+            Self::Local => "local",
+        }
+    }
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -43,16 +62,16 @@ pub struct RoutinesArgs {
     /// 5-field cron expression; pass null to clear on update
     #[serde(default, deserialize_with = "super::deserialize_double_option")]
     pub cron_expr: Option<Option<String>>,
-    /// Schedule timezone (`UTC` or `local`)
+    /// Schedule timezone; null clears on update
     #[serde(default, deserialize_with = "super::deserialize_double_option")]
-    pub timezone: Option<Option<String>>,
+    pub timezone: Option<Option<TimezoneArg>>,
     /// Suppress delivery when reply is `[NO_UPDATE]` or empty
     pub quiet_if_empty: Option<bool>,
     /// Whether the recurring schedule is active
     pub enabled: Option<bool>,
-    /// Optional model tier (`fast`, `balanced`, `deep`)
+    /// Model tier for the routine's runs; null clears on update
     #[serde(default, deserialize_with = "super::deserialize_double_option")]
-    pub model_tier: Option<Option<String>>,
+    pub model_tier: Option<Option<ModelTierArg>>,
     /// Maximum run history rows to return (`list_runs`, default 20)
     pub limit: Option<i64>,
 }
@@ -118,8 +137,8 @@ impl TypedTool for RoutinesTool {
                         interval_secs: args.interval_secs.flatten(),
                         cron_expr: args.cron_expr.flatten(),
                         enabled: args.enabled,
-                        model_tier: args.model_tier.flatten(),
-                        timezone: args.timezone.flatten(),
+                        model_tier: args.model_tier.flatten().map(|t| t.as_str().to_owned()),
+                        timezone: args.timezone.flatten().map(|tz| tz.as_str().to_owned()),
                         quiet_if_empty: args.quiet_if_empty,
                     })
                     .await?
@@ -134,8 +153,10 @@ impl TypedTool for RoutinesTool {
                             interval_secs: args.interval_secs,
                             cron_expr: args.cron_expr,
                             enabled: args.enabled,
-                            model_tier: args.model_tier,
-                            timezone: args.timezone,
+                            model_tier: args
+                                .model_tier
+                                .map(|tier| tier.map(|t| t.as_str().to_owned())),
+                            timezone: args.timezone.map(|tz| tz.map(|tz| tz.as_str().to_owned())),
                             quiet_if_empty: args.quiet_if_empty,
                         },
                     )
