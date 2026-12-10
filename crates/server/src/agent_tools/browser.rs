@@ -114,6 +114,11 @@ impl TypedTool for BrowserTool {
          also closes by itself after a while unused."
     }
 
+    /// Returns web pages.
+    fn returns_outside_content(&self, _args: &serde_json::Value) -> bool {
+        true
+    }
+
     fn metadata(&self) -> ToolMetadata {
         ToolMetadata::server_core("browser", ToolCategory::Web)
     }

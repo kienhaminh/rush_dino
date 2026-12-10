@@ -1,10 +1,28 @@
-//! Source revisions successfully read by this run, shared with its in-process and CLI tools.
+//! Source revisions successfully read by this run, shared with its in-process and CLI tools, and
+//! the tools that brought content written outside the workspace into it.
 use rushdino_common::{rich_content, RichContent, RichContentBlock, TextFormat};
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::BTreeMap,
-    sync::{Arc, Mutex},
+    collections::{BTreeMap, BTreeSet, HashMap},
+    sync::{Arc, LazyLock, Mutex},
 };
+
+/// Where outside content reached what woke a Main run, set when the run is admitted and taken
+/// when it starts (in memory: a run resumed after a restart starts without it).
+static OUTSIDE_SEEDS: LazyLock<Mutex<HashMap<String, Vec<String>>>> =
+    LazyLock::new(Default::default);
+
+/// Notes that the run `run_id`, not started yet, is woken by words that carry outside content
+/// from `sources`.
+pub(crate) fn seed_outside(run_id: &str, sources: &[String]) {
+    if sources.is_empty() {
+        return;
+    }
+    OUTSIDE_SEEDS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(run_id.to_owned(), sources.to_vec());
+}
 
 #[derive(Clone, Default)]
 pub struct SourceReads(Arc<Mutex<Reads>>);
@@ -15,6 +33,7 @@ struct Reads {
     delivered: BTreeMap<String, String>,
     pages: BTreeMap<String, KnowledgeRead>,
     skills: BTreeMap<(String, String), SkillRead>,
+    outside: BTreeSet<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -41,6 +60,19 @@ pub struct RunEvidence {
 }
 
 impl SourceReads {
+    /// The reads of the run `run_id` as it starts, with the outside sources it was woken with.
+    pub(crate) fn for_run(run_id: &str) -> Self {
+        let reads = Self::default();
+        let seeded = OUTSIDE_SEEDS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(run_id);
+        for source in seeded.unwrap_or_default() {
+            reads.record_outside(&source);
+        }
+        reads
+    }
+
     /// Capture the evidence available at delivery, excluding earlier outputs of the same run.
     pub fn snapshot(&self) -> RunEvidence {
         let reads = self.0.lock().unwrap_or_else(|e| e.into_inner());
@@ -104,6 +136,28 @@ impl SourceReads {
                     revision: revision.into(),
                 },
             );
+    }
+
+    /// Notes that content written outside the workspace reached this run through `source` (a
+    /// tool name, or what woke the run: a teammate's message that carried such content, an
+    /// outside chat).
+    pub fn record_outside(&self, source: &str) {
+        self.0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .outside
+            .insert(source.to_owned());
+    }
+
+    /// Where content written outside the workspace reached this run from, if anywhere.
+    pub fn outside(&self) -> Vec<String> {
+        self.0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .outside
+            .iter()
+            .cloned()
+            .collect()
     }
 
     /// Append links as a separate block so a code fence or JSON answer keeps its contents.

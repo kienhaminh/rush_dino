@@ -95,6 +95,8 @@ pub(crate) const TABLES: &[(&str, TableClass)] = &[
     ("event_trigger_deliveries", TableClass::Carry),
     ("event_trigger_receipts", TableClass::Carry),
     ("agent_loop_occurrences", TableClass::Carry),
+    // What this server saw of its connectors' tools: another server pins its own listing.
+    ("mcp_tool_pins", TableClass::ServerIdentity),
     ("peer_inbox_runs", TableClass::Carry),
     ("heartbeat_settings", TableClass::Carry),
     ("heartbeat_goals", TableClass::Carry),

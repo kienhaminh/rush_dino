@@ -99,6 +99,7 @@ impl ServerServices {
                 }
             })),
             Some(system_broker.clone()),
+            Some(pool.clone()),
         );
         Ok(Self {
             operator,

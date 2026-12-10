@@ -439,3 +439,31 @@ async fn bot_commands_get_their_own_egress_proxy_and_the_operators_get_none() {
     );
     cancel.cancel();
 }
+
+// Failure cases: a bot's command sees a credential the server was started with, or loses the
+// variables ordinary tools need; the operator's own command loses its environment.
+#[tokio::test]
+async fn bot_commands_start_without_the_servers_credentials() {
+    let home = tempfile::tempdir().unwrap();
+    let (_, broker) = broker(home.path()).await;
+    let name = format!("RUSHDINO_TEST_{}_API_KEY", uuid::Uuid::new_v4().simple());
+    std::env::set_var(&name, "leaked");
+    let print = format!("printf '%s|%s' \"${{{name}:-none}}\" \"${{HOME:-none}}\"");
+    let home_var = std::env::var("HOME").unwrap_or_else(|_| "none".into());
+
+    let bot = broker
+        .execute_shell(request(home.path(), &print, Some(bronto()), 10))
+        .await
+        .unwrap();
+    assert_eq!(bot.stdout, format!("none|{home_var}"), "{bot:?}");
+    let operator = broker
+        .execute_shell(request(home.path(), &print, None, 10))
+        .await
+        .unwrap();
+    assert_eq!(
+        operator.stdout,
+        format!("leaked|{home_var}"),
+        "{operator:?}"
+    );
+    std::env::remove_var(&name);
+}

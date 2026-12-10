@@ -108,7 +108,8 @@ pub fn guarded_shell(command: &str, runtime_home: Option<&Path>) -> Result<Comma
     if let Some(home) = runtime_home {
         use rushdino_security::landlock_guard;
         if landlock_guard::available() {
-            let ruleset = landlock_guard::ruleset(home).map_err(|error| {
+            let user_home = std::env::var_os("HOME").map(PathBuf::from);
+            let ruleset = landlock_guard::ruleset(home, user_home.as_deref()).map_err(|error| {
                 AppError::Agent(format!("the shell guard could not be set up: {error}"))
             })?;
             let mut command_line = Command::new("/bin/sh");
@@ -126,6 +127,24 @@ pub fn guarded_shell(command: &str, runtime_home: Option<&Path>) -> Result<Comma
     let mut command_line = Command::new(if cfg!(windows) { "sh" } else { "/bin/sh" });
     command_line.args(["-c", command]);
     Ok(command_line)
+}
+
+/// The environment of a command the server starts: the operator API secret removed, the
+/// managed toolchain `PATH`, then `env`; a bot's command (`for_bot`) keeps only the variables
+/// [`rushdino_security::bot_env::keeps`].
+pub fn set_env(command: &mut Command, env: &[(String, String)], for_bot: bool) {
+    if for_bot {
+        command
+            .env_clear()
+            .envs(rushdino_security::bot_env::inherited());
+    }
+    command
+        .env_remove(rushdino_common::config::API_SECRET_ENV)
+        .env("PATH", shell_path())
+        .envs(
+            env.iter()
+                .map(|(key, value)| (key.as_str(), value.as_str())),
+        );
 }
 
 /// Output that shows a command tried to start a Seatbelt sandbox inside the shell guard.
@@ -147,26 +166,24 @@ pub async fn run_shell(
     timeout: Duration,
     runtime_home: Option<&Path>,
 ) -> Result<Output> {
-    run_shell_with_env(command, cwd, timeout, runtime_home, &[]).await
+    run_shell_with_env(command, cwd, timeout, runtime_home, &[], false).await
 }
 
-/// [`run_shell`] with `env` added to the command's environment.
+/// [`run_shell`] with `env` added to the command's environment. A bot's command (`for_bot`)
+/// starts from [`rushdino_security::bot_env::inherited`] instead of the server's whole
+/// environment, so credentials exported to the server stay out of it.
 pub async fn run_shell_with_env(
     command: &str,
     cwd: &Path,
     timeout: Duration,
     runtime_home: Option<&Path>,
     env: &[(String, String)],
+    for_bot: bool,
 ) -> Result<Output> {
     let mut child = guarded_shell(command, runtime_home)?;
+    set_env(&mut child, env, for_bot);
     child
         .current_dir(cwd)
-        .env_remove(rushdino_common::config::API_SECRET_ENV)
-        .env("PATH", shell_path())
-        .envs(
-            env.iter()
-                .map(|(key, value)| (key.as_str(), value.as_str())),
-        )
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

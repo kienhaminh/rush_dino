@@ -31,6 +31,12 @@ COPY deploy/railway/entrypoint.sh /usr/local/bin/entrypoint.sh
 
 RUN chmod +x /usr/local/bin/entrypoint.sh
 
+# The server, and with it every bot's command, runs as this unprivileged user
+# (entrypoint.sh); only tailscaled runs as root, so its node key and control socket stay out
+# of the bots' reach.
+RUN useradd --system --uid 10001 --user-group --home-dir /data/home --no-create-home \
+        --shell /bin/bash rushdino
+
 # HOME on the volume keeps the bots' CLI sign-ins (codex, claude), git config and SSH keys
 # across deploys. The server copies data.db aside before a new version migrates it.
 ENV RUSHDINO_HOME=/data/rushdino \

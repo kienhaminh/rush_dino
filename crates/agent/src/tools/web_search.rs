@@ -258,6 +258,11 @@ impl TypedTool for WebSearchTool {
         crate::ActionScope::PublicOrCurrentChat
     }
 
+    /// Returns search results.
+    fn returns_outside_content(&self, _args: &serde_json::Value) -> bool {
+        true
+    }
+
     fn metadata(&self) -> ToolMetadata {
         ToolMetadata::builtin("web_search", ToolCategory::Web)
             .with_concurrency_safe(true)

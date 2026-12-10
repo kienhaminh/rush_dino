@@ -69,6 +69,7 @@ impl ShellExecutor for LocalSystemBroker {
             timeout,
             guard_home,
             &launch.env,
+            request.caller.is_some(),
         );
         // A removed Space file's command stops with it, mid-run.
         let mission = request

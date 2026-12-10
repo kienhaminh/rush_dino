@@ -66,6 +66,9 @@ pub struct AgentMessage {
     pub hop_count: u8,
     /// The server-built channel card of a channel turn (docs/features/channels.md).
     pub channel_card: Option<String>,
+    /// Where content written outside the workspace had reached the sender's run before it sent
+    /// this message (tool names); empty when it had not.
+    pub outside_sources: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -92,6 +95,9 @@ pub struct SendMessageOptions {
     pub hop_count: Option<u8>,
     pub source_conversation_id: Option<String>,
     pub channel_card: Option<String>,
+    /// See [`AgentMessage::outside_sources`]; filled from the sender's run by
+    /// [`Self::with_execution_context`].
+    pub outside_sources: Vec<String>,
 }
 
 impl SendMessageOptions {
@@ -136,6 +142,9 @@ impl SendMessageOptions {
         }
         if self.source_conversation_id.is_none() {
             self.source_conversation_id = ctx.conversation_id.clone();
+        }
+        if self.outside_sources.is_empty() {
+            self.outside_sources = ctx.source_reads.outside();
         }
         self
     }
@@ -191,7 +200,7 @@ pub(super) const SELECT_COLUMNS: &str =
     assignment_tier, assignment_profile_id, assignment_model, \
     mission_id, root_chat_conversation_id, root_run_id, loop_id, kind, \
     expected_proof, boundaries, artifact_refs_json, \
-    hop_count, channel_card";
+    hop_count, channel_card, outside_sources_json";
 
 pub struct AgentMessageStore {
     pub(super) pool: Arc<SqlitePool>,
@@ -260,6 +269,12 @@ impl AgentMessageStore {
             artifact_refs,
             hop_count,
             channel_card: row.try_get("channel_card")?,
+            outside_sources: row
+                .try_get::<Option<String>, _>("outside_sources_json")
+                .ok()
+                .flatten()
+                .and_then(|raw| serde_json::from_str(&raw).ok())
+                .unwrap_or_default(),
         })
     }
 }

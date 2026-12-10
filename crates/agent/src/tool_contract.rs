@@ -205,6 +205,13 @@ pub trait Tool: Send + Sync {
         }
     }
 
+    /// Whether this call's result is written outside the workspace: web pages, search results,
+    /// connector data, messages from outside chats. The server marks such a result as data,
+    /// not instructions, before the model reads it, and remembers that the run read it.
+    fn returns_outside_content(&self, _args: &Value) -> bool {
+        self.metadata().source.is_external()
+    }
+
     /// Maximum number of times this tool may be called within a single react
     /// loop (one user turn). `None` means unlimited.
     fn max_calls_per_turn(&self) -> Option<usize> {
@@ -292,6 +299,11 @@ pub trait TypedTool: Send + Sync {
         self.metadata().concurrency_safe
     }
 
+    /// See [`Tool::returns_outside_content`].
+    fn returns_outside_content(&self, _args: &Value) -> bool {
+        self.metadata().source.is_external()
+    }
+
     async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Self::Output>;
 }
 
@@ -315,6 +327,10 @@ impl<T: TypedTool> Tool for T {
 
     fn action_scope(&self, args: &Value) -> ActionScope {
         TypedTool::action_scope(self, args)
+    }
+
+    fn returns_outside_content(&self, args: &Value) -> bool {
+        TypedTool::returns_outside_content(self, args)
     }
 
     fn max_calls_per_turn(&self) -> Option<usize> {

@@ -856,3 +856,43 @@ async fn concurrent_starts_serialize_duplicate_name_checks_and_running_json() {
 
     registry.shutdown().await;
 }
+
+// Failure cases: a bot's background process sees a credential the server was started with, or
+// loses its home folder; the operator's own process loses its environment.
+#[tokio::test]
+async fn a_bots_process_starts_without_the_servers_credentials() {
+    let home = tempfile::tempdir().unwrap();
+    let registry = BackgroundProcesses::new(home.path().join("bg"));
+    let name = format!("RUSHDINO_TEST_{}_TOKEN", uuid::Uuid::new_v4().simple());
+    std::env::set_var(&name, "leaked");
+    let print =
+        format!("printf '%s|%s\\n' \"${{{name}:-none}}\" \"${{HOME:-none}}\"; exec sleep 30");
+
+    let mut bot = launch(&print, home.path());
+    bot.name = Some("bot".into());
+    bot.owner = Some(agent("bronto", "desktop"));
+    registry.start(bot).unwrap();
+    let mut operator = launch(&print, home.path());
+    operator.name = Some("operator".into());
+    registry.start(operator).unwrap();
+
+    let home_var = std::env::var("HOME").unwrap_or_else(|_| "none".into());
+    let bot_line = registry
+        .wait(None, "bot", wait_for("\\|", 10))
+        .await
+        .unwrap()
+        .line
+        .unwrap()
+        .text;
+    assert_eq!(bot_line, format!("none|{home_var}"));
+    let operator_line = registry
+        .wait(None, "operator", wait_for("\\|", 10))
+        .await
+        .unwrap()
+        .line
+        .unwrap()
+        .text;
+    assert_eq!(operator_line, format!("leaked|{home_var}"));
+    std::env::remove_var(&name);
+    registry.stop_all("test over").await;
+}

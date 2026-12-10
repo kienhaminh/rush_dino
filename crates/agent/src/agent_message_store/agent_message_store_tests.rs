@@ -798,3 +798,57 @@ async fn telegram_card_receipt_is_admitted_once_and_completed_atomically() {
     assert_eq!(replies[0].content, "Done");
     assert_eq!(replies[0].state, AgentMessageState::Processed);
 }
+
+// Failure cases: a message sent from a run that read outside content loses that mark on the
+// way to its receiver, or a message from a run that read none is marked.
+#[tokio::test]
+async fn a_message_carries_where_outside_content_reached_its_senders_run() {
+    use crate::runtime_context::ToolExecutionContext;
+
+    let pool = sqlx::SqlitePool::connect(":memory:").await.unwrap();
+    rushdino_common::db::run_migrations(&pool).await.unwrap();
+    let store = super::AgentMessageStore::new(std::sync::Arc::new(pool));
+    let send = |ctx: ToolExecutionContext| {
+        let store = &store;
+        async move {
+            store
+                .send_structured(
+                    super::SendMessageOptions {
+                        from: "main".to_owned(),
+                        to: "ankylo".to_owned(),
+                        content: "summarize it".to_owned(),
+                        state: super::AgentMessageState::Pending,
+                        ..Default::default()
+                    }
+                    .with_execution_context(&ctx),
+                )
+                .await
+                .unwrap()
+        }
+    };
+
+    let clean = send(ToolExecutionContext::default()).await;
+    assert!(clean.outside_sources.is_empty());
+    let stored = store.get(&clean.id).await.unwrap().unwrap();
+    assert!(stored.outside_sources.is_empty());
+
+    let ctx = ToolExecutionContext::default();
+    ctx.source_reads.record_outside("web_fetch");
+    ctx.source_reads.record_outside("gmail_read");
+    let marked = send(ctx).await;
+    let stored = store.get(&marked.id).await.unwrap().unwrap();
+    assert_eq!(stored.outside_sources, ["gmail_read", "web_fetch"]);
+}
+
+#[test]
+fn a_main_run_starts_with_the_outside_sources_it_was_woken_with_once() {
+    let run = format!("run-{}", uuid::Uuid::new_v4());
+    crate::source_reads::seed_outside(&run, &["web_fetch".to_owned()]);
+    assert_eq!(
+        crate::source_reads::SourceReads::for_run(&run).outside(),
+        ["web_fetch"]
+    );
+    assert!(crate::source_reads::SourceReads::for_run(&run)
+        .outside()
+        .is_empty());
+}

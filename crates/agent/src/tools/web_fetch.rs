@@ -83,6 +83,11 @@ impl TypedTool for WebFetchTool {
         crate::ActionScope::PublicOrCurrentChat
     }
 
+    /// Returns web pages.
+    fn returns_outside_content(&self, _args: &serde_json::Value) -> bool {
+        true
+    }
+
     fn metadata(&self) -> ToolMetadata {
         ToolMetadata::builtin("web_fetch", ToolCategory::Web).with_concurrency_safe(true)
     }

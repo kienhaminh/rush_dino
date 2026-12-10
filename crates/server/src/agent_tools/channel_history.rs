@@ -77,6 +77,11 @@ impl TypedTool for ChannelHistoryTool {
         rushdino_agent::ActionScope::Conversation
     }
 
+    /// Returns messages people wrote in outside chats.
+    fn returns_outside_content(&self, _args: &serde_json::Value) -> bool {
+        true
+    }
+
     fn metadata(&self) -> ToolMetadata {
         ToolMetadata::server_core("channel_history", ToolCategory::Messaging)
     }

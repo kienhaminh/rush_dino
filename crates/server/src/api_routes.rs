@@ -450,6 +450,9 @@ api_routes! {
     "/api/mcp/servers/:name/sign-out" {
         POST routes::connectors::sign_out [body crate::routes::common::EmptyBody] => "Sign out of a connector and revoke its sign-in",
     }
+    "/api/mcp/servers/:name/tools-reviewed" {
+        POST routes::connectors::tools_reviewed [body crate::routes::common::EmptyBody] => "Mark a connector's changed tools reviewed",
+    }
     "/api/context-handoffs" {
         GET routes::context_handoffs::list => "List handoffs visible in a Space",
         POST routes::context_handoffs::write [body crate::routes::context_handoffs::HandoffRequest] => "Leave context for a recipient",

@@ -79,11 +79,20 @@ pub struct Connector {
     pub oauth: bool,
     pub signed_in: bool,
     pub scopes: Vec<String>,
+    /// Tools that appeared or changed since the connector's first listing, until marked
+    /// reviewed: a changed description can steer bots somewhere new.
+    pub tools_changed: Vec<String>,
 }
 
 impl Connector {
     pub fn tools_label(&self) -> String {
-        count_noun(self.tool_count as usize, "tool", "tools")
+        let count = count_noun(self.tool_count as usize, "tool", "tools");
+        match self.tools_changed.as_slice() {
+            [] => count,
+            [one] => format!("{count} · {one} changed"),
+            [first, second] => format!("{count} · {first} and {second} changed"),
+            [first, rest @ ..] => format!("{count} · {first} and {} more changed", rest.len()),
+        }
     }
 }
 
@@ -159,6 +168,7 @@ pub fn parse_connectors(value: &Value) -> Result<Vec<Connector>, String> {
                     .and_then(Value::as_bool)
                     .unwrap_or(false),
                 scopes: strings(item.get("scopes")),
+                tools_changed: strings(item.get("tools_changed")),
             }
         })
         .collect())
@@ -731,6 +741,17 @@ impl SettingsView {
         );
     }
 
+    fn mark_connector_tools_reviewed(&mut self, name: String, cx: &mut Context<Self>) {
+        self.connector_action(
+            cx,
+            Method::POST,
+            format!("/api/mcp/servers/{}/tools-reviewed", segment(&name)),
+            json!({}),
+            None,
+            |_, _| {},
+        );
+    }
+
     fn remove_connector(&mut self, name: String, cx: &mut Context<Self>) {
         self.connectors.confirm_remove = None;
         let path = format!("/api/mcp/servers/{}", segment(&name));
@@ -971,6 +992,7 @@ fn connector_row(
     let view_entity = cx.entity();
     let target = connector.name.clone();
     let can_sign_out = connector.oauth && connector.signed_in;
+    let tools_changed = !connector.tools_changed.is_empty();
     let danger = rush.danger;
     actions.push(
         action_icon(
@@ -981,6 +1003,15 @@ fn connector_row(
         // Opens leftward from the ⋯, so the menu stays over its own column.
         .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
             let mut menu = menu.min_w(px(160.0));
+            if tools_changed {
+                let (entity, name) = (view_entity.clone(), target.clone());
+                menu = menu.item(PopupMenuItem::new("Mark tools reviewed").on_click(
+                    move |_, _, cx| {
+                        let name = name.clone();
+                        entity.update(cx, |this, cx| this.mark_connector_tools_reviewed(name, cx));
+                    },
+                ));
+            }
             if can_sign_out {
                 let (entity, name) = (view_entity.clone(), target.clone());
                 menu = menu.item(PopupMenuItem::new("Sign out").on_click(move |_, _, cx| {

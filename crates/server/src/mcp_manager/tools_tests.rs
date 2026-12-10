@@ -149,7 +149,7 @@ async fn rig() -> Rig {
     tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
 
     let operator = Arc::new(Operator::default());
-    let manager = McpManager::new(None, None, Some(operator.clone()));
+    let manager = McpManager::new(None, None, Some(operator.clone()), None);
     let registry = Arc::new(ToolRegistry::new());
     manager.reconcile_and_register(
         &[serde_json::from_value::<McpServerConfig>(json!({
