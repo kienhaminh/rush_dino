@@ -35,8 +35,6 @@ const NAMES: &[&str] = &[
     "__CF_USER_TEXT_ENCODING",
     "CI",
     "DEBIAN_FRONTEND",
-    // Kept until git pushes go through the server: SSH keys stay usable through the agent.
-    "SSH_AUTH_SOCK",
     // Compilers and linkers.
     "DEVELOPER_DIR",
     "SDKROOT",
@@ -177,6 +175,9 @@ const PARTS: &[&str] = &[
 /// Never kept, whatever list matched: XDG's runtime folder and the session bus lead to keyrings
 /// and agents that hand out secrets.
 const NEVER: &[&str] = &[
+    // The operator's SSH agent: bots reach git remotes through the server's `git_remote` tool.
+    "SSH_AUTH_SOCK",
+    "SSH_AGENT_PID",
     "XDG_RUNTIME_DIR",
     "DBUS_SESSION_BUS_ADDRESS",
     "GPG_AGENT_INFO",
@@ -210,7 +211,7 @@ pub fn keeps(name: &str, value: &str) -> bool {
     if !listed {
         return false;
     }
-    if upper != "SSH_AUTH_SOCK" && SECRET_PARTS.iter().any(|part| upper.contains(part)) {
+    if SECRET_PARTS.iter().any(|part| upper.contains(part)) {
         return false;
     }
     // A URL with a password (`https://user:pass@host`) is a credential whatever its name, except

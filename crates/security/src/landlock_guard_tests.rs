@@ -149,7 +149,10 @@ fn operator_home() -> (tempfile::TempDir, PathBuf, PathBuf) {
         ".docker/config.json",
         r#"{"auths":{"ghcr.io":{"auth":"DOCKER_MARKER"}}}"#,
     );
-    write(".ssh/known_hosts", "github.com ssh-ed25519 AAAA");
+    write(".ssh/id_ed25519", "SSH_MARKER");
+    write(".config/gh/hosts.yml", "oauth_token: GH_MARKER");
+    write(".git-credentials", "https://kim:GIT_MARKER@github.com");
+    write(".gitconfig", "[user]\nname = kim\n");
     write("notes.txt", "notes");
     std::fs::create_dir(user.join("scratch")).unwrap();
     let home = user.join(".rushdino");
@@ -162,14 +165,22 @@ fn the_plan_leaves_out_the_operators_credential_stores() {
     let (_dir, user, home) = operator_home();
     let rules = plan(&home, Some(&user), &Fence::open()).unwrap();
     let grant = |path: &Path| rules.iter().find(|(p, _)| p == path).map(|(_, g)| *g);
-    for closed in [".aws", ".gnupg", ".config/chromium", ".docker/config.json"] {
+    for closed in [
+        ".aws",
+        ".gnupg",
+        ".config/chromium",
+        ".docker/config.json",
+        ".ssh",
+        ".config/gh",
+        ".git-credentials",
+    ] {
         assert_eq!(grant(&user.join(closed)), None, "{closed} must get no rule");
     }
     for split in [".config", ".docker"] {
         assert_eq!(grant(&user.join(split)), None, "{split} must be split");
     }
     assert_eq!(grant(&user.join(".config/git")), Some(Grant::Full));
-    assert_eq!(grant(&user.join(".ssh")), Some(Grant::Full));
+    assert_eq!(grant(&user.join(".gitconfig")), Some(Grant::Full));
     assert_eq!(grant(&user.join("notes.txt")), Some(Grant::Full));
     // Docker's settings stay open while a credential helper keeps the passwords.
     std::fs::write(
@@ -197,6 +208,9 @@ fn a_guarded_shell_cannot_open_the_operators_credential_stores() {
         "cat ../.gnupg/private-keys-v1.d/key",
         "cat ../.config/chromium/Default/Cookies",
         "cat ../.docker/config.json",
+        "cat ../.ssh/id_ed25519",
+        "cat ../.config/gh/hosts.yml",
+        "cat ../.git-credentials",
         "echo planted > ../.aws/config",
     ] {
         let (ok, shown) = run_with(&home, Some(&user), script);
@@ -205,7 +219,7 @@ fn a_guarded_shell_cannot_open_the_operators_credential_stores() {
     }
     for script in [
         "cat ../.config/git/config",
-        "cat ../.ssh/known_hosts",
+        "cat ../.gitconfig",
         "cat ../notes.txt",
         "echo made > work/made.txt",
     ] {
@@ -255,7 +269,8 @@ fn a_fenced_plan_keeps_everything_outside_the_fence_read_only() {
     let grant = |path: &Path| rules.iter().find(|(p, _)| p == path).map(|(_, g)| *g);
     assert_eq!(grant(&home.join("work")), Some(Grant::Full));
     assert_eq!(grant(&user.join("notes.txt")), Some(Grant::ReadOnly));
-    assert_eq!(grant(&user.join(".ssh")), Some(Grant::ReadOnly));
+    assert_eq!(grant(&user.join(".gitconfig")), Some(Grant::ReadOnly));
+    assert_eq!(grant(&user.join(".ssh")), None);
     assert_eq!(
         grant(&user.join(".claude")),
         None,

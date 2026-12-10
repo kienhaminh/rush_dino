@@ -16,7 +16,6 @@ fn keeps_what_tools_need_and_drops_credentials() {
         ("SSL_CERT_FILE", "/etc/ssl/cert.pem"),
         ("NODE_EXTRA_CA_CERTS", "/etc/ssl/ca.pem"),
         ("GIT_SSL_CAINFO", "/etc/ssl/ca.pem"),
-        ("SSH_AUTH_SOCK", "/tmp/agent.sock"),
         ("SystemRoot", "C:\\Windows"),
         ("JAVA_HOME", "/opt/jdk"),
     ] {
@@ -42,6 +41,7 @@ fn keeps_what_tools_need_and_drops_credentials() {
         ("DATABASE_URL", "postgres://u:p@db/x"),
         ("PIP_INDEX_URL", "https://user:pass@pypi.example/simple"),
         ("GIT_CONFIG_VALUE_0", "Authorization: Bearer x"),
+        ("SSH_AUTH_SOCK", "/tmp/agent.sock"),
         ("XDG_RUNTIME_DIR", "/run/user/501"),
         ("DBUS_SESSION_BUS_ADDRESS", "unix:path=/run/user/501/bus"),
         ("SOMETHING_ELSE", "1"),

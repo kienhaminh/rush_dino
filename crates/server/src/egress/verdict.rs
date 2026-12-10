@@ -3,6 +3,8 @@
 
 use std::net::IpAddr;
 
+use rushdino_security::egress_hosts;
+
 /// A host's label in `egress_hosts` and in the security log.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Verdict {
@@ -27,50 +29,11 @@ impl Verdict {
     }
 }
 
-/// Hosts (and their subdomains) that coding work reaches every day.
-const KNOWN: &[&str] = &[
-    "github.com",
-    "githubusercontent.com",
-    "crates.io",
-    "static.rust-lang.org",
-    "registry.npmjs.org",
-    "registry.yarnpkg.com",
-    "nodejs.org",
-    "pypi.org",
-    "files.pythonhosted.org",
-    "proxy.golang.org",
-    "sum.golang.org",
-    "go.dev",
-    "rubygems.org",
-    "dl.google.com",
-];
-
-/// Hosts (and their subdomains) whose purpose is to receive what a machine sends out.
-const DENYLISTED: &[&str] = &[
-    "metadata.google.internal",
-    "webhook.site",
-    "requestbin.com",
-    "requestbin.net",
-    "pipedream.net",
-    "hookbin.com",
-    "beeceptor.com",
-    "pastebin.com",
-    "transfer.sh",
-    "ngrok.io",
-    "ngrok.app",
-    "ngrok-free.app",
-    "interact.sh",
-    "oast.fun",
-    "oast.pro",
-    "oast.live",
-    "burpcollaborator.net",
-];
-
 /// Labels `host`, which resolved to `addresses`. A denylisted name wins over a private address,
 /// and a private address over a known name.
 pub(crate) fn classify(host: &str, addresses: &[IpAddr]) -> Verdict {
     let host = normalize(host);
-    if matches_any(&host, DENYLISTED) {
+    if egress_hosts::denylisted(&host) {
         return Verdict::Denylisted;
     }
     let literal = host.parse::<IpAddr>().ok();
@@ -81,29 +44,13 @@ pub(crate) fn classify(host: &str, addresses: &[IpAddr]) -> Verdict {
     {
         return Verdict::Private;
     }
-    if matches_any(&host, KNOWN) {
+    if egress_hosts::known(&host) {
         return Verdict::Known;
     }
     Verdict::New
 }
 
-/// Lower case, without a trailing dot or IPv6 brackets.
-pub(crate) fn normalize(host: &str) -> String {
-    host.trim()
-        .trim_start_matches('[')
-        .trim_end_matches(']')
-        .trim_end_matches('.')
-        .to_ascii_lowercase()
-}
-
-fn matches_any(host: &str, list: &[&str]) -> bool {
-    list.iter().any(|entry| {
-        host == *entry
-            || host
-                .strip_suffix(entry)
-                .is_some_and(|prefix| prefix.ends_with('.'))
-    })
-}
+pub(crate) use rushdino_security::egress_hosts::normalize;
 
 #[cfg(test)]
 #[path = "verdict_tests.rs"]

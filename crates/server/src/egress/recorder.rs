@@ -50,8 +50,15 @@ impl Recorder {
     }
 
     /// Records that the proxy refused `bot` a connection to `host:port`, and `why`.
-    pub(crate) async fn refused(&self, bot: &str, host: &str, port: u16, why: &str) {
-        {
+    pub(crate) async fn refused(
+        &self,
+        bot: &str,
+        host: &str,
+        port: u16,
+        why: &str,
+        widenable: bool,
+    ) {
+        if widenable {
             let mut refused = self
                 .refused
                 .lock()
@@ -66,7 +73,7 @@ impl Recorder {
             .refusals_logged
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .insert((bot.to_owned(), host.to_owned()));
+            .insert((bot.to_owned(), format!("{host}:{port}")));
         if first {
             security_log::record_or_warn(
                 self.pool.as_ref(),

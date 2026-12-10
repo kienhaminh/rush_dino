@@ -136,7 +136,6 @@ fn the_operators_credential_stores_are_closed() {
         );
     }
     assert!(!profile.contains(".docker"), "{profile}");
-    assert!(!profile.contains(".ssh"), "{profile}");
 }
 
 #[test]
@@ -200,4 +199,17 @@ fn a_fence_refuses_writes_outside_its_roots_and_direct_network() {
     let open = super::profile(dir.path(), None, &Fence::open()).unwrap();
     assert!(!open.contains("(deny file-write*)\n"));
     assert!(!open.contains("(deny network-outbound)"));
+}
+
+#[test]
+fn ssh_agents_and_git_credential_helpers_are_out_of_reach() {
+    let dir = tempfile::tempdir().unwrap();
+    let profile = profile(dir.path(), None, &Fence::open()).unwrap();
+    for rule in [
+        r#"(deny network-outbound (regex #"^/private/tmp/com\.apple\.launchd\.[^/]+/Listeners$"))"#,
+        r#"(deny network-outbound (regex #"/2BUA8C4S2C\.com\.1password/t/agent\.sock$"))"#,
+        r#"(deny process-exec (regex #"/git-credential-[^/]+$"))"#,
+    ] {
+        assert!(profile.contains(rule), "{rule} missing:\n{profile}");
+    }
 }

@@ -280,6 +280,33 @@ async fn refused_hosts_get_a_403_that_says_how_to_widen_and_reach_the_bots_resul
 }
 
 #[tokio::test]
+async fn ssh_is_never_tunnelled_and_points_to_the_git_broker() {
+    let (pool, proxy, cancel) = started().await;
+    let since = std::time::Instant::now();
+    let env = proxy.env_for("scout").await;
+    let mut client = TcpStream::connect(("127.0.0.1", port_of(&env)))
+        .await
+        .unwrap();
+    client
+        .write_all(b"CONNECT github.com:22 HTTP/1.1\r\n\r\n")
+        .await
+        .unwrap();
+    let answer = read_all(&mut client).await;
+    assert!(answer.starts_with("HTTP/1.1 403 "), "{answer}");
+    assert!(answer.contains("`git_remote`"), "{answer}");
+    assert!(
+        proxy.blocked_since("scout", since).await.is_empty(),
+        "widening a host does not open SSH"
+    );
+    let logged = rushdino_common::security_log::list(&pool, Some("egress_blocked"), None, 10)
+        .await
+        .unwrap();
+    assert_eq!(logged.len(), 1);
+    assert_eq!(logged[0].subject, "github.com:22");
+    cancel.cancel();
+}
+
+#[tokio::test]
 async fn a_new_host_is_reached_only_once_granted_and_known_hosts_and_loopback_always() {
     use super::proxy::{decide, Decision};
     use super::verdict::Verdict;
