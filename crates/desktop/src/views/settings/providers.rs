@@ -291,6 +291,7 @@ fn render_cli_provider_row(
             .on_click(cx.listener(move |this, _, _, cx| {
                 cx.write_to_clipboard(ClipboardItem::new_string(cmd.clone()));
                 this.cli_providers_feedback = Some((format!("Copied `{cmd}`."), false));
+                this.hide_note_later(|v| Some(&mut v.cli_providers_feedback), cx);
                 cx.notify();
             }))
             .into_any_element(),

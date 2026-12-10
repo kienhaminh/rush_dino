@@ -214,11 +214,22 @@ impl SettingsView {
             return;
         };
         let newly_done = setup.state == "done" && state.setup.state != "done";
+        let id = setup.id.clone();
         state.setup = setup;
         if newly_done {
             self.refresh_cli_providers_and_usage(cx);
             self.app_state
                 .update(cx, |s, cx| s.refresh_capabilities(cx));
+            // The list below already shows the result, so the finished card steps aside.
+            self.after_note_time(cx, move |view| {
+                if view
+                    .cli_setup
+                    .as_ref()
+                    .is_some_and(|s| s.setup.id == id && s.setup.state == "done")
+                {
+                    view.cli_setup = None;
+                }
+            });
         }
     }
 
@@ -350,6 +361,10 @@ pub fn render_cli_setup_card(
                             if let Some(state) = this.cli_setup.as_mut() {
                                 state.feedback = Some(("Copied the code.".to_owned(), false));
                             }
+                            this.hide_note_later(
+                                |v| v.cli_setup.as_mut().map(|s| &mut s.feedback),
+                                cx,
+                            );
                             cx.notify();
                         })),
                 )

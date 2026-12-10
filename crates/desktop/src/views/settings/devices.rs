@@ -205,6 +205,7 @@ impl SettingsView {
                     Ok(_) => (done.to_owned(), false),
                     Err(err) => (err.message, true),
                 });
+                view.hide_note_later(|v| Some(&mut v.devices.feedback), cx);
                 view.refresh_devices(cx);
             },
         );
@@ -259,6 +260,12 @@ impl SettingsView {
         if let Some(code) = self.devices.new_code.as_mut() {
             cx.write_to_clipboard(ClipboardItem::new_string(code.code.clone()));
             code.copied = true;
+            let copied = code.code.clone();
+            self.after_note_time(cx, move |view| {
+                if let Some(code) = view.devices.new_code.as_mut().filter(|c| c.code == copied) {
+                    code.copied = false;
+                }
+            });
             cx.notify();
         }
     }

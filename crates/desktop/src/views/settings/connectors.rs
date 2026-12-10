@@ -502,6 +502,7 @@ impl SettingsView {
                 match result {
                     Ok(_) => {
                         view.connectors.feedback = done.map(|done| (done, false));
+                        view.hide_note_later(|v| Some(&mut v.connectors.feedback), cx);
                         then(view, cx);
                     }
                     Err(err) => view.connectors.feedback = Some((err.message, true)),
@@ -667,6 +668,7 @@ impl SettingsView {
                             .map(|c| display_name(c, &view.connectors.presets))
                             .unwrap_or_else(|| name.clone());
                         view.connectors.feedback = Some((format!("Signed in to {label}."), false));
+                        view.hide_note_later(|v| Some(&mut v.connectors.feedback), cx);
                     }
                     Err(err) => view.connectors.feedback = Some((err.message, true)),
                 }

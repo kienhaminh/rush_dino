@@ -32,13 +32,18 @@ use serde_json::{Value, json};
 use crate::client::openrouter_oauth::OpenRouterCallbackListener;
 use crate::models::{CliProviderStatus, ProviderProfileSummary, UpdateMode, UpdateStatusSnapshot};
 use crate::state::{AppState, NavSection, SettingsSectionKind};
-use crate::theme::{ActiveRushTheme, RADIUS_SM, TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY};
+use crate::theme::{
+    ActiveRushTheme, NOTE_HIDE_AFTER, RADIUS_SM, TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY,
+};
 
 /// Height of a Settings sidebar row. With [`NAV_ROW_GAP`] rows keep the rail's 36px pitch, and
 /// [`NAV_LIST_TOP`] puts each row's centre on a rail button's centre line.
 const NAV_ROW_HEIGHT: gpui::Pixels = px(32.0);
 const NAV_ROW_GAP: gpui::Pixels = px(4.0);
 const NAV_LIST_TOP: gpui::Pixels = px(8.0);
+
+/// One `(message, is_error)` note on a Settings page, such as `credentials_feedback`.
+pub(crate) type NoteSlot = fn(&mut SettingsView) -> Option<&mut Option<(String, bool)>>;
 
 /// "1 profile" / "3 profiles": counts in copy never use "(s)".
 pub(crate) fn count_noun(count: usize, singular: &str, plural: &str) -> String {
@@ -319,6 +324,40 @@ impl SettingsView {
         .detach();
     }
 
+    /// Hides the success note in `slot` after [`NOTE_HIDE_AFTER`], unless by then it shows
+    /// something else. An error note is left alone: it stays until the next action.
+    pub(crate) fn hide_note_later(&mut self, slot: NoteSlot, cx: &mut Context<Self>) {
+        let Some(Some((shown, false))) = slot(self).map(|note| note.clone()) else {
+            return;
+        };
+        self.after_note_time(cx, move |view| {
+            if let Some(note) = slot(view)
+                && note
+                    .as_ref()
+                    .is_some_and(|(message, is_error)| !is_error && *message == shown)
+            {
+                *note = None;
+            }
+        });
+    }
+
+    /// Runs `hide` after [`NOTE_HIDE_AFTER`], then redraws. `hide` checks that what it hides
+    /// is still the thing that finished.
+    pub(crate) fn after_note_time(
+        &self,
+        cx: &mut Context<Self>,
+        hide: impl FnOnce(&mut Self) + 'static,
+    ) {
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(NOTE_HIDE_AFTER).await;
+            let _ = this.update(cx, |view, cx| {
+                hide(view);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     fn cancel_oauth_background(&mut self) {
         self.oauth_task = None;
         if let Some(tx) = self.oauth_cancel_tx.take() {
@@ -498,7 +537,7 @@ impl SettingsView {
         self.spawn_api(
             cx,
             async move { api.post_version_check().await },
-            |view, res, _| {
+            |view, res, cx| {
                 view.update_busy = false;
                 match res {
                     Ok(status) => {
@@ -509,6 +548,7 @@ impl SettingsView {
                         };
                         view.update_status = Some(status);
                         view.update_feedback = Some((msg, false));
+                        view.hide_note_later(|v| Some(&mut v.update_feedback), cx);
                     }
                     Err(err) => {
                         view.update_feedback = Some((err.message, true));
@@ -622,6 +662,7 @@ impl SettingsView {
                             view.pending_clear_credential_inputs.push(field_owned);
                             view.credentials_feedback =
                                 Some(("Credentials updated.".to_owned(), false));
+                            view.hide_note_later(|v| Some(&mut v.credentials_feedback), cx);
                             view.app_state.update(cx, |s, cx| {
                                 s.refresh_usage(cx);
                                 s.force_refresh_setup_catalog(cx);
@@ -651,6 +692,7 @@ impl SettingsView {
                         view.pending_clear_credential_inputs.push(field_owned);
                         view.credentials_feedback =
                             Some(("Credentials updated.".to_owned(), false));
+                        view.hide_note_later(|v| Some(&mut v.credentials_feedback), cx);
                         view.app_state.update(cx, |s, cx| s.refresh_usage(cx));
                     }
                     Err(err) => {
@@ -758,6 +800,14 @@ impl SettingsView {
                                 active.status = "connected".to_owned();
                                 active.message = Some("OpenRouter connected.".to_owned());
                             }
+                            view.after_note_time(cx, move |view| {
+                                if view.oauth_session.as_ref().is_some_and(|active| {
+                                    active.session_id == expected_sid
+                                        && active.status == "connected"
+                                }) {
+                                    view.oauth_session = None;
+                                }
+                            });
                             view.app_state
                                 .update(cx, |s, cx| s.force_refresh_setup_catalog(cx));
                             view.reload_all(cx);
