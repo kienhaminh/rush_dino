@@ -43,7 +43,7 @@ fn cadence_is_detected_from_the_saved_schedule() {
 }
 
 #[test]
-fn schedule_labels_match_the_web() {
+fn schedule_labels_name_utc_but_not_local_time() {
     let cron = |c: &str, tz: Option<&str>| {
         routine(
             json!({ "id": "l", "agentId": "main", "name": "n", "prompt": "p", "cronExpr": c, "timezone": tz, "enabled": true }),
@@ -52,7 +52,7 @@ fn schedule_labels_match_the_web() {
     assert_eq!(schedule_label(&cron("0 * * * *", None)), "Hourly");
     assert_eq!(
         schedule_label(&cron("0 7 * * *", Some("local"))),
-        "Daily 07:00 (local)"
+        "Daily 07:00"
     );
     assert_eq!(
         schedule_label(&cron("*/5 * * * *", Some("UTC"))),

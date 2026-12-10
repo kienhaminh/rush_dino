@@ -48,17 +48,16 @@ use reqwest::Method;
 use serde_json::Value;
 
 use crate::client::{ApiClient, ApiError};
-use crate::fonts::MONO_FONT_FAMILY;
 use crate::state::AppState;
 use crate::theme::{
     ActiveRushTheme, RADIUS_MD, RushTheme, TYPE_MICRO, TYPE_SECONDARY, action_icon,
     destructive_button, dialog_entrance, dialog_surface, field_area, field_control, ghost_button,
-    primary_button, secondary_button, segmented_control,
+    primary_button, secondary_button,
 };
 
 use self::model::{
-    Cadence, Items, MODEL_TIERS, RoutineDraft, RoutineLoop, RoutineRun, Timezone, format_stamp,
-    schedule_label, status_label,
+    Cadence, Items, RoutineDraft, RoutineLoop, RoutineRun, Timezone, format_stamp, schedule_label,
+    status_label,
 };
 
 /// How often the list refreshes while the dialog is open (web `refetchInterval`).
@@ -468,37 +467,6 @@ impl RoutinesDialog {
         let editing = matches!(self.form, Form::Edit(_));
         let entity = cx.entity();
 
-        let tier_label = MODEL_TIERS
-            .iter()
-            .find(|(v, _)| *v == self.draft.model_tier)
-            .map(|(_, l)| *l)
-            .unwrap_or("Agent default");
-        let tier_menu = secondary_button("routine-tier")
-            .small()
-            .label(tier_label)
-            .icon(IconName::ChevronDown)
-            .dropdown_menu({
-                let entity = entity.clone();
-                let selected = self.draft.model_tier.clone();
-                move |menu, _, _| {
-                    MODEL_TIERS
-                        .iter()
-                        .fold(menu.min_w(px(160.0)), |menu, (value, label)| {
-                            let entity = entity.clone();
-                            menu.item(
-                                PopupMenuItem::new(*label)
-                                    .checked(*value == selected)
-                                    .on_click(move |_, _, cx| {
-                                        entity.update(cx, |this, cx| {
-                                            this.draft.model_tier = (*value).to_owned();
-                                            cx.notify();
-                                        });
-                                    }),
-                            )
-                        })
-                }
-            });
-
         let cadence_menu = secondary_button("routine-cadence")
             .small()
             .label(self.draft.cadence.label())
@@ -526,51 +494,31 @@ impl RoutinesDialog {
                 }
             });
 
-        let timezone = segmented_control(
-            "routine-timezone",
-            &[(Timezone::Local, "Local time"), (Timezone::Utc, "UTC")],
-            self.draft.timezone,
-            rush,
-            {
-                let entity = entity.clone();
-                move |tz, _, cx| {
-                    entity.update(cx, |this, cx| {
-                        this.draft.timezone = tz;
-                        cx.notify();
-                    });
-                }
-            },
-        );
-
-        let schedule: AnyElement = match self.draft.cadence {
-            Cadence::Interval => field(
-                "Interval (seconds)".to_owned(),
-                field_control(Input::new(&self.interval_input)),
-                rush,
-            )
-            .into_any_element(),
-            Cadence::Cron => field(
-                format!("Cron expression ({})", self.draft.timezone.as_str()),
-                field_control(Input::new(&self.cron_input)),
-                rush,
-            )
-            .into_any_element(),
-            preset => h_flex()
-                .gap_1()
-                .child(text("Schedule:", TYPE_MICRO, rush.text_muted))
-                .child(
-                    div()
-                        .font_family(MONO_FONT_FAMILY)
-                        .text_size(TYPE_MICRO)
-                        .text_color(rush.text_muted)
-                        .child(preset.preset_cron().unwrap_or_default()),
+        // Presets say everything in the cadence menu; only the custom cadences need a field.
+        // Times are the computer's local time; a routine saved in UTC keeps it and says so.
+        let utc = self.draft.timezone == Timezone::Utc;
+        let schedule: Option<AnyElement> = match self.draft.cadence {
+            Cadence::Interval => Some(
+                field(
+                    "Interval (seconds)".to_owned(),
+                    field_control(Input::new(&self.interval_input)),
+                    rush,
                 )
-                .child(text(
-                    format!("({})", self.draft.timezone.as_str()),
-                    TYPE_MICRO,
-                    rush.text_muted,
-                ))
                 .into_any_element(),
+            ),
+            Cadence::Cron => Some(
+                field(
+                    if utc {
+                        "Cron expression (UTC)"
+                    } else {
+                        "Cron expression"
+                    },
+                    field_control(Input::new(&self.cron_input)),
+                    rush,
+                )
+                .into_any_element(),
+            ),
+            _ => None,
         };
 
         let quiet = Checkbox::new("routine-quiet")
@@ -588,10 +536,11 @@ impl RoutinesDialog {
             .rounded(RADIUS_MD)
             .bg(rush.item)
             .child(
+                // Labels line up on top; the menu trigger is a little shorter than the input.
                 h_flex()
                     .w_full()
                     .gap_3()
-                    .items_end()
+                    .items_start()
                     .child(
                         field(
                             "Routine name",
@@ -600,26 +549,14 @@ impl RoutinesDialog {
                         )
                         .flex_1(),
                     )
-                    .child(
-                        field("Model tier", h_flex().child(tier_menu), rush)
-                            .flex_shrink_0()
-                            .w(px(150.0)),
-                    ),
-            )
-            .child(
-                h_flex()
-                    .w_full()
-                    .gap_3()
-                    .items_end()
                     // Menu triggers keep their own width, label at the start, not stretched and centred.
-                    .child(field("Cadence", h_flex().child(cadence_menu), rush).flex_1())
                     .child(
-                        field("Timezone", timezone, rush)
+                        field("Cadence", h_flex().child(cadence_menu), rush)
                             .flex_shrink_0()
-                            .w(px(150.0)),
+                            .w(px(170.0)),
                     ),
             )
-            .child(schedule)
+            .children(schedule)
             .child(field("Prompt", field_area(&self.prompt_input), rush))
             .child(quiet)
             .when_some(self.form_error.as_deref(), |this, err| {

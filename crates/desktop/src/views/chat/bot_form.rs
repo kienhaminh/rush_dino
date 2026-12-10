@@ -2,10 +2,9 @@ use crate::models::{AgentSummary, PersistAgentRequest};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct BotFormValues {
+    /// The name people see; the bot's id is derived from it.
     pub name: String,
-    pub display_name: String,
     pub description: String,
-    pub model: String,
     pub system_prompt: String,
 }
 
@@ -14,25 +13,21 @@ pub fn validate_bot_form(
     values: &BotFormValues,
     existing_agents: &[AgentSummary],
 ) -> Result<(), String> {
-    let trimmed_name = values.name.trim();
-    if trimmed_name.is_empty() {
-        return Err("Bot name is required.".to_owned());
+    let name = values.name.trim();
+    if name.is_empty() {
+        return Err("Name the bot.".to_owned());
     }
-    let slug = slugify_bot_id(trimmed_name);
-    if slug.is_empty() {
-        return Err("Bot name must contain letters or numbers.".to_owned());
-    }
-    if slug == "main" {
-        return Err("`main` is reserved for the Main bot.".to_owned());
-    }
-    if existing_agents.iter().any(|a| a.id == slug) {
-        return Err(format!("A bot with id `{slug}` already exists."));
+    if existing_agents
+        .iter()
+        .any(|a| a.name.trim().eq_ignore_ascii_case(name))
+    {
+        return Err(format!("A bot named {name} already exists."));
     }
     Ok(())
 }
 
-/// Derives the server-compatible slug preview for a new bot name.
-pub fn slugify_bot_id(name: &str) -> String {
+/// Derives the server-compatible slug for a bot name.
+fn slugify_bot_id(name: &str) -> String {
     let mut out = String::new();
     let mut prev_dash = false;
     for ch in name.trim().chars() {
@@ -50,22 +45,38 @@ pub fn slugify_bot_id(name: &str) -> String {
     out
 }
 
-/// Converts validated `BotFormValues` into a `PersistAgentRequest` matching server semantics.
-pub fn build_persist_request(values: &BotFormValues) -> PersistAgentRequest {
-    let raw_name = values.name.trim();
-    let display_trimmed = values.display_name.trim();
-    let opt_field = |raw: &str| -> Option<String> {
-        let trimmed = raw.trim();
-        (!trimmed.is_empty()).then(|| trimmed.to_owned())
-    };
+/// The id for a new bot named `name`: its slug, numbered past ids already taken (`main` always
+/// is). `None` when the name has no ASCII letters or digits; the server then picks an id.
+pub fn new_bot_id(name: &str, existing_agents: &[AgentSummary]) -> Option<String> {
+    let slug = slugify_bot_id(name);
+    if slug.is_empty() {
+        return None;
+    }
+    let taken = |id: &str| id == "main" || existing_agents.iter().any(|a| a.id == id);
+    if !taken(&slug) {
+        return Some(slug);
+    }
+    (2..)
+        .map(|n| format!("{slug}-{n}"))
+        .find(|candidate| !taken(candidate))
+}
 
+/// Converts validated `BotFormValues` into a `PersistAgentRequest` matching server semantics.
+pub fn build_persist_request(
+    values: &BotFormValues,
+    existing_agents: &[AgentSummary],
+) -> PersistAgentRequest {
+    let name = values.name.trim();
+    let description = values.description.trim();
     PersistAgentRequest {
-        name: raw_name.to_owned(),
-        display_name: opt_field(display_trimmed).or_else(|| opt_field(raw_name)),
-        description: opt_field(&values.description),
+        name: new_bot_id(name, existing_agents).unwrap_or_else(|| name.to_owned()),
+        display_name: Some(name.to_owned()),
+        description: (!description.is_empty()).then(|| description.to_owned()),
         system_prompt: values.system_prompt.trim().to_owned(),
         data_capable: false,
-        model: opt_field(&values.model),
+        // A new bot starts on the connected provider's default; the bot panel's model picker
+        // changes it.
+        model: None,
         effort: None,
         create: true,
         ..Default::default()
@@ -112,64 +123,68 @@ mod tests {
     }
 
     #[test]
-    fn validate_bot_form_rejects_empty_reserved_and_duplicate() {
+    fn validate_bot_form_needs_a_name_no_other_bot_uses() {
         let existing = vec![
-            sample_agent("main", "Main"),
+            sample_agent("main", "Dino"),
             sample_agent("reviewer", "Reviewer"),
         ];
-
-        assert!(
-            validate_bot_form(
-                &BotFormValues {
-                    name: "   ".into(),
-                    ..Default::default()
-                },
-                &existing
-            )
-            .is_err()
-        );
-        assert!(
-            validate_bot_form(
-                &BotFormValues {
-                    name: "Main".into(),
-                    ..Default::default()
-                },
-                &existing
-            )
-            .is_err()
-        );
-        assert!(
-            validate_bot_form(
-                &BotFormValues {
-                    name: "Reviewer".into(),
-                    ..Default::default()
-                },
-                &existing
-            )
-            .is_err()
-        );
-
-        let valid = BotFormValues {
-            name: "Planner".to_owned(),
-            display_name: "Lead Planner".to_owned(),
+        let named = |name: &str| BotFormValues {
+            name: name.into(),
             ..Default::default()
         };
-        assert!(validate_bot_form(&valid, &existing).is_ok());
+
+        assert!(validate_bot_form(&named("   "), &existing).is_err());
+        assert!(validate_bot_form(&named("dino"), &existing).is_err());
+        assert!(validate_bot_form(&named(" reviewer "), &existing).is_err());
+        // Ids never show: "Main" is free while the Main bot is named Dino.
+        assert!(validate_bot_form(&named("Main"), &existing).is_ok());
+        assert!(validate_bot_form(&named("QA Reviewer"), &existing).is_ok());
+        assert!(validate_bot_form(&named("Linh Nguyễn"), &existing).is_ok());
     }
 
     #[test]
-    fn build_persist_request_populates_create_fields() {
-        let req = build_persist_request(&BotFormValues {
-            name: "helper".into(),
-            display_name: String::new(),
-            description: "Assists".into(),
-            model: " ".into(),
-            system_prompt: "Be helpful.".into(),
-        });
+    fn new_bot_id_numbers_past_taken_ids() {
+        let existing = vec![
+            sample_agent("main", "Dino"),
+            sample_agent("qa", "Quality"),
+            sample_agent("qa-2", "Quality 2"),
+        ];
+        assert_eq!(
+            new_bot_id("QA Reviewer", &existing).as_deref(),
+            Some("qa-reviewer")
+        );
+        assert_eq!(new_bot_id("QA", &existing).as_deref(), Some("qa-3"));
+        assert_eq!(new_bot_id("main", &existing).as_deref(), Some("main-2"));
+        assert_eq!(new_bot_id("Trợ lý", &existing).as_deref(), Some("tr-l"));
+        assert_eq!(new_bot_id("助手", &existing), None);
+    }
+
+    #[test]
+    fn build_persist_request_uses_the_name_for_id_and_display() {
+        let req = build_persist_request(
+            &BotFormValues {
+                name: " QA Reviewer ".into(),
+                description: "Assists".into(),
+                system_prompt: "Be helpful.".into(),
+            },
+            &[],
+        );
         assert!(req.create);
-        assert_eq!(req.name, "helper");
-        assert_eq!(req.display_name.as_deref(), Some("helper"));
+        assert_eq!(req.name, "qa-reviewer");
+        assert_eq!(req.display_name.as_deref(), Some("QA Reviewer"));
         assert_eq!(req.description.as_deref(), Some("Assists"));
+        assert_eq!(req.system_prompt, "Be helpful.");
         assert_eq!(req.model, None);
+
+        let unicode = build_persist_request(
+            &BotFormValues {
+                name: "助手".into(),
+                ..Default::default()
+            },
+            &[],
+        );
+        assert_eq!(unicode.name, "助手");
+        assert_eq!(unicode.display_name.as_deref(), Some("助手"));
+        assert_eq!(unicode.description, None);
     }
 }
