@@ -101,6 +101,9 @@ pub struct AppState {
     pub sending_files: usize,
     pub local_binary_available: bool,
     pub show_server_connect: bool,
+    /// The operator picked a saved server in this run (pairing, Switch server), so a
+    /// `RUSHDINO_URL` the app was started with no longer decides where it connects.
+    env_server_released: bool,
     secret_store: Arc<dyn SecretStore>,
     pub server_status: ServerStatus,
     pub health: Option<HealthResponse>,
@@ -326,6 +329,7 @@ impl AppState {
             sending_files: 0,
             local_binary_available: false,
             show_server_connect: false,
+            env_server_released: false,
             secret_store: default_secret_store(),
             server_status: ServerStatus::Starting,
             health: None,
@@ -420,7 +424,8 @@ impl AppState {
             Local,
         }
 
-        let target = if let Some((base_url, secret_hex)) = BackendProcess::env_override() {
+        let env_server = BackendProcess::env_override().filter(|_| !self.env_server_released);
+        let target = if let Some((base_url, secret_hex)) = env_server {
             let is_local = is_loopback_url(&base_url);
             self.active_server = Some(ActiveServerInfo {
                 profile_id: None,
@@ -602,6 +607,8 @@ impl AppState {
 
     pub fn use_local_server(&mut self, cx: &mut Context<Self>) {
         self.reset_server_session_state();
+        // A desktop started against a dev server goes back to it.
+        self.env_server_released = false;
         self.saved_servers.ensure_local();
         if let Err(err) = save_saved_servers(&self.saved_servers) {
             self.last_error = Some(format!("Failed to save server profile: {err}"));
@@ -612,15 +619,19 @@ impl AppState {
     }
 
     pub fn select_server_profile(&mut self, profile_id: String, cx: &mut Context<Self>) {
-        if !self
+        let Some(kind) = self
             .saved_servers
             .profiles
             .iter()
-            .any(|p| p.id == profile_id)
-        {
+            .find(|p| p.id == profile_id)
+            .map(|p| p.kind)
+        else {
             return;
-        }
+        };
         self.reset_server_session_state();
+        // Picking a remote server leaves a dev `RUSHDINO_URL` behind; picking Local goes back to
+        // it rather than starting a second server on the same home.
+        self.env_server_released = kind == ServerKind::Remote;
         self.saved_servers.active_profile_id = Some(profile_id);
         if let Err(err) = save_saved_servers(&self.saved_servers) {
             self.last_error = Some(format!("Failed to save server profile: {err}"));
@@ -646,6 +657,7 @@ impl AppState {
         save_saved_servers(&next).map_err(|err| format!("Failed to save server profile: {err}"))?;
 
         self.reset_server_session_state();
+        self.env_server_released = true;
         self.saved_servers = next;
         self.show_server_connect = false;
         self.boot(cx);
