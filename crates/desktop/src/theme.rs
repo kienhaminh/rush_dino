@@ -63,6 +63,9 @@ const FIELD_INSET: Pixels = px(8.0);
 pub const MOTION_FAST: Duration = Duration::from_millis(150);
 pub const MOTION_PANEL: Duration = Duration::from_millis(200);
 pub const MOTION_SHEET: Duration = Duration::from_millis(300);
+/// How long a success note ("Signed in", "Copied") stays before it hides itself. Errors stay
+/// until the next action, because they ask the user to do something.
+pub const NOTE_HIDE_AFTER: Duration = Duration::from_secs(4);
 
 /// Type scale in points/pixels (`DESIGN.md` §4).
 pub const TYPE_HEADING: Pixels = px(24.0);

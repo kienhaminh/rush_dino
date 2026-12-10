@@ -502,6 +502,7 @@ impl SettingsView {
                 match result {
                     Ok(_) => {
                         view.connectors.feedback = done.map(|done| (done, false));
+                        view.hide_note_later(|v| Some(&mut v.connectors.feedback), cx);
                         then(view, cx);
                     }
                     Err(err) => view.connectors.feedback = Some((err.message, true)),
@@ -667,6 +668,7 @@ impl SettingsView {
                             .map(|c| display_name(c, &view.connectors.presets))
                             .unwrap_or_else(|| name.clone());
                         view.connectors.feedback = Some((format!("Signed in to {label}."), false));
+                        view.hide_note_later(|v| Some(&mut v.connectors.feedback), cx);
                     }
                     Err(err) => view.connectors.feedback = Some((err.message, true)),
                 }
@@ -943,13 +945,16 @@ fn connector_row(
     let mut actions: Vec<AnyElement> = Vec::new();
     if signing_in {
         actions.push(
-            ghost_button(("connector-sign-in-cancel", idx))
-                .label("Cancel")
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.connectors.cancel_sign_in();
-                    cx.notify();
-                }))
-                .into_any_element(),
+            action_icon(
+                ("connector-sign-in-cancel", idx),
+                KitIcon::X,
+                "Cancel sign-in",
+            )
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.connectors.cancel_sign_in();
+                cx.notify();
+            }))
+            .into_any_element(),
         );
     } else if connector.oauth && !connector.signed_in {
         let target = connector.name.clone();
@@ -1308,13 +1313,15 @@ fn render_package(
         .enumerate()
         .map(|(idx, preset)| {
             let chosen = preset.clone();
-            let add = soft_button(("connector-add-preset", idx), cx, rush)
-                .label("Add")
-                .accessibility_label(format!("Add {}", preset.label))
-                .disabled(busy)
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.add_preset(chosen.clone(), cx);
-                }));
+            let add = action_icon(
+                ("connector-add-preset", idx),
+                KitIcon::Plus,
+                format!("Add {}", preset.label),
+            )
+            .disabled(busy)
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.add_preset(chosen.clone(), cx);
+            }));
             panel_line(
                 preset.label.clone(),
                 Some(preset.description.clone()),

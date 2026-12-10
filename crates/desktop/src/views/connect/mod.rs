@@ -24,8 +24,9 @@ use crate::client::profiles::{ServerKind, ServerProfile, normalize_server_url};
 use crate::fonts::MONO_FONT_FAMILY;
 use crate::state::{AppState, ServerStatus};
 use crate::theme::{
-    ActiveRushTheme, RADIUS_PILL, RushTheme, TYPE_MICRO, TYPE_SECONDARY, TYPE_TITLE, field_control,
-    ghost_button, grouped_list, primary_button, secondary_button, section_label,
+    ActiveRushTheme, NOTE_HIDE_AFTER, RADIUS_PILL, RushTheme, TYPE_MICRO, TYPE_SECONDARY,
+    TYPE_TITLE, field_control, ghost_button, grouped_list, primary_button, secondary_button,
+    section_label,
 };
 
 const PAIR_POLL_INTERVAL: Duration = Duration::from_secs(2);
@@ -417,6 +418,21 @@ impl ServerConnectView {
         if let PairPhase::Waiting { copied, .. } = &mut self.phase {
             *copied = true;
         }
+        let code = code.to_owned();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(NOTE_HIDE_AFTER).await;
+            let _ = this.update(cx, |view, cx| {
+                if let PairPhase::Waiting {
+                    pairing, copied, ..
+                } = &mut view.phase
+                    && pairing.code == code
+                {
+                    *copied = false;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
         cx.notify();
     }
 }

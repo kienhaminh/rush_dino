@@ -27,7 +27,8 @@ use crate::theme::{
 
 use super::SettingsView;
 use super::components::{
-    DotTone, inline_feedback, page_header, settings_group, settings_row, soft_button, status_line,
+    DotTone, GROUP_GAP, ROW_MIN_HEIGHT, inline_feedback, page_header, settings_group, settings_row,
+    soft_button, status_line,
 };
 
 pub const DEVICES_REFRESH: Duration = Duration::from_secs(5);
@@ -204,6 +205,7 @@ impl SettingsView {
                     Ok(_) => (done.to_owned(), false),
                     Err(err) => (err.message, true),
                 });
+                view.hide_note_later(|v| Some(&mut v.devices.feedback), cx);
                 view.refresh_devices(cx);
             },
         );
@@ -258,6 +260,12 @@ impl SettingsView {
         if let Some(code) = self.devices.new_code.as_mut() {
             cx.write_to_clipboard(ClipboardItem::new_string(code.code.clone()));
             code.copied = true;
+            let copied = code.code.clone();
+            self.after_note_time(cx, move |view| {
+                if let Some(code) = view.devices.new_code.as_mut().filter(|c| c.code == copied) {
+                    code.copied = false;
+                }
+            });
             cx.notify();
         }
     }
@@ -333,7 +341,7 @@ pub fn render_devices_section(
 ) -> AnyElement {
     let mut root = v_flex()
         .w_full()
-        .gap_6()
+        .gap(GROUP_GAP)
         .child(page_header("Devices", rush));
 
     if !devices_visible(view.app_state.read(cx)) {
@@ -469,33 +477,34 @@ fn render_device_row(
     {
         return h_flex()
             .w_full()
-            .min_h(gpui::px(52.0))
+            .min_h(ROW_MIN_HEIGHT)
             .py_2p5()
-            .gap_2()
+            .gap_1()
             .items_center()
-            .child(div().flex_1().child(field_control_sm(Input::new(input))))
             .child(
-                ghost_button(("device-rename-cancel", idx))
-                    .label("Cancel")
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.devices.renaming = None;
-                        cx.notify();
-                    })),
+                div()
+                    .flex_1()
+                    .mr_1()
+                    .child(field_control_sm(Input::new(input))),
             )
             .child(
-                soft_button(("device-rename-save", idx), cx, rush)
-                    .label("Save name")
+                action_icon(("device-rename-cancel", idx), KitIcon::X, "Cancel").on_click(
+                    cx.listener(|this, _, _, cx| {
+                        this.devices.renaming = None;
+                        cx.notify();
+                    }),
+                ),
+            )
+            .child(
+                action_icon(("device-rename-save", idx), KitIcon::Check, "Save name")
                     .disabled(busy)
                     .on_click(cx.listener(|this, _, _, cx| this.save_rename(cx))),
             )
             .into_any_element();
     }
 
-    let label = if device.current {
-        format!("{} · This device", device.name)
-    } else {
-        device.name.clone()
-    };
+    // The name alone on the first line; "This device" leads the quieter line under it.
+    let label = device.name.clone();
     let mut trailing: Vec<AnyElement> = Vec::new();
     let revoked = device.revoked_at.is_some();
     let confirming = view.devices.confirm_revoke.as_deref() == Some(device.id.as_str());
@@ -546,6 +555,8 @@ fn render_device_row(
         Some("Revoke? This computer can't reach the server until it connects again.".to_owned())
     } else if revoked {
         None
+    } else if device.current {
+        Some(format!("This device · {}", device_detail(device, now)))
     } else {
         Some(device_detail(device, now))
     };
@@ -596,9 +607,16 @@ fn render_add_device(
                                 )),
                         )
                         .child(
-                            soft_button("device-code-copy", cx, rush)
-                                .label(if code.copied { "Copied" } else { "Copy code" })
-                                .on_click(cx.listener(|this, _, _, cx| this.copy_connect_code(cx))),
+                            action_icon(
+                                "device-code-copy",
+                                if code.copied {
+                                    KitIcon::Check
+                                } else {
+                                    KitIcon::Copy
+                                },
+                                if code.copied { "Code copied" } else { "Copy code" },
+                            )
+                            .on_click(cx.listener(|this, _, _, cx| this.copy_connect_code(cx))),
                         ),
                 )
                 .into_any_element()
