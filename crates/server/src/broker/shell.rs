@@ -67,6 +67,17 @@ impl ShellExecutor for LocalSystemBroker {
             // The operator's own commands run without the guard.
             None => Fence::open(),
         };
+        // The bot's first command in a repository during this run snapshots it first, so the
+        // operator can undo the run's changes.
+        if let (Some(caller), Some(run)) = (&request.caller, request.run_id.as_deref()) {
+            rushdino_agent::checkpoint::before_change(
+                &self.runtime.database_pool(),
+                run,
+                &caller.actor,
+                &cwd,
+            )
+            .await;
+        }
         Ok(ShellLaunch {
             workspace,
             cwd,

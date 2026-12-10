@@ -338,7 +338,7 @@ async fn writable_fence(
     ))
 }
 
-async fn repo_top(path: &Path) -> Result<PathBuf> {
+pub(crate) async fn repo_top(path: &Path) -> Result<PathBuf> {
     let top = git_query(path, &["rev-parse", "--show-toplevel"]).await?;
     Ok(PathBuf::from(top))
 }
@@ -495,7 +495,7 @@ fn unsafe_local_key(key: &str, value: &str) -> bool {
 }
 
 /// Refuses a repository whose own config (local or per-worktree) holds an [`unsafe_local_key`].
-async fn refuse_unsafe_config(top: &Path) -> Result<()> {
+pub(crate) async fn refuse_unsafe_config(top: &Path) -> Result<()> {
     let listed = git_query(top, &["config", "--list", "--show-scope"]).await?;
     let mut found = Vec::new();
     for line in listed.lines() {

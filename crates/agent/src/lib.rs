@@ -16,6 +16,7 @@ pub mod boundary_review;
 pub mod caller;
 mod channel_discussion;
 pub mod channel_turn;
+pub mod checkpoint;
 mod command_output;
 mod compaction;
 mod context;
