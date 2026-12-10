@@ -34,6 +34,10 @@ struct Mock {
     no_registration: Arc<Mutex<bool>>,
     /// Name another issuer in the metadata.
     wrong_issuer: Arc<Mutex<bool>>,
+    /// Say the server takes client ID metadata documents.
+    metadata_documents: Arc<Mutex<bool>>,
+    /// Say the token endpoint takes only client secrets, as Supabase's does.
+    secrets_only: Arc<Mutex<bool>>,
 }
 
 impl Mock {
@@ -70,16 +74,26 @@ async fn server_metadata(State(mock): State<Mock>) -> Json<Value> {
             .unwrap()
             .remove("registration_endpoint");
     }
+    if *mock.metadata_documents.lock().unwrap() {
+        metadata["client_id_metadata_document_supported"] = Value::Bool(true);
+    }
+    if *mock.secrets_only.lock().unwrap() {
+        metadata["token_endpoint_auth_methods_supported"] =
+            json!(["client_secret_basic", "client_secret_post"]);
+    }
     Json(metadata)
 }
 
 async fn register(State(mock): State<Mock>, Json(body): Json<Value>) -> Response {
-    mock.registrations.lock().unwrap().push(body);
-    (
-        StatusCode::CREATED,
-        Json(json!({ "client_id": "dynamic-client", "token_endpoint_auth_method": "none" })),
-    )
-        .into_response()
+    mock.registrations.lock().unwrap().push(body.clone());
+    let answer = match body["token_endpoint_auth_method"].as_str() {
+        Some("none") => {
+            json!({ "client_id": "dynamic-client", "token_endpoint_auth_method": "none" })
+        }
+        // Like Supabase: a secret, and the method left unsaid.
+        _ => json!({ "client_id": "dynamic-client", "client_secret": "dynamic-secret" }),
+    };
+    (StatusCode::CREATED, Json(answer)).into_response()
 }
 
 async fn token(
@@ -311,6 +325,110 @@ async fn a_pre_registered_client_with_a_secret_authenticates_itself() {
     let (form, header) = mock.token_requests.lock().unwrap()[1].clone();
     assert!(!form.contains_key("client_secret"));
     assert!(header.is_some_and(|header| header.starts_with("Basic ")));
+}
+
+#[tokio::test]
+async fn a_server_that_takes_metadata_documents_gets_rushdinos() {
+    let mock = Mock::default();
+    *mock.metadata_documents.lock().unwrap() = true;
+    let base = serve(mock.clone()).await;
+    let http = reqwest::Client::new();
+    let url = format!("{base}/mcp");
+    let wanted = vec!["files.read".to_owned(), "offline_access".to_owned()];
+
+    let (pending, auth_url) = begin(&http, "files", &url, &wanted, &HashMap::new(), REDIRECT)
+        .await
+        .unwrap();
+    assert!(
+        mock.registrations.lock().unwrap().is_empty(),
+        "nothing is registered when the document says who RushDino is"
+    );
+    let asked = query(&auth_url);
+    assert_eq!(asked["client_id"], CLIENT_METADATA_URL);
+    assert_eq!(asked["scope"], "files.read offline_access");
+    assert_eq!(
+        asked["prompt"], "consent",
+        "offline access needs consent to bring a refresh token"
+    );
+
+    let grant = finish(&http, &pending, &approve(&mock, &auth_url, Some(&base)), 0)
+        .await
+        .unwrap();
+    assert_eq!(grant.client_id, CLIENT_METADATA_URL);
+    assert_eq!(grant.token_endpoint_auth_method, "none");
+    assert_eq!(grant.client_secret, None);
+    let (form, basic) = mock.token_requests.lock().unwrap()[0].clone();
+    assert_eq!(form["client_id"], CLIENT_METADATA_URL);
+    assert!(basic.is_none());
+
+    // A client the operator saved for the issuer still comes first.
+    let clients = HashMap::from([(
+        base.clone(),
+        McpOAuthClient {
+            client_id: "saved".into(),
+            client_secret: None,
+        },
+    )]);
+    let (_, auth_url) = begin(&http, "files", &url, &[], &clients, REDIRECT)
+        .await
+        .unwrap();
+    let asked = query(&auth_url);
+    assert_eq!(asked["client_id"], "saved");
+    assert!(!asked.contains_key("prompt"), "no offline access asked");
+}
+
+#[tokio::test]
+async fn registers_with_a_secret_where_the_server_takes_only_secrets() {
+    let mock = Mock::default();
+    *mock.secrets_only.lock().unwrap() = true;
+    let base = serve(mock.clone()).await;
+    let http = reqwest::Client::new();
+    let url = format!("{base}/mcp");
+
+    let (pending, auth_url) = begin(&http, "files", &url, &[], &HashMap::new(), REDIRECT)
+        .await
+        .unwrap();
+    let registration = mock.registrations.lock().unwrap()[0].clone();
+    assert_eq!(
+        registration["token_endpoint_auth_method"],
+        "client_secret_basic"
+    );
+    let asked = query(&auth_url);
+    assert!(!asked.contains_key("client_secret"));
+
+    let grant = finish(&http, &pending, &approve(&mock, &auth_url, Some(&base)), 0)
+        .await
+        .unwrap();
+    assert_eq!(grant.token_endpoint_auth_method, "client_secret_basic");
+    assert_eq!(grant.client_secret.as_deref(), Some("dynamic-secret"));
+    let (form, basic) = mock.token_requests.lock().unwrap()[0].clone();
+    assert!(!form.contains_key("client_secret"));
+    assert!(basic.is_some_and(|header| header.starts_with("Basic ")));
+}
+
+/// The published document is the one RushDino names, and lets the desktop's sign-in come back.
+#[test]
+fn the_published_client_document_matches_rushdino() {
+    let document: Value =
+        serde_json::from_str(include_str!("../../../../deploy/pages/oauth/client.json")).unwrap();
+    assert_eq!(document["client_id"], CLIENT_METADATA_URL);
+    assert_eq!(document["token_endpoint_auth_method"], "none");
+    assert!(document.get("client_secret").is_none());
+    let published = Url::parse(CLIENT_METADATA_URL).unwrap();
+    let logo = Url::parse(document["logo_uri"].as_str().unwrap()).unwrap();
+    assert_eq!(origin_of(&logo), origin_of(&published));
+    let redirects = strings(document.get("redirect_uris"));
+    assert!(!redirects.is_empty());
+    for redirect in redirects {
+        // Any port: the desktop listens on one the system picks (RFC 8252 §7.3).
+        let path = Url::parse(&redirect).unwrap().path().to_owned();
+        assert_eq!(
+            format!("http://127.0.0.1:53682{path}"),
+            REDIRECT,
+            "{redirect}"
+        );
+        check_loopback_redirect(&redirect).unwrap();
+    }
 }
 
 #[tokio::test]

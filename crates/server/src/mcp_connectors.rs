@@ -27,6 +27,24 @@ const GOOGLE_ISSUER: &str = "https://accounts.google.com";
 const GOOGLE_CLIENT_SETUP_URL: &str = "https://console.cloud.google.com/auth/overview/personal?apis=ws,wsmcp,tasksmcp&clientType=desktop&isAgent=true";
 const GMAIL_SCOPE: &str = "https://www.googleapis.com/auth/gmail.";
 const DRIVE_SCOPE: &str = "https://www.googleapis.com/auth/drive.";
+/// What Railway's MCP server asks for, plus a refresh token so a sign-in outlasts the hour.
+const RAILWAY_SCOPES: [&str; 4] = [
+    "workspace:member",
+    "support:read",
+    "support:write",
+    "offline_access",
+];
+/// Every Supabase scope that only reads.
+const SUPABASE_READ_SCOPES: [&str; 8] = [
+    "organizations:read",
+    "projects:read",
+    "database:read",
+    "analytics:read",
+    "secrets:read",
+    "edge_functions:read",
+    "environment:read",
+    "storage:read",
+];
 
 /// A connector the desktop offers ready-made.
 #[derive(Debug, Clone, Serialize)]
@@ -91,7 +109,48 @@ pub(crate) fn presets(state: &AppState) -> Result<Vec<Preset>> {
                 .collect(),
             client_setup: google(),
         },
+        Preset {
+            id: "railway",
+            label: "Railway",
+            description: "Deploy services; read their logs.",
+            name: "railway",
+            url: "https://mcp.railway.com",
+            scopes: owned(&RAILWAY_SCOPES),
+            client_setup: None,
+        },
+        Preset {
+            id: "vercel",
+            label: "Vercel",
+            description: "Manage deployments; read logs.",
+            name: "vercel",
+            url: "https://mcp.vercel.com",
+            scopes: owned(&["openid", "offline_access"]),
+            client_setup: None,
+        },
+        Preset {
+            id: "supabase",
+            label: "Supabase",
+            description: "Manage projects and run SQL.",
+            name: "supabase",
+            url: "https://mcp.supabase.com/mcp",
+            // The server's own list, every scope it has.
+            scopes: Vec::new(),
+            client_setup: None,
+        },
+        Preset {
+            id: "supabase_readonly",
+            label: "Supabase (read only)",
+            description: "Read projects, tables and logs; nothing can be changed.",
+            name: "supabase",
+            url: "https://mcp.supabase.com/mcp?read_only=true",
+            scopes: owned(&SUPABASE_READ_SCOPES),
+            client_setup: None,
+        },
     ])
+}
+
+fn owned(scopes: &[&str]) -> Vec<String> {
+    scopes.iter().map(|scope| (*scope).to_owned()).collect()
 }
 
 /// A new connector.

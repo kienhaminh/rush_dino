@@ -393,7 +393,23 @@ async fn connectors_refuse_bad_input() {
         .iter()
         .map(|preset| preset["id"].as_str().unwrap())
         .collect();
-    assert_eq!(ids, ["gmail", "gmail_readonly", "drive"]);
+    assert_eq!(
+        ids,
+        [
+            "gmail",
+            "gmail_readonly",
+            "drive",
+            "railway",
+            "vercel",
+            "supabase",
+            "supabase_readonly"
+        ]
+    );
     assert_eq!(presets[0]["client_setup"]["client_saved"], false);
+    // Railway, Vercel and Supabase register RushDino themselves: nothing to set up first.
+    for preset in &presets.as_array().unwrap()[3..] {
+        assert!(preset["client_setup"].is_null(), "{preset}");
+        assert!(preset["url"].as_str().unwrap().starts_with("https://"));
+    }
     h.stop().await;
 }

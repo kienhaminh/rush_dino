@@ -20,6 +20,8 @@ const VERCEL_SVG: &str = include_str!("../assets/providers/vercel.svg");
 const GEMINI_SVG: &str = include_str!("../assets/providers/gemini-color.svg");
 const GMAIL_SVG: &str = include_str!("../assets/providers/gmail-color.svg");
 const GOOGLE_DRIVE_SVG: &str = include_str!("../assets/providers/google-drive-color.svg");
+const RAILWAY_SVG: &str = include_str!("../assets/providers/railway.svg");
+const SUPABASE_SVG: &str = include_str!("../assets/providers/supabase-color.svg");
 const TYPESAFE_PNG: &[u8] = include_bytes!("../assets/providers/typesafe.png");
 const TINYFISH_PNG: &[u8] = include_bytes!("../assets/providers/tinyfish.png");
 
@@ -42,10 +44,12 @@ pub enum BrandLogoKind {
     TinyFish,
     Gmail,
     GoogleDrive,
+    Railway,
+    Supabase,
 }
 
 impl BrandLogoKind {
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 13] = [
         Self::OpenAI,
         Self::Anthropic,
         Self::Antigravity,
@@ -57,6 +61,8 @@ impl BrandLogoKind {
         Self::TinyFish,
         Self::Gmail,
         Self::GoogleDrive,
+        Self::Railway,
+        Self::Supabase,
     ];
 
     /// Maps provider kinds, coding CLI ids, credential field names, and connector names onto a
@@ -74,6 +80,8 @@ impl BrandLogoKind {
             "tinyfish" | "tinyfish_api_key" => Some(Self::TinyFish),
             "gmail" => Some(Self::Gmail),
             "drive" | "google_drive" | "google-drive" => Some(Self::GoogleDrive),
+            "railway" => Some(Self::Railway),
+            "supabase" => Some(Self::Supabase),
             _ => None,
         }
     }
@@ -81,7 +89,7 @@ impl BrandLogoKind {
     pub fn is_neutral(self) -> bool {
         matches!(
             self,
-            Self::OpenAI | Self::OpenCode | Self::OpenRouter | Self::Vercel
+            Self::OpenAI | Self::OpenCode | Self::OpenRouter | Self::Vercel | Self::Railway
         )
     }
 
@@ -98,6 +106,8 @@ impl BrandLogoKind {
             Self::TinyFish => BrandLogoAsset::Png(TINYFISH_PNG),
             Self::Gmail => BrandLogoAsset::Svg(GMAIL_SVG),
             Self::GoogleDrive => BrandLogoAsset::Svg(GOOGLE_DRIVE_SVG),
+            Self::Railway => BrandLogoAsset::Svg(RAILWAY_SVG),
+            Self::Supabase => BrandLogoAsset::Svg(SUPABASE_SVG),
         }
     }
 }
@@ -225,6 +235,14 @@ mod tests {
         assert_eq!(
             BrandLogoKind::from_str_id("drive"),
             Some(BrandLogoKind::GoogleDrive)
+        );
+        assert_eq!(
+            BrandLogoKind::from_str_id("railway"),
+            Some(BrandLogoKind::Railway)
+        );
+        assert_eq!(
+            BrandLogoKind::from_str_id("supabase"),
+            Some(BrandLogoKind::Supabase)
         );
         assert_eq!(BrandLogoKind::from_str_id("unknown"), None);
     }
