@@ -2581,7 +2581,7 @@ fn connector_presets_fixture() -> serde_json::Value {
         { "id": "gmail_readonly", "label": "Gmail (read only)", "description": "Read and search mail, nothing else.",
           "name": "gmail", "url": "https://gmailmcp.googleapis.com/mcp/v1",
           "scopes": ["https://www.googleapis.com/auth/gmail.readonly"], "client_setup": setup },
-        { "id": "drive", "label": "Google Drive", "description": "Find and read files, and make new ones.", "name": "drive",
+        { "id": "drive", "label": "Google Drive", "description": "Read files; edit the ones it made.", "name": "drive",
           "url": "https://drivemcp.googleapis.com/mcp/v1", "scopes": DRIVE_SCOPES, "client_setup": setup },
     ])
 }

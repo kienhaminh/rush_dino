@@ -2,7 +2,8 @@ use serde_json::json;
 
 use super::connectors::{
     ConnectorState, Offer, SEARCH_FROM, connector_detail, display_name, matches_search, offers,
-    package_of, packages, parse_connectors, parse_presets, row_detail, shown_name, shows_search,
+    package_of, packages, panel_detail, parse_connectors, parse_presets, row_detail, shown_name,
+    shows_search,
 };
 
 #[test]
@@ -196,8 +197,30 @@ fn a_row_says_what_its_connector_waits_for_or_how_many_tools_it_brings() {
 }
 
 #[test]
+fn a_panel_adds_what_its_row_leaves_out_not_the_tool_count() {
+    let list = parse_connectors(&json!([
+        { "name": "gmail", "oauth": true, "signed_in": true, "status": { "kind": "connected" },
+          "tool_count": 30 },
+        { "name": "github", "status": { "kind": "connected" }, "tool_count": 12 },
+        { "name": "wiki", "status": { "kind": "error", "message": "Server exited during start-up" } },
+        { "name": "drive", "oauth": true, "status": { "kind": "sign_in_required" } },
+    ]))
+    .expect("valid list");
+    assert_eq!(panel_detail(&list[0], false).as_deref(), Some("Signed in."));
+    assert_eq!(panel_detail(&list[1], false), None);
+    assert_eq!(
+        panel_detail(&list[2], false).as_deref(),
+        Some("Server exited during start-up")
+    );
+    assert_eq!(
+        panel_detail(&list[3], true).as_deref(),
+        Some("Finish signing in in your browser.")
+    );
+}
+
+#[test]
 fn search_matches_every_typed_word_and_shows_once_the_lists_grow() {
-    let words = ["Google Drive", "Find and read files, and make new ones."];
+    let words = ["Google Drive", "Read files; edit the ones it made."];
     assert!(matches_search("", &words));
     assert!(matches_search("  drive ", &words));
     assert!(matches_search("GOOGLE files", &words));

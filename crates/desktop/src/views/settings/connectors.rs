@@ -13,7 +13,7 @@ use gpui::{
     Subscription, Window, div, px,
 };
 use gpui_component::{
-    Disableable as _, Sizable as _, h_flex,
+    Disableable as _, Icon, Sizable as _, h_flex,
     input::{Input, InputEvent, InputState, TextareaState},
     switch::Switch,
     v_flex,
@@ -32,9 +32,7 @@ use crate::theme::{
     secondary_button, section_label,
 };
 
-use super::components::{
-    DotTone, inline_feedback, page_header, settings_group, settings_row_with_leading, soft_button,
-};
+use super::components::{DotTone, inline_feedback, page_header, soft_button};
 use super::{SettingsView, count_noun};
 
 pub const CONNECTORS_REFRESH: Duration = Duration::from_secs(10);
@@ -752,15 +750,13 @@ impl SettingsView {
 
 /// An added or offered connector's logo in the list.
 const ROW_LOGO: f32 = 32.0;
-/// The logo on the row in a connector's panel.
-const PANEL_LOGO: f32 = 24.0;
 /// Fits the name and one line under it, so every row is the same height.
 const ROW_HEIGHT: f32 = 56.0;
 /// A row's side padding. The lists sit this far outside the page column, so logos line up
 /// with the page title and a hovered row's fill has room around them.
 const ROW_INSET: f32 = 12.0;
 const SEARCH_WIDTH: f32 = 220.0;
-/// From this many rows on, a search field sits beside the page title.
+/// From this many rows on, a search field sits on the page title's line.
 pub const SEARCH_FROM: usize = 9;
 const CUSTOM_TITLE: &str = "Other MCP server";
 const CUSTOM_DETAIL: &str = "Any MCP server over HTTP.";
@@ -786,31 +782,31 @@ pub fn render_connectors_section(
         Some(Ok(list)) => list.len() + offers(list, &packages(&view.connectors.presets)).len(),
         _ => 0,
     };
-    let mut header = h_flex()
+    let mut title_line = h_flex()
         .w_full()
-        .items_end()
+        .items_center()
         .justify_between()
         .gap_4()
-        .child(
-            v_flex()
-                .min_w_0()
-                .gap_1()
-                .child(page_header("Connectors", rush))
-                .child(
-                    div()
-                        .text_size(TYPE_SECONDARY)
-                        .text_color(rush.text_muted)
-                        .child("Connect your apps. Their tools are available to every bot."),
-                ),
-        );
+        .child(page_header("Connectors", rush));
     if shows_search(rows, &query) {
-        header = header.child(
-            div()
-                .w(px(SEARCH_WIDTH))
-                .flex_shrink_0()
-                .child(field_control(Input::new(&view.connectors.search_input)).cleanable(true)),
+        title_line = title_line.child(
+            div().w(px(SEARCH_WIDTH)).flex_shrink_0().child(
+                field_control(Input::new(&view.connectors.search_input))
+                    .cleanable(true)
+                    .prefix(
+                        Icon::new(KitIcon::Search)
+                            .size(px(14.0))
+                            .text_color(rush.icon),
+                    ),
+            ),
         );
     }
+    let header = v_flex().gap_1().child(title_line).child(
+        div()
+            .text_size(TYPE_SECONDARY)
+            .text_color(rush.text_muted)
+            .child("Connect your apps. Their tools are available to every bot."),
+    );
     let mut root = v_flex().w_full().gap_6().child(header);
     if let Some((message, is_error)) = view.connectors.feedback.as_ref() {
         root = root.child(inline_feedback(message, *is_error, rush));
@@ -1161,64 +1157,124 @@ fn render_panel(
     rush: &RushTheme,
     cx: &mut Context<SettingsView>,
 ) -> Option<AnyElement> {
-    match view.connectors.panel.as_ref()? {
+    let parts = match view.connectors.panel.as_ref()? {
         Panel::Connector(name) => {
             let list = view.connectors.list.as_ref()?.as_ref().ok()?;
             let (idx, connector) = list.iter().enumerate().find(|(_, c)| c.name == *name)?;
-            Some(render_manage(view, idx, connector, rush, cx))
+            render_manage(view, idx, connector, rush, cx)
         }
         Panel::Package(name) => {
             let package = packages(&view.connectors.presets)
                 .into_iter()
                 .find(|p| p.name == *name)?;
-            Some(render_package(view, &package, rush, cx))
+            render_package(view, &package, rush, cx)
         }
-        Panel::Custom => Some(
-            settings_group(
-                Some("Other MCP server"),
-                None,
-                None,
-                [render_custom_form(view, rush, cx)],
-                rush,
-            )
-            .into_any_element(),
-        ),
-    }
+        Panel::Custom => vec![render_custom_form(view, rush, cx)],
+    };
+    Some(panel_box(parts, rush))
 }
 
-/// The ways to add a package, such as Gmail and Gmail (read only).
+/// The panel under a list: an `item` fill as wide as the rows, with their inset, so its text
+/// lines up with the rows' logos. Parts are split by a hairline.
+fn panel_box(parts: Vec<AnyElement>, rush: &RushTheme) -> AnyElement {
+    let mut panel = v_flex()
+        .mx(px(-ROW_INSET))
+        .px(px(ROW_INSET + 1.0))
+        .rounded(RADIUS_MD)
+        .bg(rush.item);
+    for (idx, part) in parts.into_iter().enumerate() {
+        if idx > 0 {
+            panel = panel.child(div().w_full().h(px(1.0)).bg(rush.hair));
+        }
+        panel = panel.child(part);
+    }
+    panel.into_any_element()
+}
+
+/// One line of a panel: a title, a line under it, and controls at the end.
+fn panel_line(
+    title: String,
+    detail: Option<String>,
+    trailing: Vec<AnyElement>,
+    rush: &RushTheme,
+) -> AnyElement {
+    h_flex()
+        .w_full()
+        .min_h(px(52.0))
+        .py_2p5()
+        .gap_3()
+        .items_center()
+        .child(
+            v_flex()
+                .flex_1()
+                .min_w_0()
+                .gap_0p5()
+                .child(
+                    div()
+                        .truncate()
+                        .text_size(TYPE_SECONDARY)
+                        .line_height(px(18.0))
+                        .text_color(rush.text)
+                        .child(title),
+                )
+                .children(detail.map(|detail| {
+                    div()
+                        .text_size(TYPE_MICRO)
+                        .line_height(px(16.0))
+                        .text_color(rush.text_muted)
+                        .child(detail)
+                })),
+        )
+        .child(
+            h_flex()
+                .flex_shrink_0()
+                .items_center()
+                .gap_1()
+                .children(trailing),
+        )
+        .into_any_element()
+}
+
+/// The ways to add a package, such as Gmail and Gmail (read only), each in full.
 fn render_package(
     view: &SettingsView,
     package: &Package,
     rush: &RushTheme,
     cx: &mut Context<SettingsView>,
-) -> AnyElement {
+) -> Vec<AnyElement> {
     let busy = view.connectors.busy;
-    let rows: Vec<AnyElement> = package
+    package
         .variants
         .iter()
         .enumerate()
         .map(|(idx, preset)| {
             let chosen = preset.clone();
-            settings_row_with_leading(
-                Some(package_logo(&package.name, PANEL_LOGO, rush, cx)),
+            let add = soft_button(("connector-add-preset", idx), cx, rush)
+                .label("Add")
+                .accessibility_label(format!("Add {}", preset.label))
+                .disabled(busy)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.add_preset(chosen.clone(), cx);
+                }));
+            panel_line(
                 preset.label.clone(),
-                None,
                 Some(preset.description.clone()),
-                [soft_button(("connector-add-preset", idx), cx, rush)
-                    .label(format!("Add {}", preset.label))
-                    .disabled(busy)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.add_preset(chosen.clone(), cx);
-                    }))
-                    .into_any_element()],
+                vec![add.into_any_element()],
                 rush,
             )
-            .into_any_element()
         })
-        .collect();
-    let title = format!("Add {}", package.label);
-    settings_group(Some(&title), None, None, rows, rush).into_any_element()
+        .collect()
+}
+
+/// What a connector's panel says under its address: what it waits for, what went wrong in
+/// full, or that it is signed in. The tool count is on its row already.
+pub fn panel_detail(connector: &Connector, signing_in: bool) -> Option<String> {
+    match &connector.state {
+        ConnectorState::Connected if !signing_in => {
+            (connector.oauth && connector.signed_in).then(|| "Signed in.".to_owned())
+        }
+        _ => connector_detail(connector, signing_in),
+    }
 }
 
 /// Sign-in and removal of an added connector, and its OAuth client when one is asked for.
@@ -1228,20 +1284,20 @@ fn render_manage(
     connector: &Connector,
     rush: &RushTheme,
     cx: &mut Context<SettingsView>,
-) -> AnyElement {
-    let mut rows = vec![render_manage_row(view, idx, connector, rush, cx)];
+) -> Vec<AnyElement> {
+    let mut parts = vec![render_manage_line(view, idx, connector, rush, cx)];
     if view
         .connectors
         .client_form
         .as_ref()
         .is_some_and(|form| form.connector == connector.name)
     {
-        rows.push(render_client_form(view, rush, cx));
+        parts.push(render_client_form(view, rush, cx));
     }
-    settings_group(None, None, None, rows, rush).into_any_element()
+    parts
 }
 
-fn render_manage_row(
+fn render_manage_line(
     view: &SettingsView,
     idx: usize,
     connector: &Connector,
@@ -1321,30 +1377,19 @@ fn render_manage_row(
             .into_any_element(),
         );
     }
-    let detail = if confirming {
-        Some(if connector.signed_in {
-            "Remove? Its sign-in is revoked and its tools go away.".to_owned()
-        } else {
-            "Remove? Its tools go away.".to_owned()
-        })
+    let (title, detail) = if confirming {
+        (
+            format!("Remove {}?", shown_name(connector, &state.presets)),
+            Some(if connector.signed_in {
+                "Its sign-in is revoked and its tools go away.".to_owned()
+            } else {
+                "Its tools go away.".to_owned()
+            }),
+        )
     } else {
-        connector_detail(connector, signing_in)
+        (connector.url.clone(), panel_detail(connector, signing_in))
     };
-    settings_row_with_leading(
-        Some(connector_mark(
-            connector,
-            &state.presets,
-            PANEL_LOGO,
-            rush,
-            cx,
-        )),
-        shown_name(connector, &state.presets),
-        None,
-        detail,
-        trailing,
-        rush,
-    )
-    .into_any_element()
+    panel_line(title, detail, trailing, rush)
 }
 
 fn render_client_form(
