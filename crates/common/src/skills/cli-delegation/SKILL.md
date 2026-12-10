@@ -28,7 +28,7 @@ Read `localClis` in the JSON output:
 
 ## 3. Write a brief the CLI can finish alone
 
-The CLI sees only your prompt and the folder. Say the goal, the files or area involved, the constraints (style, what not to touch), how to check the result (the test or build command), and whether it may commit. Unless the request calls for it, tell it not to commit, push, or run `git reset --hard`, `git clean` or `git stash`. Run one writing CLI per folder at a time.
+The CLI sees only your prompt and the folder. Say the goal, the files or area involved, the constraints (style, what not to touch), how to check the result (the test or build command), and whether it may commit. Unless the request calls for it, tell it not to commit, push, or run `git reset --hard`, `git clean` or `git stash`. Run one writing CLI per folder at a time; give parallel tasks in one repository their own worktree (`git-worktrees` skill).
 
 ## 4. Run it non-interactively
 
