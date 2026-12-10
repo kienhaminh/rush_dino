@@ -58,6 +58,20 @@ fn a_plain_request_without_a_path_or_host_header_gets_both() {
 }
 
 #[test]
+fn a_websocket_upgrade_keeps_its_connection_header() {
+    let upgrade = request(
+        "GET http://example.com/socket HTTP/1.1\r\nHost: example.com\r\n\
+         Connection: Upgrade\r\nUpgrade: websocket\r\nProxy-Connection: keep-alive\r\n\r\n",
+    );
+    let target = upgrade.target().unwrap();
+    assert_eq!(
+        String::from_utf8(upgrade.origin_form(&target)).unwrap(),
+        "GET /socket HTTP/1.1\r\nHost: example.com\r\nConnection: Upgrade\r\n\
+         Upgrade: websocket\r\n\r\n"
+    );
+}
+
+#[test]
 fn heads_the_proxy_cannot_serve_are_refused() {
     assert!(Request::parse(b"GARBAGE\r\n\r\n").is_none());
     assert!(Request::parse(b"GET / HTTP/1.1\r\nno colon here\r\n\r\n").is_none());

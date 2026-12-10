@@ -236,16 +236,23 @@ impl Request {
 
     /// The request as the host expects it: origin-form, without the proxy's headers, and
     /// asking the host to close the connection after its answer (the next request on a kept
-    /// connection could be for another host).
+    /// connection could be for another host). An upgrade (a WebSocket) keeps its `Connection`
+    /// header: the connection becomes that one stream.
     pub(super) fn origin_form(&self, target: &Target) -> Vec<u8> {
         let mut head = format!("{} {} {}\r\n", self.method, target.path, self.version);
+        let upgrade = self
+            .headers
+            .iter()
+            .any(|(name, _)| name.eq_ignore_ascii_case("upgrade"));
         let mut has_host = false;
         for (name, value) in &self.headers {
             let lower = name.to_ascii_lowercase();
-            if matches!(
-                lower.as_str(),
-                "proxy-authorization" | "proxy-connection" | "connection" | "keep-alive"
-            ) {
+            let dropped = match lower.as_str() {
+                "proxy-authorization" | "proxy-connection" | "keep-alive" => true,
+                "connection" => !upgrade,
+                _ => false,
+            };
+            if dropped {
                 continue;
             }
             has_host |= lower == "host";
@@ -263,7 +270,10 @@ impl Request {
                 head.push_str(&format!("Host: {host}:{}\r\n", target.port));
             }
         }
-        head.push_str("Connection: close\r\n\r\n");
+        if !upgrade {
+            head.push_str("Connection: close\r\n");
+        }
+        head.push_str("\r\n");
         head.into_bytes()
     }
 }

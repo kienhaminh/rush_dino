@@ -148,3 +148,7 @@ fn proxy_env(port: u16) -> Vec<(String, String)> {
 #[cfg(test)]
 #[path = "egress_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "real_clients_tests.rs"]
+mod real_clients;
