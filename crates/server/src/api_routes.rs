@@ -445,6 +445,12 @@ api_routes! {
     "/api/state/apply" {
         POST routes::state::apply [body crate::routes::common::EmptyBody] => "Restart to apply an import or undo the CLI staged",
     }
+    "/api/state/linked-spaces" {
+        GET routes::state::linked_spaces => "Linked Spaces an export would clone, copy or leave out",
+    }
+    "/api/state/hand-over" {
+        POST routes::state::hand_over [body crate::routes::state::HandOverRequest] => "Finish handing this server's work over: complete once the target took it, or resume it here",
+    }
     "/api/uploads/:id" {
         DELETE routes::uploads::cancel => "Cancel an upload and drop what arrived",
     }

@@ -8,8 +8,10 @@
 mod bundle;
 mod classify;
 mod export;
+mod hand_over;
 mod import;
 mod jobs;
+mod linked;
 
 use std::{
     collections::BTreeMap,
@@ -20,12 +22,15 @@ use serde::{Deserialize, Serialize};
 
 pub use bundle::{random_key, BundleKey, FORMAT};
 pub use export::{export_bundle, ExportOptions};
+pub(crate) use hand_over::{complete_hand_over, pause_hand_over, resume_hand_over};
+pub use hand_over::{current as current_hand_over, HandOver, HandOverState};
 pub use import::{
     apply_pending, inspect, is_pending, last_result, needs_passphrase, stage_import, stage_undo,
     ApplyOutcome, LastResult, StagedImport,
 };
 pub(crate) use jobs::TransferJobs;
 pub use jobs::{Job, JobStatus};
+pub use linked::{linked_spaces, LinkedMode, LinkedSpace};
 
 /// The runtime-home folder for exports, staged imports and the state an import replaced. It is
 /// private like `updates/`: bots' file tools and shells cannot reach it.
