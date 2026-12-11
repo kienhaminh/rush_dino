@@ -1,0 +1,11 @@
+{
+  "client_id": "https://kienhaminh.github.io/rush_dino/oauth/client.json",
+  "client_name": "RushDino",
+  "client_uri": "https://github.com/kienhaminh/rush_dino",
+  "logo_uri": "https://kienhaminh.github.io/rush_dino/oauth/logo.png",
+  "redirect_uris": ["http://127.0.0.1/callback"],
+  "grant_types": ["authorization_code", "refresh_token"],
+  "response_types": ["code"],
+  "token_endpoint_auth_method": "none",
+  "application_type": "native"
+}

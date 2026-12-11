@@ -107,6 +107,8 @@ pub struct Preset {
     pub scopes: Vec<String>,
     /// Where to make the OAuth client its sign-in needs, unless one is saved already.
     pub client_setup_url: Option<String>,
+    /// The authorization server that client is for.
+    pub client_setup_issuer: Option<String>,
     pub client_saved: bool,
 }
 
@@ -192,6 +194,10 @@ pub fn parse_presets(value: &Value) -> Vec<Preset> {
                         scopes: strings(item.get("scopes")),
                         client_setup_url: setup
                             .and_then(|s| s.get("url"))
+                            .and_then(Value::as_str)
+                            .map(str::to_owned),
+                        client_setup_issuer: setup
+                            .and_then(|s| s.get("issuer"))
                             .and_then(Value::as_str)
                             .map(str::to_owned),
                         client_saved: setup
@@ -329,6 +335,42 @@ fn initial(name: &str) -> String {
 pub struct ClientForm {
     pub connector: String,
     pub setup_url: Option<String>,
+    pub issuer: Option<String>,
+}
+
+const GOOGLE_ISSUER: &str = "https://accounts.google.com";
+const GITHUB_ISSUER: &str = "https://github.com/login/oauth";
+
+/// The client form's line of help and the label of the button that opens the setup page.
+pub fn client_form_text(issuer: Option<&str>) -> (&'static str, &'static str) {
+    match issuer {
+        Some(GOOGLE_ISSUER) => (
+            "Google asks for an OAuth client of your own. Make one in Google Cloud (it opens set up for a desktop app), download its JSON file, and paste it here.",
+            "Open Google Cloud",
+        ),
+        Some(GITHUB_ISSUER) => (
+            "GitHub asks for an OAuth app of your own. Register one with the callback URL http://127.0.0.1/callback, generate a client secret, and paste the client ID and the secret here, one per line.",
+            "Open GitHub",
+        ),
+        _ => (
+            "This server does not register apps by itself. Paste the OAuth client ID (or client file) you made for RushDino there, with its secret on the next line if it has one.",
+            "Open setup page",
+        ),
+    }
+}
+
+/// The body that saves a pasted client: a client file (JSON), a client ID, or a client ID and
+/// its secret separated by whitespace.
+pub fn client_body(pasted: &str) -> Value {
+    let pasted = pasted.trim();
+    if pasted.starts_with('{') {
+        return json!({ "client_json": pasted });
+    }
+    let mut parts = pasted.split_whitespace();
+    match (parts.next(), parts.next(), parts.next()) {
+        (Some(id), Some(secret), None) => json!({ "client_id": id, "client_secret": secret }),
+        _ => json!({ "client_id": pasted }),
+    }
 }
 
 pub struct ConnectorsState {
@@ -377,7 +419,7 @@ impl ConnectorsState {
             client_input: cx.new(|cx| {
                 TextareaState::new(window, cx)
                     .auto_grow(3, 6)
-                    .placeholder("Paste the client file (JSON) or the client ID")
+                    .placeholder("Paste the client file (JSON), or the client ID and secret")
             }),
             name_input: cx.new(|cx| InputState::new(window, cx).placeholder("Name, such as wiki")),
             url_input: cx
@@ -420,12 +462,16 @@ impl ConnectorsState {
             .and_then(|list| list.iter().find(|c| c.name == name))
     }
 
-    fn setup_url_for(&self, connector: &str) -> Option<String> {
-        let found = self.connector(connector)?;
-        self.presets
-            .iter()
-            .find(|p| p.url == found.url)
-            .and_then(|p| p.client_setup_url.clone())
+    /// The client form for `connector`, with the setup page of the preset it was made from.
+    pub(super) fn client_form_for(&self, connector: String) -> ClientForm {
+        let preset = self
+            .connector(&connector)
+            .and_then(|found| self.presets.iter().find(|p| p.url == found.url));
+        ClientForm {
+            setup_url: preset.and_then(|p| p.client_setup_url.clone()),
+            issuer: preset.and_then(|p| p.client_setup_issuer.clone()),
+            connector,
+        }
     }
 }
 
@@ -526,6 +572,7 @@ impl SettingsView {
         let name = preset.name.clone();
         let needs_client = preset.client_setup_url.is_some() && !preset.client_saved;
         let setup_url = preset.client_setup_url.clone();
+        let issuer = preset.client_setup_issuer.clone();
         self.connector_action(
             cx,
             Method::POST,
@@ -538,6 +585,7 @@ impl SettingsView {
                     view.connectors.client_form = Some(ClientForm {
                         connector: name,
                         setup_url,
+                        issuer,
                     });
                     cx.notify();
                 } else {
@@ -625,11 +673,7 @@ impl SettingsView {
                         view.wait_for_sign_in(name, listener, session.to_owned(), cx);
                     }
                     Err(err) if err.code.as_deref() == Some("oauth_client_required") => {
-                        let setup_url = view.connectors.setup_url_for(&name);
-                        view.connectors.client_form = Some(ClientForm {
-                            connector: name,
-                            setup_url,
-                        });
+                        view.connectors.client_form = Some(view.connectors.client_form_for(name));
                     }
                     Err(err) => view.connectors.feedback = Some((err.message, true)),
                 }
@@ -707,11 +751,7 @@ impl SettingsView {
             cx.notify();
             return;
         }
-        let body = if pasted.starts_with('{') {
-            json!({ "client_json": pasted })
-        } else {
-            json!({ "client_id": pasted })
-        };
+        let body = client_body(&pasted);
         let input = self.connectors.client_input.clone();
         let window = window.window_handle();
         self.connector_action(
@@ -1430,21 +1470,14 @@ fn render_client_form(
     cx: &mut Context<SettingsView>,
 ) -> AnyElement {
     let busy = view.connectors.busy;
-    let setup_url = view
-        .connectors
-        .client_form
-        .as_ref()
-        .and_then(|form| form.setup_url.clone());
-    let explain = if setup_url.is_some() {
-        "Google asks for an OAuth client of your own. Make one in Google Cloud (it opens set up for a desktop app), download its JSON file, and paste it here."
-    } else {
-        "This server does not register apps by itself. Paste the OAuth client ID (or client file) you made for RushDino there."
-    };
+    let form = view.connectors.client_form.as_ref();
+    let setup_url = form.and_then(|form| form.setup_url.clone());
+    let (explain, setup_label) = client_form_text(form.and_then(|form| form.issuer.as_deref()));
     let mut actions = h_flex().w_full().items_center().justify_end().gap_2();
     if let Some(url) = setup_url {
         actions = actions.child(
             ghost_button("connector-client-setup")
-                .label("Open Google Cloud")
+                .label(setup_label)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.app_state.update(cx, |s, _| s.open_external_url(&url));
                 })),

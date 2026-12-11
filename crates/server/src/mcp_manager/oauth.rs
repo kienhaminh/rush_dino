@@ -1,7 +1,8 @@
 //! Signing the operator in to an MCP server with OAuth, as MCP authorization asks
 //! (2025-06-18 onward): protected resource metadata (RFC 9728) names the authorization server,
-//! whose metadata (RFC 8414, or OpenID discovery) gives the endpoints; the client is one the
-//! operator registered for that server or one registered on the spot (RFC 7591); the browser
+//! whose metadata (RFC 8414, or OpenID discovery) gives the endpoints; the client is, in this
+//! order, one the operator registered for that server, RushDino's client ID metadata document
+//! where the server takes one (CIMD), or one registered on the spot (RFC 7591); the browser
 //! leg uses PKCE (S256), names the MCP server as the token's resource (RFC 8707), and the
 //! answer must come from the expected issuer (RFC 9207).
 //!
@@ -24,6 +25,14 @@ const TOKEN_TIMEOUT: Duration = Duration::from_secs(30);
 /// Refresh this long before the server says the access token expires.
 pub(super) const EXPIRY_MARGIN_SECS: i64 = 60;
 const GOOGLE_ISSUER: &str = "https://accounts.google.com";
+/// GitHub's metadata names no token endpoint auth methods, so RFC 8414 would mean HTTP Basic,
+/// but GitHub documents the client secret in the form.
+const GITHUB_ISSUER: &str = "https://github.com/login/oauth";
+/// RushDino's client ID metadata document: its URL is the `client_id` wherever an authorization
+/// server takes one, so no client is registered per sign-in. Published from
+/// `deploy/pages/oauth/client.json` (see `deploy/pages/README.md`).
+pub(crate) const CLIENT_METADATA_URL: &str =
+    "https://kienhaminh.github.io/rush_dino/oauth/client.json";
 
 /// Why a sign-in could not go on.
 #[derive(Debug)]
@@ -73,6 +82,8 @@ pub(crate) struct AuthServer {
     revocation_endpoint: Option<String>,
     token_endpoint_auth_methods: Vec<String>,
     iss_parameter_supported: bool,
+    /// Takes a client ID metadata document URL as the `client_id`.
+    client_metadata_documents: bool,
 }
 
 /// Where and how to sign in to one MCP server.
@@ -171,6 +182,11 @@ pub(crate) async fn begin(
     };
     let client = match clients.get(&discovered.server.issuer) {
         Some(client) => pre_registered(client, &discovered.server),
+        None if discovered.server.client_metadata_documents => ClientCredentials {
+            client_id: CLIENT_METADATA_URL.to_owned(),
+            client_secret: None,
+            auth_method: "none".to_owned(),
+        },
         None => register(http, &discovered.server, redirect_uri, &scopes).await?,
     };
     let (verifier, challenge) = generate_pkce();
@@ -195,6 +211,9 @@ pub(crate) async fn begin(
             query
                 .append_pair("access_type", "offline")
                 .append_pair("prompt", "consent");
+        } else if scopes.iter().any(|scope| scope == "offline_access") {
+            // OpenID Connect ignores offline_access unless the operator is asked to consent.
+            query.append_pair("prompt", "consent");
         }
     }
     let pending = PendingSignIn {
@@ -498,6 +517,10 @@ async fn authorization_server(http: &reqwest::Client, issuer: &str) -> OAuthResu
             .get("authorization_response_iss_parameter_supported")
             .and_then(Value::as_bool)
             .unwrap_or(false),
+        client_metadata_documents: metadata
+            .get("client_id_metadata_document_supported")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
         issuer,
     })
 }
@@ -509,6 +532,7 @@ fn pre_registered(client: &McpOAuthClient, server: &AuthServer) -> ClientCredent
         .filter(|secret| !secret.trim().is_empty());
     let auth_method = match &secret {
         None => "none",
+        Some(_) if server.issuer == GITHUB_ISSUER => "client_secret_post",
         Some(_) if server.token_endpoint_auth_methods.is_empty() => "client_secret_basic",
         Some(_)
             if server
@@ -527,6 +551,27 @@ fn pre_registered(client: &McpOAuthClient, server: &AuthServer) -> ClientCredent
     }
 }
 
+/// How a client registered on the spot authenticates at the token endpoint: as a public client
+/// where the server allows that, else with the secret the server hands out (Supabase takes only
+/// secrets).
+fn registration_auth_method(server: &AuthServer) -> &'static str {
+    let supports = |method: &str| {
+        server
+            .token_endpoint_auth_methods
+            .iter()
+            .any(|known| known == method)
+    };
+    if server.token_endpoint_auth_methods.is_empty() || supports("none") {
+        "none"
+    } else if supports("client_secret_basic") {
+        "client_secret_basic"
+    } else if supports("client_secret_post") {
+        "client_secret_post"
+    } else {
+        "none"
+    }
+}
+
 /// Registers RushDino as a native app for this sign-in's redirect address (RFC 7591).
 async fn register(
     http: &reqwest::Client,
@@ -539,12 +584,13 @@ async fn register(
             issuer: server.issuer.clone(),
         });
     };
+    let requested = registration_auth_method(server);
     let mut body = json!({
         "client_name": "RushDino",
         "redirect_uris": [redirect_uri],
         "grant_types": ["authorization_code", "refresh_token"],
         "response_types": ["code"],
-        "token_endpoint_auth_method": "none",
+        "token_endpoint_auth_method": requested,
         "application_type": "native",
         "software_id": CLIENT_NAME,
         "software_version": env!("CARGO_PKG_VERSION"),
@@ -577,12 +623,10 @@ async fn register(
         .get("token_endpoint_auth_method")
         .and_then(Value::as_str)
         .map(str::to_owned)
-        .unwrap_or_else(|| {
-            if client_secret.is_some() {
-                "client_secret_basic".to_owned()
-            } else {
-                "none".to_owned()
-            }
+        .unwrap_or_else(|| match (&client_secret, requested) {
+            (Some(_), "client_secret_post") => "client_secret_post".to_owned(),
+            (Some(_), _) => "client_secret_basic".to_owned(),
+            (None, _) => "none".to_owned(),
         });
     Ok(ClientCredentials {
         client_id: client_id.to_owned(),
@@ -616,6 +660,15 @@ async fn token_request(
         .map_err(|_| OAuthError::Other(anyhow::anyhow!("the token request timed out")))??;
     let status = response.status();
     let body: Value = response.json().await.unwrap_or(Value::Null);
+    // GitHub answers a refused token request with 200 and an `error`.
+    let refused_with_ok = status.is_success() && body.get("error").is_some_and(Value::is_string);
+    if refused_with_ok {
+        let text = oauth_error_text(&body, status);
+        return Err(OAuthError::Refused(format!(
+            "{} refused the token request ({text})",
+            grant.issuer
+        )));
+    }
     if !status.is_success() {
         let text = oauth_error_text(&body, status);
         return Err(if status.is_client_error() {

@@ -396,7 +396,33 @@ async fn connectors_refuse_bad_input() {
         .iter()
         .map(|preset| preset["id"].as_str().unwrap())
         .collect();
-    assert_eq!(ids, ["gmail", "gmail_readonly", "drive"]);
+    assert_eq!(
+        ids,
+        [
+            "gmail",
+            "gmail_readonly",
+            "drive",
+            "github",
+            "github_readonly",
+            "railway",
+            "vercel",
+            "supabase",
+            "supabase_readonly"
+        ]
+    );
     assert_eq!(presets[0]["client_setup"]["client_saved"], false);
+    // GitHub registers no clients: the operator makes an OAuth app once for both presets.
+    for preset in &presets.as_array().unwrap()[3..5] {
+        assert_eq!(
+            preset["client_setup"]["issuer"], "https://github.com/login/oauth",
+            "{preset}"
+        );
+        assert_eq!(preset["client_setup"]["client_saved"], false);
+    }
+    // Railway, Vercel and Supabase register RushDino themselves: nothing to set up first.
+    for preset in &presets.as_array().unwrap()[5..] {
+        assert!(preset["client_setup"].is_null(), "{preset}");
+        assert!(preset["url"].as_str().unwrap().starts_with("https://"));
+    }
     h.stop().await;
 }

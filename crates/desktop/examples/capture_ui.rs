@@ -777,6 +777,21 @@ fn scenes() -> Vec<Scene> {
             false,
         ),
         scene(
+            "settings_connectors_add_github",
+            setup_settings_connectors_add_github,
+            false,
+        ),
+        scene(
+            "settings_connectors_github_client",
+            setup_settings_connectors_github_client,
+            false,
+        ),
+        scene(
+            "settings_connectors_add_supabase",
+            setup_settings_connectors_add_supabase,
+            false,
+        ),
+        scene(
             "settings_connectors_error",
             setup_settings_connectors_error,
             false,
@@ -2779,6 +2794,12 @@ const GMAIL_SCOPES: [&str; 4] = [
     "https://www.googleapis.com/auth/gmail.modify",
     "https://www.googleapis.com/auth/gmail.settings.basic",
 ];
+const RAILWAY_SCOPES: [&str; 4] = [
+    "workspace:member",
+    "support:read",
+    "support:write",
+    "offline_access",
+];
 const DRIVE_SCOPES: [&str; 2] = [
     "https://www.googleapis.com/auth/drive.readonly",
     "https://www.googleapis.com/auth/drive.file",
@@ -2802,6 +2823,11 @@ fn connector_presets_fixture() -> serde_json::Value {
         "url": "https://console.cloud.google.com/auth/overview/personal?apis=ws,wsmcp,tasksmcp&clientType=desktop&isAgent=true",
         "client_saved": true,
     });
+    let github = json!({
+        "issuer": "https://github.com/login/oauth",
+        "url": "https://github.com/settings/applications/new",
+        "client_saved": false,
+    });
     json!([
         { "id": "gmail", "label": "Gmail", "description": "Read, search, draft and label mail.", "name": "gmail",
           "url": "https://gmailmcp.googleapis.com/mcp/v1", "scopes": GMAIL_SCOPES, "client_setup": setup },
@@ -2810,6 +2836,21 @@ fn connector_presets_fixture() -> serde_json::Value {
           "scopes": ["https://www.googleapis.com/auth/gmail.readonly"], "client_setup": setup },
         { "id": "drive", "label": "Google Drive", "description": "Read files; edit the ones it made.", "name": "drive",
           "url": "https://drivemcp.googleapis.com/mcp/v1", "scopes": DRIVE_SCOPES, "client_setup": setup },
+        { "id": "github", "label": "GitHub", "description": "Work with repos, issues and PRs.",
+          "name": "github", "url": "https://api.githubcopilot.com/mcp/", "scopes": [], "client_setup": github },
+        { "id": "github_readonly", "label": "GitHub (read only)",
+          "description": "Read repos, issues and PRs; nothing can be changed.", "name": "github",
+          "url": "https://api.githubcopilot.com/mcp/readonly", "scopes": ["repo", "read:org", "read:user"],
+          "client_setup": github },
+        { "id": "railway", "label": "Railway", "description": "Deploy services; read their logs.",
+          "name": "railway", "url": "https://mcp.railway.com", "scopes": RAILWAY_SCOPES },
+        { "id": "vercel", "label": "Vercel", "description": "Manage deployments; read logs.",
+          "name": "vercel", "url": "https://mcp.vercel.com", "scopes": ["openid", "offline_access"] },
+        { "id": "supabase", "label": "Supabase", "description": "Manage projects and run SQL.",
+          "name": "supabase", "url": "https://mcp.supabase.com/mcp", "scopes": [] },
+        { "id": "supabase_readonly", "label": "Supabase (read only)",
+          "description": "Read projects, tables and logs; nothing can be changed.", "name": "supabase",
+          "url": "https://mcp.supabase.com/mcp?read_only=true", "scopes": ["projects:read", "database:read"] },
     ])
 }
 
@@ -2910,7 +2951,8 @@ fn setup_settings_connectors(state: &mut AppState) {
     }));
 }
 
-/// No connector yet: Gmail, Google Drive and any other server offered, each with a +.
+/// No connector yet: Gmail, Google Drive, GitHub, Railway, Vercel, Supabase and any other server
+/// offered, each with a +.
 fn setup_settings_connectors_empty(state: &mut AppState) {
     setup_settings_general(state);
     state.active_settings_section = SettingsSectionKind::Connectors;
@@ -2922,7 +2964,8 @@ fn setup_settings_connectors_empty(state: &mut AppState) {
     }));
 }
 
-/// A dozen connectors: the lists stay two columns of one-line rows, and a search field shows.
+/// A dozen connectors, Railway and Supabase (read only) among them: the lists stay two columns of
+/// one-line rows, and a search field shows.
 fn setup_settings_connectors_many(state: &mut AppState) {
     setup_settings_general(state);
     state.active_settings_section = SettingsSectionKind::Connectors;
@@ -2937,6 +2980,10 @@ fn setup_settings_connectors_many(state: &mut AppState) {
         { "name": "wiki", "url": "https://wiki.example.com/mcp", "status": { "kind": "connecting" }, "tool_count": 0 },
         { "name": "calendar", "url": "http://127.0.0.1:8932/mcp", "status": { "kind": "connected" }, "tool_count": 7 },
         { "name": "figma", "url": "http://127.0.0.1:3845/mcp", "status": { "kind": "connected" }, "tool_count": 9 },
+        { "name": "railway", "url": "https://mcp.railway.com", "oauth": true, "signed_in": true,
+          "scopes": RAILWAY_SCOPES, "status": { "kind": "connected" }, "tool_count": 41 },
+        { "name": "supabase", "url": "https://mcp.supabase.com/mcp?read_only=true", "oauth": true, "signed_in": true,
+          "scopes": ["projects:read", "database:read"], "status": { "kind": "connected" }, "tool_count": 18 },
     ]);
     if let (Some(list), Some(more)) = (list.as_array_mut(), more.as_array()) {
         list.extend(more.iter().cloned());
@@ -2971,6 +3018,49 @@ fn setup_settings_connectors_add_gmail(state: &mut AppState) {
         connectors: Some(Ok(json!([]))),
         connector_presets: Some(connector_presets_fixture()),
         connector_panel: Some(ConnectorPanel::Package("gmail".to_owned())),
+        ..Default::default()
+    }));
+}
+
+/// The + on GitHub: full access or read only.
+fn setup_settings_connectors_add_github(state: &mut AppState) {
+    setup_settings_general(state);
+    state.active_settings_section = SettingsSectionKind::Connectors;
+    settings_snapshot::set(Some(SettingsFixture {
+        config: Some(settings_config_fixture()),
+        connectors: Some(Ok(json!([]))),
+        connector_presets: Some(connector_presets_fixture()),
+        connector_panel: Some(ConnectorPanel::Package("github".to_owned())),
+        ..Default::default()
+    }));
+}
+
+/// GitHub just added: its OAuth app is asked for, with GitHub's own help and setup link.
+fn setup_settings_connectors_github_client(state: &mut AppState) {
+    setup_settings_general(state);
+    state.active_settings_section = SettingsSectionKind::Connectors;
+    settings_snapshot::set(Some(SettingsFixture {
+        config: Some(settings_config_fixture()),
+        connectors: Some(Ok(json!([
+            { "name": "github", "url": "https://api.githubcopilot.com/mcp/", "oauth": true, "signed_in": false,
+              "status": { "kind": "sign_in_required", "message": "Sign in to github in Settings › Connectors." },
+              "tool_count": 0 },
+        ]))),
+        connector_presets: Some(connector_presets_fixture()),
+        connector_client_form: Some("github".to_owned()),
+        ..Default::default()
+    }));
+}
+
+/// The + on Supabase: full access or read only.
+fn setup_settings_connectors_add_supabase(state: &mut AppState) {
+    setup_settings_general(state);
+    state.active_settings_section = SettingsSectionKind::Connectors;
+    settings_snapshot::set(Some(SettingsFixture {
+        config: Some(settings_config_fixture()),
+        connectors: Some(Ok(json!([]))),
+        connector_presets: Some(connector_presets_fixture()),
+        connector_panel: Some(ConnectorPanel::Package("supabase".to_owned())),
         ..Default::default()
     }));
 }

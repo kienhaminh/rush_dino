@@ -1,8 +1,9 @@
 use serde_json::json;
 
 use super::connectors::{
-    ConnectorState, Offer, SEARCH_FROM, connector_detail, display_name, matches_search, offers,
-    package_of, packages, parse_connectors, parse_presets, row_detail, shown_name, shows_search,
+    ConnectorState, Offer, SEARCH_FROM, client_body, client_form_text, connector_detail,
+    display_name, matches_search, offers, package_of, packages, parse_connectors, parse_presets,
+    row_detail, shown_name, shows_search,
 };
 
 #[test]
@@ -71,8 +72,13 @@ fn presets_say_whether_their_client_is_saved() {
         presets[0].client_setup_url.as_deref(),
         Some("https://console.cloud.google.com/x")
     );
+    assert_eq!(
+        presets[0].client_setup_issuer.as_deref(),
+        Some("https://accounts.google.com")
+    );
     assert!(!presets[0].client_saved);
     assert_eq!(presets[1].client_setup_url, None);
+    assert_eq!(presets[1].client_setup_issuer, None);
     assert!(presets[1].client_saved);
     assert!(parse_presets(&json!({ "oops": true })).is_empty());
 }
@@ -221,6 +227,33 @@ fn a_hand_written_server_name_shows_in_sentence_case() {
     .expect("valid list");
     assert_eq!(shown_name(&list[0], &presets), "Github");
     assert_eq!(shown_name(&list[1], &presets), "Gmail (read only)");
+}
+
+#[test]
+fn pasted_clients_become_a_file_an_id_or_an_id_and_secret() {
+    assert_eq!(
+        client_body(" {\"installed\": {}} "),
+        json!({ "client_json": "{\"installed\": {}}" })
+    );
+    assert_eq!(client_body("abc.apps"), json!({ "client_id": "abc.apps" }));
+    assert_eq!(
+        client_body("Ov23liABC\n0123secret\n"),
+        json!({ "client_id": "Ov23liABC", "client_secret": "0123secret" })
+    );
+    // More than two words is no ID and secret; the server refuses it as an ID.
+    assert_eq!(client_body("a b c"), json!({ "client_id": "a b c" }));
+}
+
+#[test]
+fn the_client_form_explains_each_authorization_server() {
+    let (google, google_button) = client_form_text(Some("https://accounts.google.com"));
+    assert!(google.contains("Google Cloud"));
+    assert_eq!(google_button, "Open Google Cloud");
+    let (github, github_button) = client_form_text(Some("https://github.com/login/oauth"));
+    assert!(github.contains("http://127.0.0.1/callback"));
+    assert_eq!(github_button, "Open GitHub");
+    let (other, _) = client_form_text(None);
+    assert!(other.contains("does not register apps"));
 }
 
 // Failure cases: a connector whose tools changed since its first listing looks like any other,

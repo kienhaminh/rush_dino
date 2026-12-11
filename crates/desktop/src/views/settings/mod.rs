@@ -277,6 +277,9 @@ impl SettingsView {
             }
             view.connectors.panel = fixture.connector_panel;
             view.connectors.confirm_remove = fixture.connector_removing;
+            view.connectors.client_form = fixture
+                .connector_client_form
+                .map(|name| view.connectors.client_form_for(name));
             if let Some(clis) = fixture.cli_providers {
                 view.cli_providers = Some(clis);
             }
