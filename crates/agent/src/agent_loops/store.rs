@@ -56,6 +56,17 @@ impl AgentLoopStore {
         row.map(Self::map_row).transpose()
     }
 
+    /// Whether `chat_id` is a live desktop chat a routine may report to.
+    pub(crate) async fn origin_chat_available(&self, chat_id: &str) -> Result<bool> {
+        Ok(sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM conversations WHERE id=? AND owner_id='local' \
+             AND source IN ('desktop','session','desktop_peer') AND archived_at IS NULL)",
+        )
+        .bind(chat_id)
+        .fetch_one(self.pool.as_ref())
+        .await?)
+    }
+
     pub async fn create(
         &self,
         agent_manager: &AgentManager,

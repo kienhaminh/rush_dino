@@ -27,7 +27,6 @@ const ROLES_ACTION: &str = "list or change channel roles";
 
 /// A channel's headline and summary: untrusted text the lead wrote from the chat.
 #[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
 pub struct ChannelSummaryView {
     pub channel_id: String,
     pub headline: String,
@@ -37,7 +36,6 @@ pub struct ChannelSummaryView {
 
 /// A channel as Main sees it when managing roles: no headline or summary, which strangers shape.
 #[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
 pub struct ManagedChannel {
     pub channel_id: String,
     pub platform: String,
@@ -48,7 +46,6 @@ pub struct ManagedChannel {
 }
 
 #[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
 pub struct ManagedSeat {
     pub bot_id: String,
     pub bot_name: String,
@@ -56,7 +53,6 @@ pub struct ManagedSeat {
 }
 
 #[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
 pub struct ManagedPerson {
     pub platform: String,
     pub user_id: String,

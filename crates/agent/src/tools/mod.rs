@@ -1,3 +1,4 @@
+mod arg_types;
 pub mod background_process;
 pub mod bash;
 pub mod channel_delivery;
@@ -9,6 +10,7 @@ pub mod follow_up;
 pub mod generate_image;
 pub mod glob_search;
 pub mod grep_search;
+pub mod manage_bots;
 pub mod memory;
 pub mod message_agent;
 pub mod request_user_input;
@@ -36,6 +38,7 @@ use crate::{
     file_state::FileStateStore,
     skill_manager::SkillManager,
     system_broker::SharedSystemBroker,
+    team_ops::BotAdmin,
     tool_registry::{Tool, ToolContributor, ToolSource},
 };
 
@@ -49,6 +52,7 @@ use file_write::FileWriteTool;
 use generate_image::GenerateImageTool;
 use glob_search::GlobSearchTool;
 use grep_search::GrepSearchTool;
+use manage_bots::ManageBotsTool;
 use memory::MemoryTool;
 use message_agent::MessageAgentTool;
 use request_user_input::RequestUserInputTool;
@@ -146,14 +150,19 @@ impl ToolContributor for BuiltinToolContributor {
                 self.message_store.clone(),
                 self.agent_manager.clone(),
             )),
-            Arc::new(
-                TeamTasksTool::new(
+            Arc::new(TeamTasksTool::new(
+                self.pool.clone(),
+                self.message_store.clone(),
+                self.agent_manager.clone(),
+            )),
+            Arc::new(ManageBotsTool::new(
+                BotAdmin::new(
                     self.pool.clone(),
                     self.message_store.clone(),
                     self.agent_manager.clone(),
                 )
                 .with_capabilities(self.skills.clone(), Some(self.provider.clone())),
-            ),
+            )),
             Arc::new(TeamRoomTool::new(self.message_store.clone())),
             Arc::new(
                 MemoryTool::new(
@@ -214,11 +223,11 @@ mod tests {
         background_process::BackgroundProcessArgs, bash::ShellExecArgs,
         channel_delivery::ChannelDeliveryArgs, file_edit::FileEditArgs, file_read::FileReadArgs,
         file_write::FileWriteArgs, generate_image::GenerateImageArgs, glob_search::GlobSearchArgs,
-        grep_search::GrepSearchArgs, memory::MemoryArgs, message_agent::MessageAgentArgs,
-        request_user_input::RequestUserInputArgs, routines::RoutinesArgs,
-        send_message::SendUserArgs, skill_load::SkillLoadArgs, skill_search::SkillSearchArgs,
-        team_room::TeamRoomArgs, team_tasks::TeamTasksArgs, update_plan::UpdatePlanArgs,
-        web_fetch::WebFetchArgs, web_search::WebSearchArgs,
+        grep_search::GrepSearchArgs, manage_bots::ManageBotsArgs, memory::MemoryArgs,
+        message_agent::MessageAgentArgs, request_user_input::RequestUserInputArgs,
+        routines::RoutinesArgs, send_message::SendUserArgs, skill_load::SkillLoadArgs,
+        skill_search::SkillSearchArgs, team_room::TeamRoomArgs, team_tasks::TeamTasksArgs,
+        update_plan::UpdatePlanArgs, web_fetch::WebFetchArgs, web_search::WebSearchArgs,
     };
 
     fn assert_clean_object_schema(name: &str, schema: &Value) {
@@ -264,6 +273,7 @@ mod tests {
                 schema_for_type::<super::follow_up::FollowUpArgs>(),
             ),
             ("team_tasks", schema_for_type::<TeamTasksArgs>()),
+            ("manage_bots", schema_for_type::<ManageBotsArgs>()),
             ("team_room", schema_for_type::<TeamRoomArgs>()),
             ("update_plan", schema_for_type::<UpdatePlanArgs>()),
         ];

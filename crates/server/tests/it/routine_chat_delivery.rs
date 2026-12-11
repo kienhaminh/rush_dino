@@ -24,7 +24,7 @@ async fn routines_deliver_only_useful_results_to_the_original_chat() {
     for agent in ["main", "scout"] {
         let result = h.tool(&chat_id, "routines", json!({"action":"create", "agent_id":agent, "name":format!("{agent} check"), "prompt":"Check the marker.", "interval_secs":3600, "quiet_if_empty":true})).await;
         let item: Value = serde_json::from_str(&result).unwrap();
-        assert_eq!(item["originChatId"], chat_id);
+        assert_eq!(item["origin_chat_id"], chat_id);
         ids.push(item["id"].as_str().unwrap().to_owned());
         let result = h.tool(&chat_id, "routines", json!({"action":"create", "agent_id":agent, "name":format!("{agent} provisional"), "prompt":format!("probe-{agent}"), "interval_secs":3600, "quiet_if_empty":true})).await;
         let item: Value = serde_json::from_str(&result).unwrap();

@@ -85,7 +85,7 @@ async fn edit_once(old_text: &str) -> (Fixture, Result<String>) {
     fixture.read().await;
     let result = fixture
         .edit
-        .execute(json!({"path": "settings.ini", "oldText": old_text, "newText": "port = 9090"}))
+        .execute(json!({"path": "settings.ini", "old_text": old_text, "new_text": "port = 9090"}))
         .await;
     (fixture, result)
 }
@@ -115,7 +115,8 @@ async fn an_edits_list_applies_every_edit_in_one_write() {
     let output = fixture
         .edit
         .execute(json!({"path": "settings.ini", "edits": [
-            {"oldText": "0.0.0.0", "newText": "127.0.0.1"},
+            {"old_text": "0.0.0.0", "new_text": "127.0.0.1"},
+            // Older calls spelled the keys in camelCase.
             {"oldText": "8080", "newText": "9090"}
         ]}))
         .await
@@ -131,13 +132,13 @@ async fn an_edits_list_applies_every_edit_in_one_write() {
 async fn malformed_edit_arguments_are_refused() {
     let fixture = Fixture::new();
     for (args, expected) in [
-        (json!({"path": "settings.ini"}), "oldText is required"),
+        (json!({"path": "settings.ini"}), "old_text is required"),
         (
-            json!({"path": "settings.ini", "edits": [{"oldText": "a"}]}),
-            "newText",
+            json!({"path": "settings.ini", "edits": [{"old_text": "a"}]}),
+            "new_text",
         ),
         (
-            json!({"path": "settings.ini", "edits": [], "oldText": "a", "newText": "b"}),
+            json!({"path": "settings.ini", "edits": [], "old_text": "a", "new_text": "b"}),
             "not both",
         ),
         (json!({"path": "settings.ini", "edits": "x"}), "sequence"),

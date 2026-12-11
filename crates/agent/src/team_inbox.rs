@@ -378,6 +378,11 @@ impl TeamInbox {
                 ))
             }
             "check" => {
+                if context.turn == Turn::Background {
+                    return Err(AppError::Validation(
+                        "a background session only reads; it has no inbox".to_owned(),
+                    ));
+                }
                 let messages = self.store.inbox(from, true).await?;
                 if messages.is_empty() {
                     return Ok("No unread messages.".to_owned());

@@ -48,7 +48,7 @@ fn an_ambiguous_edit_names_its_index_count_and_candidate_lines() {
     let error = apply_edits("x\nfoo\ny\nfoo\n", &[edit("x", "X"), edit("foo", "bar")]).unwrap_err();
     assert!(error.starts_with("edit 2 of 2:"), "{error}");
     assert!(error.contains("matches 2 times (at lines 2, 4)"), "{error}");
-    assert!(error.contains("replaceAll"), "{error}");
+    assert!(error.contains("replace_all"), "{error}");
     assert!(error.contains("No edits were applied"), "{error}");
 
     let error = apply_edits(
@@ -238,7 +238,7 @@ async fn a_failed_multi_edit_writes_nothing() {
     .unwrap_err()
     .to_string();
     assert!(
-        error.contains("edit 2 of 2: oldText was not found"),
+        error.contains("edit 2 of 2: old_text was not found"),
         "{error}"
     );
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "a\nb\n");

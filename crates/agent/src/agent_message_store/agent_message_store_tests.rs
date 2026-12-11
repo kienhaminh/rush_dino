@@ -427,6 +427,78 @@ async fn one_interrupted_chain_asks_main_to_recover_it_once() {
 }
 
 #[tokio::test]
+async fn an_interrupted_task_is_reported_to_the_bot_that_gave_it() {
+    let pool = std::sync::Arc::new(sqlx::SqlitePool::connect(":memory:").await.unwrap());
+    rushdino_common::db::run_migrations(&pool).await.unwrap();
+    sqlx::query("INSERT INTO bots (id) VALUES ('alpha'), ('beta')")
+        .execute(pool.as_ref())
+        .await
+        .unwrap();
+    let store = super::AgentMessageStore::new(pool.clone());
+    let interrupt = |content: &'static str| {
+        let store = &store;
+        async move {
+            store
+                .send_structured(super::SendMessageOptions {
+                    from: "alpha".to_owned(),
+                    to: "beta".to_owned(),
+                    content: content.to_owned(),
+                    state: super::AgentMessageState::Processing,
+                    mission_id: Some(content.to_owned()),
+                    root_chat_conversation_id: Some("desktop".to_owned()),
+                    hop_count: Some(1),
+                    ..Default::default()
+                })
+                .await
+                .unwrap()
+        }
+    };
+    let blockers = || async {
+        sqlx::query_as::<_, (String, String, Option<String>, String)>(
+            "SELECT from_agent, to_agent, reply_to_message_id, content FROM agent_messages \
+             WHERE kind = 'blocker' ORDER BY created_at",
+        )
+        .fetch_all(pool.as_ref())
+        .await
+        .unwrap()
+    };
+
+    // alpha gave beta the task and is free to hear about it.
+    let first = interrupt("build it").await;
+    store
+        .reconcile_interrupted_processing("restarted")
+        .await
+        .unwrap();
+    let found = blockers().await;
+    assert_eq!(found.len(), 1, "{found:?}");
+    let (from, to, reply_to, content) = &found[0];
+    assert_eq!((from.as_str(), to.as_str()), ("beta", "alpha"));
+    assert_eq!(reply_to.as_deref(), Some(first.id.as_str()));
+    assert!(content.contains("build it"), "{content}");
+
+    // An auto-paused alpha would not read it, so Main finishes the work as before.
+    sqlx::query(
+        "INSERT INTO auto_pause (item_kind, item_id, consecutive_failures, paused_reason, \
+         paused_at, updated_at) VALUES ('agent', 'alpha', 3, 'auto_paused_failures', \
+         '2026-12-10T00:00:00Z', '2026-12-10T00:00:00Z')",
+    )
+    .execute(pool.as_ref())
+    .await
+    .unwrap();
+    interrupt("test it").await;
+    store
+        .reconcile_interrupted_processing("restarted")
+        .await
+        .unwrap();
+    let found = blockers().await;
+    assert_eq!(found.len(), 2, "{found:?}");
+    let (from, to, reply_to, content) = &found[1];
+    assert_eq!((from.as_str(), to.as_str()), ("beta", "main"));
+    assert_eq!(reply_to, &None);
+    assert!(content.contains("test it"), "{content}");
+}
+
+#[tokio::test]
 async fn channel_receipts_are_atomic_and_unique_per_bot() {
     use super::{AgentMessageState, AgentMessageStore, SendMessageOptions};
     use sqlx::Row;

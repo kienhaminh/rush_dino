@@ -95,3 +95,29 @@ fn browser_is_registered_as_server_core() {
     assert_eq!(metadata.source, rushdino_agent::ToolSource::ServerCore);
     assert_eq!(metadata.name, "browser");
 }
+
+#[test]
+fn only_the_operators_own_chats_are_offered_the_browser() {
+    let dir = tempfile::tempdir().unwrap();
+    let tool = BrowserTool::new(Arc::new(BrowserService::new(
+        dir.path().to_path_buf(),
+        rushdino_common::config::BrowserConfig::default(),
+        Arc::new(NoOperator),
+    )));
+    let desktop = ToolContext {
+        actor_id: "main".to_owned(),
+        conversation_id: Some("desktop".to_owned()),
+        ..Default::default()
+    };
+    assert!(rushdino_agent::Tool::offered(&tool, &desktop));
+    let background = ToolContext {
+        turn: rushdino_agent::caller::Turn::Background,
+        ..desktop.clone()
+    };
+    assert!(!rushdino_agent::Tool::offered(&tool, &background));
+    let channel = ToolContext {
+        conversation_id: Some("channel-vip".to_owned()),
+        ..desktop
+    };
+    assert!(!rushdino_agent::Tool::offered(&tool, &channel));
+}

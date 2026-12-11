@@ -199,8 +199,11 @@ impl InboxDispatcher {
                 .join("\n\n")
         });
 
-        let tool_defs = scoped_ctx.active_definitions();
-        let prompt_skills = if tool_defs.iter().any(|t| t.name == "skill_search") {
+        let prompt_skills = if scoped_ctx
+            .active_definitions()
+            .iter()
+            .any(|t| t.name == "skill_search")
+        {
             Vec::new()
         } else {
             resolve_skills_for_prompt(self.turn.skill_manager.as_ref()).await
@@ -211,7 +214,7 @@ impl InboxDispatcher {
             &self.turn.config.system_prompt,
             &agent_workspace,
             prompt_skills,
-            tool_defs,
+            scoped_ctx.active_prompt_guides(),
             Some(&template),
             &peers,
         );
@@ -270,7 +273,7 @@ impl InboxDispatcher {
             system_msg.content.push_str("\n\n");
             system_msg
                 .content
-                .push_str(crate::reply_surface::TELEGRAM_CHOICE_HINT);
+                .push_str(crate::reply_surface::TELEGRAM_DM_HINT);
         }
         if let Some(channel_id) = crate::channel_turn::channel_of_sender(&message.from_agent) {
             if let Some(discussion) =
@@ -615,7 +618,7 @@ impl InboxDispatcher {
         } else {
             Vec::new()
         };
-        let child_ctx = ToolExecutionContext {
+        let mut child_ctx = ToolExecutionContext {
             operator_messages: Arc::new(std::sync::RwLock::new(operator_messages)),
             source_reads: Default::default(),
             tool_call_id: None,
@@ -655,7 +658,13 @@ impl InboxDispatcher {
             turn_model: Some(active_model.to_owned()),
             run_pool,
             cancellation_token,
+            ..Default::default()
         };
+        child_ctx.channel_group = crate::channel_turn::serves_channel_group(
+            self.turn.conversation.pool().as_ref(),
+            &child_ctx,
+        )
+        .await;
 
         let mut process_guard =
             DelegationProcessGuard::new(self.processes.clone(), effective_run_id.clone());

@@ -1,4 +1,5 @@
 use super::*;
+use crate::caller::Turn;
 use crate::{runtime_context::ToolExecutionContext, tool_contract::Tool};
 
 #[tokio::test]
@@ -212,8 +213,8 @@ async fn memory_tool_self_manages_rules_and_notes_per_actor() {
             .unwrap(),
     )
     .unwrap();
-    assert_eq!(main_self["botId"], "main");
-    assert_eq!(main_self["selfNotes"], "Prefer fast incremental builds.");
+    assert_eq!(main_self["bot_id"], "main");
+    assert_eq!(main_self["self_notes"], "Prefer fast incremental builds.");
     assert_eq!(main_self["rules"], "Verify diffs before reporting done.");
 
     let builder_ctx = ToolExecutionContext {
@@ -237,9 +238,9 @@ async fn memory_tool_self_manages_rules_and_notes_per_actor() {
             .unwrap(),
     )
     .unwrap();
-    assert_eq!(builder_self["botId"], "builder");
+    assert_eq!(builder_self["bot_id"], "builder");
     assert_eq!(builder_self["rules"], "Always run cargo test.");
-    assert_eq!(builder_self["selfNotes"], "");
+    assert_eq!(builder_self["self_notes"], "");
     // Main's rules were untouched by builder.
     assert_eq!(
         agent_manager.get_main().rules.as_deref(),
@@ -257,7 +258,7 @@ async fn memory_tool_self_manages_rules_and_notes_per_actor() {
         )
         .await
         .unwrap_err();
-    assert!(bg_self_err.to_string().contains("background"));
+    assert_eq!(bg_self_err.error_code(), "background_turn_read_only");
 }
 
 #[tokio::test]

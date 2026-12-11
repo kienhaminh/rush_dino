@@ -47,7 +47,7 @@ pub(super) fn apply(
     quote: bool,
 ) -> std::result::Result<Applied, String> {
     if edits.is_empty() {
-        return Err("edits is empty; pass at least one {oldText, newText}".to_owned());
+        return Err("edits is empty; pass at least one {old_text, new_text}".to_owned());
     }
     let label = |index: usize| {
         if edits.len() == 1 {
@@ -67,12 +67,12 @@ pub(super) fn apply(
         let fail = |reason: String| format!("{}{reason}{none_applied}", label(index));
         if edit.old_text.is_empty() {
             return Err(fail(
-                "oldText is empty; to create or replace a whole file use write".to_owned(),
+                "old_text is empty; to create or replace a whole file use write".to_owned(),
             ));
         }
         if edit.old_text == edit.new_text {
             return Err(fail(
-                "oldText and newText are identical, so the edit changes nothing".to_owned(),
+                "old_text and new_text are identical, so the edit changes nothing".to_owned(),
             ));
         }
         let starts: Vec<usize> = current
@@ -92,8 +92,8 @@ pub(super) fn apply(
                     ""
                 };
                 return Err(fail(format!(
-                    "oldText matches {} times (at lines {}{more}). Include more surrounding \
-                     lines so it matches once, or set replaceAll to replace every match.",
+                    "old_text matches {} times (at lines {}{more}). Include more surrounding \
+                     lines so it matches once, or set replace_all to replace every match.",
                     starts.len(),
                     lines.join(", ")
                 )));
@@ -119,8 +119,8 @@ pub(super) fn apply(
                         ""
                     };
                     return Err(fail(format!(
-                        "oldText matches {count} times (at lines {}{more}). Include more surrounding \
-                         lines so it matches once, or set replaceAll to replace every match.",
+                        "old_text matches {count} times (at lines {}{more}). Include more surrounding \
+                         lines so it matches once, or set replace_all to replace every match.",
                         lines.join(", ")
                     )));
                 }
@@ -133,12 +133,12 @@ pub(super) fn apply(
         }
 
         let reason = if index > 0 && text.contains(edit.old_text.as_str()) {
-            "oldText was not found after the earlier edits were applied; it matches the \
+            "old_text was not found after the earlier edits were applied; it matches the \
              original file, so an earlier edit in this call changed that text"
                 .to_owned()
         } else {
             format!(
-                "oldText was not found. It must match the file exactly, including \
+                "old_text was not found. It must match the file exactly, including \
                  whitespace and indentation.{}",
                 if quote {
                     near_match_hint(&current, &edit.old_text)
@@ -288,7 +288,7 @@ fn near_match_hint(content: &str, old_text: &str) -> String {
         READ_HINT.to_owned()
     } else {
         format!(
-            " Lines that match oldText's first line apart from whitespace:{}",
+            " Lines that match old_text's first line apart from whitespace:{}",
             near.concat()
         )
     }

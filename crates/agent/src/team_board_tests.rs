@@ -220,7 +220,10 @@ async fn board_context_shows_manager_notes_once_and_the_rest_of_the_team() {
         .unwrap()
         .unwrap();
     assert!(ctx.contains("You report to pm."));
-    assert!(ctx.contains(&format!("(task {})", mine.id)));
+    assert!(
+        !ctx.contains(&format!("(task {})", mine.id)),
+        "the task brief already names this turn's task and says to mark it complete"
+    );
     assert!(ctx.contains("pm: Use the new token API"));
     assert!(!ctx.contains("my own progress note"));
     assert!(ctx.contains("\"Write tests\" (high"));

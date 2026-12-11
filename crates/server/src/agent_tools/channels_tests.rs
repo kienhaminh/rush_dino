@@ -50,7 +50,7 @@ async fn the_lead_keeps_the_summary_through_the_tool() {
             .unwrap(),
     )
     .unwrap();
-    assert_eq!(written["channelId"], "vip");
+    assert_eq!(written["channel_id"], "vip");
     assert_eq!(written["headline"], "Delivery date");
 
     let read: Value = serde_json::from_str(
@@ -118,6 +118,9 @@ async fn channel_roles_refuses_channel_turns_before_looking_anything_up() {
         turn: Turn::Main,
         ..Default::default()
     };
+    // Only Main with the operator is offered the tool at all.
+    assert!(Tool::offered(&tool, &main));
+    assert!(!Tool::offered(&tool, &channel_turn("main")));
     let changed: Value = serde_json::from_str(
         &tool
             .execute_with_context(
@@ -130,7 +133,7 @@ async fn channel_roles_refuses_channel_turns_before_looking_anything_up() {
     .unwrap();
     assert_eq!(
         changed["seats"][0],
-        json!({ "botId": "support", "botName": "Support", "role": "lead" })
+        json!({ "bot_id": "support", "bot_name": "Support", "role": "lead" })
     );
     let listed: Value = serde_json::from_str(
         &tool
@@ -139,5 +142,5 @@ async fn channel_roles_refuses_channel_turns_before_looking_anything_up() {
             .unwrap(),
     )
     .unwrap();
-    assert_eq!(listed["channels"][0]["channelId"], "vip");
+    assert_eq!(listed["channels"][0]["channel_id"], "vip");
 }
