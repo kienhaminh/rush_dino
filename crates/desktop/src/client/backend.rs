@@ -21,8 +21,9 @@ use crate::client::pairing;
 use crate::client::signer::Signer;
 use crate::models::HealthResponse;
 
-/// The API generation this desktop speaks: 2 signs remote requests with its own device key.
-pub const DESKTOP_API_VERSION: u32 = 2;
+/// The API generation this desktop speaks: 2 signs remote requests with its own device key; 3
+/// signs the query string too and pins a server's own certificate.
+pub const DESKTOP_API_VERSION: u32 = 3;
 
 const MAX_STDERR_BYTES: usize = 4096;
 const LOCAL_HEALTH_TIMEOUT: Duration = Duration::from_millis(500);
@@ -67,6 +68,12 @@ impl BackendProcess {
         let health = Self::wait_until_remote_healthy(&base_url).await?;
         check_server_compat(&health, credential.is_device()).map_err(|err| anyhow::anyhow!(err))?;
         Self::verify_remote_auth(&base_url, &credential, None).await?;
+        // A server's remote port tells an unsigned caller only what connecting needs; the signed
+        // answer has the rest (version, provider).
+        let health = crate::client::ApiClient::with_credential(&base_url, credential.clone())
+            .health()
+            .await
+            .unwrap_or(health);
         Ok((
             Self {
                 base_url,
@@ -227,7 +234,7 @@ impl BackendProcess {
     }
 
     async fn wait_until_remote_healthy(base_url: &str) -> Result<HealthResponse> {
-        let client = shared_http_client();
+        let client = crate::client::tls::client_for(base_url);
         let health_url = format!("{base_url}/healthz");
         let mut last_err = String::new();
 
@@ -261,7 +268,16 @@ impl BackendProcess {
                     );
                 }
                 Err(err) => {
-                    last_err = pairing::format_connection_error(base_url, &err.to_string());
+                    last_err = pairing::format_connection_error(
+                        base_url,
+                        &crate::client::tls::error_text(&err),
+                    );
+                    // A changed certificate does not get better by asking again.
+                    if crate::client::tls::is_certificate_changed(&crate::client::tls::error_text(
+                        &err,
+                    )) {
+                        break;
+                    }
                 }
             }
             if attempt < 5 {
@@ -277,7 +293,7 @@ impl BackendProcess {
         credential: &Credential,
         expected_home: Option<&str>,
     ) -> Result<()> {
-        let client = shared_http_client();
+        let client = crate::client::tls::client_for(base_url);
         let auth = credential.authorization("GET", "/api/config", b"");
         let resp = client
             .get(format!("{base_url}/api/config"))
@@ -286,7 +302,10 @@ impl BackendProcess {
             .send()
             .await
             .map_err(|err| {
-                anyhow::anyhow!(pairing::format_connection_error(base_url, &err.to_string()))
+                anyhow::anyhow!(pairing::format_connection_error(
+                    base_url,
+                    &crate::client::tls::error_text(&err)
+                ))
             })?;
 
         let status = resp.status();
@@ -458,6 +477,10 @@ pub fn check_server_compat(health: &HealthResponse, uses_device_key: bool) -> Re
     if uses_device_key && health.api_version.unwrap_or(1) < 2 {
         return Err("This server runs an older RushDino that does not know device keys. Update RushDino on the server (rushdino update), then connect again.".to_owned());
     }
+    // Before 3 the server signs requests without their query string.
+    if health.api_version.unwrap_or(1) < DESKTOP_API_VERSION {
+        return Err("This server runs an older RushDino. Update RushDino on the server (rushdino update), then connect again.".to_owned());
+    }
     Ok(())
 }
 
@@ -613,7 +636,7 @@ mod service_tests {
                     let n = stream.read(&mut request).await.unwrap();
                     let request = String::from_utf8_lossy(&request[..n]);
                     let (body, header) = if index == 0 {
-                        (r#"{"status":"ok"}"#, String::new())
+                        (r#"{"status":"ok","api_version":3}"#, String::new())
                     } else {
                         assert!(request.to_ascii_lowercase().contains("authorization:"));
                         ("{}", format!("x-rushdino-home-id: {actual_home}\r\n"))

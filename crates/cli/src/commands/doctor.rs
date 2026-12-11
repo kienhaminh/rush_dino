@@ -2,7 +2,8 @@
 //
 // `rushdino doctor [--remote] [--json]` — aggregates diagnostic findings and recent incidents
 // from the running server and prints a structured report; `--remote` first checks, on this
-// machine, what a desktop on another computer needs (Tailscale, Serve, linger, clock, guard).
+// machine, what a desktop on another computer needs (the remote port or Tailscale, linger,
+// clock, guard).
 
 use colored::Colorize;
 use serde_json::{json, Value};
@@ -24,7 +25,8 @@ pub struct DoctorArgs {
 pub async fn run(args: DoctorArgs) -> Result<()> {
     let remote = if args.remote {
         let config = rushdino_common::AppConfig::load()?;
-        Some(super::doctor_remote::checks(&config).await)
+        let home = rushdino_common::init::default_home_dir();
+        Some(super::doctor_remote::checks(&config, &home).await)
     } else {
         None
     };

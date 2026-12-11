@@ -2,7 +2,8 @@
 set -euo pipefail
 
 export RUSHDINO_HOME="${RUSHDINO_HOME:-/data/rushdino}"
-TAILSCALE_ENABLED="${TAILSCALE_ENABLED:-true}"
+# Desktops reach the server at its own address (the remote port); Tailscale is optional.
+TAILSCALE_ENABLED="${TAILSCALE_ENABLED:-false}"
 TAILSCALE_STATE_DIR="${TAILSCALE_STATE_DIR:-/data/tailscale}"
 TAILSCALE_SOCKET="/var/run/tailscale/tailscaled.sock"
 RUSHDINO_PORT="${RUSHDINO_PORT:-28847}"
@@ -23,6 +24,53 @@ if id "${SERVER_USER}" >/dev/null 2>&1; then
     fi
   done
 fi
+
+# The remote port, unless RUSHDINO_REMOTE__MODE says otherwise (`off` turns it off): on
+# Railway plain HTTP on $PORT, which Railway's edge serves as HTTPS once the service has a
+# public domain (before one, nothing outside the project reaches it, and the port is already
+# there for Railway to target when the domain is made); elsewhere HTTPS on 28843 with a
+# certificate the server makes and connect codes pin.
+if [ -z "${RUSHDINO_REMOTE__MODE:-}" ]; then
+  if [ -n "${RAILWAY_PUBLIC_DOMAIN:-}" ] || [ -n "${RAILWAY_SERVICE_ID:-}" ]; then
+    export RUSHDINO_REMOTE__MODE=edge
+  else
+    export RUSHDINO_REMOTE__MODE=tls
+  fi
+fi
+if [ "${RUSHDINO_REMOTE__MODE}" = "edge" ] && [ -z "${RUSHDINO_REMOTE__PORT:-}" ] && [ -n "${PORT:-}" ]; then
+  export RUSHDINO_REMOTE__PORT="${PORT}"
+fi
+REMOTE_PORT="${RUSHDINO_REMOTE__PORT:-28843}"
+
+remote_hint() {
+  case "${RUSHDINO_REMOTE__MODE}" in
+    edge)
+      if [ -n "${RUSHDINO_REMOTE__PUBLIC_URL:-}" ]; then
+        echo "RushDino ready for desktops at ${RUSHDINO_REMOTE__PUBLIC_URL}"
+      elif [ -n "${RAILWAY_PUBLIC_DOMAIN:-}" ]; then
+        echo "RushDino ready for desktops at https://${RAILWAY_PUBLIC_DOMAIN}"
+      elif [ -n "${RAILWAY_SERVICE_ID:-}" ]; then
+        echo "No public domain yet: generate one under Settings › Networking (target port ${REMOTE_PORT}); desktops then connect to it"
+      else
+        echo "Remote port: plain HTTP on ${REMOTE_PORT} for the proxy in front; set RUSHDINO_REMOTE__PUBLIC_URL to the address desktops use"
+      fi
+      ;;
+    tls)
+      echo "Remote port: HTTPS on ${REMOTE_PORT} with the server's own certificate, pinned by connect codes${RUSHDINO_REMOTE__PUBLIC_URL:+ (desktops use ${RUSHDINO_REMOTE__PUBLIC_URL})}"
+      if [ -z "${RUSHDINO_REMOTE__PUBLIC_URL:-}" ]; then
+        # Inside a container the server only knows the container's own address.
+        echo "Set RUSHDINO_REMOTE__PUBLIC_URL=https://<address desktops reach>:${REMOTE_PORT} (compose: RUSHDINO_PUBLIC_URL), or pass that address to rushdino connect-code --url"
+      fi
+      ;;
+  esac
+  if [ "${RUSHDINO_REMOTE__MODE}" != "off" ]; then
+    if [ -n "${RUSHDINO_SETUP_CODE:-}" ]; then
+      echo "Connect RushDino Desktop: paste the RUSHDINO_SETUP_CODE value from your service's Variables as the connect code with the address above (it works once; later ones: rushdino connect-code)."
+    else
+      echo "Connect RushDino Desktop with a one-time code: railway ssh -- rushdino connect-code (or docker exec <container> rushdino connect-code)"
+    fi
+  fi
+}
 
 # Idempotent home & api_secret bootstrap (never prints credentials).
 "${AS_SERVER_USER[@]}" /usr/local/bin/rushdino init >/dev/null
@@ -139,15 +187,20 @@ case "${TAILSCALE_ENABLED}" in
     else
       echo "RushDino private API ready on Tailscale host '${TS_HOSTNAME}'"
     fi
-    if [ -n "${RUSHDINO_SETUP_CODE:-}" ]; then
-      echo "Connect RushDino Desktop: paste the RUSHDINO_SETUP_CODE value from your service's Variables as the connect code and enter this address (the code works once; later ones: rushdino connect-code)."
-    else
-      echo "Connect RushDino Desktop with a one-time code: railway ssh -- rushdino connect-code (or docker exec <container> rushdino connect-code)"
+    if [ "${RUSHDINO_REMOTE__MODE}" = "off" ]; then
+      if [ -n "${RUSHDINO_SETUP_CODE:-}" ]; then
+        echo "Connect RushDino Desktop: paste the RUSHDINO_SETUP_CODE value from your service's Variables as the connect code and enter this address (the code works once; later ones: rushdino connect-code)."
+      else
+        echo "Connect RushDino Desktop with a one-time code: railway ssh -- rushdino connect-code (or docker exec <container> rushdino connect-code)"
+      fi
     fi
+    remote_hint
     ;;
   false|0)
-    echo "Tailscale disabled (TAILSCALE_ENABLED=${TAILSCALE_ENABLED}); listening on http://${RUSHDINO_HOST:-127.0.0.1}:${RUSHDINO_PORT}"
-    echo "Connect a desktop with a one-time code: docker exec <container> rushdino connect-code --url <address> (Railway: railway ssh -- rushdino connect-code --url <address>)"
+    if [ "${RUSHDINO_REMOTE__MODE}" = "off" ]; then
+      echo "Tailscale and the remote port are off; the API listens on http://${RUSHDINO_HOST:-127.0.0.1}:${RUSHDINO_PORT} inside the container only"
+    fi
+    remote_hint
     ;;
   *)
     echo "invalid TAILSCALE_ENABLED='${TAILSCALE_ENABLED}'; expected true, false, 1, or 0" >&2

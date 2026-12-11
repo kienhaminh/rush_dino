@@ -9,7 +9,8 @@ type HmacSha256 = Hmac<Sha256>;
 
 /// HMAC-SHA256 request signer matching `crates/security/src/auth_hmac.rs`.
 ///
-/// Canonical string: `{timestamp}:{nonce}:{METHOD}:{path_without_query}:{sha256_hex(body)}`.
+/// Canonical string: `{timestamp}:{nonce}:{METHOD}:{path}:{sha256_hex(body)}`, where `path` is
+/// the request target as sent: the path with its query string (API version 3).
 /// Header value: `HMAC-SHA256 {timestamp}.{nonce}.{base64url_nopad(signature)}`.
 pub struct Signer;
 
@@ -51,9 +52,16 @@ impl Signer {
         path: &str,
         body: &[u8],
     ) -> String {
-        let path_without_query = path.split('?').next().unwrap_or(path);
         let body_hash = hex::encode(Sha256::digest(body));
-        format!("{timestamp}:{nonce}:{method}:{path_without_query}:{body_hash}")
+        format!("{timestamp}:{nonce}:{method}:{path}:{body_hash}")
+    }
+
+    /// The `path` to sign for `url`: its path and query string, exactly as they are sent.
+    pub fn request_target(url: &reqwest::Url) -> String {
+        match url.query() {
+            Some(query) => format!("{}?{query}", url.path()),
+            None => url.path().to_owned(),
+        }
     }
 
     /// Decode a non-empty hexadecimal secret string; rejects malformed or odd-length input.

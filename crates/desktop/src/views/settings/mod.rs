@@ -298,6 +298,7 @@ impl SettingsView {
                 view.update_status = Some(update_status);
             }
             if let Some(devices) = fixture.devices {
+                view.devices.blocked = devices::parse_blocked(&devices);
                 view.devices.list = Some(devices::parse_devices(&devices));
             }
             if let Some(requests) = fixture.pair_requests {

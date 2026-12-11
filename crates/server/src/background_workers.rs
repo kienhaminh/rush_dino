@@ -60,6 +60,11 @@ impl AppState {
                                 config: runtime.config_path().to_path_buf(),
                                 credentials: runtime.credentials_path().to_path_buf(),
                                 skills: runtime.config().data_dir.join("skills"),
+                                tls: runtime
+                                    .config_path()
+                                    .parent()
+                                    .unwrap_or(&runtime.config().data_dir)
+                                    .join("tls"),
                             };
                             crate::security_watch::run_once(runtime.pool().as_ref(), &watched)
                                 .await;
