@@ -1,8 +1,11 @@
 use std::path::{Path, PathBuf};
 
 use async_trait::async_trait;
-use rushdino_agent::{shell_runner, ShellExecRequest, ShellExecResult, ShellExecutor, ShellLaunch};
+use rushdino_agent::{
+    sandbox::Blocked, shell_runner, ShellExecRequest, ShellExecResult, ShellExecutor, ShellLaunch,
+};
 use rushdino_common::{AppError, Result};
+use rushdino_security::fence::Fence;
 
 use super::LocalSystemBroker;
 
@@ -43,10 +46,43 @@ impl ShellExecutor for LocalSystemBroker {
             (Some(egress), Some(caller)) => egress.env_for(&caller.actor).await,
             _ => Vec::new(),
         };
+        let fence = match &request.caller {
+            Some(caller) => {
+                let granted = rushdino_common::sandbox_grants::values(
+                    &self.runtime.database_pool(),
+                    &caller.actor,
+                    rushdino_common::sandbox_grants::GrantKind::Path,
+                )
+                .await?;
+                let granted: Vec<PathBuf> = granted.into_iter().map(PathBuf::from).collect();
+                let user_home = std::env::var_os("HOME").map(PathBuf::from);
+                let user_home = user_home.and_then(|home| home.canonicalize().ok());
+                rushdino_agent::sandbox::fence_for(
+                    &workspace,
+                    &granted,
+                    user_home.as_deref(),
+                    !env.is_empty(),
+                )
+            }
+            // The operator's own commands run without the guard.
+            None => Fence::open(),
+        };
+        // The bot's first command in a repository during this run snapshots it first, so the
+        // operator can undo the run's changes.
+        if let (Some(caller), Some(run)) = (&request.caller, request.run_id.as_deref()) {
+            rushdino_agent::checkpoint::before_change(
+                &self.runtime.database_pool(),
+                run,
+                &caller.actor,
+                &cwd,
+            )
+            .await;
+        }
         Ok(ShellLaunch {
             workspace,
             cwd,
             env,
+            fence,
         })
     }
 
@@ -62,12 +98,16 @@ impl ShellExecutor for LocalSystemBroker {
     ) -> Result<ShellExecResult> {
         let timeout = std::time::Duration::from_secs(request.timeout_secs);
         let cwd = launch.cwd.clone();
-        let guard_home = request.os_guard.then_some(request.runtime_home.as_path());
+        let guard = request.os_guard.then(|| shell_runner::ShellGuard {
+            home: request.runtime_home.clone(),
+            fence: launch.fence.clone(),
+        });
+        let started = std::time::Instant::now();
         let running = shell_runner::run_shell_with_env(
             &request.command,
             &cwd,
             timeout,
-            guard_home,
+            guard.as_ref(),
             &launch.env,
             request.caller.is_some(),
         );
@@ -80,12 +120,24 @@ impl ShellExecutor for LocalSystemBroker {
         if output.status == "timed out" {
             return Err(AppError::Agent("shell_exec timed out".to_owned()));
         }
+        let mut blocked = Blocked::default();
+        if let Some(guard) = &guard {
+            let failed = output.status != "exit status: 0";
+            if failed {
+                let text = format!("{}\n{}", output.stdout, output.stderr);
+                blocked.paths = rushdino_agent::sandbox::blocked_paths(&text, &cwd, &guard.fence);
+            }
+            if let (Some(egress), Some(caller)) = (&self.egress, &request.caller) {
+                blocked.hosts = egress.blocked_since(&caller.actor, started).await;
+            }
+        }
         Ok(ShellExecResult {
             exit_status: output.status,
             stdout: output.stdout,
             stderr: output.stderr,
             cwd,
             source_tag: rushdino_security::guardrail::types::SourceTag::LocalFile,
+            blocked,
         })
     }
 }

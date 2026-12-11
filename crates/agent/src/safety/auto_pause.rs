@@ -9,6 +9,8 @@ use serde::{Deserialize, Serialize};
 use sqlx::{sqlite::SqliteRow, Row, SqlitePool};
 
 pub const AUTO_PAUSED_FAILURES: &str = "auto_paused_failures";
+/// The sandbox refused the bot's requests to widen it several times in a row.
+pub const AUTO_PAUSED_BOUNDARY: &str = "auto_paused_boundary";
 const MAX_FAILING_RUN_IDS: usize = 20;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -130,6 +132,31 @@ impl AutoPause {
             );
         }
         Ok(pause)
+    }
+
+    /// Pauses an item now, for `reason`, until the operator resumes it; an item already
+    /// paused keeps its first reason.
+    pub async fn pause_now(
+        pool: &SqlitePool,
+        kind: ItemKind,
+        id: &str,
+        reason: &str,
+    ) -> Result<()> {
+        let now = Utc::now().to_rfc3339();
+        sqlx::query(
+            "INSERT INTO auto_pause (item_kind, item_id, consecutive_failures, failing_run_ids, paused_reason, paused_at, updated_at) \
+             VALUES (?1, ?2, 0, '[]', ?3, ?4, ?4) \
+             ON CONFLICT(item_kind, item_id) DO UPDATE SET \
+             paused_reason = COALESCE(paused_reason, ?3), paused_at = COALESCE(paused_at, ?4), updated_at = ?4",
+        )
+        .bind(kind.as_str())
+        .bind(id)
+        .bind(reason)
+        .bind(&now)
+        .execute(pool)
+        .await?;
+        tracing::warn!(kind = kind.as_str(), id, reason, "paused");
+        Ok(())
     }
 
     pub async fn record_success(&self, kind: ItemKind, id: &str) -> Result<()> {

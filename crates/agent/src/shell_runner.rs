@@ -77,21 +77,45 @@ pub(super) fn tool_dirs(home: Option<&Path>) -> Vec<PathBuf> {
     dirs
 }
 
-/// `sh -c command` for a shell a bot starts. With `runtime_home`, it runs under the OS guard that
-/// keeps the runtime home's private state out of reach: Seatbelt on macOS
-/// (`rushdino_security::shell_guard`), Landlock on Linux (`rushdino_security::landlock_guard`);
-/// a guard that cannot be built refuses the command. Windows has no such guard and runs plain
-/// `sh`, as does a Mac without `sandbox-exec` or a Linux kernel without Landlock.
-pub fn guarded_shell(command: &str, runtime_home: Option<&Path>) -> Result<Command> {
+/// The OS guard a bot's command runs under: the runtime home whose private state it may not
+/// reach, and the fence of what it may write and connect to.
+#[derive(Debug, Clone)]
+pub struct ShellGuard {
+    pub home: PathBuf,
+    pub fence: rushdino_security::fence::Fence,
+}
+
+impl ShellGuard {
+    /// The guard as it was before the fence: private state closed, the rest of the disk and the
+    /// network open.
+    pub fn open(home: &Path) -> Self {
+        Self {
+            home: home.to_path_buf(),
+            fence: rushdino_security::fence::Fence::open(),
+        }
+    }
+}
+
+/// `sh -c command` for a shell a bot starts. With `guard`, it runs under the OS guard that
+/// keeps the runtime home's private state out of reach and holds writes and connections to the
+/// guard's fence: Seatbelt on macOS (`rushdino_security::shell_guard`), Landlock on Linux
+/// (`rushdino_security::landlock_guard`); a guard that cannot be built refuses the command.
+/// Windows has no such guard and runs plain `sh`, as does a Mac without `sandbox-exec` or a
+/// Linux kernel without Landlock.
+pub fn guarded_shell(command: &str, guard: Option<&ShellGuard>) -> Result<Command> {
     #[cfg(target_os = "macos")]
-    if let Some(home) = runtime_home {
+    if let Some(guard) = guard {
         use rushdino_security::confinement::SANDBOX_EXEC;
         if Path::new(SANDBOX_EXEC).is_file() {
             let user_home = std::env::var_os("HOME").map(PathBuf::from);
-            let profile = rushdino_security::shell_guard::profile(home, user_home.as_deref())
-                .map_err(|error| {
-                    AppError::Agent(format!("the shell guard could not be set up: {error}"))
-                })?;
+            let profile = rushdino_security::shell_guard::profile(
+                &guard.home,
+                user_home.as_deref(),
+                &guard.fence,
+            )
+            .map_err(|error| {
+                AppError::Agent(format!("the shell guard could not be set up: {error}"))
+            })?;
             let mut command_line = Command::new(SANDBOX_EXEC);
             command_line
                 .arg("-p")
@@ -105,13 +129,14 @@ pub fn guarded_shell(command: &str, runtime_home: Option<&Path>) -> Result<Comma
         });
     }
     #[cfg(target_os = "linux")]
-    if let Some(home) = runtime_home {
+    if let Some(guard) = guard {
         use rushdino_security::landlock_guard;
         if landlock_guard::available() {
             let user_home = std::env::var_os("HOME").map(PathBuf::from);
-            let ruleset = landlock_guard::ruleset(home, user_home.as_deref()).map_err(|error| {
-                AppError::Agent(format!("the shell guard could not be set up: {error}"))
-            })?;
+            let ruleset = landlock_guard::ruleset(&guard.home, user_home.as_deref(), &guard.fence)
+                .map_err(|error| {
+                    AppError::Agent(format!("the shell guard could not be set up: {error}"))
+                })?;
             let mut command_line = Command::new("/bin/sh");
             command_line.args(["-c", command]);
             // SAFETY: `restrict_self` makes only async-signal-safe system calls.
@@ -122,7 +147,7 @@ pub fn guarded_shell(command: &str, runtime_home: Option<&Path>) -> Result<Comma
         }
     }
     #[cfg(not(any(target_os = "macos", target_os = "linux")))]
-    let _ = runtime_home;
+    let _ = guard;
     // Windows has no `/bin`; its `sh` comes from `PATH` (Git for Windows).
     let mut command_line = Command::new(if cfg!(windows) { "sh" } else { "/bin/sh" });
     command_line.args(["-c", command]);
@@ -159,14 +184,15 @@ pub const NESTED_SANDBOX_HINT: &str = "hint: this command tried to start its own
 
 /// Runs `sh -c command` in `cwd` with the operator API secret stripped, the managed toolchain
 /// `PATH`, and a dedicated Unix process group killed on timeout or future cancellation; with
-/// `runtime_home`, under the OS guard on bot shells ([`guarded_shell`]).
+/// `runtime_home`, under the OS guard on bot shells ([`guarded_shell`]) with the open fence.
 pub async fn run_shell(
     command: &str,
     cwd: &Path,
     timeout: Duration,
     runtime_home: Option<&Path>,
 ) -> Result<Output> {
-    run_shell_with_env(command, cwd, timeout, runtime_home, &[], false).await
+    let guard = runtime_home.map(ShellGuard::open);
+    run_shell_with_env(command, cwd, timeout, guard.as_ref(), &[], false).await
 }
 
 /// [`run_shell`] with `env` added to the command's environment. A bot's command (`for_bot`)
@@ -176,11 +202,11 @@ pub async fn run_shell_with_env(
     command: &str,
     cwd: &Path,
     timeout: Duration,
-    runtime_home: Option<&Path>,
+    guard: Option<&ShellGuard>,
     env: &[(String, String)],
     for_bot: bool,
 ) -> Result<Output> {
-    let mut child = guarded_shell(command, runtime_home)?;
+    let mut child = guarded_shell(command, guard)?;
     set_env(&mut child, env, for_bot);
     child
         .current_dir(cwd)

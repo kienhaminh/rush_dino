@@ -36,6 +36,8 @@ pub enum SettingsSectionKind {
     /// MCP servers the bots can use, and signing in to them.
     Connectors,
     Metrics,
+    /// Undoing bots' runs, and the folders and hosts bots were allowed beyond their turn.
+    Sandbox,
     /// Desktops with keys of their own on a remote server.
     Devices,
 }

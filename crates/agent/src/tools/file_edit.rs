@@ -184,6 +184,9 @@ impl TypedTool for FileEditTool {
             crate::mission_folders::ensure_live(ctx.mission_id.as_deref())?;
             crate::mission_folders::check_write(&effective_workspace, &target)?;
         }
+        if let Some(folder) = target.parent() {
+            crate::checkpoint::before_tool_change(ctx, folder).await;
+        }
         let changed = file_edit_ops::edit_file(
             &self.states,
             &session_key(Some(ctx)),

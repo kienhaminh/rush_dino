@@ -30,6 +30,22 @@ pub struct ShellExecArgs {
     )]
     #[schemars(range(min = 1, max = 3600))]
     pub timeout_seconds: Option<u64>,
+    /// Ask to widen the sandbox before the command runs, after a result said `blocked`: the
+    /// folders it must write and the hosts it must reach for the operator's task, and why. A
+    /// reviewer weighs the request against what the operator asked; a grant lasts for this bot.
+    pub widen: Option<WidenArgs>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct WidenArgs {
+    /// Absolute folders (or files) outside the sandbox the command must write.
+    #[serde(default)]
+    pub paths: Vec<String>,
+    /// Hosts the command must reach (`api.example.com`, or `*.example.com` for subdomains).
+    #[serde(default)]
+    pub hosts: Vec<String>,
+    /// Why the operator's task needs them.
+    pub reason: String,
 }
 
 pub struct ShellExecTool {
@@ -88,9 +104,13 @@ impl TypedTool for ShellExecTool {
     fn description(&self) -> &str {
         "Execute a bash command and return its output (exit status, stdout, stderr). \
          Run your own scripts with an installed interpreter (when no dedicated tool covers a step, write a small one in the workspace and pass URLs and other outside inputs to it as data), or use shell commands for tests, git, builds, and system tasks. \
-         The command starts in the workspace and runs under runtime guardrails. It runs to \
-         completion and its process group is killed when it ends: start servers and watchers \
-         with the `background_process` tool (`action: \"start\"`), never with `&` or `nohup`."
+         The command starts in the workspace and runs to completion; its process group is \
+         killed when it ends: start servers and watchers with the `background_process` tool \
+         (`action: \"start\"`), never with `&` or `nohup`. It runs in a sandbox: it writes only \
+         in the workspace, the repositories and worktrees there, temp and tool caches, and \
+         reaches the internet through a proxy that lets known and granted hosts through. When \
+         the result says `blocked`, either work inside the sandbox or, if the operator's task \
+         truly needs it, run the command again with `widen`."
     }
 
     async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Self::Output> {
@@ -115,6 +135,13 @@ impl TypedTool for ShellExecTool {
             .unwrap_or_else(|| rushdino_common::init::work_dir(&self.home));
 
         guard_sensitive_file(&args.command)?;
+        let widened = match args.widen {
+            Some(widen) => match self.widen(ctx, &args.command, widen).await {
+                Ok(note) => note,
+                Err(refused) => return refused.into_result(ctx).await,
+            },
+            None => String::new(),
+        };
         let request = ShellExecRequest {
             command: args.command.clone(),
             workspace,
@@ -157,14 +184,39 @@ impl TypedTool for ShellExecTool {
         }
         let timeout_hint = hint;
         Ok(format!(
-            "status: {}\ncwd: {}\nstdout:\n{}\nstderr:\n{}{}",
+            "{widened}status: {}\ncwd: {}\nstdout:\n{}\nstderr:\n{}{}{}",
             result.exit_status,
             result.cwd.display(),
             clip_output(&result.stdout, OUTPUT_MAX_CHARS),
             clip_output(&result.stderr, OUTPUT_MAX_CHARS),
             timeout_hint,
+            blocked_note(&result.blocked),
         ))
     }
+}
+
+/// What the result says when the sandbox refused the command something.
+fn blocked_note(blocked: &crate::sandbox::Blocked) -> String {
+    if blocked.is_empty() {
+        return String::new();
+    }
+    let mut note = String::from("\nblocked: the sandbox refused this command");
+    if !blocked.paths.is_empty() {
+        let paths: Vec<String> = blocked
+            .paths
+            .iter()
+            .map(|path| path.display().to_string())
+            .collect();
+        note.push_str(&format!("\n  write: {}", paths.join(", ")));
+    }
+    if !blocked.hosts.is_empty() {
+        note.push_str(&format!("\n  reach: {}", blocked.hosts.join(", ")));
+    }
+    note.push_str(
+        "\nIf the operator's task needs them, run the command again with `widen` (the folders and \
+         hosts, and why); otherwise do the work inside the sandbox.",
+    );
+    note
 }
 
 fn guard_sensitive_file(command: &str) -> Result<()> {
@@ -186,6 +238,9 @@ const OUTPUT_MAX_CHARS: usize = 20_000;
 fn clip_output(text: &str, max: usize) -> String {
     crate::command_output::clip(text, max)
 }
+
+#[path = "bash_widen.rs"]
+mod widen;
 
 #[cfg(test)]
 #[path = "bash_tests.rs"]

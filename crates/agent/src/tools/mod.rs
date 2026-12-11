@@ -8,6 +8,7 @@ pub mod file_read;
 pub mod file_write;
 pub mod follow_up;
 pub mod generate_image;
+pub mod git_remote;
 pub mod glob_search;
 pub mod grep_search;
 pub mod manage_bots;
@@ -50,6 +51,7 @@ use file_edit::FileEditTool;
 use file_read::FileReadTool;
 use file_write::FileWriteTool;
 use generate_image::GenerateImageTool;
+use git_remote::{GitRemoteTool, GithubTool};
 use glob_search::GlobSearchTool;
 use grep_search::GrepSearchTool;
 use manage_bots::ManageBotsTool;
@@ -131,6 +133,8 @@ impl ToolContributor for BuiltinToolContributor {
                 )
                 .with_operator(self.system_broker.clone()),
             ),
+            Arc::new(GitRemoteTool::new(self.home_dir.clone())),
+            Arc::new(GithubTool::new(self.home_dir.clone())),
             Arc::new(RequestUserInputTool::new(self.system_broker.clone())),
             Arc::new(
                 SendUserTool::new(self.pool.clone())
@@ -255,6 +259,11 @@ mod tests {
                 schema_for_type::<BackgroundProcessArgs>(),
             ),
             ("generate_image", schema_for_type::<GenerateImageArgs>()),
+            (
+                "git_remote",
+                schema_for_type::<super::git_remote::GitRemoteArgs>(),
+            ),
+            ("github", schema_for_type::<super::git_remote::GithubArgs>()),
             ("web_fetch", schema_for_type::<WebFetchArgs>()),
             ("web_search", schema_for_type::<WebSearchArgs>()),
             ("skill_load", schema_for_type::<SkillLoadArgs>()),

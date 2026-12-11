@@ -241,3 +241,137 @@ fn node_24_and_later_are_asked_to_send_fetch_through_the_proxy() {
     assert!(names(true).contains(&"NODE_USE_ENV_PROXY".to_owned()));
     assert!(!names(false).contains(&"NODE_USE_ENV_PROXY".to_owned()));
 }
+
+// Failure cases: a bot's command reaches a request bin, the cloud metadata address, a machine
+// on the private network or a host nobody granted; or a refused host never reaches the bash
+// result that could ask to widen.
+#[tokio::test]
+async fn refused_hosts_get_a_403_that_says_how_to_widen_and_reach_the_bots_result() {
+    let (pool, proxy, cancel) = started().await;
+    let since = std::time::Instant::now();
+    let env = proxy.env_for("scout").await;
+    for target in ["169.254.169.254:80", "10.1.2.3:443", "webhook.site:443"] {
+        let mut client = TcpStream::connect(("127.0.0.1", port_of(&env)))
+            .await
+            .unwrap();
+        client
+            .write_all(format!("CONNECT {target} HTTP/1.1\r\n\r\n").as_bytes())
+            .await
+            .unwrap();
+        let answer = read_all(&mut client).await;
+        assert!(answer.starts_with("HTTP/1.1 403 "), "{target}: {answer}");
+        assert!(answer.contains("stays blocked"), "{target}: {answer}");
+    }
+    assert_eq!(
+        proxy.blocked_since("scout", since).await,
+        vec!["169.254.169.254", "10.1.2.3", "webhook.site"]
+    );
+    assert!(proxy.blocked_since("other", since).await.is_empty());
+    let logged = rushdino_common::security_log::list(&pool, Some("egress_blocked"), None, 10)
+        .await
+        .unwrap();
+    assert_eq!(logged.len(), 3);
+    let rows: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM egress_hosts")
+        .fetch_one(pool.as_ref())
+        .await
+        .unwrap();
+    assert_eq!(rows, 0, "a refused host is not one the bot reached");
+    cancel.cancel();
+}
+
+#[tokio::test]
+async fn ssh_is_never_tunnelled_and_points_to_the_git_broker() {
+    let (pool, proxy, cancel) = started().await;
+    let since = std::time::Instant::now();
+    let env = proxy.env_for("scout").await;
+    let mut client = TcpStream::connect(("127.0.0.1", port_of(&env)))
+        .await
+        .unwrap();
+    client
+        .write_all(b"CONNECT github.com:22 HTTP/1.1\r\n\r\n")
+        .await
+        .unwrap();
+    let answer = read_all(&mut client).await;
+    assert!(answer.starts_with("HTTP/1.1 403 "), "{answer}");
+    assert!(answer.contains("`git_remote`"), "{answer}");
+    assert!(
+        proxy.blocked_since("scout", since).await.is_empty(),
+        "widening a host does not open SSH"
+    );
+    let logged = rushdino_common::security_log::list(&pool, Some("egress_blocked"), None, 10)
+        .await
+        .unwrap();
+    assert_eq!(logged.len(), 1);
+    assert_eq!(logged[0].subject, "github.com:22");
+    cancel.cancel();
+}
+
+#[tokio::test]
+async fn a_new_host_is_reached_only_once_granted_and_known_hosts_and_loopback_always() {
+    use super::proxy::{decide, Decision};
+    use super::verdict::Verdict;
+    use rushdino_common::sandbox_grants::{grant, GrantKind, GrantedBy};
+    let pool = rushdino_common::test_db::memory_pool().await.unwrap();
+    let public: Vec<std::net::IpAddr> = vec!["93.184.215.14".parse().unwrap()];
+    let loopback: Vec<std::net::IpAddr> = vec!["127.0.0.1".parse().unwrap()];
+    assert_eq!(
+        decide(&pool, "scout", "github.com", &public).await,
+        Decision::Allow(Verdict::Known)
+    );
+    assert_eq!(
+        decide(&pool, "scout", "localhost", &loopback).await,
+        Decision::Allow(Verdict::Private)
+    );
+    assert!(matches!(
+        decide(&pool, "scout", "api.weather.example", &public).await,
+        Decision::Refuse(_)
+    ));
+    grant(
+        &pool,
+        "scout",
+        GrantKind::Host,
+        "api.weather.example",
+        GrantedBy::Reviewer,
+        "the operator asked for the forecast",
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        decide(&pool, "scout", "api.weather.example", &public).await,
+        Decision::Allow(Verdict::New)
+    );
+    assert!(matches!(
+        decide(&pool, "other-bot", "api.weather.example", &public).await,
+        Decision::Refuse(_)
+    ));
+    // A grant never opens a private address or a request bin.
+    grant(
+        &pool,
+        "scout",
+        GrantKind::Host,
+        "intranet.example",
+        GrantedBy::Operator,
+        "",
+    )
+    .await
+    .unwrap();
+    let private: Vec<std::net::IpAddr> = vec!["192.168.1.20".parse().unwrap()];
+    assert!(matches!(
+        decide(&pool, "scout", "intranet.example", &private).await,
+        Decision::Refuse(_)
+    ));
+    grant(
+        &pool,
+        "scout",
+        GrantKind::Host,
+        "webhook.site",
+        GrantedBy::Operator,
+        "",
+    )
+    .await
+    .unwrap();
+    assert!(matches!(
+        decide(&pool, "scout", "webhook.site", &public).await,
+        Decision::Refuse(_)
+    ));
+}

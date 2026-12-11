@@ -5,12 +5,15 @@ mod devices;
 mod general;
 mod move_data;
 mod providers;
+mod sandbox;
 #[cfg(feature = "visual-snapshot")]
 pub mod snapshot;
 pub(crate) mod usage;
 
 #[cfg(test)]
 mod connectors_tests;
+#[cfg(test)]
+mod sandbox_tests;
 #[cfg(test)]
 mod settings_tests;
 
@@ -110,6 +113,9 @@ pub struct SettingsView {
 
     // Devices (remote servers only)
     pub(crate) devices: devices::DevicesState,
+
+    // Sandbox: undoing bots' runs and what bots were allowed beyond their turn
+    pub(crate) sandbox: sandbox::SandboxState,
 
     // General -> Move data: the dialog, while it is open
     pub(crate) move_data: Option<move_data::MoveData>,
@@ -229,6 +235,7 @@ impl SettingsView {
             config_error: None,
             connectors,
             devices: Default::default(),
+            sandbox: Default::default(),
             move_data: None,
             update_status: None,
             update_busy: false,
@@ -292,6 +299,13 @@ impl SettingsView {
             if let Some(requests) = fixture.pair_requests {
                 view.devices.requests = devices::parse_pair_requests(&requests);
             }
+            if let Some(checkpoints) = fixture.checkpoints {
+                view.sandbox.checkpoints = Some(sandbox::parse_checkpoints(&checkpoints));
+            }
+            if let Some(grants) = fixture.grants {
+                view.sandbox.grants = Some(sandbox::parse_grants(&grants));
+            }
+            view.sandbox.confirm_undo = fixture.checkpoint_undoing;
             if let Some((setup, name)) = fixture.cli_setup
                 && let Ok(setup) = serde_json::from_value(setup)
             {
@@ -414,6 +428,7 @@ impl SettingsView {
         if devices::devices_visible(self.app_state.read(cx)) {
             self.refresh_devices(cx);
         }
+        self.refresh_sandbox(cx);
 
         let fast_api = api.clone();
         self.spawn_api(
@@ -885,6 +900,7 @@ impl Render for SettingsView {
                         match kind {
                             SettingsSectionKind::Connectors => this.refresh_connectors(cx),
                             SettingsSectionKind::Devices => this.refresh_devices(cx),
+                            SettingsSectionKind::Sandbox => this.refresh_sandbox(cx),
                             _ => {}
                         }
                         this.app_state.update(cx, |s, cx| {
@@ -894,6 +910,7 @@ impl Render for SettingsView {
                                 SettingsSectionKind::Providers => s.refresh_usage(cx),
                                 SettingsSectionKind::Connectors
                                 | SettingsSectionKind::Metrics
+                                | SettingsSectionKind::Sandbox
                                 | SettingsSectionKind::Devices => {}
                             }
                         });
@@ -939,6 +956,12 @@ impl Render for SettingsView {
                 "Metrics",
                 Icon::new(IconName::ChartPie),
             ))
+            .child(nav_row(
+                "settings-nav-sandbox",
+                SettingsSectionKind::Sandbox,
+                "Sandbox",
+                Icon::new(KitIcon::ShieldCheck),
+            ))
             .when(show_devices, |list| {
                 list.child(nav_row(
                     "settings-nav-devices",
@@ -976,6 +999,7 @@ impl Render for SettingsView {
             }
             SettingsSectionKind::Metrics => self.metrics.clone().into_any_element(),
             SettingsSectionKind::Devices => devices::render_devices_section(self, &rush, cx),
+            SettingsSectionKind::Sandbox => sandbox::render_sandbox_section(self, &rush, cx),
         };
 
         #[cfg(feature = "visual-snapshot")]

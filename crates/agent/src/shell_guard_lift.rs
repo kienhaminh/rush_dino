@@ -16,7 +16,7 @@ use crate::{
 const RUN_ONCE: &str = "once";
 const DONT_RUN: &str = "deny";
 /// The longest command shown to the operator whole; a longer one is not offered.
-const LIFT_GUARD_MAX_CHARS: usize = 4_000;
+pub(crate) const LIFT_GUARD_MAX_CHARS: usize = 4_000;
 
 /// The question shown to the operator before `command` runs once without the OS guard.
 fn lift_guard_spec(bot: &str, command: &str) -> InputRequestSpec {

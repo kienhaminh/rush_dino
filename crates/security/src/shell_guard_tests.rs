@@ -12,7 +12,7 @@ fn the_profile_allows_everything_but_the_private_runtime_state() {
     let dir = home();
     let real = dir.path().canonicalize().unwrap();
     let real = real.to_str().unwrap();
-    let profile = profile(dir.path(), None).unwrap();
+    let profile = profile(dir.path(), None, &Fence::open()).unwrap();
     assert!(profile.starts_with("(version 1)\n(allow default)\n"));
     for name in RUNTIME_PRIVATE.iter().chain(&SHELL_PRIVATE) {
         assert!(
@@ -34,7 +34,7 @@ fn the_profile_allows_everything_but_the_private_runtime_state() {
 fn the_browser_sockets_are_hidden_under_the_operators_home() {
     let dir = home();
     let user = tempfile::tempdir().unwrap();
-    let profile = profile(dir.path(), Some(user.path())).unwrap();
+    let profile = profile(dir.path(), Some(user.path()), &Fence::open()).unwrap();
     let user = user.path().canonicalize().unwrap();
     let escaped = regex_escape(user.to_str().unwrap()).unwrap();
     assert!(profile.contains(&format!(
@@ -47,9 +47,9 @@ fn a_home_that_cannot_be_quoted_or_found_is_refused() {
     let dir = tempfile::tempdir().unwrap();
     let odd = dir.path().join("a\"b");
     std::fs::create_dir(&odd).unwrap();
-    assert!(profile(&odd, None).is_err());
-    assert!(profile(&dir.path().join("missing"), None).is_err());
-    assert!(profile(Path::new("/"), None).is_err());
+    assert!(profile(&odd, None, &Fence::open()).is_err());
+    assert!(profile(&dir.path().join("missing"), None, &Fence::open()).is_err());
+    assert!(profile(Path::new("/"), None, &Fence::open()).is_err());
 }
 
 #[test]
@@ -61,7 +61,7 @@ fn regex_metacharacters_are_escaped() {
 /// Runs `script` under the guard of `home` and returns its exit status and output.
 #[cfg(target_os = "macos")]
 fn guarded(home: &Path, script: &str) -> (bool, String) {
-    let profile = profile(home, None).unwrap();
+    let profile = profile(home, None, &Fence::open()).unwrap();
     let output = std::process::Command::new(crate::confinement::SANDBOX_EXEC)
         .arg("-p")
         .arg(profile)
@@ -124,7 +124,7 @@ fn the_operators_credential_stores_are_closed() {
     let dir = home();
     let user = tempfile::tempdir().unwrap();
     let real_user = user.path().canonicalize().unwrap();
-    let profile = profile(dir.path(), Some(user.path())).unwrap();
+    let profile = profile(dir.path(), Some(user.path()), &Fence::open()).unwrap();
     for store in USER_CREDENTIAL_STORES {
         let path = real_user.join(store);
         assert!(
@@ -136,7 +136,6 @@ fn the_operators_credential_stores_are_closed() {
         );
     }
     assert!(!profile.contains(".docker"), "{profile}");
-    assert!(!profile.contains(".ssh"), "{profile}");
 }
 
 #[test]
@@ -157,4 +156,60 @@ fn dockers_settings_are_closed_only_while_they_hold_a_login() {
     assert!(!closed(r#"{"currentContext":"desktop-linux"}"#));
     std::fs::remove_file(&config).unwrap();
     assert!(!credential_stores(user.path()).contains(&config));
+}
+
+#[test]
+fn a_fence_refuses_writes_outside_its_roots_and_direct_network() {
+    let dir = home();
+    let user = tempfile::tempdir().unwrap();
+    let user_home = user.path().canonicalize().unwrap();
+    let fence = Fence {
+        writable: vec![dir.path().join("work"), user_home.join(".cache/not-yet")],
+        proxied_network: true,
+    };
+    let profile = profile(dir.path(), Some(user.path()), &fence).unwrap();
+    let work = dir.path().canonicalize().unwrap().join("work");
+    let deny_all = profile.find("(deny file-write*)\n").expect("writes denied");
+    let allow_work = profile
+        .find(&format!(
+            "(allow file-write* (subpath \"{}\"))",
+            work.display()
+        ))
+        .expect("workspace writable");
+    assert!(deny_all < allow_work);
+    assert!(profile.contains(&format!(
+        "(allow file-write* (subpath \"{}\"))",
+        user_home.join(".cache/not-yet").display()
+    )));
+    assert!(profile.contains("(allow file-write* (subpath \"/dev\"))"));
+    assert!(profile.contains("\\.claude\\.json\"))"));
+    let deny_net = profile
+        .find("(deny network-outbound)\n")
+        .expect("network held");
+    assert!(deny_net < profile.find("(remote tcp \"localhost:*\")").unwrap());
+    // The CLIs' settings stay read-only after the writable state folders are allowed.
+    let settings = profile
+        .find(&format!(
+            "(deny file-write* (subpath \"{}\"))",
+            user_home.join(".claude/settings.json").display()
+        ))
+        .expect("CLI settings read-only");
+    assert!(allow_work < settings);
+
+    let open = super::profile(dir.path(), None, &Fence::open()).unwrap();
+    assert!(!open.contains("(deny file-write*)\n"));
+    assert!(!open.contains("(deny network-outbound)"));
+}
+
+#[test]
+fn ssh_agents_and_git_credential_helpers_are_out_of_reach() {
+    let dir = tempfile::tempdir().unwrap();
+    let profile = profile(dir.path(), None, &Fence::open()).unwrap();
+    for rule in [
+        r#"(deny network-outbound (regex #"^/private/tmp/com\.apple\.launchd\.[^/]+/Listeners$"))"#,
+        r#"(deny network-outbound (regex #"/2BUA8C4S2C\.com\.1password/t/agent\.sock$"))"#,
+        r#"(deny process-exec (regex #"/git-credential-[^/]+$"))"#,
+    ] {
+        assert!(profile.contains(rule), "{rule} missing:\n{profile}");
+    }
 }

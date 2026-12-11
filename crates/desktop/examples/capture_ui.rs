@@ -796,6 +796,17 @@ fn scenes() -> Vec<Scene> {
             setup_settings_connectors_error,
             false,
         ),
+        scene("settings_sandbox", setup_settings_sandbox, true),
+        scene(
+            "settings_sandbox_confirm",
+            setup_settings_sandbox_confirm,
+            false,
+        ),
+        scene(
+            "settings_sandbox_empty",
+            setup_settings_sandbox_empty,
+            false,
+        ),
         scene("settings_devices", setup_settings_devices, true),
         scene("settings_devices_code", setup_settings_devices_code, false),
         scene("settings_metrics", setup_metrics, true),
@@ -2898,6 +2909,51 @@ fn setup_settings_general_devmode_end(state: &mut AppState) {
         connectors: Some(Ok(connectors_fixture())),
         update_status: Some(update_status_fixture()),
         scroll_to_bottom: true,
+        ..Default::default()
+    }));
+}
+
+fn sandbox_fixture(undoing: Option<&str>) -> SettingsFixture {
+    let ago = |secs: i64| (chrono::Utc::now() - chrono::Duration::seconds(secs)).to_rfc3339();
+    SettingsFixture {
+        config: Some(settings_config_fixture()),
+        checkpoints: Some(serde_json::json!({ "items": [
+            { "id": "c1", "runId": "r1", "botId": "scout", "repo": "/Users/kien/code/rush_dino", "commitId": "a1", "createdAt": ago(4 * 60), "restoredAt": null },
+            { "id": "c2", "runId": "r2", "botId": "builder", "repo": "/Users/kien/code/web-app", "commitId": "a2", "createdAt": ago(3 * 3_600), "restoredAt": null },
+            { "id": "c3", "runId": "r3", "botId": "scout", "repo": "/Users/kien/code/rush_dino", "commitId": "a3", "createdAt": ago(86_400 * 2), "restoredAt": ago(86_400) }
+        ]})),
+        grants: Some(serde_json::json!({ "items": [
+            { "botId": "scout", "kind": "host", "value": "api.openweathermap.org", "grantedBy": "reviewer", "reason": "The operator asked for tomorrow's forecast", "createdAt": ago(600) },
+            { "botId": "builder", "kind": "path", "value": "/Users/kien/code/shared-ui", "grantedBy": "operator", "reason": "Update the shared button in the design kit", "createdAt": ago(7_200) },
+            { "botId": "builder", "kind": "host", "value": "registry.example-cdn.net", "grantedBy": "learned", "reason": "reached while the egress proxy only recorded", "createdAt": ago(86_400 * 3) }
+        ]})),
+        checkpoint_undoing: undoing.map(str::to_owned),
+        ..Default::default()
+    }
+}
+
+/// Settings › Sandbox: runs that can be undone, one undone, and what bots were allowed.
+fn setup_settings_sandbox(state: &mut AppState) {
+    state.active_section = NavSection::Settings;
+    state.active_settings_section = SettingsSectionKind::Sandbox;
+    settings_snapshot::set(Some(sandbox_fixture(None)));
+}
+
+/// Settings › Sandbox with an undo waiting to be confirmed.
+fn setup_settings_sandbox_confirm(state: &mut AppState) {
+    state.active_section = NavSection::Settings;
+    state.active_settings_section = SettingsSectionKind::Sandbox;
+    settings_snapshot::set(Some(sandbox_fixture(Some("c1"))));
+}
+
+/// Settings › Sandbox before any bot changed a repository or was allowed more.
+fn setup_settings_sandbox_empty(state: &mut AppState) {
+    state.active_section = NavSection::Settings;
+    state.active_settings_section = SettingsSectionKind::Sandbox;
+    settings_snapshot::set(Some(SettingsFixture {
+        config: Some(settings_config_fixture()),
+        checkpoints: Some(serde_json::json!({ "items": [] })),
+        grants: Some(serde_json::json!({ "items": [] })),
         ..Default::default()
     }));
 }
