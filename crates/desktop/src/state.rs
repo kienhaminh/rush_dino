@@ -1766,7 +1766,8 @@ impl AppState {
             },
             |state, result, cx| {
                 if let Err(err) = result {
-                    // No model to run on: the connect panel in place of the chat box says so, not an error card.
+                    // No model to run on: the connect panel in place of the chat box says so,
+                    // not an error card.
                     if err.code.as_deref() == Some("provider_error") {
                         state.refresh_health(cx);
                         if state.needs_model_provider() {
