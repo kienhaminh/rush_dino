@@ -23,6 +23,8 @@ serde_json.workspace = true
 thiserror.workspace = true
 hex.workspace = true
 ed25519-dalek = { version = "2", default-features = false, features = ["std"] }
+rustls-pki-types = { version = "1", features = ["std"] }
+rustls-webpki = { version = "0.103", default-features = false, features = ["std"] }
 rushdino-workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [target.'cfg(target_os = "linux")'.dependencies]
@@ -31,5 +33,6 @@ libc = "0.2"
 tracing.workspace = true
 
 [dev-dependencies]
+rcgen = { version = "0.14", default-features = false, features = ["crypto", "ring", "pem"] }
 tokio = { version = "1", features = ["sync", "time", "rt", "rt-multi-thread", "macros"] }
 tempfile = "3"

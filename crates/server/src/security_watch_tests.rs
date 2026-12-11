@@ -14,6 +14,7 @@ async fn fixture() -> Fixture {
         config: dir.path().join("config.toml"),
         credentials: dir.path().join("credentials.toml"),
         skills: dir.path().join("skills"),
+        tls: dir.path().join("tls"),
     };
     std::fs::write(&watched.config, "[agent]\nmodel = \"a\"\n").unwrap();
     std::fs::write(
@@ -60,12 +61,13 @@ async fn the_first_pass_records_a_baseline_and_a_quiet_pass_records_nothing() {
             ("watch_baseline", "skills"),
             ("watch_baseline", "bots"),
             ("watch_baseline", "chat roles"),
+            ("watch_baseline", "remote certificate"),
         ]
     );
     assert_eq!(first[2].detail["entries"], 1);
 
     run_once(&fixture.pool, &fixture.watched).await;
-    assert_eq!(events(&fixture.pool).await.len(), 5);
+    assert_eq!(events(&fixture.pool).await.len(), 6);
 }
 
 #[tokio::test]
@@ -97,7 +99,7 @@ async fn a_change_names_the_entries_and_never_their_values() {
     .unwrap();
     run_once(&fixture.pool, &fixture.watched).await;
 
-    let changed: Vec<Event> = events(&fixture.pool).await.into_iter().skip(5).collect();
+    let changed: Vec<Event> = events(&fixture.pool).await.into_iter().skip(6).collect();
     let kinds: Vec<&str> = changed.iter().map(|event| event.kind.as_str()).collect();
     assert_eq!(
         kinds,
@@ -146,7 +148,7 @@ async fn removed_files_and_bots_are_named() {
         .await
         .unwrap();
     run_once(&fixture.pool, &fixture.watched).await;
-    let changed: Vec<Event> = events(&fixture.pool).await.into_iter().skip(5).collect();
+    let changed: Vec<Event> = events(&fixture.pool).await.into_iter().skip(6).collect();
     assert_eq!(changed[0].kind, "credentials_changed");
     assert_eq!(
         changed[0].detail,
@@ -182,4 +184,23 @@ fn a_file_that_does_not_parse_is_one_entry() {
     assert!(toml_file(&dir.path().join("missing.toml"))
         .unwrap()
         .is_empty());
+}
+
+#[tokio::test]
+async fn a_new_remote_certificate_is_noticed() {
+    let fixture = fixture().await;
+    run_once(&fixture.pool, &fixture.watched).await;
+
+    std::fs::create_dir_all(&fixture.watched.tls).unwrap();
+    std::fs::write(fixture.watched.tls.join("server-cert.pem"), "cert").unwrap();
+    run_once(&fixture.pool, &fixture.watched).await;
+
+    let changed: Vec<Event> = events(&fixture.pool).await.into_iter().skip(6).collect();
+    assert_eq!(changed.len(), 1);
+    assert_eq!(changed[0].kind, "tls_changed");
+    assert_eq!(changed[0].subject, "remote certificate");
+    assert_eq!(
+        changed[0].detail["added"],
+        serde_json::json!(["server-cert.pem"])
+    );
 }

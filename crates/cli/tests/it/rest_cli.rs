@@ -61,24 +61,42 @@ async fn reset_refuses_non_interactively_without_yes_and_deletes_with_yes() {
 }
 
 #[tokio::test]
-async fn init_remote_without_tailnet_fails_instead_of_silently_succeeding() {
+async fn init_remote_without_tailnet_opens_the_remote_port() {
     let home = tempfile::tempdir().expect("home");
-    let out = cli(home.path(), &["init", "--remote"]).await;
-    assert_ne!(
+    let out = cli(
+        home.path(),
+        &[
+            "init",
+            "--remote",
+            "--url",
+            "https://rushdino.example.com:28843/",
+        ],
+    )
+    .await;
+    assert_eq!(
         out.code, 0,
-        "init --remote without --tailnet must fail: stdout={} stderr={}",
+        "init --remote must succeed: stdout={} stderr={}",
         out.stdout, out.stderr
     );
     assert!(
-        !out.stdout.contains("Configured as remote server"),
-        "init --remote without --tailnet must not lie: {}",
+        out.stdout.contains("rushdino connect-code"),
+        "{}",
         out.stdout
     );
-    assert!(
-        out.stderr.contains("--tailnet"),
-        "error should explain --tailnet requirement: {}",
-        out.stderr
+    let config = rushdino_common::AppConfig::load_from_path(&home.path().join("config.toml"))
+        .expect("config");
+    assert_eq!(config.remote.mode, rushdino_common::config::RemoteMode::Tls);
+    assert_eq!(
+        config.remote.public_url.as_deref(),
+        Some("https://rushdino.example.com:28843")
     );
+
+    let plain = cli(
+        home.path(),
+        &["init", "--remote", "--url", "http://x.example"],
+    )
+    .await;
+    assert_ne!(plain.code, 0, "an http:// address is refused");
 }
 
 #[tokio::test]

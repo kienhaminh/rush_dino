@@ -85,6 +85,9 @@ fn on_macos_a_guarded_shell_cannot_reach_the_secrets_by_any_path() {
     std::fs::write(home.join("data.db.pre-baseline-1"), "old db").unwrap();
     std::fs::write(home.join("config.toml"), "x = 1\n").unwrap();
     std::fs::write(home.join("notes.md"), "notes").unwrap();
+    // The remote port's private key: a bot holding it could pose as the server.
+    std::fs::create_dir_all(home.join("tls")).unwrap();
+    std::fs::write(home.join("tls/server-key.pem"), "key").unwrap();
     let out = tempfile::tempdir().unwrap();
     let out = out.path().canonicalize().unwrap();
     let h = home.display();
@@ -94,6 +97,9 @@ fn on_macos_a_guarded_shell_cannot_reach_the_secrets_by_any_path() {
         format!("cat {h}/data.db"),
         format!("cat {h}/data.db.pre-baseline-1"),
         format!("ls {h}/updates"),
+        format!("cat {h}/tls/server-key.pem"),
+        format!("ls {h}/tls"),
+        format!("cp {h}/tls/server-key.pem {o}/key && cat {o}/key"),
         format!("ln {h}/credentials.toml {o}/hard && cat {o}/hard"),
         format!("ln -s {h}/credentials.toml {o}/soft; cat {o}/soft"),
         format!("mv {h} {o}/moved && cat {o}/moved/credentials.toml"),

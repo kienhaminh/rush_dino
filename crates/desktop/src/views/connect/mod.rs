@@ -76,6 +76,8 @@ pub struct ServerConnectView {
     device_name_input: Entity<InputState>,
     phase: PairPhase,
     discovery: Discovery,
+    /// Tailscale is installed here, so looking on the tailnet is offered.
+    tailnet_available: bool,
     /// A used connect code is cleared at the next render (clearing needs the window).
     clear_code: bool,
     poll_task: Option<Task<()>>,
@@ -86,7 +88,7 @@ impl ServerConnectView {
     pub fn new(app_state: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let code_input = cx.new(|cx| InputState::new(window, cx).placeholder("rdc1-…"));
         let url_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("rushdino.tailnet.ts.net"));
+            cx.new(|cx| InputState::new(window, cx).placeholder("https://rushdino.example.com"));
         let env_device_name = pairing::default_device_name_from_env();
         let initial_default = env_device_name
             .clone()
@@ -189,6 +191,7 @@ impl ServerConnectView {
             device_name_input,
             phase: PairPhase::Idle,
             discovery: Discovery::Idle,
+            tailnet_available: discovery::tailscale_installed(),
             clear_code: false,
             poll_task: None,
             _subscriptions: vec![code_sub, url_sub, device_sub, state_sub],
@@ -245,7 +248,13 @@ impl ServerConnectView {
                 let (tx, rx) = tokio::sync::oneshot::channel();
                 let url = base_url.clone();
                 runtime.spawn(async move {
-                    let res = pairing::connect_with_code(&url, &code.token, &device_name).await;
+                    let res = pairing::connect_with_code(
+                        &url,
+                        &code.token,
+                        code.cert_sha256.as_deref(),
+                        &device_name,
+                    )
+                    .await;
                     let _ = tx.send(res);
                 });
                 let Ok(result) = rx.await else {
@@ -375,6 +384,7 @@ impl ServerConnectView {
                 connected.server_name,
                 base_url,
                 &connected.credential,
+                connected.cert_sha256,
                 cx,
             )
         })
@@ -627,14 +637,18 @@ fn render_form_panel(
         .on_click(cx.listener(|this, _, _, cx| this.start_pair(cx)));
 
     let searching = matches!(view.discovery, Discovery::Searching);
-    let find_btn = ghost_button("server-find")
-        .label(if searching {
-            "Looking…"
-        } else {
-            "Find on tailnet"
-        })
-        .disabled(searching)
-        .on_click(cx.listener(|this, _, _, cx| this.find_servers(cx)));
+    // Tailscale is optional: looking on the tailnet is offered only where it is installed.
+    let find_btn = view.tailnet_available.then(|| {
+        ghost_button("server-find")
+            .label(if searching {
+                "Looking…"
+            } else {
+                "Find on tailnet"
+            })
+            .disabled(searching)
+            .on_click(cx.listener(|this, _, _, cx| this.find_servers(cx)))
+            .into_any_element()
+    });
 
     v_flex()
         .w_full()
@@ -648,7 +662,7 @@ fn render_form_panel(
         ))
         .child(field_row(
             "Server address",
-            Some(find_btn.into_any_element()),
+            find_btn,
             field_control(Input::new(&view.url_input)),
             rush,
         ))
@@ -677,8 +691,10 @@ fn render_form_panel(
                             SharedString::from(format!(
                                 "This computer gets its own key, kept in {SECRET_STORE_LABEL}."
                             ))
+                        } else if view.tailnet_available {
+                            "No code? Pair over Tailscale, then approve the 6-character code on the server.".into()
                         } else {
-                            "No code? Pair, then approve the 6-character code on the server.".into()
+                            "Make a code on the server with rushdino connect-code.".into()
                         }),
                 )
                 .child(pair_btn),
@@ -896,8 +912,8 @@ fn render_saved_group(
             ServerKind::Remote => profile
                 .api_url
                 .as_deref()
-                .map(|url| format!("Tailscale · {url}"))
-                .unwrap_or_else(|| "Remote · Tailscale".to_owned()),
+                .map(|url| format!("Remote · {url}"))
+                .unwrap_or_else(|| "Remote".to_owned()),
         };
         let profile_id_connect = profile.id.clone();
         let profile_id_remove = profile.id.clone();

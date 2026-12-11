@@ -3,7 +3,7 @@ title: "RushDino"
 description: "A single-operator workspace to chat with a team of bots that work on your host."
 ---
 
-RushDino runs on the operator's machine or on a self-hosted remote host reached over Tailscale. The operator talks to Main (Dino) or directly to peer teammates the operator has added, and the runtime, data, and team stay under the operator's control.
+RushDino runs on the operator's machine or on a self-hosted remote host reached over HTTPS or Tailscale. The operator talks to Main (Dino) or directly to peer teammates the operator has added, and the runtime, data, and team stay under the operator's control.
 
 ## Guiding principle
 
@@ -21,7 +21,7 @@ RushDino provides the local environment, tools, and safety boundary—not microm
   </Card>
 </CardGroup>
 
-The operator works in the desktop app, which launches its own local server or connects to a self-hosted remote server over Tailscale, and the server hands each turn to the agent runtime. [Architecture](/architecture) has the diagram and each boundary; the Features pages in the sidebar are the specification of each part.
+The operator works in the desktop app, which launches its own local server or connects to a self-hosted remote server over HTTPS or Tailscale, and the server hands each turn to the agent runtime. [Architecture](/architecture) has the diagram and each boundary; the Features pages in the sidebar are the specification of each part.
 
 ## Reading these docs
 

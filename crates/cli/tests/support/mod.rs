@@ -237,7 +237,8 @@ impl Http {
         path_and_query: &str,
         body: Option<Vec<u8>>,
     ) -> (u16, Value) {
-        let path = path_and_query.split('?').next().unwrap();
+        // Signatures cover the query string too (API version 3).
+        let path = path_and_query;
         let bytes = body.clone().unwrap_or_default();
         let mut request = self.client.request(
             method.parse().expect("method"),

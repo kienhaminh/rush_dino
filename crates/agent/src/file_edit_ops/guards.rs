@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use rushdino_common::{AppError, Result};
 
 /// The same names the OS guard on bot shells hides (`rushdino_security::shell_guard`).
-const PROTECTED_READ_STATE: [&str; 8] = rushdino_security::shell_guard::RUNTIME_PRIVATE;
+const PROTECTED_READ_STATE: [&str; 9] = rushdino_security::shell_guard::RUNTIME_PRIVATE;
 
 /// Files holding private credentials: `read` refuses them, so `edit` and
 /// `write` need no prior read and never echo their content. An env template a

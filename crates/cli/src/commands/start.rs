@@ -1,4 +1,4 @@
-use rushdino_common::{config::TlsMode, init, AppConfig, AppError, Result};
+use rushdino_common::{init, AppConfig, AppError, Result};
 
 /// Serialize desktop service registration for this data home. The server owns a separate
 /// lifetime lock; this lock only protects the short install/start operation.
@@ -13,10 +13,6 @@ pub fn desktop_service() -> Result<()> {
         secret
     } else {
         hex::encode(secret)
-    };
-    let scheme = match config.security.tls_mode {
-        TlsMode::Native => "https",
-        TlsMode::Proxy => "http",
     };
     let host = match config.host.as_str() {
         "0.0.0.0" | "::" | "127.0.0.1" | "localhost" => "127.0.0.1",
@@ -47,7 +43,7 @@ pub fn desktop_service() -> Result<()> {
     }
     println!(
         "{}",
-        serde_json::json!({ "base_url": format!("{scheme}://{host}:{}", config.port), "secret_hex": secret_hex, "home_id": home_id })
+        serde_json::json!({ "base_url": format!("http://{host}:{}", config.port), "secret_hex": secret_hex, "home_id": home_id })
     );
     Ok(())
 }
@@ -164,15 +160,8 @@ pub async fn run(
     let home = init::default_home_dir();
     let log_path = home.join("logs/rushdino.log");
 
-    let scheme = match config.security.tls_mode {
-        TlsMode::Native => "https",
-        TlsMode::Proxy => "http",
-    };
     println!("\n🦕 Starting RushDino Server");
-    println!(
-        "🌐 API Endpoint: {scheme}://{}:{}",
-        config.host, config.port
-    );
+    println!("🌐 API Endpoint: http://{}:{}", config.host, config.port);
     println!("🧠 Provider profiles: {}", config.profiles.len());
 
     let binary =

@@ -1,13 +1,6 @@
-# Deploying a Private RushDino Server on Railway
+# Deploying a RushDino Server on Railway
 
-This deploys a single-operator **RushDino** server on Railway with **Tailscale userspace networking** and **SQLite on a Railway Volume**. Nothing is published on a public Railway domain: RushDino Desktop reaches the server at `https://<TS_HOSTNAME>.<tailnet>.ts.net` through Tailscale Serve.
-
-## 0. Prepare the tailnet (once)
-
-1. In the [Tailscale admin console](https://login.tailscale.com/admin/dns), turn on **MagicDNS** and **HTTPS certificates**.
-2. Create an [auth key](https://login.tailscale.com/admin/settings/keys). A tagged key (for example `tag:rushdino`) keeps the node from expiring; the key is only used on the first boot, after that the node's state lives on the volume.
-
-If the deploy log prints `Serve is not enabled on your tailnet. To enable, visit: …`, open that link once; the server finishes starting by itself.
+This deploys a single-operator **RushDino** server on Railway with **SQLite on a Railway Volume**. RushDino Desktop reaches it at the service's public domain (`https://<name>.up.railway.app`), where Railway's edge serves HTTPS and passes requests to the server's remote port. That port lets in only desktops registered with a one-time connect code, each signing every request with its own key; the operator's API secret and code-less pairing are refused there. **Tailscale is optional** (section 4) for a server with no public address at all.
 
 ## 1. Create the service
 
@@ -18,19 +11,20 @@ Choose one source:
 
 Then in the service settings:
 
-1. **Volume** mounted at `/data`. It holds `/data/rushdino` (the runtime home: `data.db`, `credentials.toml`, configuration), `/data/home` (HOME: the bots' CLI sign-ins, git config and SSH keys) and `/data/tailscale` (the node's state).
-2. **Public Networking off**: no `*.up.railway.app` domain.
-3. **App Sleeping off**: keeps Tailscale, channels and routines online.
+1. **Volume** mounted at `/data`. It holds `/data/rushdino` (the runtime home: `data.db`, `credentials.toml`, configuration), `/data/home` (HOME: the bots' CLI sign-ins, git config and SSH keys) and, with Tailscale, `/data/tailscale` (the node's state).
+2. **Public Networking → Generate Domain.** On Railway the server's remote port listens on `$PORT` (plain HTTP behind the edge), so Railway picks that port as the domain's target. The deploy log prints `RushDino ready for desktops at https://…` once the server knows its domain; redeploy once if it still says there is no public domain.
+3. **App Sleeping off**: keeps channels and routines online.
 4. **Replicas = 1**: one server per volume.
 
 ## 2. Variables
 
 | Variable | Required | Purpose |
 | --- | --- | --- |
-| `TS_AUTHKEY` | First boot | Tailscale auth key; ignored once the node is logged in |
-| `TS_HOSTNAME` | Recommended | Tailnet name, e.g. `rushdino-cloud` → `https://rushdino-cloud.<tailnet>.ts.net` (default `rushdino`) |
-| `TAILSCALE_ENABLED` | Default `true` | `false` serves only `127.0.0.1` inside the container (local testing) |
 | `RUSHDINO_SETUP_CODE` | Recommended | A one-time connect token for the first desktop; a template fills it with `${{secret()}}`. Accepted once at start; stays used after restarts |
+| `RUSHDINO_REMOTE__PUBLIC_URL` | Optional | The address desktops use when it is not the Railway domain (a custom domain) |
+| `RUSHDINO_REMOTE__MODE` | Optional | `edge` on Railway by default; `off` closes the remote port (Tailscale only) |
+| `TAILSCALE_ENABLED` | Default `false` | `true` also publishes the server on your tailnet (section 4) |
+| `TS_AUTHKEY` / `TS_HOSTNAME` | With Tailscale | Tailscale auth key (first boot only) and the tailnet name (default `rushdino`) |
 | `LITESTREAM_REPLICA_URL` | Optional | S3 / Railway Bucket URL (e.g. `s3://my-bucket/rushdino/data.db`) for continuous SQLite backup |
 | `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` / `AWS_ENDPOINT_URL_S3` | With Litestream | Credentials for the bucket |
 
@@ -38,41 +32,49 @@ The image already sets `RUSHDINO_HOME=/data/rushdino`, `HOME=/data/home` and `RU
 
 ## 3. Connect RushDino Desktop
 
-On a computer in the same tailnet, open **RushDino Desktop**:
+From any computer, open **RushDino Desktop**:
 
-- **With `RUSHDINO_SETUP_CODE`:** paste its value as the connect code, enter `https://<TS_HOSTNAME>.<tailnet>.ts.net` (or press **Find on tailnet**) and press **Connect**.
+- **With `RUSHDINO_SETUP_CODE`:** paste its value as the connect code, enter `https://<your domain>` and press **Connect**.
 - **Any later computer:** make a code that carries the address and paste only that:
   ```bash
   railway ssh -- rushdino connect-code
   ```
   or use Settings › Devices › Make code on a desktop that is already connected.
-- **Without a code:** enter the address and press **Pair server**, then approve the short code it shows (for example `K7M-9P2`) with `railway ssh -- rushdino pair approve K7M-9P2` or in Settings › Devices on a connected desktop.
 
-Each desktop gets its own key; `railway ssh -- rushdino devices list` shows them and `rushdino devices revoke <id>` stops one at once.
+The remote port does not take pairing without a code: a desktop that tries is told to use one. Each desktop gets its own key; `railway ssh -- rushdino devices list` shows them and `rushdino devices revoke <id>` stops one at once. An address that fails to sign in 20 times in 5 minutes waits 15 minutes; Settings › Devices lists such addresses while they wait.
 
 To check the setup from inside the service: `railway ssh -- rushdino doctor --remote`.
 
-## 4. Shell guard
+## 4. Tailscale (optional)
 
-Bot shells run under Linux Landlock, which keeps the runtime home's credentials, database, update state and browser state out of reach and its configuration read-only. The deploy log says `bot shells run under the Landlock guard`, or warns when the host blocks Landlock; then bot shells run without the OS guard (the file tools still refuse those paths). `rushdino doctor --remote` shows the same.
+To reach the server only over your tailnet, with no public address:
 
-## 5. Railway template
+1. In the [Tailscale admin console](https://login.tailscale.com/admin/dns), turn on **MagicDNS** and **HTTPS certificates**.
+2. Create an [auth key](https://login.tailscale.com/admin/settings/keys). A tagged key (for example `tag:rushdino`) keeps the node from expiring; the key is only used on the first boot, after that the node's state lives on the volume.
+3. Set `TAILSCALE_ENABLED=true`, `TS_AUTHKEY` and `TS_HOSTNAME`, and leave Public Networking off (or remove the domain).
 
-To publish a one-click template from the dashboard, use the settings above: source image `haminhkien98/dinobot:0.1.4`, a volume at `/data`, public networking off, and the variables `TS_AUTHKEY` (asked from the person deploying), `TS_HOSTNAME` (default `rushdino`) and `RUSHDINO_SETUP_CODE` = `${{secret(32, "abcdefghijklmnopqrstuvwxyz234567")}}` (a random one-time connect token).
+If the deploy log prints `Serve is not enabled on your tailnet. To enable, visit: …`, open that link once; the server finishes starting by itself. Desktops in the same tailnet connect to `https://<TS_HOSTNAME>.<tailnet>.ts.net` (or press **Find on tailnet**); over Tailscale a desktop may also pair without a code (**Pair server**, then approve the short code it shows with `railway ssh -- rushdino pair approve <CODE>`).
 
-## 6. Local Docker
+## 5. Shell guard
 
-[`deploy/docker/compose.yml`](../docker/compose.yml) runs the same image on any Docker host. Without Tailscale, for a quick test with RushDino Desktop on the same computer (it accepts plain HTTP only on loopback):
+Bot shells run under Linux Landlock, which keeps the runtime home's credentials, database, update state, remote certificate and browser state out of reach and its configuration read-only. The deploy log says `bot shells run under the Landlock guard`, or warns when the host blocks Landlock; then bot shells run without the OS guard (the file tools still refuse those paths). `rushdino doctor --remote` shows the same.
+
+## 6. Railway template and local Docker
+
+To publish a one-click template from the dashboard, use the settings above: source image `haminhkien98/dinobot:0.1.4`, a volume at `/data`, a generated domain, and `RUSHDINO_SETUP_CODE` = `${{secret(32, "abcdefghijklmnopqrstuvwxyz234567")}}` (a random one-time connect token).
+
+[`deploy/docker/compose.yml`](../docker/compose.yml) runs the same image on any Docker host. There the remote port serves HTTPS itself on 28843 with a certificate the server makes on its first start; connect codes carry that certificate's pin, so the desktop checks it before sending anything, with no domain or certificate authority. For a quick test on this computer:
 
 ```bash
 docker run --rm --name rushdino-dev \
-  -p 127.0.0.1:28847:28847 \
-  -e TAILSCALE_ENABLED=false \
-  -e RUSHDINO_HOST=0.0.0.0 \
+  -p 127.0.0.1:28843:28843 \
+  -e RUSHDINO_REMOTE__PUBLIC_URL=https://127.0.0.1:28843 \
   -v rushdino-dev-data:/data \
   ghcr.io/kienhaminh/rushdino-server:latest
-docker exec rushdino-dev rushdino connect-code --url http://127.0.0.1:28847
+docker exec rushdino-dev rushdino connect-code
 ```
+
+On a VPS publish `28843:28843`, set `RUSHDINO_REMOTE__PUBLIC_URL` to `https://<the host's address>:28843` and open TCP 28843 in its firewall.
 
 ## 7. Publish and deploy the official Docker Hub image
 

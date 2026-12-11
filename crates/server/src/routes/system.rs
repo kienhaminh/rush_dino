@@ -143,7 +143,21 @@ pub async fn get_capabilities(
     ))
 }
 
-pub async fn healthz(State(state): State<AppState>) -> Json<serde_json::Value> {
+pub async fn healthz(
+    State(state): State<AppState>,
+    anonymous_remote: Option<axum::Extension<crate::request_auth::AnonymousHealthCheck>>,
+) -> Json<serde_json::Value> {
+    if anonymous_remote.is_some() {
+        // Another computer that has not signed learns only what a desktop checks before it
+        // connects.
+        return Json(serde_json::json!({
+            "status": "ok",
+            "service": "rushdino",
+            "server_name": crate::devices::server_display_name(),
+            "api_version": crate::devices::API_VERSION,
+            "min_client_api_version": crate::devices::MIN_CLIENT_API_VERSION,
+        }));
+    }
     let runtime = state.runtime_status();
     Json(serde_json::json!({
         "status": "ok",

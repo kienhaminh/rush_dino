@@ -7,27 +7,83 @@ fn metadata(tag: &str, digest: &str, url: &str) -> Release {
 
 #[test]
 fn selects_only_newer_stable_release_with_trusted_metadata() {
-    let url = format!("{RELEASE_BASE}/v1.2.3/app.zip");
+    let url = format!("{RELEASE_BASE}/desktop-v1.2.3/app.zip");
     let digest = format!("sha256:{}", "aa".repeat(32));
-    let select = |r| select_release(r, "1.0.0", "app.zip", ".zip");
+    let select = |r| select_release(vec![r], "1.0.0", "app.zip", ".zip");
     assert_eq!(
-        select(metadata("v1.2.3", &digest, &url))
+        select(metadata("desktop-v1.2.3", &digest, &url))
             .unwrap()
             .unwrap()
             .version,
         "1.2.3"
     );
-    assert!(select(metadata("v1.0.0", &digest, &url)).unwrap().is_none());
     assert!(
-        select(metadata("v1.0.0+build", &digest, &url))
+        select(metadata("desktop-v1.0.0", &digest, &url))
             .unwrap()
             .is_none()
     );
-    let mut prerelease = metadata("v1.2.3", &digest, &url);
+    assert!(
+        select(metadata("desktop-v1.0.0+build", &digest, &url))
+            .unwrap()
+            .is_none()
+    );
+    let mut prerelease = metadata("desktop-v1.2.3", &digest, &url);
     prerelease.prerelease = true;
     assert!(select(prerelease).unwrap().is_none());
-    assert!(select(metadata("v1.2.3", &digest, "https://evil.invalid/app.zip")).is_err());
-    assert!(select(metadata("v1.2.3", "sha256:bad", &url)).is_err());
+    assert!(
+        select(metadata(
+            "desktop-v1.2.3",
+            &digest,
+            "https://evil.invalid/app.zip"
+        ))
+        .is_err()
+    );
+    assert!(select(metadata("desktop-v1.2.3", "sha256:bad", &url)).is_err());
+    let mut oversized = metadata("desktop-v1.2.3", &digest, &url);
+    oversized.assets[0].size = MAX_ASSET + 1;
+    assert!(select(oversized).is_err());
+    let mut duplicate = metadata("desktop-v1.2.3", &digest, &url);
+    duplicate.assets.push(Asset {
+        name: "app.zip".into(),
+        browser_download_url: url,
+        digest: Some(digest),
+        size: 3,
+    });
+    assert!(select(duplicate).is_err());
+}
+
+#[test]
+fn selects_highest_stable_desktop_version_with_platform_asset() {
+    let digest = format!("sha256:{}", "aa".repeat(32));
+    let release = |tag: &str| metadata(tag, &digest, &format!("{RELEASE_BASE}/{tag}/app.zip"));
+    let mut no_asset = release("desktop-v4.0.0");
+    no_asset.assets.clear();
+    let mut draft = release("desktop-v5.0.0");
+    draft.draft = true;
+    let mut prerelease = release("desktop-v6.0.0");
+    prerelease.prerelease = true;
+    let releases = vec![
+        release("desktop-v1.5.0"),
+        no_asset,
+        draft,
+        prerelease,
+        release("v9.0.0"),
+        release("desktop-v7.0.0-beta.1"),
+        release("desktop-vinvalid"),
+        release("desktop-v2.0.0"),
+    ];
+    assert_eq!(
+        select_release(releases, "1.0.0", "app.zip", ".zip")
+            .unwrap()
+            .unwrap()
+            .version,
+        "2.0.0"
+    );
+    assert!(
+        select_release(vec![release("desktop-v1.5.0")], "2.0.0", "app.zip", ".zip")
+            .unwrap()
+            .is_none()
+    );
 }
 
 #[tokio::test]

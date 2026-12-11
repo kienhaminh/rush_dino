@@ -202,3 +202,50 @@ fn registration_vector_shared_with_the_desktop() {
     let public_key = encode_public_key(&key(42).verifying_key());
     assert!(verify_registration("abcdefghijklmnopqrstuvwxyz", &public_key, &proof).is_ok());
 }
+
+#[test]
+fn the_precheck_refuses_unknown_devices_and_stale_times_before_any_body() {
+    let key = key(9);
+    let id = "dev_0123456789abcdef0999";
+    let header = device_authorization(&key, id, "GET", "/api/config?x=1", b"", NOW, "p1");
+    let live = |wanted: &str| (wanted == id).then(|| key.verifying_key());
+
+    assert_eq!(
+        precheck_device_request(&header, NOW, |_| None).map(|_| ()),
+        Err(DeviceAuthError::UnknownDevice)
+    );
+    assert_eq!(
+        precheck_device_request(&header, NOW + MAX_CLOCK_SKEW_SECS + 1, live).map(|_| ()),
+        Err(DeviceAuthError::TimestampExpired)
+    );
+    assert_eq!(
+        precheck_device_request("RD-ED25519 nonsense", NOW, live).map(|_| ()),
+        Err(DeviceAuthError::MalformedHeader)
+    );
+    let nonces = NonceCache::new();
+    let checked = precheck_device_request(&header, NOW, live).expect("precheck passes");
+    assert_eq!(
+        checked.verify("GET", "/api/config?x=1", b"", &nonces),
+        Ok(id.to_owned())
+    );
+}
+
+#[test]
+fn the_query_string_is_part_of_what_a_device_signs() {
+    let key = key(10);
+    let id = "dev_0123456789abcdef0aaa";
+    let header = device_authorization(&key, id, "GET", "/api/files?path=a", b"", NOW, "q1");
+    let live = |wanted: &str| (wanted == id).then(|| key.verifying_key());
+    assert_eq!(
+        verify_device_request(
+            &header,
+            NOW,
+            "GET",
+            "/api/files?path=b",
+            b"",
+            live,
+            &NonceCache::new()
+        ),
+        Err(DeviceAuthError::InvalidSignature)
+    );
+}

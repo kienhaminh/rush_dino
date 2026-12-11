@@ -3,7 +3,7 @@ title: "Architecture"
 ---
 
 RushDino is a single-operator place to chat with a team of bots: the operator talks
-to Main (Dino) or directly to any teammate, and the team carries out the work on the host where the server runs — either the operator's own machine or a self-hosted remote host reached over Tailscale.
+to Main (Dino) or directly to any teammate, and the team carries out the work on the host where the server runs — either the operator's own machine or a self-hosted remote host reached over HTTPS or Tailscale.
 RushDino provides the local environment, tools, and safety boundary so Main and peer bots operate and self-manage autonomously without risking host integrity.
 The core is chat with a team. [Spaces](features/spaces.md) organize files and preserve the team's deliverables on the server host.
 [The glossary](glossary.md) defines the vocabulary; the
@@ -24,7 +24,7 @@ flowchart TD
 
 | Boundary | Owns |
 | --- | --- |
-| Desktop app (`crates/desktop/`) | The only operator surface, a cross-platform GPUI desktop client; connects to a remote RushDino server over Tailscale (via saved server profiles and OS keychain credentials, or `RUSHDINO_URL`, which decides until the operator pairs or picks a remote server in that run) or launches its own `rushdino start --foreground` server when installed locally. A server it launches lives only as long as the desktop process: it holds a lifeline the desktop keeps open and shuts down gracefully once that closes, however the desktop ended (quit, signal, kill or crash). Servers started any other way never watch a lifeline |
+| Desktop app (`crates/desktop/`) | The only operator surface, a cross-platform GPUI desktop client; connects to a remote RushDino server over HTTPS, on its remote port or through Tailscale (via saved server profiles and OS keychain credentials, or `RUSHDINO_URL`, which decides until the operator pairs or picks a remote server in that run) or launches its own `rushdino start --foreground` server when installed locally. A server it launches lives only as long as the desktop process: it holds a lifeline the desktop keeps open and shuts down gracefully once that closes, however the desktop ended (quit, signal, kill or crash). Servers started any other way never watch a lifeline |
 | Server | HTTP/SSE/WebSocket adapters (returning shared structured `code` and `retryable` errors), atomic runtime state, `WorkerSupervisor` background workers, provider resolution, Spaces (named storage or linked folders, one team chat per opened file), platform-decoupled channels, and background timers (idle compaction, Dreaming schedule, retention). A stop request (SIGTERM, SIGINT or a closed lifeline) takes the graceful shutdown path from the moment startup begins, before any port opens |
 | Agent runtime | Turns, unified 4-layer tools with output secret redaction, team messaging, conversation completion, queues, cancellation, Background processes, Memory, Dreaming |
 | Providers | LLM transports, first-content/semantic-idle deadlines, model catalog/tiers and subscription quotas; independent of Auth, with Claude and OpenAI OAuth resolving the pinned connection's current token through `TokenProvider` before each request |
@@ -157,7 +157,7 @@ background work must not slow it.
 - **Building the core does not start background work.** Recovering state and making chat ready is separate from dispatching inbox work and scheduling Dreaming; only the serving entry point starts those.
 - **Spaces own the team's deliverables.** Each Space has a stable ID and either a server-managed storage directory or an existing folder the operator links. Coding and research produce files in the chosen Space, with file kinds and viewers provided by the server and desktop. See [Spaces](features/spaces.md).
 - **The operator talks to Main by default.** Main starts a conversation, routes work and brings teammate results together.
-- **Single-operator runtime, local or self-hosted over Tailscale.** Each install belongs to one operator and keeps its runtime, SQLite store and workspaces on that host (local machine, Linux VPS, or persistent-volume container such as Railway). Remote access goes only over the operator's private Tailscale tailnet, never the public internet and never a shared multi-tenant hosted loop.
+- **Single-operator runtime, local or self-hosted.** Each install belongs to one operator and keeps its runtime, SQLite store and workspaces on that host (local machine, Linux VPS, or persistent-volume container such as Railway). Remote access goes through the server's remote port, which admits only the operator's registered desktops (one-time connect code, a key per desktop, the certificate pinned by the code), or over the operator's private Tailscale tailnet; never a shared multi-tenant hosted loop.
 - **Development data is disposable.** Until a release, tables that no feature uses may be dropped without a compatibility migration.
 
 Why: the operator wants one product that is as quick to talk to as a thin chat client. A module that does not serve that chat makes it slower and harder to reason about. A small core is built and made fast first.
@@ -190,7 +190,7 @@ Not built; [tech-debt.md](tech-debt.md) lists each gap. A built item is decided 
 
 #### Not adopted
 
-- **A shared multi-tenant hosted agent loop or public cloud API,** and with it starting a machine early to hide its boot time. RushDino stays single-operator and self-hosted (local or private Tailscale server); multi-tenant hosted runtimes are what it rejects.
+- **A shared multi-tenant hosted agent loop or public cloud API,** and with it starting a machine early to hide its boot time. RushDino stays single-operator and self-hosted (on the operator's machine or their own server); multi-tenant hosted runtimes are what it rejects.
 - **A client-side send journal for offline use.** The desktop app and the server share a machine or a private tailnet; a send that fails is shown as failed.
 - **Parsing shell commands to decide approval,** which would add a parser dependency, and **a per-action permission ladder**.
 - **Switching providers when one fails.** A failed call is not retried on another provider, and a pinned or custom profile fails rather than switching accounts. The only fallback is the documented order among the operator's own official accounts when resolving the default.

@@ -56,6 +56,14 @@ pub struct PairRequestEntry {
     pub expires_in_secs: u64,
 }
 
+/// An address the server's remote port shut out after too many failed signatures.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BlockedAddress {
+    pub address: String,
+    pub retry_after_secs: u64,
+}
+
 pub struct NewConnectCode {
     pub code: String,
     pub made_at: Instant,
@@ -67,6 +75,7 @@ pub struct NewConnectCode {
 pub struct DevicesState {
     pub list: Option<Result<Vec<DeviceEntry>, String>>,
     pub requests: Vec<PairRequestEntry>,
+    pub blocked: Vec<BlockedAddress>,
     pub loading: bool,
     pub busy: bool,
     pub feedback: Option<(String, bool)>,
@@ -92,6 +101,14 @@ pub fn parse_devices(value: &Value) -> Result<Vec<DeviceEntry>, String> {
     // This desktop first, revoked ones last, otherwise the server's order (oldest first).
     devices.sort_by_key(|d| (!d.current, d.revoked_at.is_some()));
     Ok(devices)
+}
+
+pub fn parse_blocked(value: &Value) -> Vec<BlockedAddress> {
+    value
+        .get("blockedAddresses")
+        .cloned()
+        .and_then(|list| serde_json::from_value(list).ok())
+        .unwrap_or_default()
 }
 
 pub fn parse_pair_requests(value: &Value) -> Vec<PairRequestEntry> {
@@ -143,6 +160,7 @@ impl SettingsView {
             },
             |view, (devices, requests), _| {
                 view.devices.loading = false;
+                view.devices.blocked = devices.as_ref().map(parse_blocked).unwrap_or_default();
                 view.devices.list = Some(
                     devices
                         .map_err(|err| err.message)
@@ -234,10 +252,12 @@ impl SettingsView {
                         .get("token")
                         .and_then(Value::as_str)
                         .ok_or_else(|| "The server sent no code.".to_owned())?;
+                    let (url, cert_sha256) = code_address(&base_url, &value);
                     Ok(NewConnectCode {
                         code: ConnectCode {
-                            url: Some(base_url),
+                            url,
                             token: token.to_owned(),
+                            cert_sha256,
                         }
                         .encode(),
                         made_at: Instant::now(),
@@ -360,6 +380,9 @@ pub fn render_devices_section(
         root = root.child(render_requests(view, rush, cx));
     }
     root = root.child(render_device_list(view, rush, cx));
+    if !view.devices.blocked.is_empty() {
+        root = root.child(render_blocked(&view.devices.blocked, rush));
+    }
     root = root.child(render_add_device(view, rush, cx));
     root.into_any_element()
 }
@@ -563,6 +586,30 @@ fn render_device_row(
     settings_row(label, status, detail, trailing, rush).into_any_element()
 }
 
+fn render_blocked(blocked: &[BlockedAddress], rush: &RushTheme) -> AnyElement {
+    let rows = blocked.iter().map(|blocked| {
+        settings_row(
+            blocked.address.clone(),
+            None,
+            Some(format!(
+                "{} min left",
+                blocked.retry_after_secs.div_ceil(60)
+            )),
+            Vec::<AnyElement>::new(),
+            rush,
+        )
+        .into_any_element()
+    });
+    settings_group(
+        Some("Shut out for now"),
+        None,
+        Some("An address that fails to sign in 20 times in 5 minutes waits 15 minutes."),
+        rows.collect::<Vec<_>>(),
+        rush,
+    )
+    .into_any_element()
+}
+
 fn render_add_device(
     view: &SettingsView,
     rush: &RushTheme,
@@ -637,6 +684,25 @@ fn render_add_device(
     settings_group(Some("Add a computer"), None, None, [row], rush).into_any_element()
 }
 
+/// The address another computer uses, and the certificate pin that goes with it: the address
+/// this desktop reaches the server at (with the pin it holds it to), unless that is this
+/// computer's own; then the server's remote port as the server reports it; else none, and the
+/// other desktop asks for the address.
+pub(crate) fn code_address(base_url: &str, made: &Value) -> (Option<String>, Option<String>) {
+    if !crate::client::profiles::is_loopback_url(base_url) {
+        return (
+            Some(base_url.to_owned()),
+            crate::client::tls::pin_for(base_url),
+        );
+    }
+    let remote = made.get("url").and_then(Value::as_str).map(str::to_owned);
+    let pin = remote
+        .as_ref()
+        .and(made.get("certSha256").and_then(Value::as_str))
+        .map(str::to_owned);
+    (remote, pin)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -652,6 +718,17 @@ mod tests {
         let ids: Vec<&str> = devices.iter().map(|d| d.id.as_str()).collect();
         assert_eq!(ids, ["dev_c", "dev_b", "dev_a"]);
         assert!(parse_devices(&json!({})).is_err());
+        assert!(parse_blocked(&value).is_empty());
+        let blocked = json!({ "devices": [], "blockedAddresses": [
+            { "address": "203.0.113.9", "retryAfterSecs": 700 }
+        ]});
+        assert_eq!(
+            parse_blocked(&blocked),
+            [BlockedAddress {
+                address: "203.0.113.9".to_owned(),
+                retry_after_secs: 700
+            }]
+        );
 
         let requests = parse_pair_requests(&json!({ "requests": [
             { "requestId": "r1", "code": "ABC-234", "deviceName": "New Mac", "expiresInSecs": 290 }

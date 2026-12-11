@@ -66,12 +66,24 @@ const DENYLISTED: &[&str] = &[
     "burpcollaborator.net",
 ];
 
+/// The public host of this server's remote port, once it is known. A bot that connects to it
+/// reaches the server from outside, as a desktop would, so it counts as a private address.
+static OWN_HOST: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+/// Records this server's public host for [`classify`]; the first call wins.
+pub(crate) fn set_own_host(host: &str) {
+    let _ = OWN_HOST.set(normalize(host));
+}
+
 /// Labels `host`, which resolved to `addresses`. A denylisted name wins over a private address,
-/// and a private address over a known name.
+/// and a private address (or this server's own public host) over a known name.
 pub(crate) fn classify(host: &str, addresses: &[IpAddr]) -> Verdict {
     let host = normalize(host);
     if matches_any(&host, DENYLISTED) {
         return Verdict::Denylisted;
+    }
+    if is_own_host(&host, OWN_HOST.get().map(String::as_str)) {
+        return Verdict::Private;
     }
     let literal = host.parse::<IpAddr>().ok();
     if literal
@@ -94,6 +106,10 @@ pub(crate) fn normalize(host: &str) -> String {
         .trim_end_matches(']')
         .trim_end_matches('.')
         .to_ascii_lowercase()
+}
+
+fn is_own_host(host: &str, own: Option<&str>) -> bool {
+    own.is_some_and(|own| !own.is_empty() && host == own)
 }
 
 fn matches_any(host: &str, list: &[&str]) -> bool {

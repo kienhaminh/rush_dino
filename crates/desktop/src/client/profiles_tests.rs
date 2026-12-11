@@ -42,17 +42,21 @@ fn saved_servers_round_trip_deduplicates_remote_and_reuses_local() {
     let first = servers.upsert_remote(
         "My Railway".to_owned(),
         "https://rushdino.tail.ts.net".to_owned(),
+        None,
     );
     assert_eq!(
         servers.active_profile_id.as_deref(),
         Some(first.id.as_str())
     );
 
+    let pin = "WNKUWbITCi4VElLUCLlebaxCTFZAYuuRHMdkQMuSbKA".to_owned();
     let updated = servers.upsert_remote(
         "Railway Prod".to_owned(),
         "https://rushdino.tail.ts.net".to_owned(),
+        Some(pin.clone()),
     );
     assert_eq!(updated.id, first.id);
+    assert_eq!(updated.cert_sha256.as_deref(), Some(pin.as_str()));
     assert_eq!(servers.profiles.len(), 1);
 
     let local = servers.ensure_local();

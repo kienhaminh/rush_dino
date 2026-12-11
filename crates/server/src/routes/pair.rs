@@ -143,6 +143,8 @@ pub async fn complete(
             })?;
             let device = state.devices.register(&device_name, &key).await?;
             tracing::info!(device_id = %device.id, device_name = %device.name, "desktop pairing completed");
+            crate::devices::record_device(&state.pool(), "device_registered", &device, "pairing")
+                .await;
             Ok((
                 StatusCode::OK,
                 Json(json!({

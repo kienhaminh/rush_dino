@@ -1,12 +1,13 @@
 //! `rushdino doctor --remote`: checks, run on the server machine itself, that a desktop on
-//! another computer can reach this server and that bots run under the shell guard.
+//! another computer can reach this server (its remote port, or Tailscale) and that bots run
+//! under the shell guard.
 
-use std::{process::Command, time::Duration};
+use std::{path::Path, process::Command, time::Duration};
 
 use colored::Colorize;
 use serde_json::{json, Value};
 
-use rushdino_common::AppConfig;
+use rushdino_common::{config::RemoteMode, AppConfig};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Status {
@@ -49,10 +50,25 @@ impl Check {
     }
 }
 
-/// Every remote-access check, in the order a person fixes them.
-pub async fn checks(config: &AppConfig) -> Vec<Check> {
+/// Every remote-access check, in the order a person fixes them. `home` holds the certificate
+/// the remote port makes.
+pub async fn checks(config: &AppConfig, home: &Path) -> Vec<Check> {
     let mut checks = Vec::new();
-    let tailnet = tailscale_checks(config.port, &mut checks);
+    let remote_port = config.remote.mode != RemoteMode::Off;
+    if remote_port {
+        remote_port_checks(config, home, &mut checks).await;
+    } else {
+        checks.push(
+            Check::new(
+                "Remote port",
+                Status::Skip,
+                "off: desktops on other computers need Tailscale",
+            )
+            .fix("rushdino init --remote opens it, then restart the server"),
+        );
+    }
+    // With the remote port Tailscale is optional; without it, it is the way in.
+    let tailnet = tailscale_checks(config.port, !remote_port, &mut checks);
     if let Some(name) = tailnet {
         checks.push(tailnet_https(&name).await);
     }
@@ -62,19 +78,155 @@ pub async fn checks(config: &AppConfig) -> Vec<Check> {
     checks
 }
 
-/// Tailscale up, the Serve rule on HTTPS 443 pointing at the API, and no Funnel. Returns the
-/// machine's tailnet name when Serve is set up.
-fn tailscale_checks(port: u16, checks: &mut Vec<Check>) -> Option<String> {
-    let status =
-        match run_json("tailscale", &["status", "--json", "--peers=false"]) {
-            Ok(status) => status,
-            Err(error) => {
-                checks.push(Check::new("Tailscale", Status::Fail, error).fix(
-                    "install Tailscale (https://tailscale.com/download) and run `tailscale up`",
-                ));
-                return None;
-            }
+/// The remote port answers on this machine with the certificate desktops pin, and at the
+/// address connect codes carry.
+async fn remote_port_checks(config: &AppConfig, home: &Path, checks: &mut Vec<Check>) {
+    let remote = &config.remote;
+    let tls = remote.mode == RemoteMode::Tls;
+    let host = match remote.host.parse::<std::net::IpAddr>() {
+        Ok(ip) if ip.is_unspecified() => "127.0.0.1".to_owned(),
+        Ok(std::net::IpAddr::V6(ip)) => format!("[{ip}]"),
+        _ => remote.host.clone(),
+    };
+    let scheme = if tls { "https" } else { "http" };
+    let local = format!("{scheme}://{host}:{}/healthz", remote.port);
+    // The pin of the certificate the server made; an operator's own certificate is not pinned.
+    let made_pin = (tls && remote.tls_cert.is_none())
+        .then(|| std::fs::read(home.join("tls/server-cert.pem")).ok())
+        .flatten()
+        .and_then(|pem| rushdino_security::tls_pin::pem_certificate_pin(&pem));
+    match fetch_health(&local, tls).await {
+        Ok(served) if made_pin.is_some() && served != made_pin => checks.push(
+            Check::new(
+                "Remote port",
+                Status::Fail,
+                format!(
+                    "{local} serves another certificate than {}",
+                    home.join("tls/server-cert.pem").display()
+                ),
+            )
+            .fix("restart the server (rushdino restart)"),
+        ),
+        Ok(_) => checks.push(Check::new(
+            "Remote port",
+            Status::Ok,
+            match &made_pin {
+                Some(pin) => format!(
+                    "{} on port {}, certificate {pin}",
+                    remote.mode.as_str(),
+                    remote.port
+                ),
+                None => format!("{} on port {}", remote.mode.as_str(), remote.port),
+            },
+        )),
+        Err(error) => checks.push(
+            Check::new(
+                "Remote port",
+                Status::Fail,
+                format!("{local} does not answer: {error}"),
+            )
+            .fix("start the server (rushdino start); after `rushdino init --remote` restart it"),
+        ),
+    }
+
+    let public = remote
+        .public_url
+        .clone()
+        .filter(|url| !url.trim().is_empty())
+        .or_else(|| {
+            std::env::var("RAILWAY_PUBLIC_DOMAIN")
+                .ok()
+                .filter(|domain| !domain.trim().is_empty())
+                .map(|domain| format!("https://{}", domain.trim()))
+        });
+    let Some(public) = public else {
+        let status = if tls { Status::Ok } else { Status::Warn };
+        let detail = if tls {
+            "connect codes carry this machine's own address"
+        } else {
+            "unknown: connect codes leave it out and desktops ask for it"
         };
+        checks.push(Check::new("Remote address", status, detail).fix(format!(
+            "set it with rushdino init --remote --url https://<address>:{}",
+            remote.port
+        )));
+        return;
+    };
+    let url = format!("{}/healthz", public.trim_end_matches('/'));
+    // An edge proxy serves a certificate a public CA signed; checked as a desktop checks it.
+    match fetch_health(&url, made_pin.is_some()).await {
+        Ok(served) if made_pin.is_some() && served != made_pin => checks.push(
+            Check::new(
+                "Remote address",
+                Status::Fail,
+                format!("{public} serves another certificate than the remote port"),
+            )
+            .fix("point the address at this machine's remote port, without a proxy in front"),
+        ),
+        Ok(_) => checks.push(Check::new(
+            "Remote address",
+            Status::Ok,
+            format!("{public} answers"),
+        )),
+        // A router often does not loop a machine's own public address back to it.
+        Err(error) => checks.push(
+            Check::new(
+                "Remote address",
+                Status::Warn,
+                format!("{public} is not reachable from this machine: {error}"),
+            )
+            .fix(format!(
+                "open TCP {} in the firewall and the router, then try the address from another computer",
+                remote.port
+            )),
+        ),
+    }
+}
+
+/// `GET` a health check; with `own_certificate` any certificate is taken and its pin returned.
+async fn fetch_health(url: &str, own_certificate: bool) -> Result<Option<String>, String> {
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(8))
+        .danger_accept_invalid_certs(own_certificate)
+        .tls_info(own_certificate)
+        .build()
+        .map_err(|error| error.to_string())?;
+    let response = client
+        .get(url)
+        .send()
+        .await
+        .map_err(|error| error.to_string())?;
+    if !response.status().is_success() {
+        return Err(format!("HTTP {}", response.status().as_u16()));
+    }
+    Ok(response
+        .extensions()
+        .get::<reqwest::tls::TlsInfo>()
+        .and_then(|info| info.peer_certificate())
+        .and_then(rushdino_security::tls_pin::certificate_pin))
+}
+
+/// Tailscale up, the Serve rule on HTTPS 443 pointing at the API, and no Funnel. Returns the
+/// machine's tailnet name when Serve is set up. When it is not `required`, a machine without
+/// Tailscale skips it.
+fn tailscale_checks(port: u16, required: bool, checks: &mut Vec<Check>) -> Option<String> {
+    let status = match run_json("tailscale", &["status", "--json", "--peers=false"]) {
+        Ok(status) => status,
+        Err(error) if !required => {
+            checks.push(Check::new(
+                "Tailscale",
+                Status::Skip,
+                format!("not used ({error}); desktops use the remote port"),
+            ));
+            return None;
+        }
+        Err(error) => {
+            checks.push(Check::new("Tailscale", Status::Fail, error).fix(
+                    "install Tailscale (https://tailscale.com/download) and run `tailscale up`, or open the remote port with `rushdino init --remote`",
+                ));
+            return None;
+        }
+    };
     let state = status["BackendState"].as_str().unwrap_or("unknown");
     if state != "Running" {
         checks.push(
