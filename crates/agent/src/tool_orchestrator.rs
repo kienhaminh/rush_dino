@@ -332,6 +332,13 @@ async fn run_guarded(
     if let Some(redactor) = redactor {
         output = redactor.redact(&output);
     }
+    if !is_error && tool.returns_outside_content(&invocation.arguments) {
+        invocation
+            .context
+            .source_reads
+            .record_outside(&invocation.tool_name);
+        output = rushdino_security::spotlight::wrap(&invocation.tool_name, &output);
+    }
 
     tracing::info!(
         tool = %invocation.tool_name,

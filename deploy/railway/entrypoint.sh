@@ -9,10 +9,23 @@ RUSHDINO_PORT="${RUSHDINO_PORT:-28847}"
 TS_HOSTNAME="${TS_HOSTNAME:-rushdino}"
 export RUSHDINO_SERVER_NAME="${RUSHDINO_SERVER_NAME:-${TS_HOSTNAME}}"
 
+# The server and every bot command run as this unprivileged user; this script stays root only
+# to run tailscaled. A volume from an image that ran everything as root is handed over once.
+SERVER_USER="rushdino"
+AS_SERVER_USER=()
 mkdir -p "${RUSHDINO_HOME}" "${HOME}"
+if id "${SERVER_USER}" >/dev/null 2>&1; then
+  AS_SERVER_USER=(setpriv --reuid="${SERVER_USER}" --regid="${SERVER_USER}" --init-groups
+    --inh-caps=-all --bounding-set=-all --)
+  for dir in "${RUSHDINO_HOME}" "${HOME}"; do
+    if [ "$(stat -c %U "${dir}")" != "${SERVER_USER}" ]; then
+      chown -R "${SERVER_USER}:${SERVER_USER}" "${dir}"
+    fi
+  done
+fi
 
 # Idempotent home & api_secret bootstrap (never prints credentials).
-/usr/local/bin/rushdino init >/dev/null
+"${AS_SERVER_USER[@]}" /usr/local/bin/rushdino init >/dev/null
 
 ts_backend_state() {
   /usr/local/bin/tailscale --socket="${TAILSCALE_SOCKET}" status --json 2>/dev/null \
@@ -31,6 +44,9 @@ cleanup() {
 case "${TAILSCALE_ENABLED}" in
   true|1)
     mkdir -p "${TAILSCALE_STATE_DIR}" /var/run/tailscale
+    # The node key stays root's: no bot command can read it or join another tailnet with it.
+    chown root:root "${TAILSCALE_STATE_DIR}"
+    chmod 700 "${TAILSCALE_STATE_DIR}"
     trap cleanup EXIT INT TERM
 
     /usr/local/bin/tailscaled \
@@ -140,15 +156,15 @@ case "${TAILSCALE_ENABLED}" in
 esac
 
 if [ -n "${LITESTREAM_REPLICA_URL:-}" ]; then
-  /usr/local/bin/litestream restore \
+  "${AS_SERVER_USER[@]}" /usr/local/bin/litestream restore \
     -if-db-not-exists \
     -if-replica-exists \
     -o "${RUSHDINO_HOME}/data.db" \
     "${LITESTREAM_REPLICA_URL}"
-  exec /usr/local/bin/litestream replicate \
+  exec "${AS_SERVER_USER[@]}" /usr/local/bin/litestream replicate \
     -exec "/usr/local/bin/rushdino start --foreground" \
     "${RUSHDINO_HOME}/data.db" \
     "${LITESTREAM_REPLICA_URL}"
 fi
 
-exec /usr/local/bin/rushdino start --foreground
+exec "${AS_SERVER_USER[@]}" /usr/local/bin/rushdino start --foreground

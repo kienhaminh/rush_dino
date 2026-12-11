@@ -200,7 +200,16 @@ pub(crate) async fn remove(state: &AppState, name: &str) -> Result<()> {
     if let Some(grant) = take_grant(state, name).await? {
         revoke_in_background(state, name, grant);
     }
+    state.mcp_manager.forget_pins(name).await;
     Ok(())
+}
+
+/// The operator has looked at the tools of connector `name` that changed (see
+/// `crate::mcp_manager::McpServerStatus::tools_changed`).
+pub(crate) async fn mark_tools_reviewed(state: &AppState, name: &str) -> Result<McpServerStatus> {
+    status_of(state, name)?;
+    state.mcp_manager.mark_tools_reviewed(name).await?;
+    status_of(state, name)
 }
 
 /// The OAuth client the operator registered at a connector's authorization server.

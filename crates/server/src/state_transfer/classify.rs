@@ -9,7 +9,7 @@ pub(crate) enum TableClass {
     /// Diagnostics a bundle may leave out to stay small ("Skip traces and logs").
     Trace,
     /// Belongs to the server, not to its data: the receiving server keeps its own rows and the
-    /// bundle carries none (paired desktops, connect codes).
+    /// bundle carries none (paired desktops, connect codes, its security log).
     ServerIdentity,
     /// Live work of this process or caches of this machine (processes by pid, shells, leases,
     /// file read hashes): the bundle carries none.
@@ -89,10 +89,14 @@ pub(crate) const TABLES: &[(&str, TableClass)] = &[
     ("dream_skill_proposals", TableClass::Carry),
     ("dream_skill_skipped_observations", TableClass::Carry),
     ("durable_shells", TableClass::RuntimeOnly),
+    // What this machine's network proxy saw: another server learns its own.
+    ("egress_hosts", TableClass::ServerIdentity),
     ("epoch_retention_state", TableClass::Carry),
     ("event_trigger_deliveries", TableClass::Carry),
     ("event_trigger_receipts", TableClass::Carry),
     ("agent_loop_occurrences", TableClass::Carry),
+    // What this server saw of its connectors' tools: another server pins its own listing.
+    ("mcp_tool_pins", TableClass::ServerIdentity),
     ("peer_inbox_runs", TableClass::Carry),
     ("heartbeat_settings", TableClass::Carry),
     ("heartbeat_goals", TableClass::Carry),
@@ -123,6 +127,9 @@ pub(crate) const TABLES: &[(&str, TableClass)] = &[
     ("runtime_run_command_admissions", TableClass::RuntimeOnly),
     ("runtime_run_events", TableClass::Trace),
     ("runtime_runs", TableClass::Carry),
+    // Each server keeps its own append-only security log and what its watcher last saw.
+    ("security_log", TableClass::ServerIdentity),
+    ("security_watch_state", TableClass::ServerIdentity),
     ("service_usage", TableClass::Carry),
     ("shell_inflight", TableClass::RuntimeOnly),
     ("shell_reviews", TableClass::Carry),

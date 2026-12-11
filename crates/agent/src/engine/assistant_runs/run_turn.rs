@@ -185,7 +185,7 @@ impl AgentEngine {
         };
         let mut tool_context = ToolExecutionContext {
             operator_messages: Arc::new(std::sync::RwLock::new(operator_messages)),
-            source_reads: Default::default(),
+            source_reads: crate::source_reads::SourceReads::for_run(&run_id),
             tool_call_id: None,
             action_request: matches!(origin, AdmissionOrigin::DirectOperator)
                 .then(|| Arc::from(user_input)),

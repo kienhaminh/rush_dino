@@ -3,6 +3,7 @@
 use rushdino_workspace_hack as _;
 
 pub mod auth_hmac;
+pub mod bot_env;
 pub mod confinement;
 pub mod device_auth;
 pub mod glob;
@@ -12,6 +13,7 @@ pub mod landlock_guard;
 pub mod pairing;
 pub mod rate_limit;
 pub mod shell_guard;
+pub mod spotlight;
 pub mod taint;
 pub mod validation;
 

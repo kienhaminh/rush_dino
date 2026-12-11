@@ -45,6 +45,8 @@ enum Command {
     ConnectCode(commands::devices::ConnectCodeArgs),
     /// List, rename or revoke the desktops connected to this server
     Devices(commands::devices::DevicesArgs),
+    /// Read the security log and the network hosts bots reached
+    Security(commands::security::SecurityArgs),
     /// Move this server's whole state to another server: export, import, undo
     State(commands::state::StateArgs),
     /// Install a newer release
@@ -242,6 +244,7 @@ async fn run(api_secret: Option<String>, parent_lifeline: bool) -> Result<()> {
         Command::Pair(args) => commands::pair::run(args).await,
         Command::ConnectCode(args) => commands::devices::connect_code(args).await,
         Command::Devices(args) => commands::devices::run(args).await,
+        Command::Security(args) => commands::security::run(args).await,
         Command::State(args) => commands::state::run(args).await,
         Command::Updates(args) => commands::updates::run(args).await,
         Command::Upgrade { beta, version } => commands::upgrade::run(beta, version).await,

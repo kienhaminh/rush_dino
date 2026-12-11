@@ -30,7 +30,7 @@ fn home() -> (tempfile::TempDir, PathBuf) {
 #[test]
 fn the_plan_splits_the_way_to_the_home_and_leaves_out_its_private_state() {
     let (_dir, home) = home();
-    let rules = plan(&home).unwrap();
+    let rules = plan(&home, None).unwrap();
     let grant = |path: &Path| rules.iter().find(|(p, _)| p == path).map(|(_, g)| *g);
     for ancestor in home.ancestors() {
         assert_eq!(
@@ -57,12 +57,16 @@ fn the_plan_splits_the_way_to_the_home_and_leaves_out_its_private_state() {
     assert_eq!(grant(&home.join("work")), Some(Grant::Full));
     let sibling = home.parent().unwrap().join("elsewhere");
     assert_eq!(grant(&sibling), Some(Grant::Full));
-    assert!(plan(Path::new("/")).is_err());
-    assert!(plan(&home.join("missing")).is_err());
+    assert!(plan(Path::new("/"), None).is_err());
+    assert!(plan(&home.join("missing"), None).is_err());
 }
 
 fn run(home: &Path, script: &str) -> (bool, String) {
-    let ruleset = ruleset(home).expect("ruleset");
+    run_with(home, None, script)
+}
+
+fn run_with(home: &Path, user_home: Option<&Path>, script: &str) -> (bool, String) {
+    let ruleset = ruleset(home, user_home).expect("ruleset");
     let mut command = Command::new("/bin/sh");
     command.args(["-c", script]).current_dir(home);
     // SAFETY: `restrict_self` makes only async-signal-safe system calls.
@@ -124,6 +128,87 @@ fn a_guarded_shell_keeps_the_private_state_out_of_reach() {
     ];
     for script in allowed {
         let (ok, shown) = run(&home, script);
+        assert!(ok, "`{script}` must run: {shown}");
+    }
+}
+
+/// An operator home with credential stores, and a runtime home inside it.
+fn operator_home() -> (tempfile::TempDir, PathBuf, PathBuf) {
+    let dir = tempfile::tempdir().unwrap();
+    let user = dir.path().canonicalize().unwrap();
+    let write = |path: &str, text: &str| {
+        let path = user.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    write(".aws/credentials", "AWS_MARKER");
+    write(".gnupg/private-keys-v1.d/key", "GPG_MARKER");
+    write(".config/chromium/Default/Cookies", "COOKIE_MARKER");
+    write(".config/git/config", "[user]\nname = kim\n");
+    write(
+        ".docker/config.json",
+        r#"{"auths":{"ghcr.io":{"auth":"DOCKER_MARKER"}}}"#,
+    );
+    write(".ssh/known_hosts", "github.com ssh-ed25519 AAAA");
+    write("notes.txt", "notes");
+    let home = user.join(".rushdino");
+    std::fs::create_dir_all(home.join("work")).unwrap();
+    (dir, user, home)
+}
+
+#[test]
+fn the_plan_leaves_out_the_operators_credential_stores() {
+    let (_dir, user, home) = operator_home();
+    let rules = plan(&home, Some(&user)).unwrap();
+    let grant = |path: &Path| rules.iter().find(|(p, _)| p == path).map(|(_, g)| *g);
+    for closed in [".aws", ".gnupg", ".config/chromium", ".docker/config.json"] {
+        assert_eq!(grant(&user.join(closed)), None, "{closed} must get no rule");
+    }
+    for split in [".config", ".docker"] {
+        assert_eq!(grant(&user.join(split)), None, "{split} must be split");
+    }
+    assert_eq!(grant(&user.join(".config/git")), Some(Grant::Full));
+    assert_eq!(grant(&user.join(".ssh")), Some(Grant::Full));
+    assert_eq!(grant(&user.join("notes.txt")), Some(Grant::Full));
+    // Docker's settings stay open while a credential helper keeps the passwords.
+    std::fs::write(
+        user.join(".docker/config.json"),
+        r#"{"auths":{"ghcr.io":{}},"credsStore":"desktop"}"#,
+    )
+    .unwrap();
+    let rules = plan(&home, Some(&user)).unwrap();
+    assert!(rules
+        .iter()
+        .any(|(path, grant)| path == &user.join(".docker") && *grant == Grant::Full));
+}
+
+// Failure cases: a bot shell reads cloud keys, signing keys, a browser profile or Docker's
+// stored registry login; or the guard stops it reading the rest of the operator's home.
+#[test]
+fn a_guarded_shell_cannot_open_the_operators_credential_stores() {
+    if !available() {
+        eprintln!("Landlock is unavailable here; skipping");
+        return;
+    }
+    let (_dir, user, home) = operator_home();
+    for script in [
+        "cat ../.aws/credentials",
+        "cat ../.gnupg/private-keys-v1.d/key",
+        "cat ../.config/chromium/Default/Cookies",
+        "cat ../.docker/config.json",
+        "echo planted > ../.aws/config",
+    ] {
+        let (ok, shown) = run_with(&home, Some(&user), script);
+        assert!(!ok, "`{script}` must be refused: {shown}");
+        assert!(!shown.contains("_MARKER"), "`{script}` leaked: {shown}");
+    }
+    for script in [
+        "cat ../.config/git/config",
+        "cat ../.ssh/known_hosts",
+        "cat ../notes.txt",
+        "echo made > work/made.txt",
+    ] {
+        let (ok, shown) = run_with(&home, Some(&user), script);
         assert!(ok, "`{script}` must run: {shown}");
     }
 }
