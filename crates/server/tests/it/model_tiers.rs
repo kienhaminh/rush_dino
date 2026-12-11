@@ -67,12 +67,18 @@ fn reply(content: &str, tool: Option<(&str, &str)>) -> String {
 
 async fn completions(State(mock): State<Mock>, Json(body): Json<Value>) -> String {
     let messages = body["messages"].as_array().cloned().unwrap_or_default();
-    let last = messages.last().cloned().unwrap_or_default();
+    let last = messages
+        .iter()
+        .rev()
+        .find(|message| !support::is_runtime_context(message))
+        .cloned()
+        .unwrap_or_default();
     let last_text = text_of(&last);
     let last_text = support::tool_llm::strip_sent_header(&last_text);
     let (label, reply_body) = if last["role"] == "tool" {
         ("operator", reply("Done.", None))
-    } else if last_text.starts_with(INBOX_INTRO) || last_text == ASSIGNED_WORK {
+    } else if last_text.starts_with(INBOX_INTRO) || last_text.lines().next() == Some(ASSIGNED_WORK)
+    {
         ("inbox", reply("ack", None))
     } else if last_text.starts_with("call ") {
         let (tool, args) =
@@ -169,6 +175,12 @@ async fn an_agents_tier_decides_the_model_of_its_turns() {
         evidence.insert(format!("message_agent:{agent}"), body["model"].clone());
     }
 
+    // Exercise a real assignment while the dispatcher also includes the bot's board.
+    api.post(
+        "/api/tasks",
+        json!({"title": "Prepare next mailing", "assignedAgent": "mailer"}),
+    )
+    .await;
     let before = mock.bodies("inbox").len();
     api.post(
         "/api/agents/mailer/assign",
