@@ -59,6 +59,8 @@ pub struct AppState {
     pub(crate) update_check_lock: Arc<tokio::sync::Mutex<()>>,
     /// The proxy bots' commands connect through; it records where they go.
     pub(crate) egress: Arc<crate::egress::EgressProxy>,
+    /// The remote port: its mode, certificate pin and the addresses it has shut out.
+    pub(crate) remote: Arc<crate::remote::Remote>,
 }
 
 /// The application composes the chat runtime with its owners.
@@ -73,6 +75,7 @@ pub(crate) struct AppStateConfig {
     pub mcp_manager: Arc<McpManager>,
     pub devices: Arc<crate::devices::DeviceRegistry>,
     pub egress: Arc<crate::egress::EgressProxy>,
+    pub remote: Arc<crate::remote::Remote>,
 }
 
 impl AppState {
@@ -117,6 +120,7 @@ impl AppState {
             cli_setup: Arc::default(),
             update_check_lock: Arc::new(tokio::sync::Mutex::new(())),
             egress: cfg.egress,
+            remote: cfg.remote,
         }
     }
 

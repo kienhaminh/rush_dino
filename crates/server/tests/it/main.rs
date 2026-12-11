@@ -74,6 +74,7 @@ mod provider_errors;
 mod provider_routes;
 mod provider_secrets;
 mod reasoning_persistence;
+mod remote_port;
 mod reply_surface;
 mod roster_and_loops;
 mod run_overrides;

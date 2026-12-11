@@ -28,6 +28,7 @@ use tokio::{net::TcpListener, sync::Mutex};
 use tokio_util::sync::CancellationToken;
 
 pub use recorder::list;
+pub(crate) use verdict::set_own_host;
 
 /// How often counted connections are written.
 const FLUSH_EVERY: Duration = Duration::from_secs(30);

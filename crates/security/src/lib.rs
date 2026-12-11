@@ -15,6 +15,7 @@ pub mod rate_limit;
 pub mod shell_guard;
 pub mod spotlight;
 pub mod taint;
+pub mod tls_pin;
 pub mod validation;
 
 pub use guardrail::secret_redactor::SecretRedactor;

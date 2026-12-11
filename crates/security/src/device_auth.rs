@@ -111,7 +111,7 @@ pub fn device_authorization(
 }
 
 /// Verifies a device-signed request; `key_of` returns the key of a live (not revoked) device.
-/// Returns the device id.
+/// `path` is the request target as sent: path and query string. Returns the device id.
 pub fn verify_device_request(
     header_value: &str,
     now_unix: u64,
@@ -121,30 +121,63 @@ pub fn verify_device_request(
     key_of: impl FnOnce(&str) -> Option<VerifyingKey>,
     nonce_cache: &NonceCache,
 ) -> Result<String, DeviceAuthError> {
+    let checked = precheck_device_request(header_value, now_unix, key_of)?;
+    checked.verify(method, path, body, nonce_cache)
+}
+
+/// A device header whose shape, time and device passed: what is left needs the body.
+#[derive(Debug)]
+pub struct CheckedDeviceHeader {
+    token: DeviceToken,
+    key: VerifyingKey,
+}
+
+/// The checks that need no body: the header parses, its time is within the window and it names
+/// a live device. A request that fails here is refused before its body is read.
+pub fn precheck_device_request(
+    header_value: &str,
+    now_unix: u64,
+    key_of: impl FnOnce(&str) -> Option<VerifyingKey>,
+) -> Result<CheckedDeviceHeader, DeviceAuthError> {
     let token = parse_device_header(header_value)?;
     let diff = (now_unix as i64 - token.timestamp as i64).unsigned_abs();
     if diff > MAX_CLOCK_SKEW_SECS {
         return Err(DeviceAuthError::TimestampExpired);
     }
     let key = key_of(&token.device_id).ok_or(DeviceAuthError::UnknownDevice)?;
-    let signature = decode_signature(&token.signature).ok_or(DeviceAuthError::InvalidSignature)?;
-    let message = device_canonical_message(
-        &token.device_id,
-        token.timestamp,
-        &token.nonce,
-        method,
-        path,
-        body,
-    );
-    key.verify(message.as_bytes(), &signature)
-        .map_err(|_| DeviceAuthError::InvalidSignature)?;
-    nonce_cache
-        .check_and_insert(&format!("{}:{}", token.device_id, token.nonce))
-        .map_err(|error| match error {
-            crate::auth_hmac::AuthError::ReplayedNonce => DeviceAuthError::ReplayedNonce,
-            _ => DeviceAuthError::NonceCacheFull,
-        })?;
-    Ok(token.device_id)
+    Ok(CheckedDeviceHeader { token, key })
+}
+
+impl CheckedDeviceHeader {
+    /// Checks the signature over the whole request, then spends its nonce. Returns the device id.
+    pub fn verify(
+        self,
+        method: &str,
+        path: &str,
+        body: &[u8],
+        nonce_cache: &NonceCache,
+    ) -> Result<String, DeviceAuthError> {
+        let Self { token, key } = self;
+        let signature =
+            decode_signature(&token.signature).ok_or(DeviceAuthError::InvalidSignature)?;
+        let message = device_canonical_message(
+            &token.device_id,
+            token.timestamp,
+            &token.nonce,
+            method,
+            path,
+            body,
+        );
+        key.verify(message.as_bytes(), &signature)
+            .map_err(|_| DeviceAuthError::InvalidSignature)?;
+        nonce_cache
+            .check_and_insert(&format!("{}:{}", token.device_id, token.nonce))
+            .map_err(|error| match error {
+                crate::auth_hmac::AuthError::ReplayedNonce => DeviceAuthError::ReplayedNonce,
+                _ => DeviceAuthError::NonceCacheFull,
+            })?;
+        Ok(token.device_id)
+    }
 }
 
 /// The message a desktop signs when it registers `public_key` with a connect token, proving it

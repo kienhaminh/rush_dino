@@ -188,6 +188,22 @@ impl ServerServices {
             devices.accept_setup_code(&code).await?;
         }
 
+        // The runtime home is the folder of config.toml; the certificate lives beside it.
+        let home = runtime_state
+            .config_path()
+            .parent()
+            .map(std::path::Path::to_path_buf)
+            .unwrap_or_else(|| config.data_dir.clone());
+        let remote = Arc::new(crate::remote::Remote::prepare(&config.remote, &home)?);
+        if let Some(host) = remote
+            .public_url
+            .as_deref()
+            .and_then(|url| url::Url::parse(url).ok())
+            .and_then(|url| url.host_str().map(str::to_owned))
+        {
+            crate::egress::set_own_host(&host);
+        }
+
         let state = AppState::new(AppStateConfig {
             runtime: runtime_state.clone(),
             operator,
@@ -199,6 +215,7 @@ impl ServerServices {
             mcp_manager: mcp_manager.clone(),
             devices,
             egress,
+            remote,
         });
 
         // Spawn non-critical startup work under the app worker supervisor.

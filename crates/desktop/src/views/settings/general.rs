@@ -38,16 +38,19 @@ fn provider_display_name(raw: &str) -> String {
     }
 }
 
-/// How this desktop reaches a server elsewhere, read from its address.
-pub(crate) fn network_label(api_url: Option<&str>) -> &'static str {
+/// How this desktop reaches a server elsewhere: its tailnet name, or HTTPS at its own address,
+/// `pinned` when the server serves a certificate it made itself (`client::tls`).
+pub(crate) fn network_label(api_url: Option<&str>, pinned: bool) -> &'static str {
     let host = api_url
         .and_then(|url| url.split("://").nth(1))
         .and_then(|rest| rest.split(['/', ':']).next())
         .unwrap_or_default();
     if host.ends_with(".ts.net") {
         "Tailscale"
+    } else if pinned {
+        "HTTPS, pinned certificate"
     } else {
-        "Private network"
+        "HTTPS"
     }
 }
 
@@ -101,7 +104,13 @@ pub fn render_general_section(
             (ServerKind::Remote, false) => Some(format!(
                 "{} · {}",
                 info.name,
-                network_label(info.api_url.as_deref())
+                network_label(
+                    info.api_url.as_deref(),
+                    info.api_url
+                        .as_deref()
+                        .and_then(crate::client::tls::pin_for)
+                        .is_some()
+                )
             )),
             (ServerKind::Local, true) => Some(format!("{} · Local (env)", info.name)),
             (ServerKind::Local, false) => Some(format!("{} · Local", info.name)),

@@ -1983,6 +1983,7 @@ fn setup_server_connect(state: &mut AppState) {
                 kind: ServerKind::Remote,
                 api_url: Some("https://rushdino-cloud.tailnet.ts.net".to_owned()),
                 last_connected_at: None,
+                cert_sha256: None,
             },
             ServerProfile {
                 id: "local".to_owned(),
@@ -1990,6 +1991,7 @@ fn setup_server_connect(state: &mut AppState) {
                 kind: ServerKind::Local,
                 api_url: None,
                 last_connected_at: None,
+                cert_sha256: None,
             },
         ],
     };
@@ -2243,6 +2245,7 @@ fn move_servers(state: &mut AppState) -> Vec<TransferServer> {
                 kind: ServerKind::Local,
                 api_url: None,
                 last_connected_at: None,
+                cert_sha256: None,
             },
             ServerProfile {
                 id: "remote-1".to_owned(),
@@ -2250,6 +2253,7 @@ fn move_servers(state: &mut AppState) -> Vec<TransferServer> {
                 kind: ServerKind::Remote,
                 api_url: Some("https://rushdino-cloud.tailnet.ts.net".to_owned()),
                 last_connected_at: None,
+                cert_sha256: None,
             },
         ],
     };
@@ -2995,8 +2999,8 @@ fn setup_settings_general_devmode_end(state: &mut AppState) {
     }));
 }
 
-/// Settings › Devices on a remote server: a pairing code waiting, this desktop, another one
-/// and a revoked one.
+/// Settings › Devices on a remote server: a pairing code waiting, this desktop, another one,
+/// a revoked one and an address shut out for failed signatures.
 fn setup_settings_devices(state: &mut AppState) {
     state.active_section = NavSection::Settings;
     state.active_settings_section = SettingsSectionKind::Devices;
@@ -3014,6 +3018,8 @@ fn setup_settings_devices(state: &mut AppState) {
             { "id": "dev_1", "name": "Kien's MacBook Pro", "publicKey": "k1", "createdAt": now - 86_400 * 9, "lastSeenAt": now - 20, "revokedAt": null, "current": true },
             { "id": "dev_2", "name": "Office iMac", "publicKey": "k2", "createdAt": now - 86_400 * 4, "lastSeenAt": now - 3 * 3_600, "revokedAt": null, "current": false },
             { "id": "dev_3", "name": "Old ThinkPad", "publicKey": "k3", "createdAt": now - 86_400 * 30, "lastSeenAt": now - 86_400 * 12, "revokedAt": now - 86_400 * 2, "current": false }
+        ], "blockedAddresses": [
+            { "address": "198.51.100.23", "retryAfterSecs": 720 }
         ]})),
         pair_requests: Some(serde_json::json!({ "requests": [
             { "requestId": "r1", "code": "K7M-9P2", "deviceName": "Windows desktop", "expiresInSecs": 270 }

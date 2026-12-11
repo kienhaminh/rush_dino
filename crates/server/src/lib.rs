@@ -53,6 +53,7 @@ mod pending_map;
 mod pending_oauth;
 mod provider_profiles;
 mod provider_runtime;
+mod remote;
 mod request_auth;
 mod routes;
 mod run_operations;
@@ -131,6 +132,12 @@ pub async fn build_app_with_state(
         std::convert::identity,
     )
     .await
+    .map(|(app, state)| {
+        (
+            app.layer(axum_middleware::from_fn(remote::mark_api_port)),
+            state,
+        )
+    })
 }
 
 async fn build_app_with_endpoint(
@@ -178,6 +185,29 @@ async fn build_app_with_endpoint(
         .with_state(state.clone());
 
     Ok((app, state))
+}
+
+/// Serves the remote port of a server from [`build_app_with_state`] on its `[remote]` settings,
+/// as `run_server` does; `None` when the remote port is off. The port stops when the sender is
+/// dropped or sent to.
+#[cfg(feature = "test-support")]
+pub async fn serve_remote_port_for_tests(
+    state: &AppState,
+    app: Router,
+) -> Result<Option<(SocketAddr, tokio::sync::oneshot::Sender<()>)>> {
+    let Some(bound) = state.remote.bind().await? else {
+        return Ok(None);
+    };
+    let addr = bound.local_addr()?;
+    let app = app.layer(axum_middleware::from_fn_with_state(
+        state.remote.mode == rushdino_common::config::RemoteMode::Edge,
+        remote::mark_remote_port,
+    ));
+    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+    tokio::spawn(remote::serve(bound, app, async {
+        let _ = stopped.await;
+    }));
+    Ok(Some((addr, stop)))
 }
 
 /// Runs the server on the default home. `api_secret` is the operator secret a launching app hands
@@ -240,10 +270,31 @@ async fn run_server_with_state(
     .await?;
 
     let bound_addr = listener.local_addr()?;
-    let app = prepare_app(app, state.clone(), bound_addr);
+    let remote = state.remote.bind().await?;
+    let remote_app = app.clone().layer(axum_middleware::from_fn_with_state(
+        state.remote.mode == rushdino_common::config::RemoteMode::Edge,
+        remote::mark_remote_port,
+    ));
+    let app = prepare_app(
+        app.layer(axum_middleware::from_fn(remote::mark_api_port)),
+        state.clone(),
+        bound_addr,
+    );
     tracing::info!("rushdino server listening on http://{bound_addr}");
 
     state.start_background_workers().await?;
+    if let Some(remote) = remote {
+        let remote_addr = remote.local_addr()?;
+        tracing::info!(
+            mode = state.remote.mode.as_str(),
+            "rushdino remote port listening on {remote_addr}"
+        );
+        tokio::spawn(remote::serve(
+            remote,
+            remote_app,
+            shutdown.clone().requested(),
+        ));
+    }
     let serving = axum::serve(
         listener,
         app.into_make_service_with_connect_info::<SocketAddr>(),

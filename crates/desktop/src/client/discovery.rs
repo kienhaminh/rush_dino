@@ -97,8 +97,8 @@ pub fn tailnet_hosts(status: &Value) -> Vec<TailnetHost> {
     hosts
 }
 
-/// `tailscale status --json`, from PATH or where the macOS and Windows apps keep the CLI.
-async fn tailscale_status() -> Result<Value, String> {
+/// Where the Tailscale CLI may be: on PATH, or where the macOS and Windows apps keep it.
+fn tailscale_candidates() -> Vec<String> {
     let mut candidates = vec!["tailscale".to_owned()];
     if cfg!(target_os = "macos") {
         candidates.push("/Applications/Tailscale.app/Contents/MacOS/Tailscale".to_owned());
@@ -106,7 +106,30 @@ async fn tailscale_status() -> Result<Value, String> {
     if cfg!(windows) {
         candidates.push(r"C:\Program Files\Tailscale\tailscale.exe".to_owned());
     }
-    for program in candidates {
+    candidates
+}
+
+/// Whether Tailscale is installed here, so looking on the tailnet can find anything. Tailscale
+/// is optional: servers are reached at their own address too.
+pub fn tailscale_installed() -> bool {
+    let on_path = |name: &str| {
+        std::env::var_os("PATH").is_some_and(|path| {
+            std::env::split_paths(&path)
+                .any(|dir| dir.join(name).is_file() || dir.join(format!("{name}.exe")).is_file())
+        })
+    };
+    tailscale_candidates().iter().any(|candidate| {
+        if candidate.contains(['/', '\\']) {
+            std::path::Path::new(candidate).is_file()
+        } else {
+            on_path(candidate)
+        }
+    })
+}
+
+/// `tailscale status --json`, from PATH or where the macOS and Windows apps keep the CLI.
+async fn tailscale_status() -> Result<Value, String> {
+    for program in tailscale_candidates() {
         let mut cmd = tokio::process::Command::new(&program);
         cmd.args(["status", "--json"]).kill_on_drop(true);
         #[cfg(windows)]

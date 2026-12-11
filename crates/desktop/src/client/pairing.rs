@@ -1,4 +1,3 @@
-use std::sync::OnceLock;
 use std::time::Duration;
 
 use ed25519_dalek::SigningKey;
@@ -11,17 +10,14 @@ use crate::client::backend::check_server_compat;
 use crate::client::credential::{
     Credential, new_device_key, public_key_text, registration_signature,
 };
+use crate::client::tls;
 use crate::models::HealthResponse;
 
 const PAIRING_HTTP_TIMEOUT: Duration = Duration::from_secs(5);
 
-fn shared_pairing_client() -> &'static Client {
-    static CLIENT: OnceLock<Client> = OnceLock::new();
-    CLIENT.get_or_init(|| {
-        Client::builder()
-            .build()
-            .expect("failed to build shared pairing HTTP client")
-    })
+/// The client for pairing requests to `base_url`: held to its certificate pin when it has one.
+fn pairing_client(base_url: &str) -> Client {
+    crate::client::tls::client_for(base_url)
 }
 
 #[derive(Debug, Clone)]
@@ -44,12 +40,14 @@ pub enum PairingPollResult {
     Approved(ConnectedServer),
 }
 
-/// A server that accepted this desktop: how to sign requests to it, and its name.
+/// A server that accepted this desktop: how to sign requests to it, its name, and the pin of
+/// the certificate it serves when it made that certificate itself.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConnectedServer {
     pub credential: Credential,
     pub server_name: String,
     pub version: String,
+    pub cert_sha256: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -136,12 +134,12 @@ pub fn default_device_name() -> String {
 
 /// Reads `/healthz` before anything is signed, and refuses a server that needs a newer desktop.
 pub async fn check_health(base_url: &str) -> Result<HealthResponse, String> {
-    let resp = shared_pairing_client()
+    let resp = pairing_client(base_url)
         .get(format!("{base_url}/healthz"))
         .timeout(PAIRING_HTTP_TIMEOUT)
         .send()
         .await
-        .map_err(|err| format_connection_error(base_url, &err.to_string()))?;
+        .map_err(|err| format_connection_error(base_url, &tls::error_text(&err)))?;
 
     if resp.status() == StatusCode::FORBIDDEN {
         return Err(FUNNEL_BLOCKED.to_owned());
@@ -163,6 +161,8 @@ pub async fn check_health(base_url: &str) -> Result<HealthResponse, String> {
 const FUNNEL_BLOCKED: &str =
     "Tailscale Funnel is blocked for RushDino. Connect directly over your private tailnet instead.";
 
+const NEEDS_CODE: &str = "This server takes a connect code from another computer. On the server, run rushdino connect-code and paste the code here.";
+
 fn clean_device_name(device_name: &str) -> &str {
     let device_name = device_name.trim();
     if device_name.is_empty() {
@@ -179,7 +179,7 @@ fn knows_device_keys(health: &HealthResponse) -> bool {
 /// Verifies `/healthz` reachability and initiates a challenge-bound pairing request.
 pub async fn start_pairing(base_url: &str, device_name: &str) -> Result<ActivePairing, String> {
     let base_url = base_url.trim_end_matches('/').to_owned();
-    let client = shared_pairing_client();
+    let client = pairing_client(&base_url);
     let health = check_health(&base_url).await?;
 
     let (request_secret, challenge_hash) = generate_challenge();
@@ -194,10 +194,14 @@ pub async fn start_pairing(base_url: &str, device_name: &str) -> Result<ActivePa
         })
         .send()
         .await
-        .map_err(|err| format_connection_error(&base_url, &err.to_string()))?;
+        .map_err(|err| format_connection_error(&base_url, &tls::error_text(&err)))?;
 
     let status = resp.status();
     if status == StatusCode::FORBIDDEN {
+        let body = resp.text().await.unwrap_or_default();
+        if body.contains("pairing_needs_code") {
+            return Err(NEEDS_CODE.to_owned());
+        }
         return Err(FUNNEL_BLOCKED.to_owned());
     }
     if status == StatusCode::TOO_MANY_REQUESTS {
@@ -244,7 +248,7 @@ struct RegisteredResponse {
 }
 
 impl RegisteredResponse {
-    fn into_connected(self, key: SigningKey) -> ConnectedServer {
+    fn into_connected(self, key: SigningKey, cert_sha256: Option<String>) -> ConnectedServer {
         ConnectedServer {
             credential: Credential::Device {
                 device_id: self.device_id,
@@ -252,6 +256,7 @@ impl RegisteredResponse {
             },
             server_name: server_name_or_default(self.server_name),
             version: self.version.unwrap_or_default(),
+            cert_sha256,
         }
     }
 }
@@ -261,20 +266,53 @@ fn server_name_or_default(name: Option<String>) -> String {
         .unwrap_or_else(|| "RushDino Server".to_owned())
 }
 
-/// Trades a one-time connect code `token` for registering a new key for this desktop.
+/// Trades a one-time connect code `token` for registering a new key for this desktop. With
+/// `cert_sha256` (from the code) the server is reached only over the certificate with that pin,
+/// checked before the token is sent; without it, over a certificate a public CA signed.
 pub async fn connect_with_code(
     base_url: &str,
     token: &str,
+    cert_sha256: Option<&str>,
     device_name: &str,
 ) -> Result<ConnectedServer, String> {
     let base_url = base_url.trim_end_matches('/').to_owned();
-    let health = check_health(&base_url).await?;
+    let previous = tls::pin_for(&base_url);
+    tls::remember(&base_url, cert_sha256);
+    let result = register_with_code(&base_url, token, device_name).await;
+    match result {
+        Ok(registered) => Ok(registered.into_connected_with(tls::pin_for(&base_url))),
+        Err(error) => {
+            // A failed attempt leaves the address as it was.
+            tls::remember(&base_url, previous.as_deref());
+            Err(error)
+        }
+    }
+}
+
+/// What registering returned, before the pin is attached.
+struct Registered {
+    response: RegisteredResponse,
+    key: SigningKey,
+}
+
+impl Registered {
+    fn into_connected_with(self, cert_sha256: Option<String>) -> ConnectedServer {
+        self.response.into_connected(self.key, cert_sha256)
+    }
+}
+
+async fn register_with_code(
+    base_url: &str,
+    token: &str,
+    device_name: &str,
+) -> Result<Registered, String> {
+    let health = check_health(base_url).await?;
     if !knows_device_keys(&health) {
         return Err("This server runs an older RushDino without connect codes. Update RushDino on the server (rushdino update), or leave the code empty to pair with a 6-character code.".to_owned());
     }
 
     let key = new_device_key();
-    let resp = shared_pairing_client()
+    let resp = pairing_client(base_url)
         .post(format!("{base_url}/api/devices/register"))
         .timeout(PAIRING_HTTP_TIMEOUT)
         .json(&RegisterWithCodeBody {
@@ -285,7 +323,7 @@ pub async fn connect_with_code(
         })
         .send()
         .await
-        .map_err(|err| format_connection_error(&base_url, &err.to_string()))?;
+        .map_err(|err| format_connection_error(base_url, &tls::error_text(&err)))?;
 
     let status = resp.status();
     if status == StatusCode::TOO_MANY_REQUESTS {
@@ -296,11 +334,11 @@ pub async fn connect_with_code(
         return Err(extract_server_message(&body)
             .unwrap_or_else(|| format!("Connecting failed (HTTP {}).", status.as_u16())));
     }
-    let registered: RegisteredResponse = resp
+    let response: RegisteredResponse = resp
         .json()
         .await
         .map_err(|err| format!("Server returned an unreadable answer: {err}"))?;
-    Ok(registered.into_connected(key))
+    Ok(Registered { response, key })
 }
 
 /// Moves a desktop that still signs with the operator secret to a key of its own: one request
@@ -317,7 +355,7 @@ pub async fn register_device_key(
         "publicKey": public_key_text(&key),
     }))
     .map_err(|err| err.to_string())?;
-    let resp = shared_pairing_client()
+    let resp = pairing_client(base_url)
         .post(format!("{}{PATH}", base_url.trim_end_matches('/')))
         .timeout(PAIRING_HTTP_TIMEOUT)
         .header(
@@ -328,7 +366,7 @@ pub async fn register_device_key(
         .body(body)
         .send()
         .await
-        .map_err(|err| format_connection_error(base_url, &err.to_string()))?;
+        .map_err(|err| format_connection_error(base_url, &tls::error_text(&err)))?;
     let status = resp.status();
     if !status.is_success() {
         let body = resp.text().await.unwrap_or_default();
@@ -340,11 +378,11 @@ pub async fn register_device_key(
         .json()
         .await
         .map_err(|err| format!("Server returned an unreadable answer: {err}"))?;
-    Ok(registered.into_connected(key).credential)
+    Ok(registered.into_connected(key, None).credential)
 }
 
 pub async fn poll_pairing(pairing: &ActivePairing) -> Result<PairingPollResult, String> {
-    let client = shared_pairing_client();
+    let client = pairing_client(&pairing.base_url);
 
     let resp = client
         .post(format!("{}/api/pair/complete", pairing.base_url))
@@ -355,7 +393,7 @@ pub async fn poll_pairing(pairing: &ActivePairing) -> Result<PairingPollResult, 
         })
         .send()
         .await
-        .map_err(|err| format_connection_error(&pairing.base_url, &err.to_string()))?;
+        .map_err(|err| format_connection_error(&pairing.base_url, &tls::error_text(&err)))?;
 
     match resp.status() {
         StatusCode::ACCEPTED => Ok(PairingPollResult::Pending),
@@ -389,6 +427,7 @@ pub async fn poll_pairing(pairing: &ActivePairing) -> Result<PairingPollResult, 
                 credential,
                 server_name: server_name_or_default(body.server_name),
                 version: body.version.unwrap_or_default(),
+                cert_sha256: tls::pin_for(&pairing.base_url),
             }))
         }
         status => {
@@ -400,6 +439,11 @@ pub async fn poll_pairing(pairing: &ActivePairing) -> Result<PairingPollResult, 
 }
 
 pub fn format_connection_error(base_url: &str, raw: &str) -> String {
+    if tls::is_certificate_changed(raw) {
+        return format!(
+            "{base_url} answered with a different certificate than the one this desktop trusts, so nothing was sent. The server may have made a new certificate, or someone may be in between. On the server, run rushdino connect-code and connect again with the new code."
+        );
+    }
     let lower = raw.to_ascii_lowercase();
     if lower.contains("timestamp out of window") {
         return "System clock mismatch with the server rejected the signed request. Sync your device clock and retry.".to_owned();
@@ -419,7 +463,7 @@ pub fn format_connection_error(base_url: &str, raw: &str) -> String {
         || lower.contains("refused")
     {
         return format!(
-            "Could not reach {base_url}. Make sure Tailscale is connected on both this device and the server, and RushDino is running."
+            "Could not reach {base_url}. Check the address, that RushDino is running there and that its port is open (if you use Tailscale, that it is connected on both computers)."
         );
     }
     raw.to_owned()

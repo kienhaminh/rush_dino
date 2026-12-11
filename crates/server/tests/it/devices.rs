@@ -49,6 +49,7 @@ async fn a_connect_code_from_the_cli_registers_one_desktop() {
     let code = rushdino_common::connect_code::ConnectCode {
         url: Some(server.base.clone()),
         token: token.clone(),
+        cert_sha256: None,
     }
     .encode();
 
@@ -70,7 +71,7 @@ async fn a_connect_code_from_the_cli_registers_one_desktop() {
     let (status, registered) = register(&server.base, &code, "Kien's MacBook", 1).await;
     assert_eq!(status, StatusCode::CREATED, "{registered}");
     let device_id = registered["deviceId"].as_str().unwrap().to_owned();
-    assert_eq!(registered["apiVersion"], 2);
+    assert_eq!(registered["apiVersion"], 3);
     assert!(registered.get("apiSecret").is_none());
 
     let (status, again) = register(&server.base, &token, "Second", 3).await;
@@ -197,8 +198,8 @@ async fn device_routes_need_a_signature_and_health_reports_the_api() {
         .await
         .unwrap();
     assert_eq!(health["service"], "rushdino");
-    assert_eq!(health["api_version"], 2);
-    assert_eq!(health["min_client_api_version"], 2);
+    assert_eq!(health["api_version"], 3);
+    assert_eq!(health["min_client_api_version"], 3);
 }
 
 async fn signed_by_device(

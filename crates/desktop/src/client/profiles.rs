@@ -24,6 +24,10 @@ pub struct ServerProfile {
     pub api_url: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_connected_at: Option<String>,
+    /// The pin of the certificate a server made itself (from its connect code): `api_url` is
+    /// reached only over that certificate (`client::tls`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cert_sha256: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -41,7 +45,21 @@ impl SavedServers {
         self.profiles.iter().find(|p| p.id == id)
     }
 
-    pub fn upsert_remote(&mut self, name: String, api_url: String) -> ServerProfile {
+    /// Holds every saved remote address to the certificate pin it was saved with.
+    pub fn remember_pins(&self) {
+        for profile in &self.profiles {
+            if let (ServerKind::Remote, Some(url)) = (profile.kind, profile.api_url.as_deref()) {
+                crate::client::tls::remember(url, profile.cert_sha256.as_deref());
+            }
+        }
+    }
+
+    pub fn upsert_remote(
+        &mut self,
+        name: String,
+        api_url: String,
+        cert_sha256: Option<String>,
+    ) -> ServerProfile {
         let trimmed_name = name.trim();
         let display_name = if trimmed_name.is_empty() {
             default_remote_name(&api_url)
@@ -57,6 +75,7 @@ impl SavedServers {
         {
             existing.name = display_name;
             existing.last_connected_at = Some(now);
+            existing.cert_sha256 = cert_sha256;
             let out = existing.clone();
             self.active_profile_id = Some(out.id.clone());
             return out;
@@ -68,6 +87,7 @@ impl SavedServers {
             kind: ServerKind::Remote,
             api_url: Some(api_url),
             last_connected_at: Some(now),
+            cert_sha256,
         };
         self.active_profile_id = Some(profile.id.clone());
         self.profiles.push(profile.clone());
@@ -93,6 +113,7 @@ impl SavedServers {
             kind: ServerKind::Local,
             api_url: None,
             last_connected_at: Some(now),
+            cert_sha256: None,
         };
         self.active_profile_id = Some(profile.id.clone());
         self.profiles.push(profile.clone());
@@ -153,7 +174,8 @@ pub fn save_saved_servers_to(path: &Path, servers: &SavedServers) -> anyhow::Res
 /// Validates and normalizes a server address.
 ///
 /// Bare remote hostnames default to `https://`; `http://` is permitted only for loopback hosts
-/// (`localhost`, `127.0.0.1`, `[::1]`) so local dev/testing works without TLS.
+/// (`localhost`, `127.0.0.1`, `[::1]`) so local dev/testing works without TLS. A remote server
+/// serves HTTPS itself (its remote port), behind its host's proxy, or through Tailscale Serve.
 pub fn normalize_server_url(raw: &str) -> Result<String, &'static str> {
     let trimmed = raw.trim().trim_end_matches('/');
     if trimmed.is_empty() {
@@ -196,9 +218,7 @@ pub fn normalize_server_url(raw: &str) -> Result<String, &'static str> {
     let host_lower = host.to_ascii_lowercase();
     let is_loopback = is_loopback_host(&host_lower);
     if scheme_lower == "http" && !is_loopback {
-        return Err(
-            "Remote servers require https:// (Tailscale Serve). Plain http:// is allowed for localhost only.",
-        );
+        return Err("Remote servers need https://. Plain http:// is allowed for localhost only.");
     }
 
     Ok(match port {

@@ -73,8 +73,11 @@ pub fn sign_as_operator(app: Router, secret: Vec<u8>) -> Router {
                 let bytes = axum::body::to_bytes(body, usize::MAX)
                     .await
                     .expect("buffer test request body");
-                let value =
-                    authorization_with(&secret, parts.method.as_str(), parts.uri.path(), &bytes);
+                let target = parts
+                    .uri
+                    .path_and_query()
+                    .map_or_else(|| parts.uri.path().to_owned(), |target| target.to_string());
+                let value = authorization_with(&secret, parts.method.as_str(), &target, &bytes);
                 parts
                     .headers
                     .insert("authorization", value.parse().expect("header value"));
@@ -91,9 +94,8 @@ pub fn authorization(secret: &str, method: &str, path: &str, body: &[u8]) -> Str
     authorization_with(&key, method, path, body)
 }
 
+/// `path` is the path and query string as sent (API version 3).
 fn authorization_with(secret: &[u8], method: &str, path: &str, body: &[u8]) -> String {
-    // The server signs the path without its query string.
-    let path = path.split('?').next().unwrap_or(path);
     let timestamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .expect("clock after epoch")
@@ -106,10 +108,9 @@ fn authorization_with(secret: &[u8], method: &str, path: &str, body: &[u8]) -> S
     format!("HMAC-SHA256 {timestamp}.{nonce}.{signature}")
 }
 
-/// The request path a server signs: no origin, no query string.
+/// The request target a client signs: the path and query string as sent, no origin.
 pub fn path_of(url: &str) -> String {
-    let path = url.splitn(4, '/').nth(3).unwrap_or_default();
-    format!("/{}", path.split('?').next().unwrap_or_default())
+    rushdino_security::auth_hmac::request_target(&url::Url::parse(url).expect("request URL"))
 }
 
 #[derive(Clone)]

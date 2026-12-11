@@ -35,18 +35,23 @@ fn opening_a_markdown_document_twice_reuses_one_file_window(cx: &mut gpui::TestA
 }
 
 #[test]
-fn signer_canonical_strips_query_and_matches_expected_hmac() {
+fn signer_canonical_covers_query_and_matches_expected_hmac() {
     let secret =
         Signer::decode_hex("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f")
             .expect("valid secret hex");
     assert_eq!(secret.len(), 32);
 
+    // API version 3: the signature covers the query string, so a changed query breaks it.
     let canonical_with_query = Signer::canonical_message(
         1_700_000_000,
         "nonce123",
         "GET",
         "/api/conversations/desktop/updates?cursor=abc&limit=50",
         b"",
+    );
+    assert_eq!(
+        canonical_with_query,
+        "1700000000:nonce123:GET:/api/conversations/desktop/updates?cursor=abc&limit=50:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
     );
     let canonical_no_query = Signer::canonical_message(
         1_700_000_000,
@@ -55,11 +60,7 @@ fn signer_canonical_strips_query_and_matches_expected_hmac() {
         "/api/conversations/desktop/updates",
         b"",
     );
-    assert_eq!(canonical_with_query, canonical_no_query);
-    assert_eq!(
-        canonical_with_query,
-        "1700000000:nonce123:GET:/api/conversations/desktop/updates:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
-    );
+    assert_ne!(canonical_with_query, canonical_no_query);
 
     let h1 = Signer::authorization_with_params(
         &secret,
@@ -72,12 +73,12 @@ fn signer_canonical_strips_query_and_matches_expected_hmac() {
     let h2 = Signer::authorization_with_params(
         &secret,
         "GET",
-        "/api/conversations/desktop/updates",
+        "/api/conversations/desktop/updates?cursor=abd",
         b"",
         1_700_000_000,
         "nonce123",
     );
-    assert_eq!(h1, h2);
+    assert_ne!(h1, h2);
     assert!(h1.starts_with("HMAC-SHA256 1700000000.nonce123."));
     assert!(!h1.contains('='));
 }
@@ -650,7 +651,7 @@ async fn device_round_trip(base_url: &str, operator: &ApiClient, operator_creden
         .expect("POST /api/devices/connect-codes");
     let token = made["token"].as_str().expect("a token").to_owned();
 
-    let connected = connect_with_code(base_url, &token, "Live laptop")
+    let connected = connect_with_code(base_url, &token, None, "Live laptop")
         .await
         .expect("a connect code registers this desktop");
     assert!(connected.credential.is_device());
@@ -660,7 +661,7 @@ async fn device_round_trip(base_url: &str, operator: &ApiClient, operator_creden
         .get_config()
         .await
         .expect("the device key signs requests");
-    let reused = connect_with_code(base_url, &token, "Second laptop")
+    let reused = connect_with_code(base_url, &token, None, "Second laptop")
         .await
         .expect_err("a connect code works once");
     assert!(reused.contains("connect code"), "{reused}");

@@ -67,8 +67,17 @@ pub fn parse_hmac_header(header_value: &str) -> Result<HmacToken, AuthError> {
     })
 }
 
+/// The `path` a client signs for `url`: its path and query string, exactly as they are sent.
+pub fn request_target(url: &url::Url) -> String {
+    match url.query() {
+        Some(query) => format!("{}?{query}", url.path()),
+        None => url.path().to_owned(),
+    }
+}
+
 /// Build the canonical message that the client signs:
-/// `"<timestamp>:<nonce>:<METHOD>:<path>:<sha256_body_hex>"`
+/// `"<timestamp>:<nonce>:<METHOD>:<path>:<sha256_body_hex>"`, where `path` is the request target
+/// as sent: the path with its query string (API version 3; earlier versions left the query out).
 pub fn canonical_message(
     timestamp: u64,
     nonce: &str,

@@ -137,17 +137,19 @@ impl ApiClient {
         Ok(Self::with_credential(base_url, credential))
     }
 
+    /// A client for `base_url`, held to the certificate pin that address has (`client::tls`).
     pub fn with_credential(base_url: impl Into<String>, credential: Credential) -> Self {
-        let client = Client::builder()
+        let base_url = base_url.into().trim_end_matches('/').to_owned();
+        let client = crate::client::tls::client_builder(&base_url)
             .timeout(Duration::from_secs(30))
             .build()
             .expect("reqwest client construction failed");
-        let sse_client = Client::builder()
+        let sse_client = crate::client::tls::client_builder(&base_url)
             .connect_timeout(Duration::from_secs(10))
             .build()
             .expect("reqwest sse client construction failed");
         Self {
-            base_url: base_url.into().trim_end_matches('/').to_owned(),
+            base_url,
             credential,
             client,
             sse_client,
@@ -159,8 +161,13 @@ impl ApiClient {
         self.credential.is_device()
     }
 
+    /// Signs a request to `path` (with its query string) as it goes out: the server checks the
+    /// path and query it receives, so they are signed as the URL encodes them.
     pub fn authorization(&self, method: &str, path: &str, body: &[u8]) -> String {
-        self.credential.authorization(method, path, body)
+        let target = reqwest::Url::parse(&format!("{}{path}", self.base_url))
+            .map(|url| crate::client::Signer::request_target(&url))
+            .unwrap_or_else(|_| path.to_owned());
+        self.credential.authorization(method, &target, body)
     }
 
     pub fn path_segment(value: &str) -> String {
@@ -244,7 +251,15 @@ impl ApiClient {
             .send()
             .await
             .map_err(|e| {
-                ApiError::new(format!("HTTP request failed: {e}"), None, None).with_retryable(true)
+                ApiError::new(
+                    format!(
+                        "HTTP request failed: {}",
+                        crate::client::tls::error_text(&e)
+                    ),
+                    None,
+                    None,
+                )
+                .with_retryable(true)
             })?;
         let status = response.status();
         if !status.is_success() {
@@ -303,7 +318,15 @@ impl ApiClient {
         }
 
         let response = req.send().await.map_err(|e| {
-            ApiError::new(format!("HTTP request failed: {e}"), None, None).with_retryable(true)
+            ApiError::new(
+                format!(
+                    "HTTP request failed: {}",
+                    crate::client::tls::error_text(&e)
+                ),
+                None,
+                None,
+            )
+            .with_retryable(true)
         })?;
         let status = response.status();
         let data = response.bytes().await.map_err(|e| {
