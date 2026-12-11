@@ -26,6 +26,24 @@ impl crate::engine::AgentEngine {
         admit(&self.conversation, run_id, request_id, content).await?;
         self.runtime.get_run(run_id).await
     }
+    /// Admit an operator message whose prompt was enriched by the trusted Space adapter.
+    pub async fn steer_run_with_operator_source(
+        &self,
+        run_id: &str,
+        request_id: &str,
+        content: &str,
+        source: &str,
+    ) -> Result<crate::RunSnapshot> {
+        admit_with_source(
+            &self.conversation,
+            run_id,
+            request_id,
+            content,
+            Some(source),
+        )
+        .await?;
+        self.runtime.get_run(run_id).await
+    }
 }
 
 async fn admit(
@@ -34,7 +52,22 @@ async fn admit(
     request_id: &str,
     content: &str,
 ) -> Result<()> {
+    admit_with_source(conversation_manager, run_id, request_id, content, None).await
+}
+
+async fn admit_with_source(
+    conversation_manager: &crate::conversation::ConversationManager,
+    run_id: &str,
+    request_id: &str,
+    content: &str,
+    source: Option<&str>,
+) -> Result<()> {
     let pool = conversation_manager.pool();
+    if source.is_some_and(|text| text.trim().is_empty() || !content.contains(text)) {
+        return Err(AppError::Validation(
+            "invalid operator message source".into(),
+        ));
+    }
     if request_id.trim().is_empty() || request_id.len() > 256 || content.trim().is_empty() {
         return Err(AppError::Validation(
             "Steering requires a message and a requestId of at most 256 bytes".into(),
@@ -67,6 +100,13 @@ async fn admit(
         conversation_manager
             .insert_message(&mut tx, conversation, &message, false)
             .await?;
+        if let Some(source) = source {
+            sqlx::query("INSERT INTO operator_message_sources(message_id,content) VALUES(?,?)")
+                .bind(&message.id)
+                .bind(source)
+                .execute(&mut *tx)
+                .await?;
+        }
         sqlx::query("INSERT INTO run_steering(run_id,request_id,message_id) VALUES (?,?,?)")
             .bind(run_id)
             .bind(request_id)

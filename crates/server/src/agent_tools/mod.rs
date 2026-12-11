@@ -12,6 +12,8 @@ pub mod channel_history;
 mod channel_react;
 mod channel_send;
 pub mod channels;
+mod context_source;
+mod knowledge;
 pub mod spaces;
 
 /// Server-owned core tools exposed to Main and teammates.
@@ -36,6 +38,11 @@ impl ToolContributor for ServerCoreToolContributor {
 
     fn contribute(&self) -> Vec<Arc<dyn Tool>> {
         let mut tools: Vec<Arc<dyn Tool>> = vec![
+            Arc::new(knowledge::KnowledgeTool::new(
+                crate::spaces::SpaceStore::new(self.pool.clone(), self.data_dir.clone()),
+                self.pool.clone(),
+            )),
+            Arc::new(context_source::ContextSource(self.pool.clone())),
             Arc::new(spaces::SpaceTool::new(crate::spaces::SpaceStore::new(
                 self.pool.clone(),
                 self.data_dir.clone(),

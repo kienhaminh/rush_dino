@@ -14,50 +14,52 @@ impl InboxDispatcher {
         }
         const REASON: &str = "inbox worker stopped during reload or shutdown";
         let pool = self.turn.conversation.pool();
-        let mut interrupted = Vec::new();
-        for queue_key in active {
-            let rows = match sqlx::query(
-                "SELECT id, to_agent, loop_id FROM agent_messages WHERE queue_key = ?1 AND state = 'processing'",
+        let interrupted = match self
+            .store
+            .reconcile_interrupted_queues(REASON, Some(active))
+            .await
+        {
+            Ok(messages) => messages,
+            Err(error) => {
+                tracing::warn!(%error, "failed to reconcile interrupted inbox queues");
+                return;
+            }
+        };
+        let mut by_queue: std::collections::HashMap<String, HashSet<String>> =
+            std::collections::HashMap::new();
+        for message in interrupted {
+            let queue_key: Option<String> = match sqlx::query_scalar(
+                "SELECT queue_key FROM agent_messages WHERE id=?1",
             )
-            .bind(queue_key)
-            .fetch_all(pool.as_ref())
+            .bind(&message.id)
+            .fetch_optional(pool.as_ref())
             .await
             {
-                Ok(rows) => rows,
+                Ok(key) => key,
                 Err(error) => {
-                    tracing::warn!(%queue_key, %error, "failed to inspect interrupted inbox queue");
-                    continue;
+                    tracing::warn!(message_id = %message.id, %error, "failed to inspect interrupted inbox queue");
+                    None
                 }
             };
-            let mut to_agents = HashSet::new();
-            for row in rows {
-                let id: String = row.get("id");
-                let to_agent: String = row.get("to_agent");
-                let loop_id: Option<String> = row.get("loop_id");
-                if let Err(error) = self.store.mark_failed(&id, REASON).await {
-                    tracing::warn!(%queue_key, message_id = %id, %error, "failed to mark interrupted inbox message failed");
-                    continue;
-                }
-                self.store
-                    .sync_failed_dependents(&id, loop_id.as_deref(), REASON)
-                    .await;
-                if let Ok(Some(message)) = self.store.get(&id).await {
-                    interrupted.push(message);
-                }
-                if let Some(processes) = self.processes.as_ref() {
-                    let fallback_run_id = format!("inbox:{id}");
-                    processes
-                        .stop_run(
-                            &fallback_run_id,
-                            crate::background_processes::reason::DELEGATION_ENDED,
-                        )
-                        .await;
-                }
-                to_agents.insert(to_agent);
+            if let Some(queue_key) = queue_key {
+                by_queue
+                    .entry(queue_key)
+                    .or_default()
+                    .insert(message.to_agent.clone());
             }
-            if let Some(runtime) = self.runtime.as_ref() {
-                for to_agent in to_agents {
-                    let conv_id = inbox_conversation_id(&to_agent, queue_key);
+            if let Some(processes) = self.processes.as_ref() {
+                processes
+                    .stop_run(
+                        &format!("inbox:{}", message.id),
+                        crate::background_processes::reason::DELEGATION_ENDED,
+                    )
+                    .await;
+            }
+        }
+        if let Some(runtime) = self.runtime.as_ref() {
+            for (queue_key, agents) in by_queue {
+                for to_agent in agents {
+                    let conv_id = inbox_conversation_id(&to_agent, &queue_key);
                     let run_ids: Vec<String> = match sqlx::query_scalar(
                         "SELECT id FROM runtime_runs WHERE conversation_id = ?1 \
                          AND state NOT IN ('completed', 'failed', 'aborted')",
@@ -86,7 +88,6 @@ impl InboxDispatcher {
                 }
             }
         }
-        self.store.queue_interrupted_blockers(interrupted).await;
         self.message_notify.notify_one();
     }
 
@@ -99,9 +100,9 @@ impl InboxDispatcher {
         .await?;
         for message in messages {
             let snapshot = self.store.get(&message).await.ok().flatten();
-            self.fail_message(&message, error).await?;
+            let blocked = self.fail_message(&message, error).await?;
             if let Some(msg) = snapshot {
-                if msg.to_agent != crate::agent_manager::MAIN_BOT_ID {
+                if !blocked && msg.to_agent != crate::agent_manager::MAIN_BOT_ID {
                     self.notify_of_teammate_failure(&msg.to_agent, &msg, error)
                         .await;
                 }
@@ -110,25 +111,45 @@ impl InboxDispatcher {
         Ok(())
     }
 
-    async fn fail_message(&self, message: &str, error: &str) -> Result<()> {
+    async fn fail_message(&self, message: &str, error: &str) -> Result<bool> {
+        let mut blocked = false;
         if let Ok(Some(msg)) = self.store.get(message).await {
             if let Some(loop_id) = msg.loop_id.as_deref() {
+                if let Some(destination) = msg.root_chat_conversation_id.as_deref() {
+                    let available: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM conversations WHERE id=? AND owner_id='local' AND source IN ('desktop','session','desktop_peer') AND archived_at IS NULL)")
+                        .bind(destination).fetch_one(self.turn.conversation.pool().as_ref()).await?;
+                    blocked = !available;
+                }
+                let failure = if blocked {
+                    "original chat is unavailable"
+                } else {
+                    error
+                };
                 let store =
                     crate::agent_loops::AgentLoopStore::new(self.turn.conversation.pool().clone());
                 let _ = store
                     .finish_run_by_message(
                         loop_id,
                         message,
-                        "failed",
+                        if blocked { "blocked" } else { "failed" },
                         None,
-                        Some(error),
+                        Some(failure),
                         chrono::Utc::now(),
                     )
                     .await;
             }
         }
-        self.store.mark_failed(message, error).await?;
-        Ok(())
+        self.store
+            .mark_failed(
+                message,
+                if blocked {
+                    "original chat is unavailable"
+                } else {
+                    error
+                },
+            )
+            .await?;
+        Ok(blocked)
     }
 
     pub(super) async fn pending_agents(&self) -> Result<Vec<String>> {
@@ -164,6 +185,18 @@ impl InboxDispatcher {
                 break;
             };
             let agent_id = message.to_agent.clone();
+            if agent_id == crate::agent_manager::MAIN_BOT_ID
+                && message.kind == crate::heartbeat::KIND
+                && message.from_agent == crate::heartbeat::SENDER
+            {
+                if let Err(error) = self.process_follow_up(&message.id).await {
+                    // A transient failure saving an outcome must leave this occurrence retryable.
+                    self.store
+                        .mark_failed(&message.id, &error.to_string())
+                        .await?;
+                }
+                continue;
+            }
             if agent_id == crate::agent_manager::MAIN_BOT_ID {
                 if !self.has_engine() {
                     self.store.requeue(&message.id).await?;
@@ -243,16 +276,18 @@ impl InboxDispatcher {
                 .await;
             if let Err(err) = processed {
                 let err_text = err.to_string();
-                self.fail_message(&message.id, &err_text).await?;
+                let blocked = self.fail_message(&message.id, &err_text).await?;
                 let _ = crate::bot_tasks::BotTaskStore::new(self.turn.conversation.pool().clone())
                     .sync_from_message(&message.id, crate::bot_tasks::BotTaskStatus::Blocked)
                     .await;
-                self.notify_of_teammate_failure(
-                    &agent_id,
-                    &message,
-                    &crate::run_recovery::humanize_error_summary(&err),
-                )
-                .await;
+                if !blocked {
+                    self.notify_of_teammate_failure(
+                        &agent_id,
+                        &message,
+                        &crate::run_recovery::humanize_error_summary(&err),
+                    )
+                    .await;
+                }
                 tracing::warn!(
                     agent = %agent_id,
                     queue_key,

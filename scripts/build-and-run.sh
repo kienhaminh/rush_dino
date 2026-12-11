@@ -21,7 +21,7 @@ esac
 
 APP_NAME="RushDino"
 EXECUTABLE="RushDino"
-DESKTOP_BINARY_NAME="rushdino-desktop"
+DESKTOP_BINARY_NAME="RushDino" # crates/desktop [[bin]] name, not the package name
 BUILD_CONFIGURATION="${RUSHDINO_BUILD_CONFIGURATION:-debug}"
 if [[ "$MODE" == "release" ]]; then
   BUILD_CONFIGURATION="release"

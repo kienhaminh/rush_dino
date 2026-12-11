@@ -120,8 +120,32 @@ pub async fn auth_middleware(
             .into_response(StatusCode::UNAUTHORIZED);
     };
     let method = request.method().as_str().to_owned();
+    // Bundle imports may contain media. Bound the total memory spent buffering
+    // these signed requests before and during verification and ZIP decoding.
+    static ARCHIVE_SLOT: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
+    let importing = method == "POST" && path == "/api/knowledge/import";
+    let _slot = if importing {
+        match ARCHIVE_SLOT.try_acquire() {
+            Ok(slot) => Some(slot),
+            Err(_) => {
+                return ApiErrorEnvelope::new(
+                    "busy",
+                    "another Knowledge import is in progress",
+                    true,
+                )
+                .into_response(StatusCode::TOO_MANY_REQUESTS)
+            }
+        }
+    } else {
+        None
+    };
     let (mut parts, body) = request.into_parts();
-    let body_bytes = match read_bounded_body(body).await {
+    let limit = if importing {
+        crate::knowledge_bundle::MAX_ARCHIVE
+    } else {
+        crate::middleware::BODY_MAX_BYTES
+    };
+    let body_bytes = match crate::middleware::read_body_with_limit(body, limit).await {
         Ok(bytes) => bytes,
         Err(response) => return *response,
     };

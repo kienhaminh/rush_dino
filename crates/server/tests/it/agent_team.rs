@@ -39,7 +39,7 @@ async fn create_test_app_with_state(home: &Path) -> (axum::Router, rushdino_serv
         base_url: Some(format!("{mock}/v1")),
     };
     config.profiles = vec![profile];
-    config.chat_model_choice = Some(crate::support::chat_on("offline-openai", "gpt-6.1-terra"));
+    config.chat_model_choice = Some(crate::support::chat_on("offline-openai", "gpt-6.2-astra"));
     config.save_to_path(&config_path).expect("save config");
 
     let mut credentials = CredentialsConfig::default();
@@ -249,9 +249,9 @@ async fn a_model_tier_is_set_through_the_api_and_reported_with_the_model_it_reso
         plain.get("modelTier").is_none(),
         "a new agent without a tier leaves modelTier unset"
     );
-    assert_eq!(plain["model"], "gpt-6.2-sol");
-    assert_eq!(plain["resolvedModel"], "gpt-6.2-sol");
-    assert_eq!(plain["modelSource"], "pinned");
+    assert!(plain.get("model").is_none_or(Value::is_null));
+    assert_eq!(plain["resolvedModel"], "gpt-6.2-astra");
+    assert_eq!(plain["modelSource"], "default");
 
     let (status, created) = post(json!({"name": "thinker", "description": "Reasons hard", "systemPrompt": "You reason.", "modelTier": " Deep "})).await;
     assert_eq!(status, StatusCode::OK);
@@ -273,6 +273,15 @@ async fn a_model_tier_is_set_through_the_api_and_reported_with_the_model_it_reso
         assert_eq!(status, StatusCode::BAD_REQUEST, "{bad:?}");
     }
     let (_, listed) = send_json(&app, Method::GET, "/api/agents", json!({})).await;
+    let plain_read = listed["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["id"] == "plain")
+        .unwrap();
+    assert!(plain_read.get("model").is_none_or(Value::is_null));
+    assert_eq!(plain_read["resolvedModel"], "gpt-6.2-astra");
+    assert_eq!(plain_read["modelSource"], "default");
     let thinker = listed["items"]
         .as_array()
         .unwrap()
@@ -281,6 +290,19 @@ async fn a_model_tier_is_set_through_the_api_and_reported_with_the_model_it_reso
         .unwrap();
     assert_eq!(thinker["modelTier"], "deep");
     assert_eq!(thinker["resolvedModel"], created["resolvedModel"]);
+
+    let (status, _) = send_json(
+        &app,
+        Method::PATCH,
+        "/api/config",
+        json!({"chat_model_choice": {"profile_id": "offline-openai", "model": "gpt-6.2-sol"}}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, refreshed) = send_json(&app, Method::GET, "/api/agents/plain", json!({})).await;
+    assert!(refreshed.get("model").is_none_or(Value::is_null));
+    assert_eq!(refreshed["resolvedModel"], "gpt-6.2-sol");
+    assert_eq!(refreshed["modelSource"], "default");
 
     let _ = std::fs::remove_dir_all(&home);
 }

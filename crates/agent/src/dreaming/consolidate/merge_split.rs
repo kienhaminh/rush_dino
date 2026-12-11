@@ -82,17 +82,29 @@ impl Consolidator<'_> {
         kept_qualifiers(&qualifiers, &text)?;
         let mut observations = self.observations(&evidence).await?;
         observations.sort_by_key(|observation| observation.sequence);
+        if first.target.as_deref() == Some("team")
+            && !self
+                .team_evidence(&observations.iter().collect::<Vec<_>>())
+                .await?
+        {
+            return Err(Stop::Drop(
+                "team Guidance needs attributable evidence".to_owned(),
+            ));
+        }
         evidence = observations
             .iter()
             .map(|observation| observation.id.clone())
             .collect();
-        let sources = self
-            .sources(if first.kind == "guidance" {
+        let sources = if first.target.as_deref() == Some("team") {
+            self.team_sources(&evidence).await?
+        } else {
+            self.sources(if first.kind == "guidance" {
                 held_in(&evidence)
             } else {
                 &evidence
             })
-            .await?;
+            .await?
+        };
         self.faithful(&text, &sources).await?;
         let id = Uuid::new_v4().to_string();
         let mut text = text;
@@ -140,9 +152,15 @@ impl Consolidator<'_> {
         change.detail = json!({"inputVersions": versions(&inputs)});
         if let Some((detail, cases)) = comprehension {
             change.detail["comprehension"] = detail;
-            for (episode, applies) in cases {
-                plan.cases
-                    .push((merged.id.clone(), change.id.clone(), episode, applies));
+            for (episode, applies, bot, model) in cases {
+                plan.cases.push((
+                    merged.id.clone(),
+                    change.id.clone(),
+                    episode,
+                    applies,
+                    bot,
+                    model,
+                ));
             }
         }
         change.text = Some(text);
@@ -172,13 +190,16 @@ impl Consolidator<'_> {
             &cited_ids(proposed, labels)?,
         )
         .await?;
-        let sources = self
-            .sources(if input.kind == "guidance" {
+        let sources = if input.target.as_deref() == Some("team") {
+            self.team_sources(&input.evidence).await?
+        } else {
+            self.sources(if input.kind == "guidance" {
                 held_in(&input.evidence)
             } else {
                 &input.evidence
             })
-            .await?;
+            .await?
+        };
         let now = Utc::now().to_rfc3339();
         let mut parts = Vec::new();
         let mut comprehension = Vec::new();
@@ -186,6 +207,11 @@ impl Consolidator<'_> {
             let mut text = text_of(part, &input.kind)?;
             self.faithful(&text, &sources).await?;
             let claim = self.registered(claim_of(part, Some(&input))?).await?;
+            if input.target.as_deref() == Some("team") && claim.scope != "global" {
+                return Err(Stop::Drop(
+                    "team Guidance requires global claim scope".to_owned(),
+                ));
+            }
             let id = Uuid::new_v4().to_string();
             let qualifiers = checks::qualifiers_at_add(&text, &part.qualifiers);
             if input.kind == "guidance" {
@@ -238,9 +264,9 @@ impl Consolidator<'_> {
         change.evidence = input.evidence.clone();
         for (id, detail, cases) in comprehension {
             change.detail["comprehension"][&id] = detail;
-            for (episode, applies) in cases {
+            for (episode, applies, bot, model) in cases {
                 plan.cases
-                    .push((id.clone(), change.id.clone(), episode, applies));
+                    .push((id.clone(), change.id.clone(), episode, applies, bot, model));
             }
         }
         plan.changes.push(change);

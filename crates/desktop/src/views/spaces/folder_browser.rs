@@ -120,6 +120,11 @@ impl SpacesView {
         }
         .to_owned();
         let (id, path) = (space.id.clone(), entry.path.clone());
+        let can_copy_markdown = entry.kind == crate::models::spaces::FileKind::Text
+            && entry
+                .name()
+                .rsplit_once('.')
+                .is_some_and(|(_, extension)| extension.eq_ignore_ascii_case("txt"));
         let absolute = std::path::Path::new(&space.path).join(&entry.path);
         let app_state = self.app_state.clone();
         // On a server elsewhere the folder is not on this computer.
@@ -147,7 +152,17 @@ impl SpacesView {
             .context_menu(move |menu, _, _| {
                 let absolute = absolute.clone();
                 let (app_state, id, path) = (app_state.clone(), id.clone(), path.clone());
-                menu.when(local, |menu| {
+                menu.when(can_copy_markdown, |menu| {
+                    let (state, id, path) = (app_state.clone(), id.clone(), path.clone());
+                    menu.item(PopupMenuItem::new("Create Markdown copy").on_click(
+                        move |_, _, cx| {
+                            state.update(cx, |state, cx| {
+                                state.space_markdown_copy(&id, path.clone(), cx)
+                            });
+                        },
+                    ))
+                })
+                .when(local, |menu| {
                     menu.item(
                         PopupMenuItem::new("Show in Finder").on_click(move |_, _, _| {
                             let _ = open::that(if folder {
@@ -579,6 +594,14 @@ impl SpacesView {
                                         .gap(px(SECTION_GAP))
                                         .child(section_heading("Results", rush))
                                         .child(self.render_results(space, rush, cx)),
+                                )
+                            })
+                            .when(at_root, |body| {
+                                body.child(
+                                    v_flex()
+                                        .gap(px(SECTION_GAP))
+                                        .child(section_heading("Handoffs", rush))
+                                        .child(self.render_handoffs(space, rush, cx)),
                                 )
                             })
                             .when(show_presence, |body| {

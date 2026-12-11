@@ -60,6 +60,111 @@ impl AgentMessageStore {
         Ok(message)
     }
 
+    /// Look up an operator assignment receipt, rejecting reuse for different work.
+    pub async fn operator_assignment_receipt(
+        &self,
+        request_id: &str,
+        agent_id: &str,
+        content: &str,
+    ) -> Result<Option<crate::team_ops::AssignmentRecord>> {
+        let row = sqlx::query("SELECT agent_id, message, assignment_id, agent_name, conversation_id FROM peer_assignment_receipts WHERE request_id = ?")
+            .bind(request_id).fetch_optional(self.pool.as_ref()).await?;
+        let Some(row) = row else {
+            return Ok(None);
+        };
+        let previous_agent: String = row.get("agent_id");
+        let previous_message: String = row.get("message");
+        if previous_agent != agent_id || previous_message != content {
+            return Err(rushdino_common::AppError::Conflict(
+                "requestId already used for different assignment".into(),
+            ));
+        }
+        Ok(Some(crate::team_ops::AssignmentRecord {
+            assignment_id: row.get("assignment_id"),
+            agent_id: previous_agent.clone(),
+            agent_name: row.get("agent_name"),
+            conversation_id: row.get("conversation_id"),
+            from: "operator".into(),
+            to: previous_agent,
+            message: previous_message,
+        }))
+    }
+
+    /// Commit the inbox wake, transcript, and receipt together for a retriable operator turn.
+    pub(crate) async fn send_operator_assignment_once(
+        &self,
+        conversations: &crate::conversation::ConversationManager,
+        request_id: &str,
+        agent_name: &str,
+        title: &str,
+        mut opts: SendMessageOptions,
+    ) -> Result<crate::team_ops::AssignmentRecord> {
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        let row = sqlx::query("SELECT agent_id, message, assignment_id, agent_name, conversation_id FROM peer_assignment_receipts WHERE request_id = ?")
+            .bind(request_id).fetch_optional(&mut *tx).await?;
+        if let Some(row) = row {
+            let agent_id: String = row.get("agent_id");
+            let message: String = row.get("message");
+            if agent_id != opts.to || message != opts.content {
+                return Err(rushdino_common::AppError::Conflict(
+                    "requestId already used for different assignment".into(),
+                ));
+            }
+            return Ok(crate::team_ops::AssignmentRecord {
+                assignment_id: row.get("assignment_id"),
+                agent_id: agent_id.clone(),
+                agent_name: row.get("agent_name"),
+                conversation_id: row.get("conversation_id"),
+                from: "operator".into(),
+                to: agent_id,
+                message,
+            });
+        }
+        let conversation_id = opts.to.clone();
+        let now = Utc::now().to_rfc3339();
+        sqlx::query("INSERT OR IGNORE INTO conversations (id, title, created_at, updated_at, archived_at, kind, owner_id, source, background_kind) VALUES (?, ?, ?, ?, NULL, 'agent', 'local', 'agent', NULL)")
+            .bind(&conversation_id).bind(title).bind(&now).bind(&now).execute(&mut *tx).await?;
+        let valid: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM conversations WHERE id=? AND kind='agent' AND owner_id='local' AND source='agent')")
+            .bind(&conversation_id).fetch_one(&mut *tx).await?;
+        if !valid {
+            return Err(rushdino_common::AppError::Validation(
+                "conversation ID already belongs to a different identity".into(),
+            ));
+        }
+        let assignment_id = Uuid::new_v4().to_string();
+        opts.id = Some(assignment_id.clone());
+        let message = insert_structured(&mut tx, opts).await?;
+        let transcript = rushdino_common::models::Message::new(
+            Uuid::new_v4().to_string(),
+            rushdino_common::models::Role::User,
+            &message.content,
+        );
+        conversations
+            .insert_message(&mut tx, &conversation_id, &transcript, false)
+            .await?;
+        sqlx::query("UPDATE conversations SET updated_at = ? WHERE id = ?")
+            .bind(&now)
+            .bind(&conversation_id)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("INSERT INTO peer_assignment_receipts (request_id, agent_id, message, assignment_id, agent_name, conversation_id) VALUES (?, ?, ?, ?, ?, ?)")
+            .bind(request_id).bind(&message.to_agent).bind(&message.content).bind(&assignment_id).bind(agent_name).bind(&conversation_id).execute(&mut *tx).await?;
+        tx.commit().await?;
+        conversations.notify_commit(&conversation_id);
+        if message.state == AgentMessageState::Pending {
+            self.message_notify.notify_one();
+        }
+        Ok(crate::team_ops::AssignmentRecord {
+            assignment_id,
+            agent_id: message.to_agent.clone(),
+            agent_name: agent_name.to_owned(),
+            conversation_id,
+            from: "operator".into(),
+            to: message.to_agent,
+            message: message.content,
+        })
+    }
+
     /// Atomically admit a Telegram callback once, using its scoped receipt as the durable id.
     pub(crate) async fn send_telegram_card_once(
         &self,
@@ -107,8 +212,18 @@ impl AgentMessageStore {
         Ok(Some(message.id))
     }
 
-    /// Completes a channel request and stores its terminal reply atomically.
+    /// Completes a channel request with a terminal reply.
     pub(crate) async fn complete_channel_request(
+        &self,
+        request_id: &str,
+        mut reply: SendMessageOptions,
+    ) -> Result<()> {
+        reply.state = AgentMessageState::Processed;
+        self.complete_request(request_id, reply).await
+    }
+
+    /// Completes a request and stores its reply atomically, idempotently.
+    pub(crate) async fn complete_request(
         &self,
         request_id: &str,
         mut reply: SendMessageOptions,
@@ -128,7 +243,7 @@ impl AgentMessageStore {
             return Ok(());
         }
         let is_telegram_card = reply.to == super::TELEGRAM_CARD_SENDER;
-        reply.state = AgentMessageState::Processed;
+        let pending = reply.state == AgentMessageState::Pending;
         reply.reply_to_message_id = Some(request_id.to_owned());
         insert_structured(&mut tx, reply).await?;
         sqlx::query(
@@ -140,6 +255,9 @@ impl AgentMessageStore {
         tx.commit().await?;
         if is_telegram_card {
             self.telegram_card_notify.notify_waiters();
+        }
+        if pending {
+            self.notify_pending();
         }
         Ok(())
     }
@@ -305,7 +423,7 @@ impl AgentMessageStore {
     }
 }
 
-async fn insert_structured(
+pub(crate) async fn insert_structured(
     conn: &mut SqliteConnection,
     opts: SendMessageOptions,
 ) -> Result<AgentMessage> {

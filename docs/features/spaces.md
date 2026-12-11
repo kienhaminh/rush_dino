@@ -31,6 +31,8 @@ Managed and linked Spaces expose the same file tree.
 - **Reading and writing.** A read returns text, or marks the file binary, cut at 1 MiB. A write takes at most 8 MB of text from a bot, and from the app less than the server's 2 MB request limit. Given the `modifiedAt` of the last read, a write is refused with `409` when the file changed since, so the operator and a bot never overwrite each other's edits unseen. A bot must pass that `modifiedAt` to replace an existing file, and never rewrites a file larger than a read returns.
 - **The operator's file operations** are new folder, named file, canvas/song/doc, import (copy local files or folders in, renaming on a name clash; nothing from the runtime home), move or rename (an opened file keeps its chat, Results and edit marks), and move to trash (`.rushdino/trash/<time>/` in the Space, so a delete can be undone by hand; an opened file keeps its chat). A move or trash never replaces an existing entry. When RushDino makes the Space's `.rushdino/` it adds a `.gitignore` there, so the trash stays out of a git repository's status.
 
+Prose documents authored in a Space are UTF-8 Markdown (`.md`). Bots use this format for notes and reports. On desktop, the operator can create a Markdown document, edit its formatted text or source, and preview it. Saving updates the same file. Imports preserve their original bytes and filenames. The operator can explicitly create a Markdown copy from a UTF-8 `.txt` of up to 8 MiB. The copy retains its original text and line endings and gets a free sibling filename. Code, tables such as CSV, and media keep their own formats.
+
 ### Paths stay inside the Space
 
 - **A path is relative and checked.** No absolute paths, no `.` or `..` steps, nothing inside a `.git` folder (in any letter case) or `.rushdino`. After symlinks are resolved, a path that lands outside the folder is refused.
@@ -54,7 +56,18 @@ Why: a chat about a file needs the file in view and "this" to mean what the oper
 ### Results
 
 - **What the bots make is saved as files into a Space.** There is no Build or Research Space: coding and research happen in normal bot chats, and the deliverable is written into the requested Space. A file chat and its delegated turns use their own Space automatically. Generated images from those turns are saved directly in its root. From a general chat, a bot can copy an existing generated file into a chosen Space with `import_artifact`.
-- **A Result lists it.** The `space` tool's `save_result` records a title, a one-or-two-sentence summary, the bot and the chat it came from, and either a path that must exist in the Space or an `http(s)` link. `GET /api/spaces/:id/results` lists them newest first, each with its kind (the file's kind, `link`, or `chat` for imported work that is only its conversation).
+- **A Result records a delivery.** The `space` tool records its title, summary, publishing bot and conversation. For a file or project it pins the delivered bytes and the evidence the turn actually read. For a web link it records the supplied URL. The operator can list deliveries newest first with `GET /api/spaces/:id/results`.
+
+### Context Hub
+
+- Library shows working files and delivered Results. A delivery has a retry key, actor, run, conversation, source reads and a manifest of output revisions. A project can contain several files. The receipt is the delivery record. The bot's normal reply carries links to the pinned bytes. Older path-only Results open the working file.
+- If the server stops after publishing a Result and before committing the final reply, startup uses the receipt to post the saved links once in the original chat. It skips links already delivered by a progress message. Recovery uses the saved bytes and leaves the interrupted run marked failed.
+- Knowledge indexes OKF Markdown in the Space. Formatted edits preserve YAML bytes and use a revision precondition. The reader can open the current document or the cited revision. An explicit operator review records the revision and review time. Imported verification metadata remains part of the original document.
+- On a Knowledge page with `type: policy`, **Manage rule** selects a topic, a bot or team, and an environment. The default is all bots in this Space. Publishing outside the Space explicitly distributes the selected revision to the chosen environment. A group can include its topics. The operator can lock a shared rule, replace its revision or revoke it. Earlier turns retain the instructions they received.
+- An operator can share a specific page revision with the team or publish an offline OKF ZIP. A release records page revisions and the SHA-256 of the packaged files. Export includes authorized immutable attachments and local references with a matching declared digest. Unavailable references point to an omission notice. Import checks paths, size limits, checksums and the index before exposing a new managed Space. Releases shows file changes and lets the operator select a release or return to working pages for future turns. Each Space turn freezes its selection before calling the model. Historical Markdown links use the release manifest or a declared file digest. If neither identifies the target bytes, the reader reports that the cited version is unavailable.
+- Handoffs carry an author, recipient, scope and revision. An edit requires the last revision. A source grant is specific to the receiving bot, conversation and source. Grant changes affect subsequent reads. Handoff updates use durable storage and do not enqueue the recipient.
+- The signed status API `GET /api/context-hub/status` reports stored bytes, pending uploads, checksum resets, successful and failed source-tool calls, releases and handoff snapshots. Turn latency diagnostics label context preparation as `context_hub/prepare`. `POST /api/spaces/:id/knowledge/reindex` checkpoints batches of up to 64 Markdown paths. Repeat until `complete` is true. A further scan captures external edits. Old path-only Results retain their historical evidence level.
+- Backup import verifies stored source bytes, delivered manifests, Knowledge revisions and release archives. Restoring on a server keeps its recorded grant revocations, policy revocations and share withdrawals. A fresh server starts with the access decisions present in the imported backup.
 
 ### The `space` tool
 
@@ -62,7 +75,7 @@ Every bot holds one in-process `space` tool. Its actions:
 
 | Action | Does |
 | --- | --- |
-| `list_spaces` | Every Space: id, name, folder |
+| `list_spaces` | Spaces visible to the current turn, with their ID, name and folder |
 | `list_files` | The Space's tree with kinds |
 | `read_file` | One file's text and `modifiedAt` |
 | `read_canvas` | A canvas's pages and frames |
@@ -70,10 +83,10 @@ Every bot holds one in-process `space` tool. Its actions:
 | `create_folder` | Make a folder |
 | `create_file` | Make an empty file with its exact filename, a canvas, an SVG frame, a song or a doc |
 | `import_artifact` | Copy a bot-produced file, including images or PDFs, from the bot's work area or generated documents to a Space folder. Existing filenames are protected. |
-| `save_result` | List a file of the Space, or a link, in its Results |
-| `list_results` | The Space's Results, newest first |
+| `save_result` | Publish an immutable file or project manifest, or register a URL, using a stable operation ID |
+| `list_results` | Deliveries from the turn's own chat in that Space, newest first |
 
-- **A fenced turn changes only its own Space.** The tool defaults to the pinned Space when a file chat or its delegated work omits `space_id`. Writes, imports and publishing Results are restricted to that Space. Writes record the bot as the file's last editor.
+- **A fenced turn sees its own Space catalogue.** The tool defaults to the pinned Space when a file chat or its delegated work omits `space_id`. Listing, reading, writing, importing and publishing Results through the Space tool are scoped to that Space. An external-channel turn opens a granted revision through the scoped source tool. Writes record the bot as the file's last editor.
 
 ### HTTP routes and CLI
 

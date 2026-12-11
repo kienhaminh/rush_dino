@@ -9,11 +9,10 @@ use super::{map_change, DreamChange, CHANGE_COLUMNS, PIN_OPERATIONS};
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BrainChange {
-    /// The dream change, or the pin for a pin Main created from the user's words.
+    /// The dream change, or the pin created from the user's words.
     pub id: String,
     pub at: String,
-    /// `dreamer`; for a pin's creation, `main` when Main pinned the user's words, or
-    /// `operator` for a pin from the former operator route.
+    /// `dreamer`; for a pin creation, the authoring bot ID or `operator` for a legacy route.
     pub actor: String,
     /// `memory`, `guidance` or `pin`.
     pub kind: String,
@@ -49,8 +48,7 @@ const UNDOABLE: &str = "(status='applied' AND undone_at IS NULL AND NOT EXISTS (
      WHERE v.value IS NOT COALESCE((SELECT version FROM derived_records WHERE id=v.key), \
        (SELECT updated_at FROM pinned_instructions WHERE id=v.key))))";
 
-/// Brain's changelog, newest first: applied dream changes and the pins Main created from the
-/// user's words.
+/// Brain's changelog, newest first: applied dream changes and operator pins.
 pub async fn changelog(pool: &SqlitePool, limit: i64) -> Result<Vec<BrainChange>> {
     let rows = sqlx::query(&format!(
         "SELECT {CHANGE_COLUMNS}, (SELECT kind FROM derived_records WHERE id=dream_changes.record_id) \
@@ -73,7 +71,7 @@ pub async fn changelog(pool: &SqlitePool, limit: i64) -> Result<Vec<BrainChange>
         entries.push(entry);
     }
     let pins = sqlx::query(
-        "SELECT p.id, p.created_at, p.attribute, p.source_message_id IS NOT NULL AS from_main, \
+        "SELECT p.id, p.created_at, p.attribute, p.source_message_id IS NOT NULL AS from_main, p.source_bot_id, \
          CASE WHEN p.deleted_at IS NULL THEN COALESCE(p.original_text, p.text) ELSE \
            (SELECT json_extract(c.detail_json,'$.undo.pins[0].originalText') FROM dream_changes c \
             WHERE c.pin_id=p.id AND c.operation='pin_delete' ORDER BY c.rowid DESC LIMIT 1) END \
@@ -85,11 +83,12 @@ pub async fn changelog(pool: &SqlitePool, limit: i64) -> Result<Vec<BrainChange>
     for row in &pins {
         let words: Option<String> = row.try_get("words")?;
         let from_main: bool = row.try_get("from_main")?;
+        let source_bot_id: Option<String> = row.try_get("source_bot_id")?;
         entries.push(BrainChange {
             id: row.try_get("id")?,
             at: row.try_get("created_at")?,
-            // Pins without a source message came from the operator's former pin route.
-            actor: if from_main { "main" } else { "operator" }.to_owned(),
+            actor: source_bot_id
+                .unwrap_or_else(|| if from_main { "main" } else { "operator" }.to_owned()),
             kind: "pin".to_owned(),
             action: "added".to_owned(),
             operation: "pin_add".to_owned(),

@@ -34,7 +34,7 @@ pub struct SystemPromptParams {
 fn build_core_rules_section() -> Vec<String> {
     vec![
         "## Core Rules".to_owned(),
-        "- Always reply in the same language the user or requester is writing in.".to_owned(),
+        "- Use the language requested for this conversation. Otherwise use the language of the user or requester.".to_owned(),
         "- Operate autonomously within the harness; verify completion with real evidence (file paths, diffs, command results, or quoted sources).".to_owned(),
         "- Clarify ambiguous targets or broad irreversible changes before acting.".to_owned(),
         "- Never expose credentials or bypass runtime guardrails or folder refusals.".to_owned(),

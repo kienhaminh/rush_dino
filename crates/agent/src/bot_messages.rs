@@ -1,11 +1,13 @@
 //! Messages a bot sends the user while its run is live (`send_user`), shown in the chat the
 //! run belongs to.
 
+use std::borrow::Cow;
+
 use chrono::Utc;
 use sqlx::SqlitePool;
 use uuid::Uuid;
 
-use rushdino_common::{error::RefusalKind, AppError, Result};
+use rushdino_common::{error::RefusalKind, AppError, Result, RichContent};
 
 use crate::{caller::Turn, tool_contract::ToolContext};
 
@@ -15,13 +17,25 @@ pub(crate) const MAX_CHARS: usize = 20_000;
 pub(crate) struct SentMessage {
     pub id: String,
     pub conversation_id: String,
-    /// The text as published, trimmed.
-    pub text: String,
+    /// The message as published: the trimmed text, plus source links on a final answer.
+    pub content: RichContent,
 }
 
-/// Publishes `text` in the chat of `ctx`'s run. Refused in background and delegated turns,
-/// which have no user to read it, and once the run has ended or been aborted.
-pub(crate) async fn send(pool: &SqlitePool, ctx: &ToolContext, text: &str) -> Result<SentMessage> {
+/// Publishes `text` in the chat of `ctx`'s run; a routine run publishes in the chat that set
+/// it up. Refused in background, delegated and provisional routine turns, which have no user
+/// to read it, and once the run has ended or been aborted. A final answer cites the sources
+/// the run read.
+pub(crate) async fn send(
+    pool: &SqlitePool,
+    ctx: &ToolContext,
+    text: &str,
+    is_final: bool,
+) -> Result<SentMessage> {
+    if crate::agent_loops::is_provisional_context(ctx) {
+        return Err(not_available(
+            "a routine run returns its final result instead",
+        ));
+    }
     let text = text.trim();
     if text.is_empty() || text.chars().count() > MAX_CHARS {
         return Err(AppError::Validation(format!(
@@ -33,9 +47,16 @@ pub(crate) async fn send(pool: &SqlitePool, ctx: &ToolContext, text: &str) -> Re
             "a background or delegated turn has no user to read it",
         ));
     }
-    let conversation_id = ctx
+    let routine_run = ctx
         .conversation_id
         .as_deref()
+        .is_some_and(|id| id.starts_with("routine:"));
+    let conversation_id = ctx
+        .root_chat
+        .as_ref()
+        .filter(|_| routine_run)
+        .map(|root| root.conversation_id.as_str())
+        .or(ctx.conversation_id.as_deref())
         .filter(|id| !id.trim().is_empty())
         .ok_or_else(|| not_available("this turn has no conversation"))?;
     let run_id = ctx
@@ -44,17 +65,37 @@ pub(crate) async fn send(pool: &SqlitePool, ctx: &ToolContext, text: &str) -> Re
         .filter(|id| !id.trim().is_empty())
         .ok_or_else(|| not_available("this turn has no active run"))?;
     let id = format!("send_user:{run_id}:{}", Uuid::new_v4());
+    let mut content = RichContent::from_markdown(text);
+    let mut notification = Cow::Borrowed(text);
+    if is_final {
+        if let Some(links) = ctx.source_reads.cite(&mut content) {
+            // Notification delivery reconciles by reparsing the exact published Markdown.
+            // An unfinished fence can absorb the footer. The rendered fallback closes it.
+            let markdown = format!("{text}\n\n{links}");
+            let mut parsed = RichContent::from_markdown(&markdown);
+            notification = if ctx.source_reads.cite(&mut parsed).is_none() {
+                Cow::Owned(markdown)
+            } else {
+                Cow::Owned(content.fallback_text)
+            };
+            content = RichContent::from_markdown(notification.as_ref());
+        }
+    }
     let inserted = sqlx::query(
         "INSERT INTO user_notifications(id,conversation_id,run_id,kind,text,created_at) \
          SELECT ?,?,?,'progress',?,? WHERE EXISTS(SELECT 1 FROM runtime_runs WHERE id=? \
-         AND abort_requested=0 AND state NOT IN ('completed','failed','aborted'))",
+         AND abort_requested=0 AND state NOT IN ('completed','failed','aborted')) \
+         AND (?=0 OR EXISTS(SELECT 1 FROM conversations WHERE id=? AND owner_id='local' \
+         AND source IN ('desktop','session','desktop_peer') AND archived_at IS NULL))",
     )
     .bind(&id)
     .bind(conversation_id)
     .bind(run_id)
-    .bind(text)
+    .bind(notification.as_ref())
     .bind(Utc::now().to_rfc3339())
     .bind(run_id)
+    .bind(routine_run && ctx.root_chat.is_some())
+    .bind(conversation_id)
     .execute(pool)
     .await?;
     if inserted.rows_affected() == 0 {
@@ -67,7 +108,7 @@ pub(crate) async fn send(pool: &SqlitePool, ctx: &ToolContext, text: &str) -> Re
     Ok(SentMessage {
         id,
         conversation_id: conversation_id.to_owned(),
-        text: text.to_owned(),
+        content,
     })
 }
 

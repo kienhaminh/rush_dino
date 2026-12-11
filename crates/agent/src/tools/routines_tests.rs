@@ -249,7 +249,11 @@ async fn peer_bots_manage_own_routines_only_and_background_turns_cannot_mutate()
 
 #[tokio::test]
 async fn external_channel_turns_cannot_mutate_routines_and_non_main_turns_are_scoped() {
-    let (_dir, _pool, _manager, tool) = setup_routines_tool().await;
+    let (_dir, pool, _manager, tool) = setup_routines_tool().await;
+    crate::conversation::ConversationManager::new(pool)
+        .create_user_conversation_with_id("conv-desktop", "Test chat", "local", "session")
+        .await
+        .unwrap();
     let main_operator_ctx = ToolExecutionContext {
         actor_id: "main".to_owned(),
         turn: Turn::Main,
@@ -274,6 +278,7 @@ async fn external_channel_turns_cannot_mutate_routines_and_non_main_turns_are_sc
     )
     .unwrap();
     let main_loop_id = main_loop["id"].as_str().unwrap().to_owned();
+    assert_eq!(main_loop["origin_chat_id"], "conv-desktop");
 
     let builder_loop: Value = serde_json::from_str(
         &tool

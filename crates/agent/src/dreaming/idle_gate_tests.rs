@@ -81,11 +81,18 @@ async fn active_run_or_pending_inbox_blocks_silent_commit() {
         None,
         Some("openrouter".to_owned()),
     ));
+    let choice = crate::background_model::BackgroundChoice {
+        provider: Arc::new(provider),
+        provider_name: "openrouter".into(),
+        profile_id: None,
+        model: "noop".into(),
+    };
+    let judge = crate::dreaming::judge::DreamJudge::new(None, None, &choice.provider, "noop");
+    let routes = crate::dreaming::routing::DreamRoutes::single_for_test("main", &choice, judge);
     let consolidator = Consolidator {
         pool: &pool,
-        jev: None,
-        provider: &provider,
-        model: "noop",
+        routes: &routes,
+        scope_bot: "main",
         base_prompt: "",
         dream_id: "dream",
         max_operations: 10,
@@ -108,11 +115,46 @@ async fn active_run_or_pending_inbox_blocks_silent_commit() {
         "bot:writer",
         "When drafting, include tests.",
     ));
+    let mut team = guidance_record(
+        "rec-team",
+        "team",
+        "general",
+        "When replying, use plain language.",
+    );
+    for bot in ["main", "writer"] {
+        let observation = format!("correction-{bot}");
+        sqlx::query(
+            "INSERT INTO observations (id, source_id, provenance, kind, content, evidence_json, created_at) \
+             VALUES (?1, ?1, 'user', 'correction', 'Use plain language', json_object('agentId',?2), 'now')",
+        )
+        .bind(&observation)
+        .bind(bot)
+        .execute(pool.as_ref())
+        .await
+        .unwrap();
+        team.evidence.push(observation);
+    }
+    plan.records.push(team);
+    for (episode, applies) in [
+        ("Reply to this message", true),
+        ("Translate verbatim", false),
+    ] {
+        plan.cases.push((
+            "rec-team".into(),
+            "chg-team".into(),
+            episode.into(),
+            applies,
+            "main".into(),
+            "noop".into(),
+        ));
+    }
+    plan.changes
+        .push(proposed_add_change("chg-team", "rec-team"));
     plan.changes
         .push(proposed_add_change("chg-main", "rec-main"));
     plan.changes
         .push(proposed_add_change("chg-writer", "rec-writer"));
-    plan.operations = 2;
+    plan.operations = 3;
 
     consolidator.commit(plan, None, 0).await.unwrap();
 
@@ -126,6 +168,14 @@ async fn active_run_or_pending_inbox_blocks_silent_commit() {
         (main_status.0.as_str(), main_status.1.as_str()),
         ("applied", "active")
     );
+
+    // Shared rules affect future frozen prompts, so a busy peer does not delay them.
+    let team_status: String =
+        sqlx::query_scalar("SELECT status FROM dream_changes WHERE id='chg-team'")
+            .fetch_one(pool.as_ref())
+            .await
+            .unwrap();
+    assert_eq!(team_status, "applied");
 
     let writer_status: (String, Option<String>, Option<String>, String) = sqlx::query_as(
         "SELECT c.status, c.gate, c.gate_reason, r.status \
@@ -322,9 +372,24 @@ async fn per_bot_guidance_reaches_only_target_bot_and_respects_per_target_budget
         guidance_budget_chars: 50,
         ..DreamingConfig::default()
     };
+    let provider = Provider::OpenRouter(CompletionsProvider::new(
+        "http://127.0.0.1:9".to_owned(),
+        "noop".to_owned(),
+        None,
+        Some("openrouter".to_owned()),
+    ));
+    let choice = crate::background_model::BackgroundChoice {
+        provider: Arc::new(provider),
+        provider_name: "openrouter".into(),
+        profile_id: None,
+        model: "noop".into(),
+    };
+    let judge =
+        crate::dreaming::judge::DreamJudge::new(None, None, &choice.provider, &choice.model);
+    let routes = crate::dreaming::routing::DreamRoutes::single_for_test("main", &choice, judge);
     let measurer = Measurer {
         pool: &pool,
-        jev: None,
+        routes: &routes,
         dream_id: "dream",
         settings: &settings,
     };

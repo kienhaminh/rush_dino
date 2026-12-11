@@ -25,6 +25,9 @@ mod cards;
 #[path = "telegram_experience.rs"]
 mod experience;
 
+#[path = "context_handoffs_channel.rs"]
+mod context_handoffs_channel;
+
 const SECRET: &str = "telegram-it-operator-secret";
 const VALID_TOKEN: &str = "987654:TEST_TELEGRAM_BOT_TOKEN_12345";
 const SECOND_TOKEN: &str = "876543:SECOND_TELEGRAM_BOT_TOKEN_12345";

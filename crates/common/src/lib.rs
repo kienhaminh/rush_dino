@@ -15,6 +15,7 @@ pub mod models;
 pub mod pricing;
 pub mod provider_failure;
 pub mod rich_content;
+pub mod server_lifetime;
 pub mod service_usage;
 pub mod skill_format;
 pub mod skills;

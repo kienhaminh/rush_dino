@@ -43,12 +43,27 @@ impl Consolidator<'_> {
                 .filter(|id| !record.evidence.contains(id))
                 .cloned(),
         );
+        if record.target.as_deref() == Some("team") {
+            let observations = self.observations(&all).await?;
+            if !self
+                .team_evidence(&observations.iter().collect::<Vec<_>>())
+                .await?
+            {
+                return Err(Stop::Drop(
+                    "team Guidance needs attributable evidence".to_owned(),
+                ));
+            }
+        }
         let written_from = if record.kind == "guidance" {
             held_in(&all)
         } else {
             &all[..]
         };
-        let sources = self.sources(written_from).await?;
+        let sources = if record.target.as_deref() == Some("team") {
+            self.team_sources(&all).await?
+        } else {
+            self.sources(written_from).await?
+        };
         self.faithful(&text, &sources).await?;
         let mut change = self.change("rephrase", "proposed");
         let mut text = text;
@@ -76,9 +91,15 @@ impl Consolidator<'_> {
             };
             text = passed;
             change.detail = detail;
-            for (episode, applies) in cases {
-                plan.cases
-                    .push((record.id.clone(), change.id.clone(), episode, applies));
+            for (episode, applies, bot, model) in cases {
+                plan.cases.push((
+                    record.id.clone(),
+                    change.id.clone(),
+                    episode,
+                    applies,
+                    bot,
+                    model,
+                ));
             }
         }
         change.record_id = Some(record.id.clone());

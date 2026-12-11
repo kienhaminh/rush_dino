@@ -815,7 +815,14 @@ async fn a_dream_drops_operations_that_fail_their_checks() {
                 0.05
             },
         )),
-        "faithful" if broken.load(Ordering::SeqCst) => Some(json!({"type": "choice"})),
+        "faithful"
+            if broken.load(Ordering::SeqCst)
+                && state["text"]
+                    .as_str()
+                    .is_some_and(|text| text.starts_with("The user lives")) =>
+        {
+            Some(json!({"type": "choice"}))
+        }
         "faithful" => {
             let text = state["text"].as_str().unwrap_or_default();
             let sourced = state["sources"].to_string().contains("Portugal");
@@ -876,7 +883,13 @@ async fn a_dream_drops_operations_that_fail_their_checks() {
     env.say("Hello", "Hi.").await;
     env.say("Actually, I live in Porto.", "Noted.").await;
     let garbled_dream = env.dream().await;
-    assert_eq!(garbled_dream["status"], "failed", "{garbled_dream}");
+    assert_eq!(garbled_dream["status"], "completed", "{garbled_dream}");
+    assert!(
+        garbled_dream["detail"]
+            .as_str()
+            .is_some_and(|detail| detail.contains("pending evaluations")),
+        "unreadable proposals wait for a later dream: {garbled_dream}"
+    );
     assert!(env.journal().await["changes"]
         .as_array()
         .unwrap()
@@ -926,12 +939,12 @@ async fn a_dream_drops_operations_that_fail_their_checks() {
     env.say("Actually, that city is in Portugal.", "Noted.")
         .await;
     evaluator_broken.store(true, Ordering::SeqCst);
-    let deferred = env.dream().await;
-    assert_eq!(deferred["status"], "deferred", "{deferred}");
+    let first_pass = env.dream().await;
+    assert_eq!(first_pass["status"], "completed", "{first_pass}");
     assert_eq!(
         reasons(&env.journal().await).len(),
-        12,
-        "nothing written while deferred"
+        17,
+        "independent invalid operations are recorded while meaning checks wait"
     );
     evaluator_broken.store(false, Ordering::SeqCst);
 
@@ -959,6 +972,66 @@ async fn a_dream_drops_operations_that_fail_their_checks() {
         1,
         "{journal:#}"
     );
+}
+
+#[tokio::test]
+async fn failed_meaning_check_retries_without_reapplying_successful_sibling() {
+    use std::sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    };
+    let home = tempfile::tempdir().unwrap();
+    let env = DreamEnv::start(home.path(), |_| {}).await;
+    let broken = Arc::new(AtomicBool::new(true));
+    let evaluator_broken = broken.clone();
+    env.jev.answer_with(move |name, _, state| match name {
+        "feedback" => Some(noul(
+            if state["follow_up"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("Actually")
+            {
+                0.9
+            } else {
+                0.05
+            },
+        )),
+        "faithful"
+            if evaluator_broken.load(Ordering::SeqCst)
+                && state["text"].as_str().unwrap_or_default().contains("lives") =>
+        {
+            Some(json!({"type":"choice"}))
+        }
+        "faithful" => Some(noul(0.9)),
+        _ => None,
+    });
+    model(&env, |body| {
+        let evidence = labels(body, 'o', "Porto");
+        if evidence.is_empty() {
+            return vec![];
+        }
+        vec![
+            json!({"op":"add", "kind":"memory", "subject":"user", "attribute":"home", "text":"The user lives in Porto.", "evidence":evidence}),
+            json!({"op":"add", "kind":"memory", "subject":"user", "attribute":"preference", "text":"The user likes Porto.", "evidence":evidence}),
+        ]
+    });
+    env.say("Hello", "Hi.").await;
+    env.say("Actually, I live in Porto and like it.", "Noted.")
+        .await;
+    let first = env.dream().await;
+    assert_eq!(first["status"], "completed", "{first}");
+    let first_records = env.records().await;
+    assert_eq!(first_records.len(), 1, "{first_records:#?}");
+    assert_eq!(first_records[0]["text"], "The user likes Porto.");
+    broken.store(false, Ordering::SeqCst);
+    let second = env.dream().await;
+    assert_eq!(second["status"], "completed", "{second}");
+    let records = env.records().await;
+    assert_eq!(records.len(), 2, "{records:#?}");
+    assert!(records
+        .iter()
+        .any(|record| record["text"] == "The user lives in Porto."));
+    assert_eq!(entries(&env.journal().await, "add", "applied").len(), 2);
 }
 
 #[tokio::test]
@@ -1111,10 +1184,8 @@ async fn a_split_that_drops_a_negation_is_dropped() {
     write_artifact("dreaming_split_qualifiers.json", &journal);
 }
 
-#[tokio::test]
-async fn a_bounded_dream_does_not_apply_the_same_edit_again() {
-    let home = tempfile::tempdir().expect("temp home");
-    let env = DreamEnv::start(home.path(), |config| config.dreaming.max_operations = 1).await;
+async fn dream_with_two_edits_and_one_operation(home: &std::path::Path) -> DreamEnv {
+    let env = DreamEnv::start(home, |config| config.dreaming.max_operations = 1).await;
     evaluate(&env);
     model(&env, |body| match record_label(body, "ThinkPad") {
         None => add(
@@ -1140,6 +1211,13 @@ async fn a_bounded_dream_does_not_apply_the_same_edit_again() {
     env.say("Actually, it is a Lenovo.", "Noted.").await;
     let bounded = env.dream().await;
     assert_eq!(bounded["operations"], 1, "{bounded}");
+    env
+}
+
+#[tokio::test]
+async fn a_bounded_dream_does_not_apply_the_same_edit_again() {
+    let home = tempfile::tempdir().expect("temp home");
+    let env = dream_with_two_edits_and_one_operation(home.path()).await;
     let next = env.dream().await;
     assert_eq!(next["status"], "completed", "{next}");
     assert_eq!(next["detail"], Value::Null, "the batch completes: {next}");
@@ -1158,4 +1236,28 @@ async fn a_bounded_dream_does_not_apply_the_same_edit_again() {
     );
     assert_eq!(env.dream().await["status"], "skipped");
     write_artifact("dreaming_bounded_batch.json", &journal);
+}
+
+#[tokio::test]
+async fn an_operator_undo_invalidates_a_deferred_sibling_edit() {
+    let home = tempfile::tempdir().expect("temp home");
+    let env = dream_with_two_edits_and_one_operation(home.path()).await;
+    let journal = env.journal().await;
+    let rephrased = entries(&journal, "rephrase", "applied");
+    let id = rephrased[0]["id"].as_str().unwrap();
+    let (status, body) = env
+        .api()
+        .call(
+            Method::POST,
+            &format!("/api/dreams/journal/{id}/undo"),
+            Some(json!({"reason": "wrong"})),
+        )
+        .await;
+    assert!(status.is_success(), "{body}");
+
+    let next = env.dream().await;
+    assert_eq!(next["status"], "completed", "{next}");
+    assert_eq!(next["operations"], 0, "{next}");
+    assert!(entries(&env.journal().await, "reclassify", "applied").is_empty());
+    assert_eq!(env.dream().await["status"], "skipped");
 }

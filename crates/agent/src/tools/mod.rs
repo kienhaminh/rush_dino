@@ -2,9 +2,11 @@ mod arg_types;
 pub mod background_process;
 pub mod bash;
 pub mod channel_delivery;
+pub mod context_handoff;
 pub mod file_edit;
 pub mod file_read;
 pub mod file_write;
+pub mod follow_up;
 pub mod generate_image;
 pub mod glob_search;
 pub mod grep_search;
@@ -43,6 +45,7 @@ use crate::{
 use background_process::BackgroundProcessTool;
 use bash::ShellExecTool;
 use channel_delivery::ChannelDeliveryTool;
+use context_handoff::{ContextHandoffReadTool, ContextHandoffTool};
 use file_edit::FileEditTool;
 use file_read::FileReadTool;
 use file_write::FileWriteTool;
@@ -80,6 +83,7 @@ pub struct BuiltinToolContributor {
     pub tinyfish_api_key: Option<String>,
     pub allowed_external_hosts: Vec<String>,
     pub tool_timeout_secs: u64,
+    pub pinned_instructions_max_chars: usize,
     pub commit_notifier: Arc<crate::ConversationCommitNotifier>,
 }
 
@@ -137,6 +141,11 @@ impl ToolContributor for BuiltinToolContributor {
                     .with_commit_notifier(self.commit_notifier.clone()),
             ),
             Arc::new(ChannelDeliveryTool::new(self.pool.clone())),
+            Arc::new(ContextHandoffTool::new(
+                self.pool.clone(),
+                self.agent_manager.clone(),
+            )),
+            Arc::new(ContextHandoffReadTool::new(self.pool.clone())),
             Arc::new(MessageAgentTool::new(
                 self.message_store.clone(),
                 self.agent_manager.clone(),
@@ -155,15 +164,19 @@ impl ToolContributor for BuiltinToolContributor {
                 .with_capabilities(self.skills.clone(), Some(self.provider.clone())),
             )),
             Arc::new(TeamRoomTool::new(self.message_store.clone())),
-            Arc::new(MemoryTool::new(
-                self.pool.clone(),
-                self.message_store.clone(),
-                self.agent_manager.clone(),
-            )),
+            Arc::new(
+                MemoryTool::new(
+                    self.pool.clone(),
+                    self.message_store.clone(),
+                    self.agent_manager.clone(),
+                )
+                .with_pin_budget(self.pinned_instructions_max_chars),
+            ),
             Arc::new(RoutinesTool::new(
                 self.pool.clone(),
                 self.agent_manager.clone(),
             )),
+            Arc::new(follow_up::FollowUpTool(self.pool.as_ref().clone())),
             Arc::new(BackgroundProcessTool::new(self.process_launcher.clone())),
             Arc::new(GenerateImageTool::new(self.images.clone())),
             Arc::new(SkillSearchTool::new(self.skills.clone())),
@@ -255,6 +268,10 @@ mod tests {
             ("message_agent", schema_for_type::<MessageAgentArgs>()),
             ("memory", schema_for_type::<MemoryArgs>()),
             ("routines", schema_for_type::<RoutinesArgs>()),
+            (
+                "follow_up",
+                schema_for_type::<super::follow_up::FollowUpArgs>(),
+            ),
             ("team_tasks", schema_for_type::<TeamTasksArgs>()),
             ("manage_bots", schema_for_type::<ManageBotsArgs>()),
             ("team_room", schema_for_type::<TeamRoomArgs>()),

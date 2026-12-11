@@ -56,8 +56,8 @@ pub struct PersistTeammateInput {
     pub temperament: Option<String>,
     pub profile_id: Option<String>,
     pub model: Option<String>,
-    /// The capability tier to use: fast, balanced or deep. Omitted, the existing tier is kept, and
-    /// a new peer bot defaults to `gpt-6.2-sol` unless a tier or model is chosen.
+    /// The capability tier to use: fast, balanced or deep. Omitted, the existing tier is kept;
+    /// a new bot with no tier or model inherits the active profile's model.
     pub model_tier: Option<String>,
     pub effort: Option<String>,
     /// Create only: fail instead of overwriting a bot with the same id.

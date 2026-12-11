@@ -447,6 +447,59 @@ async fn a_merge_adds_what_this_server_lacks_and_keeps_what_it_has() {
 }
 
 #[tokio::test]
+async fn merging_a_copy_preserves_instruction_audiences_and_pauses_only_incoming_watches() {
+    let goal = "INSERT INTO heartbeat_goals (id, request_key, chat_id, task_id, request, mode, condition, wake_at, initial_wake_at, status, created_at, updated_at)
+        VALUES ('goal', 'request', 'desktop', 'task', 'Check', 'once', 'unassigned', '2026-12-01', '2026-12-01', 'active', '2026-12-01', '2026-12-01')";
+    let team = "INSERT INTO pinned_instructions (id, text, attribute, created_at, updated_at)
+        VALUES ('team', 'Team wording', 'response tone', '2026-12-01', '2026-12-01')";
+    let personal =
+        "INSERT INTO pinned_instructions (id, text, attribute, scope_owner, created_at, updated_at)
+        VALUES ('mine', 'Personal wording', 'response tone', 'writer', '2026-12-01', '2026-12-01')";
+    let (_dir, pool, _) = merge(
+        &[team],
+        &["UPDATE heartbeat_settings SET enabled=0", goal, personal],
+    )
+    .await;
+    assert_eq!(
+        number(&pool, "SELECT enabled FROM heartbeat_settings").await,
+        1
+    );
+    assert_eq!(
+        text(&pool, "SELECT status FROM heartbeat_goals WHERE id='goal'").await,
+        "paused"
+    );
+    assert_eq!(
+        number(
+            &pool,
+            "SELECT count(*) FROM pinned_instructions WHERE attribute='response tone'"
+        )
+        .await,
+        2
+    );
+}
+
+#[tokio::test]
+async fn merging_conflicting_personal_pins_keeps_both_sources_private() {
+    let target_pin = "INSERT INTO pinned_instructions
+        (id, text, attribute, scope_owner, operator_message_id, created_at, updated_at) VALUES
+        ('target-pin','Current instruction','response tone','writer','target-msg','now','now')";
+    let source_pin = "INSERT INTO pinned_instructions
+        (id, text, attribute, scope_owner, operator_message_id, created_at, updated_at) VALUES
+        ('other-pin','Another instruction','response tone','writer','source-msg','now','now')";
+    let observations = "INSERT INTO observations
+        (id,source_id,provenance,kind,content,evidence_json,created_at) VALUES
+        ('private','obs1','user','feedback','Private text',json_object('userMessageId','inbox-user:source-msg'),'now'),
+        ('other','obs2','user','feedback','Other feedback',json_object('userMessageId','other-msg'),'now')";
+    let (_dir, pool, _) = merge(&[target_pin], &[source_pin, observations]).await;
+    assert_eq!(text(&pool, "SELECT id FROM pinned_instructions WHERE scope_owner='writer' AND superseded_by IS NULL").await,"target-pin");
+    assert_eq!(number(&pool, "SELECT count(*) FROM observations").await, 2);
+    assert_eq!(
+        text(&pool, "SELECT group_concat(id) FROM shareable_observations").await,
+        "other"
+    );
+}
+
+#[tokio::test]
 async fn dreaming_that_had_not_caught_up_reads_the_merged_rows_too() {
     let mut target = TARGET.to_vec();
     target.pop();
@@ -499,5 +552,108 @@ fn the_notes_name_what_came_in_and_what_stayed() {
             &[]
         ),
         vec!["Nothing new came in: this server already had all of it.".to_owned()]
+    );
+}
+
+#[tokio::test]
+async fn hub_merge_preserves_withdrawals_from_both_servers() {
+    let live = [
+        "INSERT INTO context_handoff_source_grants VALUES ('grant','file','bot','chat','operator','withdrawn')",
+        "INSERT INTO knowledge_share_withdrawals VALUES ('space','note.md','rev')",
+    ];
+    let incoming = [
+        "INSERT INTO context_handoff_source_grants VALUES ('grant','file','bot','chat','operator',NULL)",
+        "INSERT INTO context_handoff_source_grants VALUES ('new','other','bot','chat','operator','withdrawn')",
+        "INSERT INTO knowledge_shares VALUES ('space','note.md','rev')",
+    ];
+    let (_dir, pool, _) = merge(&live, &incoming).await;
+    assert_eq!(
+        number(
+            &pool,
+            "SELECT count(*) FROM context_handoff_source_grants WHERE revoked_at IS NULL"
+        )
+        .await,
+        0
+    );
+    assert_eq!(
+        number(&pool, "SELECT count(*) FROM knowledge_shares").await,
+        0
+    );
+    assert_eq!(
+        number(&pool, "SELECT count(*) FROM knowledge_share_withdrawals").await,
+        1
+    );
+}
+
+#[tokio::test]
+async fn hub_merge_rejects_conflicting_frozen_session_evidence() {
+    let dir = tempfile::tempdir().unwrap();
+    let main = dir.path().join("main.db");
+    let src = dir.path().join("src.db");
+    database(
+        &main,
+        &["INSERT INTO context_policy_turns VALUES ('event','bot','chat',NULL,'local evidence')"],
+    )
+    .await;
+    database(
+        &src,
+        &["INSERT INTO context_policy_turns VALUES ('event','bot','chat',NULL,'other evidence')"],
+    )
+    .await;
+    let mut conn = open_copy(&main).await.unwrap();
+    sqlx::query("ATTACH DATABASE ?1 AS src")
+        .bind(src.to_string_lossy().into_owned())
+        .execute(&mut conn)
+        .await
+        .unwrap();
+    let error = merge_database(&mut conn).await.unwrap_err().to_string();
+    assert!(
+        error.contains("conflicting Context Hub evidence"),
+        "{error}"
+    );
+}
+
+#[tokio::test]
+async fn hub_scope_references_follow_matched_spaces_and_conversations() {
+    let mut incoming = SOURCE.to_vec();
+    incoming.extend([
+        "INSERT INTO context_handoffs VALUES ('handoff','writer','space','s-space','rev')",
+        "INSERT INTO context_handoff_snapshots VALUES ('event','writer','tg-source',NULL)",
+        "INSERT INTO context_handoff_source_grants VALUES ('grant','file','writer','tg-source','operator',NULL)",
+        "INSERT INTO knowledge_revisions VALUES ('s-space','note.md','2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881','x')",
+        "INSERT INTO context_policy_bindings VALUES ('policy','bot','writer','channel','ch-source','topic',0,'s-space','note.md','2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881','operator',NULL)",
+    ]);
+    let (_dir, pool, _) = merge(TARGET, &incoming).await;
+    assert_eq!(
+        text(
+            &pool,
+            "SELECT scope_id FROM context_handoffs WHERE id='handoff'"
+        )
+        .await,
+        "t-space"
+    );
+    assert_eq!(
+        text(
+            &pool,
+            "SELECT scope_chat FROM context_handoff_snapshots WHERE event_id='event'"
+        )
+        .await,
+        "tg-target"
+    );
+    assert_eq!(
+        text(
+            &pool,
+            "SELECT target_conversation FROM context_handoff_source_grants WHERE id='grant'"
+        )
+        .await,
+        "tg-target"
+    );
+    assert_eq!(
+        text(
+            &pool,
+            "SELECT scope_id || ':' || space_id FROM context_policy_bindings WHERE id='policy'"
+        )
+        .await,
+        "ch-target:t-space"
     );
 }

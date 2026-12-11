@@ -30,6 +30,9 @@ enum Command {
         #[arg(long, hide = true, conflicts_with = "foreground")]
         managed: bool,
     },
+    /// Internal desktop bridge for starting or connecting to the local user service.
+    #[command(hide = true)]
+    DesktopService,
     /// Stop the server
     Stop,
     /// Stop and start the server
@@ -229,6 +232,7 @@ async fn run(api_secret: Option<String>, parent_lifeline: bool) -> Result<()> {
                 commands::start::run(foreground, api_secret, parent_lifeline).await
             }
         }
+        Command::DesktopService => commands::start::desktop_service(),
         Command::Stop => commands::stop::run().await,
         Command::Restart => {
             commands::stop::run().await?;

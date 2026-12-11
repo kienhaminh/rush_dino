@@ -61,6 +61,13 @@ impl AgentEngine {
             .await?;
         caller::may_start_turn(caller)?;
         let user_input = caller::turn_input(caller, message);
+        if let Some(source) = &overrides.operator_source {
+            if caller.is_some() || source.trim().is_empty() || !message.contains(source) {
+                return Err(AppError::Validation(
+                    "invalid operator message source".into(),
+                ));
+            }
+        }
         if !accepts_new_work(&conversation.source, &conversation.id, session_id, false) {
             return Err(AppError::Validation(
                 "Historical chats are read-only; send work through Main".into(),
@@ -150,6 +157,15 @@ impl AgentEngine {
                 parent_run_id: None,
                 selected_skills: &overrides.selected_skills,
             };
+            if origin == AdmissionOrigin::DirectOperator {
+                if let Some(source) = overrides.operator_source.as_deref() {
+                    sqlx::query("INSERT INTO operator_run_sources(run_id,content) VALUES(?,?)")
+                        .bind(&run_id)
+                        .bind(source)
+                        .execute(&mut *tx)
+                        .await?;
+                }
+            }
             let job = AssistantRunJob {
                 run_id: run_id.clone(),
                 session_id: session_id.to_owned(),
@@ -189,6 +205,7 @@ impl AgentEngine {
             thinking_level: None,
             selected_skills: Vec::new(),
             mission_id: None,
+            operator_source: None,
             recovery_attempt: 0,
         }
     }
@@ -282,15 +299,25 @@ impl AgentEngine {
     pub(crate) async fn wake_main_from_inbox_batch(
         self: &Arc<Self>,
         messages: &[crate::agent_message_store::AgentMessage],
-    ) -> Result<String> {
+    ) -> Result<(String, bool)> {
         let message = messages.first().ok_or_else(|| {
             AppError::Agent("wake_main_from_inbox_batch requires at least one message".to_owned())
         })?;
-        let conversation_id = message
+        let destination_id = message
             .root_chat_conversation_id
             .as_deref()
             .filter(|id| !id.trim().is_empty())
             .unwrap_or(DESKTOP_CONVERSATION_ID);
+        let routine_conversation = if message.loop_id.is_some() {
+            let id = format!("routine:{}", message.id);
+            self.conversation
+                .create_agent_conversation_with_id(&id, "Routine run")
+                .await?;
+            Some(id)
+        } else {
+            None
+        };
+        let conversation_id = routine_conversation.as_deref().unwrap_or(destination_id);
         let main_bot = self.agent_manager.get_main();
         let wake_caller = Caller {
             actor: if messages.len() > 1 {
@@ -437,7 +464,14 @@ impl AgentEngine {
                 overrides.profile_id = Some(profile_id.to_owned());
             }
         }
-        let origin = if messages.len() == 1
+        let provisional = if message.loop_id.is_some() {
+            crate::agent_loops::quiet_for_message(self.pool.as_ref(), &message.id).await?
+        } else {
+            false
+        };
+        let origin = if message.loop_id.is_some() {
+            AdmissionOrigin::Routine(provisional)
+        } else if messages.len() == 1
             && crate::channel_turn::channel_of_sender(&message.from_agent).is_some()
         {
             Uuid::parse_str(&message.id)
@@ -454,7 +488,7 @@ impl AgentEngine {
             .admit_assistant_run(conversation_id, conversation_id, &input, origin, overrides)
             .await?;
         match rx.await {
-            Ok(Ok(out)) => Ok(out.response.content),
+            Ok(Ok(out)) => Ok((out.response.content, provisional)),
             Ok(Err(err)) => Err(AppError::Agent(err)),
             Err(_) => Err(AppError::Agent(
                 "main inbox wake run exited before delivering a response".to_owned(),
@@ -494,10 +528,26 @@ impl AgentEngine {
         let (completion_tx, result_rx) = oneshot::channel();
         let mission_id = overrides.mission_id.clone();
         let background = matches!(origin, AdmissionOrigin::Background);
-        let conversation = self
-            .conversation
-            .get_owned_conversation("local", conversation_id)
-            .await?;
+        let conversation = if matches!(origin, AdmissionOrigin::Routine(_)) {
+            let record = self
+                .conversation
+                .get_conversation_record(conversation_id)
+                .await?;
+            if !conversation_id.starts_with("routine:")
+                || record.conversation.owner_id != "local"
+                || record.conversation.source != "agent"
+                || record.conversation.kind != rushdino_common::models::ConversationKind::Agent
+            {
+                return Err(AppError::Validation(
+                    "invalid routine execution conversation".into(),
+                ));
+            }
+            record.conversation
+        } else {
+            self.conversation
+                .get_owned_conversation("local", conversation_id)
+                .await?
+        };
         if !accepts_new_work(
             &conversation.source,
             &conversation.id,
@@ -518,7 +568,9 @@ impl AgentEngine {
             .clone()
             .unwrap_or_else(|| provider.model().to_owned());
         let thinking_level_override = overrides.thinking_level;
-        let source: Option<String> = if background {
+        let source: Option<String> = if matches!(origin, AdmissionOrigin::Routine(_)) {
+            Some("routine".into())
+        } else if background {
             Some("ui_action".into())
         } else if overrides.recovery_attempt > 0 {
             Some("recovery".into())

@@ -3,10 +3,12 @@
 
 mod bot_access;
 pub(crate) mod cursors;
+pub(crate) mod delivery_recovery;
 mod files;
 mod folders;
 mod git;
 
+pub(crate) use bot_access::ResultRequest;
 pub(crate) use git::{clone as git_clone, clone_name, git};
 
 /// Runs a hardened `git` command; its output when it succeeded.

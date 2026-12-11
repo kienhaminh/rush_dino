@@ -11,7 +11,7 @@ use rushdino_agent::{snake_case_keys, ToolCategory, ToolContext, ToolMetadata, T
 use rushdino_common::{AppError, Result};
 
 use super::require_non_empty;
-use crate::spaces::{kinds::NewFileKind, NewResult, SpaceStore};
+use crate::spaces::{kinds::NewFileKind, ResultRequest, SpaceStore};
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -69,6 +69,10 @@ pub struct SpaceArgs {
     pub summary: Option<String>,
     /// An http(s) link, for a Result that is not a file (save_result)
     pub url: Option<String>,
+    /// Stable unique ID for retrying the same publication.
+    pub operation_id: Option<String>,
+    /// Additional relative paths to publish together as one immutable project.
+    pub manifest_paths: Option<Vec<String>>,
 }
 
 pub struct SpaceTool {
@@ -102,12 +106,19 @@ impl TypedTool for SpaceTool {
          as actual files in the Space for the task. In a Space file chat or its delegated work, omit \
          space_id to use that same Space. In other chats use the requested Space; import_artifact \
          copies an existing file from your workspace or generated documents into it. Call save_result \
-         with the saved relative path so it shows in Results. Link a file in a message as \
-         [name](rushdino://space/<spaceId>/<url-encoded path>) so the operator can open its window."
+         with the saved relative path and a stable unique operation_id so it shows in Results; \
+         use manifest_paths for additional project files. Reuse that ID only to retry the same \
+         publication; use a new ID for a new delivery. Delivered snapshot links are added to the reply. \
+         A working file can be linked as [name](rushdino://space/<spaceId>/<url-encoded path>)."
     }
 
     fn metadata(&self) -> ToolMetadata {
         ToolMetadata::server_core("space", ToolCategory::Registered)
+    }
+
+    /// The operator's Spaces stay out of turns started by an outside channel's message.
+    fn offered(&self, ctx: &ToolContext) -> bool {
+        rushdino_agent::channel_turn::channel_of_context(ctx).is_none()
     }
 
     async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Self::Output> {
@@ -119,7 +130,7 @@ impl TypedTool for SpaceTool {
 impl SpaceTool {
     async fn run(&self, ctx: &ToolContext, args: SpaceArgs) -> Result<Value> {
         if matches!(args.action, SpaceAction::ListSpaces) {
-            return Ok(json!({ "items": self.store.list().await? }));
+            return Ok(json!({ "items": self.store.spaces_for_turn(ctx).await? }));
         }
         let id = self.store.space_for_turn(ctx, args.space_id).await?;
         let bot = ctx.actor_or_main().to_owned();
@@ -134,7 +145,9 @@ impl SpaceTool {
                 let path = require_non_empty(args.path, "path")?;
                 self.store.canvas(&id, &path).await
             }
-            SpaceAction::ListResults => Ok(json!({ "items": self.store.results(&id).await? })),
+            SpaceAction::ListResults => Ok(json!({
+                "items": self.store.results_for_turn(ctx, &id).await?
+            })),
             SpaceAction::ImportArtifact => {
                 self.store.check_turn_may_change(ctx, &id).await?;
                 let source = require_non_empty(args.path, "path")?;
@@ -185,19 +198,18 @@ impl SpaceTool {
                 Ok(json!({ "entry": entry }))
             }
             SpaceAction::SaveResult => {
-                self.store.check_turn_may_change(ctx, &id).await?;
-                let title = require_non_empty(args.title, "title")?;
                 let result = self
                     .store
-                    .save_result(
+                    .save_result_for_turn(
+                        ctx,
                         &id,
-                        NewResult {
-                            title,
+                        ResultRequest {
+                            title: args.title,
                             path: args.path,
                             url: args.url,
-                            summary: args.summary.unwrap_or_default(),
-                            bot_id: Some(bot),
-                            conversation_id: ctx.conversation_id.clone(),
+                            summary: args.summary,
+                            manifest_paths: args.manifest_paths.unwrap_or_default(),
+                            operation_id: args.operation_id,
                         },
                     )
                     .await?;

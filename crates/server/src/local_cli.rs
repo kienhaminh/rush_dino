@@ -74,19 +74,35 @@ pub struct LocalCliProbe {
 
 impl LocalCliProbe {
     pub fn from_config(config: &LocalClisConfig) -> Self {
-        let home = config
-            .home
-            .clone()
-            .or_else(dirs::home_dir)
-            .unwrap_or_default();
+        Self::with_system_access(config, true)
+    }
+
+    /// Model-selection tests only run fixture CLIs. The operator may have a signed-in
+    /// subscription in PATH even when a test's own account is unavailable.
+    pub(crate) fn for_model_selection(config: &LocalClisConfig) -> Self {
+        Self::with_system_access(config, !cfg!(any(test, feature = "test-support")))
+    }
+
+    fn with_system_access(config: &LocalClisConfig, allow_system: bool) -> Self {
+        let home = config.home.clone().unwrap_or_else(|| {
+            if allow_system {
+                dirs::home_dir().unwrap_or_default()
+            } else {
+                std::env::temp_dir()
+            }
+        });
         let mut search_dirs = config.bin_dirs.clone();
         if config.discover_system_paths {
-            if let Some(path) = std::env::var_os("PATH") {
-                search_dirs.extend(std::env::split_paths(&path));
+            if allow_system {
+                if let Some(path) = std::env::var_os("PATH") {
+                    search_dirs.extend(std::env::split_paths(&path));
+                }
+                search_dirs.extend(SYSTEM_BIN_DIRS.iter().map(PathBuf::from));
             }
-            search_dirs.extend(SYSTEM_BIN_DIRS.iter().map(PathBuf::from));
-            search_dirs.extend(HOME_BIN_DIRS.iter().map(|dir| home.join(dir)));
-            search_dirs.extend(nvm_bin_dirs(&home));
+            if allow_system || config.home.is_some() {
+                search_dirs.extend(HOME_BIN_DIRS.iter().map(|dir| home.join(dir)));
+                search_dirs.extend(nvm_bin_dirs(&home));
+            }
         }
         let mut seen = std::collections::HashSet::new();
         search_dirs.retain(|dir| seen.insert(dir.clone()));

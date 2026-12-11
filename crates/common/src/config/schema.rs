@@ -49,7 +49,7 @@ impl Default for SecurityConfig {
 /// `tool_selection`, `model_selection`, `model_routing`) in an older config are ignored.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct AgentSection {
-    /// Use Jev (TypeSafe) for memory ranking and tool evaluation. Off by default: the harness then makes none of those calls.
+    /// Enable Jev for tool-call metrics. Dreaming automatically uses connected evaluators.
     #[serde(default)]
     pub jev: bool,
     #[serde(default)]

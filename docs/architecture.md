@@ -54,6 +54,8 @@ request snapshot owned by its trace span, fetched only on demand; it does not
 reconstruct historical model input from the current conversation or workspace.
 Rules: [SQLite pool](features/operations.md#sqlite-pool), [Tracing](features/desktop-app.md#tracing).
 
+A Space folder owns working documents. SQLite retains immutable source bytes, Result receipts, Knowledge revisions, access decisions and handoffs. A real trigger freezes the recipient’s applicable policies, Knowledge release and handoff revisions before the first model call. Publishing context for another bot writes these records without starting a turn. [Context Hub](features/spaces.md#context-hub)
+
 ### Models
 
 Main resolves its default model and agent runtime configuration through one fallible
@@ -81,9 +83,11 @@ Rules: [One conversation](features/chat.md#one-conversation) (steering and cance
 `AppState::start_background_workers` starts inbox dispatch and Dreaming once across state clones,
 and provider replacement preserves that activation, including when a provider becomes
 unavailable and reconnects.
+A single Dreaming run routes personal learning by bot and shares one budget across the team. Main synthesizes collective rules from nominations checked by the source bot. A single nomination can qualify in the same dream.
 Dreaming and idle maintenance operate silently on durable SQLite state without waking sleeping bots,
 sending inbox messages, or invalidating hot prompt caches.
-External triggers (planned) wake bots through the single durable inbox rather than per-bot polling loops.
+Event triggers, recurring routines and Main's Board follow-ups wake bots through the durable inbox.
+Main's installation-wide heartbeat checks queued deadlines on the dispatcher and runs scoped checks on background workers.
 Explicit operator cancellation and undo remain authenticated domain operations, not automatic side effects.
 Rules: [The core](#the-core), [Dreaming](features/memory.md#dreaming), [Sleep, wake, and event triggers](features/team.md#sleep-wake-and-event-triggers).
 

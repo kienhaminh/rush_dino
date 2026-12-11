@@ -56,6 +56,7 @@ fn main() {
                 eprintln!("warning: failed to register RushDino fonts: {err}");
             }
             gpui_component::init(cx);
+            markdown_editor::init(cx);
             theme::init_theme(cx);
             macos_app::apply_app_icon();
             app_menu::init(cx);
@@ -69,6 +70,7 @@ fn main() {
             views::links::init(app_state.downgrade(), cx);
             let quit_state = app_state.downgrade();
             cx.on_app_quit(move |cx| {
+                rushdino_desktop::client::staging::finish_before_quit();
                 let _ = quit_state.update(cx, |state, _| state.shutdown());
                 async {}
             })

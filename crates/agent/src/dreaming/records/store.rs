@@ -133,30 +133,35 @@ pub(crate) async fn settle_waiting(
     Ok(())
 }
 
-/// A comprehension case of Guidance item `record_id` read by `model`, rerun when the runtime
-/// model changes.
+/// A comprehension case recorded for a particular bot's runtime model.
+pub(crate) struct NewRegressionCase<'a> {
+    pub record_id: &'a str,
+    pub change_id: &'a str,
+    pub episode: &'a str,
+    pub applies: bool,
+    pub model: &'a str,
+    pub passed: bool,
+    pub bot_id: &'a str,
+}
+
 pub(crate) async fn insert_case(
     tx: &mut Transaction<'_, Sqlite>,
-    record_id: &str,
-    change_id: &str,
-    episode: &str,
-    applies: bool,
-    model: &str,
-    passed: bool,
+    case: NewRegressionCase<'_>,
 ) -> Result<()> {
     sqlx::query(
         "INSERT INTO dream_regression_cases \
-         (id,record_id,change_id,episode,applies,model,created_at,passed) \
-         VALUES (?1,?2,?3,?4,?5,?6,?7,?8)",
+         (id,record_id,change_id,episode,applies,model,created_at,passed,bot_id) \
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)",
     )
     .bind(Uuid::new_v4().to_string())
-    .bind(record_id)
-    .bind(change_id)
-    .bind(episode)
-    .bind(applies)
-    .bind(model)
+    .bind(case.record_id)
+    .bind(case.change_id)
+    .bind(case.episode)
+    .bind(case.applies)
+    .bind(case.model)
     .bind(Utc::now().to_rfc3339())
-    .bind(passed)
+    .bind(case.passed)
+    .bind(case.bot_id)
     .execute(&mut **tx)
     .await?;
     Ok(())

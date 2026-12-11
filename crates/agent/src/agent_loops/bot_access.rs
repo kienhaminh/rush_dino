@@ -34,6 +34,7 @@ pub(crate) struct BotRoutines<'a> {
     is_main: bool,
     background: bool,
     in_channel: bool,
+    origin_chat: Option<String>,
 }
 
 impl<'a> BotRoutines<'a> {
@@ -53,6 +54,13 @@ impl<'a> BotRoutines<'a> {
             .as_ref()
             .is_some_and(Caller::is_main)
             && !in_channel;
+        // Only the runtime's authenticated chat context may select where a routine reports.
+        let origin_chat = ctx
+            .root_chat
+            .as_ref()
+            .map(|root| root.conversation_id.clone())
+            .or_else(|| ctx.operator_chat_id.clone())
+            .or_else(|| is_main.then(|| ctx.conversation_id.clone()).flatten());
         Self {
             store,
             agent_manager,
@@ -60,6 +68,7 @@ impl<'a> BotRoutines<'a> {
             is_main,
             background: ctx.turn == Turn::Background,
             in_channel,
+            origin_chat,
         }
     }
 
@@ -106,8 +115,16 @@ impl<'a> BotRoutines<'a> {
             Some(id) => id,
             None => self.actor_id.clone(),
         };
+        if let Some(chat) = &self.origin_chat {
+            if !self.store.origin_chat_available(chat).await? {
+                return Err(forbidden(
+                    "routine_origin_unavailable",
+                    "the originating chat is unavailable",
+                ));
+            }
+        }
         self.store
-            .create(
+            .create_with_origin(
                 self.agent_manager,
                 CreateAgentLoopInput {
                     agent_id,
@@ -121,6 +138,7 @@ impl<'a> BotRoutines<'a> {
                     quiet_if_empty: routine.quiet_if_empty,
                 },
                 Utc::now(),
+                self.origin_chat.as_deref(),
             )
             .await
     }

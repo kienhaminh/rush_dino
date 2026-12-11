@@ -11,8 +11,8 @@ use crate::models::{AgentSummary, ConversationSummary};
 use crate::shell::{WINDOW_HEADER_HEIGHT, window_drag};
 use crate::theme::{
     ActiveRushTheme as _, PAGE_SIDEBAR_WIDTH, RADIUS_LG, RADIUS_MD, RADIUS_SM, RushTheme,
-    TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY, TYPE_TITLE, field_area, field_control, icon_button,
-    primary_button, secondary_button, section_label,
+    TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY, field_area, field_control, icon_button, primary_button,
+    section_label, toolbar_title,
 };
 use crate::views::chat::helpers::filter_conversations;
 use crate::views::chat::presence::{
@@ -404,6 +404,9 @@ pub fn render_sidebar(
     sidebar
 }
 
+/// The New bot dialog: the same 420px raised sheet, toolbar title and corner × as the app's other
+/// small dialogs, with labels in a column beside their fields so the form reads as three lines.
+/// ×, Escape and the backdrop cancel; Enter in Name or Create bot saves.
 pub fn render_bot_editor_overlay(
     view: &ChatView,
     _window: &mut Window,
@@ -411,7 +414,83 @@ pub fn render_bot_editor_overlay(
 ) -> Option<AnyElement> {
     let editor = view.bot_editor()?;
     let rush = *cx.rush_theme();
-    let title = "New bot";
+
+    let header = h_flex()
+        .w_full()
+        .items_center()
+        .justify_between()
+        .gap_3()
+        .child(toolbar_title(div()).truncate().child("New bot"))
+        .child(
+            icon_button("bot-editor-close")
+                .icon(IconName::Close)
+                .tooltip("Close")
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.close_bot_editor(cx);
+                })),
+        );
+
+    let form = v_flex()
+        .id("bot-editor-body")
+        .w_full()
+        .flex_1()
+        .min_h_0()
+        .gap_3()
+        .overflow_y_scrollbar()
+        .child(form_row(
+            "Name",
+            field_control(Input::new(&editor.name_input)),
+            rush,
+        ))
+        .child(form_row(
+            "What it does",
+            field_control(Input::new(&editor.description_input)),
+            rush,
+        ))
+        .child(form_row(
+            "Instructions",
+            field_area(&editor.system_prompt_input),
+            rush,
+        ));
+
+    // The footer keeps a save error beside the button that will retry it.
+    let footer = h_flex()
+        .w_full()
+        .flex_shrink_0()
+        .items_center()
+        .gap_3()
+        .child(
+            h_flex()
+                .flex_1()
+                .min_w_0()
+                .gap_1p5()
+                .items_center()
+                .when_some(editor.error.clone(), |this, err| {
+                    this.child(
+                        Icon::new(IconName::CircleX)
+                            .size(px(14.0))
+                            .flex_shrink_0()
+                            .text_color(rush.danger),
+                    )
+                    .child(
+                        div()
+                            .min_w_0()
+                            .text_size(TYPE_MICRO)
+                            .line_height(px(16.0))
+                            .text_color(rush.danger)
+                            .child(err),
+                    )
+                }),
+        )
+        .child(
+            primary_button("bot-editor-save")
+                .loading(editor.saving)
+                .disabled(editor.saving)
+                .label("Create bot")
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.save_bot_editor(cx);
+                })),
+        );
 
     Some(
         div()
@@ -434,130 +513,45 @@ pub fn render_bot_editor_overlay(
             .child(
                 v_flex()
                     .id("bot-editor-modal")
-                    .w(px(460.0))
+                    .w(px(BOT_EDITOR_WIDTH))
                     .max_h_full()
-                    .p_6()
-                    .gap_3()
+                    .px_5()
+                    .py_4()
+                    .gap_4()
                     .rounded(RADIUS_LG)
                     .bg(rush.raised)
                     .shadow(rush.shadow_float())
                     .on_click(|_, _, cx| cx.stop_propagation())
-                    .child(
-                        h_flex()
-                            .w_full()
-                            .flex_shrink_0()
-                            .items_center()
-                            .justify_between()
-                            .child(
-                                div()
-                                    .text_size(TYPE_TITLE)
-                                    .line_height(px(26.0))
-                                    .font_weight(gpui::FontWeight::MEDIUM)
-                                    .text_color(rush.text)
-                                    .child(title),
-                            )
-                            .child(
-                                icon_button("bot-editor-close")
-                                    .tooltip("Close")
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.close_bot_editor(cx);
-                                    }))
-                                    .child(Icon::new(IconName::Close).size(px(14.0))),
-                            ),
-                    )
-                    .child(
-                        v_flex()
-                            .id("bot-editor-body")
-                            .flex_1()
-                            .min_h_0()
-                            .gap_3()
-                            .overflow_y_scrollbar()
-                            .when_some(editor.error.clone(), |this, err| {
-                                this.child(
-                                    h_flex()
-                                        .w_full()
-                                        .items_start()
-                                        .gap_2()
-                                        .text_size(TYPE_SECONDARY)
-                                        .line_height(px(18.0))
-                                        .text_color(rush.danger)
-                                        .child(
-                                            div().pt(px(2.0)).child(
-                                                Icon::new(IconName::TriangleAlert)
-                                                    .size(px(14.0))
-                                                    .text_color(rush.danger),
-                                            ),
-                                        )
-                                        .child(div().flex_1().min_w_0().child(err)),
-                                )
-                            })
-                            .child(field_row(
-                                "Name",
-                                field_control(Input::new(&editor.name_input)),
-                                rush,
-                            ))
-                            .child(field_row(
-                                "Display name",
-                                field_control(Input::new(&editor.display_name_input)),
-                                rush,
-                            ))
-                            .child(field_row(
-                                "Description",
-                                field_control(Input::new(&editor.description_input)),
-                                rush,
-                            ))
-                            .child(field_row(
-                                "Model",
-                                field_control(Input::new(&editor.model_input)),
-                                rush,
-                            ))
-                            .child(field_row(
-                                "System prompt",
-                                field_area(&editor.system_prompt_input),
-                                rush,
-                            )),
-                    )
-                    .child(
-                        h_flex()
-                            .w_full()
-                            .flex_shrink_0()
-                            .items_center()
-                            .justify_end()
-                            .gap_2()
-                            .pt_1()
-                            .child(
-                                secondary_button("bot-editor-cancel")
-                                    .label("Cancel")
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.close_bot_editor(cx);
-                                    })),
-                            )
-                            .child(
-                                primary_button("bot-editor-save")
-                                    .loading(editor.saving)
-                                    .disabled(editor.saving)
-                                    .label("Create bot")
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.save_bot_editor(cx);
-                                    })),
-                            ),
-                    ),
+                    .child(header)
+                    .child(form)
+                    .child(footer),
             )
             .into_any_element(),
     )
 }
 
-fn field_row(label: &'static str, input: impl IntoElement, rush: RushTheme) -> AnyElement {
-    v_flex()
+/// Same width as the app's other small dialogs (Telegram).
+const BOT_EDITOR_WIDTH: f32 = 420.0;
+/// Fits the longest label ("What it does") with room to spare.
+const FORM_LABEL_WIDTH: f32 = 88.0;
+
+/// A label in its own column, on the first text line of the field beside it.
+fn form_row(label: &'static str, input: impl IntoElement, rush: RushTheme) -> AnyElement {
+    h_flex()
         .w_full()
-        .gap_1()
+        .items_start()
+        .gap_3()
         .child(
             div()
+                .w(px(FORM_LABEL_WIDTH))
+                .flex_shrink_0()
+                // Centres the 18px line on a 28px single-line field.
+                .pt(px(5.0))
                 .text_size(TYPE_SECONDARY)
                 .line_height(px(18.0))
                 .text_color(rush.text_muted)
                 .child(label),
         )
-        .child(input)
+        .child(div().flex_1().min_w_0().child(input))
         .into_any_element()
 }

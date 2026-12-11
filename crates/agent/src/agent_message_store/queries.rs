@@ -300,36 +300,147 @@ impl AgentMessageStore {
     }
 
     /// Fails inbox messages a server restart cut off (never replayed), and asks whoever gave out
-    /// each interrupted teammate task, or Main, to finish it ([`Self::queue_interrupted_blockers`]).
+    /// each interrupted teammate task, or Main, to finish it ([`Self::blocker_recipient`]).
     pub async fn reconcile_interrupted_processing(&self, reason: &str) -> Result<usize> {
-        let rows = sqlx::query("SELECT id, loop_id FROM agent_messages WHERE state = 'processing'")
-            .fetch_all(self.pool.as_ref())
-            .await?;
-        let ids: Vec<String> = rows
-            .iter()
-            .map(|row| row.try_get("id"))
-            .collect::<std::result::Result<_, _>>()?;
-        let failed = self
-            .fail_rows_and_sync(rows, reason, "state = 'processing'")
-            .await?;
-        let mut interrupted = Vec::with_capacity(ids.len());
-        for id in ids {
-            if let Ok(Some(message)) = self.get(&id).await {
+        Ok(self.reconcile_interrupted_queues(reason, None).await?.len())
+    }
+
+    pub(crate) async fn reconcile_interrupted_queues(
+        &self,
+        reason: &str,
+        queues: Option<&std::collections::HashSet<String>>,
+    ) -> Result<Vec<AgentMessage>> {
+        // A completed runtime result is durable even if the server stopped before inbox delivery.
+        let completed = sqlx::query(
+            "SELECT m.id, m.queue_key, r.output_text FROM agent_messages m JOIN peer_inbox_runs p ON p.message_id=m.id \
+             JOIN runtime_runs r ON r.id=p.run_id WHERE m.state='processing' AND r.state='completed' AND r.output_text IS NOT NULL",
+        ).fetch_all(self.pool.as_ref()).await?;
+        for row in completed {
+            let id: String = row.try_get("id")?;
+            let queue_key: String = row.try_get("queue_key")?;
+            if queues.is_some_and(|keys| !keys.contains(&queue_key)) {
+                continue;
+            }
+            let content: String = row.try_get("output_text")?;
+            if let Some(message) = self.get(&id).await? {
+                let enabled_teammate: bool = sqlx::query_scalar(
+                    "SELECT EXISTS(SELECT 1 FROM bots WHERE id=?1 AND inbox_enabled=1)",
+                )
+                .bind(&message.from_agent)
+                .fetch_one(self.pool.as_ref())
+                .await?;
+                let pending = message.reply_to_message_id.is_none()
+                    && (message.from_agent == MAIN_BOT_ID
+                        || (enabled_teammate
+                            && message.hop_count < crate::team_inbox::MAX_MISSION_HOPS));
+                self.complete_request(
+                    &id,
+                    super::SendMessageOptions {
+                        from: message.to_agent.clone(),
+                        to: if crate::bot_greeting::is_greeting_sender(&message.from_agent) {
+                            crate::team_ops::OPERATOR_ID.to_owned()
+                        } else {
+                            message.from_agent.clone()
+                        },
+                        content,
+                        state: if pending {
+                            AgentMessageState::Pending
+                        } else {
+                            AgentMessageState::Processed
+                        },
+                        assignment_profile_id: message.assignment_profile_id.clone(),
+                        assignment_model: message.assignment_model.clone(),
+                        mission_id: message.mission_id.clone(),
+                        root_chat_conversation_id: message.root_chat_conversation_id.clone(),
+                        root_run_id: message.root_run_id.clone(),
+                        kind: Some("deliverable".into()),
+                        hop_count: Some(message.hop_count.saturating_add(1)),
+                        ..Default::default()
+                    },
+                )
+                .await?;
+            }
+        }
+        let rows =
+            sqlx::query("SELECT id, queue_key FROM agent_messages WHERE state = 'processing'")
+                .fetch_all(self.pool.as_ref())
+                .await?;
+        let mut candidates = Vec::new();
+        for row in rows {
+            let id: String = row.try_get("id")?;
+            let queue_key: String = row.try_get("queue_key")?;
+            if queues.is_some_and(|keys| !keys.contains(&queue_key)) {
+                continue;
+            }
+            if let Some(message) = self.get(&id).await? {
+                candidates.push(message);
+            }
+        }
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        let mut interrupted = Vec::new();
+        for mut message in candidates {
+            let destination_blocked = if message.loop_id.is_some() {
+                if let Some(destination) = message.root_chat_conversation_id.as_deref() {
+                    !sqlx::query_scalar::<_, bool>("SELECT EXISTS(SELECT 1 FROM conversations WHERE id=?1 AND owner_id='local' AND source IN ('desktop','session','desktop_peer') AND archived_at IS NULL)")
+                        .bind(destination).fetch_one(&mut *tx).await?
+                } else {
+                    false
+                }
+            } else {
+                false
+            };
+            let failure = if destination_blocked {
+                "original chat is unavailable"
+            } else {
+                reason
+            };
+            let changed = sqlx::query("UPDATE agent_messages SET state='failed', failure_reason=?2 WHERE id=?1 AND state='processing'")
+                .bind(&message.id).bind(failure).execute(&mut *tx).await?.rows_affected();
+            if changed > 0 {
+                if let Some(loop_id) = message.loop_id.as_deref() {
+                    crate::agent_loops::AgentLoopStore::finish_run_by_message_in(
+                        &mut tx,
+                        loop_id,
+                        &message.id,
+                        if destination_blocked {
+                            "blocked"
+                        } else {
+                            "failed"
+                        },
+                        None,
+                        Some(failure),
+                        chrono::Utc::now(),
+                    )
+                    .await?;
+                }
+                crate::bot_tasks::BotTaskStore::sync_from_message_in(
+                    &mut tx,
+                    &message.id,
+                    crate::bot_tasks::BotTaskStatus::Blocked,
+                )
+                .await?;
+                message.state = AgentMessageState::Failed;
                 interrupted.push(message);
             }
         }
-        self.queue_interrupted_blockers(interrupted).await;
-        Ok(failed)
-    }
-
-    /// Reports teammate tasks a restart, reload or shutdown cut off: one blocker per mission, so
-    /// one interrupted chain is recovered once, to whoever gave out the task closest to the chat
-    /// that started it ([`Self::blocker_recipient`]). Logs instead of failing.
-    pub(crate) async fn queue_interrupted_blockers(&self, messages: Vec<AgentMessage>) {
-        let mut by_mission: Vec<(Option<String>, Vec<AgentMessage>)> = Vec::new();
-        for message in messages {
-            if message.state != AgentMessageState::Failed || message.to_agent == MAIN_BOT_ID {
+        let mut by_mission: Vec<(Option<String>, Vec<&AgentMessage>)> = Vec::new();
+        for message in &interrupted {
+            if message.to_agent == MAIN_BOT_ID
+                || (message.loop_id.is_some() && message.root_chat_conversation_id.is_some())
+            {
                 continue;
+            }
+            if let Some(destination) = message.root_chat_conversation_id.as_deref() {
+                // A routine may have handed work to another bot. Do not forward that
+                // work to Main if its routine's originating chat is no longer available.
+                let unavailable_routine_origin: bool = sqlx::query_scalar(
+                    "SELECT EXISTS(SELECT 1 FROM agent_messages WHERE loop_id IS NOT NULL AND root_chat_conversation_id=?1) \
+                     AND NOT EXISTS(SELECT 1 FROM conversations WHERE id=?1 AND owner_id='local' \
+                       AND source IN ('desktop','session','desktop_peer') AND archived_at IS NULL)",
+                ).bind(destination).fetch_one(&mut *tx).await?;
+                if unavailable_routine_origin {
+                    continue;
+                }
             }
             match message
                 .mission_id
@@ -340,17 +451,14 @@ impl AgentMessageStore {
                 None => by_mission.push((message.mission_id.clone(), vec![message])),
             }
         }
+        let mut queued = false;
         for (_, mut group) in by_mission {
             // The task closest to the chat that started the work carries the route back to it.
             group.sort_by_key(|m| m.hop_count);
-            let anchor = &group[0];
-            let to = match self.blocker_recipient(&anchor.to_agent, anchor).await {
-                Ok(Some(to)) => to,
-                Ok(None) => continue,
-                Err(error) => {
-                    tracing::warn!(message_id = %anchor.id, %error, "failed to find who hears of interrupted teammate work");
-                    continue;
-                }
+            let anchor = group[0];
+            let Some(to) = Self::blocker_recipient_in(&mut tx, &anchor.to_agent, anchor).await?
+            else {
+                continue;
             };
             let tasks: Vec<(&str, &str)> = group
                 .iter()
@@ -358,13 +466,18 @@ impl AgentMessageStore {
                 .collect();
             let body =
                 crate::run_recovery::build_teammate_interrupted_message(&tasks, to == MAIN_BOT_ID);
-            if let Err(error) = self
-                .queue_blocker(&to, &anchor.to_agent, anchor, body)
-                .await
-            {
-                tracing::warn!(message_id = %anchor.id, %error, "failed to report interrupted teammate work");
-            }
+            super::insert_structured(
+                &mut tx,
+                blocker_options(&to, &anchor.to_agent, anchor, body),
+            )
+            .await?;
+            queued = true;
         }
+        tx.commit().await?;
+        if queued {
+            self.notify_pending();
+        }
+        Ok(interrupted)
     }
 
     /// Who hears that teammate `agent_id` could not finish `message`: the bot that gave it the
@@ -374,6 +487,15 @@ impl AgentMessageStore {
     /// docs/features/team.md#team-rooms), and past the mission hop bound.
     pub(crate) async fn blocker_recipient(
         &self,
+        agent_id: &str,
+        message: &AgentMessage,
+    ) -> Result<Option<String>> {
+        let mut conn = self.pool.acquire().await?;
+        Self::blocker_recipient_in(&mut conn, agent_id, message).await
+    }
+
+    async fn blocker_recipient_in(
+        conn: &mut sqlx::SqliteConnection,
         agent_id: &str,
         message: &AgentMessage,
     ) -> Result<Option<String>> {
@@ -390,7 +512,7 @@ impl AgentMessageStore {
         if sender_waits
             && sender != MAIN_BOT_ID
             && sender != agent_id
-            && self.takes_inbox_now(sender).await?
+            && takes_inbox_now(conn, sender).await?
         {
             return Ok(Some(sender.to_owned()));
         }
@@ -400,22 +522,8 @@ impl AgentMessageStore {
         Ok(Some(MAIN_BOT_ID.to_owned()))
     }
 
-    async fn takes_inbox_now(&self, bot: &str) -> Result<bool> {
-        let takes = sqlx::query_scalar(
-            "SELECT EXISTS(SELECT 1 FROM bots b WHERE b.id = ?1 AND b.inbox_enabled = 1 \
-               AND NOT EXISTS(SELECT 1 FROM auto_pause a WHERE a.item_kind = 'agent' \
-                 AND a.item_id = b.id AND a.paused_reason IS NOT NULL))",
-        )
-        .bind(bot)
-        .fetch_one(self.pool.as_ref())
-        .await?;
-        Ok(takes)
-    }
-
     /// Queues a `blocker` from teammate `agent_id` to `to` about `message`, from
-    /// [`Self::blocker_recipient`]. To the bot that gave the work it is the answer to that
-    /// message, so that bot's answer to the blocker does not wake `agent_id` again. To Main it
-    /// rides the chat the work came from, so Main can recover or reassign it.
+    /// [`Self::blocker_recipient`] ([`blocker_options`]).
     pub(crate) async fn queue_blocker(
         &self,
         to: &str,
@@ -423,29 +531,8 @@ impl AgentMessageStore {
         message: &AgentMessage,
         body: String,
     ) -> Result<()> {
-        let to_main = to == MAIN_BOT_ID;
-        let root_chat_conversation_id = if to_main {
-            message
-                .root_chat_conversation_id
-                .clone()
-                .or_else(|| Some(rushdino_common::models::DESKTOP_CONVERSATION_ID.to_owned()))
-        } else {
-            message.root_chat_conversation_id.clone()
-        };
-        self.send_structured(SendMessageOptions {
-            from: agent_id.to_owned(),
-            to: to.to_owned(),
-            content: body,
-            state: AgentMessageState::Pending,
-            kind: Some("blocker".to_owned()),
-            reply_to_message_id: (!to_main).then(|| message.id.clone()),
-            root_chat_conversation_id,
-            root_run_id: message.root_run_id.clone(),
-            mission_id: message.mission_id.clone(),
-            hop_count: Some(message.hop_count.saturating_add(1)),
-            ..Default::default()
-        })
-        .await?;
+        self.send_structured(blocker_options(to, agent_id, message, body))
+            .await?;
         Ok(())
     }
 
@@ -530,5 +617,50 @@ impl AgentMessageStore {
                 "failed to sync bot task during inbox reconciliation"
             );
         }
+    }
+}
+
+async fn takes_inbox_now(conn: &mut sqlx::SqliteConnection, bot: &str) -> Result<bool> {
+    let takes = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM bots b WHERE b.id = ?1 AND b.inbox_enabled = 1 \
+           AND NOT EXISTS(SELECT 1 FROM auto_pause a WHERE a.item_kind = 'agent' \
+             AND a.item_id = b.id AND a.paused_reason IS NOT NULL))",
+    )
+    .bind(bot)
+    .fetch_one(conn)
+    .await?;
+    Ok(takes)
+}
+
+/// A `blocker` from teammate `agent_id` to `to` about `message`. To the bot that gave the work it
+/// is the answer to that message, so that bot's answer to the blocker does not wake `agent_id`
+/// again. To Main it rides the chat the work came from, so Main can recover or reassign it.
+fn blocker_options(
+    to: &str,
+    agent_id: &str,
+    message: &AgentMessage,
+    body: String,
+) -> SendMessageOptions {
+    let to_main = to == MAIN_BOT_ID;
+    let root_chat_conversation_id = if to_main {
+        message
+            .root_chat_conversation_id
+            .clone()
+            .or_else(|| Some(rushdino_common::models::DESKTOP_CONVERSATION_ID.to_owned()))
+    } else {
+        message.root_chat_conversation_id.clone()
+    };
+    SendMessageOptions {
+        from: agent_id.to_owned(),
+        to: to.to_owned(),
+        content: body,
+        state: AgentMessageState::Pending,
+        kind: Some("blocker".to_owned()),
+        reply_to_message_id: (!to_main).then(|| message.id.clone()),
+        root_chat_conversation_id,
+        root_run_id: message.root_run_id.clone(),
+        mission_id: message.mission_id.clone(),
+        hop_count: Some(message.hop_count.saturating_add(1)),
+        ..Default::default()
     }
 }

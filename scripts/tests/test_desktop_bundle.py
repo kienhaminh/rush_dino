@@ -87,7 +87,7 @@ class DesktopBundleTests(unittest.TestCase):
         self.target = self.root / "target"
         for configuration in ("debug", "release"):
             self.write(self.target / configuration / "rushdino", "stub server")
-            self.write(self.target / configuration / "rushdino-desktop", "stub desktop")
+            self.write(self.target / configuration / "RushDino", "stub desktop")
         self.write(self.dist / ".AppIcon.icns", "cached icon")
         self.env = {
             "PATH": f"{self.tools}:/usr/bin:/bin", "HOME": str(self.root),

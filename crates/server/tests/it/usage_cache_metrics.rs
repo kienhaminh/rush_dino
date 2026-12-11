@@ -76,13 +76,19 @@ async fn run(home: &Path) -> Value {
         .turn("desktop", "hello")
         .await;
 
-    let detail: Value = reqwest::get(format!("{base}/api/conversations/desktop"))
-        .await
-        .expect("get conversation")
-        .json()
-        .await
-        .expect("conversation json");
-    let metrics = detail["latestMetrics"].clone();
+    let metrics = support::eventually(
+        || async {
+            let detail: Value = reqwest::get(format!("{base}/api/conversations/desktop"))
+                .await
+                .expect("get conversation")
+                .json()
+                .await
+                .expect("conversation json");
+            detail["latestMetrics"].clone()
+        },
+        Value::is_object,
+    )
+    .await;
     assert_eq!(metrics["promptTokens"], 1200, "{metrics}");
     assert_eq!(metrics["cacheReadTokens"], 1024, "{metrics}");
     assert_eq!(metrics["contextTokens"], 1230, "{metrics}");

@@ -123,7 +123,13 @@ impl AgentEngine {
         let run_id_for_events = run_id.clone();
         let conv_id_for_events = conversation_id.clone();
         let live_stream = self.live_stream_bus();
+        let routine = matches!(origin, AdmissionOrigin::Routine(_));
         let forwarder = tokio::spawn(async move {
+            if routine {
+                let mut internal_rx = internal_rx;
+                while internal_rx.recv().await.is_some() {}
+                return;
+            }
             forward_runtime_events_with_live_stream(
                 runtime,
                 run_id_for_events,
@@ -135,7 +141,52 @@ impl AgentEngine {
         });
 
         let cancellation_token = self.runtime.cancellation_token(&run_id).await;
+        let provisional = matches!(origin, AdmissionOrigin::Routine(true));
+        let routine_destination = if routine && !provisional {
+            sqlx::query_scalar::<_, Option<String>>(
+                "SELECT root_chat_conversation_id FROM agent_messages WHERE id=?",
+            )
+            .bind(conversation_id.strip_prefix("routine:").unwrap_or_default())
+            .fetch_optional(self.pool.as_ref())
+            .await?
+            .flatten()
+            .or_else(|| Some(rushdino_common::models::DESKTOP_CONVERSATION_ID.to_owned()))
+        } else {
+            None
+        };
+        let source = if pinned_to_project {
+            sqlx::query_scalar::<_, String>(
+                "SELECT content FROM operator_run_sources WHERE run_id=?",
+            )
+            .bind(&run_id)
+            .fetch_optional(self.pool.as_ref())
+            .await?
+        } else {
+            Some(user_input.to_owned())
+        };
+        let operator_messages = if origin == AdmissionOrigin::DirectOperator
+            && turn == crate::caller::Turn::Main
+            && source.is_some()
+            && crate::caller::agent_turn(user_input).is_none()
+        {
+            messages
+                .iter()
+                .find(|message| message.id == user_msg_id)
+                .map(|message| crate::runtime_context::OperatorMessage {
+                    id: message.id.clone(),
+                    text: source.unwrap_or_default(),
+                    conversation_id: conversation_id.clone(),
+                    said_at: message.created_at,
+                })
+                .into_iter()
+                .collect()
+        } else {
+            Vec::new()
+        };
         let mut tool_context = ToolExecutionContext {
+            operator_messages: Arc::new(std::sync::RwLock::new(operator_messages)),
+            source_reads: Default::default(),
+            tool_call_id: None,
             action_request: matches!(origin, AdmissionOrigin::DirectOperator)
                 .then(|| Arc::from(user_input)),
             generated_channel_images: None,
@@ -154,12 +205,23 @@ impl AgentEngine {
             workspace_fenced: project_folder.is_some(),
             workspace_override: project_folder,
             root_run_id: None,
-            root_chat: None,
+            root_chat: if provisional {
+                Some(crate::runtime_context::RootChat {
+                    session_id: Some(conversation_id.clone()),
+                    conversation_id: conversation_id.clone(),
+                })
+            } else {
+                routine_destination.map(|id| crate::runtime_context::RootChat {
+                    session_id: Some(id.clone()),
+                    conversation_id: id,
+                })
+            },
             operator_chat_id,
             parent_context: None,
             mission_id: mission_id.or_else(|| Some(run_id.clone())),
             hop_count: 0,
             turn_provider: Some(provider.clone()),
+            turn_model: Some(model.to_owned()),
             run_pool: Some(self.pool.clone()),
             cancellation_token: Some(cancellation_token),
             ..Default::default()

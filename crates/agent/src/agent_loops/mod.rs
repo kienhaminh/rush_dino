@@ -17,6 +17,18 @@ pub(crate) use bot_access::{BotRoutines, NewRoutine};
 #[allow(unused_imports)]
 pub use schedule::{is_quiet_reply, CronSchedule};
 
+/// A quiet routine keeps all provisional work rooted in its private execution conversation.
+pub(crate) fn is_provisional_context(ctx: &crate::runtime_context::ToolExecutionContext) -> bool {
+    ctx.root_chat
+        .as_ref()
+        .is_some_and(|root| root.conversation_id.starts_with("routine:"))
+}
+
+pub(crate) async fn quiet_for_message(pool: &SqlitePool, message_id: &str) -> Result<bool> {
+    Ok(sqlx::query_scalar::<_, i64>("SELECT COALESCE((SELECT l.quiet_if_empty FROM agent_messages m JOIN agent_loops l ON l.id=m.loop_id WHERE m.id=?),1)")
+        .bind(message_id).fetch_one(pool).await? != 0)
+}
+
 #[cfg(test)]
 use crate::{
     agent_manager::AgentManager,
@@ -46,6 +58,8 @@ pub struct AgentLoop {
     pub timezone: Option<String>,
     pub quiet_if_empty: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub origin_chat_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub next_run_at: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_run_at: Option<String>,
@@ -67,6 +81,15 @@ pub struct AgentLoopRun {
     pub agent_id: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub message_id: Option<String>,
+    /// Runtime execution associated with this receipt, if one was started.
+    #[serde(default)]
+    pub run_id: Option<String>,
+    /// Recorded root trace for the receipt, if tracing persisted one.
+    #[serde(default)]
+    pub trace_id: Option<String>,
+    /// Provider-reported token usage for the execution, when available.
+    #[serde(default)]
+    pub usage: Option<AgentLoopUsage>,
     pub status: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub summary: Option<String>,
@@ -75,6 +98,14 @@ pub struct AgentLoopRun {
     pub started_at: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub finished_at: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentLoopUsage {
+    pub prompt_tokens: i64,
+    pub completion_tokens: i64,
+    pub total_tokens: i64,
 }
 
 fn deserialize_double_option<'de, T, D>(
@@ -139,6 +170,7 @@ impl AgentLoopStore {
             model_tier: row.try_get("model_tier")?,
             timezone: row.try_get("timezone").unwrap_or(None),
             quiet_if_empty: row.try_get::<i64, _>("quiet_if_empty").unwrap_or(0) != 0,
+            origin_chat_id: row.try_get("origin_chat_id")?,
             next_run_at: row.try_get("next_run_at")?,
             last_run_at: row.try_get("last_run_at")?,
             last_message_id: row.try_get("last_message_id")?,

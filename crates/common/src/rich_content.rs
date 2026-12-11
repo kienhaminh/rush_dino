@@ -389,12 +389,48 @@ fn render_plain_text_block(block: &RichContentBlock) -> String {
     }
 }
 
+pub fn source_link(label: &str, url: &str) -> String {
+    let mut escaped = String::with_capacity(label.len());
+    for c in label.chars() {
+        if matches!(c, '\\' | '[' | ']' | '*' | '_' | '`' | '<' | '>' | '&') {
+            escaped.push('\\');
+        }
+        escaped.push(c);
+    }
+    format!("[{escaped}]({url})")
+}
+
+pub fn has_markdown_link(markdown: &str, url: &str) -> bool {
+    markdown.contains(url) && Parser::new(markdown).any(|event| {
+        matches!(event, Event::Start(Tag::Link { dest_url, .. }) if dest_url.as_ref() == url)
+    })
+}
+
 fn markdown_to_plain_text(markdown: &str) -> String {
     let parser = Parser::new(markdown);
     let mut out = String::new();
+    let mut source = None;
 
     for event in parser {
         match event {
+            Event::Start(Tag::Link { dest_url, .. })
+                if dest_url
+                    .strip_prefix("rushdino://source/")
+                    .is_some_and(|id| {
+                        id.len() == 64
+                            && id
+                                .bytes()
+                                .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
+                    }) =>
+            {
+                source = Some((out.len(), dest_url))
+            }
+            Event::End(TagEnd::Link) => {
+                if let Some((start, url)) = source.take() {
+                    let label = out.split_off(start);
+                    out.push_str(&source_link(&label, &url));
+                }
+            }
             Event::Text(text) | Event::Code(text) => out.push_str(&text),
             Event::SoftBreak | Event::HardBreak => out.push('\n'),
             Event::Start(Tag::Item) => {

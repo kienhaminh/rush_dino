@@ -11,7 +11,8 @@ use crate::{
 
 use super::{
     schedule::{format_utc, normalize_timezone, validate_schedule},
-    AgentLoop, AgentLoopRun, AgentLoopStore, CreateAgentLoopInput, UpdateAgentLoopInput,
+    AgentLoop, AgentLoopRun, AgentLoopStore, AgentLoopUsage, CreateAgentLoopInput,
+    UpdateAgentLoopInput,
 };
 
 impl AgentLoopStore {
@@ -20,7 +21,7 @@ impl AgentLoopStore {
             Some(agent_id) => {
                 sqlx::query(
                     "SELECT id, agent_id, name, prompt, interval_secs, cron_expr, enabled, \
-                     model_tier, timezone, quiet_if_empty, next_run_at, last_run_at, last_message_id, last_status, \
+                     model_tier, timezone, quiet_if_empty, origin_chat_id, next_run_at, last_run_at, last_message_id, last_status, \
                      last_error, created_at, updated_at \
                      FROM agent_loops WHERE agent_id = ?1 ORDER BY created_at DESC, name ASC",
                 )
@@ -31,7 +32,7 @@ impl AgentLoopStore {
             None => {
                 sqlx::query(
                     "SELECT id, agent_id, name, prompt, interval_secs, cron_expr, enabled, \
-                     model_tier, timezone, quiet_if_empty, next_run_at, last_run_at, last_message_id, last_status, \
+                     model_tier, timezone, quiet_if_empty, origin_chat_id, next_run_at, last_run_at, last_message_id, last_status, \
                      last_error, created_at, updated_at \
                      FROM agent_loops ORDER BY created_at DESC, name ASC",
                 )
@@ -45,7 +46,7 @@ impl AgentLoopStore {
     pub async fn get(&self, id: &str) -> Result<Option<AgentLoop>> {
         let row = sqlx::query(
             "SELECT id, agent_id, name, prompt, interval_secs, cron_expr, enabled, \
-             model_tier, timezone, quiet_if_empty, next_run_at, last_run_at, last_message_id, last_status, \
+             model_tier, timezone, quiet_if_empty, origin_chat_id, next_run_at, last_run_at, last_message_id, last_status, \
              last_error, created_at, updated_at \
              FROM agent_loops WHERE id = ?1",
         )
@@ -55,11 +56,33 @@ impl AgentLoopStore {
         row.map(Self::map_row).transpose()
     }
 
+    /// Whether `chat_id` is a live desktop chat a routine may report to.
+    pub(crate) async fn origin_chat_available(&self, chat_id: &str) -> Result<bool> {
+        Ok(sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM conversations WHERE id=? AND owner_id='local' \
+             AND source IN ('desktop','session','desktop_peer') AND archived_at IS NULL)",
+        )
+        .bind(chat_id)
+        .fetch_one(self.pool.as_ref())
+        .await?)
+    }
+
     pub async fn create(
         &self,
         agent_manager: &AgentManager,
         input: CreateAgentLoopInput,
         now: DateTime<Utc>,
+    ) -> Result<AgentLoop> {
+        self.create_with_origin(agent_manager, input, now, None)
+            .await
+    }
+
+    pub async fn create_with_origin(
+        &self,
+        agent_manager: &AgentManager,
+        input: CreateAgentLoopInput,
+        now: DateTime<Utc>,
+        origin_chat_id: Option<&str>,
     ) -> Result<AgentLoop> {
         let agent_id = normalize_agent_name(&input.agent_id);
         if agent_id.is_empty() {
@@ -104,8 +127,8 @@ impl AgentLoopStore {
         sqlx::query(
             "INSERT INTO agent_loops \
              (id, agent_id, name, prompt, interval_secs, cron_expr, enabled, model_tier, \
-              timezone, quiet_if_empty, next_run_at, last_run_at, last_message_id, last_status, last_error, created_at, updated_at) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, NULL, NULL, NULL, NULL, ?12, ?12)",
+              timezone, quiet_if_empty, next_run_at, last_run_at, last_message_id, last_status, last_error, created_at, updated_at, origin_chat_id) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, NULL, NULL, NULL, NULL, ?12, ?12, ?13)",
         )
         .bind(&id)
         .bind(&agent_id)
@@ -119,6 +142,7 @@ impl AgentLoopStore {
         .bind(i64::from(quiet_if_empty))
         .bind(&next_run_at)
         .bind(&now_str)
+        .bind(origin_chat_id)
         .execute(self.pool.as_ref())
         .await?;
 
@@ -271,6 +295,21 @@ impl AgentLoopStore {
         error: Option<&str>,
         now: DateTime<Utc>,
     ) -> Result<()> {
+        let mut conn = self.pool.acquire().await?;
+        Self::finish_run_by_message_in(&mut conn, loop_id, message_id, status, summary, error, now)
+            .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) async fn finish_run_by_message_in(
+        conn: &mut sqlx::SqliteConnection,
+        loop_id: &str,
+        message_id: &str,
+        status: &str,
+        summary: Option<&str>,
+        error: Option<&str>,
+        now: DateTime<Utc>,
+    ) -> Result<()> {
         let now_str = format_utc(now);
         sqlx::query(
             "UPDATE agent_loop_runs \
@@ -282,7 +321,7 @@ impl AgentLoopStore {
         .bind(summary)
         .bind(error)
         .bind(&now_str)
-        .execute(self.pool.as_ref())
+        .execute(&mut *conn)
         .await?;
 
         sqlx::query(
@@ -294,16 +333,53 @@ impl AgentLoopStore {
         .bind(status)
         .bind(error)
         .bind(&now_str)
-        .execute(self.pool.as_ref())
+        .execute(&mut *conn)
         .await?;
         Ok(())
     }
 
     pub async fn list_runs(&self, loop_id: &str, limit: i64) -> Result<Vec<AgentLoopRun>> {
         let clamped = limit.clamp(1, 100);
+        // usage_metrics also contains fallback estimates. The trace's breakdownScaled flag is
+        // set only for provider-reported usage; require every successful call to have that
+        // provenance and reconcile its counts before presenting the aggregate as reported.
         let rows = sqlx::query(
-            "SELECT id, loop_id, agent_id, message_id, status, summary, error, started_at, finished_at \
-             FROM agent_loop_runs WHERE loop_id = ?1 ORDER BY started_at DESC LIMIT ?2",
+            "WITH history AS ( \
+                 SELECT id, loop_id, agent_id, message_id, status, summary, error, started_at, finished_at \
+                 FROM agent_loop_runs WHERE loop_id = ?1 ORDER BY started_at DESC LIMIT ?2 \
+             ) \
+             SELECT h.*, r.id AS run_id, t.trace_id AS trace_id, \
+                 u.prompt_tokens, u.completion_tokens, u.total_tokens \
+             FROM history h \
+             LEFT JOIN runtime_runs r ON r.id = ( \
+                 SELECT rr.id FROM runtime_runs rr \
+                 WHERE rr.conversation_id = 'routine:' || h.message_id AND rr.source = 'routine' \
+                 ORDER BY rr.created_at DESC, rr.id DESC LIMIT 1 \
+             ) \
+             LEFT JOIN trace_spans t ON t.span_id = ( \
+                 SELECT s.span_id FROM trace_spans s \
+                 WHERE s.conversation_id = 'routine:' || h.message_id \
+                   AND s.parent_span_id IS NULL AND s.kind = 'request' \
+                 ORDER BY s.created_at DESC, s.span_id DESC LIMIT 1 \
+             ) \
+             LEFT JOIN usage_metrics u ON u.id = ( \
+                 SELECT um.id FROM usage_metrics um \
+                 WHERE um.conversation_id = 'routine:' || h.message_id \
+                   AND (r.id IS NULL OR um.created_at >= r.created_at) \
+                   AND EXISTS ( \
+                       SELECT 1 FROM trace_spans calls \
+                       WHERE calls.trace_id = t.trace_id AND calls.kind = 'llm_call' AND calls.status = 'ok' \
+                       GROUP BY calls.trace_id \
+                       HAVING COUNT(*) = SUM(CASE WHEN json_valid(calls.attributes_json) THEN \
+                           CASE WHEN json_extract(calls.attributes_json, '$.breakdownScaled') = 1 \
+                             AND calls.prompt_tokens IS NOT NULL AND calls.completion_tokens IS NOT NULL \
+                             THEN 1 ELSE 0 END ELSE 0 END) \
+                         AND SUM(calls.prompt_tokens) = um.prompt_tokens \
+                         AND SUM(calls.completion_tokens) = um.completion_tokens \
+                   ) \
+                 ORDER BY um.created_at DESC, um.id DESC LIMIT 1 \
+             ) \
+             ORDER BY h.started_at DESC",
         )
         .bind(loop_id)
         .bind(clamped)
@@ -316,6 +392,16 @@ impl AgentLoopStore {
                     loop_id: row.try_get("loop_id")?,
                     agent_id: row.try_get("agent_id")?,
                     message_id: row.try_get("message_id")?,
+                    run_id: row.try_get("run_id")?,
+                    trace_id: row.try_get("trace_id")?,
+                    usage: match row.try_get::<Option<i64>, _>("total_tokens")? {
+                        Some(total_tokens) => Some(AgentLoopUsage {
+                            prompt_tokens: row.try_get("prompt_tokens")?,
+                            completion_tokens: row.try_get("completion_tokens")?,
+                            total_tokens,
+                        }),
+                        None => None,
+                    },
                     status: row.try_get("status")?,
                     summary: row.try_get("summary")?,
                     error: row.try_get("error")?,
@@ -356,7 +442,10 @@ impl AgentLoopStore {
             "UPDATE agent_loops \
              SET next_run_at = ?2, last_run_at = ?3, last_message_id = ?4, \
                  last_status = ?5, last_error = ?6, updated_at = ?7 \
-             WHERE id = ?1",
+             WHERE id = ?1 AND next_run_at IS ?8 AND enabled = ?9 AND updated_at = ?10 \
+               AND agent_id = ?11 AND name = ?12 AND prompt = ?13 AND interval_secs IS ?14 \
+               AND cron_expr IS ?15 AND model_tier IS ?16 AND timezone IS ?17 AND quiet_if_empty = ?18 \
+               AND origin_chat_id IS ?19",
         )
         .bind(&loop_item.id)
         .bind(&next_run_at)
@@ -365,6 +454,18 @@ impl AgentLoopStore {
         .bind(status)
         .bind(error)
         .bind(&now_str)
+        .bind(&loop_item.next_run_at)
+        .bind(loop_item.enabled)
+        .bind(&loop_item.updated_at)
+        .bind(&loop_item.agent_id)
+        .bind(&loop_item.name)
+        .bind(&loop_item.prompt)
+        .bind(loop_item.interval_secs)
+        .bind(&loop_item.cron_expr)
+        .bind(&loop_item.model_tier)
+        .bind(&loop_item.timezone)
+        .bind(loop_item.quiet_if_empty)
+        .bind(&loop_item.origin_chat_id)
         .execute(self.pool.as_ref())
         .await?;
 

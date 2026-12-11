@@ -24,3 +24,9 @@ pub use keychain::{SecretStore, default_secret_store};
 pub use pairing::{ActivePairing, PairingPollResult};
 pub use profiles::{SavedServers, ServerKind, ServerProfile};
 pub use signer::Signer;
+
+pub mod context_sources;
+
+pub mod composer_drafts;
+pub mod source_drafts;
+pub mod staging;

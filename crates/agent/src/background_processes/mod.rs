@@ -71,20 +71,60 @@ pub struct BackgroundProcesses {
     start_lock: Mutex<()>,
     records_lock: Mutex<()>,
     ended: tokio::sync::broadcast::Sender<ProcessEnded>,
+    pool: Option<sqlx::SqlitePool>,
+    boot_id: String,
 }
 
 impl BackgroundProcesses {
     /// A registry keeping its records under `root`; stops the process groups a previous server
     /// left running there.
     pub fn new(root: PathBuf) -> Arc<Self> {
+        Self::with_optional_pool(root, None)
+    }
+
+    pub fn with_pool(root: PathBuf, pool: sqlx::SqlitePool) -> Arc<Self> {
+        Self::with_optional_pool(root, Some(pool))
+    }
+
+    fn with_optional_pool(root: PathBuf, pool: Option<sqlx::SqlitePool>) -> Arc<Self> {
         supervisor::reap(&root);
         Arc::new(Self {
             root,
+            pool,
+            boot_id: uuid::Uuid::new_v4().to_string(),
             entries: Mutex::new(Vec::new()),
             start_lock: Mutex::new(()),
             records_lock: Mutex::new(()),
             ended: tokio::sync::broadcast::channel(ENDED_CAPACITY).0,
         })
+    }
+
+    /// Save indeterminate outcomes recovered from the previous server's process journal.
+    pub async fn reconcile_lost(&self) -> rushdino_common::Result<()> {
+        let Some(pool) = &self.pool else {
+            return Ok(());
+        };
+        let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+        let rows: Vec<(String, String, bool)> = sqlx::query_as(
+            "SELECT process_id, event_json, suppress_wake FROM process_launches WHERE boot_id <> ?1",
+        )
+        .bind(&self.boot_id)
+        .fetch_all(&mut *tx)
+        .await?;
+        for (id, json, suppress_wake) in rows {
+            let event: ProcessEnded =
+                serde_json::from_str(&json).map_err(|e| AppError::Agent(e.to_string()))?;
+            if !suppress_wake && crate::process_wake::should_wake(&event.process) {
+                sqlx::query("INSERT OR IGNORE INTO process_wakes(process_id,event_json,created_at) VALUES (?1,?2,?3)")
+                    .bind(&id).bind(json).bind(Utc::now().to_rfc3339()).execute(&mut *tx).await?;
+            }
+            sqlx::query("DELETE FROM process_launches WHERE process_id=?1")
+                .bind(&id)
+                .execute(&mut *tx)
+                .await?;
+        }
+        tx.commit().await?;
+        Ok(())
     }
 
     /// Every process that ends from now on, once each, with its last output lines.
@@ -111,8 +151,65 @@ impl BackgroundProcesses {
         self.entries().iter().any(|entry| entry.running())
     }
 
+    /// Record the intent before starting the command, so a server loss is reported honestly.
+    pub async fn start_durable(self: &Arc<Self>, launch: Launch) -> Result<ProcessView> {
+        let Some(pool) = &self.pool else {
+            return self.start(launch);
+        };
+        let id = format!("proc_{}", &uuid::Uuid::new_v4().simple().to_string()[..12]);
+        let now = Utc::now();
+        let view = ProcessView {
+            id: id.clone(),
+            name: launch.name.clone(),
+            command: launch.command.clone(),
+            cwd: launch.cwd.display().to_string(),
+            state: State::Exited,
+            exit_code: None,
+            signal: None,
+            stop_reason: None,
+            pid: None,
+            started_at: now,
+            ended_at: None,
+            expires_at: now
+                .checked_add_signed(
+                    chrono::Duration::from_std(launch.lifetime.unwrap_or(DEFAULT_LIFETIME))
+                        .unwrap_or(chrono::Duration::MAX),
+                )
+                .unwrap_or(now),
+            owner: launch.owner.as_ref().map(Owner::of),
+            cursor: 0,
+        };
+        let event = ProcessEnded {
+            process: view,
+            tail: Vec::new(),
+            outcome_unknown: true,
+        };
+        let json = serde_json::to_string(&event).map_err(|e| AppError::Agent(e.to_string()))?;
+        sqlx::query(
+            "INSERT INTO process_launches(process_id, boot_id, event_json) VALUES (?1, ?2, ?3)",
+        )
+        .bind(&id)
+        .bind(&self.boot_id)
+        .bind(json)
+        .execute(pool)
+        .await?;
+        let result = self.start_with_id(launch, id.clone());
+        if result.is_err() {
+            sqlx::query("DELETE FROM process_launches WHERE process_id=?1")
+                .bind(&id)
+                .execute(pool)
+                .await?;
+        }
+        result
+    }
+
     /// Starts `launch` in its own process group, with stdout and stderr kept as numbered lines.
     pub fn start(self: &Arc<Self>, launch: Launch) -> Result<ProcessView> {
+        let id = format!("proc_{}", &uuid::Uuid::new_v4().simple().to_string()[..12]);
+        self.start_with_id(launch, id)
+    }
+
+    fn start_with_id(self: &Arc<Self>, launch: Launch, id: String) -> Result<ProcessView> {
         if launch.command.trim().is_empty() {
             return Err(AppError::Validation("command is required".into()));
         }
@@ -158,7 +255,6 @@ impl BackgroundProcesses {
             }
         }
 
-        let id = format!("proc_{}", &uuid::Uuid::new_v4().simple().to_string()[..12]);
         let mut command =
             crate::shell_runner::guarded_shell(&launch.command, launch.guard_home.as_deref())?;
         command
@@ -308,6 +404,35 @@ impl BackgroundProcesses {
         Ok(view)
     }
 
+    /// Return a status only after durably recording that an ended result was observed.
+    pub async fn get_observed(&self, caller: Option<&Caller>, key: &str) -> Result<ProcessView> {
+        let entry = self.find(caller, key)?;
+        let view = entry.view();
+        self.record_observation(&entry, &view).await?;
+        Ok(view)
+    }
+
+    async fn record_observation(&self, entry: &Entry, view: &ProcessView) -> Result<()> {
+        if view.state == State::Running {
+            return Ok(());
+        }
+        if let Some(pool) = &self.pool {
+            if crate::process_wake::should_wake(view) {
+                let event = ProcessEnded {
+                    process: view.clone(),
+                    tail: Vec::new(),
+                    outcome_unknown: false,
+                };
+                let json = serde_json::to_string(&event)
+                    .map_err(|error| AppError::Agent(error.to_string()))?;
+                sqlx::query("INSERT INTO process_wakes (process_id, event_json, state, created_at) VALUES (?1, ?2, 'observed', ?3) ON CONFLICT(process_id) DO UPDATE SET state='observed' WHERE state='pending'")
+                    .bind(&view.id).bind(json).bind(Utc::now().to_rfc3339()).execute(pool).await?;
+            }
+        }
+        entry.note_read();
+        Ok(())
+    }
+
     /// The process `key` names (its ID, or its name, a running one first) that `caller` sees.
     fn find(&self, caller: Option<&Caller>, key: &str) -> Result<Arc<Entry>> {
         let entries = self.entries();
@@ -370,7 +495,7 @@ impl BackgroundProcesses {
             stream: query.stream,
         });
         let process = entry.view();
-        entry.note_read();
+        self.record_observation(&entry, &process).await?;
         Ok(LogPage { process, page })
     }
 
@@ -428,7 +553,7 @@ impl BackgroundProcesses {
             }
         };
         let process = entry.view();
-        entry.note_read();
+        self.record_observation(&entry, &process).await?;
         Ok(WaitOutcome {
             outcome: outcome.0,
             line: outcome.1,
@@ -440,7 +565,9 @@ impl BackgroundProcesses {
     /// Stops `key`: SIGTERM to its process group, SIGKILL after the grace period.
     pub async fn stop(&self, caller: Option<&Caller>, key: &str) -> Result<ProcessView> {
         let entry = self.find(caller, key)?;
+        let recorded = self.record_stop(&entry.id).await;
         supervisor::stop_entry(&entry, reason::STOPPED).await;
+        recorded?;
         Ok(entry.view())
     }
 
@@ -483,6 +610,16 @@ impl BackgroundProcesses {
         }
     }
 
+    pub(super) async fn record_stop(&self, id: &str) -> Result<()> {
+        if let Some(pool) = &self.pool {
+            sqlx::query("UPDATE process_launches SET suppress_wake=1 WHERE process_id=?1")
+                .bind(id)
+                .execute(pool)
+                .await?;
+        }
+        Ok(())
+    }
+
     async fn stop_where(
         &self,
         why: &'static str,
@@ -494,6 +631,11 @@ impl BackgroundProcesses {
             .filter(|entry| entry.running() && matches(entry.owner.as_ref()))
             .cloned()
             .collect();
+        for entry in &targets {
+            if let Err(error) = self.record_stop(&entry.id).await {
+                tracing::error!(process = %entry.id, %error, "could not record intentional stop");
+            }
+        }
         futures::future::join_all(
             targets
                 .iter()

@@ -5,7 +5,7 @@ use crate::{
     tool_contract::{ToolCategory, ToolContext, ToolMetadata, TypedTool},
 };
 use async_trait::async_trait;
-use rushdino_common::{Result, RichContent};
+use rushdino_common::Result;
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::json;
@@ -66,7 +66,8 @@ impl TypedTool for SendUserTool {
     }
 
     async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Self::Output> {
-        let sent = crate::bot_messages::send(self.pool.as_ref(), ctx, &args.text).await?;
+        let sent =
+            crate::bot_messages::send(self.pool.as_ref(), ctx, &args.text, args.is_final).await?;
         if let Some(notifier) = &self.commit_notifier {
             notifier.notify_conversation(&sent.conversation_id);
         }
@@ -76,7 +77,7 @@ impl TypedTool for SendUserTool {
             json!({"message_id": sent.id, "status": "sent"})
         }
         .to_string();
-        PresentMessageResult::with_output(output, RichContent::from_markdown(sent.text)).encode()
+        PresentMessageResult::with_output(output, sent.content).encode()
     }
 }
 #[cfg(test)]

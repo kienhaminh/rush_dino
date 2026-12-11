@@ -1,4 +1,7 @@
-use std::{path::PathBuf, sync::Arc};
+use std::{
+    path::PathBuf,
+    sync::{Arc, RwLock},
+};
 
 use chrono::{Local, SecondsFormat, Utc};
 use chrono_tz::Tz;
@@ -13,9 +16,24 @@ pub struct RootChat {
     pub conversation_id: String,
 }
 
+/// A specific operator-authored message delivered to the current model run.
+#[derive(Debug, Clone)]
+pub struct OperatorMessage {
+    pub id: String,
+    pub text: String,
+    pub conversation_id: String,
+    pub said_at: chrono::DateTime<Utc>,
+}
+
 #[derive(Clone, Default)]
 pub struct ToolExecutionContext {
     pub actor_id: String,
+    /// Trusted messages admitted to this run; never inherited by delegated turns.
+    pub operator_messages: Arc<RwLock<Vec<OperatorMessage>>>,
+    /// Successful source reads by this run, also shared with the local CLI tool bridge.
+    pub source_reads: crate::source_reads::SourceReads,
+    /// Current invocation, set by the tool dispatcher. Identifies a replay within a run.
+    pub tool_call_id: Option<String>,
     /// Current request as presented to this turn, captured before any model output. It is
     /// evidence for reviewing an action, never proof of the sender's identity or authority.
     pub action_request: Option<Arc<str>>,
@@ -57,6 +75,8 @@ pub struct ToolExecutionContext {
     pub hop_count: u8,
     /// Active provider bound to this turn (used by HTML summarization in `web_fetch`).
     pub turn_provider: Option<Arc<Provider>>,
+    /// Model actually selected for this turn, including its per-chat override.
+    pub turn_model: Option<String>,
     /// Runtime SQLite pool for active-run abort checks & steering injection during the turn.
     pub run_pool: Option<Arc<SqlitePool>>,
     /// Event-driven cancellation signal for the active run and its descendants.

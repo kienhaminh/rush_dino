@@ -14,13 +14,14 @@ async fn tool_with_two_spaces() -> (SpaceTool, String, String, tempfile::TempDir
             .await
             .unwrap(),
     );
-    let store = SpaceStore::new(pool, data_dir);
+    let store = SpaceStore::new(pool.clone(), data_dir);
     let mut ids = Vec::new();
     for name in ["Album", "Thesis"] {
         let folder = home.path().join(name);
         std::fs::create_dir(&folder).unwrap();
         ids.push(store.add(folder.to_str().unwrap(), None).await.unwrap().id);
     }
+    sqlx::query("INSERT INTO conversations (id, title, source, created_at, updated_at) VALUES ('c1', 'Chat', 'test', '2026-01-01', '2026-01-01')").execute(pool.as_ref()).await.unwrap();
     (SpaceTool::new(store), ids[0].clone(), ids[1].clone(), home)
 }
 
@@ -37,6 +38,8 @@ fn args(action: SpaceAction, space_id: &str) -> SpaceArgs {
         title: None,
         summary: None,
         url: None,
+        operation_id: None,
+        manifest_paths: None,
     }
 }
 
@@ -115,6 +118,7 @@ async fn a_bot_writes_a_file_and_lists_it_as_a_result() {
             SpaceArgs {
                 path: Some("Theme.song".into()),
                 title: Some("Theme".into()),
+                operation_id: Some("theme-delivery".into()),
                 ..args(SpaceAction::SaveResult, &album)
             },
         )
@@ -122,6 +126,21 @@ async fn a_bot_writes_a_file_and_lists_it_as_a_result() {
         .unwrap();
     assert_eq!(saved["result"]["bot_id"], "songwriter");
     assert_eq!(saved["result"]["conversation_id"], "c1");
+    let other_ctx = ToolContext {
+        actor_id: "other".into(),
+        conversation_id: Some("c2".into()),
+        ..Default::default()
+    };
+    let hidden = tool
+        .call(&other_ctx, args(SpaceAction::ListResults, &album))
+        .await
+        .unwrap();
+    assert!(hidden["items"].as_array().unwrap().is_empty());
+    let visible = tool
+        .call(&ctx, args(SpaceAction::ListResults, &album))
+        .await
+        .unwrap();
+    assert_eq!(visible["items"].as_array().unwrap().len(), 1);
     let tree = tool
         .call(&ctx, args(SpaceAction::ListFiles, &album))
         .await
@@ -135,7 +154,7 @@ async fn a_turn_fenced_to_one_space_cannot_write_in_another() {
     let ctx = ToolContext {
         actor_id: "main".into(),
         workspace_fenced: true,
-        workspace_override: Some(home.path().join("Album")),
+        workspace_override: Some(home.path().join("Album").canonicalize().unwrap()),
         ..Default::default()
     };
     let write = |space: &str| SpaceArgs {
@@ -146,11 +165,17 @@ async fn a_turn_fenced_to_one_space_cannot_write_in_another() {
     assert!(tool.call(&ctx, write(&album)).await.is_ok());
     assert!(tool.call(&ctx, write(&thesis)).await.is_err());
     assert!(!home.path().join("Thesis/notes.md").exists());
-    // Reading another Space stays open.
+    // A fenced turn cannot enumerate another Space or read its Knowledge through the file tool.
     assert!(tool
         .call(&ctx, args(SpaceAction::ListFiles, &thesis))
         .await
-        .is_ok());
+        .is_err());
+    let visible = tool
+        .call(&ctx, args(SpaceAction::ListSpaces, &thesis))
+        .await
+        .unwrap();
+    assert_eq!(visible["items"].as_array().unwrap().len(), 1);
+    assert_eq!(visible["items"][0]["id"], album);
 }
 
 #[tokio::test]

@@ -277,17 +277,6 @@ pub(super) fn inline_note(text: impl Into<SharedString>, rush: RushTheme) -> Any
         .into_any_element()
 }
 
-/// Knowledge has no server routes yet; the tab says so and offers nothing to click.
-pub(super) fn knowledge_empty(rush: RushTheme) -> AnyElement {
-    notice(
-        "Knowledge is not built yet",
-        "Files and folders you add here will be indexed for the bots to look up. \
-         The server cannot store them yet.",
-        None,
-        rush,
-    )
-}
-
 /// The inspector frame: a header row with its quiet title and Close, then a scrolling body.
 /// Docked it is a column split off by `hair`; floating it is a `raised` layer with
 /// `shadowFloat`.

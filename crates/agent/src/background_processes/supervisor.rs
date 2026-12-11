@@ -84,7 +84,14 @@ pub(super) async fn supervise(
     };
     let (status, why) = match ended {
         Ok(status) => (status, None),
-        Err(why) => (terminate(&mut child, pgid).await, Some(why)),
+        Err(why) => {
+            if let Some(registry) = registry.upgrade() {
+                if let Err(error) = registry.record_stop(&entry.id).await {
+                    tracing::error!(process = %entry.id, %error, "could not record process stop");
+                }
+            }
+            (terminate(&mut child, pgid).await, Some(why))
+        }
     };
     // Whatever the shell left behind in its group goes with it.
     kill_group(pgid, Signal::Kill);
@@ -155,7 +162,6 @@ pub(super) async fn supervise(
     }
     entry.changed.send_modify(|version| *version += 1);
     if let Some(registry) = registry.upgrade() {
-        registry.write_records();
         let tail = entry
             .output()
             .select(&crate::background_process_output::Selection {
@@ -166,10 +172,24 @@ pub(super) async fn supervise(
             .into_iter()
             .map(|l| l.text)
             .collect();
-        registry.announce_ended(super::ProcessEnded {
+        let ended = super::ProcessEnded {
             process: entry.view(),
             tail,
-        });
+            outcome_unknown: status.is_err(),
+        };
+        if let Some(pool) = &registry.pool {
+            loop {
+                match crate::process_wake::finish(pool, &ended).await {
+                    Ok(()) => break,
+                    Err(error) => {
+                        tracing::error!(process = %entry.id, %error, "could not persist process result; retrying");
+                        tokio::time::sleep(Duration::from_secs(1)).await;
+                    }
+                }
+            }
+        }
+        registry.write_records();
+        registry.announce_ended(ended);
     }
 }
 
@@ -294,6 +314,7 @@ pub(super) fn reap(root: &Path) {
                 tracing::info!(id = %record.id, pgid = record.pgid, "stopping a background process the previous server left running");
                 kill_group(Some(record.pgid), Signal::Kill);
             }
+            tracing::info!(id = %record.id, "reconciled process journal from previous server");
         }
         let _ = std::fs::remove_file(path);
     }

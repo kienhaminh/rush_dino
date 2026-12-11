@@ -19,6 +19,10 @@ mod cli_setup;
 #[cfg(target_os = "macos")]
 mod codex_images;
 mod config_concurrency;
+mod context_handoffs;
+mod context_hub;
+mod context_hub_admission;
+mod context_policies;
 mod conversation_updates;
 mod devices;
 #[cfg(target_os = "macos")]
@@ -37,6 +41,8 @@ mod event_triggers;
 mod fresh_home;
 mod host_metrics;
 mod jev_memory;
+mod knowledge_promotions;
+mod knowledge_releases;
 mod loop_stall;
 mod manual_compaction;
 mod mcp_connectors;
@@ -100,3 +106,9 @@ mod web_search_failures;
 mod worktree_scripts;
 
 mod anthropic_history;
+
+mod dreaming_evaluators;
+mod dreaming_model_routes;
+mod dreaming_team_upgrade;
+mod heartbeat;
+mod routine_chat_delivery;

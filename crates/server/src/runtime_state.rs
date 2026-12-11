@@ -109,9 +109,11 @@ impl RuntimeState {
         paths: RuntimeConfigPaths,
         safety: Arc<rushdino_agent::safety::Safety>,
     ) -> Self {
-        let background_processes = rushdino_agent::background_processes::BackgroundProcesses::new(
-            initial_config.data_dir.join("background-processes"),
-        );
+        let background_processes =
+            rushdino_agent::background_processes::BackgroundProcesses::with_pool(
+                initial_config.data_dir.join("background-processes"),
+                pool.as_ref().clone(),
+            );
         let browser = Arc::new(crate::browser::BrowserService::new(
             initial_config.data_dir.clone(),
             initial_config.browser.clone(),

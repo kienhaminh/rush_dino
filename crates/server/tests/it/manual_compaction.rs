@@ -105,7 +105,7 @@ async fn manual_compaction_persists_context_without_changing_the_transcript() {
         .expect("read compacted context");
     assert_eq!(summary.as_deref(), Some("summary of the earlier exchanges"));
     assert_eq!(cursor.as_deref(), before.get(4).map(String::as_str));
-    assert_eq!(model.as_deref(), Some("openai/gpt-6.2-sol"));
+    assert_eq!(model, Some(format!("openai/{}", mock_provider::MODEL)));
     assert_eq!(mock_requests.lock().unwrap().len(), 1, "one summary call");
     let pool = state.pool();
     let compaction_spans = support::eventually(
@@ -248,7 +248,7 @@ async fn model_switch_compaction_uses_only_the_new_models_effective_history() {
         .fetch_one(state.pool().as_ref())
         .await
         .expect("read new model context");
-    assert_eq!(model.as_deref(), Some("openai/gpt-6.2-sol"));
+    assert_eq!(model, Some(format!("openai/{}", mock_provider::MODEL)));
     assert_eq!(summary.as_deref(), Some("summary of the new model window"));
     assert_eq!(cursor.as_deref(), ids.get(14).map(String::as_str));
 }
