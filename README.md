@@ -51,9 +51,13 @@ Install v0.1.4 or newer once to enable desktop updates. In **Settings › Genera
 
 **Use a remote server.** The Mac needs only the desktop app.
 
+For Railway, choose **Connect with Railway** in Desktop. Enter the service’s generated `*.up.railway.app` address, or leave it blank to discover your service and environment. Approve access with a Railway project member account; the server issues a one-time code valid for 5 minutes and Desktop registers its device key.
+
+For other hosts, or to connect with a code made by an existing operator:
+
 1. Get a one-time connect code (`rdc1-…`, valid 15 minutes):
    - **VPS:** `install.sh --server` prints one at the end; later, `rushdino connect-code`
-   - **Railway:** the `RUSHDINO_SETUP_CODE` variable, or `railway ssh -- rushdino connect-code`
+   - **Railway:** `railway ssh -- rushdino connect-code`
    - **Docker:** `docker exec rushdino-dev rushdino connect-code`
    - **Another computer:** Settings › Devices › Make code on a desktop that is already connected
 2. Paste it into Desktop's connect screen and press **Connect**. The code carries the address and, for a server's own certificate, its pin: Desktop trusts that certificate alone for that address and stops if it ever changes. Desktop makes its own Ed25519 key, registers it with the code, and stores it in an owner-only local file on Mac, Windows Credential Manager on Windows, or Secret Service on Linux; the server's API secret never leaves the server.

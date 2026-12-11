@@ -162,6 +162,15 @@ api_routes! {
     "/api/system/capabilities" {
         GET routes::system::get_capabilities => "Installed local CLIs and provider connection capabilities",
     }
+    "/api/railway/pair/start" {
+        POST crate::railway_pair::start [body crate::railway_pair::StartRequest] => "Start Railway pairing",
+    }
+    "/api/railway/pair/callback" {
+        GET crate::railway_pair::callback => "Complete Railway authorization",
+    }
+    "/api/railway/pair/poll" {
+        POST crate::railway_pair::poll [body crate::railway_pair::PollRequest] => "Poll Railway pairing",
+    }
     "/api/pair/start" {
         POST routes::pair::start [body crate::routes::pair::StartPairRequest] => "Start a challenge-bound desktop pairing request",
     }

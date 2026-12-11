@@ -181,12 +181,13 @@ impl ServerServices {
         }
 
         let devices = Arc::new(crate::devices::DeviceRegistry::load(runtime_state.pool()).await?);
-        if let Some(code) = std::env::var(crate::devices::SETUP_CODE_ENV)
-            .ok()
-            .filter(|code| !code.trim().is_empty())
-        {
-            devices.accept_setup_code(&code).await?;
-        }
+        let setup_code = std::env::var(crate::devices::SETUP_CODE_ENV).ok();
+        devices
+            .configure_setup_code(
+                std::env::var_os("RAILWAY_SERVICE_ID").is_some(),
+                setup_code.as_deref(),
+            )
+            .await?;
 
         // The runtime home is the folder of config.toml; the certificate lives beside it.
         let home = runtime_state

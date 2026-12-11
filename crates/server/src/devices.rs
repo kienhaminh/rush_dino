@@ -205,6 +205,34 @@ impl DeviceRegistry {
         Ok((token, CONNECT_CODE_TTL_SECS))
     }
 
+    /// Make an independent short-lived token after Railway membership was verified.
+    pub(crate) async fn create_railway_code(&self) -> Result<String> {
+        let token = new_connect_token();
+        let now = unix_secs() as i64;
+        sqlx::query("INSERT INTO operator_connect_codes (token_hash, source, created_at, expires_at) VALUES (?, 'setup', ?, ?)")
+            .bind(connect_token_hash(&token))
+            .bind(now)
+            .bind(now + 300)
+            .execute(self.pool.as_ref())
+            .await?;
+        Ok(token)
+    }
+
+    /// Railway pairing replaces persistent setup codes. Other containers retain their setup flow.
+    pub(crate) async fn configure_setup_code(
+        &self,
+        railway: bool,
+        token: Option<&str>,
+    ) -> Result<()> {
+        if railway {
+            sqlx::query("DELETE FROM operator_connect_codes WHERE source = 'setup' AND expires_at IS NULL AND used_at IS NULL")
+                .execute(self.pool.as_ref()).await?;
+        } else if let Some(token) = token.filter(|token| !token.trim().is_empty()) {
+            self.accept_setup_code(token).await?;
+        }
+        Ok(())
+    }
+
     /// Accepts `token` (from `RUSHDINO_SETUP_CODE`) as a connect code until it is used once, also
     /// across restarts: a used setup code stays used even while the variable keeps it.
     pub async fn accept_setup_code(&self, token: &str) -> Result<()> {

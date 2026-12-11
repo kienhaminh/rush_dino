@@ -42,6 +42,20 @@ if [ "${RUSHDINO_REMOTE__MODE}" = "edge" ] && [ -z "${RUSHDINO_REMOTE__PORT:-}" 
 fi
 REMOTE_PORT="${RUSHDINO_REMOTE__PORT:-28843}"
 
+connect_hint() {
+  if [ -n "${RAILWAY_SERVICE_ID+x}" ]; then
+    if [ "${RUSHDINO_REMOTE__MODE}" != "off" ]; then
+      echo "Connect RushDino Desktop: choose Connect with Railway and approve access as a project member, or use railway ssh -- rushdino connect-code."
+    else
+      echo "Connect RushDino Desktop with a one-time code: railway ssh -- rushdino connect-code"
+    fi
+  elif [ -n "${RUSHDINO_SETUP_CODE:-}" ]; then
+    echo "Connect RushDino Desktop: paste the RUSHDINO_SETUP_CODE value and enter the server address (it works once; later ones: rushdino connect-code)."
+  else
+    echo "Connect RushDino Desktop with a one-time code: docker exec <container> rushdino connect-code"
+  fi
+}
+
 remote_hint() {
   case "${RUSHDINO_REMOTE__MODE}" in
     edge)
@@ -64,11 +78,7 @@ remote_hint() {
       ;;
   esac
   if [ "${RUSHDINO_REMOTE__MODE}" != "off" ]; then
-    if [ -n "${RUSHDINO_SETUP_CODE:-}" ]; then
-      echo "Connect RushDino Desktop: paste the RUSHDINO_SETUP_CODE value from your service's Variables as the connect code with the address above (it works once; later ones: rushdino connect-code)."
-    else
-      echo "Connect RushDino Desktop with a one-time code: railway ssh -- rushdino connect-code (or docker exec <container> rushdino connect-code)"
-    fi
+    connect_hint
   fi
 }
 
@@ -188,11 +198,7 @@ case "${TAILSCALE_ENABLED}" in
       echo "RushDino private API ready on Tailscale host '${TS_HOSTNAME}'"
     fi
     if [ "${RUSHDINO_REMOTE__MODE}" = "off" ]; then
-      if [ -n "${RUSHDINO_SETUP_CODE:-}" ]; then
-        echo "Connect RushDino Desktop: paste the RUSHDINO_SETUP_CODE value from your service's Variables as the connect code and enter this address (the code works once; later ones: rushdino connect-code)."
-      else
-        echo "Connect RushDino Desktop with a one-time code: railway ssh -- rushdino connect-code (or docker exec <container> rushdino connect-code)"
-      fi
+      connect_hint
     fi
     remote_hint
     ;;

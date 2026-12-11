@@ -73,11 +73,16 @@ pub struct AuthenticatedDevice(pub String);
 /// Routes reachable without a signature: liveness, the desktop pairing handshake and trading a
 /// one-time connect code for registering a device key.
 fn is_open_route(method: &Method, path: &str) -> bool {
-    path == "/healthz"
+    (path == "/api/railway/pair/callback" && *method == Method::GET)
+        || path == "/healthz"
         || (*method == Method::POST
             && matches!(
                 path,
-                "/api/pair/start" | "/api/pair/complete" | "/api/devices/register"
+                "/api/pair/start"
+                    | "/api/pair/complete"
+                    | "/api/devices/register"
+                    | "/api/railway/pair/start"
+                    | "/api/railway/pair/poll"
             ))
 }
 
@@ -167,8 +172,31 @@ async fn remote_request(state: &AppState, mut request: Request, next: Next) -> R
         )
         .into_response(StatusCode::FORBIDDEN),
         "/api/devices/register" if post => register_with_code(state, request, next, ip).await,
+        "/api/railway/pair/start" | "/api/railway/pair/poll" if post => {
+            railway_request(state, request, next).await
+        }
+        "/api/railway/pair/callback" if *request.method() == Method::GET => {
+            railway_request(state, request, next).await
+        }
         _ => signed_request(state, request, next, Some(ip)).await,
     }
+}
+
+async fn railway_request(state: &AppState, request: Request, next: Next) -> Response {
+    if request.uri().path() != "/api/railway/pair/poll" && !state.remote.admits_registration() {
+        return with_retry_after(
+            ApiErrorEnvelope::new("rate_limited", "too many pairing requests", true)
+                .into_response(StatusCode::TOO_MANY_REQUESTS),
+            10,
+        );
+    }
+    let (parts, body) = request.into_parts();
+    let body = match read_small_body(body, UNSIGNED_REMOTE_BODY_MAX).await {
+        Ok(body) => body,
+        Err(response) => return *response,
+    };
+    next.run(Request::from_parts(parts, axum::body::Body::from(body)))
+        .await
 }
 
 /// Trading a connect code from another computer: few at a time from everyone, a small body, and

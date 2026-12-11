@@ -53,6 +53,8 @@ mod pending_map;
 mod pending_oauth;
 mod provider_profiles;
 mod provider_runtime;
+mod railway_identity;
+mod railway_pair;
 mod remote;
 mod request_auth;
 mod routes;
@@ -181,7 +183,9 @@ async fn build_app_with_endpoint(
             rate_limit_middleware,
         ))
         .layer(compression)
-        .layer(TraceLayer::new_for_http())
+        .layer(TraceLayer::new_for_http().make_span_with(|request: &axum::http::Request<_>| {
+            tracing::debug_span!("request", method = %request.method(), path = %request.uri().path())
+        }))
         .with_state(state.clone());
 
     Ok((app, state))

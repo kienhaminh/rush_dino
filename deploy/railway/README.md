@@ -20,7 +20,7 @@ Then in the service settings:
 
 | Variable | Required | Purpose |
 | --- | --- | --- |
-| `RUSHDINO_SETUP_CODE` | Recommended | A one-time connect token for the first desktop; a template fills it with `${{secret()}}`. Accepted once at start; stays used after restarts |
+| `RUSHDINO_SETUP_CODE` | Not used on Railway | Ignored on Railway; supported for one-time setup on other container hosts |
 | `RUSHDINO_REMOTE__PUBLIC_URL` | Optional | The address desktops use when it is not the Railway domain (a custom domain) |
 | `RUSHDINO_REMOTE__MODE` | Optional | `edge` on Railway by default; `off` closes the remote port (Tailscale only) |
 | `TAILSCALE_ENABLED` | Default `false` | `true` also publishes the server on your tailnet (section 4) |
@@ -34,8 +34,8 @@ The image already sets `RUSHDINO_HOME=/data/rushdino`, `HOME=/data/home` and `RU
 
 From any computer, open **RushDino Desktop**:
 
-- **With `RUSHDINO_SETUP_CODE`:** paste its value as the connect code, enter `https://<your domain>` and press **Connect**.
-- **Any later computer:** make a code that carries the address and paste only that:
+- **Connect with Railway:** enter the service’s generated `*.up.railway.app` address, or leave it blank to discover and select the service and environment. Select **Connect with Railway** and approve access in the browser with an account that is a member of the hosting project. The server issues a one-time code valid for 5 minutes and Desktop uses it to register its device key. This works for the first and later desktops.
+- **Connect with a code:** make a code that carries the address and paste it into Desktop:
   ```bash
   railway ssh -- rushdino connect-code
   ```
@@ -61,7 +61,7 @@ Bot shells run under Linux Landlock, which keeps the runtime home's credentials,
 
 ## 6. Railway template and local Docker
 
-To publish a one-click template from the dashboard, use the settings above: source image `haminhkien98/dinobot:0.1.4`, a volume at `/data`, a generated domain, and `RUSHDINO_SETUP_CODE` = `${{secret(32, "abcdefghijklmnopqrstuvwxyz234567")}}` (a random one-time connect token).
+To publish a one-click template from the dashboard, use the settings above: source image `haminhkien98/dinobot:0.1.4`, a volume at `/data`, and a generated domain. Railway pairing does not require a setup-code variable.
 
 [`deploy/docker/compose.yml`](../docker/compose.yml) runs the same image on any Docker host. There the remote port serves HTTPS itself on 28843 with a certificate the server makes on its first start; connect codes carry that certificate's pin, so the desktop checks it before sending anything, with no domain or certificate authority. For a quick test on this computer:
 

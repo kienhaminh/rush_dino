@@ -67,6 +67,65 @@ async fn a_new_code_retires_the_unused_one_but_not_the_setup_code() {
 }
 
 #[tokio::test]
+async fn railway_code_does_not_retire_other_codes_and_is_single_use() {
+    let registry = registry().await;
+    let (existing, _) = registry.create_code(CodeSource::Cli).await.unwrap();
+    let railway = registry.create_railway_code().await.unwrap();
+    registry
+        .redeem(&existing, "Existing", &key(1))
+        .await
+        .unwrap();
+    registry.redeem(&railway, "Railway", &key(2)).await.unwrap();
+    assert_eq!(
+        refusal_code(
+            registry
+                .redeem(&railway, "Replay", &key(3))
+                .await
+                .unwrap_err()
+        ),
+        "connect_code_invalid"
+    );
+}
+
+#[tokio::test]
+async fn railway_startup_retires_only_unused_persistent_setup_codes() {
+    let registry = registry().await;
+    let old = "legacy-setup-code-0123456789";
+    let used = "used-setup-code-012345678901";
+    let offered = "new-setup-code-0123456789012";
+    registry
+        .configure_setup_code(false, Some(old))
+        .await
+        .unwrap();
+    registry
+        .configure_setup_code(false, Some(used))
+        .await
+        .unwrap();
+    registry.redeem(used, "Used", &key(1)).await.unwrap();
+    let transient = registry.create_railway_code().await.unwrap();
+    registry
+        .configure_setup_code(true, Some(offered))
+        .await
+        .unwrap();
+    assert!(registry.redeem(old, "Old", &key(2)).await.is_err());
+    assert!(registry.redeem(offered, "Offered", &key(2)).await.is_err());
+    registry
+        .redeem(&transient, "Transient", &key(2))
+        .await
+        .unwrap();
+    registry
+        .configure_setup_code(false, Some(used))
+        .await
+        .unwrap();
+    assert!(registry.redeem(used, "Replay", &key(3)).await.is_err());
+    registry
+        .configure_setup_code(false, Some(offered))
+        .await
+        .unwrap();
+    registry.redeem(offered, "Docker", &key(3)).await.unwrap();
+}
+
+#[tokio::test]
 async fn a_used_setup_code_stays_used_after_a_restart() {
     let registry = registry().await;
     let setup = "railway-setup-code-0123456789";
