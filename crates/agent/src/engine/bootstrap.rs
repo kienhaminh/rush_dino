@@ -2,7 +2,6 @@ use uuid::Uuid;
 
 use rushdino_common::models::{Message, Role};
 use rushdino_common::Result;
-use rushdino_providers::types::ToolDefinition;
 
 use crate::{
     agent_manager::AgentTemplate,
@@ -46,7 +45,7 @@ pub fn bot_system_prompt_params(
     default_system_prompt: &str,
     workspace_dir: &std::path::Path,
     skills: Vec<SkillEntry>,
-    tool_defs: Vec<ToolDefinition>,
+    tool_guides: Vec<String>,
     active_bot: Option<&AgentTemplate>,
     agents: &[AgentTemplate],
 ) -> SystemPromptParams {
@@ -85,7 +84,7 @@ pub fn bot_system_prompt_params(
         agent_rules,
         self_notes: None,
         assigned_skills: None,
-        tool_defs,
+        tool_guides,
         skills,
         agents: agent_entries,
         workspace_dir: Some(workspace_dir.display().to_string()),
@@ -100,7 +99,7 @@ pub fn system_prompt_params(
     config: &AgentConfig,
     home_dir: &std::path::Path,
     skills: Vec<SkillEntry>,
-    tool_defs: Vec<ToolDefinition>,
+    tool_guides: Vec<String>,
     main_bot: Option<&AgentTemplate>,
     agents: &[AgentTemplate],
 ) -> SystemPromptParams {
@@ -109,7 +108,7 @@ pub fn system_prompt_params(
         &config.system_prompt,
         &home_dir.join(rushdino_common::init::WORK_DIR),
         skills,
-        tool_defs,
+        tool_guides,
         main_bot,
         agents,
     )
@@ -127,7 +126,7 @@ pub fn system_message(
         config,
         home_dir,
         skills,
-        session_ctx.active_definitions(),
+        session_ctx.active_prompt_guides(),
         main_bot,
         agents,
     );
@@ -153,8 +152,11 @@ impl super::AgentEngine {
         let main_bot = self.agent_manager.get_main();
         let agents = self.agent_manager.list();
         let tools = self.main_tooling();
-        let tool_defs = tools.active_definitions();
-        let skills = if tool_defs.iter().any(|t| t.name == "skill_search") {
+        let skills = if tools
+            .active_definitions()
+            .iter()
+            .any(|t| t.name == "skill_search")
+        {
             Vec::new()
         } else {
             resolve_skills_for_prompt(self.skill_manager.as_ref()).await
@@ -163,7 +165,7 @@ impl super::AgentEngine {
             &self.config,
             &self.home_dir,
             skills,
-            tool_defs,
+            tools.active_prompt_guides(),
             Some(&main_bot),
             &agents,
         );
@@ -185,8 +187,11 @@ impl super::AgentEngine {
             Some(kind) => self.background_tooling(kind),
             None => self.session_ctx.workspace(),
         };
-        let tool_defs = tools.active_definitions();
-        let skills = if tool_defs.iter().any(|t| t.name == "skill_search") {
+        let skills = if tools
+            .active_definitions()
+            .iter()
+            .any(|t| t.name == "skill_search")
+        {
             Vec::new()
         } else {
             resolve_skills_for_prompt(self.skill_manager.as_ref()).await
@@ -195,7 +200,7 @@ impl super::AgentEngine {
             &self.config,
             &self.home_dir,
             skills,
-            tool_defs,
+            tools.active_prompt_guides(),
             Some(&main_bot),
             &agents,
         );

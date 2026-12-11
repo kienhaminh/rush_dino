@@ -752,9 +752,9 @@ async fn kanban_board_tasks_crud_and_dispatch_work_end_to_end() {
         .await
         .expect("team_tasks create");
     let bot_created: Value = serde_json::from_str(&bot_created_raw).expect("created json");
-    assert_eq!(bot_created["createdBy"], "scout");
+    assert_eq!(bot_created["created_by"], "scout");
     // A bot's new task lands on its own board; it cannot write onto a board above it.
-    assert_eq!(bot_created["assignedAgent"], "scout");
+    assert_eq!(bot_created["assigned_agent"], "scout");
     let upward = team_tasks
         .execute_with_context(
             &ctx,

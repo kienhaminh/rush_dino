@@ -172,7 +172,7 @@ async fn system_capabilities_reports_layers_clis_and_redacts_secrets() {
         .await
         .expect("in-process capabilities");
     let caps_json: Value = serde_json::from_str(&caps_raw).expect("capabilities json");
-    assert!(caps_json["localClis"].is_array(), "{caps_json}");
+    assert!(caps_json["local_clis"].is_array(), "{caps_json}");
     let denied_res = reqwest::Client::new()
         .get(format!("{}/api/system/capabilities", server.base))
         .header(

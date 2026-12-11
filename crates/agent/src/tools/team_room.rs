@@ -8,15 +8,14 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use rushdino_common::{error::RefusalKind, AppError, Result};
+use rushdino_common::{AppError, Result};
 
 use super::require_non_empty;
 use crate::{
-    agent_manager::MAIN_BOT_ID,
-    agent_message_store::{AgentMessageStore, SendMessageOptions},
-    team_ops::{normalize_agent_name, OPERATOR_ID},
-    team_room::{self, OpenRoom, Plan, PlanTask, PostKind, Provenance, Rooms},
-    tool_contract::{ToolCategory, ToolContext, ToolMetadata, TypedTool},
+    agent_message_store::AgentMessageStore,
+    team_ops::normalize_agent_name,
+    team_room::{Plan, PlanTask, PostKind, RoomDraft, Rooms},
+    tool_contract::{snake_case_keys, ToolCategory, ToolContext, ToolMetadata, TypedTool},
 };
 
 /// Rooms `list` returns.
@@ -101,50 +100,6 @@ impl TeamRoomTool {
             rooms: Rooms::new(message_store),
         }
     }
-
-    /// Who the room answers, and the message the lead was answering: the operator for Main,
-    /// otherwise the sender of the inbox message the bot is working on.
-    async fn requester(&self, ctx: &ToolContext, actor: &str) -> Result<(String, Option<String>)> {
-        let conversation = ctx.conversation_id.as_deref().unwrap_or_default();
-        if actor == MAIN_BOT_ID {
-            if let Some(room) = self.rooms.main_room_turn_in(conversation).await? {
-                return Err(conflict(format!(
-                    "this turn is a step of room {room}; work in that room instead of opening another"
-                )));
-            }
-            return Ok((OPERATOR_ID.to_owned(), None));
-        }
-        let Some((message_id, from)) = self
-            .rooms
-            .current_inbox_message(actor, conversation)
-            .await?
-        else {
-            return Ok((OPERATOR_ID.to_owned(), None));
-        };
-        if team_room::is_room_sender(&from) {
-            return Err(conflict(
-                "a room step cannot open another room; post to your room instead".to_owned(),
-            ));
-        }
-        if crate::channel_turn::channel_of_sender(&from).is_some() {
-            return Err(AppError::Refused {
-                kind: RefusalKind::Forbidden,
-                code: "room_from_channel",
-                message: "rooms cannot be opened from an outside channel turn yet".to_owned(),
-            });
-        }
-        let operator_like = from == OPERATOR_ID
-            || from == "user"
-            || from == "loop"
-            || from.starts_with("system:")
-            || crate::event_triggers::trigger_of_sender(&from).is_some();
-        let requester = if operator_like {
-            OPERATOR_ID.to_owned()
-        } else {
-            from
-        };
-        Ok((requester, Some(message_id)))
-    }
 }
 
 #[async_trait]
@@ -168,7 +123,9 @@ impl TypedTool for TeamRoomTool {
     }
 
     fn description(&self) -> &str {
-        "Work a request as a team: `open` a room (you lead) with the bots to invite; each writes its \
+        "Use it when a request needs several bots to think it through together (unclear scope, real \
+         trade-offs, or work that splits across areas) instead of messaging them one by one; a clear, \
+         small request needs no room. Work it as a team: `open` a room (you lead) with the bots to invite; each writes its \
          own analysis, they critique each other, you `decide` the plan and split it into tasks that \
          wait for each other, the server starts and reviews them, and you give one final answer. Bots \
          in a room `post` updates or questions, reviewers `review`, the lead may `continue_debate`, \
@@ -176,46 +133,33 @@ impl TypedTool for TeamRoomTool {
     }
 
     async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Self::Output> {
+        // Rooms, tasks and posts are the HTTP records, serialized in camelCase.
+        self.run(ctx, args).await.map(snake_case_keys)
+    }
+}
+
+impl TeamRoomTool {
+    async fn run(&self, ctx: &ToolContext, args: TeamRoomArgs) -> Result<Value> {
         let actor = normalize_agent_name(ctx.actor_or_main());
         let room_id = || require_non_empty(args.room_id.clone(), "room_id");
         match args.action {
             TeamRoomAction::Open => {
-                let (requester, requester_message_id) = self.requester(ctx, &actor).await?;
-                let context = SendMessageOptions::default().with_execution_context(ctx);
                 let discuss = args.discuss.unwrap_or(true);
-                let plan = if args.decision.is_some() || args.tasks.is_some() {
-                    Some(Plan {
-                        decision: args.decision.clone().unwrap_or_default(),
-                        tasks: args.tasks.clone().unwrap_or_default(),
-                    })
-                } else {
-                    None
-                };
-                if discuss && plan.is_some() {
-                    return Err(AppError::Validation(
-                        "with discussion the plan comes later, from `decide`; pass discuss false to \
-                         give the plan now"
-                            .to_owned(),
-                    ));
-                }
                 let view = self
                     .rooms
-                    .open(OpenRoom {
-                        lead: actor,
-                        requester,
-                        requester_message_id,
-                        title: require_non_empty(args.title, "title")?,
-                        brief: require_non_empty(args.brief, "brief")?,
-                        done_criteria: args.done_criteria.unwrap_or_default(),
-                        members: args.members.unwrap_or_default(),
-                        discuss,
-                        plan,
-                        provenance: Provenance {
-                            mission_id: context.mission_id,
-                            root_chat_conversation_id: context.root_chat_conversation_id,
-                            root_run_id: context.root_run_id,
+                    .open_from_turn(
+                        ctx,
+                        actor,
+                        RoomDraft {
+                            title: args.title,
+                            brief: args.brief,
+                            done_criteria: args.done_criteria,
+                            members: args.members,
+                            discuss: args.discuss,
+                            decision: args.decision,
+                            tasks: args.tasks,
                         },
-                    })
+                    )
                     .await?;
                 Ok(json!({
                     "room": view,
@@ -302,37 +246,13 @@ impl TypedTool for TeamRoomTool {
                 Ok(json!({ "room": view }))
             }
             TeamRoomAction::Status => {
-                let view = self
-                    .rooms
-                    .view(&room_id()?)
-                    .await?
-                    .ok_or_else(|| AppError::NotFound("no such team room".to_owned()))?;
-                let member = actor == MAIN_BOT_ID || view.members.iter().any(|m| m.bot_id == actor);
-                if !member {
-                    return Err(AppError::Refused {
-                        kind: RefusalKind::Forbidden,
-                        code: "not_room_member",
-                        message: format!("{actor} is not in room {}", view.room.id),
-                    });
-                }
+                let view = self.rooms.view_for(&room_id()?, &actor).await?;
                 Ok(json!({ "room": view }))
             }
             TeamRoomAction::List => {
-                let rooms = if actor == MAIN_BOT_ID {
-                    self.rooms.list_recent(LIST_LIMIT).await?
-                } else {
-                    self.rooms.open_rooms_for(&actor).await?
-                };
+                let rooms = self.rooms.rooms_for(&actor, LIST_LIMIT).await?;
                 Ok(json!({ "rooms": rooms }))
             }
         }
-    }
-}
-
-fn conflict(message: String) -> AppError {
-    AppError::Refused {
-        kind: RefusalKind::Conflict,
-        code: "room_step",
-        message,
     }
 }

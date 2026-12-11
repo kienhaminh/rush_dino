@@ -1,21 +1,14 @@
-use std::{
-    fs,
-    io::{BufRead, BufReader},
-    path::{Path, PathBuf},
-};
+use std::path::PathBuf;
 
 use async_trait::async_trait;
-use regex::Regex;
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{json, Value};
-use walkdir::WalkDir;
 
-use rushdino_common::{AppError, Result};
-use rushdino_security::glob::glob_matches;
+use rushdino_common::Result;
 
 use crate::{
-    file_edit_ops,
+    file_search,
     tool_contract::{ToolCategory, ToolContext, ToolMetadata, TypedTool},
 };
 
@@ -29,7 +22,6 @@ pub enum GrepOutputMode {
 }
 
 #[derive(Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
 pub struct GrepSearchArgs {
     /// Regex pattern to search for in file contents (e.g., `fn\\s+\\w+`, `TODO|FIXME`)
     pub pattern: String,
@@ -38,12 +30,16 @@ pub struct GrepSearchArgs {
     /// File name filter (e.g., `*.rs`, `*.{ts,tsx}`). Only files matching this pattern are searched.
     pub glob: Option<String>,
     /// Output format: `files` (default) returns file paths, `content` returns matching lines with context, `count` returns match counts per file.
+    #[serde(alias = "outputMode")]
     pub output_mode: Option<GrepOutputMode>,
     /// Number of lines before and after each match (only for `content` mode, default 0)
+    #[serde(alias = "contextLines")]
     pub context_lines: Option<u64>,
     /// Case-insensitive search (default false)
+    #[serde(alias = "caseInsensitive")]
     pub case_insensitive: Option<bool>,
     /// Maximum results to return (default 50)
+    #[serde(alias = "maxResults")]
     #[schemars(range(min = 1))]
     pub max_results: Option<u64>,
 }
@@ -71,66 +67,6 @@ impl GrepSearchTool {
     }
 }
 
-/// Check if path should be ignored (common VCS and build directories).
-fn should_skip(name: &str) -> bool {
-    matches!(
-        name,
-        ".git" | ".locks" | "node_modules" | "target" | ".next" | "dist" | "__pycache__" | ".venv"
-    )
-}
-
-#[derive(Debug)]
-struct GrepMatch {
-    path: PathBuf,
-    line_number: usize,
-    text: String,
-    context_before: Vec<String>,
-    context_after: Vec<String>,
-}
-
-fn search_file(
-    path: &Path,
-    regex: &Regex,
-    context_lines: usize,
-    max_matches: usize,
-) -> Vec<GrepMatch> {
-    let file = match fs::File::open(path) {
-        Ok(f) => f,
-        Err(_) => return Vec::new(),
-    };
-
-    let reader = BufReader::new(file);
-    let lines: Vec<String> = reader.lines().map_while(std::result::Result::ok).collect();
-    let mut matches = Vec::new();
-
-    for (i, line) in lines.iter().enumerate() {
-        if matches.len() >= max_matches {
-            break;
-        }
-        if regex.is_match(line) {
-            let start = i.saturating_sub(context_lines);
-            let end = (i + context_lines + 1).min(lines.len());
-
-            let context_before = lines[start..i].to_vec();
-            let context_after = if i + 1 < end {
-                lines[i + 1..end].to_vec()
-            } else {
-                Vec::new()
-            };
-
-            matches.push(GrepMatch {
-                path: path.to_path_buf(),
-                line_number: i + 1, // 1-indexed
-                text: line.clone(),
-                context_before,
-                context_after,
-            });
-        }
-    }
-
-    matches
-}
-
 #[async_trait]
 impl TypedTool for GrepSearchTool {
     type Args = GrepSearchArgs;
@@ -151,97 +87,26 @@ impl TypedTool for GrepSearchTool {
     }
 
     async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Self::Output> {
-        let regex_pattern = if args.case_insensitive.unwrap_or(false) {
-            format!("(?i){}", args.pattern)
-        } else {
-            args.pattern.clone()
-        };
-
-        let regex = Regex::new(&regex_pattern).map_err(|e| {
-            AppError::Validation(format!("invalid regex pattern '{}': {e}", args.pattern))
-        })?;
-
         let output_mode = args.output_mode.unwrap_or_default();
-        let context_lines = args.context_lines.unwrap_or(0) as usize;
-        let max_results = args.max_results.unwrap_or(50) as usize;
-        let file_glob = args.glob.as_deref();
-
-        let effective_workspace = ctx.workspace_override.clone().unwrap_or_else(|| {
-            if self.start_in_work {
-                rushdino_common::init::work_dir(&self.workspace)
-            } else {
-                self.workspace.clone()
-            }
-        });
-
-        let search_root = match args.path.as_deref() {
-            Some(p) if Path::new(p).is_absolute() => PathBuf::from(p),
-            Some(p) => effective_workspace.join(p),
-            None => effective_workspace,
+        let root = file_search::search_root(
+            &self.workspace,
+            self.start_in_work,
+            ctx.workspace_override.as_deref(),
+            args.path.as_deref(),
+        )?;
+        let query = file_search::GrepQuery {
+            pattern: &args.pattern,
+            case_insensitive: args.case_insensitive.unwrap_or(false),
+            file_glob: args.glob.as_deref(),
+            context_lines: args.context_lines.unwrap_or(0) as usize,
+            max_matches: args.max_results.unwrap_or(50) as usize,
         };
-
-        if !search_root.is_dir() {
-            return Err(AppError::Validation(format!(
-                "search path '{}' is not a directory",
-                search_root.display()
-            )));
-        }
-
-        // Collect matching files.
-        let mut all_matches: Vec<GrepMatch> = Vec::new();
+        let all_matches = file_search::grep_files(&root, &self.workspace, &query)?;
         let mut file_counts: Vec<(PathBuf, usize)> = Vec::new();
-        let mut matching_files: Vec<PathBuf> = Vec::new();
-        let mut total_collected = 0usize;
-
-        for entry in WalkDir::new(&search_root)
-            .follow_links(false)
-            .into_iter()
-            .filter_entry(|e| e.file_name().to_str().is_none_or(|name| !should_skip(name)))
-        {
-            if total_collected >= max_results {
-                break;
-            }
-
-            let entry = match entry {
-                Ok(e) => e,
-                Err(_) => continue,
-            };
-
-            if !entry.file_type().is_file() {
-                continue;
-            }
-            if file_edit_ops::is_read_denied(entry.path(), &self.workspace) {
-                continue;
-            }
-
-            // Apply file glob filter.
-            if let Some(glob_pattern) = file_glob {
-                let filename = entry.file_name().to_string_lossy();
-                if !glob_matches(glob_pattern, &filename) {
-                    continue;
-                }
-            }
-
-            // Skip binary files (check first 512 bytes for null bytes).
-            if let Ok(data) = fs::read(entry.path()) {
-                let check_len = data.len().min(512);
-                if data[..check_len].contains(&0) {
-                    continue;
-                }
-            }
-
-            let remaining = max_results.saturating_sub(total_collected);
-            let file_matches = search_file(entry.path(), &regex, context_lines, remaining);
-
-            if !file_matches.is_empty() {
-                let count = file_matches.len();
-                total_collected += count;
-
-                match output_mode {
-                    GrepOutputMode::Content => all_matches.extend(file_matches),
-                    GrepOutputMode::Count => file_counts.push((entry.path().to_path_buf(), count)),
-                    GrepOutputMode::Files => matching_files.push(entry.path().to_path_buf()),
-                }
+        for m in &all_matches {
+            match file_counts.last_mut() {
+                Some((path, count)) if *path == m.path => *count += 1,
+                _ => file_counts.push((m.path.clone(), 1)),
             }
         }
 
@@ -256,10 +121,10 @@ impl TypedTool for GrepSearchTool {
                             "text": m.text,
                         });
                         if !m.context_before.is_empty() {
-                            obj["contextBefore"] = json!(m.context_before);
+                            obj["context_before"] = json!(m.context_before);
                         }
                         if !m.context_after.is_empty() {
-                            obj["contextAfter"] = json!(m.context_after);
+                            obj["context_after"] = json!(m.context_after);
                         }
                         obj
                     })
@@ -284,14 +149,14 @@ impl TypedTool for GrepSearchTool {
                 json!({
                     "pattern": args.pattern,
                     "mode": "count",
-                    "filesMatched": results.len(),
+                    "files_matched": results.len(),
                     "results": results,
                 })
             }
             GrepOutputMode::Files => {
-                let results: Vec<String> = matching_files
+                let results: Vec<String> = file_counts
                     .into_iter()
-                    .map(|p| p.to_string_lossy().to_string())
+                    .map(|(p, _)| p.to_string_lossy().to_string())
                     .collect();
                 json!({
                     "pattern": args.pattern,

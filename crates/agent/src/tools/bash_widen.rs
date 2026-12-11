@@ -288,12 +288,12 @@ impl ShellExecTool {
                     .into(),
             );
         }
-        if command.chars().count() > super::LIFT_GUARD_MAX_CHARS {
+        if command.chars().count() > crate::shell_guard_lift::LIFT_GUARD_MAX_CHARS {
             return Err(
                 "the reviewer was not sure and the command is too long to show the operator".into(),
             );
         }
-        let request = super::super::request_user_input::input_request_for(
+        let request = crate::user_input::input_request_for(
             ctx,
             widen_spec(ctx.actor_or_main(), command, paths, hosts, reason, outside),
         )

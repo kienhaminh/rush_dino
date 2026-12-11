@@ -14,29 +14,32 @@ use crate::{
 };
 
 #[derive(Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
 pub struct EditSpecArg {
     /// Exact text to replace, including whitespace
+    #[serde(alias = "oldText")]
     pub old_text: String,
     /// Replacement text
+    #[serde(alias = "newText")]
     pub new_text: String,
     /// Replace every match instead of requiring exactly one (default false)
-    #[serde(default)]
+    #[serde(default, alias = "replaceAll")]
     pub replace_all: bool,
 }
 
 #[derive(Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
 pub struct FileEditArgs {
     /// File to edit, relative to the workspace or absolute under it
     pub path: String,
     /// Replacements applied in order; if one fails none is written
     pub edits: Option<Vec<EditSpecArg>>,
     /// Single-edit form: exact text to replace (use `edits` for several)
+    #[serde(alias = "oldText")]
     pub old_text: Option<String>,
     /// Single-edit form: replacement text
+    #[serde(alias = "newText")]
     pub new_text: Option<String>,
     /// Single-edit form: replace every match
+    #[serde(alias = "replaceAll")]
     pub replace_all: Option<bool>,
 }
 
@@ -106,7 +109,7 @@ impl FileEditTool {
     }
 }
 
-/// Resolves the `edits` list or single top-level `oldText`/`newText` shape.
+/// Resolves the `edits` list or single top-level `old_text`/`new_text` shape.
 fn resolve_edits(
     edits: Option<Vec<EditSpecArg>>,
     old_text: Option<String>,
@@ -117,7 +120,7 @@ fn resolve_edits(
         Some(list) => {
             if old_text.is_some() || new_text.is_some() {
                 return Err(AppError::Validation(
-                    "pass either edits or oldText/newText, not both".to_owned(),
+                    "pass either edits or old_text/new_text, not both".to_owned(),
                 ));
             }
             Ok(list
@@ -131,9 +134,9 @@ fn resolve_edits(
         }
         None => Ok(vec![Edit {
             old_text: old_text
-                .ok_or_else(|| AppError::Validation("oldText is required".to_owned()))?,
+                .ok_or_else(|| AppError::Validation("old_text is required".to_owned()))?,
             new_text: new_text
-                .ok_or_else(|| AppError::Validation("newText is required".to_owned()))?,
+                .ok_or_else(|| AppError::Validation("new_text is required".to_owned()))?,
             replace_all: replace_all.unwrap_or(false),
         }]),
     }
@@ -154,11 +157,11 @@ impl TypedTool for FileEditTool {
 
     fn description(&self) -> &str {
         "Replace exact text in a text file you have read. `edits` apply in order, all or \
-         nothing; each oldText must match the file exactly once (add surrounding lines to make \
-         it unique) unless replaceAll. Line endings are kept. Returns a unified diff. If the \
+         nothing; each old_text must match the file exactly once (add surrounding lines to make \
+         it unique) unless replace_all. Line endings are kept. Returns a unified diff. If the \
          file changed since your last read, read it again. Paths are relative to the workspace \
-         or absolute under it. Example: {\"path\": \"src/lib.rs\", \"edits\": [{\"oldText\": \
-         \"let retries = 3;\", \"newText\": \"let retries = 5;\"}]}"
+         or absolute under it. Example: {\"path\": \"src/lib.rs\", \"edits\": [{\"old_text\": \
+         \"let retries = 3;\", \"new_text\": \"let retries = 5;\"}]}"
     }
 
     async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Self::Output> {

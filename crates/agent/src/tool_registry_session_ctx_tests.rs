@@ -26,6 +26,62 @@ impl Tool for FakeTool {
     }
 }
 
+struct GuidedTool {
+    n: &'static str,
+    guide: Option<&'static str>,
+}
+
+#[async_trait]
+impl Tool for GuidedTool {
+    fn name(&self) -> &str {
+        self.n
+    }
+    fn description(&self) -> &str {
+        "guided"
+    }
+    fn parameters(&self) -> Value {
+        json!({})
+    }
+    fn prompt_guide(&self) -> Option<&str> {
+        self.guide
+    }
+    async fn execute_with_context(
+        &self,
+        _: &crate::tool_contract::ToolContext,
+        _: Value,
+    ) -> rushdino_common::Result<String> {
+        Ok(String::new())
+    }
+}
+
+#[test]
+fn each_tool_brings_its_own_prompt_guide_in_name_order() {
+    let tools: Vec<Arc<dyn Tool>> = vec![
+        Arc::new(GuidedTool {
+            n: "write",
+            guide: Some("Write guide."),
+        }),
+        Arc::new(GuidedTool {
+            n: "read",
+            guide: None,
+        }),
+        Arc::new(GuidedTool {
+            n: "bash",
+            guide: Some("Bash guide."),
+        }),
+        Arc::new(GuidedTool {
+            n: "bash",
+            guide: Some("Shadowed bash guide."),
+        }),
+    ];
+    let ctx = SessionToolContext::new(tools);
+    assert_eq!(ctx.active_prompt_guides(), ["Bash guide.", "Write guide."]);
+    assert_eq!(
+        ctx.restricted_to(&["read", "write"]).active_prompt_guides(),
+        ["Write guide."]
+    );
+}
+
 #[test]
 fn workspace_offers_all_registered_core_tools() {
     let pool: Vec<Arc<dyn Tool>> = ["bash", "read", "task", "message_agent"]
@@ -83,4 +139,51 @@ fn tool_sources_reports_core_and_live_external_sources_without_unadvertised() {
         Some("external")
     );
     assert_eq!(refreshed.get("bash").map(|(_, s)| s.as_str()), Some("core"));
+}
+
+struct ChannelOnlyTool;
+
+#[async_trait]
+impl Tool for ChannelOnlyTool {
+    fn name(&self) -> &str {
+        "channel_only"
+    }
+    fn description(&self) -> &str {
+        "channel only"
+    }
+    fn parameters(&self) -> Value {
+        json!({})
+    }
+    fn offered(&self, ctx: &crate::tool_contract::ToolContext) -> bool {
+        ctx.channel_receipt_id.is_some()
+    }
+    async fn execute_with_context(
+        &self,
+        _: &crate::tool_contract::ToolContext,
+        _: Value,
+    ) -> rushdino_common::Result<String> {
+        Ok(String::new())
+    }
+}
+
+#[test]
+fn a_turn_offers_only_the_tools_that_fit_it() {
+    let tools: Vec<Arc<dyn Tool>> =
+        vec![Arc::new(FakeTool { n: "read" }), Arc::new(ChannelOnlyTool)];
+    let session = SessionToolContext::new(tools);
+    let names = |ctx: &crate::tool_contract::ToolContext| {
+        session
+            .offered_definitions(ctx)
+            .into_iter()
+            .map(|d| d.name)
+            .collect::<Vec<_>>()
+    };
+    let desktop = crate::tool_contract::ToolContext::default();
+    let channel = crate::tool_contract::ToolContext {
+        channel_receipt_id: Some("receipt".into()),
+        ..Default::default()
+    };
+    assert_eq!(names(&desktop), ["read"]);
+    assert_eq!(names(&channel), ["channel_only", "read"]);
+    assert_eq!(session.active_definitions().len(), 2);
 }

@@ -87,7 +87,8 @@ impl TypedTool for MessageAgentTool {
 
     fn description(&self) -> &str {
         "Send a structured message to a teammate (or `main`) in their inbox. \
-         Teammates wake up automatically, execute in their own workspace, and reply back when finished."
+         Teammates wake up automatically, execute in their own workspace, and reply back when finished. \
+         Give clear scope and expected proof, then combine the replies into one answer."
     }
 
     async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Self::Output> {

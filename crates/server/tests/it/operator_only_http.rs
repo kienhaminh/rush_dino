@@ -159,7 +159,7 @@ async fn http_api_rejects_caller_tokens_browser_sessions_and_removed_routes_whil
         .execute_with_context(&ctx, json!({}))
         .await
         .expect("capabilities");
-    assert!(caps.contains("localClis"), "{caps}");
+    assert!(caps.contains("local_clis"), "{caps}");
 
     let spaces = registry
         .get("space")

@@ -103,7 +103,7 @@ impl InboxDispatcher {
             let blocked = self.fail_message(&message, error).await?;
             if let Some(msg) = snapshot {
                 if !blocked && msg.to_agent != crate::agent_manager::MAIN_BOT_ID {
-                    self.notify_main_of_teammate_failure(&msg.to_agent, &msg, error)
+                    self.notify_of_teammate_failure(&msg.to_agent, &msg, error)
                         .await;
                 }
             }
@@ -281,7 +281,7 @@ impl InboxDispatcher {
                     .sync_from_message(&message.id, crate::bot_tasks::BotTaskStatus::Blocked)
                     .await;
                 if !blocked {
-                    self.notify_main_of_teammate_failure(
+                    self.notify_of_teammate_failure(
                         &agent_id,
                         &message,
                         &crate::run_recovery::humanize_error_summary(&err),
@@ -343,29 +343,33 @@ impl InboxDispatcher {
         batch
     }
 
-    async fn notify_main_of_teammate_failure(
+    /// Tells whoever gave `agent_id` the failed task (or Main) so it can recover it.
+    async fn notify_of_teammate_failure(
         &self,
         agent_id: &str,
         message: &AgentMessage,
         error_summary: &str,
     ) {
-        let body = crate::run_recovery::build_teammate_blocker_message(
-            agent_id,
-            &message.content,
-            error_summary,
-        );
-        match self
-            .store
-            .queue_blocker_to_main(agent_id, message, body)
-            .await
-        {
-            Ok(true) => self.message_notify.notify_one(),
-            Ok(false) => {}
+        let queued = match self.store.blocker_recipient(agent_id, message).await {
+            Ok(Some(to)) => {
+                let body = crate::run_recovery::build_teammate_blocker_message(
+                    agent_id,
+                    &message.content,
+                    error_summary,
+                    to == crate::agent_manager::MAIN_BOT_ID,
+                );
+                self.store.queue_blocker(&to, agent_id, message, body).await
+            }
+            Ok(None) => return,
+            Err(error) => Err(error),
+        };
+        match queued {
+            Ok(()) => self.message_notify.notify_one(),
             Err(error) => tracing::warn!(
                 agent = %agent_id,
                 message_id = %message.id,
                 %error,
-                "failed to notify main of teammate inbox failure"
+                "failed to report teammate inbox failure"
             ),
         }
     }

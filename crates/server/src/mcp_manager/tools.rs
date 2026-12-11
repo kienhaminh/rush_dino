@@ -10,10 +10,9 @@ use tracing::debug;
 
 use rushdino_agent::{
     action_origin::channel_request_is_from_operator, boundary_review, caller::Turn,
-    channel_turn::channel_of_context, tool_registry::Tool,
-    tools::request_user_input::input_request_for, InputFieldOption, InputFieldSpec, InputFieldType,
-    InputRequest, InputRequestKind, InputRequestSpec, InputRequestStatus, SharedUserInputBroker,
-    ToolContext,
+    channel_turn::channel_of_context, tool_registry::Tool, user_input::input_request_for,
+    InputFieldOption, InputFieldSpec, InputFieldType, InputRequest, InputRequestKind,
+    InputRequestSpec, InputRequestStatus, SharedUserInputBroker, ToolContext,
 };
 use rushdino_common::{models::DESKTOP_CONVERSATION_ID, AppError, ProviderFailure, Result};
 

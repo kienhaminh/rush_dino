@@ -183,7 +183,7 @@ impl AgentEngine {
         } else {
             Vec::new()
         };
-        let tool_context = ToolExecutionContext {
+        let mut tool_context = ToolExecutionContext {
             operator_messages: Arc::new(std::sync::RwLock::new(operator_messages)),
             source_reads: crate::source_reads::SourceReads::for_run(&run_id),
             tool_call_id: None,
@@ -224,7 +224,10 @@ impl AgentEngine {
             turn_model: Some(model.to_owned()),
             run_pool: Some(self.pool.clone()),
             cancellation_token: Some(cancellation_token),
+            ..Default::default()
         };
+        tool_context.channel_group =
+            crate::channel_turn::serves_channel_group(&self.pool, &tool_context).await;
 
         let effective_config = AgentConfig {
             max_iterations: crate::mission_folders::iteration_limit(

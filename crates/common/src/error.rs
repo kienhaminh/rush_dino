@@ -101,6 +101,15 @@ impl ApiErrorEnvelope {
 }
 
 impl AppError {
+    /// A refusal because the caller may not do this at all, with a stable `code`.
+    pub fn forbidden(code: &'static str, message: impl Into<String>) -> Self {
+        Self::Refused {
+            kind: RefusalKind::Forbidden,
+            code,
+            message: message.into(),
+        }
+    }
+
     pub fn error_code(&self) -> &'static str {
         match self {
             Self::Refused { code, .. } => code,

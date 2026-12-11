@@ -30,12 +30,12 @@ use crate::views::composer::{Composer, ComposerEvent, ComposerMessage};
 
 pub(crate) struct BotEditorState {
     pub name_input: Entity<InputState>,
-    pub display_name_input: Entity<InputState>,
     pub description_input: Entity<InputState>,
-    pub model_input: Entity<InputState>,
     pub system_prompt_input: Entity<TextareaState>,
     pub error: Option<String>,
     pub saving: bool,
+    /// Enter in Name saves.
+    _submit_on_enter: Subscription,
 }
 
 /// Inspector Work rows per page (web `BotPanelWork`).
@@ -315,27 +315,28 @@ impl ChatView {
     }
 
     pub(crate) fn open_new_bot_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let name_input = cx.new(|cx| InputState::new(window, cx).placeholder("e.g. qa-reviewer"));
-        let display_name_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("QA Reviewer"));
-        let description_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("What this bot focuses on"));
-        let model_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Connected provider's default"));
+        let name_input = cx.new(|cx| InputState::new(window, cx).placeholder("e.g. QA Reviewer"));
+        let description_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder("e.g. Reviews pull requests before merge")
+        });
         let system_prompt_input = cx.new(|cx| {
             TextareaState::new(window, cx)
-                .placeholder("System instructions for this bot…")
+                .placeholder("How it should work and what to avoid")
                 .auto_grow(3, 8)
+        });
+        let submit_on_enter = cx.subscribe(&name_input, |this, _, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::PressEnter { .. }) {
+                this.save_bot_editor(cx);
+            }
         });
         name_input.update(cx, |i, cx| i.focus(window, cx));
         self.bot_editor = Some(BotEditorState {
             name_input,
-            display_name_input,
             description_input,
-            model_input,
             system_prompt_input,
             error: None,
             saving: false,
+            _submit_on_enter: submit_on_enter,
         });
         cx.notify();
     }
@@ -354,9 +355,7 @@ impl ChatView {
         }
         let values = BotFormValues {
             name: editor.name_input.read(cx).value().to_string(),
-            display_name: editor.display_name_input.read(cx).value().to_string(),
             description: editor.description_input.read(cx).value().to_string(),
-            model: editor.model_input.read(cx).value().to_string(),
             system_prompt: editor.system_prompt_input.read(cx).value().to_string(),
         };
         let state = self.app_state.read(cx);
@@ -370,7 +369,7 @@ impl ChatView {
         let Some(api) = state.api.clone() else {
             return;
         };
-        let payload = build_persist_request(&values);
+        let payload = build_persist_request(&values, &state.agents);
         if let Some(ed) = &mut self.bot_editor {
             ed.saving = true;
             ed.error = None;
