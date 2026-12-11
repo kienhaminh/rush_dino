@@ -67,7 +67,9 @@ impl ApiError {
     }
 
     /// The server's own sentence from an `{"error": "..."}` body, without the error kind
-    /// prefix (`validation error: `); `None` for a bare code or an empty or non-JSON body.
+    /// prefix (`validation error: `) or the body's `code` in front of it
+    /// (`connect_code_invalid: `): people read the sentence, programs match on `code`. `None`
+    /// for a bare code or an empty or non-JSON body.
     pub fn parse_error_message(body: &[u8]) -> Option<String> {
         const MAX_CHARS: usize = 240;
         let parsed: Value = serde_json::from_slice(body).ok()?;
@@ -78,6 +80,10 @@ impl ApiError {
         if !err.contains(' ') {
             return None;
         }
+        let err = Self::parse_error_code(body)
+            .and_then(|code| err.strip_prefix(code.as_str())?.strip_prefix(':'))
+            .map(str::trim_start)
+            .unwrap_or(err);
         let message = ["validation error: ", "conflict: ", "not found: "]
             .iter()
             .find_map(|prefix| err.strip_prefix(prefix))
@@ -93,7 +99,7 @@ impl ApiError {
         Some(format!("{}…", cut.trim_end()))
     }
 
-    fn parse_error_code(body: &[u8]) -> Option<String> {
+    pub(crate) fn parse_error_code(body: &[u8]) -> Option<String> {
         let parsed: Value = serde_json::from_slice(body).ok()?;
         if let Some(code) = parsed
             .get("code")

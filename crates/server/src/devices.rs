@@ -149,9 +149,7 @@ impl DeviceRegistry {
         let refused = || AppError::Refused {
             kind: RefusalKind::Forbidden,
             code: "connect_code_invalid",
-            message: "This connect code is wrong, used or expired. Make a new one on the server \
-                      (rushdino connect-code) or in Settings › Devices on a connected desktop."
-                .to_owned(),
+            message: "This connect code can't be used.".to_owned(),
         };
         if !is_connect_token(token) {
             return Err(refused());

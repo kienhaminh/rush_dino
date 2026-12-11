@@ -6,6 +6,7 @@ use reqwest::{Client, StatusCode};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use crate::client::api::ApiError;
 use crate::client::backend::check_server_compat;
 use crate::client::credential::{
     Credential, new_device_key, public_key_text, registration_signature,
@@ -161,6 +162,8 @@ pub async fn check_health(base_url: &str) -> Result<HealthResponse, String> {
 const FUNNEL_BLOCKED: &str =
     "Tailscale Funnel is blocked for RushDino. Connect directly over your private tailnet instead.";
 
+/// The server answers a wrong, used and expired code alike, so a guess learns nothing.
+pub const CODE_REFUSED: &str = "This connect code can't be used.";
 const NEEDS_CODE: &str = "This server takes a connect code from another computer. On the server, run rushdino connect-code and paste the code here.";
 
 fn clean_device_name(device_name: &str) -> &str {
@@ -331,6 +334,9 @@ async fn register_with_code(
     }
     if !status.is_success() {
         let body = resp.text().await.unwrap_or_default();
+        if ApiError::parse_error_code(body.as_bytes()).as_deref() == Some("connect_code_invalid") {
+            return Err(CODE_REFUSED.to_owned());
+        }
         return Err(extract_server_message(&body)
             .unwrap_or_else(|| format!("Connecting failed (HTTP {}).", status.as_u16())));
     }
@@ -469,15 +475,9 @@ pub fn format_connection_error(base_url: &str, raw: &str) -> String {
     raw.to_owned()
 }
 
+/// The server's sentence from an error body, without its code in front.
 fn extract_server_message(body: &str) -> Option<String> {
-    let value: serde_json::Value = serde_json::from_str(body).ok()?;
-    value
-        .get("message")
-        .or_else(|| value.get("error"))
-        .and_then(serde_json::Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned)
+    ApiError::parse_error_message(body.as_bytes())
 }
 
 #[cfg(test)]

@@ -37,6 +37,7 @@ pub mod snapshot {
 
     thread_local! {
         static WAITING_CODE: RefCell<Option<(String, String)>> = const { RefCell::new(None) };
+        static ERROR: RefCell<Option<String>> = const { RefCell::new(None) };
     }
 
     pub fn set_waiting(fixture: Option<(String, String)>) {
@@ -45,6 +46,15 @@ pub mod snapshot {
 
     pub(super) fn current_waiting() -> Option<(String, String)> {
         WAITING_CODE.with(|f| f.borrow().clone())
+    }
+
+    /// The form's error line, as a failed connect would leave it.
+    pub fn set_error(fixture: Option<String>) {
+        ERROR.with(|f| *f.borrow_mut() = fixture);
+    }
+
+    pub(super) fn current_error() -> Option<String> {
+        ERROR.with(|f| f.borrow().clone())
     }
 }
 
@@ -621,6 +631,8 @@ fn render_remote_group(
                     PairPhase::Error(msg) => Some(msg.clone()),
                     _ => None,
                 };
+                #[cfg(feature = "visual-snapshot")]
+                let error_msg = error_msg.or_else(snapshot::current_error);
                 vec![render_form_panel(
                     view,
                     starting,
