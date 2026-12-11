@@ -9,6 +9,31 @@ use rushdino_desktop::models::{
     QuotaWindow, SubscriptionMetrics,
 };
 
+#[cfg(feature = "visual-snapshot")]
+#[gpui::test]
+fn opening_a_markdown_document_twice_reuses_one_file_window(cx: &mut gpui::TestAppContext) {
+    use gpui::AppContext as _;
+    use rushdino_desktop::{state::AppState, theme};
+
+    let state = cx.update(|app| {
+        gpui_component::init(app);
+        theme::init_theme(app);
+        app.new(|_| AppState::new_idle())
+    });
+    cx.update(|app| {
+        state.update(app, |state, cx| {
+            state.open_file_window("space", "Notes.md", cx);
+            state.open_file_window("space", "Notes.md", cx);
+        });
+    });
+    cx.run_until_parked();
+    cx.update(|app| {
+        let windows = &state.read(app).file_windows;
+        assert!(windows.contains_key(&("space".into(), "Notes.md".into())));
+        assert_eq!(app.windows().len(), 1);
+    });
+}
+
 #[test]
 fn signer_canonical_covers_query_and_matches_expected_hmac() {
     let secret =
@@ -551,6 +576,27 @@ fn backend_starts_and_fetches_live_endpoints_with_a_retired_web_section() {
             .expect("save Dino's avatar");
         let dino = api.get_main_agent().await.expect("read back Dino's avatar");
         assert_eq!(dino.avatar.as_ref(), Some(&face));
+        let previous_name = dino.name.clone();
+        let renamed = api.rename_main_bot("Nova").await.expect("rename main bot");
+        assert_eq!(renamed.id, "main");
+        assert_eq!(renamed.name, "Nova");
+        assert_eq!(
+            api.get_main_agent()
+                .await
+                .expect("GET renamed main bot")
+                .name,
+            "Nova"
+        );
+        api.rename_main_bot(&previous_name)
+            .await
+            .expect("restore main bot name");
+        assert_eq!(
+            api.get_main_agent()
+                .await
+                .expect("GET restored main bot")
+                .name,
+            previous_name
+        );
         let missing = api
             .update_agent_avatar("missing-peer", &face)
             .await

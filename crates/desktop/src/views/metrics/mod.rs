@@ -46,8 +46,8 @@ use gpui_kit_assets::IconName as KitIcon;
 
 use crate::state::{AppState, NavSection, SettingsSectionKind};
 use crate::theme::{
-    ActiveRushTheme as _, RADIUS_PILL, RADIUS_XS, RushTheme, TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY,
-    TYPE_TITLE, secondary_button, segmented,
+    ActiveRushTheme as _, RADIUS_PILL, RADIUS_XS, RushTheme, TYPE_BODY, TYPE_MICRO, TYPE_TITLE,
+    secondary_button, segmented,
 };
 
 use self::model::{
@@ -233,9 +233,7 @@ impl MetricsPanel {
 }
 
 fn heading(text: impl Into<SharedString>, rush: &RushTheme) -> AnyElement {
-    div()
-        .text_size(TYPE_SECONDARY)
-        .font_weight(FontWeight::MEDIUM)
+    crate::theme::section_heading(div())
         .text_color(rush.text)
         .child(text.into())
         .into_any_element()
@@ -754,10 +752,7 @@ impl Render for MetricsPanel {
             .items_start()
             .gap_4()
             .child(
-                div()
-                    .text_size(TYPE_TITLE)
-                    .line_height(px(26.0))
-                    .font_weight(FontWeight::MEDIUM)
+                crate::theme::page_title(div())
                     .text_color(rush.text)
                     .child("Metrics"),
             )
@@ -798,7 +793,7 @@ impl Render for MetricsPanel {
             (Some(data), err) => v_flex()
                 .gap_4()
                 .when_some(err, |this, e| this.child(error_block(e, false, cx)))
-                .when(developer, |this| this.child(self.tab_bar(tab, &rush, cx)))
+                .when(developer, |this| this.child(self.tab_bar(tab, cx)))
                 .child(if tab == analysis::MetricsTab::Overview {
                     overview(data, &rush)
                 } else {

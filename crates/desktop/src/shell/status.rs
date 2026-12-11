@@ -56,7 +56,7 @@ pub fn render_status_banner(app_state: &Entity<AppState>, cx: &App) -> Option<An
                 BannerKind::FeedReconnecting(feed_err)
             } else if let Some(err) = state.last_error.as_deref() {
                 BannerKind::ApiError(err)
-            } else if state.sending_files > 0 {
+            } else if state.sending_files > 0 || state.attachments_queued {
                 BannerKind::Sending
             } else {
                 let hand_over = state.hand_over.as_ref()?;
@@ -75,10 +75,25 @@ pub fn render_status_banner(app_state: &Entity<AppState>, cx: &App) -> Option<An
     let is_api_error = matches!(kind, BannerKind::ApiError(_));
     let is_note = matches!(kind, BannerKind::HandedOver(_));
     let (tone, label, raw, action): (_, String, _, Option<(&str, CardAction)>) = match kind {
-        BannerKind::Starting => (rush.icon, "Connecting to the server…".into(), None, None),
+        BannerKind::Starting => (
+            rush.icon,
+            if state.attachments_queued {
+                "Connecting · attachments saved…"
+            } else {
+                "Connecting to the server…"
+            }
+            .into(),
+            None,
+            None,
+        ),
         BannerKind::Error(err) => (
             rush.danger,
-            "Can't reach the server".into(),
+            if state.attachments_queued {
+                "Can't reach the server · attachments saved"
+            } else {
+                "Can't reach the server"
+            }
+            .into(),
             Some(err),
             Some(("Retry", CardAction::Reconnect)),
         ),
@@ -96,7 +111,12 @@ pub fn render_status_banner(app_state: &Entity<AppState>, cx: &App) -> Option<An
         ),
         BannerKind::ApiError(err) => (
             rush.attention,
-            "Something didn't load".into(),
+            if state.attachments_queued {
+                "Attachments saved · retrying"
+            } else {
+                "Something didn't load"
+            }
+            .into(),
             Some(err),
             Some(("Refresh", CardAction::Refresh)),
         ),

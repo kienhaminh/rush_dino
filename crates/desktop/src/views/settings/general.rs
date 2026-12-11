@@ -409,7 +409,17 @@ pub fn render_general_section(
         rush,
     )
     .into_any_element();
-    let app_group = settings_group(Some("App"), None, None, [theme_row, developer_row], rush);
+    let desktop_row = render_desktop_update_row(view, rush, cx);
+    let mut app_rows = vec![desktop_row, theme_row, developer_row];
+    if let Some((message, is_error)) = view.desktop_update_feedback.as_ref() {
+        app_rows.push(
+            div()
+                .py_3()
+                .child(inline_feedback(message, *is_error, rush))
+                .into_any_element(),
+        );
+    }
+    let app_group = settings_group(Some("App"), None, None, app_rows, rush);
 
     v_flex()
         .w_full()
@@ -423,6 +433,67 @@ pub fn render_general_section(
             this.child(render_config_summary_group(view, rush))
         })
         .into_any_element()
+}
+
+fn render_desktop_update_row(
+    view: &SettingsView,
+    rush: &RushTheme,
+    cx: &mut Context<SettingsView>,
+) -> AnyElement {
+    let (tone, status) = if view.desktop_update_busy {
+        (
+            DotTone::Live,
+            if view.desktop_update_downloading {
+                "Preparing update"
+            } else {
+                "Checking for updates"
+            },
+        )
+    } else if view
+        .desktop_update_feedback
+        .as_ref()
+        .is_some_and(|(_, error)| *error)
+    {
+        (DotTone::Bad, "Update unavailable")
+    } else if view.desktop_release.is_some() {
+        (DotTone::Live, "Update available")
+    } else if view.desktop_update_checked {
+        (DotTone::Ok, "Up to date")
+    } else {
+        (DotTone::Idle, "Not checked")
+    };
+    let version = match view.desktop_release.as_ref() {
+        Some(release) => format!("v{} → v{}", env!("CARGO_PKG_VERSION"), release.version),
+        None => format!("v{}", env!("CARGO_PKG_VERSION")),
+    };
+    let check = crate::theme::action_icon(
+        "settings-desktop-update-check",
+        KitIcon::RotateCw,
+        "Check for desktop updates",
+    )
+    .loading(view.desktop_update_busy && !view.desktop_update_downloading)
+    .disabled(view.desktop_update_busy)
+    .on_click(cx.listener(|this, _, _, cx| this.check_desktop_updates(cx)));
+    let mut actions = vec![check.into_any_element()];
+    if view.desktop_release.is_some() {
+        actions.push(
+            soft_button("settings-desktop-update-install", cx, rush)
+                .label("Update desktop app")
+                .disabled(view.desktop_update_busy)
+                .on_click(
+                    cx.listener(|this, _, window, cx| this.download_desktop_update(window, cx)),
+                )
+                .into_any_element(),
+        );
+    }
+    settings_row(
+        "Desktop version",
+        Some(status_line(tone, status, Some(&version), true, rush)),
+        None,
+        actions,
+        rush,
+    )
+    .into_any_element()
 }
 
 /// Read-only summary of the server configuration from GET /api/config.
@@ -560,7 +631,7 @@ fn render_update_rows(
 
     let mut rows = vec![
         settings_row(
-            "Version",
+            "Server version",
             Some(status_line(
                 tone,
                 summary,

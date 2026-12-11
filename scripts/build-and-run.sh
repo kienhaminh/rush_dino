@@ -105,12 +105,19 @@ cargo_build() {
 
 # 1. Rust server.
 cd "$ROOT_DIR"
-SERVER_BINARY="$(target_dir "$ROOT_DIR/Cargo.toml")/$BUILD_CONFIGURATION/rushdino"
+SERVER_TARGET="$(target_dir "$ROOT_DIR/Cargo.toml")"
+SERVER_BINARY="$SERVER_TARGET/$BUILD_CONFIGURATION/rushdino"
 cargo_build -p rushdino-cli
 
 # 2. Desktop app (its own workspace and toolchain; Cargo runs from inside it).
 cd "$DESKTOP_DIR"
-DESKTOP_BINARY="$(target_dir "$DESKTOP_DIR/Cargo.toml")/$BUILD_CONFIGURATION/$DESKTOP_BINARY_NAME"
+DESKTOP_TARGET="$(target_dir "$DESKTOP_DIR/Cargo.toml")"
+# A shared Cargo target puts `rushdino` and `RushDino` at the same path on a typical Mac.
+if [[ "$DESKTOP_TARGET" == "$SERVER_TARGET" || "$DESKTOP_TARGET" -ef "$SERVER_TARGET" ]]; then
+  DESKTOP_TARGET="$SERVER_TARGET/rushdino-desktop"
+  export CARGO_TARGET_DIR="$DESKTOP_TARGET"
+fi
+DESKTOP_BINARY="$DESKTOP_TARGET/$BUILD_CONFIGURATION/$DESKTOP_BINARY_NAME"
 cargo_build
 cd "$ROOT_DIR"
 

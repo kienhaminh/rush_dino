@@ -42,7 +42,18 @@ elif name == "ps":
     for pid, parent, uid, executable in processes():
         print(pid, parent, uid, executable)
 elif name == "cargo" and args[0] == "metadata":
-    print(json.dumps({"target_directory": os.environ["RUST_TARGET"]}))
+    target = Path(os.environ["RUST_TARGET"])
+    if Path.cwd().name == "desktop":
+        target = target / "desktop"
+    print(json.dumps({"target_directory": os.environ.get("CARGO_TARGET_DIR", str(target))}))
+elif name == "cargo" and args[0] == "build":
+    desktop = Path.cwd().name == "desktop"
+    target = Path(os.environ.get("CARGO_TARGET_DIR", os.environ["RUST_TARGET"]))
+    if desktop and "CARGO_TARGET_DIR" not in os.environ:
+        target = target / "desktop"
+    target = target / ("release" if "--release" in args else "debug")
+    target.mkdir(parents=True, exist_ok=True)
+    (target / ("RushDino" if desktop else "rushdino")).write_text("stub desktop" if desktop else "stub server")
 elif name == "plutil":
     print(json.load(sys.stdin)["target_directory"])
 elif name == "ditto":
@@ -95,9 +106,6 @@ class DesktopBundleTests(unittest.TestCase):
         self.write(self.root / "crates/desktop/bundle/AppIcon.png", "icon")
         self.plist(self.root / "crates/desktop/bundle/Info.plist")
         self.target = self.root / "target"
-        for configuration in ("debug", "release"):
-            self.write(self.target / configuration / "rushdino", "stub server")
-            self.write(self.target / configuration / "RushDino", "stub desktop")
         self.write(self.dist / ".AppIcon.icns", "cached icon")
         self.env = {
             "PATH": f"{self.tools}:/usr/bin:/bin", "HOME": str(self.root),
@@ -191,6 +199,14 @@ class DesktopBundleTests(unittest.TestCase):
                 signatures = [call for call in calls if call[0] == "codesign"]
                 self.assertTrue(signatures)
                 self.assertTrue(all(call[call.index("--sign") + 1] == "-" for call in signatures))
+
+    def test_shared_cargo_target_keeps_both_release_binaries(self):
+        self.env["CARGO_TARGET_DIR"] = str(self.target)
+        result = self.run_script("release")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual((self.target / "release/rushdino").read_text(), "stub server")
+        self.assertEqual((self.app / "Contents/Resources/rushdino").read_text(), "stub server")
+        self.assertEqual((self.app / "Contents/MacOS/RushDino").read_text(), "stub desktop")
 
     def test_launch_modes_stop_only_exact_bundle_and_its_known_child(self):
         for mode in (None, "run"):

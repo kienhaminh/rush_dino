@@ -456,6 +456,7 @@ impl Render for ServerConnectView {
         let rush = *cx.rush_theme();
         let state = self.app_state.read(cx);
         let can_close = !matches!(state.server_status, ServerStatus::Unconfigured);
+        let padding = crate::theme::page_content_padding(window);
         let saved_profiles = state.saved_servers.profiles.clone();
         let active_id = state.saved_servers.active_profile_id.clone();
         let local_available = state.local_binary_available;
@@ -480,12 +481,12 @@ impl Render for ServerConnectView {
 
         let app_for_esc = self.app_state.clone();
         let app_for_close = self.app_state.clone();
+        let app_for_settings = self.app_state.clone();
 
         div()
             .id("server-connect-scroll")
             .track_focus(&self.focus_handle)
             .size_full()
-            .bg(rush.canvas)
             .overflow_y_scroll()
             .track_scroll(&self.page_scroll)
             .vertical_scrollbar(&self.page_scroll)
@@ -497,14 +498,14 @@ impl Render for ServerConnectView {
             }))
             // The page's blank top drags the window (the first-run screen has no rail); it
             // scrolls away with the page.
-            .child(crate::shell::window_drag(div().id("server-connect-top")).w_full().h(px(32.0)))
+            .child(crate::shell::window_drag(div().id("server-connect-top")).w_full().h(padding))
             .child(
                 v_flex()
                     .w_full()
                     .max_w(px(540.0))
                     .mx_auto()
-                    .px_6()
-                    .pb_8()
+                    .px(padding)
+                    .pb(padding)
                     .gap_6()
                     .child(
                         v_flex()
@@ -516,10 +517,7 @@ impl Render for ServerConnectView {
                                     .items_center()
                                     .justify_between()
                                     .child(
-                                        div()
-                                            .text_size(TYPE_TITLE)
-                                            .line_height(px(26.0))
-                                            .font_weight(gpui::FontWeight::MEDIUM)
+                                        crate::theme::page_title(div())
                                             .text_color(rush.text)
                                             .child("Connect to RushDino"),
                                     )
@@ -533,6 +531,18 @@ impl Render for ServerConnectView {
                                                         .update(cx, |s, cx| s.close_server_connect(cx));
                                                 })),
                                         )
+                                    })
+                                    .when(!can_close, |this| {
+                                        this.child(ghost_button("server-connect-settings")
+                                            .label("Open settings")
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                this.cancel_pair(cx);
+                                                app_for_settings.update(cx, |s, cx| {
+                                                    s.show_server_connect = false;
+                                                    s.navigate(crate::state::NavSection::Settings, cx);
+                                                    cx.notify();
+                                                });
+                                            })))
                                     }),
                             )
                             .child(

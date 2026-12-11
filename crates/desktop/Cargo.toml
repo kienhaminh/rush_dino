@@ -33,6 +33,8 @@ webpki = { package = "rustls-webpki", version = "0.103", default-features = fals
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
+semver = "1"
+tempfile = "3"
 hmac = "0.12"
 ed25519-dalek = { version = "2", default-features = false, features = ["std", "zeroize"] }
 base64 = "0.22"
@@ -78,6 +80,7 @@ path = "examples/frame_sandbox_check.rs"
 required-features = ["visual-snapshot"]
 
 [target.'cfg(target_os = "macos")'.dependencies]
+libc = "0.2"
 objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSAccessibility", "NSWorkspace", "NSImage", "NSImageRep", "NSBitmapImageRep", "NSGraphics", "NSResponder", "NSView", "NSWindow", "NSAppearance", "NSApplication"] }
 # Design frames: HTML drawn by a hidden WebKit view with scripts and network off, shown as an image.
 objc2 = "0.6.3"

@@ -6,8 +6,7 @@ use gpui_component::{Icon, IconName, Sizable, button::Button, h_flex, v_flex};
 
 use crate::fonts::MONO_FONT_FAMILY;
 use crate::theme::{
-    self, RADIUS_PILL, RushTheme, TYPE_MICRO, TYPE_SECONDARY, TYPE_TITLE, grouped_list,
-    section_label,
+    self, RADIUS_PILL, RushTheme, TYPE_MICRO, TYPE_SECONDARY, grouped_list, section_label,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -33,10 +32,7 @@ impl DotTone {
 pub const GROUP_GAP: gpui::Pixels = px(28.0);
 
 pub fn page_header(title: impl Into<SharedString>, rush: &RushTheme) -> Div {
-    crate::shell::window_drag(div())
-        .text_size(TYPE_TITLE)
-        .line_height(px(26.0))
-        .font_weight(gpui::FontWeight::MEDIUM)
+    theme::page_title(crate::shell::window_drag(div()))
         .text_color(rush.text)
         .child(title.into())
 }

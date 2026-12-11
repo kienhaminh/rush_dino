@@ -33,9 +33,7 @@ use serde_json::{Value, json};
 use crate::client::openrouter_oauth::OpenRouterCallbackListener;
 use crate::models::{CliProviderStatus, ProviderProfileSummary, UpdateMode, UpdateStatusSnapshot};
 use crate::state::{AppState, NavSection, SettingsSectionKind};
-use crate::theme::{
-    ActiveRushTheme, NOTE_HIDE_AFTER, RADIUS_SM, TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY,
-};
+use crate::theme::{ActiveRushTheme, NOTE_HIDE_AFTER, RADIUS_SM, TYPE_MICRO, TYPE_SECONDARY};
 
 /// Height of a Settings sidebar row. With [`NAV_ROW_GAP`] rows keep the rail's 36px pitch, and
 /// [`NAV_LIST_TOP`] puts each row's centre on a rail button's centre line.
@@ -118,6 +116,13 @@ pub struct SettingsView {
     pub(crate) update_status: Option<UpdateStatusSnapshot>,
     pub(crate) update_busy: bool,
     pub(crate) update_feedback: Option<(String, bool)>,
+
+    // Desktop updates are independent of the connected server.
+    pub(crate) desktop_release: Option<crate::desktop_updates::DesktopRelease>,
+    pub(crate) desktop_update_busy: bool,
+    pub(crate) desktop_update_downloading: bool,
+    pub(crate) desktop_update_checked: bool,
+    pub(crate) desktop_update_feedback: Option<(String, bool)>,
 
     // Providers -> Auto-detected CLIs (`None` until the first load)
     pub(crate) cli_providers: Option<Result<Vec<CliProviderStatus>, String>>,
@@ -233,6 +238,11 @@ impl SettingsView {
             update_status: None,
             update_busy: false,
             update_feedback: None,
+            desktop_release: None,
+            desktop_update_busy: false,
+            desktop_update_downloading: false,
+            desktop_update_checked: false,
+            desktop_update_feedback: None,
             cli_providers: None,
             cli_providers_loading: false,
             cli_providers_feedback: None,
@@ -261,6 +271,7 @@ impl SettingsView {
         }
         view.start_connectors_refresh(cx);
         view.start_devices_refresh(cx);
+        view.check_desktop_updates(cx);
 
         #[cfg(feature = "visual-snapshot")]
         if let Some(fixture) = snapshot::current() {
@@ -332,6 +343,127 @@ impl SettingsView {
             }
         })
         .detach();
+    }
+
+    pub(crate) fn check_desktop_updates(&mut self, cx: &mut Context<Self>) {
+        if self.desktop_update_busy {
+            return;
+        }
+        self.desktop_update_busy = true;
+        self.desktop_update_downloading = false;
+        self.desktop_update_feedback = None;
+        self.spawn_api(cx, crate::desktop_updates::check(), |view, result, _| {
+            view.desktop_update_busy = false;
+            match result {
+                Ok(release) => {
+                    view.desktop_update_checked = true;
+                    view.desktop_release = release;
+                }
+                Err(error) => {
+                    view.desktop_update_checked = false;
+                    view.desktop_release = None;
+                    view.desktop_update_feedback = Some((
+                        format!("Could not check for desktop updates: {error:#}"),
+                        true,
+                    ));
+                }
+            }
+        });
+        cx.notify();
+    }
+
+    pub(crate) fn download_desktop_update(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.desktop_update_busy {
+            return;
+        }
+        let Some(release) = self.desktop_release.clone() else {
+            return;
+        };
+        self.desktop_update_busy = true;
+        self.desktop_update_downloading = true;
+        self.desktop_update_feedback = None;
+        let window = window.window_handle();
+        let version = release.version.clone();
+        self.spawn_api(
+            cx,
+            async move { crate::desktop_updates::download(&release).await },
+            move |view, result, cx| {
+                let path = match result {
+                    Ok(path) => path,
+                    Err(error) => {
+                        view.desktop_update_busy = false;
+                        view.desktop_update_feedback =
+                            Some((format!("Could not download desktop update: {error:#}"), true));
+                        return;
+                    }
+                };
+                let weak = cx.weak_entity();
+                let confirmation = window.update(cx, |_, window, cx| {
+                    let answer = window.prompt(
+                        gpui::PromptLevel::Warning,
+                        "Continue with the desktop update?",
+                        Some("Save any open edits. RushDino will restart if it can install the update here."),
+                        &["Continue update", "Cancel"],
+                        cx,
+                    );
+                    cx.spawn(async move |cx| {
+                        let confirmed = answer.await == Ok(0);
+                        let _ = weak.update(cx, |view, cx| {
+                            if confirmed {
+                                view.install_desktop_update(path, version, cx);
+                            } else {
+                                view.desktop_update_busy = false;
+                                cx.notify();
+                            }
+                        });
+                    }).detach();
+                });
+                if confirmation.is_err() {
+                    view.desktop_update_busy = false;
+                    view.desktop_update_feedback =
+                        Some(("Could not open the restart confirmation. Try again.".into(), true));
+                }
+            },
+        );
+        cx.notify();
+    }
+
+    fn install_desktop_update(
+        &mut self,
+        path: tempfile::TempPath,
+        version: String,
+        cx: &mut Context<Self>,
+    ) {
+        self.spawn_api(
+            cx,
+            async move {
+                tokio::task::spawn_blocking(move || crate::desktop_install::install(path, &version))
+                    .await
+            },
+            |view, result, cx| {
+                view.desktop_update_busy = false;
+                match result {
+                    Ok(Ok(crate::desktop_install::InstallOutcome::Restart)) => cx.quit(),
+                    Ok(Ok(crate::desktop_install::InstallOutcome::Downloaded(path))) => {
+                        view.desktop_update_feedback = Some((
+                            format!(
+                                "Update downloaded to {}. Open it to install the new version.",
+                                path.display()
+                            ),
+                            false,
+                        ));
+                    }
+                    Ok(Err(error)) => {
+                        view.desktop_update_feedback =
+                            Some((format!("Could not install desktop update: {error:#}"), true))
+                    }
+                    Err(error) => {
+                        view.desktop_update_feedback =
+                            Some((format!("Desktop update failed: {error}"), true))
+                    }
+                }
+            },
+        );
     }
 
     /// Hides the success note in `slot` after [`NOTE_HIDE_AFTER`], unless by then it shows
@@ -955,17 +1087,16 @@ impl Render for SettingsView {
             .h_full()
             .flex_shrink_0()
             .child(
-                crate::shell::window_drag(h_flex().id("settings-subnav-header"))
-                    .h(crate::shell::WINDOW_HEADER_HEIGHT)
-                    .flex_shrink_0()
-                    .pl(crate::shell::clear_lights_beside_rail(px(16.0), window))
-                    .pr_4()
-                    .items_center()
-                    .text_size(TYPE_BODY)
-                    .line_height(px(20.0))
-                    .font_weight(gpui::FontWeight::MEDIUM)
-                    .text_color(rush.text)
-                    .child("Settings"),
+                crate::theme::toolbar_title(crate::shell::window_drag(
+                    h_flex().id("settings-subnav-header"),
+                ))
+                .h(crate::shell::WINDOW_HEADER_HEIGHT)
+                .flex_shrink_0()
+                .pl(crate::shell::clear_lights_beside_rail(px(16.0), window))
+                .pr_4()
+                .items_center()
+                .text_color(rush.text)
+                .child("Settings"),
             )
             .child(nav_list);
 
@@ -984,6 +1115,7 @@ impl Render for SettingsView {
             self.page_scroll.scroll_to_bottom();
         }
 
+        let padding = crate::theme::page_content_padding(window);
         let page = rush
             .work_panel(div())
             .id("settings-page-scroll")
@@ -998,13 +1130,13 @@ impl Render for SettingsView {
                     .w_full()
                     .max_w(px(688.0))
                     .mx_auto()
-                    .px_6()
-                    .pb_6()
+                    .px(padding)
+                    .pb(padding)
                     // The page's blank top drags the window; it scrolls away with the page.
                     .child(
                         crate::shell::window_drag(div().id("settings-page-top"))
                             .w_full()
-                            .h(px(24.0))
+                            .h(padding)
                             .flex_shrink_0(),
                     )
                     .child(page_content)

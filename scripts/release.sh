@@ -4,10 +4,12 @@ set -euo pipefail
 usage() {
   cat <<'EOF'
 Usage: ./scripts/release.sh <major|minor|patch> [--latest|--beta]
+       ./scripts/release.sh patch --publish
        ./scripts/release.sh --beta
 
   major|minor|patch  Bump the version and open a release pull request into main.
   --latest           Prepare a stable release (default).
+  --publish          Create and merge a noncritical stable patch PR after its checks pass.
   --beta             With bump: request the next version as beta (e.g. 0.1.0 -> v0.1.1-beta.1).
                      Alone: request the current version as beta, no bump (e.g. 0.1.0 -> v0.1.0-beta.1).
 EOF
@@ -57,12 +59,26 @@ cleanup_release_state() {
   fi
 }
 
+cleanup_on_exit() {
+  cleanup_release_state "$1"
+  if [[ "${PUBLISH_MODE:-false}" == true && -n "${START_BRANCH:-}" && "${BRANCH_CREATED:-false}" == true ]]; then
+    if git switch "$START_BRANCH"; then
+      if [[ "${RELEASE_MERGED:-false}" == true && "$(git rev-parse "refs/heads/$RELEASE_BRANCH")" == "$PUBLISH_HEAD_SHA" ]]; then
+        git branch -D "$RELEASE_BRANCH" || printf 'Could not remove local release branch %s\n' "$RELEASE_BRANCH" >&2
+      fi
+    else
+      printf 'Could not restore branch %s; release branch retained\n' "$START_BRANCH" >&2
+    fi
+  fi
+}
+
 require_tool() {
   local tool="$1"
   command -v "$tool" >/dev/null 2>&1 || die "Missing required tool: $tool"
 }
 
 parse_args() {
+  PUBLISH_MODE=false
   if [[ $# -lt 1 || $# -gt 2 ]]; then
     usage
     exit 1
@@ -83,6 +99,9 @@ parse_args() {
         case "$2" in
           --latest) RELEASE_MODE="stable" ;;
           --beta) RELEASE_MODE="beta" ;;
+          --publish)
+            [[ "$BUMP_MODE" == patch ]] || die "--publish requires patch"
+            PUBLISH_MODE=true ;;
           *)
             usage
             exit 1
@@ -95,6 +114,90 @@ parse_args() {
       exit 1
       ;;
   esac
+}
+
+prepare_publish_version() {
+  local current_version="$1" main_version remote_tags
+  [[ "$(git branch --show-current)" == dev ]] || die "--publish requires the dev branch"
+  git fetch --no-tags origin '+refs/heads/dev:refs/remotes/origin/dev' '+refs/heads/main:refs/remotes/origin/main'
+  [[ "$(git rev-parse HEAD)" == "$(git rev-parse refs/remotes/origin/dev)" ]] || die "dev must match origin/dev"
+  PUBLISH_BASE_SHA="$(git rev-parse refs/remotes/origin/main)"
+  main_version="$(git show refs/remotes/origin/main:Cargo.toml | sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' | head -n 1)"
+  validate_semver "$main_version"
+  remote_tags="$(git ls-remote --tags origin)" || die "Could not list origin tags"
+  NEXT_PUBLISH_VERSION="$(printf '%s\n' "$remote_tags" | python3 -c '
+import re, sys
+versions = [tuple(map(int, v.split("."))) for v in sys.argv[1:]]
+for line in sys.stdin:
+    match = re.search(r"\srefs/tags/v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$", line)
+    if match:
+        versions.append(tuple(map(int, match.groups())))
+major, minor, patch = max(versions)
+print(f"{major}.{minor}.{patch + 1}")
+' "$current_version" "$main_version")"
+}
+
+wait_and_merge_release() {
+  local branch="$1" expected_head="$2" tag="$3" state attempt base_now found=false
+  # GitHub may take time to attach check runs after PR creation. An empty
+  # rollup is not evidence of success, even if branch protection is absent.
+  for attempt in {1..60}; do
+    state="$(gh pr view "$branch" --json headRefOid,baseRefOid,state,statusCheckRollup)" || die "Could not inspect release PR"
+    if printf '%s' "$state" | python3 -c '
+import json, sys
+p = json.load(sys.stdin)
+if p["state"] != "OPEN" or p["headRefOid"] != sys.argv[1] or p["baseRefOid"] != sys.argv[2]:
+    sys.exit(2)
+sys.exit(0 if p["statusCheckRollup"] else 1)
+' "$expected_head" "$PUBLISH_BASE_SHA"; then
+      found=true
+      break
+    else
+      case $? in
+        1) sleep 10 ;;
+        *) die "Release PR head, base, or state changed; refusing to merge" ;;
+      esac
+    fi
+  done
+  [[ "$found" == true ]] || die "Timed out waiting for release PR checks to appear"
+  gh pr checks "$branch" --watch --fail-fast || die "Release PR checks did not pass"
+  state="$(gh pr view "$branch" --json headRefOid,baseRefOid,state,statusCheckRollup)" || die "Could not recheck release PR"
+  printf '%s' "$state" | python3 -c '
+import json, sys
+p = json.load(sys.stdin)
+checks = p["statusCheckRollup"]
+ok = p["state"] == "OPEN" and p["headRefOid"] == sys.argv[1] and p["baseRefOid"] == sys.argv[2] and bool(checks)
+for c in checks:
+    if c.get("__typename") == "StatusContext":
+        ok &= c.get("state") == "SUCCESS"
+    else:
+        ok &= c.get("status") == "COMPLETED" and c.get("conclusion") in ("SUCCESS", "NEUTRAL", "SKIPPED")
+sys.exit(0 if ok else 1)
+' "$expected_head" "$PUBLISH_BASE_SHA" || die "Release PR changed or checks are not all successful"
+  base_now="$(git ls-remote --heads origin refs/heads/main)" || die "Could not verify origin/main"
+  [[ "$base_now" == "$PUBLISH_BASE_SHA"$'\t'refs/heads/main ]] || die "origin/main changed; refusing to merge"
+  ensure_tag_absent "$tag"
+  gh pr merge "$branch" --merge --match-head-commit "$expected_head" || die "Release PR merge failed"
+  # A merge queue may accept the request without merging immediately.
+  for attempt in {1..60}; do
+    state="$(gh pr view "$branch" --json headRefOid,state)" || die "Could not verify release PR merge"
+    if printf '%s' "$state" | python3 -c '
+import json, sys
+p = json.load(sys.stdin)
+if p["headRefOid"] != sys.argv[1] or p["state"] not in ("OPEN", "MERGED"):
+    sys.exit(2)
+sys.exit(0 if p["state"] == "MERGED" else 1)
+' "$expected_head"; then
+      RELEASE_MERGED=true
+      return
+    else
+      case $? in
+        1) sleep 10 ;;
+        *) die "Release PR changed before merging" ;;
+      esac
+    fi
+  done
+  die "Release PR merge was requested but has not completed; inspect it before retrying"
 }
 
 validate_semver() {
@@ -244,7 +347,7 @@ ensure_tag_absent() {
 }
 
 run_release() {
-  local repo_root cargo_toml current_version next_version tag release_branch title criticality_choice rel_path
+  local repo_root cargo_toml current_version next_version tag release_branch title criticality_choice rel_path rc
 
   repo_root="$(cd "$(dirname "$0")/.." && pwd)"
   cargo_toml="$repo_root/Cargo.toml"
@@ -254,12 +357,17 @@ run_release() {
   require_tool gh
   require_tool cargo
   require_tool perl
+  require_tool python3
 
   ensure_clean_tree
   ensure_not_detached
 
   current_version="$(read_workspace_version "$cargo_toml")"
-  if [[ "$BUMP_MODE" == "none" ]]; then
+  if [[ "$PUBLISH_MODE" == true ]]; then
+    START_BRANCH="$(git branch --show-current)"
+    prepare_publish_version "$current_version"
+    next_version="$NEXT_PUBLISH_VERSION"
+  elif [[ "$BUMP_MODE" == "none" ]]; then
     next_version="$current_version"
   else
     next_version="$(bump_version "$current_version" "$BUMP_MODE")"
@@ -272,13 +380,28 @@ run_release() {
   fi
 
   release_branch="release/$tag"
+  RELEASE_BRANCH="$release_branch"
+  if [[ "$PUBLISH_MODE" == true ]]; then
+    git ls-remote --exit-code --heads origin "refs/heads/$release_branch" >/dev/null 2>&1 && rc=0 || rc=$?
+    [[ "$rc" -eq 2 ]] || die "Release branch already exists on origin or could not be checked: $release_branch"
+  fi
   title="Release $tag"
-  read -r -p "Is this a critical update that users cannot skip? [y/N] " criticality_choice || criticality_choice=""
+  criticality_choice=""
+  if [[ "$PUBLISH_MODE" != true ]]; then
+    read -r -p "Is this a critical update that users cannot skip? [y/N] " criticality_choice || criticality_choice=""
+  fi
   case "$criticality_choice" in
     [yY]|[yY][eE][sS]) title="[CRITICAL] $title" ;;
   esac
 
   git switch -c "$release_branch"
+  BRANCH_CREATED=true
+  if [[ "$PUBLISH_MODE" == true ]]; then
+    if ! git merge --no-edit "$PUBLISH_BASE_SHA"; then
+      git merge --abort || true
+      die "Could not merge origin/main into the release branch; resolve the divergence before releasing"
+    fi
+  fi
   if [[ "$BUMP_MODE" != "none" ]]; then
     backup_version_file "$repo_root/Cargo.lock"
     update_workspace_version "$cargo_toml" "$next_version"
@@ -298,6 +421,7 @@ run_release() {
   fi
   # A beta of the current version can intentionally leave the manifests unchanged.
   git commit --allow-empty -m "$title"
+  PUBLISH_HEAD_SHA="$(git rev-parse HEAD)"
   cleanup_release_state 0
   VERSION_FILE_TARGETS=()
   VERSION_FILE_BACKUPS=()
@@ -305,10 +429,13 @@ run_release() {
   git push -u origin "$release_branch"
   gh pr create --base main --head "$release_branch" --title "$title" \
     --body "Publish $tag from the merge commit after the main branch checks pass."
+  if [[ "$PUBLISH_MODE" == true ]]; then
+    wait_and_merge_release "$release_branch" "$PUBLISH_HEAD_SHA" "$tag"
+  fi
 }
 
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
-  trap 'cleanup_release_state $?' EXIT
+  trap 'cleanup_on_exit $?' EXIT
   parse_args "$@"
   run_release
 fi

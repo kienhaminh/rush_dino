@@ -58,6 +58,7 @@ pub fn render_sidebar(
         .unwrap_or("main")
         .to_owned();
     let active_conv_id = app_state.active_conversation_id.clone();
+    let waiting_for_roster = app_state.agents.is_empty() && !app_state.server_status.is_ready();
 
     let search_query = view.search_input().read(cx).value().to_string();
     let query_lower = search_query.trim().to_ascii_lowercase();
@@ -280,7 +281,9 @@ pub fn render_sidebar(
                                 .py_3()
                                 .text_size(TYPE_SECONDARY)
                                 .text_color(rush.text_subtle)
-                                .child(if query_lower.is_empty() {
+                                .child(if waiting_for_roster {
+                                    "Waiting for the bot list…"
+                                } else if query_lower.is_empty() {
                                     "No peer bots yet"
                                 } else {
                                     "No matching bots"

@@ -50,9 +50,12 @@ pub struct SpaceArgs {
     /// save_result). For import_artifact, the source file returned by a generator or produced in your workspace.
     pub path: Option<String>,
     /// Full new text of the file (write_file). A `*.song` file is JSON in format rushdino.song
-    /// v1: title, language, key, meter, tempo, sections, notes {bar, beat, pitch, duration,
+    /// v1: title, language, key, meter, tempo, sections {name, startBar, bars}, notes {bar, beat, pitch, duration,
     /// syllable}, chords {bar, beat, symbol}, style, tracks {part, instrument, volume, mute,
-    /// solo}; keep keys you do not change.
+    /// solo}. Bars and beats start at 1, duration is in beats, and pitch is a name like C4 or
+    /// null for a rest. Instruments are General MIDI program numbers. Drum tracks can include
+    /// steps {kick, snare, hat}, each with 16 booleans per bar. Read the song before editing,
+    /// preserve other fields, and use the read revision. On conflict, reread and merge the edit.
     pub content: Option<String>,
     /// `modifiedAt` from your last read_file of this path; required to replace an existing file
     /// (write_file)

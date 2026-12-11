@@ -244,20 +244,11 @@ impl SpacesView {
             )
             .when(!folder.sample.is_empty(), |tile| {
                 tile.child(
-                    v_flex()
-                        .ml_2()
-                        .pl_3()
-                        .border_l_1()
-                        .border_color(rush.hair2)
-                        .min_w_0()
-                        .children(folder.sample.iter().map(|name| {
-                            div()
-                                .min_w_0()
-                                .truncate()
-                                .text_size(TYPE_MICRO)
-                                .text_color(rush.text_muted)
-                                .child((*name).to_owned())
-                        })),
+                    div()
+                        .truncate()
+                        .text_size(TYPE_MICRO)
+                        .text_color(rush.text_muted)
+                        .child(folder.sample.join(" · ")),
                 )
             });
         self.entry_surface(body, space, entry, rush, cx)

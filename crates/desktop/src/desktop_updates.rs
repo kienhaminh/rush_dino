@@ -1,0 +1,238 @@
+//! Independent stable desktop release discovery and verified asset downloads.
+use std::time::Duration;
+
+use anyhow::{Context, bail, ensure};
+use futures::{Stream, StreamExt};
+use semver::Version;
+use serde::Deserialize;
+use sha2::{Digest, Sha256};
+use tempfile::{Builder, TempPath};
+use tokio::io::AsyncWriteExt;
+
+const API: &str = "https://api.github.com/repos/kienhaminh/rush_dino/releases/latest";
+const RELEASE_BASE: &str = "https://github.com/kienhaminh/rush_dino/releases/download";
+const MAX_METADATA: usize = 2 * 1024 * 1024;
+const MAX_ASSET: u64 = 1024 * 1024 * 1024;
+
+#[derive(Clone, Debug)]
+pub struct DesktopRelease {
+    pub version: String,
+    url: String,
+    digest: [u8; 32],
+    size: u64,
+    suffix: &'static str,
+}
+
+#[derive(Deserialize)]
+struct Release {
+    tag_name: String,
+    draft: bool,
+    prerelease: bool,
+    assets: Vec<Asset>,
+}
+
+#[derive(Deserialize)]
+struct Asset {
+    name: String,
+    browser_download_url: String,
+    digest: Option<String>,
+    size: u64,
+}
+
+fn platform_asset() -> anyhow::Result<(&'static str, &'static str)> {
+    match (std::env::consts::OS, std::env::consts::ARCH) {
+        ("macos", "aarch64") => Ok(("rushdino-desktop-macos-aarch64.zip", ".zip")),
+        ("macos", "x86_64") => Ok(("rushdino-desktop-macos-x86_64.zip", ".zip")),
+        ("linux", "x86_64") => Ok(("rushdino-desktop-linux-x86_64.tar.gz", ".tar.gz")),
+        ("windows", "x86_64") => Ok(("rushdino-desktop-windows-x86_64.exe", ".exe")),
+        (os, arch) => bail!("Desktop updates are not supported on {os}/{arch}"),
+    }
+}
+
+fn client(timeout: Duration) -> anyhow::Result<reqwest::Client> {
+    Ok(reqwest::Client::builder()
+        .user_agent(concat!("RushDino-Desktop/", env!("CARGO_PKG_VERSION")))
+        .connect_timeout(Duration::from_secs(15))
+        .no_gzip()
+        .timeout(timeout)
+        .redirect(reqwest::redirect::Policy::custom(|attempt| {
+            let url = attempt.url();
+            if attempt.previous().len() < 5
+                && url.scheme() == "https"
+                && url.port().is_none()
+                && matches!(
+                    url.host_str(),
+                    Some(
+                        "github.com"
+                            | "release-assets.githubusercontent.com"
+                            | "objects.githubusercontent.com"
+                            | "github-releases.githubusercontent.com"
+                    )
+                )
+            {
+                attempt.follow()
+            } else {
+                attempt.error("untrusted or excessive release redirect")
+            }
+        }))
+        .build()?)
+}
+
+fn select_release(
+    release: Release,
+    current: &str,
+    asset_name: &str,
+    suffix: &'static str,
+) -> anyhow::Result<Option<DesktopRelease>> {
+    if release.draft || release.prerelease {
+        return Ok(None);
+    }
+    let version = Version::parse(
+        release
+            .tag_name
+            .strip_prefix('v')
+            .unwrap_or(&release.tag_name),
+    )
+    .context("Invalid desktop release version")?;
+    if !version.pre.is_empty()
+        || version
+            .cmp_precedence(&Version::parse(current).context("Invalid installed desktop version")?)
+            != std::cmp::Ordering::Greater
+    {
+        return Ok(None);
+    }
+    let mut matches = release.assets.into_iter().filter(|a| a.name == asset_name);
+    let asset = matches
+        .next()
+        .context("Latest release has no desktop asset for this platform")?;
+    ensure!(
+        matches.next().is_none(),
+        "Latest release has duplicate desktop assets"
+    );
+    let expected_url = format!("{RELEASE_BASE}/{}/{asset_name}", release.tag_name);
+    ensure!(
+        asset.browser_download_url == expected_url,
+        "Desktop asset URL is not the trusted release URL"
+    );
+    ensure!(
+        asset.size > 0 && asset.size <= MAX_ASSET,
+        "Desktop asset size is invalid or exceeds the limit"
+    );
+    let digest = asset
+        .digest
+        .as_deref()
+        .and_then(|d| d.strip_prefix("sha256:"))
+        .context("Desktop release asset is missing a SHA-256 digest")?;
+    let digest: [u8; 32] = hex::decode(digest)
+        .context("Invalid desktop asset SHA-256 digest")?
+        .try_into()
+        .map_err(|_| anyhow::anyhow!("Invalid desktop asset SHA-256 digest length"))?;
+    Ok(Some(DesktopRelease {
+        version: version.to_string(),
+        url: expected_url,
+        digest,
+        size: asset.size,
+        suffix,
+    }))
+}
+
+/// Check the official latest stable release without contacting the local server.
+pub async fn check() -> anyhow::Result<Option<DesktopRelease>> {
+    let (name, suffix) = platform_asset()?;
+    let response = client(Duration::from_secs(30))?
+        .get(API)
+        .send()
+        .await
+        .context("Could not check desktop releases")?
+        .error_for_status()
+        .context("Desktop release check failed")?;
+    if let Some(size) = response.content_length() {
+        ensure!(
+            size <= MAX_METADATA as u64,
+            "Desktop release metadata exceeds the size limit"
+        );
+    }
+    let mut stream = response.bytes_stream();
+    let mut data = Vec::new();
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk.context("Could not read desktop release metadata")?;
+        ensure!(
+            data.len().saturating_add(chunk.len()) <= MAX_METADATA,
+            "Desktop release metadata exceeds the size limit"
+        );
+        data.extend_from_slice(&chunk);
+    }
+    select_release(
+        serde_json::from_slice(&data).context("Invalid desktop release metadata")?,
+        env!("CARGO_PKG_VERSION"),
+        name,
+        suffix,
+    )
+}
+
+async fn write_verified<S, B, E>(release: &DesktopRelease, stream: S) -> anyhow::Result<TempPath>
+where
+    S: Stream<Item = Result<B, E>>,
+    B: AsRef<[u8]>,
+    E: std::error::Error + Send + Sync + 'static,
+{
+    let temp = Builder::new()
+        .prefix("rushdino-update-")
+        .suffix(release.suffix)
+        .tempfile()
+        .context("Could not create private desktop update file")?;
+    let file = temp
+        .reopen()
+        .context("Could not open desktop update file")?;
+    let mut file = tokio::fs::File::from_std(file);
+    let mut stream = std::pin::pin!(stream);
+    let mut hash = Sha256::new();
+    let mut size = 0u64;
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk.context("Desktop update download was interrupted")?;
+        let bytes = chunk.as_ref();
+        size = size
+            .checked_add(bytes.len() as u64)
+            .context("Desktop update size overflow")?;
+        ensure!(
+            size <= release.size && size <= MAX_ASSET,
+            "Desktop update exceeds its declared size"
+        );
+        hash.update(bytes);
+        file.write_all(bytes)
+            .await
+            .context("Could not write desktop update")?;
+    }
+    ensure!(size == release.size, "Desktop update download is truncated");
+    ensure!(
+        hash.finalize().as_slice() == release.digest,
+        "Desktop update SHA-256 verification failed"
+    );
+    file.flush()
+        .await
+        .context("Could not flush desktop update")?;
+    drop(file);
+    Ok(temp.into_temp_path())
+}
+
+/// Download into a private temporary file, verifying size and GitHub's SHA-256 digest.
+pub async fn download(release: &DesktopRelease) -> anyhow::Result<TempPath> {
+    let response = client(Duration::from_secs(600))?
+        .get(&release.url)
+        .send()
+        .await
+        .context("Could not download desktop update")?
+        .error_for_status()
+        .context("Desktop update download failed")?;
+    if let Some(size) = response.content_length() {
+        ensure!(
+            size == release.size,
+            "Desktop update content length does not match release metadata"
+        );
+    }
+    write_verified(release, response.bytes_stream()).await
+}
+
+#[cfg(test)]
+#[path = "desktop_updates/tests.rs"]
+mod tests;

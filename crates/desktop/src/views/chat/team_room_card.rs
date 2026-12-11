@@ -1,5 +1,4 @@
-//! A team room in Dino's chat: one card with what the room is doing now, who is in it and the
-//! tasks of its plan; opened, it shows the room's posts (docs/features/team.md#team-rooms).
+//! A team room in chat shows its progress and members. Expand it to read its tasks and posts.
 
 use std::collections::HashMap;
 
@@ -8,10 +7,11 @@ use gpui::{
     AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
     StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _, px, relative,
 };
-use gpui_component::{Sizable as _, h_flex, tooltip::Tooltip, v_flex};
+use gpui_component::{h_flex, tooltip::Tooltip, v_flex};
+use gpui_kit_assets::IconName as KitIcon;
 
 use crate::models::{AgentSummary, ROOM_AUTHOR, TeamRoom, TeamRoomPost, TeamRoomTask};
-use crate::theme::{RADIUS_LG, RushTheme, TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY, ghost_button};
+use crate::theme::{RADIUS_LG, RushTheme, TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY, action_icon};
 use crate::views::chat::avatar::render_bot_avatar;
 use crate::views::chat::helpers::TranscriptTurn;
 use crate::views::chat::view::ChatView;
@@ -83,6 +83,7 @@ pub(crate) fn render_team_room_card(
     } else {
         rush.text_subtle
     };
+    let room_id = room.id.clone();
     let header = h_flex()
         .w_full()
         .items_center()
@@ -97,15 +98,23 @@ pub(crate) fn render_team_room_card(
                 .text_color(rush.text)
                 .child(room.title.clone()),
         )
-        .child(
-            div()
-                .flex_none()
-                .text_size(TYPE_MICRO)
-                .text_color(status_color)
-                .child(room.status_label()),
-        );
+        .when(!room.tasks.is_empty() || !room.posts.is_empty(), |row| {
+            let (icon, label) = if expanded {
+                (KitIcon::ChevronUp, "Hide room details")
+            } else {
+                (KitIcon::ChevronDown, "Show room details")
+            };
+            row.child(
+                action_icon(
+                    SharedString::from(format!("room-{room_id}-toggle")),
+                    icon,
+                    label,
+                )
+                .on_click(cx.listener(move |this, _, _, cx| this.toggle_room(&room_id, cx))),
+            )
+        });
 
-    let mut members = h_flex().items_center().gap_1();
+    let mut members = h_flex().flex_wrap().items_center().gap_1();
     for id in room.member_ids() {
         let agent = agents.iter().find(|a| a.id == id);
         let label = if id == room.lead {
@@ -128,38 +137,45 @@ pub(crate) fn render_team_room_card(
         );
     }
 
+    let blocked = room
+        .tasks
+        .iter()
+        .filter(|task| task.status == "blocked")
+        .count();
     let mut card = v_flex()
         .w_full()
-        .gap_2()
+        .gap_1()
         .px_4()
         .py_3()
         .rounded(RADIUS_LG)
         .bg(rush.item)
         .child(header)
-        .child(members);
+        .child(
+            h_flex()
+                .flex_wrap()
+                .items_center()
+                .gap_2()
+                .text_size(TYPE_MICRO)
+                .child(members)
+                .child(div().text_color(status_color).child(room.status_label()))
+                .when(blocked > 0, |row| {
+                    row.child(
+                        div()
+                            .text_color(rush.danger)
+                            .child(format!("{blocked} blocked")),
+                    )
+                }),
+        );
 
-    if !room.tasks.is_empty() {
-        let mut tasks = v_flex().w_full().gap_1();
+    if expanded && !room.tasks.is_empty() {
+        let mut tasks = v_flex().w_full().pt_1().gap_1();
         for task in &room.tasks {
             tasks = tasks.child(render_task_line(task, agents, rush, cx));
         }
         card = card.child(tasks);
     }
 
-    let room_id = room.id.clone();
-    let toggle = ghost_button(SharedString::from(format!("room-{}-toggle", room.id)))
-        .small()
-        .label(if expanded {
-            "Hide discussion"
-        } else {
-            "Show discussion"
-        })
-        .on_click(cx.listener(move |this, _, _, cx| {
-            this.toggle_room(&room_id, cx);
-        }));
-    card = card.child(h_flex().child(toggle));
-
-    if expanded {
+    if expanded && !room.posts.is_empty() {
         let mut posts = v_flex().w_full().gap_3().pt_1();
         for post in &room.posts {
             posts = posts.child(render_post(post, agents, rush, cx));

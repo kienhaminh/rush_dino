@@ -58,7 +58,7 @@ A `*.song` file of a Space: one sung voice (a key, a meter, a tempo, a line of n
 A mark the song checker puts on a syllable whose tone or stress fights its note, or on a melody note or chord that fights the harmony. It does not block a save; the operator decides.
 
 **Arrangement** (planned):
-In a song, what plays under the sung voice: chords, a style, the accompaniment, bass and drum parts code generates from them, and a mix per track. The operator can edit it in the song's window; the melody and lyrics change only through chat. See [Arrangement](features/music.md#arrangement).
+In a song, what plays under the sung voice: chords, a style, the accompaniment, bass and drum parts code generates from them, and a mix per track. The operator can edit the arrangement and melody in the studio and ask the file team to change notes, lyrics or chords. See [Arrangement](features/music.md#arrangement).
 
 **Team**:
 The peer Bots in the workspace: Dino (`main`) as the Primary Bot and any bots created by the operator or other bots. A new install starts with Dino alone.

@@ -21,7 +21,7 @@ use crate::theme::{
     ghost_button, primary_button, secondary_button, segmented_control,
 };
 
-use super::parts::{self, LIST_PAD_X};
+use super::parts;
 use super::{BrainContext, BrainView, Selected};
 
 pub(super) fn render(
@@ -33,14 +33,19 @@ pub(super) fn render(
     window: &mut Window,
     cx: &mut Context<BrainView>,
 ) -> AnyElement {
+    let padding = crate::theme::page_content_padding(window);
     let now = chrono::Local::now();
 
     let header = render_header(view, context, rush, window, cx);
     let body = match view.learning_section {
-        LearningSection::Health => render_health(view, data, &now, &context.main_name, rush, cx),
-        LearningSection::Agenda => render_agenda(view, data, &now, &context.main_name, rush, cx),
+        LearningSection::Health => {
+            render_health(view, data, &now, &context.main_name, rush, padding, cx)
+        }
+        LearningSection::Agenda => {
+            render_agenda(view, data, &now, &context.main_name, rush, padding, cx)
+        }
         LearningSection::Research => {
-            render_research(view, data, &now, &context.main_name, rush, cx)
+            render_research(view, data, &now, &context.main_name, rush, padding, cx)
         }
     };
     let main = v_flex()
@@ -63,16 +68,7 @@ pub(super) fn render(
             .ready()
             .and_then(|list| list.iter().find(|a| &a.id == id))
             .map(|item| {
-                render_agenda_inspector(
-                    view,
-                    data,
-                    item,
-                    &now,
-                    &context.main_name,
-                    floating,
-                    rush,
-                    cx,
-                )
+                render_agenda_inspector(data, item, &now, &context.main_name, floating, rush, cx)
             }),
         Some(Selected::Brief(id)) => data
             .briefs
@@ -159,6 +155,7 @@ fn render_health(
     now: &chrono::DateTime<chrono::Local>,
     main_name: &str,
     rush: RushTheme,
+    padding: gpui::Pixels,
     cx: &mut Context<BrainView>,
 ) -> AnyElement {
     let health = match &data.health {
@@ -171,9 +168,10 @@ fn render_health(
                 detail.clone(),
                 move |_, _, cx| app_state.update(cx, |s, cx| s.load_brain(cx)),
                 rush,
+                padding,
             );
         }
-        _ => return parts::loading("Loading learning health…", rush),
+        _ => return parts::loading("Loading learning health…", rush, padding),
     };
 
     let mut sections: Vec<AnyElement> = Vec::new();
@@ -213,6 +211,7 @@ fn render_health(
         sections.push(parts::inline_note(
             format!("Couldn't load improvement ledger: {error}"),
             rush,
+            px(0.0),
         ));
     } else if let Some(entries) = data.sim.ready() {
         let shown: Vec<&SimEntry> = entries
@@ -268,9 +267,8 @@ fn render_health(
             v_flex()
                 .w_full()
                 .gap_4()
-                .px(px(LIST_PAD_X))
-                .pt_2()
-                .pb_5()
+                .px(padding)
+                .py(padding)
                 .children(sections),
         )
         .into_any_element()
@@ -319,14 +317,11 @@ fn sim_row(
     rush: RushTheme,
     cx: &mut Context<BrainView>,
 ) -> AnyElement {
-    let mut meta = vec![
-        scope_display(&entry.target_scope, main_name),
+    let meta = [
         sim_status_label(&entry.status).to_owned(),
+        scope_display(&entry.target_scope, main_name),
+        format_day(&entry.updated_at, now),
     ];
-    if !entry.target_model.trim().is_empty() {
-        meta.push(entry.target_model.clone());
-    }
-    meta.push(format_day(&entry.updated_at, now));
 
     parts::list_row(
         format!("brain-sim-{}", entry.id),
@@ -434,6 +429,7 @@ fn render_agenda(
     now: &chrono::DateTime<chrono::Local>,
     main_name: &str,
     rush: RushTheme,
+    padding: gpui::Pixels,
     cx: &mut Context<BrainView>,
 ) -> AnyElement {
     let items = match &data.agenda {
@@ -446,9 +442,10 @@ fn render_agenda(
                 detail.clone(),
                 move |_, _, cx| app_state.update(cx, |s, cx| s.load_brain(cx)),
                 rush,
+                padding,
             );
         }
-        _ => return parts::loading("Loading learning agenda…", rush),
+        _ => return parts::loading("Loading learning agenda…", rush, padding),
     };
 
     let form: Option<AnyElement> = view.agenda_form_open.then(|| {
@@ -546,9 +543,16 @@ fn render_agenda(
                 "Repeated tool failures and manual research gaps appear here.",
                 None,
                 rush,
+                padding,
             )
         } else {
-            parts::notice("Nothing matches", "Try another search.", None, rush)
+            parts::notice(
+                "Nothing matches",
+                "Try another search.",
+                None,
+                rush,
+                padding,
+            )
         };
     }
 
@@ -582,9 +586,8 @@ fn render_agenda(
             v_flex()
                 .w_full()
                 .gap_4()
-                .px(px(LIST_PAD_X))
-                .pt_2()
-                .pb_5()
+                .px(padding)
+                .py(padding)
                 .children(sections),
         )
         .into_any_element()
@@ -599,10 +602,9 @@ fn agenda_row(
     cx: &mut Context<BrainView>,
 ) -> AnyElement {
     let meta = format!(
-        "{} · Seen {} · {} · {}",
-        scope_display(&item.target_scope, main_name),
-        plural(item.occurrence_count.max(0) as usize, "time", "times"),
+        "{} · {} · {}",
         agenda_status_label(&item.status),
+        scope_display(&item.target_scope, main_name),
         format_day(&item.updated_at, now),
     );
     parts::list_row(
@@ -624,9 +626,7 @@ fn agenda_row(
     .into_any_element()
 }
 
-#[allow(clippy::too_many_arguments)]
 fn render_agenda_inspector(
-    view: &BrainView,
     data: &BrainData,
     item: &LearningAgendaItem,
     now: &chrono::DateTime<chrono::Local>,
@@ -670,23 +670,22 @@ fn render_agenda_inspector(
         ),
     ];
     if let Some(err) = item.last_error.as_deref().filter(|e| !e.trim().is_empty()) {
-        body.push(parts::inline_note(err.to_owned(), rush));
+        body.push(parts::inline_note(err.to_owned(), rush, px(24.0)));
     }
     if let Some(UndoState::Failed(err)) = action_state {
-        body.push(parts::inline_note(err.clone(), rush));
+        body.push(parts::inline_note(err.clone(), rush, px(24.0)));
     }
     if item.status == "queued" {
-        let app_state = view.app_state.clone();
         let id = item.id.clone();
         body.push(
             secondary_button("brain-agenda-dismiss")
                 .small()
                 .label(if busy { "Dismissing…" } else { "Dismiss gap" })
                 .disabled(busy)
-                .on_click(move |_, _, cx| {
-                    let id = id.clone();
-                    app_state.update(cx, |s, cx| s.dismiss_brain_agenda(id, cx));
-                })
+                .on_click(cx.listener(move |view, _, _, cx| {
+                    view.app_state
+                        .update(cx, |s, cx| s.dismiss_brain_agenda(id.clone(), cx));
+                }))
                 .into_any_element(),
         );
     }
@@ -709,6 +708,7 @@ fn render_research(
     now: &chrono::DateTime<chrono::Local>,
     main_name: &str,
     rush: RushTheme,
+    padding: gpui::Pixels,
     cx: &mut Context<BrainView>,
 ) -> AnyElement {
     let briefs = match &data.briefs {
@@ -721,9 +721,10 @@ fn render_research(
                 detail.clone(),
                 move |_, _, cx| app_state.update(cx, |s, cx| s.load_brain(cx)),
                 rush,
+                padding,
             );
         }
-        _ => return parts::loading("Loading research briefs…", rush),
+        _ => return parts::loading("Loading research briefs…", rush, padding),
     };
 
     let shown: Vec<&ResearchBrief> = briefs
@@ -737,9 +738,16 @@ fn render_research(
                 "Quarantined web research for queued learning gaps shows here.",
                 None,
                 rush,
+                padding,
             )
         } else {
-            parts::notice("Nothing matches", "Try another search.", None, rush)
+            parts::notice(
+                "Nothing matches",
+                "Try another search.",
+                None,
+                rush,
+                padding,
+            )
         };
     }
 
@@ -771,9 +779,8 @@ fn render_research(
             v_flex()
                 .w_full()
                 .gap_3()
-                .px(px(LIST_PAD_X))
-                .pt_2()
-                .pb_5()
+                .px(padding)
+                .py(padding)
                 .child(
                     div()
                         .px_2()
@@ -800,10 +807,9 @@ fn brief_row(
     let flagged = brief.lint_status == "flagged";
     let lint_label = if flagged { "Flagged" } else { "Passed lint" };
     let meta = format!(
-        "{} · {} · {} · {}",
-        scope_display(&brief.target_scope, main_name),
-        plural(brief.sources.len(), "source", "sources"),
+        "{} · {} · {}",
         lint_label,
+        scope_display(&brief.target_scope, main_name),
         format_day(&brief.freshness_at, now),
     );
     parts::list_row(

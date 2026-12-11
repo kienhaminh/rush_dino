@@ -78,9 +78,8 @@ pub fn stops_window_drag<E: InteractiveElement>(element: E) -> E {
     element.on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
 }
 
-/// Set by snapshot captures: the shell paints where the traffic lights sit, since snapshot
-/// windows have none, so a page header running under them shows in review.
-pub struct TrafficLightsGuide;
+/// The three traffic lights for offscreen captures, which have no native window controls.
+pub struct TrafficLightsGuide(pub [gpui::Hsla; 3]);
 
 impl gpui::Global for TrafficLightsGuide {}
 

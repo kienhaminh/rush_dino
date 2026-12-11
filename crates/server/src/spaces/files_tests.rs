@@ -9,6 +9,85 @@ fn kinds_by_path(tree: &Tree) -> Vec<(String, FileKind)> {
         .collect()
 }
 
+#[tokio::test]
+async fn markdown_copy_preserves_source_and_never_overwrites_siblings() {
+    let root = tempfile::tempdir().unwrap();
+    fs::create_dir(root.path().join("docs")).unwrap();
+    let source = "# Ghi chú\r\nViệt Nam 🌱\n".repeat(50_000);
+    assert!(source.len() > MAX_FILE_BYTES as usize);
+    fs::write(root.path().join("docs/Notes.TXT"), &source).unwrap();
+    fs::write(root.path().join("docs/Notes.md"), "keep").unwrap();
+
+    if !cfg!(any(target_os = "macos", target_os = "linux")) {
+        let err = markdown_copy(root.path(), "docs/Notes.TXT")
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("macOS or Linux Space server"));
+        assert_eq!(
+            fs::read(root.path().join("docs/Notes.md")).unwrap(),
+            b"keep"
+        );
+        assert!(!root.path().join("docs/Notes 2.md").exists());
+        return;
+    }
+
+    let (one, two) = tokio::join!(
+        markdown_copy(root.path(), "docs/Notes.TXT"),
+        markdown_copy(root.path(), "docs/Notes.TXT")
+    );
+    let mut paths = [one.unwrap(), two.unwrap()];
+    paths.sort_by(|a, b| a.path.cmp(&b.path));
+    assert_eq!(paths[0].path, "docs/Notes 2.md");
+    assert_eq!(paths[1].path, "docs/Notes 3.md");
+    for entry in paths {
+        assert_eq!(entry.kind, FileKind::Doc);
+        assert_eq!(
+            fs::read(root.path().join(entry.path)).unwrap(),
+            source.as_bytes()
+        );
+    }
+    assert_eq!(
+        fs::read(root.path().join("docs/Notes.TXT")).unwrap(),
+        source.as_bytes()
+    );
+    assert_eq!(
+        fs::read(root.path().join("docs/Notes.md")).unwrap(),
+        b"keep"
+    );
+}
+
+#[tokio::test]
+async fn markdown_copy_rejects_invalid_input_without_creating_a_copy() {
+    let root = tempfile::tempdir().unwrap();
+    fs::write(root.path().join("bad.txt"), b"text\0binary").unwrap();
+    fs::write(root.path().join("invalid.txt"), [0xff]).unwrap();
+    fs::write(root.path().join("other.md"), "text").unwrap();
+    fs::write(
+        root.path().join("large.txt"),
+        vec![b'a'; MAX_WRITE_BYTES + 1],
+    )
+    .unwrap();
+    fs::create_dir(root.path().join("Board.canvas")).unwrap();
+    fs::write(root.path().join("Board.canvas/note.txt"), "text").unwrap();
+    for path in [
+        "bad.txt",
+        "invalid.txt",
+        "other.md",
+        "large.txt",
+        "../bad.txt",
+        "Board.canvas/note.txt",
+    ] {
+        assert!(
+            markdown_copy(root.path(), path).await.is_err(),
+            "accepted {path}"
+        );
+    }
+    assert!(!root.path().join("bad.md").exists());
+    assert!(!root.path().join("invalid.md").exists());
+    assert!(!root.path().join("large.md").exists());
+    assert!(!root.path().join("Board.canvas/note.md").exists());
+}
+
 #[test]
 fn paths_stay_inside_the_space_and_out_of_git_and_rushdino() {
     assert_eq!(clean_path(" docs/a.md ").unwrap(), "docs/a.md");
@@ -276,12 +355,26 @@ async fn a_hard_link_to_a_file_elsewhere_is_never_written() {
     let outside = tempfile::tempdir().unwrap();
     fs::write(outside.path().join("profile"), "keep").unwrap();
     fs::hard_link(outside.path().join("profile"), root.path().join("notes.md")).unwrap();
+    fs::hard_link(
+        outside.path().join("profile"),
+        root.path().join("Theme.song"),
+    )
+    .unwrap();
 
     assert!(
         write_file(root.path(), "notes.md", "x".into(), None, Writer::Operator)
             .await
             .is_err()
     );
+    assert!(write_file(
+        root.path(),
+        "Theme.song",
+        "x".into(),
+        None,
+        Writer::Operator
+    )
+    .await
+    .is_err());
     assert_eq!(
         fs::read_to_string(outside.path().join("profile")).unwrap(),
         "keep"
@@ -445,6 +538,103 @@ async fn canvas_frame_concurrent_edits_and_deletion_detect_conflicts() {
         Err(AppError::Conflict(_))
     ));
     assert!(!root.path().join(&created.path).exists());
+}
+
+#[tokio::test]
+async fn a_song_removed_after_read_is_not_recreated_by_a_stale_save() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("Theme.song");
+    fs::write(&path, "original").unwrap();
+    let read = read_file(root.path(), "Theme.song").await.unwrap();
+    fs::remove_file(&path).unwrap();
+    assert!(matches!(
+        write_file(
+            root.path(),
+            "Theme.song",
+            "stale".into(),
+            read.modified_at,
+            Writer::Bot
+        )
+        .await,
+        Err(AppError::Conflict(_))
+    ));
+    assert!(!path.exists());
+}
+
+#[tokio::test]
+async fn concurrent_song_saves_do_not_overwrite_one_another() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("Theme.song");
+    fs::write(&path, "original").unwrap();
+    let version = read_file(root.path(), "Theme.song")
+        .await
+        .unwrap()
+        .modified_at;
+    let (operator, bot) = tokio::join!(
+        write_file(
+            root.path(),
+            "Theme.song",
+            "operator".into(),
+            version.clone(),
+            Writer::Operator
+        ),
+        write_file(
+            root.path(),
+            "Theme.song",
+            "bot".into(),
+            version,
+            Writer::Bot
+        ),
+    );
+    assert!(matches!(
+        (&operator, &bot),
+        (Ok(_), Err(AppError::Conflict(_))) | (Err(AppError::Conflict(_)), Ok(_))
+    ));
+    let content = fs::read_to_string(path).unwrap();
+    assert_eq!(content, if operator.is_ok() { "operator" } else { "bot" });
+}
+
+#[tokio::test]
+async fn each_song_save_returns_the_revision_of_its_own_content() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("Theme.song");
+    fs::write(&path, "original").unwrap();
+    let initial = read_file(root.path(), "Theme.song").await.unwrap();
+    let first = write_file(
+        root.path(),
+        "Theme.song",
+        "first".into(),
+        initial.modified_at,
+        Writer::Operator,
+    )
+    .await
+    .unwrap();
+    let second = write_file(
+        root.path(),
+        "Theme.song",
+        "second edit".into(),
+        first.modified_at.clone(),
+        Writer::Bot,
+    )
+    .await
+    .unwrap();
+    let current = read_file(root.path(), "Theme.song").await.unwrap();
+    assert_eq!(first.size, Some(5));
+    assert_eq!(second.size, Some(11));
+    assert_ne!(first.modified_at, second.modified_at);
+    assert_eq!(second.modified_at, current.modified_at);
+    assert!(matches!(
+        write_file(
+            root.path(),
+            "Theme.song",
+            "stale".into(),
+            first.modified_at,
+            Writer::Operator
+        )
+        .await,
+        Err(AppError::Conflict(_))
+    ));
+    assert_eq!(current.content.as_deref(), Some("second edit"));
 }
 
 #[tokio::test]

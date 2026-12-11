@@ -51,6 +51,8 @@ use rushdino_desktop::{dev_state, fonts, fonts::UI_FONT_FAMILY};
 
 #[path = "capture_ui/design.rs"]
 mod design;
+#[path = "capture_ui/song.rs"]
+mod song;
 
 const LARGE: (f32, f32) = (1240.0, 820.0);
 const TALL: (f32, f32) = (1240.0, 1200.0);
@@ -79,6 +81,8 @@ struct Scene {
     setup: fn(&mut AppState),
     /// Also capture at [`SMALL`].
     small: bool,
+    /// Hover a label to reveal a control before clicking.
+    hover: Option<ClickAt>,
     /// Hover after all interaction steps, to capture a tooltip.
     final_hover: Option<ClickAt>,
     /// Simulated click that opens view-local UI (drawer, overlay) before the capture.
@@ -96,6 +100,7 @@ const fn scene(name: &'static str, setup: fn(&mut AppState), small: bool) -> Sce
         name,
         setup,
         small,
+        hover: None,
         final_hover: None,
         click: None,
         more_clicks: &[],
@@ -109,6 +114,7 @@ const fn click_scene(name: &'static str, setup: fn(&mut AppState), click: ClickA
         name,
         setup,
         small: false,
+        hover: None,
         final_hover: None,
         click: Some(click),
         more_clicks: &[],
@@ -129,6 +135,7 @@ const fn steps_scene(
         name,
         setup,
         small: false,
+        hover: None,
         final_hover: None,
         click,
         more_clicks,
@@ -155,6 +162,10 @@ fn scenes() -> Vec<Scene> {
         scene("home_empty", setup_home_empty, false),
         scene("home_tools", setup_home_tools, false),
         scene("home_team_replies", setup_home_team_replies, false),
+        scene("home_team_room", setup_team_room, true),
+        click_scene("home_team_room_details", setup_team_room, |_, _| {
+            (788.0, 690.0)
+        }),
         scene("home_running", setup_home_running, false),
         scene("home_failed", setup_home_failed, false),
         scene("home_question", setup_home_question, false),
@@ -165,6 +176,14 @@ fn scenes() -> Vec<Scene> {
         scene("home_api_error", setup_home_api_error, false),
         scene("home_needs_provider", setup_home_needs_provider, false),
         scene("server_connect", setup_server_connect, false),
+        scene(
+            "server_connect_from_settings",
+            |state| {
+                setup_settings_general(state);
+                state.show_server_connect = true;
+            },
+            false,
+        ),
         scene(
             "server_connect_waiting",
             setup_server_connect_waiting,
@@ -275,7 +294,7 @@ fn scenes() -> Vec<Scene> {
         steps_scene(
             "board_filter_none",
             setup_board,
-            Some(|_, _| (450.0, 72.0)),
+            Some(|_, _| (450.0, 84.0)),
             &[],
             Some("z z z"),
         ),
@@ -283,33 +302,33 @@ fn scenes() -> Vec<Scene> {
         steps_scene(
             "board_search_escape",
             setup_board,
-            Some(|_, _| (450.0, 72.0)),
+            Some(|_, _| (450.0, 84.0)),
             &[],
             Some("z z z escape"),
         ),
         // Brain: Memory list, inspector (docked and floating), History with Undo, Skills,
         // Knowledge, Learning, loading and error. Sidebar tabs sit at y 61/93/125/157; the
-        // Memory rows used below are a pin (100), Guidance (210), a bot's (357) and a
-        // project's memory with inline code (450).
+        // Memory rows used below are a pin (120), Guidance (230), a bot's (377) and a
+        // project's memory with inline code (470).
         scene("brain", setup_brain, true),
         Scene {
             small: true,
-            ..click_scene("brain_inspector", setup_brain, |_, _| (472.0, 100.0))
+            ..click_scene("brain_inspector", setup_brain, |_, _| (472.0, 120.0))
         },
         Scene {
             small: true,
-            ..click_scene("brain_record_inspector", setup_brain, |_, _| (472.0, 450.0))
+            ..click_scene("brain_record_inspector", setup_brain, |_, _| (472.0, 470.0))
         },
         click_scene("brain_guidance_inspector", setup_brain, |_, _| {
-            (472.0, 210.0)
+            (472.0, 230.0)
         }),
-        click_scene("brain_bot_inspector", setup_brain, |_, _| (472.0, 357.0)),
+        click_scene("brain_bot_inspector", setup_brain, |_, _| (472.0, 377.0)),
         // Esc closes the inspector. Search hides until wanted: its button atop the sidebar or
         // "/" opens it; Esc clears it, then hides it.
         steps_scene(
             "brain_inspector_esc",
             setup_brain,
-            Some(|_, _| (472.0, 450.0)),
+            Some(|_, _| (472.0, 470.0)),
             &[],
             Some("escape"),
         ),
@@ -346,7 +365,7 @@ fn scenes() -> Vec<Scene> {
         steps_scene(
             "brain_collapsed_inspector",
             setup_brain_collapsed,
-            Some(|_, _| (300.0, 450.0)),
+            Some(|_, _| (300.0, 470.0)),
             &[],
             None,
         ),
@@ -383,13 +402,13 @@ fn scenes() -> Vec<Scene> {
         Scene {
             small: true,
             ..click_scene("brain_long_code_inspector", setup_brain, |_, _| {
-                (472.0, 558.0)
+                (472.0, 578.0)
             })
         },
         // A staged Guidance item: its row's marker, then its inspector's title.
         scene("brain_staged", setup_brain_learning, false),
         click_scene("brain_staged_inspector", setup_brain_learning, |_, _| {
-            (472.0, 100.0)
+            (472.0, 120.0)
         }),
         click_scene("brain_history", setup_brain, |w, _| (w - 56.0, 23.0)),
         click_scene(
@@ -403,14 +422,14 @@ fn scenes() -> Vec<Scene> {
             "brain_skill_inspector",
             setup_brain,
             Some(|_, _| (140.0, 125.0)),
-            &[|_, _| (536.0, 100.0)],
+            &[|_, _| (536.0, 120.0)],
             None,
         ),
         steps_scene(
             "brain_undo_menu",
             setup_brain,
             Some(|w, _| (w - 56.0, 23.0)),
-            &[|w, _| (w - 56.0, 133.0)],
+            &[|w, _| (w - 56.0, 153.0)],
             None,
         ),
         scene("brain_loading", setup_brain_loading, false),
@@ -433,28 +452,28 @@ fn scenes() -> Vec<Scene> {
             "brain_skill_proposals",
             setup_brain_skill_proposals,
             Some(|_, _| (140.0, 125.0)),
-            &[|_, _| (536.0, 100.0)],
+            &[|_, _| (536.0, 120.0)],
             None,
         ),
         steps_scene(
             "brain_learning_health",
             setup_brain_learning,
             Some(|_, _| (140.0, 157.0)),
-            &[|_, _| (536.0, 238.0)],
+            &[|_, _| (536.0, 254.0)],
             None,
         ),
         steps_scene(
             "brain_learning_agenda",
             setup_brain_learning,
             Some(|_, _| (140.0, 157.0)),
-            &[|_, _| (458.0, 23.0), |_, _| (536.0, 118.0)],
+            &[|_, _| (458.0, 23.0), |_, _| (536.0, 134.0)],
             None,
         ),
         steps_scene(
             "brain_learning_research",
             setup_brain_learning,
             Some(|_, _| (140.0, 157.0)),
-            &[|_, _| (534.0, 23.0), |_, _| (536.0, 148.0)],
+            &[|_, _| (534.0, 23.0), |_, _| (536.0, 164.0)],
             None,
         ),
         // Spaces: folders on the left, the picked folder's files, results and who is in it.
@@ -838,6 +857,33 @@ fn scenes() -> Vec<Scene> {
             setup_metrics_bottlenecks,
             true,
         ),
+        steps_scene(
+            "settings_metrics_tabs_keyboard",
+            setup_metrics_bottlenecks,
+            Some(|_, _| (493.0, 92.0)),
+            &[],
+            Some("right enter"),
+        ),
+        Scene {
+            final_hover: Some(|_, _| (1095.0, 177.0)),
+            ..scene(
+                "settings_metrics_bottlenecks_trace_tooltip",
+                setup_metrics_bottlenecks,
+                false,
+            )
+        },
+        click_scene(
+            "settings_metrics_bottlenecks_trace",
+            setup_metrics_bottlenecks,
+            |_, _| (1095.0, 177.0),
+        ),
+        scene(
+            "settings_metrics_bottlenecks_empty",
+            |state| {
+                metrics_tab(state, "Bottlenecks", json!({ "bottlenecks": {} }));
+            },
+            false,
+        ),
         scene(
             "settings_metrics_bottlenecks_error",
             setup_metrics_bottlenecks_error,
@@ -876,7 +922,9 @@ fn main() {
         gpui_component::init(app);
         theme::init_theme(app);
         // Paint where the macOS traffic lights sit, so a header under them shows.
-        app.set_global(rushdino_desktop::shell::TrafficLightsGuide);
+        app.set_global(rushdino_desktop::shell::TrafficLightsGuide(
+            [0xff5f57, 0xfebc2e, 0x28c840].map(theme::hex),
+        ));
         // The app's shortcuts (⌘\ toggles the page sidebar), as the menu bar binds them.
         app.bind_keys(rushdino_desktop::app_menu::key_bindings());
         app.new(|_| {
@@ -929,6 +977,12 @@ fn main() {
             capture_canvas_cursors(&mut cx, &app_state, pref, &out_dir.join(&file));
             saved.push(file);
         }
+        if only
+            .as_deref()
+            .is_none_or(|only| song::SCENE.starts_with(only))
+        {
+            saved.extend(song::capture(&mut cx, &app_state, pref, mode, &out_dir));
+        }
         // The Design scene captures the same native WebKit renderer used by the editor.
         if cfg!(target_os = "macos")
             && only
@@ -980,9 +1034,21 @@ fn capture_scene(
         .expect("open offscreen RushDino window")
         .into();
 
+    // Deliver the first post-layout frame, as the platform would for a visible window.
+    cx.update_window(window, |_, window, app| window.simulate_next_frame(app))
+        .expect("settle initial layout");
     settle(cx);
     let mut effective = true;
     if let Some(click) = scene.click {
+        if let Some(hover) = scene.hover {
+            cx.simulate_mouse_move(
+                window,
+                window_point(hover, width, height),
+                None,
+                Modifiers::default(),
+            );
+            settle(cx);
+        }
         let before = cx
             .capture_screenshot(window)
             .expect("Metal offscreen capture_screenshot");
@@ -1369,6 +1435,33 @@ fn settle(cx: &mut VisualTestAppContext) {
 // ---------------------------------------------------------------------------------------------
 
 fn setup_home(_: &mut AppState) {}
+
+fn setup_team_room(state: &mut AppState) {
+    state.messages = Arc::new(vec![
+        message(
+            "release-request",
+            ChatRole::User,
+            "Check the release with the team.",
+            "2026-12-04T09:00:00Z",
+        ),
+        message(
+            "release-start",
+            ChatRole::Assistant,
+            "I’ve opened a room for the release review.",
+            "2026-12-04T09:01:00Z",
+        ),
+    ]);
+    state.team_rooms = vec![serde_json::from_value(json!({
+        "id": "release-room", "title": "Release review", "lead": "architect", "phase": "work",
+        "createdAt": "2026-12-04T09:02:00Z",
+        "members": [{"botId": "builder"}, {"botId": "reviewer"}],
+        "tasks": [
+            {"id": "build", "title": "Check the build", "assignedAgent": "builder", "status": "done"},
+            {"id": "notes", "title": "Review release notes", "assignedAgent": "reviewer", "status": "blocked"}
+        ],
+        "posts": [{"id": "update", "seq": 1, "kind": "update", "author": "reviewer", "body": "Waiting for the updated release notes."}]
+    })).expect("team room fixture")];
+}
 
 fn dev_trace() -> serde_json::Value {
     let span = |id: &str,
@@ -2523,7 +2616,7 @@ const CHANNEL_STATE_BLOCKED: ClickAt = |w, _| (channel_header_end(w) - 55.0, 146
 /// The first list row, under the sidebar's 46 px header (48 px rail, 8 px inset).
 const CHANNEL_FIRST_ROW: ClickAt = |_, _| (48.0 + 8.0 + 140.0, 72.0);
 /// The first task row under "Started from this chat" in the active chat.
-const CHANNEL_FIRST_TASK: ClickAt = |_, _| (520.0, 622.0);
+const CHANNEL_FIRST_TASK: ClickAt = |_, _| (520.0, 642.0);
 
 /// `hh:mm` today (or `days_ago` days before) in the local zone, as the server's UTC stamp, so
 /// the activity shows the same times on every run.
@@ -3321,12 +3414,15 @@ fn setup_metrics_compare_prompt(state: &mut AppState) {
 }
 
 fn setup_metrics_bottlenecks(state: &mut AppState) {
+    let trace = dev_trace();
+    let trace_id = trace["traceId"].clone();
+    dev_snapshot::set(Some(json!({ "trace": trace })));
     metrics_tab(
         state,
         "Bottlenecks",
         json!({ "bottlenecks": {
         "promptParts": [
-            { "part": "toolResults", "tokens": 1_820_000, "share": 0.31, "within": "history", "traceIds": ["t2"] },
+            { "part": "toolResults", "tokens": 1_820_000, "share": 0.31, "within": "history", "traceIds": [trace_id] },
             { "part": "toolDefinitions", "tokens": 1_100_000, "share": 0.19 }
         ],
         "tools": [{ "name": "bash", "calls": 620, "resultTokens": 910_000, "meanResultTokens": 1_468, "carriedTokens": 2_400_000, "traceIds": ["t3"] }],
@@ -3882,6 +3978,7 @@ fn apply_base_fixture(state: &mut AppState) {
     });
     state.developer_mode = false;
     state.team_activity.clear();
+    state.team_rooms.clear();
     state.direct_bot_messages.clear();
     state.feed_error = None;
     state.last_error = None;
