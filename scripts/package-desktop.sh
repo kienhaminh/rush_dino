@@ -219,7 +219,8 @@ PY
       chmod +x "$TMP_DIR/rushdino"
       STAGED+=(rushdino)
     fi
-    tar -czf "$OUT_DIR/$ARTIFACT" -C "$TMP_DIR" "${STAGED[@]}"
+    # Keep macOS extended attributes out of Linux archives built on a Mac.
+    COPYFILE_DISABLE=1 tar -czf "$OUT_DIR/$ARTIFACT" -C "$TMP_DIR" "${STAGED[@]}"
     ;;
 
   x86_64-pc-windows-msvc)

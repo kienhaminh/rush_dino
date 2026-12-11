@@ -1,21 +1,54 @@
 name: Release
 
 on:
-  push:
-    tags:
-      - "v*"
+  # Release with the base repository token only after trusted code has merged.
+  pull_request_target:
+    types: [closed]
+    branches: [main]
 
 permissions:
   contents: read
 
+# Serialize release decisions across merged PRs, including reruns.
+concurrency:
+  group: desktop-release
+  cancel-in-progress: false
+  queue: max
+
 jobs:
+  prepare:
+    if: >-
+      github.event.pull_request.merged == true &&
+      (startsWith(github.event.pull_request.title, 'Release v') ||
+      startsWith(github.event.pull_request.title, '[CRITICAL] Release v'))
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+      version: ${{ steps.version.outputs.version }}
+      publish: ${{ steps.version.outputs.publish }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.pull_request.merge_commit_sha }}
+      - name: Decide release from merged version
+        id: version
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          MERGE_SHA: ${{ github.event.pull_request.merge_commit_sha }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: python3 scripts/release_gate.py
+
   verify:
+    needs: [prepare]
+    if: needs.prepare.outputs.publish == 'true'
     runs-on: ubuntu-latest
     env:
       CARGO_PROFILE_DEV_DEBUG: "0"
       CARGO_PROFILE_TEST_DEBUG: "0"
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.pull_request.merge_commit_sha }}
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
@@ -27,6 +60,8 @@ jobs:
         run: cargo test --workspace --no-fail-fast
 
   verify-desktop:
+    needs: [prepare]
+    if: needs.prepare.outputs.publish == 'true'
     runs-on: macos-15
     defaults:
       run:
@@ -36,6 +71,8 @@ jobs:
       CARGO_PROFILE_TEST_DEBUG: "0"
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.pull_request.merge_commit_sha }}
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: 1.100.1
@@ -43,9 +80,6 @@ jobs:
         with:
           workspaces: "crates/desktop -> target"
           cache-on-failure: true
-      - name: Check release tag matches desktop version
-        run: |
-          cargo metadata --no-deps --format-version 1 | python3 -c 'import json,os,re,sys; p=next(p for p in json.load(sys.stdin)["packages"] if p["name"]=="rushdino-desktop"); tag=os.environ["GITHUB_REF_NAME"]; assert re.fullmatch(re.escape("v"+p["version"])+r"(-beta\.[0-9]+)?", tag), "release tag must match rushdino-desktop Cargo version"'
       - name: Lint desktop crate
         run: cargo clippy --all-targets -- -D warnings
       - name: Test desktop crate
@@ -53,7 +87,8 @@ jobs:
         run: cargo test
 
   build:
-    if: startsWith(github.ref, 'refs/tags/')
+    needs: [prepare]
+    if: needs.prepare.outputs.publish == 'true'
     runs-on: ${{ matrix.runner }}
     defaults:
       run:
@@ -79,6 +114,8 @@ jobs:
             runner: windows-2022
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.pull_request.merge_commit_sha }}
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -91,10 +128,6 @@ jobs:
         with:
           key: release-${{ matrix.target }}
           cache-on-failure: true
-      - name: Check release tag matches binary version
-        run: |
-          # A stable tag is v<version>; a beta tag from scripts/release.sh is v<version>-beta.<n>.
-          cargo metadata --no-deps --format-version 1 | python3 -c 'import json,os,re,sys; p=next(p for p in json.load(sys.stdin)["packages"] if p["name"]=="rushdino-cli"); tag=os.environ["GITHUB_REF_NAME"]; assert re.fullmatch(re.escape("v"+p["version"])+r"(-beta\.[0-9]+)?", tag), "release tag must match Cargo version"'
       - name: Build backend
         run: |
           cargo build --locked --release --target ${{ matrix.target }} -p rushdino-cli
@@ -118,10 +151,10 @@ jobs:
           path: dist/*
 
   build-desktop:
-    if: startsWith(github.ref, 'refs/tags/')
+    if: needs.prepare.outputs.publish == 'true'
     # The macOS and Linux packages carry this release's server, so RushDino Desktop can run a
     # local server on a computer with nothing else installed.
-    needs: [build]
+    needs: [prepare, build]
     runs-on: ${{ matrix.runner }}
     defaults:
       run:
@@ -148,6 +181,8 @@ jobs:
             runner: windows-2022
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.pull_request.merge_commit_sha }}
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -179,10 +214,6 @@ jobs:
           workspaces: "crates/desktop -> target"
           key: release-desktop-${{ matrix.target }}
           cache-on-failure: true
-      - name: Check release tag matches desktop version
-        working-directory: crates/desktop
-        run: |
-          cargo metadata --no-deps --format-version 1 | python3 -c 'import json,os,re,sys; p=next(p for p in json.load(sys.stdin)["packages"] if p["name"]=="rushdino-desktop"); tag=os.environ["GITHUB_REF_NAME"]; assert re.fullmatch(re.escape("v"+p["version"])+r"(-beta\.[0-9]+)?", tag), "release tag must match rushdino-desktop Cargo version"'
       - name: Build desktop binary
         working-directory: crates/desktop
         env:
@@ -223,13 +254,16 @@ jobs:
 
   publish:
     runs-on: ubuntu-latest
-    needs: [build, build-desktop, verify, verify-desktop]
+    needs: [prepare, build, build-desktop, verify, verify-desktop]
     permissions:
       contents: write
+    outputs:
+      release_id: ${{ steps.prerelease.outputs.id || steps.stable.outputs.id }}
     steps:
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
+          ref: ${{ github.event.pull_request.merge_commit_sha }}
       - uses: actions/download-artifact@v5
         with:
           path: release-dist
@@ -273,42 +307,51 @@ jobs:
           else
             echo "RELEASE_SIGNING_KEY secret not set; skipping SHA256SUMS.sig generation"
           fi
-      - name: Extract tag message
-        id: tag_message
+      - name: Recheck release target before writing
         env:
-          RELEASE_TAG: ${{ github.ref_name }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          MERGE_SHA: ${{ github.event.pull_request.merge_commit_sha }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
         run: |
-          TAG_MSG=$(git tag -l --format='%(contents)' "$RELEASE_TAG" 2>/dev/null || echo "")
-          echo "message<<EOF" >> "$GITHUB_OUTPUT"
-          echo "$TAG_MSG" >> "$GITHUB_OUTPUT"
-          echo "EOF" >> "$GITHUB_OUTPUT"
+          output=$(mktemp)
+          GITHUB_OUTPUT="$output" python3 scripts/release_gate.py
+          grep -qx 'publish=true' "$output"
+          rm "$output"
       - name: Publish draft prerelease
-        if: contains(github.ref_name, '-')
+        id: prerelease
+        if: contains(needs.prepare.outputs.version, '-')
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ needs.prepare.outputs.tag }}
+          target_commitish: ${{ github.event.pull_request.merge_commit_sha }}
+          body: ${{ startsWith(github.event.pull_request.title, '[CRITICAL] ') && '[CRITICAL] ' || '' }}
           files: release-dist/**
           draft: true
           prerelease: true
           make_latest: false
-          body: ${{ steps.tag_message.outputs.message }}
       - name: Publish draft stable release
-        if: ${{ !contains(github.ref_name, '-') }}
+        id: stable
+        if: ${{ !contains(needs.prepare.outputs.version, '-') }}
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ needs.prepare.outputs.tag }}
+          target_commitish: ${{ github.event.pull_request.merge_commit_sha }}
+          body: ${{ startsWith(github.event.pull_request.title, '[CRITICAL] ') && '[CRITICAL] ' || '' }}
           files: release-dist/**
           draft: true
           make_latest: false
-          body: ${{ steps.tag_message.outputs.message }}
 
   publish-docker:
-    if: startsWith(github.ref, 'refs/tags/')
+    if: needs.prepare.outputs.publish == 'true'
     runs-on: ubuntu-latest
-    needs: [build, verify, promote-release]
+    needs: [prepare, build, verify, promote-release]
     permissions:
       contents: read
       packages: write
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.pull_request.merge_commit_sha }}
       - uses: actions/download-artifact@v5
         with:
           path: prebuilt-raw
@@ -334,9 +377,9 @@ jobs:
         with:
           images: ghcr.io/${{ github.repository_owner }}/rushdino-server
           tags: |
-            type=ref,event=tag
-            type=semver,pattern={{version}}
-            type=raw,value=latest,enable=${{ !contains(github.ref_name, '-') }}
+            type=raw,value=${{ needs.prepare.outputs.tag }}
+            type=raw,value=${{ needs.prepare.outputs.version }}
+            type=raw,value=latest,enable=${{ !contains(needs.prepare.outputs.version, '-') }}
       - uses: docker/build-push-action@v6
         with:
           context: docker-ctx
@@ -348,24 +391,24 @@ jobs:
 
   verify-windows-install:
     runs-on: windows-2022
-    needs: publish
-    if: ${{ !contains(github.ref_name, '-') }}
+    needs: [prepare, publish]
+    if: ${{ !contains(needs.prepare.outputs.version, '-') }}
     permissions:
       contents: write
     steps:
       - name: Verify the drafted Windows release assets and startup
         shell: powershell
         env:
-          RELEASE_TAG: ${{ github.ref_name }}
+          RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
+          RELEASE_ID: ${{ needs.publish.outputs.release_id }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           $ErrorActionPreference = 'Stop'
           Add-Type -AssemblyName System.Net.Http
           $metadataHeaders = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/vnd.github+json' }
-          $releases = Invoke-RestMethod -Headers $metadataHeaders "https://api.github.com/repos/$env:GITHUB_REPOSITORY/releases?per_page=20"
-          $release = $releases | Where-Object { $_.tag_name -ceq $env:RELEASE_TAG } | Select-Object -First 1
-          if (-not $release) { throw "Draft release $env:RELEASE_TAG not found" }
+          $release = Invoke-RestMethod -Headers $metadataHeaders "https://api.github.com/repos/$env:GITHUB_REPOSITORY/releases/$env:RELEASE_ID"
+          if (-not $release.draft -or $release.tag_name -cne $env:RELEASE_TAG) { throw "Draft release $env:RELEASE_TAG not found" }
 
           $tmp = Join-Path $env:RUNNER_TEMP 'win-verify'
           [void][IO.Directory]::CreateDirectory($tmp)
@@ -442,7 +485,7 @@ jobs:
 
   promote-release:
     runs-on: ubuntu-latest
-    needs: [publish, verify-windows-install]
+    needs: [prepare, publish, verify-windows-install]
     if: ${{ always() && needs.publish.result == 'success' && (needs.verify-windows-install.result == 'success' || needs.verify-windows-install.result == 'skipped') }}
     permissions:
       contents: write
@@ -451,7 +494,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_REPOSITORY: ${{ github.repository }}
-          RELEASE_TAG: ${{ github.ref_name }}
+          RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
         run: |
           if [[ "$RELEASE_TAG" == *-* ]]; then
             gh release edit "$RELEASE_TAG" -R "$GITHUB_REPOSITORY" --draft=false --latest=false

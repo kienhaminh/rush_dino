@@ -1,22 +1,15 @@
 name: Server image
 
-# Builds the Linux server binaries and the server container image from dev, so a VPS,
-# Railway or any Docker host can run the latest dev without a release. Installs keep
-# updating only from GitHub releases: nothing published here is a release.
+# Verify Linux binaries and the multi-arch image for server changes proposed to main.
 on:
-  push:
-    branches: [dev]
+  pull_request:
+    branches: [main]
     paths:
       - "crates/**"
       - "!crates/desktop/**"
       - "Cargo.toml"
       - "Cargo.lock"
       - "rust-toolchain.toml"
-      - "deploy/**"
-      - ".github/workflows/server-image.yml"
-  pull_request:
-    branches: [dev]
-    paths:
       - "deploy/**"
       - ".github/workflows/server-image.yml"
 
@@ -28,8 +21,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  # A dev image only has to run; thin LTO builds several times faster than the release
-  # profile's full LTO with one codegen unit.
+  # Use thin LTO for pull-request builds.
   CARGO_PROFILE_RELEASE_LTO: thin
   CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
 
@@ -78,7 +70,7 @@ jobs:
 
   image:
     # A pull request from a fork gets a read-only token and cannot push.
-    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
+    if: github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     needs: build
     permissions:
@@ -111,8 +103,6 @@ jobs:
         with:
           images: ghcr.io/${{ github.repository_owner }}/rushdino-server
           tags: |
-            type=raw,value=dev,enable=${{ github.event_name == 'push' }}
-            type=sha,prefix=dev-,enable=${{ github.event_name == 'push' }}
             type=ref,event=pr
       - uses: docker/build-push-action@v6
         with:
