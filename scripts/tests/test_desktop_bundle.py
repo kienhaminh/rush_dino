@@ -1,7 +1,9 @@
 """Desktop bundle and notarization script contracts, using disposable checkouts and tool stubs only."""
 
 import json
+import hashlib
 import os
+import platform
 import plistlib
 import subprocess
 import sys
@@ -45,6 +47,13 @@ elif name == "plutil":
     print(json.load(sys.stdin)["target_directory"])
 elif name == "ditto":
     Path(args[-1]).write_text("stub archive")
+elif name == "iconutil":
+    Path(args[args.index("-o") + 1]).write_text("stub icns")
+elif name == "hdiutil" and args[0] == "create":
+    # The image records what was staged for it: names, with link targets for links.
+    source = Path(args[args.index("-srcfolder") + 1])
+    staged = {p.name: os.readlink(p) if p.is_symlink() else p.read_text() for p in source.iterdir()}
+    Path(args[-1]).write_text(json.dumps(staged, sort_keys=True))
 elif name == "mktemp":
     import tempfile
     print(tempfile.mkdtemp(dir=os.environ["HOME"]))
@@ -66,10 +75,11 @@ class DesktopBundleTests(unittest.TestCase):
         self.dist = self.root / "custom dist"
         self.app = self.dist / "RushDino.app"
         self.other = self.root / "other checkout/dist/RushDino.app"
-        for name in ("cargo", "codesign", "xcrun", "spctl", "ditto", "open",
+        for name in ("cargo", "codesign", "xcrun", "spctl", "ditto", "open", "hdiutil",
                      "ps", "python3", "plutil", "PlistBuddy", "mktemp", "sips", "iconutil"):
             self.write(self.tools / name, f"#!{sys.executable}\n" + TOOL, executable=True)
-        for name in ("sign-and-notarize.sh", "build-and-run.sh"):
+        for name in ("sign-and-notarize.sh", "build-and-run.sh", "make-dmg.sh",
+                     "build-mac-installer.sh"):
             source = (ROOT / "scripts" / name).read_text()
             source = source.replace("/tmp/${APP_NAME}-notarize.zip", str(self.root / "${APP_NAME}-notarize.zip"))
             # Absolute macOS tools must also stay behind the stub boundary.
@@ -138,7 +148,10 @@ class DesktopBundleTests(unittest.TestCase):
                              ("build-and-run.sh", ["build", "unexpected"]),
                              ("build-and-run.sh", [""]),
                              ("build-and-run.sh", ["--macos"]),
-                             ("sign-and-notarize.sh", ["unexpected"])):
+                             ("sign-and-notarize.sh", ["unexpected"]),
+                             ("build-mac-installer.sh", ["unexpected"]),
+                             ("make-dmg.sh", ["--app"]),
+                             ("make-dmg.sh", ["--app", str(self.app), "--unknown"])):
             with self.subTest(script=script, args=args):
                 self.log.unlink(missing_ok=True)
                 result = self.run_script(*args, script=script)
@@ -207,6 +220,99 @@ class DesktopBundleTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("app not found", result.stderr)
         self.assertEqual(self.calls(), [])
+
+    def installer(self):
+        return self.dist / f"RushDino-1.2.3-{platform.machine()}.dmg"
+
+    def assert_installer(self, staged_app_text):
+        dmg = self.installer()
+        self.assertEqual(
+            json.loads(dmg.read_text()),
+            {"Applications": "/Applications", "RushDino.app": staged_app_text},
+        )
+        digest = hashlib.sha256(dmg.read_bytes()).hexdigest()
+        self.assertEqual(dmg.with_name(dmg.name + ".sha256").read_text(), f"{digest}  {dmg.name}\n")
+        return dmg
+
+    def test_installer_without_credentials_is_ad_hoc_and_leaves_the_everyday_app(self):
+        del self.env["APPLE_SIGNING_IDENTITY"], self.env["APPLE_NOTARY_PROFILE"]
+        self.running_apps()  # the everyday dist/RushDino.app is open while the installer builds
+        result = self.run_script(script="build-mac-installer.sh")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        dmg = self.assert_installer("stub archive")
+        self.assertIn(str(dmg), result.stdout)
+        self.assertIn("Open Anyway", result.stdout)
+
+        calls = self.calls()
+        self.assertIn(["cargo", "build", "--release", "-p", "rushdino-cli"], calls)
+        self.assertIn(["cargo", "build", "--release"], calls)
+        self.assertFalse(any(call[0] in ("xcrun", "spctl", "signal", "open") for call in calls))
+        signatures = [call for call in calls if call[0] == "codesign" and "--sign" in call]
+        self.assertTrue(signatures)
+        self.assertTrue(all(call[call.index("--sign") + 1] == "-" for call in signatures))
+        # The app is built, checked and imaged in a temporary folder that is gone afterwards.
+        verify = next(call for call in calls if call[:2] == ["codesign", "--verify"])
+        staged_app = Path(verify[-1])
+        self.assertEqual(staged_app.name, "RushDino.app")
+        self.assertNotEqual(staged_app, self.app)
+        self.assertFalse(staged_app.parent.exists())
+        copy = next(call for call in calls if call[0] == "ditto" and call[1] == str(staged_app))
+        self.assertEqual(Path(copy[2]).name, "RushDino.app")
+        self.assertNotEqual(Path(copy[2]).parent, staged_app.parent)
+        self.assertEqual((self.app / "keep.txt").read_text(), "existing bundle")
+        create = next(call for call in calls if call[:2] == ["hdiutil", "create"])
+        self.assertEqual(create[create.index("-volname") + 1], "RushDino")
+        self.assertIn(["hdiutil", "verify", str(dmg)], calls)
+
+    def test_installer_with_credentials_notarizes_the_app_then_the_image(self):
+        result = self.run_script(script="build-mac-installer.sh")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        dmg = self.assert_installer("stub archive")
+        self.assertIn("notarized", result.stdout)
+
+        calls = self.calls()
+        submits = [call for call in calls if call[:3] == ["xcrun", "notarytool", "submit"]]
+        self.assertEqual(len(submits), 2, submits)
+        self.assertTrue(submits[0][3].endswith("RushDino-notarize.zip"))
+        self.assertEqual(submits[1], ["xcrun", "notarytool", "submit", str(dmg),
+                                      "--keychain-profile", "test profile", "--wait"])
+        self.assertIn(["codesign", "--force", "--timestamp", "--sign", "test identity", str(dmg)], calls)
+        self.assertIn(["xcrun", "stapler", "staple", str(dmg)], calls)
+        app_signatures = [call for call in calls if call[0] == "codesign" and "test identity" in call
+                          and call[-1].endswith("RushDino.app")]
+        self.assertTrue(app_signatures)
+        # The image is signed only after the app inside it.
+        self.assertLess(calls.index(app_signatures[-1]), calls.index(
+            ["codesign", "--force", "--timestamp", "--sign", "test identity", str(dmg)]))
+
+    def test_installer_refuses_half_credentials_before_building(self):
+        for missing in ("APPLE_SIGNING_IDENTITY", "APPLE_NOTARY_PROFILE"):
+            with self.subTest(missing=missing):
+                env = dict(self.env)
+                self.env[missing] = ""
+                self.log.unlink(missing_ok=True)
+                result = self.run_script(script="build-mac-installer.sh")
+                self.env = env
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("APPLE_SIGNING_IDENTITY and APPLE_NOTARY_PROFILE", result.stderr)
+                self.assertEqual(self.calls(), [])
+                self.assertFalse(self.installer().exists())
+
+    def test_disk_image_refuses_bad_input_before_any_effects(self):
+        self.plist(self.app / "Contents/Info.plist")
+        out = str(self.root / "out" / "RushDino.dmg")
+        for args, message in (
+            (["--app", str(self.app), "--output", str(self.root / "RushDino.zip")], "must name a .dmg"),
+            (["--app", str(self.root / "missing.app"), "--output", out], "app not found"),
+            (["--app", str(self.app), "--output", out, "--sign-identity", "x"], "go together"),
+        ):
+            with self.subTest(args=args):
+                self.log.unlink(missing_ok=True)
+                result = self.run_script(*args, script="make-dmg.sh")
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn(message, result.stderr)
+                self.assertEqual(self.calls(), [])
+                self.assertFalse((self.root / "out").exists())
 
 
 if __name__ == "__main__":
