@@ -200,7 +200,7 @@ fn check_adapter_boundaries(root: &Path, errors: &mut Vec<String>) {
         collect_files(&root.join(dir), ".rs", &mut tool_files);
         for path in tool_files {
             let rel = rel_posix(root, &path);
-            if rel.ends_with("_tests.rs") {
+            if rel.ends_with("_tests.rs") || rel.ends_with("/tests.rs") {
                 continue;
             }
             let text = fs::read_to_string(&path).unwrap_or_default();
