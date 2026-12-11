@@ -162,21 +162,21 @@ sys.exit(0 if any(c.get("workflowName") == "Release" and c.get("name") == "verif
   done
   [[ "$found" == true ]] || die "Timed out waiting for release PR checks to appear"
   gh pr checks "$branch" --watch --fail-fast || die "Release PR checks did not pass"
-  state="$(gh pr view "$branch" --json headRefOid,baseRefOid,state,statusCheckRollup)" || die "Could not recheck release PR"
+  # gh pr checks selects the current run when a PR edit superseded an older one.
+  local current_checks
+  current_checks="$(gh pr checks "$branch" --json workflow,name,bucket)" || die "Could not recheck release jobs"
+  printf '%s' "$current_checks" | python3 -c '
+import json, sys
+checks = json.load(sys.stdin)
+qa_passed = any(c["workflow"] == "Release" and c["name"] == "verify" and c["bucket"] == "pass" for c in checks)
+sys.exit(0 if qa_passed and all(c["bucket"] in ("pass", "skipping") for c in checks) else 1)
+' || die "Current release checks did not pass"
+  state="$(gh pr view "$branch" --json headRefOid,baseRefOid,state)" || die "Could not recheck release PR"
   printf '%s' "$state" | python3 -c '
 import json, sys
 p = json.load(sys.stdin)
-checks = p["statusCheckRollup"]
-qa = [c for c in checks if c.get("workflowName") == "Release" and c.get("name") == "verify"]
-ok = (p["state"] == "OPEN" and p["headRefOid"] == sys.argv[1] and p["baseRefOid"] == sys.argv[2]
-      and len(qa) == 1 and qa[0].get("conclusion") == "SUCCESS")
-for c in checks:
-    if c.get("__typename") == "StatusContext":
-        ok &= c.get("state") == "SUCCESS"
-    else:
-        ok &= c.get("status") == "COMPLETED" and c.get("conclusion") in ("SUCCESS", "NEUTRAL", "SKIPPED")
-sys.exit(0 if ok else 1)
-' "$expected_head" "$PUBLISH_BASE_SHA" || die "Release PR changed or checks are not all successful"
+sys.exit(0 if p["state"] == "OPEN" and p["headRefOid"] == sys.argv[1] and p["baseRefOid"] == sys.argv[2] else 1)
+' "$expected_head" "$PUBLISH_BASE_SHA" || die "Release PR changed before merge"
   base_now="$(git ls-remote --heads origin refs/heads/main)" || die "Could not verify origin/main"
   [[ "$base_now" == "$PUBLISH_BASE_SHA"$'\t'refs/heads/main ]] || die "origin/main changed; refusing to merge"
   ensure_tag_absent "desktop-$tag"

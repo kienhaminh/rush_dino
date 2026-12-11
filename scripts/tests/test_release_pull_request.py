@@ -68,6 +68,8 @@ if args[:2] == ["pr", "view"]:
     print(json.dumps({"headRefOid": head, "baseRefOid": base, "state": state, "statusCheckRollup": checks, "mergeCommit": {"oid": "a"*40} if state == "MERGED" else None}))
 elif args[:2] == ["pr", "checks"] and scenario == "failed_checks":
     sys.exit(1)
+elif args[:2] == ["pr", "checks"] and "--json" in args:
+    print(json.dumps([{"name": "verify", "workflow": "Release", "bucket": "skipping" if scenario == "skipped_qa" else "pass"}]))
 elif args[:2] == ["pr", "merge"]:
     pathlib.Path(os.environ["GH_MERGED"]).touch()
 ''')
