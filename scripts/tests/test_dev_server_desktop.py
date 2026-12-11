@@ -53,6 +53,7 @@ class DevServerDesktopTests(unittest.TestCase):
     def test_uses_rushdino_cli_package_and_cleans_up_server(self):
         server_pid_file = self.root / 'server.pid'
         self.env['SERVER_PID_FILE'] = str(server_pid_file)
+        self._write_stub('curl', '[[ -s "$SERVER_PID_FILE" ]]\n')
 
         self._write_stub(
             'cargo',
