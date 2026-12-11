@@ -12,9 +12,9 @@ fn a_smaller_model_window_is_the_budget() {
 
 #[test]
 fn a_larger_model_window_is_capped() {
-    assert_eq!(context_window_for_model("gpt-6.2-astra"), Some(1_050_000));
+    assert_eq!(context_window_for_model("gpt-6.3-astra"), Some(1_050_000));
     assert_eq!(
-        context_budget("gpt-6.2-astra", DEFAULT_CONTEXT_CAP),
+        context_budget("gpt-6.3-astra", DEFAULT_CONTEXT_CAP),
         DEFAULT_CONTEXT_CAP
     );
 }
@@ -59,6 +59,7 @@ fn reasoning_efforts_are_model_specific() {
         ThinkingLevel::Xhigh,
         ThinkingLevel::Max,
     ];
+    assert_eq!(reasoning_efforts(&Provider::OpenAI, "gpt-6.3-astra"), all);
     assert_eq!(reasoning_efforts(&Provider::OpenAI, "gpt-6.2-sol"), all);
     assert_eq!(reasoning_efforts(&Provider::OpenAI, "gpt-6.2-astra"), all);
     assert_eq!(
@@ -79,7 +80,10 @@ fn openai_and_anthropic_catalogs_are_curated() {
             .map(|model| model.id)
             .collect()
     };
-    assert_eq!(ids(Provider::OpenAI), ["gpt-6.2-sol", "gpt-6.2-astra"]);
+    assert_eq!(
+        ids(Provider::OpenAI),
+        ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.2-astra"]
+    );
     assert_eq!(ids(Provider::Anthropic), ["claude-opus-5-5"]);
     assert!(is_choosable(&Provider::OpenAI, "gpt-6.2-astra"));
     assert!(!is_choosable(&Provider::OpenAI, "gpt-6.1-sol"));
@@ -99,7 +103,7 @@ fn turn_output_cap_is_large_only_for_models_known_to_take_it() {
         LARGE_TURN_OUTPUT_TOKENS
     );
     assert_eq!(
-        turn_output_tokens(" gpt-6.2-sol "),
+        turn_output_tokens(" gpt-6.3-astra "),
         LARGE_TURN_OUTPUT_TOKENS
     );
     assert_eq!(

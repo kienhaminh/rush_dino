@@ -96,7 +96,7 @@ async fn fresh_settings_connection_signs_in_without_model_configuration() {
     .await;
     let (_, config) = send(&app, Method::GET, "/api/config", None).await;
     assert_eq!(config["chat_model_choice"]["profile_id"], id);
-    assert_eq!(config["chat_model_choice"]["model"], "gpt-6.2-sol");
+    assert_eq!(config["chat_model_choice"]["model"], "gpt-6.3-astra");
 
     // Only the curated catalog can be chosen.
     for (model, expected) in [

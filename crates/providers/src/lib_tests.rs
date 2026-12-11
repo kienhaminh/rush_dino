@@ -12,8 +12,8 @@ fn tier_catalog_is_only_used_for_official_endpoints() {
                 model: "chosen-model".into(),
                 base_url: None,
             },
-            "gpt-6.2-sol",
-            "gpt-6.2-sol",
+            "gpt-6.3-astra",
+            "gpt-6.3-astra",
         ),
         (
             ProviderConfig::Anthropic {

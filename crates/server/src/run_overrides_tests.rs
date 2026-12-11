@@ -164,7 +164,7 @@ async fn default_uses_a_connected_openai_profile_and_ignores_old_choice() {
     assert_eq!(resolved.profile_id, "connected");
     assert_eq!(
         codex_token(&resolved.provider_config).await,
-        ("connected-token".to_owned(), "gpt-6.2-sol")
+        ("connected-token".to_owned(), "gpt-6.3-astra")
     );
     let _ = fs::remove_file(credentials_path);
 }
@@ -288,12 +288,11 @@ async fn hosted_inherited_model_uses_the_servers_advertised_oauth_models() {
 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
-    let server =
-        tokio::spawn(async move {
-            axum::serve(listener, Router::new().route("/v1/models", get(|| async {
-            r#"{"models":[{"slug":"account-model","visibility":"list","is_default":true}]}"#
+    let server = tokio::spawn(async move {
+        axum::serve(listener, Router::new().route("/v1/models", get(|| async {
+            r#"{"models":[{"slug":"gpt-6.2-sol","visibility":"list","is_default":true},{"slug":"gpt-6.3-astra","visibility":"list"}]}"#
         }))).await.unwrap();
-        });
+    });
     let home = tempfile::tempdir().unwrap();
     let path = home.path().join("credentials.toml");
     let mut credentials = CredentialsConfig::default();
@@ -309,18 +308,21 @@ async fn hosted_inherited_model_uses_the_servers_advertised_oauth_models() {
     config.local_clis.discover_system_paths = false;
     for mode in [RemoteMode::Edge, RemoteMode::Tls] {
         config.remote.mode = mode;
-        let resolved = resolve_available_subscription(
-            &config,
-            &credentials,
-            &path,
-            ProviderResolveDeps::default(),
-        )
-        .await
-        .unwrap();
-        assert_eq!(resolved.profile_id, "hosted");
-        assert!(
-            matches!(resolved.provider_config, ProviderConfig::OpenAI { model, .. } if model == "account-model")
-        );
+        for saved in [None, Some("gpt-6.2-sol")] {
+            config.chat_model_choice = saved.and_then(|model| choice("hosted", model));
+            let resolved = resolve_available_subscription(
+                &config,
+                &credentials,
+                &path,
+                ProviderResolveDeps::default(),
+            )
+            .await
+            .unwrap();
+            assert_eq!(resolved.profile_id, "hosted");
+            assert!(
+                matches!(resolved.provider_config, ProviderConfig::OpenAI { model, .. } if model == saved.unwrap_or("gpt-6.3-astra"))
+            );
+        }
     }
     server.abort();
 }
@@ -347,7 +349,7 @@ async fn default_keeps_saved_account_but_replaces_its_old_model() {
     assert_eq!(resolved.profile_id, "saved");
     assert_eq!(
         codex_token(&resolved.provider_config).await,
-        ("saved-token".to_owned(), "gpt-6.2-sol")
+        ("saved-token".to_owned(), "gpt-6.3-astra")
     );
     let _ = fs::remove_file(credentials_path);
 }

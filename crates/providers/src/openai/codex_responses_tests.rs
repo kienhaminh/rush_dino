@@ -77,7 +77,7 @@ async fn a_conversation_keeps_its_calls_on_one_prompt_cache() {
 
 #[test]
 fn request_body_prefers_system_layers_over_system_message() {
-    let provider = CodexResponsesProvider::new("gpt-6-luna".into(), token());
+    let provider = CodexResponsesProvider::new(crate::catalog::DEFAULT_MAIN_MODEL.into(), token());
     let body = provider.request_body(ChatRequest {
         messages: vec![
             Message::new("s", Role::System, "fallback system"),
@@ -87,12 +87,14 @@ fn request_body_prefers_system_layers_over_system_message() {
         temperature: None,
         max_tokens: None,
         model: None,
-        thinking_level: None,
+        thinking_level: Some(crate::types::ThinkingLevel::Max),
         prompt_cache_key: None,
         system_layers: Some(vec!["layer one".into(), "layer two".into()]),
         mcp_bridge: None,
         cli_sandbox: Default::default(),
     });
+    assert_eq!(body["model"], "gpt-6.3-astra");
+    assert_eq!(body["reasoning"]["effort"], "max");
     assert_eq!(body["instructions"], "layer one\n\nlayer two");
 }
 

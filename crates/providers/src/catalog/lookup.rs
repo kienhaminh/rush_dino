@@ -96,7 +96,7 @@ pub fn is_choosable(kind: &Provider, model: &str) -> bool {
 pub fn reasoning_efforts(kind: &Provider, model: &str) -> Vec<crate::types::ThinkingLevel> {
     use crate::types::ThinkingLevel::{High, Low, Max, Medium, Xhigh};
     match (kind, model) {
-        (Provider::OpenAI, "gpt-6.2-sol" | "gpt-6.2-astra")
+        (Provider::OpenAI, super::DEFAULT_MAIN_MODEL | "gpt-6.2-sol" | "gpt-6.2-astra")
         | (Provider::Anthropic, "claude-opus-5-5")
         | (Provider::Antigravity, _) => vec![Low, Medium, High, Xhigh, Max],
         _ => vec![],

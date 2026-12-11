@@ -6,7 +6,7 @@ mod anthropic;
 mod lookup;
 mod openai;
 
-pub const DEFAULT_MAIN_MODEL: &str = "gpt-6.2-sol";
+pub use rushdino_common::config::DEFAULT_OPENAI_MODEL as DEFAULT_MAIN_MODEL;
 pub const DEFAULT_ANTHROPIC_MODEL: &str = "claude-opus-5-5";
 /// Context budget, in tokens, when the operator sets no `agent.max_context_tokens`.
 pub const DEFAULT_CONTEXT_CAP: usize = 272_000;

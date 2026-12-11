@@ -1758,7 +1758,7 @@ fn resolve_available_from_status(
                     .filter(|id| listed(id))
                     .map(str::to_owned)
                     .or_else(|| {
-                        if matches!(cli_id, "codex" | "claude") && !status.models.is_empty() {
+                        if cli_id == "claude" && !status.models.is_empty() {
                             catalog.first().map(|entry| entry.id.clone())
                         } else {
                             default_model_for_cli(cli_id, &catalog).filter(|id| listed(id))

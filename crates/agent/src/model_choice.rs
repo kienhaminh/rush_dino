@@ -19,7 +19,8 @@ pub fn resolve_agent_model(template: &AgentTemplate, provider: &Provider) -> Age
     let ceiling = provider.model();
     if let Some(pinned) = template.model.as_deref().filter(|m| !m.trim().is_empty()) {
         let pinned = pinned.trim();
-        if pinned == rushdino_providers::catalog::DEFAULT_MAIN_MODEL
+        // Older bots stored the then-default Sol ID instead of inheriting the provider.
+        if pinned == "gpt-6.2-sol"
             && provider.kind_and_auth().0 == rushdino_common::config::Provider::Anthropic
         {
             return AgentModel {

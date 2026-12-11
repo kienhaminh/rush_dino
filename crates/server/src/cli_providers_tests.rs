@@ -86,6 +86,12 @@ fn dreaming_uses_the_available_codex_default_and_rejects_unavailable_accounts() 
     };
     assert_eq!(model(choose(&status, Some("other")).unwrap()), "other");
     assert_eq!(model(choose(&status, Some("removed")).unwrap()), "default");
+    status.models = parse_codex_model_list(&json!({"data": [
+        {"id":"other", "isDefault":true},
+        {"id":"gpt-6.3-astra", "isDefault":false}
+    ]}));
+    assert_eq!(model(choose(&status, None).unwrap()), "gpt-6.3-astra");
+    assert_eq!(model(choose(&status, Some("other")).unwrap()), "other");
     status.auth_state = CliAuthState::NeedsLogin;
     assert!(choose(&status, Some("other")).is_err());
     status.auth_state = CliAuthState::Ready;

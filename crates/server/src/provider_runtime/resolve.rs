@@ -251,6 +251,7 @@ async fn discover_profile(
             *model = preferred
                 .into_iter()
                 .chain(config.chat_model_for(profile_id))
+                .chain((profile.provider_kind == Provider::OpenAI).then_some(DEFAULT_MAIN_MODEL))
                 .find_map(|id| models.iter().find(|m| *m == id))
                 .or_else(|| models.first())
                 .ok_or_else(|| {

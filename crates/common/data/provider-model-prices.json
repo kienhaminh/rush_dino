@@ -4,11 +4,12 @@
     "price_unit": "USD per 1M tokens",
     "notes": [
       "Values are mapped to provider model IDs in crates/providers/src/catalog.rs.",
-      "OpenAI cacheRead uses the published cached-input rate. OpenAI cacheWrite is null because a separate write rate is not published.",
+      "OpenAI cacheRead uses the published cached-input rate. GPT-6.3 Astra uses standard short-context rates and 30-minute cache writes. Other OpenAI cache write rates are unspecified.",
       "Anthropic cacheWrite uses the published 5-minute cache write rate.",
       "opencode holds OpenCode Zen per-token rates from https://models.dev/api.json; OpenCode Go is a subscription and is metered by tokens."
     ],
     "sources": {
+      "openai_astra": "https://developers.openai.com/api/docs/models/gpt-6.3-astra",
       "openai_pricing": "https://platform.openai.com/docs/pricing",
       "openai_flagship_pricing": "https://openai.com/api/pricing/",
       "openai_models_docs": "https://platform.openai.com/docs/models",
@@ -17,6 +18,12 @@
   },
   "providers": {
     "openai": {
+      "gpt-6.3-astra": {
+        "input": 8,
+        "output": 40,
+        "cacheRead": 0.4,
+        "cacheWrite": 10
+      },
       "gpt-6.2-astra": {
         "input": 10,
         "output": 50,
@@ -211,6 +218,12 @@
       }
     },
     "openai_codex": {
+      "gpt-6.3-astra": {
+        "input": 8,
+        "output": 40,
+        "cacheRead": 0.4,
+        "cacheWrite": 10
+      },
       "gpt-6.2-astra": {
         "input": 10,
         "output": 50,

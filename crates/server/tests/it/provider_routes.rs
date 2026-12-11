@@ -196,7 +196,11 @@ async fn provider_model_routes_report_catalog_metadata_without_provider_or_crede
         let listed_models = models.as_array().unwrap();
         if profile.provider_kind == Provider::OpenAI {
             let ids: Vec<_> = listed_models.iter().map(|model| &model["id"]).collect();
-            assert_eq!(ids, ["gpt-6.2-sol", "gpt-6.2-astra"], "the curated catalog");
+            assert_eq!(
+                ids,
+                ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.2-astra"],
+                "the curated catalog"
+            );
         }
         if profile.provider_kind == Provider::Anthropic {
             let ids: Vec<_> = listed_models.iter().map(|model| &model["id"]).collect();

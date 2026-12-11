@@ -19,7 +19,7 @@ use support::signed::{serve, Signed};
 
 const SECRET: &str = "model-tiers-secret";
 const INBOX_INTRO: &str = "You received an inter-agent inbox message.";
-const DEFAULT_MODEL: &str = "gpt-6.2-sol";
+const DEFAULT_MODEL: &str = "gpt-6.3-astra";
 /// Operator-assigned work reaches the bot as the plain message, without the inbox intro.
 const ASSIGNED_WORK: &str = "assigned work: hello";
 
@@ -113,7 +113,10 @@ async fn an_agents_tier_decides_the_model_of_its_turns() {
     let mock = Mock::default();
     let mock_base = serve(
         Router::new()
-            .merge(crate::support::responses_mock::routes(post(completions)))
+            .merge(crate::support::responses_mock::routes_with_models(
+                post(completions),
+                &["gpt-6.2-sol", DEFAULT_MODEL, "gpt-6.2-astra"],
+            ))
             .with_state(mock.clone()),
     )
     .await;

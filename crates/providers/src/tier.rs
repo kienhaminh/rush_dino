@@ -56,14 +56,11 @@ pub struct ResolvedModel {
 }
 
 /// `[fast, balanced, deep]` for providers with a bundled tier catalog.
-/// All OpenAI tiers stay at `gpt-6.2-sol` and all Anthropic tiers use `claude-opus-5-5`
+/// All OpenAI tiers use the flagship default and all Anthropic tiers use `claude-opus-5-5`
 /// so bots never drop to smaller legacy models.
 fn row(kind: &ProviderKind, auth: &AuthMethod) -> Option<[&'static str; 3]> {
     match (kind, auth) {
-        (ProviderKind::OpenAI, AuthMethod::OAuth) => {
-            Some(["gpt-6.2-sol", "gpt-6.2-sol", "gpt-6.2-sol"])
-        }
-        (ProviderKind::OpenAI, _) => Some(["gpt-6.2-sol", "gpt-6.2-sol", "gpt-6.2-sol"]),
+        (ProviderKind::OpenAI, _) => Some([crate::catalog::DEFAULT_MAIN_MODEL; 3]),
         (ProviderKind::Anthropic, _) => {
             Some(["claude-opus-5-5", "claude-opus-5-5", "claude-opus-5-5"])
         }
@@ -86,6 +83,13 @@ pub fn resolve_tier(
             reason: "this provider runs its chosen model for every tier".to_owned(),
         };
     };
+    // A saved choice or live account fallback may be the only available OpenAI model.
+    if *kind == ProviderKind::OpenAI && crate::catalog::is_choosable(kind, model) {
+        return ResolvedModel {
+            model: model.trim().to_owned(),
+            reason: "OpenAI tiers follow the active curated model".to_owned(),
+        };
+    }
     let id = models[tier.index()];
     if get_static_models(kind.clone()).iter().any(|m| m.id == id) {
         ResolvedModel {
