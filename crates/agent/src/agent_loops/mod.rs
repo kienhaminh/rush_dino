@@ -1,6 +1,7 @@
 //! Recurring agent loops: schedule definitions, due dispatch into `AgentMessageStore`,
 //! and `auto_pause`-aware execution.
 
+mod bot_access;
 mod dispatch;
 mod schedule;
 mod store;
@@ -12,6 +13,7 @@ use sqlx::{Row, SqlitePool};
 
 use rushdino_common::Result;
 
+pub(crate) use bot_access::{BotRoutines, NewRoutine};
 #[allow(unused_imports)]
 pub use schedule::{is_quiet_reply, CronSchedule};
 

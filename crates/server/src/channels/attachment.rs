@@ -1,4 +1,4 @@
-//! Validates Telegram attachment sources and reads authorized local files.
+//! Validates Telegram attachment sources and reads authorized local files for `channel_send`.
 use std::{
     io::{Cursor, Read},
     net::IpAddr,
@@ -17,14 +17,16 @@ use sha2::{Digest, Sha256};
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub(super) struct AttachmentArgs {
-    /// Telegram media type.
+pub(crate) struct AttachmentArgs {
+    /// Telegram media type. Photos are PNG or JPEG, videos MP4.
     pub kind: TelegramMediaKind,
-    /// Local file. In an outside channel, use a file from your own workspace.
+    /// Local file. From an outside channel, an image generated in this turn or a workspace file
+    /// the paired operator asked for.
     pub path: Option<String>,
-    /// Public HTTP(S) URL that Telegram can fetch.
+    /// Public HTTP(S) URL of the media file itself; if a link opens a web page, find the media
+    /// source first.
     pub url: Option<String>,
-    /// Existing Telegram file ID.
+    /// Existing Telegram file ID; reusing one from an outside channel requires the paired operator.
     pub file_id: Option<String>,
 }
 
@@ -33,7 +35,7 @@ fn invalid(message: &str) -> AppError {
 }
 
 impl AttachmentArgs {
-    pub(super) async fn prepare(
+    pub(crate) async fn prepare(
         &self,
         home: &Path,
         ctx: &ToolContext,
@@ -42,7 +44,7 @@ impl AttachmentArgs {
         self.prepare_inner(home, ctx, caption, false).await
     }
 
-    pub(super) async fn prepare_for_channel(
+    pub(crate) async fn prepare_for_channel(
         &self,
         home: &Path,
         ctx: &ToolContext,

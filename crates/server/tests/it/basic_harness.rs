@@ -52,7 +52,7 @@ fn system_text(request: &Value) -> String {
 }
 
 #[tokio::test]
-async fn main_turns_send_the_basic_tools_and_point_at_the_cli() {
+async fn main_turns_send_the_basic_tools() {
     let captured: Captured = Arc::default();
     let mock = serve(
         Router::new()
@@ -115,16 +115,31 @@ async fn main_turns_send_the_basic_tools_and_point_at_the_cli() {
         "write",
         "request_user_input",
         "team_tasks",
+        "manage_bots",
         "memory",
         "background_process",
         "generate_image",
         "space",
         "capabilities",
         "browser",
+        "channel_send",
+        "channel_roles",
     ] {
         assert!(
             names.iter().any(|name| name == basic),
             "{basic} missing: {names:?}"
+        );
+    }
+    // Tools that work only in a channel turn stay out of an operator chat.
+    for channel_only in [
+        "channel_history",
+        "channel_react",
+        "channel_delivery",
+        "channel_summary",
+    ] {
+        assert!(
+            !names.iter().any(|name| name == channel_only),
+            "{channel_only} offered outside a channel turn: {names:?}"
         );
     }
     for gone in [
@@ -145,8 +160,8 @@ async fn main_turns_send_the_basic_tools_and_point_at_the_cli() {
     }
     let system = system_text(&request);
     assert!(
-        system.contains("team_tasks") && system.contains("operator-only"),
-        "{system}"
+        !system.contains("Tool name index") && !system.contains("operator-only"),
+        "the tool schemas list the tools and the server refuses operator-only actions: {system}"
     );
     assert!(!system.contains("Use tool_search"), "{system}");
 

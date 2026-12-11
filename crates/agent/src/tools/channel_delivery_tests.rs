@@ -1,5 +1,6 @@
 use super::*;
 use crate::tool_contract::Tool;
+use rushdino_common::AppError;
 use serde_json::json;
 
 #[tokio::test]
@@ -25,6 +26,7 @@ async fn delivery_choice_is_bound_to_live_receipt_and_visible_topic() {
         actor_id: "alice".into(),
         conversation_id: Some("channel-group".into()),
         channel_receipt_id: Some("receipt".into()),
+        channel_group: true,
         ..Default::default()
     };
     tool.execute_with_context(
@@ -66,10 +68,19 @@ async fn delivery_choice_is_bound_to_live_receipt_and_visible_topic() {
         channel_receipt_id: None,
         ..ctx.clone()
     };
-    assert!(tool
-        .execute_with_context(&no_receipt, json!({}))
-        .await
-        .is_err());
+    assert!(matches!(
+        tool.execute_with_context(&no_receipt, json!({})).await,
+        Err(AppError::Refused {
+            code: "channel_delivery_not_available",
+            ..
+        })
+    ));
+    assert!(Tool::offered(&tool, &ctx) && !Tool::offered(&tool, &no_receipt));
+    let dm = ToolContext {
+        channel_group: false,
+        ..ctx.clone()
+    };
+    assert!(!Tool::offered(&tool, &dm));
     sqlx::query("UPDATE agent_messages SET state='processed' WHERE id='receipt'")
         .execute(pool.as_ref())
         .await

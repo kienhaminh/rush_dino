@@ -123,14 +123,8 @@ impl TypedTool for KnowledgeTool {
                     .as_deref()
                     .ok_or_else(|| AppError::Validation("path is required".into()))?;
                 let revision = if team {
-                    let pinned: Option<String> = sqlx::query_scalar(
-                        "SELECT revision FROM knowledge_shares WHERE space_id=? AND path=?",
-                    )
-                    .bind(&id)
-                    .bind(path)
-                    .fetch_optional(self.pool.as_ref())
-                    .await?;
-                    let pin = pinned
+                    let pin = knowledge::shared_revision(&self.pool, &id, path)
+                        .await?
                         .filter(|r| {
                             args.revision
                                 .as_ref()

@@ -142,13 +142,6 @@ pub async fn board_context(
         out.push_str("## Your Board\n\n");
         let manager = org.manager_of(agent).unwrap_or(MAIN_BOT_ID);
         let _ = writeln!(out, "You report to {manager}.");
-        if let Some(task) = &current {
-            let _ = writeln!(
-                out,
-                "This turn is board task \"{}\" (task {}). Mark it with `team_tasks` `complete` when you finish.",
-                task.title, task.id
-            );
-        }
         if !notes.is_empty() {
             out.push_str("\nNotes left on your tasks since your last turn:\n");
             for (note, title) in &notes {

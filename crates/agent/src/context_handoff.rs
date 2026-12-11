@@ -6,6 +6,8 @@ use uuid::Uuid;
 
 use crate::{caller::Turn, runtime_context::ToolExecutionContext};
 
+pub mod bot_access;
+
 /// Resolve the conversation from runtime admission, not from tool arguments.
 pub async fn trusted_chat(pool: &SqlitePool, ctx: &ToolExecutionContext) -> Result<Option<String>> {
     if ctx.turn == Turn::Background || crate::channel_turn::channel_of_context(ctx).is_some() {

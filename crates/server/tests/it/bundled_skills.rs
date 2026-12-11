@@ -22,7 +22,7 @@ use rushdino_common::{skill_format, skills};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
-const BUNDLED_SKILLS: [&str; 1] = ["cli-delegation"];
+const BUNDLED_SKILLS: [&str; 2] = ["cli-delegation", "git-worktrees"];
 const LEGACY: &str = "---\nname: release-notes\ndescription: Write release notes from merged changes.\n\
 tools: read, grep\ncategory: writing\ntags: release, notes\n---\n\n# Release notes\n\nList the changes.\n";
 

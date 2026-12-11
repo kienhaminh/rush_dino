@@ -79,10 +79,13 @@ async fn channel_send_cards_reach_group_and_paired_dm() {
         "group card missing: {group:?}"
     );
     let group_request = provider_request(&tg, GROUP, false).await;
-    assert_request_contains(
-        &group_request,
-        &[rushdino_agent::reply_surface::TELEGRAM_CHOICE_HINT],
-        &[],
+    // How to offer choices travels with `channel_send` itself, not with the turn's text.
+    assert!(
+        group_request["tools"]
+            .to_string()
+            .contains("one clearly labeled button each"),
+        "channel_send guidance missing: {}",
+        group_request["tools"]
     );
     push_dm(&tg, 4, 777, DM);
     let deliveries = support::eventually(

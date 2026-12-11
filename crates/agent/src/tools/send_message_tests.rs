@@ -122,7 +122,6 @@ async fn send_user_works_for_peer_bots_and_rejects_background_turns() {
     let err = tool
         .execute_with_context(&bg_ctx, json!({"text": "No"}))
         .await
-        .unwrap_err()
-        .to_string();
-    assert!(err.contains("background"), "{err}");
+        .unwrap_err();
+    assert_eq!(err.error_code(), "send_user_not_available", "{err}");
 }

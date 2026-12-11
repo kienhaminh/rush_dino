@@ -58,16 +58,20 @@ pub struct FollowUpArgs {
 
 pub struct FollowUpTool(pub SqlitePool);
 
+/// Main's own undelegated turn in a private operator chat.
+fn private_operator_turn(ctx: &ToolContext) -> bool {
+    ctx.actor_id == "main"
+        && ctx.turn == Turn::Main
+        && ctx.delegation_depth == 0
+        && !ctx.workspace_fenced
+        && crate::channel_turn::channel_of_context(ctx).is_none()
+}
+
 fn source(ctx: &ToolContext, id: Option<&str>) -> Result<OperatorMessage> {
     let denied = || {
         AppError::Validation("follow_up requires Main's current private operator request".into())
     };
-    if ctx.actor_id != "main"
-        || ctx.turn != Turn::Main
-        || ctx.delegation_depth != 0
-        || ctx.workspace_fenced
-        || crate::channel_turn::channel_of_context(ctx).is_some()
-    {
+    if !private_operator_turn(ctx) {
         return Err(denied());
     }
     ctx.operator_messages
@@ -223,7 +227,20 @@ impl TypedTool for FollowUpTool {
         ToolMetadata::builtin("follow_up", ToolCategory::Agents)
     }
     fn description(&self) -> &str {
-        "Schedule and manage one-time or ongoing private Board assignment checks. The server wakes Main, checks the named task, and reports only the requested condition to this chat. Enable/disable controls Main's installation-wide heartbeat."
+        "Schedule and manage one-time or ongoing private Board assignment checks. When the operator \
+         asks you to check a Board assignment later or keep watching until someone takes it, resolve \
+         the Board task and call this now: mode once for a single check, until_assigned for ongoing \
+         tracking; say when to check and when to notify. The tool reads the original instruction \
+         from this chat; the server wakes Main, checks the task, and reports only the requested \
+         condition here. Confirm the time only after the tool succeeds. If enabled is false, say \
+         scheduling is paused; if requires_desktop_open is true, tell the operator the desktop must \
+         stay open for an on-time check. Manage existing checks with this tool; recurring arbitrary \
+         prompts use routines. Enable/disable controls Main's installation-wide heartbeat."
+    }
+
+    /// Only Main's own turn in a private operator chat may schedule checks.
+    fn offered(&self, ctx: &ToolContext) -> bool {
+        private_operator_turn(ctx)
     }
     fn action_scope(&self, args: &Value) -> ActionScope {
         match args.get("action").and_then(Value::as_str) {

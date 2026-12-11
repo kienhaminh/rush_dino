@@ -1,7 +1,9 @@
 use super::*;
+use crate::caller::Turn;
 use crate::{
     agent_manager::AgentTemplate, runtime_context::ToolExecutionContext, tool_contract::Tool,
 };
+use rushdino_common::{error::RefusalKind, AppError};
 use serde_json::Value;
 
 async fn setup_routines_tool() -> (
@@ -76,7 +78,7 @@ async fn main_bot_creates_updates_lists_runs_and_deletes_routines() {
     )
     .unwrap();
     let id = created["id"].as_str().unwrap().to_owned();
-    assert_eq!(created["agentId"], "builder");
+    assert_eq!(created["agent_id"], "builder");
     assert_eq!(created["enabled"], true);
 
     let listed: Value = serde_json::from_str(
@@ -149,7 +151,7 @@ async fn peer_bots_manage_own_routines_only_and_background_turns_cannot_mutate()
             .unwrap(),
     )
     .unwrap();
-    assert_eq!(builder_loop["agentId"], "builder");
+    assert_eq!(builder_loop["agent_id"], "builder");
     let builder_loop_id = builder_loop["id"].as_str().unwrap().to_owned();
 
     // Peer bot cannot create a routine for another bot.
@@ -276,7 +278,7 @@ async fn external_channel_turns_cannot_mutate_routines_and_non_main_turns_are_sc
     )
     .unwrap();
     let main_loop_id = main_loop["id"].as_str().unwrap().to_owned();
-    assert_eq!(main_loop["originChatId"], "conv-desktop");
+    assert_eq!(main_loop["origin_chat_id"], "conv-desktop");
 
     let builder_loop: Value = serde_json::from_str(
         &tool
@@ -365,7 +367,7 @@ async fn external_channel_turns_cannot_mutate_routines_and_non_main_turns_are_sc
         )
         .unwrap();
         assert_eq!(listed["items"].as_array().unwrap().len(), 1);
-        assert_eq!(listed["items"][0]["agentId"], "main");
+        assert_eq!(listed["items"][0]["agent_id"], "main");
     }
 
     // Main in an inbox turn (Turn::Agent) without Turn::Main cannot manage peer routines.

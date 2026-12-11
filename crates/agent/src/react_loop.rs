@@ -210,7 +210,7 @@ async fn drive(
         if let Some(observer) = tool_observer.as_mut() {
             observer.task = tool_assessment_task(&messages);
         }
-        let active_tools = session_ctx.active_definitions();
+        let active_tools = session_ctx.offered_definitions(exec_ctx);
         if !compaction_stuck
             && needs_compaction_with_tools(
                 &messages,
@@ -642,7 +642,7 @@ fn build_chat_request(
     // Keep the advertised tool schema list stable across every iteration in a turn so
     // provider prompt caches on `tools` are never invalidated mid-turn; per-turn caps and
     // service shutouts are enforced at dispatch time by `TurnGuard::refusal`.
-    let defs = session_ctx.active_definitions();
+    let defs = session_ctx.offered_definitions(exec_ctx);
     let tools = if defs.is_empty() { None } else { Some(defs) };
     mark_rolling_cache_breakpoint(&mut messages);
     let model = config

@@ -64,8 +64,8 @@ impl Cadence {
             Self::Hourly => "Every hour",
             Self::DailyMorning => "Daily at 07:00",
             Self::Weekdays => "Weekdays at 09:00",
-            Self::WeeklyFriday => "Weekly on Friday",
-            Self::Interval => "Custom interval (s)",
+            Self::WeeklyFriday => "Fridays at 09:00",
+            Self::Interval => "Custom interval",
             Self::Cron => "Custom cron",
         }
     }
@@ -79,6 +79,44 @@ impl Cadence {
             Self::WeeklyFriday => Some("0 9 * * 5"),
             Self::Interval | Self::Cron => None,
         }
+    }
+}
+
+/// The unit a custom interval is typed in; the server stores seconds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IntervalUnit {
+    Seconds,
+    Minutes,
+    Hours,
+}
+
+impl IntervalUnit {
+    pub const ALL: [Self; 3] = [Self::Seconds, Self::Minutes, Self::Hours];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Seconds => "seconds",
+            Self::Minutes => "minutes",
+            Self::Hours => "hours",
+        }
+    }
+
+    fn secs(self) -> i64 {
+        match self {
+            Self::Seconds => 1,
+            Self::Minutes => 60,
+            Self::Hours => 3600,
+        }
+    }
+
+    /// A saved interval in the largest unit that holds it whole: 21600 is 6 hours, 90 stays
+    /// 90 seconds.
+    pub fn split(secs: i64) -> (String, Self) {
+        let unit = [Self::Hours, Self::Minutes]
+            .into_iter()
+            .find(|unit| secs >= unit.secs() && secs % unit.secs() == 0)
+            .unwrap_or(Self::Seconds);
+        ((secs / unit.secs()).to_string(), unit)
     }
 }
 
@@ -183,33 +221,43 @@ pub struct RoutineDraft {
     pub cadence: Cadence,
     /// New routines run on local time; an edit keeps a routine saved in UTC.
     pub timezone: Timezone,
-    pub interval_secs: String,
+    /// The interval as typed, counted in `interval_unit`.
+    pub interval: String,
+    pub interval_unit: IntervalUnit,
     pub cron_expr: String,
     pub quiet_if_empty: bool,
 }
 
+/// A new custom interval starts at 5 minutes.
+const DEFAULT_INTERVAL_SECS: i64 = 300;
+
 impl RoutineDraft {
     pub fn new() -> Self {
+        let (interval, interval_unit) = IntervalUnit::split(DEFAULT_INTERVAL_SECS);
         Self {
             name: String::new(),
             prompt: String::new(),
             model_tier: String::new(),
             cadence: Cadence::DailyMorning,
             timezone: Timezone::Local,
-            interval_secs: "300".to_owned(),
+            interval,
+            interval_unit,
             cron_expr: "0 * * * *".to_owned(),
             quiet_if_empty: false,
         }
     }
 
     pub fn from_routine(routine: &RoutineLoop) -> Self {
+        let (interval, interval_unit) =
+            IntervalUnit::split(routine.interval_secs.unwrap_or(DEFAULT_INTERVAL_SECS));
         Self {
             name: routine.name.clone(),
             prompt: routine.prompt.clone(),
             model_tier: routine.model_tier.clone().unwrap_or_default(),
             cadence: detect_cadence(Some(routine)),
             timezone: Timezone::from_saved(routine.timezone.as_deref()),
-            interval_secs: routine.interval_secs.unwrap_or(300).to_string(),
+            interval,
+            interval_unit,
             cron_expr: routine
                 .cron_expr
                 .clone()
@@ -233,15 +281,18 @@ impl RoutineDraft {
         body.insert("prompt".into(), json!(prompt));
         match self.cadence {
             Cadence::Interval => {
-                let secs: i64 = self
-                    .interval_secs
+                let count: i64 = self
+                    .interval
                     .replace(',', "")
                     .trim()
                     .parse()
-                    .map_err(|_| "Enter the interval as a whole number of seconds.")?;
-                if secs < 1 {
-                    return Err("Enter an interval of at least 1 second.");
+                    .map_err(|_| "Enter the interval as a whole number.")?;
+                if count < 1 {
+                    return Err("Enter an interval of at least 1.");
                 }
+                let secs = count
+                    .checked_mul(self.interval_unit.secs())
+                    .ok_or("That interval is too long.")?;
                 body.insert("intervalSecs".into(), json!(secs));
             }
             cadence => {

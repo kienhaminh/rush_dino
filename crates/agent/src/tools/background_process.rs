@@ -12,7 +12,7 @@ use crate::{
     background_processes::{LogQuery, Stream, WaitQuery},
     caller::Caller,
     engine::background_processes::{ProcessLauncher, StartProcess},
-    tool_contract::{ToolCategory, ToolContext, ToolMetadata, TypedTool},
+    tool_contract::{snake_case_keys, ToolCategory, ToolContext, ToolMetadata, TypedTool},
 };
 
 #[derive(Deserialize, JsonSchema)]
@@ -99,10 +99,18 @@ impl TypedTool for BackgroundProcessTool {
 
     fn description(&self) -> &str {
         "Start, list, inspect, read logs, wait on, or stop long-running background processes \
-         (dev servers, watchers, long test runs) in your workspace under runtime guardrails."
+         (dev servers, watchers, long test runs) in your workspace under runtime guardrails. \
+         Stop them when you are done."
     }
 
     async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Self::Output> {
+        // Process records are the HTTP records, serialized in camelCase.
+        self.run(ctx, args).await.map(snake_case_keys)
+    }
+}
+
+impl BackgroundProcessTool {
+    async fn run(&self, ctx: &ToolContext, args: BackgroundProcessArgs) -> Result<Value> {
         let caller = Caller::from_context(ctx);
         let caller_ref = caller.as_ref();
 

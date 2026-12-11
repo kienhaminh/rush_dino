@@ -10,7 +10,9 @@ use rushdino_common::Result;
 use crate::{
     caller::Caller,
     images::{ImageGenerator, ImageRequest},
-    tool_contract::{ActionScope, ToolCategory, ToolContext, ToolMetadata, TypedTool},
+    tool_contract::{
+        snake_case_keys, ActionScope, ToolCategory, ToolContext, ToolMetadata, TypedTool,
+    },
 };
 
 #[derive(Deserialize, JsonSchema)]
@@ -181,6 +183,6 @@ impl TypedTool for GenerateImageTool {
                 images.record(generated.path.clone(), generated.digest);
             }
         }
-        Ok(json!(generated))
+        Ok(snake_case_keys(json!(generated)))
     }
 }

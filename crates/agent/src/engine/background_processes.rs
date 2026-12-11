@@ -46,9 +46,10 @@ impl ProcessLauncher {
         if command.is_empty() {
             return Err(AppError::Validation("command is required".into()));
         }
-        if crate::tools::bash::references_sensitive_file(&command) {
-            return Err(AppError::Validation(
-                "Access denied: commands may not reference credential files.".into(),
+        if crate::shell_runner::references_sensitive_file(&command) {
+            return Err(AppError::forbidden(
+                "credential_file_forbidden",
+                "commands may not reference credential files",
             ));
         }
         let lifetime = request.max_lifetime_secs.map(Duration::from_secs);
