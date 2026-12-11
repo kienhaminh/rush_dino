@@ -115,10 +115,8 @@ pub async fn rate_limit_middleware(
     let limiter = match path {
         "/api/chat" => Some(&limiters.chat),
         "/api/runs" if *method == axum::http::Method::POST => Some(&limiters.chat),
-        "/api/pair/start" | "/api/railway/pair/start" if *method == axum::http::Method::POST => {
-            Some(&limiters.pair_start)
-        }
-        "/api/pair/complete" | "/api/railway/pair/poll" if *method == axum::http::Method::POST => {
+        "/api/pair/start" if *method == axum::http::Method::POST => Some(&limiters.pair_start),
+        "/api/pair/complete" if *method == axum::http::Method::POST => {
             Some(&limiters.pair_complete)
         }
         "/api/devices/register" if *method == axum::http::Method::POST => {

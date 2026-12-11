@@ -32,14 +32,25 @@ The image already sets `RUSHDINO_HOME=/data/rushdino`, `HOME=/data/home` and `RU
 
 ## 3. Connect RushDino Desktop
 
-From any computer, open **RushDino Desktop**:
+Install and sign in to the Railway CLI, then run this from a directory linked to the project, service and environment:
 
-- **Connect with Railway:** enter the service’s generated `*.up.railway.app` address, or leave it blank to discover and select the service and environment. Select **Connect with Railway** and approve access in the browser with an account that is a member of the hosting project. The server issues a one-time code valid for 5 minutes and Desktop uses it to register its device key. This works for the first and later desktops.
-- **Connect with a code:** make a code that carries the address and paste it into Desktop:
-  ```bash
-  railway ssh -- rushdino connect-code
-  ```
-  or use Settings › Devices › Make code on a desktop that is already connected.
+```bash
+railway ssh -- rushdino connect-code
+```
+
+If the code does not include the address desktops should use, supply the generated public domain:
+
+```bash
+railway ssh -- rushdino connect-code --url https://<your-generated-domain>.up.railway.app
+```
+
+Without a linked CLI context, select the project, service and environment explicitly:
+
+```bash
+railway ssh --project <project> --service <service> --environment <environment> -- rushdino connect-code --url https://<your-generated-domain>.up.railway.app
+```
+
+In **RushDino Desktop**, choose **Add server**, paste the code and connect. The code works once within 15 minutes; making a newer code retires an unused older one. A connected desktop can also make a code in Settings › Devices › Make code.
 
 The remote port does not take pairing without a code: a desktop that tries is told to use one. Each desktop gets its own key; `railway ssh -- rushdino devices list` shows them and `rushdino devices revoke <id>` stops one at once. An address that fails to sign in 20 times in 5 minutes waits 15 minutes; Settings › Devices lists such addresses while they wait.
 
@@ -61,7 +72,7 @@ Bot shells run under Linux Landlock, which keeps the runtime home's credentials,
 
 ## 6. Railway template and local Docker
 
-To publish a one-click template from the dashboard, use the settings above: source image `haminhkien98/dinobot:0.1.4`, a volume at `/data`, and a generated domain. Railway pairing does not require a setup-code variable.
+To publish a one-click template from the dashboard, use the settings above: source image `haminhkien98/dinobot:0.1.4`, a volume at `/data`, and a generated domain. Use the Railway CLI to make a connect code; the setup-code variable is ignored on Railway.
 
 [`deploy/docker/compose.yml`](../docker/compose.yml) runs the same image on any Docker host. There the remote port serves HTTPS itself on 28843 with a certificate the server makes on its first start; connect codes carry that certificate's pin, so the desktop checks it before sending anything, with no domain or certificate authority. For a quick test on this computer:
 

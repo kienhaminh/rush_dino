@@ -67,27 +67,6 @@ async fn a_new_code_retires_the_unused_one_but_not_the_setup_code() {
 }
 
 #[tokio::test]
-async fn railway_code_does_not_retire_other_codes_and_is_single_use() {
-    let registry = registry().await;
-    let (existing, _) = registry.create_code(CodeSource::Cli).await.unwrap();
-    let railway = registry.create_railway_code().await.unwrap();
-    registry
-        .redeem(&existing, "Existing", &key(1))
-        .await
-        .unwrap();
-    registry.redeem(&railway, "Railway", &key(2)).await.unwrap();
-    assert_eq!(
-        refusal_code(
-            registry
-                .redeem(&railway, "Replay", &key(3))
-                .await
-                .unwrap_err()
-        ),
-        "connect_code_invalid"
-    );
-}
-
-#[tokio::test]
 async fn railway_startup_retires_only_unused_persistent_setup_codes() {
     let registry = registry().await;
     let old = "legacy-setup-code-0123456789";
@@ -102,7 +81,7 @@ async fn railway_startup_retires_only_unused_persistent_setup_codes() {
         .await
         .unwrap();
     registry.redeem(used, "Used", &key(1)).await.unwrap();
-    let transient = registry.create_railway_code().await.unwrap();
+    let (transient, _) = registry.create_code(CodeSource::Cli).await.unwrap();
     registry
         .configure_setup_code(true, Some(offered))
         .await

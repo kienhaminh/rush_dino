@@ -1,5 +1,3 @@
-mod railway;
-
 use std::time::{Duration, Instant};
 
 use gpui::{
@@ -61,7 +59,6 @@ pub mod snapshot {
 }
 
 enum PairPhase {
-    Railway(railway::RailwayPhase),
     Idle,
     Starting,
     Waiting {
@@ -182,13 +179,11 @@ impl ServerConnectView {
             );
         let state_sub = cx.observe(&app_state, |this, state, cx| {
             let s = state.read(cx);
-            let showing = s.connection_chooser_visible();
-            if !showing {
+            let showing =
+                s.show_server_connect || matches!(s.server_status, ServerStatus::Unconfigured);
+            if !s.show_server_connect {
                 this.poll_task = None;
-                if matches!(
-                    this.phase,
-                    PairPhase::Waiting { .. } | PairPhase::Starting | PairPhase::Railway(_)
-                ) {
+                if matches!(this.phase, PairPhase::Waiting { .. } | PairPhase::Starting) {
                     this.phase = PairPhase::Idle;
                 }
             }
@@ -220,7 +215,7 @@ impl ServerConnectView {
     /// With a connect code: registers this desktop's key at once. Without one: starts a
     /// 6-character pairing that someone approves on the server.
     fn start_pair(&mut self, cx: &mut Context<Self>) {
-        if !matches!(self.phase, PairPhase::Idle | PairPhase::Error(_)) {
+        if matches!(self.phase, PairPhase::Starting | PairPhase::Waiting { .. }) {
             return;
         }
         #[cfg(target_os = "macos")]
@@ -486,8 +481,8 @@ impl Render for ServerConnectView {
         #[cfg(target_os = "macos")]
         let local_available = state.local_discovered.is_some();
         #[cfg(target_os = "macos")]
-        let local_busy =
-            state.local_connecting || !matches!(self.phase, PairPhase::Idle | PairPhase::Error(_));
+        let local_busy = state.local_connecting
+            || matches!(self.phase, PairPhase::Starting | PairPhase::Waiting { .. });
         #[cfg(not(target_os = "macos"))]
         let local_available = state.local_binary_available;
         #[cfg(not(target_os = "macos"))]
@@ -590,7 +585,7 @@ impl Render for ServerConnectView {
                                     .line_height(px(18.0))
                                     .text_color(rush.text_subtle)
                                     .child(
-                                        "Connect with Railway, use a connect code, or choose a server running on this computer.",
+                                        "Paste a connect code from your server, or connect to one running on this computer.",
                                     ),
                             ),
                     )
@@ -613,7 +608,6 @@ fn render_remote_group(
         )]
     } else {
         match &view.phase {
-            PairPhase::Railway(phase) => vec![railway::panel(phase, rush, cx)],
             PairPhase::Waiting {
                 pairing,
                 started_at,
@@ -696,10 +690,6 @@ fn render_form_panel(
         .w_full()
         .p_4()
         .gap_3()
-        .child(secondary_button("connect-with-railway")
-            .label("Connect with Railway")
-            .disabled(starting)
-            .on_click(cx.listener(|view, _, _, cx| view.start_railway(cx))))
         .child(field_row(
             "Connect code",
             None,

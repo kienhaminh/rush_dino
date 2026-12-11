@@ -205,20 +205,7 @@ impl DeviceRegistry {
         Ok((token, CONNECT_CODE_TTL_SECS))
     }
 
-    /// Make an independent short-lived token after Railway membership was verified.
-    pub(crate) async fn create_railway_code(&self) -> Result<String> {
-        let token = new_connect_token();
-        let now = unix_secs() as i64;
-        sqlx::query("INSERT INTO operator_connect_codes (token_hash, source, created_at, expires_at) VALUES (?, 'setup', ?, ?)")
-            .bind(connect_token_hash(&token))
-            .bind(now)
-            .bind(now + 300)
-            .execute(self.pool.as_ref())
-            .await?;
-        Ok(token)
-    }
-
-    /// Railway pairing replaces persistent setup codes. Other containers retain their setup flow.
+    /// Railway operators generate expiring CLI codes. Other containers may use a setup code.
     pub(crate) async fn configure_setup_code(
         &self,
         railway: bool,

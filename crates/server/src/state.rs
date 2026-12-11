@@ -49,7 +49,6 @@ pub struct AppState {
     pub(crate) channel_platforms: Arc<crate::channels::ChannelPlatformRegistry>,
     /// In-memory challenge-bound pairing store for desktop clients.
     pub(crate) pairing: Arc<PairingStore>,
-    pub(crate) railway_pair: Arc<crate::railway_pair::RailwayPair>,
     /// Desktops that sign with their own key, and the connect codes that register them.
     pub(crate) devices: Arc<crate::devices::DeviceRegistry>,
     pub(crate) uploads: Arc<crate::uploads::UploadRegistry>,
@@ -115,7 +114,6 @@ impl AppState {
             telegram,
             channel_platforms,
             pairing: Arc::new(PairingStore::default()),
-            railway_pair: Arc::default(),
             devices: cfg.devices,
             uploads: Arc::default(),
             transfers: Arc::default(),

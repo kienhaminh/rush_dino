@@ -20,11 +20,7 @@ pub struct LoopbackRedirect {
 
 impl LoopbackRedirect {
     pub async fn bind() -> Result<Self, ApiError> {
-        Self::bind_port(0).await
-    }
-
-    pub(super) async fn bind_port(port: u16) -> Result<Self, ApiError> {
-        let listener = TcpListener::bind(("127.0.0.1", port)).await.map_err(|e| {
+        let listener = TcpListener::bind("127.0.0.1:0").await.map_err(|e| {
             ApiError::new(format!("Could not listen for the sign-in: {e}"), None, None)
         })?;
         let port = listener

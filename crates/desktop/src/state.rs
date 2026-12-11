@@ -1008,7 +1008,8 @@ impl AppState {
         self.start_board_refresh(cx);
     }
 
-    pub(crate) fn connection_chooser_visible(&self) -> bool {
+    #[cfg(target_os = "macos")]
+    fn connection_chooser_visible(&self) -> bool {
         self.show_server_connect
             || (matches!(self.server_status, ServerStatus::Unconfigured)
                 && self.active_section != NavSection::Settings)

@@ -44,10 +44,9 @@ REMOTE_PORT="${RUSHDINO_REMOTE__PORT:-28843}"
 
 connect_hint() {
   if [ -n "${RAILWAY_SERVICE_ID+x}" ]; then
+    echo "Connect RushDino Desktop: run railway ssh -- rushdino connect-code, then paste it in Add server."
     if [ "${RUSHDINO_REMOTE__MODE}" != "off" ]; then
-      echo "Connect RushDino Desktop: choose Connect with Railway and approve access as a project member, or use railway ssh -- rushdino connect-code."
-    else
-      echo "Connect RushDino Desktop with a one-time code: railway ssh -- rushdino connect-code"
+      echo "If needed, add --url https://<your-generated-domain>.up.railway.app to the command."
     fi
   elif [ -n "${RUSHDINO_SETUP_CODE:-}" ]; then
     echo "Connect RushDino Desktop: paste the RUSHDINO_SETUP_CODE value and enter the server address (it works once; later ones: rushdino connect-code)."

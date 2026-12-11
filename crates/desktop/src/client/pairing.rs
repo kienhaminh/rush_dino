@@ -315,11 +315,7 @@ async fn register_with_code(
     }
 
     let key = new_device_key();
-    // Keep one-time credentials on the origin chosen for this device.
-    let resp = tls::client_builder(base_url)
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
-        .map_err(|_| "Could not initialize the pairing connection.".to_owned())?
+    let resp = pairing_client(base_url)
         .post(format!("{base_url}/api/devices/register"))
         .timeout(PAIRING_HTTP_TIMEOUT)
         .json(&RegisterWithCodeBody {
