@@ -116,15 +116,19 @@ trap cleanup EXIT
 case "$TARGET" in
   aarch64-apple-darwin)
     ARTIFACT="rushdino-desktop-macos-aarch64.zip"
+    FRIENDLY="RushDino-Mac-Apple-Silicon.zip"
     ;;
   x86_64-apple-darwin)
     ARTIFACT="rushdino-desktop-macos-x86_64.zip"
+    FRIENDLY="RushDino-Mac-Intel.zip"
     ;;
   x86_64-unknown-linux-gnu)
     ARTIFACT="rushdino-desktop-linux-x86_64.tar.gz"
+    FRIENDLY="RushDino-Linux-x64.tar.gz"
     ;;
   x86_64-pc-windows-msvc)
     ARTIFACT="rushdino-desktop-windows-x86_64.exe"
+    FRIENDLY="RushDino-Windows-x64.exe"
     ;;
   *)
     die "Unsupported desktop target: $TARGET"
@@ -218,12 +222,20 @@ PY
     ;;
 esac
 
-python3 - "$OUT_DIR/$ARTIFACT" <<'PY'
+# Existing clients use the compatibility filename; aliases carry identical bytes.
+cp "$OUT_DIR/$ARTIFACT" "$OUT_DIR/$FRIENDLY"
+if [[ "$DMG" -eq 1 ]]; then
+  cp "$OUT_DIR/${ARTIFACT%.zip}.dmg" "$OUT_DIR/${FRIENDLY%.zip}.dmg"
+fi
+python3 - "$OUT_DIR" "$ARTIFACT" "$FRIENDLY" "$DMG" <<'PY'
 import hashlib, sys
 from pathlib import Path
-artifact = Path(sys.argv[1])
-digest = hashlib.sha256(artifact.read_bytes()).hexdigest()
-artifact.with_name(artifact.name + ".sha256").write_text(
-    f"{digest}  {artifact.name}\n", encoding="ascii"
-)
+out, artifact, friendly, dmg = sys.argv[1:]
+names = [artifact, friendly]
+if dmg == "1":
+    names += [artifact.removesuffix('.zip') + '.dmg', friendly.removesuffix('.zip') + '.dmg']
+for name in names:
+    path = Path(out) / name
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    path.with_name(name + '.sha256').write_text(f'{digest}  {name}\n', encoding='ascii')
 PY

@@ -112,6 +112,7 @@ fn eligible(executable: &Path) -> bool {
     {
         executable.file_name().is_some_and(|name| {
             name.eq_ignore_ascii_case("RushDino.exe")
+                || name.eq_ignore_ascii_case("RushDino-Windows-x64.exe")
                 || name.eq_ignore_ascii_case("rushdino-desktop-windows-x86_64.exe")
         }) && is_windows_gui(executable)
     }
@@ -253,6 +254,8 @@ mod windows_tests {
         let dir = tempfile::tempdir().unwrap();
         for (name, subsystem, expected) in [
             ("rushdino-desktop-windows-x86_64.exe", 2, true),
+            ("RushDino-Windows-x64.exe", 2, true),
+            ("RushDino-Windows-x64.exe", 3, false),
             ("RushDino.exe", 2, true),
             ("rushdino.exe", 3, false),
             ("unrelated.exe", 2, false),

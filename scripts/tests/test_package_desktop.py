@@ -94,6 +94,15 @@ class PackageDesktopTests(unittest.TestCase):
     def _run_package(self, target: str, version: str = "9.8.7", server: bool = False) -> Path:
         res = self._package(target, version, server)
         self.assertEqual(res.returncode, 0, res.stderr + res.stdout)
+        names = {
+            "aarch64-apple-darwin": ("rushdino-desktop-macos-aarch64.zip", "RushDino-Mac-Apple-Silicon.zip"),
+            "x86_64-apple-darwin": ("rushdino-desktop-macos-x86_64.zip", "RushDino-Mac-Intel.zip"),
+            "x86_64-unknown-linux-gnu": ("rushdino-desktop-linux-x86_64.tar.gz", "RushDino-Linux-x64.tar.gz"),
+            "x86_64-pc-windows-msvc": ("rushdino-desktop-windows-x86_64.exe", "RushDino-Windows-x64.exe"),
+        }
+        compatibility, friendly = (self.out_dir / name for name in names[target])
+        self.assertEqual(compatibility.read_bytes(), friendly.read_bytes())
+        assert_sha256_file(self, friendly)
         return self.out_dir
 
     def test_macos_targets_produce_client_only_app_zip(self):
@@ -139,6 +148,12 @@ class PackageDesktopTests(unittest.TestCase):
 
         dmg = self.out_dir / "rushdino-desktop-macos-x86_64.dmg"
         assert_sha256_file(self, dmg)
+        friendly_dmg = self.out_dir / "RushDino-Mac-Intel.dmg"
+        self.assertEqual(dmg.read_bytes(), friendly_dmg.read_bytes())
+        assert_sha256_file(self, friendly_dmg)
+        friendly_zip = self.out_dir / "RushDino-Mac-Intel.zip"
+        self.assertEqual((self.out_dir / "rushdino-desktop-macos-x86_64.zip").read_bytes(), friendly_zip.read_bytes())
+        assert_sha256_file(self, friendly_zip)
         assert_sha256_file(self, self.out_dir / "rushdino-desktop-macos-x86_64.zip")
         self.assertEqual(json.loads(dmg.read_text()), [
             "Applications -> /Applications",

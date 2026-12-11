@@ -367,7 +367,7 @@ pub fn render_devices_section(
     if !devices_visible(view.app_state.read(cx)) {
         return root
             .child(note(
-                "Devices are managed on a remote server. This computer runs its own local server.",
+                "Connect to a remote server to manage paired devices.",
                 rush,
             ))
             .into_any_element();

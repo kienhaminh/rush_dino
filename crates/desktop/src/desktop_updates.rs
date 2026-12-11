@@ -41,12 +41,36 @@ struct Asset {
     size: u64,
 }
 
-fn platform_asset() -> anyhow::Result<(&'static str, &'static str)> {
+fn platform_asset() -> anyhow::Result<(&'static [&'static str], &'static str)> {
     match (std::env::consts::OS, std::env::consts::ARCH) {
-        ("macos", "aarch64") => Ok(("rushdino-desktop-macos-aarch64.zip", ".zip")),
-        ("macos", "x86_64") => Ok(("rushdino-desktop-macos-x86_64.zip", ".zip")),
-        ("linux", "x86_64") => Ok(("rushdino-desktop-linux-x86_64.tar.gz", ".tar.gz")),
-        ("windows", "x86_64") => Ok(("rushdino-desktop-windows-x86_64.exe", ".exe")),
+        ("macos", "aarch64") => Ok((
+            &[
+                "RushDino-Mac-Apple-Silicon.zip",
+                "rushdino-desktop-macos-aarch64.zip",
+            ],
+            ".zip",
+        )),
+        ("macos", "x86_64") => Ok((
+            &[
+                "RushDino-Mac-Intel.zip",
+                "rushdino-desktop-macos-x86_64.zip",
+            ],
+            ".zip",
+        )),
+        ("linux", "x86_64") => Ok((
+            &[
+                "RushDino-Linux-x64.tar.gz",
+                "rushdino-desktop-linux-x86_64.tar.gz",
+            ],
+            ".tar.gz",
+        )),
+        ("windows", "x86_64") => Ok((
+            &[
+                "RushDino-Windows-x64.exe",
+                "rushdino-desktop-windows-x86_64.exe",
+            ],
+            ".exe",
+        )),
         (os, arch) => bail!("Desktop updates are not supported on {os}/{arch}"),
     }
 }
@@ -83,7 +107,7 @@ fn client(timeout: Duration) -> anyhow::Result<reqwest::Client> {
 fn select_release(
     releases: Vec<Release>,
     current: &str,
-    asset_name: &str,
+    asset_names: &[&str],
     suffix: &'static str,
 ) -> anyhow::Result<Option<DesktopRelease>> {
     let current = Version::parse(current).context("Invalid installed desktop version")?;
@@ -92,7 +116,10 @@ fn select_release(
         .filter_map(|release| {
             if release.draft
                 || release.prerelease
-                || !release.assets.iter().any(|a| a.name == asset_name)
+                || !release
+                    .assets
+                    .iter()
+                    .any(|a| asset_names.contains(&a.name.as_str()))
             {
                 return None;
             }
@@ -108,6 +135,13 @@ fn select_release(
     let Some((version, release)) = selected else {
         return Ok(None);
     };
+    // Prefer the friendly name within the newest release, while older releases
+    // that only have the compatibility name remain discoverable.
+    let asset_name = asset_names
+        .iter()
+        .copied()
+        .find(|name| release.assets.iter().any(|asset| asset.name == *name))
+        .context("Desktop release has no asset for this platform")?;
     let mut matches = release.assets.into_iter().filter(|a| a.name == asset_name);
     let asset = matches
         .next()

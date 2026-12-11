@@ -430,7 +430,7 @@ fn post_row<V: FeedHost>(
                                     .font_family(crate::fonts::MONO_FONT_FAMILY)
                                     .text_size(TYPE_MICRO)
                                     .text_color(rush.text_muted)
-                                    .child(p.kind.clone()),
+                                    .child(crate::views::chat::presence::humanize_tool(&p.kind)),
                             )
                         })
                         .child(

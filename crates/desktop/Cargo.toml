@@ -87,6 +87,7 @@ path = "examples/frame_sandbox_check.rs"
 required-features = ["visual-snapshot"]
 
 [target.'cfg(target_os = "macos")'.dependencies]
+security-framework = "3.7"
 libc = "0.2"
 objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSAccessibility", "NSWorkspace", "NSImage", "NSImageRep", "NSBitmapImageRep", "NSGraphics", "NSResponder", "NSView", "NSWindow", "NSAppearance", "NSApplication"] }
 # Design frames: HTML drawn by a hidden WebKit view with scripts and network off, shown as an image.

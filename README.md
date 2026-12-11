@@ -29,7 +29,7 @@ A remote server opens a **remote port** that lets in only desktops registered wi
 
 ## Connect RushDino Desktop
 
-On macOS, drag **RushDino.app** from the DMG to Applications. The Mac app contains only the desktop client. You can use a remote server immediately or run one on this Mac. [Desktop releases](https://github.com/kienhaminh/rush_dino/releases?q=desktop-v)
+On macOS, download **RushDino for Mac** (`RushDino-Mac-Apple-Silicon.dmg` or `RushDino-Mac-Intel.dmg`) and drag **RushDino.app** to Applications. The Mac app contains only the desktop client. You can use a remote server immediately or run one on this Mac. [Desktop releases](https://github.com/kienhaminh/rush_dino/releases?q=desktop-v)
 
 **Run the server on this Mac.** Local discovery needs a CLI with API version 3 and a runtime home ID. The older v0.1.3 CLI lacks these. To install a compatible CLI from the current source and initialize it:
 

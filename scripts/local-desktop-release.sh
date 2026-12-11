@@ -14,10 +14,10 @@ commit=$(git rev-parse --verify "$2^{commit}") || die 'Commit not found after fe
 git merge-base --is-ancestor "$commit" FETCH_HEAD || die 'Commit is not on origin/main'
 repo=$(gh repo view --json nameWithOwner --jq .nameWithOwner) || die 'Cannot determine GitHub repository'
 case "$(uname -s):$(uname -m)" in
-  Darwin:arm64) target=aarch64-apple-darwin; artifact=rushdino-desktop-macos-aarch64.zip ;;
-  Darwin:x86_64) target=x86_64-apple-darwin; artifact=rushdino-desktop-macos-x86_64.zip ;;
-  Linux:x86_64) target=x86_64-unknown-linux-gnu; artifact=rushdino-desktop-linux-x86_64.tar.gz ;;
-  MINGW*:x86_64|MSYS*:x86_64) target=x86_64-pc-windows-msvc; artifact=rushdino-desktop-windows-x86_64.exe ;;
+  Darwin:arm64) target=aarch64-apple-darwin; artifact=rushdino-desktop-macos-aarch64.zip; friendly=RushDino-Mac-Apple-Silicon.zip ;;
+  Darwin:x86_64) target=x86_64-apple-darwin; artifact=rushdino-desktop-macos-x86_64.zip; friendly=RushDino-Mac-Intel.zip ;;
+  Linux:x86_64) target=x86_64-unknown-linux-gnu; artifact=rushdino-desktop-linux-x86_64.tar.gz; friendly=RushDino-Linux-x64.tar.gz ;;
+  MINGW*:x86_64|MSYS*:x86_64) target=x86_64-pc-windows-msvc; artifact=rushdino-desktop-windows-x86_64.exe; friendly=RushDino-Windows-x64.exe ;;
   *) die 'Unsupported native host and architecture' ;;
 esac
 # Keep the exact packaged bytes for retries: ZIP/DMG timestamps are not reproducible.
@@ -57,8 +57,8 @@ with (p / 'crates/desktop/assets/macos/Info.plist').open('rb') as f:
 if any(v != version for v in versions):
     raise SystemExit(f'Version mismatch: expected {version}, found {versions}')
 PY
-assets=("$artifact" "$artifact.sha256")
-if [[ $target == *apple-darwin ]]; then assets+=("${artifact%.zip}.dmg" "${artifact%.zip}.dmg.sha256"); fi
+assets=("$artifact" "$artifact.sha256" "$friendly" "$friendly.sha256")
+if [[ $target == *apple-darwin ]]; then assets+=("${artifact%.zip}.dmg" "${artifact%.zip}.dmg.sha256" "${friendly%.zip}.dmg" "${friendly%.zip}.dmg.sha256"); fi
 if [[ ! -d "$cache/dist" ]]; then
   # Linux packages retain the server alongside the desktop executable.
   if [[ $target == *linux* ]]; then
@@ -76,6 +76,10 @@ if [[ ! -d "$cache/dist" ]]; then
   mv "$cache/.stage-$$" "$cache/dist"
 fi
 for asset in "${assets[@]}"; do [[ -s "$cache/dist/$asset" ]] || die "Missing or empty cached artifact: $asset (remove $cache/dist to rebuild)"; done
+cmp -s "$cache/dist/$artifact" "$cache/dist/$friendly" || die "Friendly artifact differs from update artifact"
+if [[ $target == *apple-darwin ]]; then
+  cmp -s "$cache/dist/${artifact%.zip}.dmg" "$cache/dist/${friendly%.zip}.dmg" || die "Friendly disk image differs from original"
+fi
 python3 - "$cache/dist" "${assets[@]}" <<'PY'
 import hashlib, pathlib, sys
 p = pathlib.Path(sys.argv[1])
@@ -125,7 +129,7 @@ release_id=$(lookup_release) || die 'Cannot identify release'
 if [[ -z $release_id ]]; then
   refs=$(git ls-remote --tags origin "refs/tags/$tag" "refs/tags/$tag^{}") || die 'Cannot inspect remote tag'
   [[ -z $refs ]] || die "Tag $tag exists without a release"
-  gh release create "$tag" --repo "$repo" --target "$commit" --title "RushDino Desktop $1" --notes "Desktop builds for $1." --draft --latest=false
+  gh release create "$tag" --repo "$repo" --target "$commit" --title "RushDino Desktop $1" --notes $'Download RushDino for your computer:\n\n- Mac with Apple silicon: RushDino-Mac-Apple-Silicon.dmg\n- Mac with Intel: RushDino-Mac-Intel.dmg\n- Windows: RushDino-Windows-x64.exe\n- Linux: RushDino-Linux-x64.tar.gz\n\nZIPs are also available for Mac. Compatibility filenames are retained for automatic updates.' --draft --latest=false
   release_id=$(lookup_release) || die 'Cannot identify newly created draft'
   [[ -n $release_id ]] || die 'New draft not found in release list'
 fi

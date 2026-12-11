@@ -148,13 +148,21 @@ pub(super) fn render(
                         div()
                             .text_size(TYPE_SECONDARY)
                             .text_color(rush.text_subtle)
-                            .child(format!("{} · {}", space, item.status)),
+                            .child(format!(
+                                "{} · {}",
+                                space,
+                                crate::views::chat::presence::humanize_tool(&item.status)
+                            )),
                     )
                     .children(item.evidence.iter().map(|evidence| {
                         div()
                             .text_size(TYPE_SECONDARY)
                             .text_color(rush.text_subtle)
-                            .child(format!("{}: {}", evidence.provenance, evidence.content))
+                            .child(format!(
+                                "{}: {}",
+                                crate::views::chat::presence::humanize_tool(&evidence.provenance),
+                                evidence.content
+                            ))
                     }))
                     .when_some(item.reason.clone(), |row, reason| {
                         row.child(div().text_size(TYPE_SECONDARY).child(reason))

@@ -8,6 +8,28 @@ use anyhow::{Context, Result};
 
 const KEYCHAIN_SERVICE: &str = "rushdino-desktop";
 
+/// Keep the service/account identity stable. macOS shows the item's label in access dialogs.
+#[cfg(target_os = "macos")]
+fn apply_display_label(profile_id: &str) {
+    use security_framework::item::{ItemClass, ItemSearchOptions, ItemUpdateOptions, update_item};
+    use security_framework::os::macos::keychain::{SecKeychain, SecPreferencesDomain};
+
+    let Ok(keychain) = SecKeychain::default_for_domain(SecPreferencesDomain::User) else {
+        return;
+    };
+    let mut search = ItemSearchOptions::new();
+    search
+        .keychains(&[keychain])
+        .class(ItemClass::generic_password())
+        .service(KEYCHAIN_SERVICE)
+        .account(profile_id)
+        .label(KEYCHAIN_SERVICE);
+    let mut attributes = ItemUpdateOptions::new();
+    attributes.set_label(crate::macos_app::APP_NAME);
+    // This cosmetic migration is optional. An absent legacy label is the usual case.
+    let _ = update_item(&search, &attributes);
+}
+
 /// File beside `servers.json` where debug builds keep server credentials.
 pub const DEBUG_KEYS_FILE_NAME: &str = "dev-device-keys.json";
 
@@ -34,14 +56,21 @@ impl SecretStore for OsKeychainStore {
             .context("failed to initialize OS keychain entry")?;
         entry
             .set_password(secret_hex)
-            .context("failed to save server credential in OS keychain")
+            .context("failed to save server credential in OS keychain")?;
+        #[cfg(target_os = "macos")]
+        apply_display_label(profile_id);
+        Ok(())
     }
 
     fn load_secret(&self, profile_id: &str) -> Result<Option<String>> {
         let entry = keyring::Entry::new(KEYCHAIN_SERVICE, profile_id)
             .context("failed to initialize OS keychain entry")?;
         match entry.get_password() {
-            Ok(secret) => Ok(Some(secret)),
+            Ok(secret) => {
+                #[cfg(target_os = "macos")]
+                apply_display_label(profile_id);
+                Ok(Some(secret))
+            }
             Err(keyring::Error::NoEntry) => Ok(None),
             Err(err) => Err(err).context("failed to read server credential from OS keychain"),
         }
