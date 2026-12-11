@@ -291,7 +291,22 @@ class WorkflowSecurityAndStructureTests(unittest.TestCase):
             self.assertEqual(release["permissions"], {"contents": "read"})
             self.assertEqual(ci["permissions"], {"contents": "read"})
 
+            # PyYAML 1.1 can parse the key "on" as True.
+            trigger = release.get("on", release.get(True))
+            self.assertEqual(trigger, {"pull_request_target": {"types": ["closed"], "branches": ["main"]}})
+            self.assertNotIn("github.ref_name", release_text)
+            self.assertNotIn("refs/tags/", release_text)
             jobs = release["jobs"]
+            self.assertIn("github.event.pull_request.merged == true", jobs["prepare"]["if"])
+            for name in ("verify", "verify-desktop", "build", "build-desktop"):
+                self.assertIn("needs.prepare.outputs.publish", jobs[name]["if"])
+            for job in jobs.values():
+                for step in job.get("steps", []):
+                    if step.get("uses", "").startswith("actions/checkout@"):
+                        self.assertEqual(step["with"]["ref"], "${{ github.event.pull_request.merge_commit_sha }}")
+                    if step.get("uses", "").startswith("softprops/action-gh-release@"):
+                        self.assertEqual(step["with"]["tag_name"], "${{ needs.prepare.outputs.tag }}")
+                        self.assertEqual(step["with"]["target_commitish"], "${{ github.event.pull_request.merge_commit_sha }}")
             self.assertIn("verify-desktop", jobs)
             self.assertIn("build-desktop", jobs)
             self.assertIn("publish-docker", jobs)
@@ -303,7 +318,7 @@ class WorkflowSecurityAndStructureTests(unittest.TestCase):
             )
             self.assertEqual(
                 set(jobs["publish"]["needs"]),
-                {"build", "build-desktop", "verify", "verify-desktop"},
+                {"prepare", "build", "build-desktop", "verify", "verify-desktop"},
             )
             # The macOS and Linux desktop packages carry the server built for the same release.
             self.assertIn("build", jobs["build-desktop"]["needs"])
@@ -326,7 +341,7 @@ class WorkflowSecurityAndStructureTests(unittest.TestCase):
             # Docker images publish only after the draft release is verified and promoted.
             self.assertEqual(
                 set(jobs["publish-docker"]["needs"]),
-                {"build", "verify", "promote-release"},
+                {"prepare", "build", "verify", "promote-release"},
             )
 
             self.assertIn("desktop", ci["jobs"])

@@ -65,7 +65,7 @@ Follow [AGENTS.md](AGENTS.md). Preview docs locally with `cd docs && MINTLIFY_TE
 
 - [Overview & features](docs/index.md) · [Architecture](docs/architecture.md) · [Operations](docs/features/operations.md)
 - [Railway deployment](deploy/railway/README.md) · [Design rules](DESIGN_RULES.md) · [Known gaps](docs/tech-debt.md)
-- Release tags (`v*`): `./scripts/release.sh patch --latest` (or `--beta`)
+- To release the CLI and desktop app, run `./scripts/release.sh patch --latest` (or `--beta`) from a clean checkout of the code to ship. The command opens a release PR into `main`. Merging that PR builds and publishes the release. For the Railway server, use the [numbered Docker Hub release command](deploy/railway/README.md#7-publish-and-deploy-the-official-docker-hub-image).
 - macOS installer from this checkout: `./scripts/build-mac-installer.sh` writes `dist/RushDino-<version>-<arch>.dmg`; set `APPLE_SIGNING_IDENTITY` and `APPLE_NOTARY_PROFILE` to sign and notarize it (otherwise ad-hoc: other Macs open it through Privacy & Security › Open Anyway)
 
 ## License

@@ -13,7 +13,7 @@ If the deploy log prints `Serve is not enabled on your tailnet. To enable, visit
 
 Choose one source:
 
-- **Image (recommended, deploys in seconds):** a Docker Image service with `ghcr.io/kienhaminh/rushdino-server:dev` (built from `dev` for `linux/amd64` and `linux/arm64`; release tags follow once a release ships the image).
+- **Image (recommended, deploys in seconds):** a Docker Image service with a numbered tag such as `haminhkien98/dinobot:0.1.4` for `linux/amd64`. GitHub releases also publish multi-arch images to GHCR.
 - **Repository:** a service connected to this repository; `deploy/railway/railway.toml` builds `deploy/railway/Dockerfile` (about five minutes per deploy).
 
 Then in the service settings:
@@ -58,7 +58,7 @@ Bot shells run under Linux Landlock, which keeps the runtime home's credentials,
 
 ## 5. Railway template
 
-To publish a one-click template from the dashboard, use the settings above: source image `ghcr.io/kienhaminh/rushdino-server:dev`, a volume at `/data`, public networking off, and the variables `TS_AUTHKEY` (asked from the person deploying), `TS_HOSTNAME` (default `rushdino`) and `RUSHDINO_SETUP_CODE` = `${{secret(32, "abcdefghijklmnopqrstuvwxyz234567")}}` (a random one-time connect token).
+To publish a one-click template from the dashboard, use the settings above: source image `haminhkien98/dinobot:0.1.4`, a volume at `/data`, public networking off, and the variables `TS_AUTHKEY` (asked from the person deploying), `TS_HOSTNAME` (default `rushdino`) and `RUSHDINO_SETUP_CODE` = `${{secret(32, "abcdefghijklmnopqrstuvwxyz234567")}}` (a random one-time connect token).
 
 ## 6. Local Docker
 
@@ -70,18 +70,26 @@ docker run --rm --name rushdino-dev \
   -e TAILSCALE_ENABLED=false \
   -e RUSHDINO_HOST=0.0.0.0 \
   -v rushdino-dev-data:/data \
-  ghcr.io/kienhaminh/rushdino-server:dev
+  ghcr.io/kienhaminh/rushdino-server:latest
 docker exec rushdino-dev rushdino connect-code --url http://127.0.0.1:28847
 ```
 
-## 7. Publish the official Docker Hub image
+## 7. Publish and deploy the official Docker Hub image
 
-Run this from the repository root with Git, Python 3, and Docker Buildx installed. Start Docker and sign in to Docker Hub with write access to `haminhkien98/dinobot`.
+Choose an unused numeric image version. For example, to release the version after `0.1.4`, run this from the repository root:
 
 ```bash
-./scripts/publish-server.sh
+./scripts/publish-server.sh 0.1.5
 ```
 
-The script fetches `origin/dev` and builds its committed source locally for `linux/amd64`. It boots the image with a disposable volume, checks `/healthz`, restarts the container, and checks that the server reopened the same SQLite file. After those checks pass, it pushes a `git-<commit>` tag, promotes that image digest to `latest`, and verifies the published tag. Use `./scripts/publish-server.sh --no-push` to run the build and smoke test locally.
+The command needs Git, Python 3, curl, Docker Buildx with push access to `haminhkien98/dinobot`, and a Railway CLI session with write access to the `rushdino-server` production project. To check which project the CLI can reach, run:
 
-The production Railway service tracks `haminhkien98/dinobot:latest` with **Auto Updates → As soon as ready**. Railway pulls the image when it detects the new digest.
+```bash
+railway status --project 592c0fc2-49f1-4ba9-ad45-e95158cc3bfd --environment 6122bd12-5e5e-4923-a3c5-9cd8cdf3ab50
+```
+
+The script builds the committed source from `origin/dev` for `linux/amd64`. It boots the image with a disposable volume, checks `/healthz`, restarts the container and checks that it reopened the same SQLite file. To run only these local checks, use `./scripts/publish-server.sh --no-push`.
+
+After the checks pass, the script publishes the numbered tag and compares its registry manifest with the tested image. It then sets the production service’s **Source Image** to that tag, for example `haminhkien98/dinobot:0.1.5`. That change triggers a Railway deployment. Keep Railway image auto-updates disabled so the release command selects each production version.
+
+If the Railway step fails after publication, the numbered image stays on Docker Hub. Retry with the same version and identical image, or select that published tag in **Settings → Source** and deploy the change. To roll back, select the previous published version there. Publish each version from one machine at a time.
