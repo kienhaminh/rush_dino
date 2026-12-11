@@ -35,8 +35,8 @@ use crate::shell::page_sidebar::{
 use crate::shell::{WINDOW_HEADER_HEIGHT, window_drag};
 use crate::state::{AppState, NavSection};
 use crate::theme::{
-    ActiveRushTheme as _, EmbeddedField, PAGE_SIDEBAR_WIDTH, RADIUS_SM, RushTheme, TYPE_BODY,
-    TYPE_MICRO, TYPE_SECONDARY, embedded_search,
+    ActiveRushTheme as _, EmbeddedField, PAGE_SIDEBAR_WIDTH, RADIUS_SM, RushTheme, TYPE_MICRO,
+    TYPE_SECONDARY, embedded_search,
 };
 
 /// Inspector width (mock `.br-ins`).
@@ -330,11 +330,8 @@ impl BrainView {
         let mut lead: Vec<AnyElement> = Vec::new();
         let inset = if self.collapsed {
             lead.push(
-                div()
+                crate::theme::toolbar_title(div())
                     .flex_shrink_0()
-                    .text_size(TYPE_BODY)
-                    .line_height(px(20.0))
-                    .font_weight(FontWeight::MEDIUM)
                     .text_color(rush.text)
                     .child(title)
                     .into_any_element(),
@@ -350,14 +347,14 @@ impl BrainView {
             }
             notch_width_for(self.notch_buttons(), window.is_fullscreen()) + px(NOTCH_TITLE_GAP)
         } else {
-            px(parts::LIST_PAD_X)
+            crate::theme::page_content_padding(window)
         };
         lead.extend(leading);
         h_flex()
             .h(WINDOW_HEADER_HEIGHT)
             .flex_shrink_0()
             .pl(inset)
-            .pr(px(parts::LIST_PAD_X))
+            .pr(crate::theme::page_content_padding(window))
             .gap_3()
             .items_center()
             .children(lead)

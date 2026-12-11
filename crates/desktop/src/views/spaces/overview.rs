@@ -1,6 +1,7 @@
 use super::*;
 use crate::models::spaces::{SpaceTree, TreeEntry, ago};
 use crate::theme::TYPE_HEADLINE;
+use gpui_component::tooltip::Tooltip;
 
 const RECENT_LIMIT: usize = 6;
 
@@ -111,7 +112,6 @@ impl SpacesView {
         rush: RushTheme,
         cx: &Context<Self>,
     ) -> AnyElement {
-        let mut preview = Vec::new();
         let status = match tree {
             Some(Load::Ready(tree)) => {
                 let count = tree
@@ -119,18 +119,6 @@ impl SpacesView {
                     .iter()
                     .filter(|entry| !entry.is_folder())
                     .count();
-                let direct = || {
-                    tree.entries
-                        .iter()
-                        .filter(|entry| entry.parent().is_empty())
-                };
-                preview.extend(
-                    direct()
-                        .filter(|entry| entry.is_folder())
-                        .chain(direct().filter(|entry| !entry.is_folder()))
-                        .take(3)
-                        .map(TreeEntry::name),
-                );
                 if tree.truncated {
                     format!("{count} files listed")
                 } else if count == 1 {
@@ -147,7 +135,7 @@ impl SpacesView {
             _ => "Loading files…".to_owned(),
         };
         let id = space.id.clone();
-        v_flex()
+        h_flex()
             .id(SharedString::from(format!("overview-folder-{id}")))
             .tab_index(0)
             .border_1()
@@ -158,31 +146,25 @@ impl SpacesView {
             .max_w(px(310.0))
             .min_w_0()
             .p_4()
-            .gap_3()
+            .items_center()
+            .gap_2()
             .rounded(RADIUS_LG)
             .bg(rush.item)
             .cursor_pointer()
             .hover(|s| s.bg(rush.item_raised))
             .on_click(cx.listener(move |this, _, _, cx| this.open_space(&id, cx)))
+            .when(!space.managed, |tile| {
+                let path = tilde(&space.path);
+                tile.tooltip(move |window, cx| Tooltip::new(path.clone()).build(window, cx))
+            })
             .child(
-                h_flex()
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        Icon::new(KitIcon::Folder)
-                            .size(px(22.0))
-                            .text_color(rush.icon),
-                    )
-                    .child(
-                        div()
-                            .ml_auto()
-                            .text_size(TYPE_MICRO)
-                            .text_color(rush.text_muted)
-                            .child(status),
-                    ),
+                Icon::new(KitIcon::Folder)
+                    .size(px(18.0))
+                    .text_color(rush.icon),
             )
             .child(
                 v_flex()
+                    .flex_1()
                     .min_w_0()
                     .gap_0p5()
                     .child(
@@ -192,25 +174,12 @@ impl SpacesView {
                             .text_size(TYPE_HEADLINE)
                             .child(space.name.clone()),
                     )
-                    .when(!preview.is_empty(), |tile| {
-                        tile.child(
-                            div()
-                                .truncate()
-                                .text_size(TYPE_SECONDARY)
-                                .text_color(rush.text_muted)
-                                .child(preview.join(" · ")),
-                        )
-                    })
-                    .when(!space.managed, |tile| {
-                        tile.child(
-                            div()
-                                .truncate()
-                                .font_family(MONO_FONT_FAMILY)
-                                .text_size(TYPE_MICRO)
-                                .text_color(rush.text_subtle)
-                                .child(tilde(&space.path)),
-                        )
-                    }),
+                    .child(
+                        div()
+                            .text_size(TYPE_MICRO)
+                            .text_color(rush.text_muted)
+                            .child(status),
+                    ),
             )
             .into_any_element()
     }

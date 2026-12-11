@@ -878,9 +878,6 @@ pub fn sync_system_appearance(window: Option<&mut Window>, cx: &mut App) {
 // a `crate::ui` module once one exists.
 // ---------------------------------------------------------------------------
 
-/// Height of list and palette rows.
-pub const LIST_ROW_HEIGHT: Pixels = px(40.0);
-
 /// Outer content inset on each side of the work area, below any fixed toolbar.
 pub fn page_content_padding(window: &Window) -> Pixels {
     if window.viewport_size().width < px(1100.0) {
@@ -913,6 +910,9 @@ pub fn section_heading<T: Styled>(element: T) -> T {
         .line_height(px(18.0))
         .font_weight(gpui::FontWeight::MEDIUM)
 }
+
+/// Height of list and palette rows.
+pub const LIST_ROW_HEIGHT: Pixels = px(40.0);
 
 /// A custom input frame. Reserve its edge at rest and paint it when the editor has focus.
 #[derive(IntoElement)]
@@ -1121,9 +1121,7 @@ pub fn action_icon(
 
 /// Section label above a grouped list: Secondary 13/18, `textSubtle`, sentence case.
 pub fn section_label(text: impl Into<SharedString>, rush: &RushTheme) -> Div {
-    div()
-        .text_size(TYPE_SECONDARY)
-        .line_height(px(18.0))
+    section_heading(div())
         .text_color(rush.text_subtle)
         .child(text.into())
 }

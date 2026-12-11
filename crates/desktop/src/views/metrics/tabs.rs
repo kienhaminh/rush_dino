@@ -14,9 +14,11 @@ use gpui_component::{
     Disableable, IconName, Sizable as _, h_flex,
     menu::{DropdownMenu as _, PopupMenuItem},
     spinner::Spinner,
+    tab::{Tab, TabBar},
     tooltip::Tooltip,
     v_flex,
 };
+use gpui_kit_assets::IconName as KitIcon;
 
 use super::analysis::{
     BREAKDOWN_EMPTY, BREAKDOWN_ZERO, BottlenecksResponse, CACHE_INTRO, CACHE_TRUNCATED,
@@ -40,7 +42,9 @@ use super::tools::{
 };
 use super::{MetricsPanel, grid, heading, legend, muted, series_color, x_axis};
 use crate::client::ApiClient;
-use crate::theme::{RADIUS_XS, RushTheme, TYPE_MICRO, secondary_button, segmented};
+use crate::theme::{
+    RADIUS_XS, RushTheme, TYPE_MICRO, action_icon, secondary_button, section_heading, segmented,
+};
 
 const BAR_HEIGHT: f32 = 180.0;
 const AXIS_W: f32 = 44.0;
@@ -302,21 +306,17 @@ impl MetricsPanel {
         cx.notify();
     }
 
-    pub(super) fn tab_bar(
-        &self,
-        tab: MetricsTab,
-        rush: &RushTheme,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let entity = cx.entity();
-        segmented(
-            "metrics-tab",
-            &MetricsTab::ALL.map(|t| (t, t.label())),
-            tab,
-            rush,
-            move |next, _, cx| entity.update(cx, |p, cx| p.set_tab(next, cx)),
-        )
-        .into_any_element()
+    pub(super) fn tab_bar(&self, tab: MetricsTab, cx: &mut Context<Self>) -> TabBar {
+        let tabs = MetricsTab::ALL;
+        TabBar::new("metrics-tabs")
+            .underline()
+            .children(tabs.map(|item| Tab::new().label(item.label())))
+            .selected_index(
+                tabs.iter()
+                    .position(|item| *item == tab)
+                    .unwrap_or_default(),
+            )
+            .on_click(cx.listener(|this, &index, _, cx| this.set_tab(MetricsTab::ALL[index], cx)))
     }
 
     pub(super) fn render_tab(
@@ -1303,63 +1303,68 @@ impl MetricsPanel {
             return s;
         }
         let data = self.tabs.bottlenecks.data.clone().unwrap_or_default();
+        let sections = data.sections();
+        let empty = sections.iter().all(|section| section.rows.is_empty());
         v_flex()
             .gap_6()
-            .children(data.sections().into_iter().map(|s| {
-                v_flex()
-                    .gap_1()
-                    .child(heading(s.title, rush))
-                    .when_some(s.note, |this, n| this.child(muted(n, rush)))
-                    .when(s.rows.is_empty(), |this| {
-                        this.child(
-                            div()
-                                .py_2()
-                                .border_t_1()
-                                .border_color(rush.hair)
-                                .child(muted(NOTHING_RANKED, rush)),
-                        )
-                    })
-                    .children(s.rows.into_iter().enumerate().map(|(i, (title, detail))| {
-                        let trace = s.traces.get(i).cloned().flatten();
-                        h_flex()
-                            .py_2()
-                            .gap_2()
-                            .border_t_1()
-                            .border_color(rush.hair)
-                            .child(
-                                v_flex()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .child(
-                                        div()
-                                            .text_size(TYPE_MICRO)
-                                            .text_color(rush.text)
-                                            .child(title),
-                                    )
-                                    .child(muted(detail, rush)),
-                            )
-                            .when_some(trace, |this, id| {
-                                let app_state = self.app_state.clone();
-                                this.child(
-                                    secondary_button(SharedString::from(format!(
-                                        "metrics-loop-trace-{i}"
-                                    )))
-                                    .small()
-                                    .label("Open trace")
-                                    .on_click(
-                                        move |_, window, cx| {
-                                            crate::views::chat::dev::open_trace(
-                                                app_state.clone(),
-                                                id.clone(),
-                                                window,
-                                                cx,
-                                            )
-                                        },
-                                    ),
-                                )
+            .when(empty, |this| this.child(muted(NOTHING_RANKED, rush)))
+            .children(
+                sections
+                    .into_iter()
+                    .filter(|s| !s.rows.is_empty() || s.note.is_some())
+                    .map(|s| {
+                        v_flex()
+                            .gap_1()
+                            .child(heading(s.title, rush))
+                            .when_some(s.note, |this, n| this.child(muted(n, rush)))
+                            .when(!empty && s.rows.is_empty(), |this| {
+                                this.child(muted(NOTHING_RANKED, rush))
                             })
-                    }))
-            }))
+                            .children(s.rows.into_iter().enumerate().map(|(i, (title, detail))| {
+                                let trace = s.traces.get(i).cloned().flatten();
+                                h_flex()
+                                    .py_2()
+                                    .gap_2()
+                                    .items_center()
+                                    .border_t_1()
+                                    .border_color(rush.hair)
+                                    .child(
+                                        v_flex()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .child(
+                                                section_heading(div())
+                                                    .text_color(rush.text)
+                                                    .child(title),
+                                            )
+                                            .child(muted(detail, rush)),
+                                    )
+                                    .when_some(trace, |this, id| {
+                                        let app_state = self.app_state.clone();
+                                        this.child(
+                                            action_icon(
+                                                SharedString::from(format!(
+                                                    "metrics-trace-{}-{i}",
+                                                    s.title
+                                                )),
+                                                KitIcon::Search,
+                                                "Open trace",
+                                            )
+                                            .on_click(
+                                                move |_, window, cx| {
+                                                    crate::views::chat::dev::open_trace(
+                                                        app_state.clone(),
+                                                        id.clone(),
+                                                        window,
+                                                        cx,
+                                                    )
+                                                },
+                                            ),
+                                        )
+                                    })
+                            }))
+                    }),
+            )
             .into_any_element()
     }
 }

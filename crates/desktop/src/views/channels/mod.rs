@@ -74,7 +74,6 @@ use self::model::{
 /// The list refreshes every 5 s and the chosen chat's review every 4 s, as the page always has.
 const LIST_REFRESH: Duration = Duration::from_secs(5);
 const DETAIL_REFRESH: Duration = Duration::from_secs(4);
-const PAGE_PAD_X: f32 = 24.0;
 /// The chosen chat's column (mock `.ch-rc`).
 const CENTRE_MAX_WIDTH: f32 = 620.0;
 /// The bots, people and notes panel (mock `.ins`).
@@ -943,10 +942,7 @@ impl ChannelsView {
             .gap_2()
             .items_center()
             .child(
-                div()
-                    .text_size(TYPE_BODY)
-                    .line_height(px(20.0))
-                    .font_weight(FontWeight::MEDIUM)
+                crate::theme::toolbar_title(div())
                     .text_color(rush.text)
                     .child("Channels"),
             )
@@ -987,6 +983,7 @@ impl ChannelsView {
     fn render_header(
         &self,
         channel: &Channel,
+        padding: gpui::Pixels,
         rush: &RushTheme,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -1025,12 +1022,10 @@ impl ChannelsView {
                         })
                 }
             });
-        window_drag(h_flex().id("channel-header"))
+        let heading = h_flex()
             .w_full()
-            .h(px(HEADER_HEIGHT))
-            .flex_shrink_0()
-            .pl(px(PAGE_PAD_X))
-            .pr_5()
+            .max_w(px(CENTRE_MAX_WIDTH))
+            .mx_auto()
             .gap_3()
             .items_center()
             .child(
@@ -1039,11 +1034,8 @@ impl ChannelsView {
                     .min_w_0()
                     .gap_0p5()
                     .child(
-                        div()
+                        crate::theme::toolbar_title(div())
                             .truncate()
-                            .text_size(TYPE_BODY)
-                            .line_height(px(20.0))
-                            .font_weight(FontWeight::MEDIUM)
                             .text_color(rush.text)
                             .child(channel.display_title()),
                     )
@@ -1053,14 +1045,26 @@ impl ChannelsView {
                         rush.text_subtle,
                     )),
             )
-            .child(state_menu)
+            .child(state_menu);
+        window_drag(h_flex().id("channel-header"))
+            .w_full()
+            .h(px(HEADER_HEIGHT))
+            .flex_shrink_0()
+            .px(padding)
+            .items_center()
+            .child(heading)
             .into_any_element()
     }
 
-    fn render_summary(&self, channel: &Channel, rush: &RushTheme) -> Option<AnyElement> {
+    fn render_summary(
+        &self,
+        channel: &Channel,
+        padding: gpui::Pixels,
+        rush: &RushTheme,
+    ) -> Option<AnyElement> {
         let summary = channel.summary.trim();
-        (!summary.is_empty()).then(|| {
-            centre_section(
+        (channel.state != ChannelState::Pending && !summary.is_empty()).then(|| {
+            let section = centre_section(
                 "What it’s about",
                 None,
                 div()
@@ -1074,7 +1078,27 @@ impl ChannelsView {
                     // Written by the lead from outside text: plain, never markup.
                     .child(summary.to_owned()),
                 rush,
-            )
+            );
+            div()
+                .id(SharedString::from(format!(
+                    "channel-summary-{}",
+                    channel.id
+                )))
+                .w_full()
+                .h_auto()
+                .flex_shrink_0()
+                .max_h(gpui::relative(0.4))
+                .overflow_y_scrollbar()
+                .child(
+                    div().w_full().px(padding).pt(padding).child(
+                        div()
+                            .w_full()
+                            .max_w(px(CENTRE_MAX_WIDTH))
+                            .mx_auto()
+                            .child(section),
+                    ),
+                )
+                .into_any_element()
         })
     }
 
@@ -1254,12 +1278,12 @@ impl ChannelsView {
         )
     }
 
-    /// The chosen chat's sections in reading order. A pending chat leads with the messages
-    /// that wait on the operator; the others with what the chat is about.
+    /// The channel overview stays above the scrolling review. Pending chats lead with held messages.
     fn render_centre(
         &self,
         channel: &Channel,
         stacked: bool,
+        padding: gpui::Pixels,
         rush: &RushTheme,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -1276,7 +1300,6 @@ impl ChannelsView {
                 sections.extend(self.render_work(detail, rush, cx));
             }
             Some(detail) => {
-                sections.extend(self.render_summary(channel, rush));
                 sections.extend(self.render_activity(detail, true, rush, cx));
                 sections.extend(self.render_work(detail, rush, cx));
             }
@@ -1288,7 +1311,8 @@ impl ChannelsView {
             .flex_1()
             .min_w_0()
             .h_full()
-            .child(self.render_header(channel, rush, cx))
+            .child(self.render_header(channel, padding, rush, cx))
+            .children(self.render_summary(channel, padding, rush))
             .child(
                 div()
                     .id("channel-detail")
@@ -1298,7 +1322,7 @@ impl ChannelsView {
                     .overflow_y_scroll()
                     .track_scroll(&self.detail_scroll)
                     .child(
-                        div().w_full().px(px(PAGE_PAD_X)).pt_1().pb_6().child(
+                        div().w_full().p(padding).child(
                             v_flex()
                                 .w_full()
                                 .max_w(px(CENTRE_MAX_WIDTH))
@@ -1429,21 +1453,18 @@ impl ChannelsView {
             .border_color(rush.hair)
             .overflow_y_scroll()
             .track_scroll(&self.panel_scroll)
-            .child(
-                v_flex()
-                    .w_full()
-                    .px_4()
-                    .pt_5()
-                    .pb_6()
-                    .gap_5()
-                    .children(sections),
-            )
+            .child(v_flex().w_full().p_4().gap_5().children(sections))
             .vertical_scrollbar(&self.panel_scroll)
             .into_any_element()
     }
 
     /// The work area when there is no chat to show: loading, an error, or no chats yet.
-    fn render_status(&self, rush: &RushTheme, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn render_status(
+        &self,
+        padding: gpui::Pixels,
+        rush: &RushTheme,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let ready = self.app_state.read(cx).server_status.is_ready();
         let body = match &self.channels {
             None => loading_line(
@@ -1496,7 +1517,7 @@ impl ChannelsView {
                         .h(WINDOW_HEADER_HEIGHT)
                         .flex_shrink_0(),
                 )
-                .child(div().px(px(PAGE_PAD_X)).child(body))
+                .child(div().p(padding).child(body))
                 .into_any_element(),
         )
     }
@@ -1673,12 +1694,13 @@ impl Render for ChannelsView {
             window,
             cx,
         );
+        let padding = crate::theme::page_content_padding(window);
         let stacked = f32::from(window.viewport_size().width) < PANEL_DOCK_MIN;
-        let content = match (self.render_status(&rush, cx), selected) {
+        let content = match (self.render_status(padding, &rush, cx), selected) {
             (Some(status), _) => status,
             (None, Some(channel)) => h_flex()
                 .size_full()
-                .child(self.render_centre(&channel, stacked, &rush, cx))
+                .child(self.render_centre(&channel, stacked, padding, &rush, cx))
                 .when(!stacked, |this| {
                     this.child(self.render_panel(&channel, &rush, cx))
                 })

@@ -96,7 +96,7 @@ Why: a stranger in a group can talk to the bots but must never be able to promot
 
 The operator reviews a channel without reading its transcript. Messages are still stored for dedupe, the outbox, retries and reply threading.
 
-- **Headline and summary.** Each channel carries the lead's headline and summary and the time it last wrote them. A channel the lead has not summarised has neither.
+- **Headline and summary.** Each channel carries the lead's headline and summary and the time it last wrote them. On a reviewed channel, “What it’s about” sits below the channel title and stays visible while the operator scrolls through bot activity. A channel the lead has not summarised has neither.
 - **Held messages.** Each channel counts its held incoming messages; a pending channel shows them ("N new messages") so the operator can judge a stranger before activating.
 - **What the bots did.** An activity list, newest first, assembled from stored events with no model call: replies and posts sent or failed in the chat, asks and answers between bots for this chat (inbox messages rooted at its conversation), and board tasks started from it. Each row is a bot, one server-written sentence and a time. A failure adds a short fixed label (for example "Too many requests"), never the raw error. Message text is never part of a sentence; a task title is returned as its own field.
 - **Started from this chat.** Board tasks whose origin is this channel (with assignee and status), plus what needs the operator. A task's origin is set when it is created during that channel's turn and never from a request.

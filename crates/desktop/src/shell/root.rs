@@ -217,22 +217,23 @@ impl Render for RootShell {
                         // Flush work area. A page with a sidebar leaves it unpainted so the
                         // sidebar shows the frame, and paints `canvas` on its own content.
                         v_flex()
+                            .relative()
                             .flex_1()
                             .min_w_0()
                             .h_full()
-                            .when(show_connect || !has_page_sidebar(active_section), |this| {
-                                this.bg(rush.canvas)
-                                    .rounded_tl(crate::theme::RADIUS_WORK)
-                                    .rounded_bl(crate::theme::RADIUS_WORK)
-                                    .when(!is_unconfigured, |panel| {
-                                        panel.shadow(rush.shadow_panel())
-                                    })
-                            })
+                            .when(is_unconfigured, |page| page.bg(rush.canvas))
+                            .when(
+                                !is_unconfigured
+                                    && (show_connect || !has_page_sidebar(active_section)),
+                                |page| rush.work_panel(page),
+                            )
                             .child(
                                 div()
                                     .flex_1()
                                     .min_h_0()
                                     .w_full()
+                                    // A collapsed page clips its own content, leaving the
+                                    // panel shadow free to extend across the rail.
                                     .when(show_connect || !sidebar_collapsed, |page| {
                                         page.overflow_hidden()
                                     })
@@ -244,17 +245,25 @@ impl Render for RootShell {
             // The status card floats over the bottom-left of the work area.
             .relative()
             .children(status_banner)
-            .when(cx.has_global::<TrafficLightsGuide>(), |this| {
-                this.relative().child(
-                    div()
-                        .absolute()
-                        .left(TRAFFIC_LIGHTS_ORIGIN.x)
-                        .top(TRAFFIC_LIGHTS_ORIGIN.y)
-                        .w(TRAFFIC_LIGHTS_REACH - TRAFFIC_LIGHTS_ORIGIN.x)
-                        .h(px(14.0))
-                        .rounded(px(7.0))
-                        .bg(gpui::red().opacity(0.45)),
-                )
-            })
+            .when_some(
+                cx.try_global::<TrafficLightsGuide>()
+                    .filter(|_| !window.is_fullscreen()),
+                |this, lights| {
+                    this.relative().child(
+                        h_flex()
+                            .absolute()
+                            .left(TRAFFIC_LIGHTS_ORIGIN.x)
+                            .top(TRAFFIC_LIGHTS_ORIGIN.y)
+                            .w(TRAFFIC_LIGHTS_REACH - TRAFFIC_LIGHTS_ORIGIN.x)
+                            .h(px(14.0))
+                            .justify_between()
+                            .children(
+                                lights
+                                    .0
+                                    .map(|color| div().size(px(14.0)).rounded_full().bg(color)),
+                            ),
+                    )
+                },
+            )
     }
 }
