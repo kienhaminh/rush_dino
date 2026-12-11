@@ -91,6 +91,7 @@ pub struct ServerConnectView {
     /// A used connect code is cleared at the next render (clearing needs the window).
     clear_code: bool,
     poll_task: Option<Task<()>>,
+    code_attempt: Option<(String, Option<String>, ed25519_dalek::SigningKey)>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -204,6 +205,7 @@ impl ServerConnectView {
             tailnet_available: discovery::tailscale_installed(),
             clear_code: false,
             poll_task: None,
+            code_attempt: None,
             _subscriptions: vec![code_sub, url_sub, device_sub, state_sub],
         }
     }
@@ -257,15 +259,36 @@ impl ServerConnectView {
 
         let runtime = self.app_state.read(cx).runtime().clone();
         if let Some(code) = code {
+            let key = if let Some((url, pin, key)) = &self.code_attempt
+                && url == &base_url
+                && pin == &code.cert_sha256
+            {
+                key.clone()
+            } else {
+                match self
+                    .app_state
+                    .read(cx)
+                    .saved_device_key(&base_url, code.cert_sha256.as_deref())
+                {
+                    Ok(key) => key.unwrap_or_else(crate::client::credential::new_device_key),
+                    Err(error) => {
+                        self.phase = PairPhase::Error(error);
+                        cx.notify();
+                        return;
+                    }
+                }
+            };
+            self.code_attempt = Some((base_url.clone(), code.cert_sha256.clone(), key.clone()));
             cx.spawn(async move |this, cx| {
                 let (tx, rx) = tokio::sync::oneshot::channel();
                 let url = base_url.clone();
                 runtime.spawn(async move {
-                    let res = pairing::connect_with_code(
+                    let res = pairing::connect_with_device_key(
                         &url,
                         &code.token,
                         code.cert_sha256.as_deref(),
                         &device_name,
+                        key,
                     )
                     .await;
                     let _ = tx.send(res);
@@ -277,6 +300,7 @@ impl ServerConnectView {
                     view.phase = match result {
                         Ok(connected) => match view.save_server(connected, base_url, cx) {
                             Ok(()) => {
+                                view.code_attempt = None;
                                 view.clear_code = true;
                                 PairPhase::Idle
                             }
@@ -489,6 +513,8 @@ impl Render for ServerConnectView {
         let local_busy = false;
         let active_from_env = state.active_server.as_ref().is_some_and(|s| s.from_env);
         let local_error = state.last_error.clone();
+        #[cfg(target_os = "macos")]
+        let local_folder = state.local_data_folder.clone();
 
         #[cfg(feature = "visual-snapshot")]
         let snapshot_waiting = snapshot::current_waiting();
@@ -509,6 +535,8 @@ impl Render for ServerConnectView {
             self.app_state.clone(),
             local_available,
             local_busy,
+            #[cfg(target_os = "macos")]
+            local_folder.as_deref(),
             local_error.as_deref(),
             &rush,
         );
@@ -1052,14 +1080,26 @@ fn render_local_group(
     app_state: Entity<AppState>,
     local_available: bool,
     local_busy: bool,
+    #[cfg(target_os = "macos")] folder: Option<&std::path::Path>,
     error: Option<&str>,
     rush: &RushTheme,
 ) -> gpui::Div {
     #[cfg(target_os = "macos")]
     let subtitle = if local_available {
-        "A server is running on this computer. Connect to it?"
+        match folder {
+            Some(folder) => format!(
+                "A server is running on this computer. Local data folder: {}",
+                folder.display()
+            ),
+            None => "A server is running on this computer. Connect to it?".to_owned(),
+        }
+    } else if let Some(folder) = folder {
+        format!(
+            "Found the data folder at {}. Waiting for the local server. Run rushdino start to bring it online.",
+            folder.display()
+        )
     } else {
-        "Install the RushDino CLI and run rushdino start, or use rushdino start --foreground to see logs."
+        "Install the RushDino CLI and run rushdino start, or use rushdino start --foreground to see logs.".to_owned()
     };
     #[cfg(not(target_os = "macos"))]
     let subtitle = if local_available {

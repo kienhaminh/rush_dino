@@ -7,6 +7,7 @@ mod move_data;
 mod providers;
 #[cfg(feature = "visual-snapshot")]
 pub mod snapshot;
+mod subscription_oauth;
 pub(crate) mod usage;
 
 #[cfg(test)]
@@ -124,6 +125,9 @@ pub struct SettingsView {
     pub(crate) desktop_update_checked: bool,
     pub(crate) desktop_update_feedback: Option<(String, bool)>,
 
+    // General -> CLI executables on the desktop machine, independent of the server.
+    pub(crate) desktop_clis: Vec<general::DesktopCli>,
+
     // Providers -> Auto-detected CLIs (`None` until the first load)
     pub(crate) cli_providers: Option<Result<Vec<CliProviderStatus>, String>>,
     pub(crate) cli_providers_loading: bool,
@@ -140,6 +144,8 @@ pub struct SettingsView {
     // Providers -> OpenRouter OAuth
     pub(crate) oauth_session: Option<OAuthSessionState>,
     pub(crate) oauth_busy: bool,
+    pub(crate) subscription_sign_in: Option<subscription_oauth::SubscriptionSignIn>,
+    pub(crate) subscription_sign_in_busy: bool,
     oauth_task: Option<gpui::Task<()>>,
     oauth_cancel_tx: Option<tokio::sync::oneshot::Sender<()>>,
 
@@ -243,6 +249,7 @@ impl SettingsView {
             desktop_update_downloading: false,
             desktop_update_checked: false,
             desktop_update_feedback: None,
+            desktop_clis: general::detect_desktop_clis(),
             cli_providers: None,
             cli_providers_loading: false,
             cli_providers_feedback: None,
@@ -252,6 +259,8 @@ impl SettingsView {
             credentials_feedback: None,
             oauth_session: None,
             oauth_busy: false,
+            subscription_sign_in: None,
+            subscription_sign_in_busy: false,
             cli_setup: None,
             oauth_task: None,
             oauth_cancel_tx: None,
@@ -534,6 +543,8 @@ impl SettingsView {
         self.credentials_feedback = None;
         self.oauth_session = None;
         self.oauth_busy = false;
+        self.subscription_sign_in = None;
+        self.subscription_sign_in_busy = false;
     }
 
     pub(crate) fn reload_all(&mut self, cx: &mut Context<Self>) {
@@ -542,7 +553,8 @@ impl SettingsView {
         };
         let conn_gen = self.last_connection_generation;
         self.loading_data = true;
-        self.cli_providers_loading = true;
+        let remote = self.app_state.read(cx).server_is_remote();
+        self.cli_providers_loading = !remote;
         self.refresh_connectors(cx);
         if devices::devices_visible(self.app_state.read(cx)) {
             self.refresh_devices(cx);
@@ -585,6 +597,9 @@ impl SettingsView {
             },
         );
 
+        if remote {
+            return;
+        }
         self.spawn_api(
             cx,
             async move { api.get_cli_providers().await },
@@ -1018,12 +1033,15 @@ impl Render for SettingsView {
                         match kind {
                             SettingsSectionKind::Connectors => this.refresh_connectors(cx),
                             SettingsSectionKind::Devices => this.refresh_devices(cx),
+                            SettingsSectionKind::General => {
+                                this.desktop_clis = general::detect_desktop_clis();
+                            }
                             _ => {}
                         }
                         this.app_state.update(cx, |s, cx| {
                             s.navigate_settings(kind, cx);
                             match kind {
-                                SettingsSectionKind::General => s.refresh_capabilities(cx),
+                                SettingsSectionKind::General => {}
                                 SettingsSectionKind::Providers => s.refresh_usage(cx),
                                 SettingsSectionKind::Connectors
                                 | SettingsSectionKind::Metrics

@@ -46,7 +46,7 @@ pub(crate) struct MoveData {
     pub servers: Vec<TransferServer>,
     pub from: usize,
     pub to: usize,
-    /// The source stops its outside work and the target runs it (the default), rather than
+    /// The source stops its outside work and the target runs it, rather than
     /// both running.
     pub hand_over: bool,
     /// The target keeps its data and adds what it lacks, rather than taking the source's data
@@ -79,9 +79,14 @@ impl MoveData {
     }
 }
 
-/// The servers a new dialog starts with: from the one in use (else the first), to the first
-/// other one.
+/// Prefer copying from this computer to the connected remote server.
 pub(crate) fn default_pair(servers: &[TransferServer], connected: Option<usize>) -> (usize, usize) {
+    if let Some(to) = connected
+        && servers[to].kind == ServerKind::Remote
+        && let Some(from) = servers.iter().position(|s| s.kind == ServerKind::Local)
+    {
+        return (from, to);
+    }
     let from = connected.unwrap_or(0);
     let to = (0..servers.len()).find(|&i| i != from).unwrap_or(from);
     (from, to)
@@ -190,14 +195,16 @@ impl SettingsView {
             return;
         }
         let (from, to) = default_pair(&servers, connected);
+        let copying_local =
+            servers[from].kind == ServerKind::Local && servers[to].kind == ServerKind::Remote;
         self.move_data = Some(MoveData {
             servers,
             from,
             to,
-            hand_over: true,
-            merge: false,
+            hand_over: !copying_local,
+            merge: copying_local,
             skip_traces: false,
-            leave_secrets: false,
+            leave_secrets: copying_local,
             linked: None,
             linked_modes: BTreeMap::new(),
             linked_load: 0,

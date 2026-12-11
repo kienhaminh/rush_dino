@@ -730,6 +730,8 @@ fn scenes() -> Vec<Scene> {
         ),
         // Settings.
         scene("settings_general", setup_settings_general, true),
+        scene("settings_hosted_general", setup_hosted_general, true),
+        scene("settings_hosted_providers", setup_hosted_providers, true),
         scene("settings_move_data", setup_settings_move_data, false),
         scene(
             "settings_move_data_merge",
@@ -2242,6 +2244,25 @@ fn setup_spaces_empty_folder(state: &mut AppState) {
 fn setup_settings_general(state: &mut AppState) {
     state.active_section = NavSection::Settings;
     state.active_settings_section = SettingsSectionKind::General;
+}
+
+fn setup_hosted_general(state: &mut AppState) {
+    setup_settings_devices(state);
+    state.active_settings_section = SettingsSectionKind::General;
+    state.saved_servers = SavedServers::default();
+    state.local_data_folder = Some(PathBuf::from("/Users/operator/.rushdino"));
+    if let Some(health) = state.health.as_mut() {
+        health.chat_ready = Some(false);
+        health.provider = Some("unavailable".into());
+        health.runtime_unavailable_error = Some("provider error: Connect your ChatGPT or Claude subscription in Settings → Providers to enable chat on this server.".into());
+        state.server_status = ServerStatus::Ready(health.clone());
+    }
+}
+
+fn setup_hosted_providers(state: &mut AppState) {
+    setup_hosted_general(state);
+    state.subscriptions.clear();
+    state.active_settings_section = SettingsSectionKind::Providers;
 }
 
 fn move_servers(state: &mut AppState) -> Vec<TransferServer> {

@@ -113,11 +113,14 @@ pub fn render_providers_section(
     cx: &mut Context<SettingsView>,
 ) -> AnyElement {
     let server_ready = view.app_state.read(cx).server_status.is_ready();
-    // One refresh for the page: it checks the CLIs and their usage together.
+    let remote = view.app_state.read(cx).server_is_remote();
+    // Remote servers need no CLI probe; local mode refreshes CLIs and usage together.
     let refresh_btn = action_icon(
         "settings-providers-refresh",
         KitIcon::RotateCw,
-        if view.cli_providers_loading {
+        if remote {
+            "Refresh subscription usage"
+        } else if view.cli_providers_loading {
             "Checking providers…"
         } else {
             "Check providers and usage again"
@@ -126,7 +129,12 @@ pub fn render_providers_section(
     .loading(view.cli_providers_loading)
     .disabled(view.cli_providers_loading || !server_ready)
     .on_click(cx.listener(|this, _, _, cx| {
-        this.refresh_cli_providers_and_usage(cx);
+        if this.app_state.read(cx).server_is_remote() {
+            this.app_state
+                .update(cx, |state, cx| state.refresh_usage(cx));
+        } else {
+            this.refresh_cli_providers_and_usage(cx);
+        }
     }));
     let mut root = v_flex().w_full().gap(GROUP_GAP).child(page_title_row(
         "Providers",
@@ -137,11 +145,17 @@ pub fn render_providers_section(
     if let Some(oauth_card) = render_oauth_card(view, rush, cx) {
         root = root.child(oauth_card);
     }
-    if let Some(setup_card) = super::cli_setup::render_cli_setup_card(view, rush, cx) {
-        root = root.child(setup_card);
+    if remote {
+        root = root.child(super::subscription_oauth::render_subscription_connections(
+            view, rush, cx,
+        ));
+    } else {
+        if let Some(setup_card) = super::cli_setup::render_cli_setup_card(view, rush, cx) {
+            root = root.child(setup_card);
+        }
+        root = root.child(render_cli_providers_group(view, rush, cx));
     }
     root = root.child(super::usage::render_subscriptions_card(view, rush, cx));
-    root = root.child(render_cli_providers_group(view, rush, cx));
     root = root.child(render_credentials_group(view, rush, cx));
 
     root.into_any_element()
@@ -220,10 +234,14 @@ fn render_cli_providers_group(
     });
 
     settings_group(
-        Some("CLI providers"),
+        Some(if on_server {
+            "Server CLI providers"
+        } else {
+            "CLI providers"
+        }),
         trailing,
         Some(if on_server {
-            "Detected on the server. Sign in through each CLI to use your subscription."
+            "Sign in to Codex for ChatGPT or Claude Code for Claude. This server can then use the subscription while your computer is offline."
         } else {
             "Detected on this computer. Sign in through each CLI to use your subscription."
         }),
@@ -273,7 +291,7 @@ fn render_cli_provider_row(
         let target = cli.clone();
         actions.push(
             soft_button(("cli-sign-in-on-server", idx), cx, rush)
-                .label("Sign in")
+                .label("Sign in on server")
                 .disabled(!row.can_start)
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.start_cli_setup(&target, false, window, cx);

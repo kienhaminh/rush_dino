@@ -648,6 +648,9 @@ api_routes! {
     "/api/providers/clis/setup/:id/code" {
         POST routes::providers::cli_setup::send_code [body crate::cli_setup::SendCodeBody] => "Pass the code a sign-in page showed to the CLI waiting for it",
     }
+    "/api/providers/subscriptions/:kind/profile" {
+        POST routes::providers::subscription_oauth::ensure_subscription_profile => "Find or create the server subscription profile for sign-in",
+    }
     "/api/providers/:profile_id/connect-oauth/start" {
         POST routes::providers::connect_profile_oauth_start => "Start OAuth for a provider profile",
     }

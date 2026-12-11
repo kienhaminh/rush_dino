@@ -269,9 +269,11 @@ pub(crate) fn render_subscriptions_card(
         return settings_group(
             Some("Subscriptions"),
             None,
-            Some(
-                "Sign in to Codex, Claude Code, or Antigravity CLI on this computer to see subscription quotas.",
-            ),
+            Some(if app_state.server_is_remote() {
+                "Sign in to a provider on this server to see its subscription usage."
+            } else {
+                "Connect ChatGPT or Claude in Providers, or sign in to a supported CLI on this computer, to see subscription usage."
+            }),
             [settings_row(
                 "No subscription usage yet.",
                 None,

@@ -226,6 +226,7 @@ pub struct AppState {
     delivery_timer_pending: bool,
     delivery_requested: bool,
     pub local_binary_available: bool,
+    pub local_data_folder: Option<std::path::PathBuf>,
     #[cfg(target_os = "macos")]
     pub local_discovered: Option<String>,
     #[cfg(target_os = "macos")]
@@ -647,6 +648,7 @@ impl AppState {
             delivery_timer_pending: false,
             delivery_requested: false,
             local_binary_available: false,
+            local_data_folder: None,
             #[cfg(target_os = "macos")]
             local_discovered: None,
             #[cfg(target_os = "macos")]
@@ -751,6 +753,7 @@ impl AppState {
         known: Option<(String, Credential)>,
         cx: &mut Context<Self>,
     ) {
+        self.local_data_folder = BackendProcess::local_data_folder();
         let previous_server = self.server_identity();
         enum BootTarget {
             Remote {
@@ -1025,8 +1028,13 @@ impl AppState {
         let revision = self.local_poll_revision;
         self.spawn_tokio(
             cx,
-            async { BackendProcess::discover_local().await },
-            move |state, found, cx| {
+            async {
+                (
+                    BackendProcess::local_data_folder(),
+                    BackendProcess::discover_local().await,
+                )
+            },
+            move |state, (folder, found), cx| {
                 if !state.connection_chooser_visible() {
                     state.local_poll_active = false;
                     return;
@@ -1034,6 +1042,7 @@ impl AppState {
                 if state.connection_generation == generation
                     && state.local_poll_revision == revision
                 {
+                    state.local_data_folder = folder;
                     state.local_discovered = found;
                 }
                 cx.spawn(async move |this, cx| {
@@ -1214,6 +1223,29 @@ impl AppState {
         self.show_server_connect = false;
         self.boot(cx);
         cx.notify();
+    }
+
+    /// Reuse a saved device key only for the same server address and certificate pin.
+    pub(crate) fn saved_device_key(
+        &self,
+        api_url: &str,
+        cert_sha256: Option<&str>,
+    ) -> Result<Option<ed25519_dalek::SigningKey>, String> {
+        let Some(profile) = self.saved_servers.profiles.iter().find(|profile| {
+            profile.kind == ServerKind::Remote
+                && profile.api_url.as_deref() == Some(api_url)
+                && profile.cert_sha256.as_deref() == cert_sha256
+        }) else {
+            return Ok(None);
+        };
+        let stored = self
+            .secret_store
+            .load_secret(&profile.id)
+            .map_err(|err| format!("Could not read credential from {SECRET_STORE_LABEL}: {err}"))?;
+        match stored.as_deref().map(Credential::from_stored).transpose()? {
+            Some(Credential::Device { key, .. }) => Ok(Some(*key)),
+            Some(Credential::Operator(_)) | None => Ok(None),
+        }
     }
 
     /// Saves a server that just accepted this desktop (connect code or pairing) and connects.

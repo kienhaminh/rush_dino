@@ -166,7 +166,21 @@ impl DeviceRegistry {
         .execute(&mut *tx)
         .await?;
         if claimed.rows_affected() != 1 {
-            return Err(refused());
+            // A response may be lost after the transaction commits. Only the same key can
+            // recover that registration; a used code never authorizes another device.
+            let existing = sqlx::query_as::<_, DeviceRow>(
+                "SELECT d.id, d.name, d.public_key, d.created_at, d.last_seen_at, d.revoked_at
+                 FROM operator_connect_codes c JOIN operator_devices d ON d.id = c.device_id
+                 WHERE c.token_hash = ? AND c.used_at IS NOT NULL
+                   AND (c.expires_at IS NULL OR c.expires_at > ?)
+                   AND d.public_key = ? AND d.revoked_at IS NULL",
+            )
+            .bind(connect_token_hash(token))
+            .bind(now)
+            .bind(encode_public_key(public_key))
+            .fetch_optional(&mut *tx)
+            .await?;
+            return existing.map(Device::from).ok_or_else(refused);
         }
         let device = insert_device(&mut tx, name, public_key).await?;
         sqlx::query("UPDATE operator_connect_codes SET device_id = ? WHERE token_hash = ?")

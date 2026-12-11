@@ -123,7 +123,19 @@ impl AppState {
             .saved_servers
             .profiles
             .iter()
-            .filter(|profile| profile.kind == ServerKind::Local || profile.api_url.is_some())
+            .filter(|profile| match profile.kind {
+                ServerKind::Remote => profile.api_url.is_some(),
+                ServerKind::Local => {
+                    #[cfg(target_os = "macos")]
+                    {
+                        profile.api_url.is_some() && self.saved_servers.local_home_id.is_some()
+                    }
+                    #[cfg(not(target_os = "macos"))]
+                    {
+                        true
+                    }
+                }
+            })
             .map(|profile| TransferServer {
                 key: profile.id.clone(),
                 name: profile.name.clone(),

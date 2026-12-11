@@ -3,7 +3,7 @@
 use std::time::{Duration, Instant};
 
 use rushdino_common::{
-    config::{AuthMethod, ProviderProfile},
+    config::{AuthMethod, Provider, ProviderProfile},
     AppConfig, AppError, Result,
 };
 
@@ -17,6 +17,44 @@ pub(crate) const OAUTH_PENDING_TTL: Duration = Duration::from_secs(300);
 pub(crate) fn profile_supports_oauth_connect(profile: &ProviderProfile) -> bool {
     profile.auth_method == AuthMethod::OAuth
         && rushdino_auth::supports_sign_in(&profile.provider_kind)
+}
+
+/// Reuse the selected subscription when possible. Serialize first-time creation across desktops.
+pub(crate) async fn ensure_profile(state: &AppState, provider_kind: Provider) -> Result<String> {
+    let name = match provider_kind {
+        Provider::OpenAI => "ChatGPT",
+        Provider::Anthropic => "Claude",
+        _ => return Err(AppError::Validation("Choose ChatGPT or Claude.".into())),
+    };
+    let guard = state.config_store().lock_write().await?;
+    let mut config = guard.load_config()?;
+    let selected = config
+        .chat_model_choice
+        .as_ref()
+        .map(|choice| choice.profile_id.as_str());
+    let existing = config
+        .profiles
+        .iter()
+        .filter(|p| {
+            p.provider_kind == provider_kind
+                && profile_supports_oauth_connect(p)
+                && p.require_usable().is_ok()
+        })
+        .min_by_key(|p| Some(p.id.as_str()) != selected);
+    if let Some(profile) = existing {
+        return Ok(profile.id.clone());
+    }
+    let id = uuid::Uuid::new_v4().to_string();
+    config.profiles.push(ProviderProfile {
+        id: id.clone(),
+        provider_kind,
+        name: name.to_owned(),
+        auth_method: AuthMethod::OAuth,
+        base_url: None,
+    });
+    guard.save_config(&config)?;
+    state.runtime.update_config(std::sync::Arc::new(config));
+    Ok(id)
 }
 
 pub(crate) fn get_oauth_profile(config: &AppConfig, profile_id: &str) -> Result<ProviderProfile> {

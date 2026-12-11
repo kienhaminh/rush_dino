@@ -30,14 +30,16 @@ fn moving(source: &str, target: &str, hand_over: bool, merge: bool) -> MoveData 
 }
 
 #[test]
-fn a_move_starts_from_the_server_in_use_to_another_one() {
+fn copying_local_data_targets_the_connected_remote() {
     let servers = [
         server("local", ServerKind::Local),
         server("railway", ServerKind::Remote),
         server("vps", ServerKind::Remote),
     ];
     assert_eq!(default_pair(&servers, Some(0)), (0, 1));
-    assert_eq!(default_pair(&servers, Some(1)), (1, 0));
+    assert_eq!(default_pair(&servers, Some(1)), (0, 1));
+    assert_eq!(default_pair(&servers, Some(2)), (0, 2));
+    assert_eq!(default_pair(&servers[1..], Some(1)), (1, 0));
     assert_eq!(default_pair(&servers, None), (0, 1));
 }
 

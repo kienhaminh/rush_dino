@@ -55,6 +55,11 @@ pub struct BackendProcess {
 }
 
 impl BackendProcess {
+    /// Discover an existing CLI data directory without opening any files inside it.
+    pub fn local_data_folder() -> Option<PathBuf> {
+        local_home().filter(|home| home.is_dir())
+    }
+
     /// Probe the configured local server without reading credentials or starting a service.
     #[cfg(any(target_os = "macos", test))]
     pub async fn discover_local() -> Option<String> {
@@ -635,7 +640,6 @@ fn default_local_port() -> u16 {
     28847
 }
 
-#[cfg(any(target_os = "macos", test))]
 fn local_home() -> Option<PathBuf> {
     std::env::var_os("RUSHDINO_HOME")
         .map(PathBuf::from)

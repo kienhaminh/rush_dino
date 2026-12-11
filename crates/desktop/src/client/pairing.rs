@@ -278,10 +278,20 @@ pub async fn connect_with_code(
     cert_sha256: Option<&str>,
     device_name: &str,
 ) -> Result<ConnectedServer, String> {
+    connect_with_device_key(base_url, token, cert_sha256, device_name, new_device_key()).await
+}
+
+pub(crate) async fn connect_with_device_key(
+    base_url: &str,
+    token: &str,
+    cert_sha256: Option<&str>,
+    device_name: &str,
+    key: SigningKey,
+) -> Result<ConnectedServer, String> {
     let base_url = base_url.trim_end_matches('/').to_owned();
     let previous = tls::pin_for(&base_url);
     tls::remember(&base_url, cert_sha256);
-    let result = register_with_code(&base_url, token, device_name).await;
+    let result = register_with_code(&base_url, token, device_name, key).await;
     match result {
         Ok(registered) => Ok(registered.into_connected_with(tls::pin_for(&base_url))),
         Err(error) => {
@@ -308,13 +318,13 @@ async fn register_with_code(
     base_url: &str,
     token: &str,
     device_name: &str,
+    key: SigningKey,
 ) -> Result<Registered, String> {
     let health = check_health(base_url).await?;
     if !knows_device_keys(&health) {
         return Err("This server runs an older RushDino without connect codes. Update RushDino on the server (rushdino update), or leave the code empty to pair with a 6-character code.".to_owned());
     }
 
-    let key = new_device_key();
     let resp = pairing_client(base_url)
         .post(format!("{base_url}/api/devices/register"))
         .timeout(PAIRING_HTTP_TIMEOUT)
