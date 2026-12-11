@@ -189,6 +189,16 @@ fn scenes() -> Vec<Scene> {
             setup_server_connect_waiting,
             false,
         ),
+        scene(
+            "server_connect_code_refused",
+            |state| {
+                setup_server_connect(state);
+                connect_snapshot::set_error(Some(
+                    rushdino_desktop::client::pairing::CODE_REFUSED.to_owned(),
+                ));
+            },
+            false,
+        ),
         // Developer mode: trace button, Developer section, trace browser, context details.
         scene("home_dev", setup_home_dev, false),
         scene("home_dev_running", setup_home_dev_running, false),
@@ -3964,6 +3974,7 @@ fn apply_base_fixture(state: &mut AppState) {
     // Reset everything a scene may have changed.
     settings_snapshot::set(None);
     connect_snapshot::set_waiting(None);
+    connect_snapshot::set_error(None);
     telegram_snapshot::set(None);
     routines_snapshot::set(None);
     channels_snapshot::set(None);

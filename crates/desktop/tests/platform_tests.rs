@@ -766,7 +766,8 @@ async fn device_round_trip(base_url: &str, operator: &ApiClient, operator_creden
     let reused = connect_with_code(base_url, &token, None, "Second laptop")
         .await
         .expect_err("a connect code works once");
-    assert!(reused.contains("connect code"), "{reused}");
+    assert!(reused.contains("can't be used"), "{reused}");
+    assert!(!reused.contains("connect_code_invalid"), "{reused}");
 
     let upgraded = register_device_key(base_url, operator_credential, "Old desktop")
         .await
