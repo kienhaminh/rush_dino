@@ -155,7 +155,8 @@ impl Render for RootShell {
             )
         };
         let is_unconfigured = matches!(server_status, ServerStatus::Unconfigured);
-        let show_connect = is_unconfigured || show_server_connect;
+        let show_connect =
+            show_server_connect || (is_unconfigured && active_section != NavSection::Settings);
         let window_title = crate::macos_app::window_title(active_section, active_space.as_deref());
         if self.window_title != window_title {
             self.window_title = window_title.clone();
@@ -182,8 +183,11 @@ impl Render for RootShell {
             .size_full()
             .track_focus(&self.focus_handle)
             .on_action(cx.listener(|this, _: &OpenSettings, _, cx| {
-                this.app_state
-                    .update(cx, |s, cx| s.navigate(NavSection::Settings, cx));
+                this.app_state.update(cx, |s, cx| {
+                    s.show_server_connect = false;
+                    s.navigate(NavSection::Settings, cx);
+                    cx.notify();
+                });
             }))
             .on_action(cx.listener(|this, _: &NewConversation, window, cx| {
                 this.app_state

@@ -2,11 +2,7 @@
 title: "Windows"
 ---
 
-Windows uses the desktop app as its UI. Releases include
-`rushdino-desktop-windows-x86_64.zip`: unzip it anywhere and run `rushdino-desktop.exe`,
-which launches the `rushdino.exe` beside it and stops it when the app closes. The
-package is not code-signed yet, so SmartScreen may ask before the first run. Vibrancy
-is macOS-only; on Windows the chrome is solid.
+On Windows x64, download `rushdino-desktop-windows-x86_64.exe` from the GitHub release and run it. Connect it to a remote server, or install the CLI below to run a server on this computer. SmartScreen may ask before the first run. From v0.1.4 onward, **Settings › General** checks for desktop updates.
 
 The native x64 CLI (`rushdino-windows-x86_64.exe` and its SHA-256 checksum, from
 v0.1.3) runs the same server headless. Neither requires WSL. Windows CI builds and
@@ -15,8 +11,7 @@ start/stop/restart contracts.
 
 ## Install a published release
 
-The repository is private. Install GitHub CLI if needed (`winget install --id GitHub.cli -e`),
-then run `gh auth login` once with an account that can read this repository. In PowerShell:
+To install the Windows CLI from a published release, install GitHub CLI if needed (`winget install --id GitHub.cli -e`), then run these commands in PowerShell.
 
 ```powershell
 gh release download v0.1.3 -R kienhaminh/rush_dino -p install.ps1 -O - | iex
