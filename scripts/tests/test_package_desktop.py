@@ -1,4 +1,5 @@
 import hashlib
+import json
 import os
 from pathlib import Path
 import plistlib
@@ -6,6 +7,7 @@ import re
 import shutil
 import stat
 import subprocess
+import sys
 import tarfile
 import tempfile
 import unittest
@@ -22,6 +24,27 @@ PACKAGE_SCRIPT = ROOT / "scripts" / "package-desktop.sh"
 RELEASE_SCRIPT = ROOT / "scripts" / "release.sh"
 RELEASE_WORKFLOW = ROOT / ".github" / "workflows" / "release.yml"
 CI_WORKFLOW = ROOT / ".github" / "workflows" / "ci.yml"
+
+
+# macOS tools for the disk image: ditto copies a bundle or zips it, hdiutil records the staged
+# folder instead of making an image.
+MAC_TOOL = r'''
+import json, os, shutil, sys, zipfile
+from pathlib import Path
+name, args = Path(sys.argv[0]).name, sys.argv[1:]
+if name == "ditto" and args[0] == "-c":
+    source, archive = Path(args[-2]), Path(args[-1])
+    with zipfile.ZipFile(archive, "w") as zf:
+        for path in sorted(source.rglob("*")):
+            zf.write(path, path.relative_to(source.parent).as_posix())
+elif name == "ditto":
+    shutil.copytree(args[0], args[1], symlinks=True)
+elif name == "hdiutil" and args[0] == "create":
+    stage = Path(args[args.index("-srcfolder") + 1])
+    staged = sorted(p.relative_to(stage).as_posix() + (" -> " + os.readlink(p) if p.is_symlink() else "")
+                    for p in stage.rglob("*") if p.is_symlink() or p.is_file())
+    Path(args[-1]).write_text(json.dumps(staged))
+'''
 
 
 def assert_sha256_file(test: unittest.TestCase, artifact: Path) -> None:
@@ -49,7 +72,7 @@ class PackageDesktopTests(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def _package(self, target: str, version: str = "9.8.7", server: bool = False):
+    def _package(self, target: str, version: str = "9.8.7", server: bool = False, extra=(), env=None):
         cmd = [
             "bash",
             str(PACKAGE_SCRIPT),
@@ -65,7 +88,8 @@ class PackageDesktopTests(unittest.TestCase):
         ]
         if server:
             cmd += ["--server-binary", str(self.stub_server)]
-        return subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, timeout=30)
+        cmd += list(extra)
+        return subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, timeout=30, env=env)
 
     def _run_package(self, target: str, version: str = "9.8.7", server: bool = False) -> Path:
         res = self._package(target, version, server)
@@ -108,6 +132,35 @@ class PackageDesktopTests(unittest.TestCase):
         artifact = self._run_package("aarch64-apple-darwin") / "rushdino-desktop-macos-aarch64.zip"
         with zipfile.ZipFile(artifact, "r") as zf:
             self.assertNotIn("RushDino.app/Contents/Resources/rushdino", set(zf.namelist()))
+
+    def test_macos_dmg_holds_the_same_app_beside_an_applications_link(self):
+        tools = self.root / "tools"
+        tools.mkdir()
+        for name in ("ditto", "hdiutil"):
+            (tools / name).write_text(f"#!{sys.executable}\n" + MAC_TOOL)
+            (tools / name).chmod(0o755)
+        env = {**os.environ, "PATH": f"{tools}{os.pathsep}{os.environ['PATH']}"}
+        res = self._package("x86_64-apple-darwin", server=True, extra=["--dmg"], env=env)
+        self.assertEqual(res.returncode, 0, res.stderr + res.stdout)
+
+        dmg = self.out_dir / "rushdino-desktop-macos-x86_64.dmg"
+        assert_sha256_file(self, dmg)
+        assert_sha256_file(self, self.out_dir / "rushdino-desktop-macos-x86_64.zip")
+        self.assertEqual(json.loads(dmg.read_text()), [
+            "Applications -> /Applications",
+            "RushDino.app/Contents/Info.plist",
+            "RushDino.app/Contents/MacOS/RushDino",
+            "RushDino.app/Contents/Resources/AppIcon.icns",
+            "RushDino.app/Contents/Resources/rushdino",
+        ])
+
+    def test_dmg_is_only_for_macos_targets(self):
+        for target in ("x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc"):
+            with self.subTest(target=target):
+                res = self._package(target, extra=["--dmg"])
+                self.assertNotEqual(res.returncode, 0)
+                self.assertIn("--dmg is only for macOS targets", res.stderr)
+                self.assertEqual(list(self.out_dir.iterdir()), [])
 
     def test_linux_target_produces_executable_tar_gz_with_the_server_beside_the_app(self):
         artifact = (
@@ -267,6 +320,9 @@ class WorkflowSecurityAndStructureTests(unittest.TestCase):
                 if step.get("name") == "Package desktop artifact"
             )
             self.assertIn("--server-binary", package_step["run"])
+            # macOS also ships a drag-to-Applications disk image.
+            self.assertRegex(package_step["run"], r"apple-darwin \]\]; then dmg_args=\(--dmg\)")
+            self.assertIn('"${dmg_args[@]}"', package_step["run"])
             # Docker images publish only after the draft release is verified and promoted.
             self.assertEqual(
                 set(jobs["publish-docker"]["needs"]),

@@ -207,10 +207,14 @@ jobs:
             python3 -c 'import hashlib,pathlib,sys; d=pathlib.Path("server-bin"); n=sys.argv[1]; want=(d/(n+".sha256")).read_text().split()[0]; got=hashlib.sha256((d/n).read_bytes()).hexdigest(); assert got==want, f"{n}: checksum mismatch"' "$SERVER_ARTIFACT"
             server_args=(--server-binary "server-bin/${SERVER_ARTIFACT}")
           fi
+          # macOS also ships a drag-to-Applications disk image of the same app.
+          dmg_args=()
+          if [[ "$MATRIX_TARGET" == *apple-darwin ]]; then dmg_args=(--dmg); fi
           ./scripts/package-desktop.sh \
             --target "$MATRIX_TARGET" \
             --binary "crates/desktop/target/${MATRIX_TARGET}/release/RushDino${suffix}" \
             "${server_args[@]}" \
+            "${dmg_args[@]}" \
             --output-dir dist
       - uses: actions/upload-artifact@v6
         with:

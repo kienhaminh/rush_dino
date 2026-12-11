@@ -28,7 +28,7 @@ RushDino is a private, single-operator AI agent workspace. You run one `rushdino
 
 ## Connect RushDino Desktop (one code)
 
-Download the `rushdino-desktop-*` archive (+ `.sha256`) from GitHub Releases, or run from source (`cd crates/desktop && cargo run`). The macOS and Linux archives carry the `rushdino` server, so the app can also run a local server on a computer with nothing else installed (**This computer › Use local server**).
+Download the `rushdino-desktop-*` archive (+ `.sha256`) from GitHub Releases (on macOS, the `.dmg` installs by dragging RushDino to Applications), or run from source (`cd crates/desktop && cargo run`). The macOS and Linux archives carry the `rushdino` server, so the app can also run a local server on a computer with nothing else installed (**This computer › Use local server**).
 
 1. Get a one-time connect code (`rdc1-…`, valid 15 minutes):
    - **VPS:** `install.sh --server` prints one at the end; later, `rushdino connect-code`
@@ -66,6 +66,7 @@ Follow [AGENTS.md](AGENTS.md). Preview docs locally with `cd docs && MINTLIFY_TE
 - [Overview & features](docs/index.md) · [Architecture](docs/architecture.md) · [Operations](docs/features/operations.md)
 - [Railway deployment](deploy/railway/README.md) · [Design rules](DESIGN_RULES.md) · [Known gaps](docs/tech-debt.md)
 - Release tags (`v*`): `./scripts/release.sh patch --latest` (or `--beta`)
+- macOS installer from this checkout: `./scripts/build-mac-installer.sh` writes `dist/RushDino-<version>-<arch>.dmg`; set `APPLE_SIGNING_IDENTITY` and `APPLE_NOTARY_PROFILE` to sign and notarize it (otherwise ad-hoc: other Macs open it through Privacy & Security › Open Anyway)
 
 ## License
 

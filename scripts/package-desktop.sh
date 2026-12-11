@@ -3,12 +3,15 @@ set -euo pipefail
 
 usage() {
   cat <<'EOF'
-Usage: scripts/package-desktop.sh --target <triple> --binary <path> --output-dir <dir> [--server-binary <path>] [--version <semver>] [--skip-codesign]
+Usage: scripts/package-desktop.sh --target <triple> --binary <path> --output-dir <dir> [--server-binary <path>] [--version <semver>] [--dmg] [--skip-codesign]
 
 Packages RushDino Desktop. With --server-binary, the app carries the rushdino server so it can
 run a local server on a computer with nothing else installed: inside RushDino.app at
 Contents/Resources/rushdino on macOS, beside RushDino in the Linux archive. Windows ships the
 desktop as one executable, so it takes no server binary.
+
+With --dmg, a macOS target also gets a drag-to-Applications disk image of the same app
+(rushdino-desktop-macos-<arch>.dmg, made by scripts/make-dmg.sh; needs macOS).
 EOF
 }
 
@@ -23,6 +26,7 @@ SERVER_BINARY=""
 OUTPUT_DIR=""
 VERSION=""
 SKIP_CODESIGN=0
+DMG=0
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -55,6 +59,10 @@ while [[ $# -gt 0 ]]; do
       SKIP_CODESIGN=1
       shift
       ;;
+    --dmg)
+      DMG=1
+      shift
+      ;;
     -h|--help)
       usage
       exit 0
@@ -73,6 +81,9 @@ done
 if [[ -n "$SERVER_BINARY" ]]; then
   [[ -f "$SERVER_BINARY" ]] || die "Server binary not found: $SERVER_BINARY"
   [[ "$TARGET" != *windows* ]] || die "--server-binary is not supported for $TARGET"
+fi
+if [[ "$DMG" -eq 1 ]]; then
+  [[ "$TARGET" == *apple-darwin ]] || die "--dmg is only for macOS targets, not $TARGET"
 fi
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -191,6 +202,10 @@ with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
             info.external_attr = (stat.S_IFREG | mode) << 16
             zf.writestr(info, path.read_bytes())
 PY
+    fi
+
+    if [[ "$DMG" -eq 1 ]]; then
+      "$ROOT_DIR/scripts/make-dmg.sh" --app "$APP_BUNDLE" --output "$OUT_DIR/${ARTIFACT%.zip}.dmg"
     fi
     ;;
 
