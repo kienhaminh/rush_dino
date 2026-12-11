@@ -163,6 +163,7 @@ fn scenes() -> Vec<Scene> {
         scene("home_starting", setup_home_starting, false),
         scene("home_server_error", setup_home_server_error, false),
         scene("home_api_error", setup_home_api_error, false),
+        scene("home_needs_provider", setup_home_needs_provider, false),
         scene("server_connect", setup_server_connect, false),
         scene(
             "server_connect_waiting",
@@ -1846,6 +1847,20 @@ fn setup_home_server_error(state: &mut AppState) {
 
 fn setup_home_api_error(state: &mut AppState) {
     state.last_error = Some("Couldn't load conversations. The server timed out.".to_owned());
+}
+
+/// A fresh install: Main alone, and a server with no subscription or signed-in coding CLI.
+fn setup_home_needs_provider(state: &mut AppState) {
+    setup_home_empty(state);
+    state.agents.retain(|agent| agent.id == "main");
+    state.subscriptions.clear();
+    let mut health = state.health.clone().expect("seeded health");
+    health.chat_ready = Some(false);
+    health.connection_required = Some(true);
+    health.provider = Some("unavailable".to_owned());
+    health.effective_profile_id = None;
+    state.health = Some(health.clone());
+    state.server_status = ServerStatus::Ready(health);
 }
 
 fn setup_server_connect(state: &mut AppState) {

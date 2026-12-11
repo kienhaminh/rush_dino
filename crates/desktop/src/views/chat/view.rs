@@ -4,8 +4,9 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    AppContext as _, Context, Entity, FollowMode, IntoElement, ListAlignment, ListState,
-    ParentElement as _, Render, Styled as _, Subscription, Window, div, px,
+    AnyElement, AppContext as _, Context, Entity, FollowMode, InteractiveElement as _, IntoElement,
+    ListAlignment, ListState, ParentElement as _, Render, Styled as _, Subscription, Window, div,
+    px,
 };
 use gpui_component::{
     h_flex,
@@ -16,8 +17,8 @@ use gpui_component::{
 use serde_json::Value;
 
 use crate::models::{AgentSummary, InputRequest};
-use crate::state::{AppState, NavSection};
-use crate::theme::RushTheme;
+use crate::state::{AppState, NavSection, SettingsSectionKind};
+use crate::theme::{RADIUS_LG, RushTheme, TYPE_MICRO, TYPE_SECONDARY, primary_button};
 use crate::views::chat::bot_form::{BotFormValues, build_persist_request, validate_bot_form};
 use crate::views::chat::helpers::{INITIAL_VISIBLE_TURNS, OLDER_TURNS_PAGE_SIZE};
 use crate::views::chat::input_requests::RequestDraft;
@@ -676,22 +677,26 @@ impl Render for ChatView {
 
         let sidebar = render_sidebar(self, window, cx);
         let transcript = render_transcript_area(self, window, cx);
-        let composer = v_flex()
-            .w_full()
-            .flex_shrink_0()
-            .items_center()
-            .px_6()
-            .pt_2()
-            .pb_4()
-            .child(
-                div()
-                    .w_full()
-                    .max_w(crate::theme::COLUMN_MAX_WIDTH)
-                    .child(self.composer.clone()),
-            );
+        // With no model to run on, the chat box gives way to the one step that unlocks it.
+        let needs_provider = self.app_state.read(cx).needs_model_provider();
+        let composer =
+            v_flex()
+                .w_full()
+                .flex_shrink_0()
+                .items_center()
+                .px_6()
+                .pt_2()
+                .pb_4()
+                .child(div().w_full().max_w(crate::theme::COLUMN_MAX_WIDTH).child(
+                    if needs_provider {
+                        render_connect_provider(self.app_state.clone(), cx)
+                    } else {
+                        self.composer.clone().into_any_element()
+                    },
+                ));
         let inspector = render_inspector(self, window, cx);
         let editor_overlay = render_bot_editor_overlay(self, window, cx);
-        let rush = *crate::theme::RushTheme::global(cx);
+        let rush = *RushTheme::global(cx);
 
         div()
             .size_full()
@@ -712,4 +717,54 @@ impl Render for ChatView {
             )
             .children(editor_overlay)
     }
+}
+
+/// Stands in for the chat box while the server has no subscription or signed-in coding CLI
+/// (a fresh install): what is missing, and the button to Settings › Providers.
+fn render_connect_provider(app_state: Entity<AppState>, cx: &mut Context<ChatView>) -> AnyElement {
+    let rush = *RushTheme::global(cx);
+    h_flex()
+        .id("chat-connect-provider")
+        .w_full()
+        .gap_4()
+        .pl_4()
+        .pr_2p5()
+        .py_2p5()
+        .items_center()
+        .rounded(RADIUS_LG)
+        .bg(rush.surface)
+        .border_1()
+        .border_color(rush.hair2)
+        .child(
+            v_flex()
+                .flex_1()
+                .min_w_0()
+                .gap_0p5()
+                .child(
+                    div()
+                        .text_size(TYPE_SECONDARY)
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .text_color(rush.text)
+                        .child("Connect a model to chat"),
+                )
+                .child(
+                    div()
+                        .text_size(TYPE_MICRO)
+                        .line_height(px(16.0))
+                        .text_color(rush.text_muted)
+                        .child(
+                            "Sign in to OpenAI or Anthropic, or to a coding CLI like Claude Code or Codex.",
+                        ),
+                ),
+        )
+        .child(
+            primary_button("chat-connect-provider-open")
+                .label("Connect provider")
+                .on_click(move |_, _, cx| {
+                    app_state.update(cx, |s, cx| {
+                        s.navigate_settings(SettingsSectionKind::Providers, cx)
+                    });
+                }),
+        )
+        .into_any_element()
 }

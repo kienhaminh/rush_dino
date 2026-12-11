@@ -1056,6 +1056,41 @@ impl AppState {
         }
     }
 
+    /// The connected server can't chat yet: no subscription or signed-in coding CLI. A fresh
+    /// install starts here, so the chat box gives way to a link to Settings › Providers.
+    pub fn needs_model_provider(&self) -> bool {
+        self.server_status.is_ready()
+            && self
+                .health
+                .as_ref()
+                .is_some_and(|health| health.connection_required == Some(true))
+    }
+
+    /// Reads `/healthz` again, so a sign-in made since connecting shows without a reconnect.
+    pub fn refresh_health(&mut self, cx: &mut Context<Self>) {
+        let Some(api) = self.api.clone() else {
+            return;
+        };
+        let conn_gen = self.connection_generation;
+        self.spawn_tokio(
+            cx,
+            async move { api.health().await },
+            move |state, result, cx| {
+                let Ok(health) = result else {
+                    return;
+                };
+                if state.connection_generation != conn_gen || !state.server_status.is_ready() {
+                    return;
+                }
+                if state.health.as_ref() != Some(&health) {
+                    state.health = Some(health.clone());
+                    state.server_status = ServerStatus::Ready(health);
+                    cx.notify();
+                }
+            },
+        );
+    }
+
     pub fn navigate(&mut self, section: NavSection, cx: &mut Context<Self>) {
         if self.active_section != section {
             // The drawer belongs to the visit: leaving the Board closes it.
@@ -1467,7 +1502,8 @@ impl AppState {
     }
 
     /// Re-polls board tasks every [`BOARD_REFRESH`] while the Board is the open page, the open
-    /// Space's tree, results and presence while Spaces is, and presence for open file windows.
+    /// Space's tree, results and presence while Spaces is, presence for open file windows, and
+    /// the server's health while it still needs a model provider.
     fn start_board_refresh(&mut self, cx: &mut Context<Self>) {
         if std::mem::replace(&mut self.board_refresh_started, true) {
             return;
@@ -1490,6 +1526,10 @@ impl AppState {
                     if state.server_status.is_ready() {
                         // Open file windows show who is in their file from any page.
                         state.refresh_window_presence(cx);
+                    }
+                    if state.needs_model_provider() {
+                        // The chat box comes back once a sign-in lets the server chat.
+                        state.refresh_health(cx);
                     }
                 });
                 if alive.is_err() {
@@ -1724,8 +1764,16 @@ impl AppState {
                 }
                 Ok::<_, crate::client::ApiError>(run)
             },
-            |state, result, _| {
+            |state, result, cx| {
                 if let Err(err) = result {
+                    // No model to run on: the connect panel in place of the chat box says so,
+                    // not an error card.
+                    if err.code.as_deref() == Some("provider_error") {
+                        state.refresh_health(cx);
+                        if state.needs_model_provider() {
+                            return;
+                        }
+                    }
                     state.last_error = Some(err.message);
                 }
             },

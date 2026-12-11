@@ -119,6 +119,9 @@ jobs:
 
   build-desktop:
     if: startsWith(github.ref, 'refs/tags/')
+    # The macOS and Linux packages carry this release's server, so RushDino Desktop can run a
+    # local server on a computer with nothing else installed.
+    needs: [build]
     runs-on: ${{ matrix.runner }}
     defaults:
       run:
@@ -129,15 +132,19 @@ jobs:
         include:
           - target: aarch64-apple-darwin
             artifact: rushdino-desktop-macos-aarch64.zip
+            server_artifact: rushdino-macos-aarch64
             runner: macos-15
           - target: x86_64-apple-darwin
             artifact: rushdino-desktop-macos-x86_64.zip
+            server_artifact: rushdino-macos-x86_64
             runner: macos-15-intel
           - target: x86_64-unknown-linux-gnu
             artifact: rushdino-desktop-linux-x86_64.tar.gz
+            server_artifact: rushdino-linux-x86_64
             runner: ubuntu-22.04
           - target: x86_64-pc-windows-msvc
             artifact: rushdino-desktop-windows-x86_64.exe
+            server_artifact: ""
             runner: windows-2022
     steps:
       - uses: actions/checkout@v5
@@ -182,15 +189,28 @@ jobs:
           MATRIX_TARGET: ${{ matrix.target }}
         run: |
           cargo build --locked --release --target "$MATRIX_TARGET" --bin RushDino
+      - name: Download the server for this target
+        if: matrix.server_artifact != ''
+        uses: actions/download-artifact@v5
+        with:
+          name: ${{ matrix.server_artifact }}
+          path: server-bin
       - name: Package desktop artifact
         env:
           MATRIX_TARGET: ${{ matrix.target }}
+          SERVER_ARTIFACT: ${{ matrix.server_artifact }}
         run: |
           suffix=""
           if [[ "$MATRIX_TARGET" == *windows* ]]; then suffix=".exe"; fi
+          server_args=()
+          if [[ -n "$SERVER_ARTIFACT" ]]; then
+            python3 -c 'import hashlib,pathlib,sys; d=pathlib.Path("server-bin"); n=sys.argv[1]; want=(d/(n+".sha256")).read_text().split()[0]; got=hashlib.sha256((d/n).read_bytes()).hexdigest(); assert got==want, f"{n}: checksum mismatch"' "$SERVER_ARTIFACT"
+            server_args=(--server-binary "server-bin/${SERVER_ARTIFACT}")
+          fi
           ./scripts/package-desktop.sh \
             --target "$MATRIX_TARGET" \
             --binary "crates/desktop/target/${MATRIX_TARGET}/release/RushDino${suffix}" \
+            "${server_args[@]}" \
             --output-dir dist
       - uses: actions/upload-artifact@v6
         with:

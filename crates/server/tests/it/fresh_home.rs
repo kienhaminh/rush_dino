@@ -2,7 +2,8 @@
 //!
 //! Failure modes this guards:
 //! - startup seeds teammates into a new home or on restart;
-//! - the first chat message to Main is not answered on a bare home.
+//! - the first chat message to Main is not answered on a bare home;
+//! - a provider `rushdino configure` saves while the server runs needs a restart to work.
 use crate::support;
 
 use std::path::Path;
@@ -18,16 +19,20 @@ use rushdino_common::{
 use serde_json::{json, Value};
 use tower::util::ServiceExt;
 
-async fn app(home: &Path) -> axum::Router {
-    let mock = crate::support::signed::serve(
+/// An offline OpenAI-compatible endpoint whose every answer is "Queued.".
+async fn mock_provider() -> String {
+    crate::support::signed::serve(
         axum::Router::new().merge(crate::support::responses_mock::routes(
             axum::routing::post(|axum::Json(_body): axum::Json<Value>| async {
                 let chunk = json!({"choices":[{"index":0,"delta":{"content":"Queued."},"finish_reason":"stop"}]});
                 format!("data: {chunk}\n\ndata: [DONE]\n\n")
             }),
         )),
-    ).await;
-    let mut config = AppConfig::load_from_path(&home.join("config.toml")).expect("load config");
+    ).await
+}
+
+/// Connects Main chat to the offline endpoint at `mock`.
+fn add_mock_profile(config: &mut AppConfig, credentials: &mut CredentialsConfig, mock: &str) {
     config.profiles = vec![ProviderProfile {
         id: "offline-openai".to_owned(),
         name: "OpenAI test mock".to_owned(),
@@ -39,7 +44,6 @@ async fn app(home: &Path) -> axum::Router {
         profile_id: "offline-openai".to_owned(),
         model: "gpt-6.1-terra".to_owned(),
     });
-    let mut credentials = CredentialsConfig::default();
     credentials.profiles.insert(
         "offline-openai".to_owned(),
         ProfileSecrets {
@@ -47,6 +51,17 @@ async fn app(home: &Path) -> axum::Router {
             ..Default::default()
         },
     );
+}
+
+async fn app(home: &Path) -> axum::Router {
+    let mock = mock_provider().await;
+    let mut config = AppConfig::load_from_path(&home.join("config.toml")).expect("load config");
+    let mut credentials = CredentialsConfig::default();
+    add_mock_profile(&mut config, &mut credentials, &mock);
+    build(home, config, credentials).await
+}
+
+async fn build(home: &Path, config: AppConfig, credentials: CredentialsConfig) -> axum::Router {
     let config_path = home.join("config.toml");
     let credentials_path = home.join("credentials.toml");
     config.save_to_path(&config_path).unwrap();
@@ -138,4 +153,42 @@ async fn a_new_home_starts_with_main_alone() {
         "core_chat_bootstrap.json",
         &json!({"mainReply":reply,"teammatesAfterRestart":teammates}),
     );
+}
+
+/// `rushdino configure` writes a provider into the files of a server that is already running;
+/// `POST /api/config/reload` lets Main answer on it without a restart.
+#[tokio::test]
+async fn a_provider_saved_on_disk_while_running_works_after_a_reload() {
+    let home = tempfile::tempdir().expect("home");
+    init::ensure_rushdino_dir_at(home.path()).expect("first start");
+    let mut config = AppConfig::load_from_path(&home.path().join("config.toml")).unwrap();
+    // No coding CLI from this machine may stand in for the provider.
+    config.local_clis.discover_system_paths = false;
+    let app = build(home.path(), config, CredentialsConfig::default()).await;
+
+    let (status, body) = send(&app, "POST", "/api/chat", Some(json!({"message":"Hello"}))).await;
+    assert_ne!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    let (_, body) = request(&app, "GET", "/healthz").await;
+    let health: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(health["chat_ready"], false);
+
+    // What the CLI does: edit the files on disk, leaving the server alone.
+    let mock = mock_provider().await;
+    let config_path = home.path().join("config.toml");
+    let credentials_path = home.path().join("credentials.toml");
+    let mut config = AppConfig::load_from_path(&config_path).unwrap();
+    let mut credentials = CredentialsConfig::load_from_path(&credentials_path).unwrap();
+    add_mock_profile(&mut config, &mut credentials, &mock);
+    config.save_to_path(&config_path).unwrap();
+    credentials.save_to_path(&credentials_path).unwrap();
+
+    let (status, body) = send(&app, "POST", "/api/config/reload", None).await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    let reply: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(reply["chatReady"], true, "{reply}");
+
+    let (status, body) = send(&app, "POST", "/api/chat", Some(json!({"message":"Hello"}))).await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    let reply: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(reply["content"], "Queued.");
 }

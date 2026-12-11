@@ -407,6 +407,9 @@ api_routes! {
         GET routes::config::get_config => "Read config.toml",
         PATCH routes::config::patch_config [body crate::routes::config::ConfigPatchBody] => "Merge-patch config.toml",
     }
+    "/api/config/reload" {
+        POST routes::config::reload_config [body crate::routes::common::EmptyBody] => "Read config.toml and credentials.toml again after an edit outside the server",
+    }
     "/api/credentials" {
         GET routes::config::get_credentials => "Read credentials, masked",
         PATCH routes::config::patch_credentials [body crate::routes::config::ConfigPatchBody] => "Merge-patch credentials.toml",
