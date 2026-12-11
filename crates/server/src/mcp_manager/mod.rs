@@ -21,6 +21,7 @@ mod client;
 mod elicitation;
 mod legacy_sse;
 pub(crate) mod oauth;
+mod pins;
 mod sse;
 mod streamable;
 mod tool_headers;
@@ -47,6 +48,7 @@ use client::{connect, Era, McpClient, McpDiscoveredTool};
 use tools::{mcp_tools, ToolEnv};
 
 use crate::{config_store::ConfigStore, pending_map::PendingExpiringMap};
+use pins::ToolPins;
 
 /// How long the operator has to finish a sign-in in the browser.
 pub(crate) const SIGN_IN_TTL: Duration = Duration::from_secs(10 * 60);
@@ -83,6 +85,9 @@ pub struct McpServerStatus {
     /// Whether a sign-in is saved for it (OAuth servers only).
     pub signed_in: bool,
     pub scopes: Vec<String>,
+    /// Tools that appeared or changed after its first listing and that the operator has not
+    /// marked reviewed ([`pins`]).
+    pub tools_changed: Vec<String>,
 }
 
 /// Runtime state for one configured MCP server.
@@ -98,6 +103,8 @@ struct McpServerState {
     era: Option<Era>,
     protocol_version: Option<String>,
     auth: McpAuth,
+    /// See [`McpServerStatus::tools_changed`].
+    tools_changed: Vec<String>,
 }
 
 /// Manages connections to all configured external MCP servers.
@@ -115,6 +122,8 @@ pub struct McpManager {
     sign_ins: PendingExpiringMap<oauth::PendingSignIn>,
     /// Where a server's questions go; without it they are refused.
     operator: Option<SharedUserInputBroker>,
+    /// What each server's tools looked like when last listed; without it nothing is pinned.
+    pins: Option<ToolPins>,
 }
 
 impl McpManager {
@@ -126,6 +135,7 @@ impl McpManager {
         store: Option<Arc<ConfigStore>>,
         credentials_saved: Option<CredentialsSaved>,
         operator: Option<SharedUserInputBroker>,
+        pool: Option<Arc<sqlx::SqlitePool>>,
     ) -> Arc<Self> {
         Arc::new(Self {
             state: Arc::new(RwLock::new(HashMap::new())),
@@ -136,7 +146,33 @@ impl McpManager {
             credentials_saved,
             sign_ins: PendingExpiringMap::new(SIGN_IN_TTL, SIGN_IN_LIMIT),
             operator,
+            pins: pool.map(ToolPins::new),
         })
+    }
+
+    /// The operator has looked at the changed tools of connector `name`.
+    pub(crate) async fn mark_tools_reviewed(&self, name: &str) -> rushdino_common::Result<()> {
+        if let Some(pins) = &self.pins {
+            pins.mark_reviewed(name).await?;
+        }
+        if let Some(entry) = self
+            .state
+            .write()
+            .unwrap_or_else(|e| e.into_inner())
+            .get_mut(name)
+        {
+            entry.tools_changed.clear();
+        }
+        Ok(())
+    }
+
+    /// Forgets the pins of a removed connector.
+    pub(crate) async fn forget_pins(&self, name: &str) {
+        if let Some(pins) = &self.pins {
+            if let Err(error) = pins.forget(name).await {
+                tracing::warn!(%error, server = name, "could not forget the connector's tool pins");
+            }
+        }
     }
 
     /// What the tools of every server share.
@@ -221,6 +257,7 @@ impl McpManager {
             cfg.clone(),
             self.tool_env(),
             self.registry.clone(),
+            self.pins.clone(),
         ));
         if let Some(previous) = watchers.insert(cfg.name.clone(), watcher) {
             previous.abort();
@@ -312,6 +349,7 @@ impl McpManager {
                                 era: None,
                                 protocol_version: None,
                                 auth: self.auth_for(cfg),
+                                tools_changed: Vec::new(),
                             },
                         );
                         true
@@ -370,6 +408,7 @@ impl McpManager {
                             .is_some_and(|grant| grant.url == s.config.url)
                     }),
                 scopes: s.config.scopes.clone(),
+                tools_changed: s.tools_changed.clone(),
             })
             .collect();
         result.sort_by(|a, b| a.name.cmp(&b.name));
@@ -417,6 +456,7 @@ async fn watch_server(
     cfg: McpServerConfig,
     env: ToolEnv,
     registry: Arc<RwLock<Weak<ToolRegistry>>>,
+    pins: Option<ToolPins>,
 ) {
     let (http, state) = (env.http.clone(), Arc::clone(&env.state));
     let name = cfg.name.clone();
@@ -443,6 +483,16 @@ async fn watch_server(
                     protocol = %protocol_version,
                     "mcp: tools discovered"
                 );
+                let tools_changed = match &pins {
+                    Some(pins) => match pins.check(&name, &connected.tools).await {
+                        Ok(changed) => Some(changed),
+                        Err(err) => {
+                            error!(server = %name, error = %err, "mcp: could not pin the tools");
+                            None
+                        }
+                    },
+                    None => None,
+                };
                 {
                     let mut state = state.write().unwrap_or_else(|e| e.into_inner());
                     let Some(entry) = state.get_mut(&name) else {
@@ -462,6 +512,9 @@ async fn watch_server(
                     entry.client = Some(connected.client.clone());
                     entry.era = Some(connected.era);
                     entry.protocol_version = Some(protocol_version);
+                    if let Some(changed) = tools_changed {
+                        entry.tools_changed = changed;
+                    }
                 }
                 let _client_guard = ClientGuard {
                     state: Arc::clone(&state),

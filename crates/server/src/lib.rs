@@ -27,6 +27,7 @@ pub mod context_hub;
 mod conversation_updates;
 mod devices;
 mod dream_schedule;
+mod egress;
 mod gateway_catalog;
 mod host_metrics;
 mod idle_compaction;
@@ -58,6 +59,7 @@ mod run_operations;
 mod run_overrides;
 mod runtime_log_store;
 mod runtime_state;
+mod security_watch;
 #[cfg(target_os = "macos")]
 mod sidecar_process;
 mod spaces;

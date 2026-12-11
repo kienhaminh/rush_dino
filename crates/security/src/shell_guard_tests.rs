@@ -118,3 +118,43 @@ fn on_macos_a_guarded_shell_cannot_reach_the_secrets_by_any_path() {
         "api_secret = \"s\"\n"
     );
 }
+
+#[test]
+fn the_operators_credential_stores_are_closed() {
+    let dir = home();
+    let user = tempfile::tempdir().unwrap();
+    let real_user = user.path().canonicalize().unwrap();
+    let profile = profile(dir.path(), Some(user.path())).unwrap();
+    for store in USER_CREDENTIAL_STORES {
+        let path = real_user.join(store);
+        assert!(
+            profile.contains(&format!(
+                "(deny file-read* file-write* network-outbound (subpath \"{}\"))",
+                path.display()
+            )),
+            "{store} is not closed:\n{profile}"
+        );
+    }
+    assert!(!profile.contains(".docker"), "{profile}");
+    assert!(!profile.contains(".ssh"), "{profile}");
+}
+
+#[test]
+fn dockers_settings_are_closed_only_while_they_hold_a_login() {
+    let user = tempfile::tempdir().unwrap();
+    let config = user.path().join(DOCKER_CONFIG);
+    std::fs::create_dir_all(config.parent().unwrap()).unwrap();
+    let closed = |text: &str| {
+        std::fs::write(&config, text).unwrap();
+        credential_stores(user.path()).contains(&config)
+    };
+    assert!(closed(r#"{"auths":{"ghcr.io":{"auth":"dXNlcjpwYXNz"}}}"#));
+    assert!(closed(r#"{"auths":{"r":{"identitytoken":"t"}}}"#));
+    assert!(closed("not json"));
+    assert!(!closed(
+        r#"{"auths":{"ghcr.io":{}},"credsStore":"desktop"}"#
+    ));
+    assert!(!closed(r#"{"currentContext":"desktop-linux"}"#));
+    std::fs::remove_file(&config).unwrap();
+    assert!(!credential_stores(user.path()).contains(&config));
+}

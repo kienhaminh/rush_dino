@@ -269,6 +269,25 @@ async fn recorded_reply(llm: Llm, body: Value) -> String {
     format!("data: {chunk}\n\ndata: {usage}\n\ndata: [DONE]\n\n")
 }
 
+/// The content inside the `<outside-content>` markers the server puts around results written
+/// outside the workspace (`rushdino_security::spotlight`); panics when they are missing.
+pub fn outside_body(content: &str) -> &str {
+    let (head, rest) = content
+        .split_once("\n")
+        .unwrap_or_else(|| panic!("not marked as outside content: {content}"));
+    assert!(head.starts_with("<outside-content source=\""), "{content}");
+    let id = head
+        .split("id=\"")
+        .nth(1)
+        .and_then(|id| id.split('"').next())
+        .expect("marker id");
+    let (_note, body) = rest
+        .split_once("\n")
+        .expect("the data-not-instructions line");
+    body.strip_suffix(&format!("\n</outside-content id=\"{id}\">"))
+        .unwrap_or_else(|| panic!("unclosed outside content: {content}"))
+}
+
 pub fn strip_sent_header(content: &str) -> &str {
     if let Some(rest) = content.strip_prefix("[sent ") {
         if let Some((_, body)) = rest.split_once("]\n") {

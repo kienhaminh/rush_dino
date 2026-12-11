@@ -30,6 +30,7 @@ pub(crate) struct ServerServices {
     input_gate: Arc<InputRequestGate>,
     pending_oauth: Arc<PendingOAuthStore>,
     mcp_manager: Arc<McpManager>,
+    egress: Arc<crate::egress::EgressProxy>,
 }
 
 impl ServerServices {
@@ -54,9 +55,11 @@ impl ServerServices {
             config_path.clone(),
             credentials_path.clone(),
         ));
+        let egress = Arc::new(crate::egress::EgressProxy::new(pool.clone()));
         let system_broker = Arc::new(
             LocalSystemBroker::new(input_gate.clone(), runtime.clone())
                 .with_config_store(config_store)
+                .with_egress(egress.clone())
                 .with_codex_images(
                     config_path.clone(),
                     credentials_path.clone(),
@@ -96,6 +99,7 @@ impl ServerServices {
                 }
             })),
             Some(system_broker.clone()),
+            Some(pool.clone()),
         );
         Ok(Self {
             operator,
@@ -106,6 +110,7 @@ impl ServerServices {
             input_gate,
             pending_oauth,
             mcp_manager,
+            egress,
         })
     }
 
@@ -121,6 +126,7 @@ impl ServerServices {
             input_gate,
             pending_oauth,
             mcp_manager,
+            egress,
         } = self;
         let hmac_auth = Arc::new(crate::request_auth::HmacAuthState::new(
             crate::request_auth::secret_bytes(credentials.api_secret().ok_or_else(|| {
@@ -192,6 +198,7 @@ impl ServerServices {
             pending_oauth,
             mcp_manager: mcp_manager.clone(),
             devices,
+            egress,
         });
 
         // Spawn non-critical startup work under the app worker supervisor.

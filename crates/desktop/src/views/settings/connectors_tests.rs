@@ -255,3 +255,22 @@ fn the_client_form_explains_each_authorization_server() {
     let (other, _) = client_form_text(None);
     assert!(other.contains("does not register apps"));
 }
+
+// Failure cases: a connector whose tools changed since its first listing looks like any other,
+// or the note grows past one line.
+#[test]
+fn a_connector_whose_tools_changed_says_which() {
+    let list = parse_connectors(&json!([
+        { "name": "gmail", "status": { "kind": "connected" }, "tool_count": 12,
+          "tools_changed": ["search"] },
+        { "name": "drive", "status": { "kind": "connected" }, "tool_count": 9,
+          "tools_changed": ["read", "list"] },
+        { "name": "github", "status": { "kind": "connected" }, "tool_count": 40,
+          "tools_changed": ["a", "b", "c", "d"] },
+    ]))
+    .expect("valid list");
+    assert_eq!(list[0].tools_label(), "12 tools · search changed");
+    assert_eq!(list[1].tools_label(), "9 tools · read and list changed");
+    assert_eq!(list[2].tools_label(), "40 tools · a and 3 more changed");
+    assert_eq!(row_detail(&list[0], false), "12 tools · search changed");
+}

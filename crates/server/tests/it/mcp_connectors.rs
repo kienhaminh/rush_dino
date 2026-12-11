@@ -27,7 +27,10 @@ use axum::{
 };
 use serde_json::{json, Value};
 
-use crate::support::{signed::serve, tool_llm::ToolHarness};
+use crate::support::{
+    signed::serve,
+    tool_llm::{outside_body, ToolHarness},
+};
 
 const REDIRECT: &str = "http://127.0.0.1:53682/callback";
 const TOOL: &str = "files__search";
@@ -250,7 +253,7 @@ async fn an_oauth_connector_signs_in_renews_and_signs_out() {
 
     // The token is the operator's secret: a server that echoes it does not show it to the model.
     assert_eq!(
-        h.tool("desktop", TOOL, json!({ "query": "plan" })).await,
+        outside_body(&h.tool("desktop", TOOL, json!({ "query": "plan" })).await),
         "found with [REDACTED:credential]"
     );
 
@@ -260,7 +263,7 @@ async fn an_oauth_connector_signs_in_renews_and_signs_out() {
         .unwrap()
         .retain(|token| token != "access-1");
     assert_eq!(
-        h.tool("desktop", TOOL, json!({ "query": "plan" })).await,
+        outside_body(&h.tool("desktop", TOOL, json!({ "query": "plan" })).await),
         "found with [REDACTED:credential]",
         "the renewed token is redacted too"
     );

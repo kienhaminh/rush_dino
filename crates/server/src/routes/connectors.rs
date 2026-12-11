@@ -95,3 +95,14 @@ pub async fn sign_out(
 ) -> Result<Json<Value>> {
     Ok(Json(json!(mcp_connectors::sign_out(&state, &name).await?)))
 }
+
+/// The operator has looked at the tools that changed since the connector's first listing.
+pub async fn tools_reviewed(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+    Json(_): Json<EmptyBody>,
+) -> Result<Json<Value>> {
+    Ok(Json(json!(
+        mcp_connectors::mark_tools_reviewed(&state, &name).await?
+    )))
+}

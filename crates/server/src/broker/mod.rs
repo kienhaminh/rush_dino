@@ -20,6 +20,8 @@ pub struct LocalSystemBroker {
     pub(super) config_store: Option<Arc<ConfigStore>>,
     pub(super) antigravity_active: tokio::sync::Mutex<()>,
     pub(super) codex_images: Option<Arc<crate::codex_images::CodexImageService>>,
+    /// The proxy bots' commands connect through, so the egress log sees where they go.
+    pub(super) egress: Option<Arc<crate::egress::EgressProxy>>,
 }
 
 impl LocalSystemBroker {
@@ -30,12 +32,18 @@ impl LocalSystemBroker {
             local_clis: LocalCliProbe::from_config(&Default::default()),
             config_store: None,
             codex_images: None,
+            egress: None,
             antigravity_active: tokio::sync::Mutex::new(()),
         }
     }
 
     pub(crate) fn with_local_clis(mut self, probe: LocalCliProbe) -> Self {
         self.local_clis = probe;
+        self
+    }
+
+    pub(crate) fn with_egress(mut self, egress: Arc<crate::egress::EgressProxy>) -> Self {
+        self.egress = Some(egress);
         self
     }
 

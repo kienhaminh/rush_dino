@@ -1,8 +1,9 @@
 //! The OS guard on the shells bots start (`bash` and background processes): a Seatbelt profile
-//! that allows everything except reaching the runtime home's private state. It is not a
-//! sandbox: commands keep the whole machine, the network and their own tools; only the
-//! secrets, the database, update state and the bots' browser sessions are out of reach, and the
-//! files the server reads as configuration or runs on its own stay read-only.
+//! that allows everything except reaching the runtime home's private state and the operator's
+//! rarely used credential stores. It is not a sandbox: commands keep the whole machine, the
+//! network and their own tools; only the secrets, the database, update state, the bots' browser
+//! sessions, cloud and signing keys and browser profiles are out of reach, and the files the
+//! server reads as configuration or runs on its own stay read-only.
 //! A command that starts its own Seatbelt sandbox (`swift build`, Chrome, a sandboxed `codex`)
 //! cannot do so inside it: macOS refuses a sandbox inside a sandbox.
 use std::path::{Path, PathBuf};
@@ -44,6 +45,80 @@ pub(crate) const SHELL_READ_ONLY: [&str; 5] = [
 /// the daemons attached to the operator's Chrome.
 const BROWSER_SOCKETS: &str = ".agent-browser/namespaces/rushdino-";
 
+/// Credential stores under the operator's home that a bot's shell may not open: cloud and
+/// cluster keys, signing keys, and browser profiles with their cookies and saved passwords.
+/// `~/.ssh` and `~/.config/gh` stay open while bots still push with git themselves.
+pub const USER_CREDENTIAL_STORES: [&str; 20] = [
+    ".aws",
+    ".kube",
+    ".gnupg",
+    ".azure",
+    ".config/gcloud",
+    // Browser profiles on macOS.
+    "Library/Application Support/Google/Chrome",
+    "Library/Application Support/Chromium",
+    "Library/Application Support/BraveSoftware",
+    "Library/Application Support/Microsoft Edge",
+    "Library/Application Support/Arc",
+    "Library/Application Support/Firefox",
+    "Library/Safari",
+    "Library/Cookies",
+    // Browser profiles on Linux.
+    ".config/google-chrome",
+    ".config/chromium",
+    ".config/BraveSoftware",
+    ".config/microsoft-edge",
+    ".mozilla",
+    ".var/app/com.google.Chrome",
+    ".var/app/org.mozilla.firefox",
+];
+
+/// Docker's settings file. Every `docker` command reads it, so it is closed only while it holds
+/// registry passwords itself instead of leaving them to a credential helper (Docker Desktop's
+/// default).
+pub const DOCKER_CONFIG: &str = ".docker/config.json";
+
+/// The credential stores under `user_home` a bot's shell may not open: every
+/// [`USER_CREDENTIAL_STORES`] entry, and [`DOCKER_CONFIG`] while it holds passwords.
+pub fn credential_stores(user_home: &Path) -> Vec<PathBuf> {
+    let mut stores: Vec<PathBuf> = USER_CREDENTIAL_STORES
+        .iter()
+        .map(|store| user_home.join(store))
+        .collect();
+    let docker = user_home.join(DOCKER_CONFIG);
+    if docker_config_holds_passwords(&docker) {
+        stores.push(docker);
+    }
+    stores
+}
+
+/// Whether Docker's `config.json` at `path` keeps a registry login itself (`auths` entries with
+/// an `auth`, `password` or token), rather than in a credential helper.
+pub fn docker_config_holds_passwords(path: &Path) -> bool {
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return false;
+    };
+    let Ok(config) = serde_json::from_str::<serde_json::Value>(&text) else {
+        // A file Docker cannot read either holds nothing it would use; closing it costs nothing.
+        return true;
+    };
+    config
+        .get("auths")
+        .and_then(serde_json::Value::as_object)
+        .is_some_and(|auths| {
+            auths.values().any(|entry| {
+                ["auth", "password", "identitytoken", "registrytoken"]
+                    .iter()
+                    .any(|key| {
+                        entry
+                            .get(key)
+                            .and_then(serde_json::Value::as_str)
+                            .is_some_and(|v| !v.is_empty())
+                    })
+            })
+        })
+}
+
 /// The Seatbelt profile for a bot's shell under `runtime_home`. `user_home` is the operator's
 /// home folder, where agent-browser keeps its daemon sockets. Both are resolved through
 /// symlinks first, since Seatbelt matches real paths.
@@ -67,6 +142,21 @@ pub fn profile(runtime_home: &Path, user_home: Option<&Path>) -> Result<String, 
             regex_escape(&text(&user_home)?)?,
             regex_escape(BROWSER_SOCKETS)?
         ));
+        for store in credential_stores(&user_home) {
+            // A store that is a link elsewhere is closed where it leads too.
+            let mut paths = vec![store.clone()];
+            if let Ok(target) = store.canonicalize() {
+                if target != store {
+                    paths.push(target);
+                }
+            }
+            for path in paths {
+                profile.push_str(&format!(
+                    "(deny file-read* file-write* network-outbound (subpath {}))\n",
+                    quoted(&path)?
+                ));
+            }
+        }
     }
     for name in SHELL_READ_ONLY {
         profile.push_str(&format!(
