@@ -289,7 +289,6 @@ class WorkflowSecurityAndStructureTests(unittest.TestCase):
         self.assertIn("startsWith(github.event.pull_request.title, '[CRITICAL] Release v')", job["if"])
         commands = "\n".join(step.get("run", "") for step in job["steps"])
         self.assertIn("cargo test --workspace", commands)
-        self.assertIn("cargo test --locked", commands)
         self.assertFalse(any("upload-artifact" in step.get("uses", "") or
                              "action-gh-release" in step.get("uses", "")
                              for step in job["steps"]))

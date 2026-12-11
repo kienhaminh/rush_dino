@@ -29,7 +29,7 @@ A remote server opens a **remote port** that lets in only desktops registered wi
 
 ## Connect RushDino Desktop (one code)
 
-Download the `rushdino-desktop-*` archive (+ `.sha256`) from GitHub Releases (on macOS, the `.dmg` installs by dragging RushDino to Applications), or run from source (`cd crates/desktop && cargo run`). The macOS and Linux archives carry the `rushdino` server, so the app can also run a local server on a computer with nothing else installed (**This computer › Use local server**).
+Download the `rushdino-desktop-*` package for your computer from the [desktop releases](https://github.com/kienhaminh/rush_dino/releases?q=desktop-v) (on macOS, the `.dmg` installs by dragging RushDino to Applications), or run from source (`cd crates/desktop && cargo run`). The macOS and Linux archives carry the `rushdino` server, so the app can also run a local server on a computer with nothing else installed (**This computer › Use local server**).
 
 Install v0.1.4 or newer once to enable desktop updates. In **Settings › General**, the desktop app checks GitHub Releases for a newer stable version for this computer. Choose **Update desktop app** to download it. The check works before you connect to a server.
 
@@ -68,7 +68,7 @@ Follow [AGENTS.md](AGENTS.md). Preview docs locally with `cd docs && MINTLIFY_TE
 
 - [Overview & features](docs/index.md) · [Architecture](docs/architecture.md) · [Operations](docs/features/operations.md)
 - [Railway deployment](deploy/railway/README.md) · [Design rules](DESIGN_RULES.md) · [Known gaps](docs/tech-debt.md)
-- To publish the next stable CLI and desktop patch, run `./scripts/release.sh patch --publish` on a clean, synchronized `dev`. The command opens a release PR into `main`, waits for checks and merges the tested commit. GitHub builds the platform packages and publishes them under Releases. `--latest` and `--beta` leave the PR open for manual review. Railway has its own [numbered Docker Hub release command](deploy/railway/README.md#7-publish-and-deploy-the-official-docker-hub-image).
+- To publish the next stable desktop patch, run `./scripts/release.sh patch --publish` on a clean, synchronized `dev`. The command opens a release PR into `main`, waits for Linux CI, then builds on your machine and uploads its package under `desktop-vX.Y.Z`. On Apple Silicon it publishes the DMG for installation and the ZIP used by the in-app updater. To retry a merged release or add another supported platform from its native machine, run `./scripts/local-desktop-release.sh vX.Y.Z <merge-commit>`. `--latest` and `--beta` prepare a PR for manual review. Railway has its own [numbered Docker Hub release command](deploy/railway/README.md#7-publish-and-deploy-the-official-docker-hub-image).
 - macOS installer from this checkout: `./scripts/build-mac-installer.sh` writes `dist/RushDino-<version>-<arch>.dmg`; set `APPLE_SIGNING_IDENTITY` and `APPLE_NOTARY_PROFILE` to sign and notarize it (otherwise ad-hoc: other Macs open it through Privacy & Security › Open Anyway)
 
 ## License

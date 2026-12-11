@@ -14,7 +14,7 @@ RELEASE = Path(__file__).resolve().parents[1] / "release.sh"
 
 class ReleasePullRequest(unittest.TestCase):
     def test_publish_waits_for_checks_and_guards_merge(self):
-        for scenario in ("success", "changed_head", "failed_checks", "changed_base"):
+        for scenario in ("success", "changed_head", "failed_checks", "changed_base", "skipped_qa"):
             with self.subTest(scenario=scenario), tempfile.TemporaryDirectory() as directory:
                 root = Path(directory)
                 repo, remote, bin_dir = root / "repo", root / "origin.git", root / "bin"
@@ -34,6 +34,9 @@ class ReleasePullRequest(unittest.TestCase):
                 git("remote", "add", "origin", str(remote))
                 (repo / "scripts").mkdir()
                 shutil.copy2(RELEASE, repo / "scripts" / "release.sh")
+                publish = repo / "scripts" / "local-desktop-release.sh"
+                publish.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > "$GH_MERGED-args"\n')
+                publish.chmod(0o755)
                 (repo / "Cargo.toml").write_text('[workspace.package]\nversion = "0.1.4"\n')
                 (repo / "Cargo.lock").write_text("fixture\n")
                 git("add", ".")
@@ -60,9 +63,9 @@ if args[:2] == ["pr", "view"]:
     base = subprocess.check_output(["git", "rev-parse", "origin/main"], text=True).strip()
     if count > 2 and scenario == "changed_head": head = "f" * 40
     if count > 2 and scenario == "changed_base": base = "e" * 40
-    checks = [] if count == 1 else [{"__typename": "CheckRun", "status": "COMPLETED", "conclusion": "SUCCESS"}]
+    checks = [] if count == 1 else [{"__typename": "CheckRun", "workflowName": "Release", "name": "verify", "status": "COMPLETED", "conclusion": "SKIPPED" if scenario == "skipped_qa" else "SUCCESS"}]
     state = "MERGED" if pathlib.Path(os.environ["GH_MERGED"]).exists() else "OPEN"
-    print(json.dumps({"headRefOid": head, "baseRefOid": base, "state": state, "statusCheckRollup": checks}))
+    print(json.dumps({"headRefOid": head, "baseRefOid": base, "state": state, "statusCheckRollup": checks, "mergeCommit": {"oid": "a"*40} if state == "MERGED" else None}))
 elif args[:2] == ["pr", "checks"] and scenario == "failed_checks":
     sys.exit(1)
 elif args[:2] == ["pr", "merge"]:
@@ -82,6 +85,7 @@ elif args[:2] == ["pr", "merge"]:
                                cwd=repo, env=env, check=True)
                 if scenario == "success":
                     self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                    self.assertEqual((root / "gh-merged-args").read_text().splitlines(), ["v0.1.8", "a" * 40])
                     self.assertEqual(len(merge_calls), 1)
                     self.assertEqual(merge_calls[0][merge_calls[0].index("--match-head-commit") + 1],
                                      git("rev-parse", "release/v0.1.8", cwd=remote))

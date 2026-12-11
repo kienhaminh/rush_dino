@@ -9,7 +9,7 @@ Usage: ./scripts/release.sh <major|minor|patch> [--latest|--beta]
 
   major|minor|patch  Bump the version and open a release pull request into main.
   --latest           Prepare a stable release (default).
-  --publish          Create and merge a noncritical stable patch PR after its checks pass.
+  --publish          Merge the tested patch PR and publish a desktop build for this machine.
   --beta             With bump: request the next version as beta (e.g. 0.1.0 -> v0.1.1-beta.1).
                      Alone: request the current version as beta, no bump (e.g. 0.1.0 -> v0.1.0-beta.1).
 EOF
@@ -129,7 +129,7 @@ prepare_publish_version() {
 import re, sys
 versions = [tuple(map(int, v.split("."))) for v in sys.argv[1:]]
 for line in sys.stdin:
-    match = re.search(r"\srefs/tags/v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$", line)
+    match = re.search(r"\srefs/tags/(?:desktop-)?v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$", line)
     if match:
         versions.append(tuple(map(int, match.groups())))
 major, minor, patch = max(versions)
@@ -148,7 +148,8 @@ import json, sys
 p = json.load(sys.stdin)
 if p["state"] != "OPEN" or p["headRefOid"] != sys.argv[1] or p["baseRefOid"] != sys.argv[2]:
     sys.exit(2)
-sys.exit(0 if p["statusCheckRollup"] else 1)
+sys.exit(0 if any(c.get("workflowName") == "Release" and c.get("name") == "verify"
+                  for c in p["statusCheckRollup"]) else 1)
 ' "$expected_head" "$PUBLISH_BASE_SHA"; then
       found=true
       break
@@ -166,7 +167,9 @@ sys.exit(0 if p["statusCheckRollup"] else 1)
 import json, sys
 p = json.load(sys.stdin)
 checks = p["statusCheckRollup"]
-ok = p["state"] == "OPEN" and p["headRefOid"] == sys.argv[1] and p["baseRefOid"] == sys.argv[2] and bool(checks)
+qa = [c for c in checks if c.get("workflowName") == "Release" and c.get("name") == "verify"]
+ok = (p["state"] == "OPEN" and p["headRefOid"] == sys.argv[1] and p["baseRefOid"] == sys.argv[2]
+      and len(qa) == 1 and qa[0].get("conclusion") == "SUCCESS")
 for c in checks:
     if c.get("__typename") == "StatusContext":
         ok &= c.get("state") == "SUCCESS"
@@ -176,11 +179,11 @@ sys.exit(0 if ok else 1)
 ' "$expected_head" "$PUBLISH_BASE_SHA" || die "Release PR changed or checks are not all successful"
   base_now="$(git ls-remote --heads origin refs/heads/main)" || die "Could not verify origin/main"
   [[ "$base_now" == "$PUBLISH_BASE_SHA"$'\t'refs/heads/main ]] || die "origin/main changed; refusing to merge"
-  ensure_tag_absent "$tag"
+  ensure_tag_absent "desktop-$tag"
   gh pr merge "$branch" --merge --match-head-commit "$expected_head" || die "Release PR merge failed"
   # A merge queue may accept the request without merging immediately.
   for attempt in {1..60}; do
-    state="$(gh pr view "$branch" --json headRefOid,state)" || die "Could not verify release PR merge"
+    state="$(gh pr view "$branch" --json headRefOid,state,mergeCommit)" || die "Could not verify release PR merge"
     if printf '%s' "$state" | python3 -c '
 import json, sys
 p = json.load(sys.stdin)
@@ -189,6 +192,7 @@ if p["headRefOid"] != sys.argv[1] or p["state"] not in ("OPEN", "MERGED"):
 sys.exit(0 if p["state"] == "MERGED" else 1)
 ' "$expected_head"; then
       RELEASE_MERGED=true
+      PUBLISH_MERGE_SHA="$(printf '%s' "$state" | python3 -c 'import json,sys; print(json.load(sys.stdin)["mergeCommit"]["oid"])')" || die "Missing release merge commit"
       return
     else
       case $? in
@@ -431,6 +435,7 @@ run_release() {
     --body "Publish $tag from the merge commit after the main branch checks pass."
   if [[ "$PUBLISH_MODE" == true ]]; then
     wait_and_merge_release "$release_branch" "$PUBLISH_HEAD_SHA" "$tag"
+    "$repo_root/scripts/local-desktop-release.sh" "$tag" "$PUBLISH_MERGE_SHA" || die "PR merged. Retry the desktop publication with ./scripts/local-desktop-release.sh $tag $PUBLISH_MERGE_SHA"
   fi
 }
 

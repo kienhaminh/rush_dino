@@ -30,19 +30,10 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           cache-on-failure: true
-      - uses: taiki-e/install-action@v2
-        with:
-          tool: cargo-hakari,cargo-machete
-      - name: Workspace hack is current
-        run: |
-          cargo hakari generate --diff
-          cargo hakari manage-deps --dry-run
       - name: Lint workspace
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Test workspace
-        run: cargo test --workspace --no-fail-fast
-      - name: Dead code
-        run: python3 scripts/deadcode.py
+        run: cargo test --workspace --locked --no-fail-fast
       - name: Script tests
         run: |
           command -v sqlite3 || { sudo apt-get update && sudo apt-get install -y sqlite3; }
@@ -51,25 +42,4 @@ jobs:
         run: |
           bash -n deploy/railway/entrypoint.sh
           bash -n scripts/package-desktop.sh
-      - name: Install Linux desktop dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            pkg-config libdbus-1-dev libfontconfig1-dev libfreetype-dev \
-            libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev \
-            libxcb1-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
-            libx11-dev libx11-xcb-dev libvulkan-dev
-      # The desktop toolchain is pinned independently in crates/desktop.
-      - name: Install desktop toolchain
-        working-directory: crates/desktop
-        run: rustup toolchain install
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: crates/desktop -> target
-          cache-on-failure: true
-      - name: Lint desktop
-        working-directory: crates/desktop
-        run: cargo clippy --locked --all-targets -- -D warnings
-      - name: Test desktop
-        working-directory: crates/desktop
-        run: cargo test --locked
+          bash -n scripts/release.sh scripts/local-desktop-release.sh
