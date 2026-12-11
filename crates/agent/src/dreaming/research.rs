@@ -151,7 +151,7 @@ impl WebSearcher for RegistryWebSearcher {
         };
         let args = json!({
             "query": query,
-            "maxResults": max_results.clamp(1, 20),
+            "max_results": max_results.clamp(1, 20),
         });
         let raw_output = tool.execute_with_context(&ctx, args).await?;
         let output: Value = serde_json::from_str(&raw_output)

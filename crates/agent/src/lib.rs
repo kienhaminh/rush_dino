@@ -9,11 +9,15 @@ pub mod background_model;
 mod background_process_output;
 pub mod background_processes;
 mod background_scope;
+mod board_work;
 pub mod bot_greeting;
 mod bot_identity;
+mod bot_messages;
+mod bot_self;
 mod bot_tasks;
 pub mod caller;
 mod channel_discussion;
+pub mod channel_receipt;
 pub mod channel_turn;
 mod command_output;
 mod compaction;
@@ -36,6 +40,7 @@ pub use idle_compaction::ContextMeasurement;
 pub mod context_handoff;
 pub mod context_policy;
 mod file_edit_ops;
+mod file_search;
 pub mod file_state;
 pub mod images;
 mod inbox_dispatcher;
@@ -63,6 +68,7 @@ pub mod runtime;
 pub mod runtime_context;
 pub mod safety;
 pub mod sessions;
+mod shell_guard_lift;
 pub mod shell_runner;
 mod skill_manager;
 mod source_reads;
@@ -85,6 +91,9 @@ pub mod tools;
 pub mod tracing;
 mod usage_accounting;
 mod usage_metrics_store;
+pub mod user_input;
+mod web_page;
+mod web_search_client;
 
 pub use agent_loops::{
     AgentLoop, AgentLoopRun, AgentLoopStore, CreateAgentLoopInput, UpdateAgentLoopInput,
@@ -127,8 +136,8 @@ pub use system_broker::{
     ShellLaunch, SystemBroker, UserInputBroker,
 };
 pub use tool_contract::{
-    ActionScope, IntoToolOutput, JsonOutput, Tool, ToolCategory, ToolContext, ToolInvocation,
-    ToolMetadata, ToolSource, TypedTool,
+    snake_case_keys, ActionScope, IntoToolOutput, JsonOutput, Tool, ToolCategory, ToolContext,
+    ToolInvocation, ToolMetadata, ToolSource, TypedTool,
 };
 pub use tool_registry::{ToolContributor, ToolRegistry};
 pub use usage_metrics_store::{UsageMetricSnapshot, UsageMetricsStore};

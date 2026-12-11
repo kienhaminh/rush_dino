@@ -77,15 +77,20 @@ pub struct InputFieldOption {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct InputFieldCondition {
+    /// Name of the field to watch.
     pub field: String,
+    /// The value of that field that shows this one.
     pub equals: Value,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct InputFormSection {
+    /// What fields name in `section` to sit in this group.
     pub id: String,
+    /// Heading shown above the group.
     pub title: String,
+    /// Text shown under the heading.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
 }

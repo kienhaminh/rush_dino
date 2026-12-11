@@ -3,9 +3,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use base64::{engine::general_purpose::STANDARD, Engine as _};
-use rushdino_agent::{
-    caller::Turn, channel_turn, ToolCategory, ToolContext, ToolMetadata, TypedTool,
-};
+use rushdino_agent::{ToolCategory, ToolContext, ToolMetadata, TypedTool};
 use rushdino_common::{AppError, Result};
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -28,35 +26,13 @@ pub(super) struct SourceArgs {
 }
 
 impl ContextSource {
+    /// Whether the turn reads for chat `owner`. Delegates inherit the runtime's root run; a
+    /// reference in a task brief alone does not grant access to another conversation.
     async fn can_read(&self, ctx: &ToolContext, owner: &str) -> Result<bool> {
-        if ctx.turn == Turn::Background || channel_turn::channel_of_context(ctx).is_some() {
-            return Ok(false);
-        }
-        if let Some(direct) = &ctx.operator_chat_id {
-            return Ok(direct == owner);
-        }
-        if ctx.turn == Turn::Main || (ctx.workspace_fenced && ctx.action_request.is_some()) {
-            return Ok(ctx.conversation_id.as_deref() == Some(owner));
-        }
-        // Delegates inherit the runtime's root run. A reference in a task brief alone is
-        // insufficient to grant access to a different conversation.
-        let Some(root_run) = ctx.root_run_id.as_deref() else {
-            return Ok(false);
-        };
-        if !ctx
-            .root_chat
-            .as_ref()
-            .is_some_and(|root| root.conversation_id == owner)
-        {
-            return Ok(false);
-        }
-        Ok(sqlx::query_scalar(
-            "SELECT EXISTS(SELECT 1 FROM runtime_runs WHERE id = ? AND conversation_id = ?)",
-        )
-        .bind(root_run)
-        .bind(owner)
-        .fetch_one(self.0.as_ref())
-        .await?)
+        Ok(rushdino_agent::context_handoff::trusted_chat(&self.0, ctx)
+            .await?
+            .as_deref()
+            == Some(owner))
     }
 }
 

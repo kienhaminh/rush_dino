@@ -296,6 +296,177 @@ async fn poll_once_queues_blocker_message_to_main_when_teammate_fails() {
     let _ = fs::remove_dir_all(&temp_dir);
 }
 
+fn failing_provider() -> Arc<Provider> {
+    Arc::new(Provider::OpenRouter(CompletionsProvider::new(
+        "http://127.0.0.1:0".to_owned(),
+        "mock-model".to_owned(),
+        Some("fixture-key".to_owned()),
+        Some("openrouter".to_owned()),
+    )))
+}
+
+/// `lead` gives `writer` a task that fails (no tool registry); returns the blockers queued.
+async fn fail_task_given_by_lead(
+    lead_inbox: bool,
+) -> (
+    Vec<crate::agent_message_store::AgentMessage>,
+    crate::agent_message_store::AgentMessage,
+) {
+    let pool = make_pool().await;
+    let temp_dir = std::env::temp_dir().join(format!(
+        "inbox-dispatcher-assigner-{}",
+        uuid::Uuid::new_v4()
+    ));
+    fs::create_dir_all(&temp_dir).unwrap();
+    seed_agent(&pool, &temp_dir, "writer", true).await;
+    seed_agent(&pool, &temp_dir, "lead", lead_inbox).await;
+
+    let store = Arc::new(AgentMessageStore::new(pool.clone()));
+    let original = store
+        .send_structured(crate::agent_message_store::SendMessageOptions {
+            from: "lead".to_owned(),
+            to: "writer".to_owned(),
+            content: "Draft the release notes.".to_owned(),
+            state: AgentMessageState::Pending,
+            root_chat_conversation_id: Some("desktop".to_owned()),
+            mission_id: Some("mission-1".to_owned()),
+            hop_count: Some(1),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    let dispatcher = InboxDispatcher::new(
+        turn_ctx(
+            &pool,
+            &temp_dir,
+            failing_provider(),
+            std::sync::Weak::new(),
+            std::sync::Weak::new(),
+        )
+        .await,
+        store.clone(),
+        Arc::new(AgentTaskMemory::new(pool.clone())),
+        temp_dir.clone(),
+        Arc::new(tokio::sync::Notify::new()),
+        crate::safety::test_safety().await,
+    );
+
+    dispatcher.poll_once().await.unwrap();
+
+    let blockers = store
+        .list_all(20)
+        .await
+        .unwrap()
+        .into_iter()
+        .filter(|message| message.kind == "blocker")
+        .collect();
+    let _ = fs::remove_dir_all(&temp_dir);
+    (blockers, original)
+}
+
+#[tokio::test]
+async fn a_failed_task_is_reported_to_the_bot_that_gave_it() {
+    let (blockers, original) = fail_task_given_by_lead(true).await;
+
+    assert_eq!(blockers.len(), 1, "{blockers:?}");
+    let blocker = &blockers[0];
+    assert_eq!(blocker.from_agent, "writer");
+    assert_eq!(blocker.to_agent, "lead");
+    // It answers lead's request, so lead's answer to it does not wake writer again.
+    assert_eq!(
+        blocker.reply_to_message_id.as_deref(),
+        Some(original.id.as_str())
+    );
+    assert_eq!(blocker.mission_id.as_deref(), Some("mission-1"));
+    assert_eq!(
+        blocker.root_chat_conversation_id.as_deref(),
+        Some("desktop")
+    );
+    assert!(
+        blocker.content.contains("the task you gave it"),
+        "{}",
+        blocker.content
+    );
+}
+
+#[tokio::test]
+async fn a_failed_task_goes_to_main_when_its_giver_takes_no_messages() {
+    let (blockers, _) = fail_task_given_by_lead(false).await;
+
+    assert_eq!(blockers.len(), 1, "{blockers:?}");
+    assert_eq!(blockers[0].to_agent, "main");
+    assert_eq!(blockers[0].reply_to_message_id, None);
+}
+
+#[tokio::test]
+async fn answering_a_blocker_does_not_wake_the_bot_that_failed() {
+    let pool = make_pool().await;
+    let temp_dir = std::env::temp_dir().join(format!(
+        "inbox-dispatcher-blocker-answer-{}",
+        uuid::Uuid::new_v4()
+    ));
+    fs::create_dir_all(&temp_dir).unwrap();
+    seed_agent(&pool, &temp_dir, "writer", true).await;
+    seed_agent(&pool, &temp_dir, "lead", true).await;
+
+    let store = Arc::new(AgentMessageStore::new(pool.clone()));
+    let original = store
+        .send_structured(crate::agent_message_store::SendMessageOptions {
+            from: "lead".to_owned(),
+            to: "writer".to_owned(),
+            content: "Draft the release notes.".to_owned(),
+            state: AgentMessageState::Failed,
+            mission_id: Some("mission-1".to_owned()),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    let to = store
+        .blocker_recipient("writer", &original)
+        .await
+        .unwrap()
+        .expect("lead hears of the failure");
+    assert_eq!(to, "lead");
+    store
+        .queue_blocker(&to, "writer", &original, "writer failed".to_owned())
+        .await
+        .unwrap();
+
+    let registry = Arc::new(ToolRegistry::new());
+    let session_ctx = Arc::new(SessionToolContext::new(vec![]));
+    let dispatcher = InboxDispatcher::new(
+        turn_ctx(
+            &pool,
+            &temp_dir,
+            spawn_sse_provider("I gave it to editor").await,
+            Arc::downgrade(&registry),
+            Arc::downgrade(&session_ctx),
+        )
+        .await,
+        store.clone(),
+        Arc::new(AgentTaskMemory::new(pool.clone())),
+        temp_dir.clone(),
+        Arc::new(tokio::sync::Notify::new()),
+        crate::safety::test_safety().await,
+    );
+
+    dispatcher.poll_once().await.unwrap();
+
+    let all = store.list_all(20).await.unwrap();
+    let answer = all
+        .iter()
+        .find(|message| {
+            message.from_agent == "lead"
+                && message.to_agent == "writer"
+                && message.kind == "deliverable"
+        })
+        .expect("lead's answer is kept for writer");
+    assert_eq!(answer.content, "I gave it to editor");
+    assert_eq!(answer.state, AgentMessageState::Processed, "{all:?}");
+
+    let _ = fs::remove_dir_all(&temp_dir);
+}
+
 #[tokio::test]
 async fn poll_once_retains_multi_turn_history_across_inbox_messages() {
     let pool = make_pool().await;

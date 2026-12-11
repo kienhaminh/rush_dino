@@ -8,7 +8,10 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::Value;
 
-use rushdino_agent::{ToolCategory, ToolContext, ToolMetadata, TypedTool};
+use rushdino_agent::{
+    caller::Turn, channel_turn::channel_of_context, ToolCategory, ToolContext, ToolMetadata,
+    TypedTool,
+};
 use rushdino_common::{AppError, Result};
 
 use crate::browser::{BrowserAction, BrowserService, ScrollDirection};
@@ -116,6 +119,12 @@ impl TypedTool for BrowserTool {
 
     fn metadata(&self) -> ToolMetadata {
         ToolMetadata::server_core("browser", ToolCategory::Web)
+    }
+
+    /// The operator's browser is for the operator's own chats: a background session or a turn
+    /// from an outside channel never gets it.
+    fn offered(&self, ctx: &ToolContext) -> bool {
+        ctx.turn != Turn::Background && channel_of_context(ctx).is_none()
     }
 
     async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Self::Output> {

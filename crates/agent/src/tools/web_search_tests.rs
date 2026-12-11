@@ -17,6 +17,7 @@ use tokio::sync::Notify;
 
 use super::*;
 use crate::tool_contract::Tool;
+use rushdino_common::AppError;
 
 async fn spawn_server(app: Router) -> (String, tokio::task::JoinHandle<()>) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -245,7 +246,7 @@ async fn web_search_sends_tinyfish_header_and_parses_results() {
 
     let output: Value = serde_json::from_str(
         &tool
-            .execute(json!({ "query": "rust async", "maxResults": 2 }))
+            .execute(json!({ "query": "rust async", "max_results": 2 }))
             .await
             .unwrap(),
     )

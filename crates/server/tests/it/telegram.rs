@@ -782,7 +782,7 @@ async fn paired_operator_context_crosses_surfaces_but_transcripts_stay_separate(
             &[
                 "cedar desktop question",
                 "cedar desktop answer",
-                rushdino_agent::reply_surface::TELEGRAM_CHOICE_HINT,
+                rushdino_agent::reply_surface::TELEGRAM_DM_HINT,
             ],
             &["cedar other bot secret", "cedar external channel secret"],
         );

@@ -1,4 +1,5 @@
 use super::*;
+use std::path::Path;
 
 use std::sync::Arc;
 
@@ -60,7 +61,7 @@ async fn a_home_chat_can_publish_generated_bytes_to_a_chosen_space() {
         ..args(SpaceAction::ImportArtifact, &space.id)
     };
     let result = tool.call(&ctx, import(&image)).await.unwrap();
-    assert_eq!(result["entry"]["lastEditor"], "artist");
+    assert_eq!(result["entry"]["last_editor"], "artist");
     assert_eq!(
         std::fs::read(Path::new(&space.path).join("figure.png")).unwrap(),
         bytes
@@ -109,7 +110,7 @@ async fn a_bot_writes_a_file_and_lists_it_as_a_result() {
         )
         .await
         .unwrap();
-    let modified = read["file"]["modifiedAt"].as_str().map(str::to_owned);
+    let modified = read["file"]["modified_at"].as_str().map(str::to_owned);
     tool.call(&ctx, write(modified)).await.unwrap();
     let saved = tool
         .call(
@@ -123,8 +124,8 @@ async fn a_bot_writes_a_file_and_lists_it_as_a_result() {
         )
         .await
         .unwrap();
-    assert_eq!(saved["result"]["botId"], "songwriter");
-    assert_eq!(saved["result"]["conversationId"], "c1");
+    assert_eq!(saved["result"]["bot_id"], "songwriter");
+    assert_eq!(saved["result"]["conversation_id"], "c1");
     let other_ctx = ToolContext {
         actor_id: "other".into(),
         conversation_id: Some("c2".into()),
@@ -144,7 +145,7 @@ async fn a_bot_writes_a_file_and_lists_it_as_a_result() {
         .call(&ctx, args(SpaceAction::ListFiles, &album))
         .await
         .unwrap();
-    assert_eq!(tree["entries"][0]["lastEditor"], "songwriter");
+    assert_eq!(tree["entries"][0]["last_editor"], "songwriter");
 }
 
 #[tokio::test]

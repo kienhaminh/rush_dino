@@ -190,6 +190,19 @@ pub trait Tool: Send + Sync {
     fn description(&self) -> &str;
     fn parameters(&self) -> Value;
 
+    /// How and when to use this tool, for the system prompt of a turn that has it. A tool brings
+    /// its own guide, so the prompt builder never names a tool.
+    fn prompt_guide(&self) -> Option<&str> {
+        None
+    }
+
+    /// Whether a turn with this context offers the tool to the model, so a tool that only works
+    /// in some turns (a channel turn, Main with the operator) stays out of the others. The tool
+    /// still checks its own authority when called.
+    fn offered(&self, _ctx: &ToolContext) -> bool {
+        true
+    }
+
     fn action_scope(&self, _args: &Value) -> ActionScope {
         ActionScope::Workspace
     }
@@ -284,6 +297,16 @@ pub trait TypedTool: Send + Sync {
     fn description(&self) -> &str;
     fn metadata(&self) -> ToolMetadata;
 
+    /// See [`Tool::prompt_guide`].
+    fn prompt_guide(&self) -> Option<&str> {
+        None
+    }
+
+    /// See [`Tool::offered`].
+    fn offered(&self, _ctx: &ToolContext) -> bool {
+        true
+    }
+
     fn action_scope(&self, _args: &Value) -> ActionScope {
         ActionScope::Workspace
     }
@@ -307,6 +330,14 @@ impl<T: TypedTool> Tool for T {
 
     fn parameters(&self) -> Value {
         schema_for_type::<T::Args>()
+    }
+
+    fn prompt_guide(&self) -> Option<&str> {
+        TypedTool::prompt_guide(self)
+    }
+
+    fn offered(&self, ctx: &ToolContext) -> bool {
+        TypedTool::offered(self, ctx)
     }
 
     fn metadata(&self) -> ToolMetadata {
@@ -449,6 +480,39 @@ fn resolve_node(
     }
 }
 
+/// A tool's structured result in the tools' one output style, every object key in snake_case.
+/// For results built from records the HTTP API serializes in camelCase. Use it only where every
+/// key is a field name, never where keys are data (such as answers keyed by a field the bot named).
+pub fn snake_case_keys(value: Value) -> Value {
+    match value {
+        Value::Object(map) => Value::Object(
+            map.into_iter()
+                .map(|(key, value)| (snake_case(&key), snake_case_keys(value)))
+                .collect(),
+        ),
+        Value::Array(items) => Value::Array(items.into_iter().map(snake_case_keys).collect()),
+        other => other,
+    }
+}
+
+fn snake_case(key: &str) -> String {
+    let mut out = String::with_capacity(key.len() + 4);
+    let mut prev_lower = false;
+    for ch in key.chars() {
+        if ch.is_ascii_uppercase() {
+            if prev_lower {
+                out.push('_');
+            }
+            out.push(ch.to_ascii_lowercase());
+            prev_lower = false;
+        } else {
+            out.push(ch);
+            prev_lower = ch.is_ascii_lowercase() || ch.is_ascii_digit();
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
@@ -542,5 +606,26 @@ mod tests {
             .await
             .unwrap_err();
         assert!(err.to_string().contains("invalid arguments"), "{err}");
+    }
+
+    #[test]
+    fn results_from_camel_case_records_read_in_snake_case() {
+        let value = serde_json::json!({
+            "task": {"assignedAgent": "dev", "labels": ["build:Ab"], "createdBy": "main"},
+            "possibleOverlaps": [{"lastMessageId": "m1"}],
+            "contentType": "text/html",
+            "already_snake": 1,
+            "runURL": "x"
+        });
+        assert_eq!(
+            super::snake_case_keys(value),
+            serde_json::json!({
+                "task": {"assigned_agent": "dev", "labels": ["build:Ab"], "created_by": "main"},
+                "possible_overlaps": [{"last_message_id": "m1"}],
+                "content_type": "text/html",
+                "already_snake": 1,
+                "run_url": "x"
+            })
+        );
     }
 }

@@ -305,6 +305,38 @@ impl Drain {
     }
 }
 
+/// Returns `true` if the command appears to reference a credential file.
+/// This is best-effort — it blocks naive attempts but is not exhaustive.
+pub fn references_sensitive_file(command: &str) -> bool {
+    let cmd = command.to_lowercase();
+    cmd.contains("credentials.toml") || names_an_env_file(&cmd)
+}
+
+/// `.env`, `.env.local`, `.envrc` or `prod.env`, but not `os.environ`: the
+/// match must start a name or end one. An env template (`.env.example`) holds
+/// no secret, but a command naming one and a real env file still names the latter.
+fn names_an_env_file(cmd: &str) -> bool {
+    let word = |c: char| c.is_alphanumeric() || c == '_';
+    cmd.match_indices(".env").any(|(at, needle)| {
+        let rest = &cmd[at + needle.len()..];
+        let starts_name = !cmd[..at].chars().next_back().is_some_and(word);
+        let ends_name = !rest.chars().next().is_some_and(word);
+        (starts_name || ends_name) && !names_an_env_template(rest)
+    })
+}
+
+/// Whether the text after a `.env` match ends a template name such as `.env.example`
+/// (not `.env.example.local`, which the file tools also treat as a real env file).
+fn names_an_env_template(rest: &str) -> bool {
+    let Some(suffix) = rest.strip_prefix('.') else {
+        return false;
+    };
+    let end = suffix
+        .find(|c: char| !(c.is_alphanumeric() || c == '_' || c == '.' || c == '-'))
+        .unwrap_or(suffix.len());
+    crate::file_edit_ops::is_env_template_suffix(&suffix[..end])
+}
+
 #[cfg(test)]
 #[path = "shell_runner_tests.rs"]
 mod tests;

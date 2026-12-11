@@ -1,4 +1,5 @@
 use super::*;
+use rushdino_agent::caller::Turn;
 
 #[test]
 fn validates_a_single_native_reaction() {

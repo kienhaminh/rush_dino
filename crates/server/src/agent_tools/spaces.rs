@@ -2,18 +2,16 @@
 //! (docs, songs, canvas frames), make folders and new files, and list what they made as a Result.
 //! A turn fenced to one Space folder (a file's team chat) can write only in that Space.
 
-use std::path::{Path, PathBuf};
-
 use async_trait::async_trait;
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use rushdino_agent::{ToolCategory, ToolContext, ToolMetadata, TypedTool};
+use rushdino_agent::{snake_case_keys, ToolCategory, ToolContext, ToolMetadata, TypedTool};
 use rushdino_common::{AppError, Result};
 
 use super::require_non_empty;
-use crate::spaces::{kinds::NewFileKind, NewResult, SpaceStore};
+use crate::spaces::{kinds::NewFileKind, ResultRequest, SpaceStore};
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -51,7 +49,10 @@ pub struct SpaceArgs {
     /// Path relative to the Space folder, `/`-separated (read_file, read_canvas, write_file,
     /// save_result). For import_artifact, the source file returned by a generator or produced in your workspace.
     pub path: Option<String>,
-    /// Full new text of the file (write_file)
+    /// Full new text of the file (write_file). A `*.song` file is JSON in format rushdino.song
+    /// v1: title, language, key, meter, tempo, sections, notes {bar, beat, pitch, duration,
+    /// syllable}, chords {bar, beat, symbol}, style, tracks {part, instrument, volume, mute,
+    /// solo}; keep keys you do not change.
     pub content: Option<String>,
     /// `modifiedAt` from your last read_file of this path; required to replace an existing file
     /// (write_file)
@@ -82,34 +83,6 @@ impl SpaceTool {
     pub(crate) fn new(store: SpaceStore) -> Self {
         Self { store }
     }
-
-    /// Refuses a change from a turn that only reads (a background session, or a turn started by
-    /// an outside channel's message), and a change outside the Space folder a fenced turn is
-    /// pinned to.
-    async fn check_fence(&self, ctx: &ToolContext, space_id: &str) -> Result<()> {
-        if ctx.turn == rushdino_agent::caller::Turn::Background {
-            return Err(AppError::Validation(
-                "a background session cannot change Space files".into(),
-            ));
-        }
-        if rushdino_agent::channel_turn::channel_of_context(ctx).is_some() {
-            return Err(AppError::Validation(
-                "a turn from an outside channel cannot change Space files; ask the operator".into(),
-            ));
-        }
-        if !ctx.workspace_fenced {
-            return Ok(());
-        }
-        let space = self.store.get(space_id).await?;
-        let canonical = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
-        let fenced = ctx.workspace_override.as_deref().map(canonical);
-        if fenced.as_deref() != Some(canonical(&PathBuf::from(&space.path)).as_path()) {
-            return Err(AppError::Validation(
-                "this turn may change files only in the Space it works in".into(),
-            ));
-        }
-        Ok(())
-    }
 }
 
 #[async_trait]
@@ -127,10 +100,8 @@ impl TypedTool for SpaceTool {
          frame; preserve unrelated markup and metadata when editing selected layers, and write the \
          complete frame with expected_modified_at from the read. On conflict, read again and merge. \
          Create a blank SVG frame with create_file kind svg_frame inside the canvas or a page. \
-         Other kinds include song (`*.song` JSON: format rushdino.song v1 with \
-         title, language, key, meter, tempo, sections, notes {bar, beat, pitch, duration, syllable}, \
-         chords {bar, beat, symbol}, style, tracks {part, instrument, volume, mute, solo}; keep keys \
-         you do not change), doc (`*.md`), code, text, image, pdf, audio. List Spaces, list and read \
+         Other kinds include song (`*.song`), doc (`*.md`), code, text, image, pdf, \
+         audio. List Spaces, list and read \
          files, write text, make folders or files. Save reports, documents and other generated artifacts \
          as actual files in the Space for the task. In a Space file chat or its delegated work, omit \
          space_id to use that same Space. In other chats use the requested Space; import_artifact \
@@ -145,30 +116,23 @@ impl TypedTool for SpaceTool {
         ToolMetadata::server_core("space", ToolCategory::Registered)
     }
 
+    /// The operator's Spaces stay out of turns started by an outside channel's message.
+    fn offered(&self, ctx: &ToolContext) -> bool {
+        rushdino_agent::channel_turn::channel_of_context(ctx).is_none()
+    }
+
     async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Self::Output> {
-        if rushdino_agent::channel_turn::channel_of_context(ctx).is_some() {
-            return Err(AppError::NotFound("Space scope".into()));
-        }
-        let pinned = if ctx.workspace_fenced {
-            let folder = ctx
-                .workspace_override
-                .as_deref()
-                .ok_or_else(|| AppError::NotFound("Space scope".into()))?;
-            Some(self.store.id_for_folder(folder).await?)
-        } else {
-            None
-        };
+        // Spaces, entries and Results are the HTTP records, serialized in camelCase.
+        self.run(ctx, args).await.map(snake_case_keys)
+    }
+}
+
+impl SpaceTool {
+    async fn run(&self, ctx: &ToolContext, args: SpaceArgs) -> Result<Value> {
         if matches!(args.action, SpaceAction::ListSpaces) {
-            let items = match pinned {
-                Some(id) => vec![self.store.get(&id).await?],
-                None => self.store.list().await?,
-            };
-            return Ok(json!({"items":items}));
+            return Ok(json!({ "items": self.store.spaces_for_turn(ctx).await? }));
         }
-        if matches!((&pinned,&args.space_id),(Some(scope),Some(requested)) if scope!=requested) {
-            return Err(AppError::NotFound("Space scope".into()));
-        }
-        let id = require_non_empty(pinned.or(args.space_id), "space_id")?;
+        let id = self.store.space_for_turn(ctx, args.space_id).await?;
         let bot = ctx.actor_or_main().to_owned();
         match args.action {
             SpaceAction::ListSpaces => unreachable!("handled above"),
@@ -181,22 +145,11 @@ impl TypedTool for SpaceTool {
                 let path = require_non_empty(args.path, "path")?;
                 self.store.canvas(&id, &path).await
             }
-            SpaceAction::ListResults => {
-                // A Space can contain deliveries from several chats. A bot may not enumerate
-                // another conversation's titles, paths, manifests, or provenance.
-                let owner = ctx
-                    .operator_chat_id
-                    .as_deref()
-                    .or_else(|| ctx.root_chat.as_ref().map(|r| r.conversation_id.as_str()))
-                    .or(ctx.conversation_id.as_deref());
-                let items = match owner {
-                    Some(chat) => self.store.matching_results(&id, Some(chat), None).await?,
-                    None => Vec::new(),
-                };
-                Ok(json!({ "items": items }))
-            }
+            SpaceAction::ListResults => Ok(json!({
+                "items": self.store.results_for_turn(ctx, &id).await?
+            })),
             SpaceAction::ImportArtifact => {
-                self.check_fence(ctx, &id).await?;
+                self.store.check_turn_may_change(ctx, &id).await?;
                 let source = require_non_empty(args.path, "path")?;
                 let entry = self
                     .store
@@ -212,7 +165,7 @@ impl TypedTool for SpaceTool {
                 Ok(json!({ "entry": entry }))
             }
             SpaceAction::WriteFile => {
-                self.check_fence(ctx, &id).await?;
+                self.store.check_turn_may_change(ctx, &id).await?;
                 let path = require_non_empty(args.path, "path")?;
                 let content = args
                     .content
@@ -224,7 +177,7 @@ impl TypedTool for SpaceTool {
                 Ok(json!({ "entry": entry }))
             }
             SpaceAction::CreateFolder => {
-                self.check_fence(ctx, &id).await?;
+                self.store.check_turn_may_change(ctx, &id).await?;
                 let name = require_non_empty(args.name, "name")?;
                 let entry = self
                     .store
@@ -233,7 +186,7 @@ impl TypedTool for SpaceTool {
                 Ok(json!({ "entry": entry }))
             }
             SpaceAction::CreateFile => {
-                self.check_fence(ctx, &id).await?;
+                self.store.check_turn_may_change(ctx, &id).await?;
                 let name = require_non_empty(args.name, "name")?;
                 let kind = args
                     .kind
@@ -245,64 +198,21 @@ impl TypedTool for SpaceTool {
                 Ok(json!({ "entry": entry }))
             }
             SpaceAction::SaveResult => {
-                self.check_fence(ctx, &id).await?;
-                let title = require_non_empty(args.title, "title")?;
-                let mut paths = args.manifest_paths.unwrap_or_default();
-                if let Some(path) = &args.path {
-                    if !paths.contains(path) {
-                        paths.push(path.clone());
-                    }
-                }
-                let input = NewResult {
-                    title,
-                    path: args.path,
-                    url: args.url,
-                    summary: args.summary.unwrap_or_default(),
-                    bot_id: Some(bot),
-                    conversation_id: ctx
-                        .operator_chat_id
-                        .clone()
-                        .or_else(|| ctx.root_chat.as_ref().map(|r| r.conversation_id.clone()))
-                        .or_else(|| ctx.conversation_id.clone()),
-                };
-                let operation_id = match args.operation_id {
-                    Some(key) => require_non_empty(Some(key), "operation_id")?,
-                    None => {
-                        // Older callers did not provide a publication key. A replay of
-                        // their invocation must resolve to the same receipt.
-                        let call = ctx.tool_call_id.as_deref().ok_or_else(|| {
-                            AppError::Validation(
-                                "provide operation_id outside a tool invocation".into(),
-                            )
-                        })?;
-                        let identity = serde_json::to_vec(&(
-                            &id,
-                            &input.bot_id,
-                            &input.conversation_id,
-                            &ctx.run_id,
-                            call,
-                        ))
-                        .map_err(|e| AppError::Agent(e.to_string()))?;
-                        format!("call-{}", rushdino_common::digest::sha256_hex(identity))
-                    }
-                };
                 let result = self
                     .store
-                    .publish_result(
+                    .save_result_for_turn(
+                        ctx,
                         &id,
-                        input,
-                        paths,
-                        &operation_id,
-                        ctx.run_id.as_deref(),
-                        ctx.source_reads.snapshot(),
+                        ResultRequest {
+                            title: args.title,
+                            path: args.path,
+                            url: args.url,
+                            summary: args.summary,
+                            manifest_paths: args.manifest_paths.unwrap_or_default(),
+                            operation_id: args.operation_id,
+                        },
                     )
                     .await?;
-                if let Some(manifest) = &result.manifest {
-                    for entry in manifest {
-                        ctx.source_reads
-                            .record_delivered(&entry.source_id, &entry.path);
-                    }
-                }
                 Ok(json!({ "result": result }))
             }
         }

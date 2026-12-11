@@ -2,12 +2,9 @@
 
 use rushdino_common::models::TELEGRAM_DM_SOURCE;
 
-/// Shared by paired DMs and the platform hint on Telegram channel turns.
-pub const TELEGRAM_CHOICE_HINT: &str = "On Telegram, when you need someone to choose, state a preference, \
-or review a proposal, suggest concrete options they can act on. Give a short reason for your \
-recommendation when useful. Send the question with one clearly labeled choice button per option \
-using `channel_send` with `buttons`. Use ordinary text for conversation, explanations and open-ended \
-questions that need an answer in the person's own words.";
+/// A paired Telegram DM, where a closing text is posted after whatever the bot already sent.
+pub const TELEGRAM_DM_HINT: &str = "The operator reads this reply in their Telegram chat with you. \
+If a message you already sent there says it all, answer exactly [NO_REPLY] so nothing more is posted.";
 
 /// The Mac app and the web, which share the Main conversation.
 pub const WIDE_CHAT_HINT: &str = "## Where this reply lands\n\
@@ -24,7 +21,7 @@ numbering carries on.";
 pub fn reply_surface_hint(source: &str) -> Option<&'static str> {
     match source {
         "desktop" => Some(WIDE_CHAT_HINT),
-        TELEGRAM_DM_SOURCE => Some(TELEGRAM_CHOICE_HINT),
+        TELEGRAM_DM_SOURCE => Some(TELEGRAM_DM_HINT),
         _ => None,
     }
 }

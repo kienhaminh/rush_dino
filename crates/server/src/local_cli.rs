@@ -43,7 +43,7 @@ const KNOWN_CLIS: &[CliSpec] = &[
         id: "agy",
         binary: "agy",
         capabilities: &["coding", "images"],
-        usage_hint: "From the repo: `agy -p \"<prompt>\"`, or `generate_image` (`backend: \"antigravity\"`) for images",
+        usage_hint: "From the repo: `agy -p \"<prompt>\"`, or `generate_image` (`provider: \"antigravity\"`) for images",
     },
     CliSpec {
         id: "opencode",
