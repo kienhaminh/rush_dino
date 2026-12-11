@@ -25,6 +25,31 @@ fn detects_each_secret_kind() {
             SecretType::ApiKey,
             "ghp_",
         ),
+        (
+            "GITHUB_PAT=github_pat_11ABCDEFGH0123456789_abcdefghijklmnopqrstuvwxyz",
+            SecretType::ApiKey,
+            "github_pat_",
+        ),
+        (
+            "ANTHROPIC_API_KEY=sk-ant-api03-abcdefghijklmnopqrstuvwxyz",
+            SecretType::ApiKey,
+            "sk-ant-",
+        ),
+        (
+            "OPENAI_API_KEY=sk-proj-abcdefghijklmnopqrstuvwxyz",
+            SecretType::ApiKey,
+            "sk-proj-",
+        ),
+        (
+            "GOOGLE_API_KEY=AIzaSyDaGmWKa4JsXZ-HjGw7ISLn_3namBGt123",
+            SecretType::ApiKey,
+            "AIza",
+        ),
+        (
+            "TG_BOT_KEY=123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw1",
+            SecretType::ApiKey,
+            "123456789:",
+        ),
     ] {
         let matches = registry.scan(input);
         assert_eq!(matches.len(), 1, "{input}");

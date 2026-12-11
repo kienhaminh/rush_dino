@@ -6,21 +6,18 @@ use rushdino_common::{AppError, Result};
 #[serde(rename_all = "snake_case")]
 pub enum RunKind {
     Assistant,
-    Workflow,
 }
 
 impl RunKind {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Assistant => "assistant",
-            Self::Workflow => "workflow",
         }
     }
 
     pub fn parse(value: &str) -> Result<Self> {
         match value {
             "assistant" => Ok(Self::Assistant),
-            "workflow" => Ok(Self::Workflow),
             other => Err(AppError::Validation(format!("invalid run kind: {other}"))),
         }
     }
@@ -138,18 +135,36 @@ pub struct RunSnapshot {
     pub summary: Option<String>,
     #[serde(default)]
     pub selected_skills: Vec<SelectedSkillProvenance>,
+    /// The bot's own step plan for this run (`update_plan`), oldest step first.
+    #[serde(default)]
+    pub plan: Vec<RunPlanStep>,
 }
 
-/// The run source of Main's synthesis of a Project result.
-pub const PROJECT_SYNTHESIS_SOURCE: &str = "project_synthesis";
+/// One step of a run's plan: a short title and how far along it is.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct RunPlanStep {
+    pub title: String,
+    pub status: RunPlanStepStatus,
+}
 
-/// The run source of a command task, which runs in its own lane.
-pub const COMMAND_TASK_SOURCE: &str = "command_task";
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum RunPlanStepStatus {
+    Pending,
+    InProgress,
+    Done,
+}
 
-impl RunSnapshot {
-    pub fn is_project_synthesis(&self) -> bool {
-        self.source.as_deref() == Some(PROJECT_SYNTHESIS_SOURCE)
-    }
+/// Title of the step a plan is on: the one in progress, else the first not yet done.
+pub fn current_plan_step(plan: &[RunPlanStep]) -> Option<&str> {
+    plan.iter()
+        .find(|step| step.status == RunPlanStepStatus::InProgress)
+        .or_else(|| {
+            plan.iter()
+                .find(|step| step.status == RunPlanStepStatus::Pending)
+        })
+        .map(|step| step.title.as_str())
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

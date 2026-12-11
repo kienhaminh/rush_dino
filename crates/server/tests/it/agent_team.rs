@@ -5,7 +5,7 @@ use axum::{
     http::{Method, Request, StatusCode},
 };
 use rushdino_common::{
-    config::{AuthMethod, Provider, ProviderProfile},
+    config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile},
     db, init, AppConfig, CredentialsConfig,
 };
 
@@ -18,33 +18,39 @@ async fn create_test_app(home: &Path) -> axum::Router {
 
 async fn create_test_app_with_state(home: &Path) -> (axum::Router, rushdino_server::AppState) {
     init::ensure_rushdino_dir_at(home).expect("create rushdino home");
-    std::fs::write(
-        home.join("agents").join("data-analyst.md"),
-        "---\nname: data-analyst\ndescription: Interprets local datasets\nicon: 📊\ntools: bash, read, glob, grep, agent_inbox\ninbox_enabled: true\n---\n\nYou analyze local files.\n",
-    )
-    .expect("seed data-analyst");
-    std::fs::write(
-        home.join("agents").join("writer.md"),
-        "---\nname: writer\ndescription: Turns notes into prose\ninbox_enabled: true\n---\n\nYou write.\n",
-    )
-    .expect("seed writer");
 
     let config_path = home.join("config.toml");
     let credentials_path = home.join("credentials.toml");
 
     let mut config = AppConfig::load_from_path(&config_path).expect("load default config");
+    let mock = crate::support::signed::serve(
+        axum::Router::new().merge(crate::support::responses_mock::routes(
+            axum::routing::post(|axum::Json(_body): axum::Json<Value>| async {
+                let chunk = json!({"choices":[{"index":0,"delta":{"content":"Done."},"finish_reason":"stop"}]});
+                format!("data: {chunk}\n\ndata: [DONE]\n\n")
+            }),
+        )),
+    ).await;
     let profile = ProviderProfile {
-        id: "offline-ollama".to_owned(),
-        name: "Offline Ollama".to_owned(),
-        provider_kind: Provider::Ollama,
-        auth_method: AuthMethod::None,
-        base_url: Some("http://127.0.0.1:11434".to_owned()),
+        id: "offline-openai".to_owned(),
+        name: "OpenAI test mock".to_owned(),
+        provider_kind: Provider::OpenAI,
+        auth_method: AuthMethod::OAuth,
+        base_url: Some(format!("{mock}/v1")),
     };
     config.profiles = vec![profile];
-    config.chat_model_choice = Some(crate::support::chat_on("offline-ollama", "llama3.2"));
+    config.chat_model_choice = Some(crate::support::chat_on("offline-openai", "gpt-6.2-astra"));
     config.save_to_path(&config_path).expect("save config");
 
-    CredentialsConfig::default()
+    let mut credentials = CredentialsConfig::default();
+    credentials.profiles.insert(
+        "offline-openai".to_owned(),
+        ProfileSecrets {
+            access_token: Some("test-key".to_owned()),
+            ..Default::default()
+        },
+    );
+    credentials
         .save_to_path(&credentials_path)
         .expect("save credentials");
 
@@ -56,10 +62,21 @@ async fn create_test_app_with_state(home: &Path) -> (axum::Router, rushdino_serv
     db::run_migrations(pool.as_ref())
         .await
         .expect("run migrations");
+    let seed = rushdino_agent::AgentManager::with_pool(pool.clone(), home.join("agents"));
+    let mut analyst = crate::support::bot_template(
+        "data-analyst",
+        "Interprets local datasets",
+        "You analyze local files.",
+    );
+    analyst.icon = Some("📊".to_owned());
+    analyst.tools = Some("bash, read, glob, grep, agent_inbox".to_owned());
+    seed.save_bot(&analyst).await.expect("seed data-analyst");
+    let writer = crate::support::bot_template("writer", "Turns notes into prose", "You write.");
+    seed.save_bot(&writer).await.expect("seed writer");
 
     let (app, state) = rushdino_server::build_app_with_state(
         Arc::new(config),
-        Arc::new(CredentialsConfig::default()),
+        Arc::new(credentials),
         config_path,
         credentials_path,
         pool,
@@ -67,17 +84,13 @@ async fn create_test_app_with_state(home: &Path) -> (axum::Router, rushdino_serv
     .await
     .expect("build app");
     (
-        crate::support::signed::sign_as_operator(app, state.hmac_auth.secret.clone()),
+        crate::support::signed::sign_as_operator(app, state.hmac_secret_for_tests().to_vec()),
         state,
     )
 }
 
-const TOKEN: &str = rushdino_agent::caller_tokens::CALLER_TOKEN_HEADER;
-
-/// The JSON an agent's shell used to report itself in.
-fn caller_json(caller: &rushdino_agent::caller::Caller) -> String {
-    serde_json::to_string(caller).unwrap()
-}
+const FAKE_CALLER_TOKEN: &str =
+    "rdct_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
 async fn send_json(
     app: &axum::Router,
@@ -234,8 +247,10 @@ async fn a_model_tier_is_set_through_the_api_and_reported_with_the_model_it_reso
     assert_eq!(status, StatusCode::OK);
     assert!(
         plain.get("modelTier").is_none(),
-        "a new agent inherits the default model"
+        "a new agent without a tier leaves modelTier unset"
     );
+    assert!(plain.get("model").is_none_or(Value::is_null));
+    assert_eq!(plain["resolvedModel"], "gpt-6.2-astra");
     assert_eq!(plain["modelSource"], "default");
 
     let (status, created) = post(json!({"name": "thinker", "description": "Reasons hard", "systemPrompt": "You reason.", "modelTier": " Deep "})).await;
@@ -258,6 +273,15 @@ async fn a_model_tier_is_set_through_the_api_and_reported_with_the_model_it_reso
         assert_eq!(status, StatusCode::BAD_REQUEST, "{bad:?}");
     }
     let (_, listed) = send_json(&app, Method::GET, "/api/agents", json!({})).await;
+    let plain_read = listed["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["id"] == "plain")
+        .unwrap();
+    assert!(plain_read.get("model").is_none_or(Value::is_null));
+    assert_eq!(plain_read["resolvedModel"], "gpt-6.2-astra");
+    assert_eq!(plain_read["modelSource"], "default");
     let thinker = listed["items"]
         .as_array()
         .unwrap()
@@ -266,6 +290,19 @@ async fn a_model_tier_is_set_through_the_api_and_reported_with_the_model_it_reso
         .unwrap();
     assert_eq!(thinker["modelTier"], "deep");
     assert_eq!(thinker["resolvedModel"], created["resolvedModel"]);
+
+    let (status, _) = send_json(
+        &app,
+        Method::PATCH,
+        "/api/config",
+        json!({"chat_model_choice": {"profile_id": "offline-openai", "model": "gpt-6.2-sol"}}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, refreshed) = send_json(&app, Method::GET, "/api/agents/plain", json!({})).await;
+    assert!(refreshed.get("model").is_none_or(Value::is_null));
+    assert_eq!(refreshed["resolvedModel"], "gpt-6.2-sol");
+    assert_eq!(refreshed["modelSource"], "default");
 
     let _ = std::fs::remove_dir_all(&home);
 }
@@ -462,38 +499,26 @@ async fn team_activity_lists_pages_filters_and_reads_messages_without_mutating_t
         assert_eq!(status_filtered["items"][0]["id"], id);
     }
 
-    let (status, detail) = send_json(
-        &app,
-        Method::GET,
-        "/api/team-activity/detail-parent",
-        json!({}),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(detail["message"]["id"], "detail-parent");
+    let store = rushdino_agent::AgentMessageStore::new(pool.clone().into());
+    let detail_msg = store.get("detail-parent").await.unwrap().unwrap();
+    let (replies, replies_truncated) = store.replies("detail-parent").await.unwrap();
+    assert_eq!(detail_msg.id, "detail-parent");
     assert_eq!(
-        detail["replies"]
-            .as_array()
-            .unwrap()
+        replies
             .iter()
-            .map(|item| item["id"].as_str().unwrap())
+            .map(|item| item.id.as_str())
             .collect::<Vec<_>>(),
         ["reply-older", "reply-newer"]
     );
-    assert_eq!(detail["repliesTruncated"], false);
-    assert_eq!(detail["message"]["read"], false);
+    assert!(!replies_truncated);
+    assert!(!detail_msg.read);
 
-    let (_, bounded_detail) = send_json(
-        &app,
-        Method::GET,
-        "/api/team-activity/many-parent",
-        json!({}),
-    )
-    .await;
-    assert_eq!(bounded_detail["replies"].as_array().unwrap().len(), 100);
-    assert_eq!(bounded_detail["replies"][0]["id"], "many-reply-000");
-    assert_eq!(bounded_detail["replies"][99]["id"], "many-reply-099");
-    assert_eq!(bounded_detail["repliesTruncated"], true);
+    let (bounded_replies, bounded_truncated) = store.replies("many-parent").await.unwrap();
+    assert_eq!(bounded_replies.len(), 100);
+    assert_eq!(bounded_replies[0].id, "many-reply-000");
+    assert_eq!(bounded_replies[99].id, "many-reply-099");
+    assert!(bounded_truncated);
+    assert!(store.get("missing").await.unwrap().is_none());
 
     // `since` keeps messages at or after an instant, in any RFC 3339 offset.
     let (_, recent) = send_json(
@@ -524,8 +549,6 @@ async fn team_activity_lists_pages_filters_and_reads_messages_without_mutating_t
         let (status, _) = send_json(&app, Method::GET, uri, json!({})).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{uri}");
     }
-    let (status, _) = send_json(&app, Method::GET, "/api/team-activity/missing", json!({})).await;
-    assert_eq!(status, StatusCode::NOT_FOUND);
 
     let unchanged: Vec<(String, i32, String)> = sqlx::query_as(
         "SELECT id, read, state FROM agent_messages WHERE id NOT LIKE 'many-%' ORDER BY id",
@@ -553,8 +576,11 @@ async fn team_activity_lists_pages_filters_and_reads_messages_without_mutating_t
 #[tokio::test]
 async fn create_rejects_an_existing_agent_id() {
     let home = std::env::temp_dir().join(format!("rushdino-team-dup-{}", uuid::Uuid::new_v4()));
-    let app = create_test_app(&home).await;
-    let before = std::fs::read_to_string(home.join("agents").join("writer.md")).unwrap();
+    let (app, state) = create_test_app_with_state(&home).await;
+    let before: String = sqlx::query_scalar("SELECT description FROM bots WHERE id='writer'")
+        .fetch_one(state.pool().as_ref())
+        .await
+        .unwrap();
 
     // "Writer" normalizes to the seeded "writer" id.
     let (status, body) = send_json(
@@ -566,9 +592,12 @@ async fn create_rejects_an_existing_agent_id() {
     .await;
     assert_eq!(status, StatusCode::CONFLICT);
     assert!(body["error"].as_str().unwrap().contains("writer"));
+    let after: String = sqlx::query_scalar("SELECT description FROM bots WHERE id='writer'")
+        .fetch_one(state.pool().as_ref())
+        .await
+        .unwrap();
     assert_eq!(
-        std::fs::read_to_string(home.join("agents").join("writer.md")).unwrap(),
-        before,
+        after, before,
         "a rejected create must leave the existing agent untouched"
     );
 
@@ -618,91 +647,34 @@ async fn assign_records_chosen_agent_identity() {
 }
 
 #[tokio::test]
-async fn handoff_persists_sender_and_receiver() {
+async fn handoff_route_is_removed() {
     let home = std::env::temp_dir().join(format!("rushdino-team-handoff-{}", uuid::Uuid::new_v4()));
     let app = create_test_app(&home).await;
 
-    let (status, record) = send_json(
-        &app,
-        Method::POST,
-        "/api/agents/data-analyst/handoff",
-        json!({
-            "to": "writer",
-            "message": "Draft findings from notes.md"
-        }),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(record["from_agent"], "data-analyst");
-    assert_eq!(record["to_agent"], "writer");
-    assert_eq!(record["content"], "Draft findings from notes.md");
-
-    let items = inbox(&home, "writer").await;
-    assert_eq!(items.len(), 1);
-    assert_eq!(items[0].0, record["id"].as_str().unwrap());
-    assert_eq!(items[0].1, "data-analyst");
-    assert_eq!(items[0].2, "writer");
+    let response = app
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/agents/data-analyst/handoff")
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    json!({
+                        "to": "writer",
+                        "message": "Draft findings from notes.md"
+                    })
+                    .to_string(),
+                ))
+                .expect("build request"),
+        )
+        .await
+        .expect("send request");
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
 
     let _ = std::fs::remove_dir_all(&home);
 }
 
 #[tokio::test]
-async fn team_activity_excludes_internal_project_coordination_but_keeps_teammate_handoffs() {
-    let home = std::env::temp_dir().join(format!(
-        "rushdino-internal-activity-{}",
-        uuid::Uuid::new_v4()
-    ));
-    let app = create_test_app(&home).await;
-    let pool = db::init_pool(&home.join("data.db")).await.unwrap();
-    for (id, recipient, source) in [
-        ("internal", "main", "project_main"),
-        ("handoff", "rex", "project_pm"),
-    ] {
-        sqlx::query("INSERT INTO runtime_runs (id,kind,state,title,provider,model,source,created_at,updated_at) VALUES (?,'assistant','completed','test','test','test',?,'2026-01-01','2026-01-01')")
-            .bind(id).bind(source).execute(&pool).await.unwrap();
-        sqlx::query("INSERT INTO agent_messages (id,from_agent,to_agent,content,state,created_at,queue_key) VALUES (?,'main',?,'task','processed','2026-01-01',?)")
-            .bind(id).bind(recipient).bind(recipient).execute(&pool).await.unwrap();
-        sqlx::query("INSERT INTO project_requests (message_id,run_id) VALUES (?,?)")
-            .bind(id)
-            .bind(id)
-            .execute(&pool)
-            .await
-            .unwrap();
-    }
-    for uri in [
-        "/api/team-activity?limit=1",
-        "/api/team-activity?agent=main&state=processed",
-    ] {
-        let (status, page) = send_json(&app, Method::GET, uri, json!({})).await;
-        assert_eq!(status, StatusCode::OK);
-        assert_eq!(page["items"].as_array().unwrap().len(), 1);
-        assert_eq!(page["items"][0]["id"], "handoff");
-        assert!(page["nextCursor"].is_null());
-    }
-    let (status, _) = send_json(&app, Method::GET, "/api/team-activity/internal", json!({})).await;
-    assert_eq!(status, StatusCode::NOT_FOUND);
-    let (status, detail) =
-        send_json(&app, Method::GET, "/api/team-activity/handoff", json!({})).await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(detail["message"]["to_agent"], "rex");
-    let remaining: i64 = sqlx::query_scalar("SELECT count(*) FROM project_requests")
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-    assert_eq!(
-        remaining, 2,
-        "viewing activity must retain durable queue jobs"
-    );
-    pool.close().await;
-    let _ = std::fs::remove_dir_all(home);
-}
-
-/// `rushdino agent message` and `memory search` from a teammate's shell (ADR 0045, 0046, 0061):
-/// the shell's caller token makes the server send as that teammate, queued under the conversation
-/// it works for. A token the server did not issue, or has revoked, is refused and never becomes
-/// the operator; the old self-reported caller header names nobody.
-#[tokio::test]
-async fn the_cli_messages_a_teammate_as_the_agent_whose_shell_ran_it() {
+async fn http_rejects_caller_tokens_while_in_process_memory_and_messaging_work() {
     let home = std::env::temp_dir().join(format!("rushdino-team-cli-{}", uuid::Uuid::new_v4()));
     let (app, state) = create_test_app_with_state(&home).await;
     for name in ["cli sender", "cli receiver"] {
@@ -711,115 +683,76 @@ async fn the_cli_messages_a_teammate_as_the_agent_whose_shell_ran_it() {
             Method::POST,
             "/api/agents",
             json!({"name": name, "description": "probe", "systemPrompt": "Probe.",
-                   "tools": "read, bash", "inboxEnabled": false}),
+                   "inboxEnabled": false}),
         )
         .await;
         assert_eq!(status, StatusCode::OK, "{created}");
     }
-    let caller = rushdino_agent::caller::Caller {
-        actor: "cli-sender".into(),
-        conversation: Some("desktop".into()),
+
+    // Caller tokens are rejected outright with 401 on all HTTP routes.
+    for (method, path) in [
+        (Method::POST, "/api/search/memory"),
+        (Method::POST, "/api/processes"),
+        (Method::POST, "/api/chat"),
+        (Method::PATCH, "/api/config"),
+    ] {
+        let response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(method)
+                    .uri(path)
+                    .header("content-type", "application/json")
+                    .header("x-rushdino-caller-token", FAKE_CALLER_TOKEN)
+                    .body(Body::from("{}"))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED, "{path}");
+    }
+
+    // In-process message_agent & memory tools execute under ToolExecutionContext without HTTP tokens.
+    let engine = state.engine().expect("engine");
+    let ctx = rushdino_agent::runtime_context::ToolExecutionContext {
+        actor_id: "cli-sender".into(),
+        conversation_id: Some("desktop".into()),
         ..Default::default()
     };
-    let send = |name: &'static str, value: String| {
-        let app = app.clone();
-        async move {
-            let response = app
-                .oneshot(
-                    Request::builder()
-                        .method(Method::POST)
-                        .uri("/api/agent-tools/inbox")
-                        .header("content-type", "application/json")
-                        .header(name, value)
-                        .body(Body::from(
-                            json!({"args": {"action": "send", "to": "cli-receiver",
-                                            "content": "Rows are clean."}})
-                            .to_string(),
-                        ))
-                        .unwrap(),
-                )
-                .await
-                .unwrap();
-            let status = response.status();
-            let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
-            (status, String::from_utf8_lossy(&body).into_owned())
-        }
-    };
-    let token = crate::support::caller_token(&state, caller.clone());
-    let (status, body) = send(TOKEN, token.secret().to_owned()).await;
-    assert_eq!(status, StatusCode::OK, "{body}");
-    assert!(body.contains("cli-receiver"), "{body}");
-    // Unknown, forged and revoked tokens are refused outright.
-    for forged in [
-        "not a token".to_owned(),
-        format!("rdct_{}", "0".repeat(64)),
-        caller_json(&caller),
-    ] {
-        let (status, body) = send(TOKEN, forged.clone()).await;
-        assert_eq!(status, StatusCode::UNAUTHORIZED, "{forged}: {body}");
-    }
-    let live = token.secret().to_owned();
-    let revoked_token = crate::support::caller_token(&state, caller.clone());
-    let revoked_secret = revoked_token.secret().to_owned();
-    drop(revoked_token);
-    let (status, _) = send(TOKEN, revoked_secret).await;
-    assert_eq!(status, StatusCode::UNAUTHORIZED);
-    // The old header names nobody: without HMAC this server takes the call as the operator,
-    // which sends as Main, not as the agent the header claims.
-    let (status, body) = send("x-rushdino-caller", caller_json(&caller)).await;
-    assert_eq!(status, StatusCode::OK, "{body}");
+    let sent = engine
+        .tool_registry()
+        .get("message_agent")
+        .expect("message_agent")
+        .execute_with_context(
+            &ctx,
+            json!({
+                "to": "cli-receiver",
+                "content": "Rows are clean."
+            }),
+        )
+        .await
+        .expect("message_agent");
+    assert!(sent.contains("cli-receiver"), "{sent}");
 
-    // A teammate reads Memory itself; there is no asking Main (ADR 0046).
-    std::fs::write(
-        home.join("MEMORY.md"),
-        "# Preferences\nThe user drinks oolong tea.\n",
+    sqlx::query(
+        "INSERT INTO derived_records (id,kind,subject,attribute,claim_scope,polarity,text,status,created_at,updated_at,memory_scope) \
+         VALUES ('tea','memory','drink','tea','global','positive','The user drinks oolong tea.','active','now','now','general')",
     )
+    .execute(state.pool().as_ref())
+    .await
     .unwrap();
-    let response = app
-        .clone()
-        .oneshot(
-            Request::builder()
-                .method(Method::POST)
-                .uri("/api/agent-tools/memory")
-                .header("content-type", "application/json")
-                .header(TOKEN, live.as_str())
-                .body(Body::from(json!({"args": {"query": "oolong"}}).to_string()))
-                .unwrap(),
-        )
+    let recalled = engine
+        .tool_registry()
+        .get("memory")
+        .expect("memory")
+        .execute_with_context(&ctx, json!({"action": "search_memory", "query": "oolong"}))
         .await
-        .unwrap();
-    let status = response.status();
-    let recalled = to_bytes(response.into_body(), usize::MAX).await.unwrap();
-    let recalled = String::from_utf8_lossy(&recalled);
-    assert_eq!(status, StatusCode::OK, "{recalled}");
-    assert!(recalled.contains("oolong"), "{recalled}");
-
-    // An agent working in one Project cannot read another Project's layer by naming it (ADR 0048).
-    let in_project = crate::support::caller_token(
-        &state,
-        rushdino_agent::caller::Caller {
-            project: Some("project-a".into()),
-            ..caller.clone()
-        },
+        .expect("memory search");
+    let recalled: Value = serde_json::from_str(&recalled).expect("recall JSON");
+    assert_eq!(
+        recalled["memory"][0]["text"], "The user drinks oolong tea.",
+        "{recalled}"
     );
-    let response = app
-        .clone()
-        .oneshot(
-            Request::builder()
-                .method(Method::POST)
-                .uri("/api/agent-tools/memory")
-                .header("content-type", "application/json")
-                .header(TOKEN, in_project.secret())
-                .body(Body::from(
-                    json!({"args": {"query": "oolong"}, "projectId": "project-b"}).to_string(),
-                ))
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert!(response.status().is_client_error(), "{}", response.status());
-    assert_ne!(response.status(), StatusCode::UNAUTHORIZED);
-    drop(token);
 
     let pool = db::init_pool(&home.join("data.db")).await.unwrap();
     let rows: Vec<(String, String)> = sqlx::query_as(
@@ -828,151 +761,347 @@ async fn the_cli_messages_a_teammate_as_the_agent_whose_shell_ran_it() {
     .fetch_all(&pool)
     .await
     .unwrap();
-    assert_eq!(rows.len(), 2, "{rows:?}");
-    assert_eq!(rows[0].0, "cli-sender");
-    assert_eq!(rows[0].1, "cli-receiver@desktop");
+    assert_eq!(rows.len(), 1, "{rows:?}");
     assert_eq!(
-        rows[1],
-        ("main".to_owned(), "cli-receiver@desktop".to_owned())
+        rows[0],
+        ("cli-sender".into(), "cli-receiver@desktop".into())
     );
     pool.close().await;
     let _ = std::fs::remove_dir_all(home);
 }
 
-/// Sessions say which Project they belong to (ADR 0049): each carries its layer and Project name,
-/// `?project=` and `?global=true` filter, and an agent calling from inside a Project sees only that
-/// Project's sessions and general ones, even when it asks for another by id.
 #[tokio::test]
-async fn sessions_are_marked_and_scoped_by_project() {
-    let home = std::env::temp_dir().join(format!("rushdino-sessions-{}", uuid::Uuid::new_v4()));
+async fn main_bot_is_readable_and_editable_in_db_and_protected_from_deletion() {
+    let home = std::env::temp_dir().join(format!("rushdino-main-bot-{}", uuid::Uuid::new_v4()));
     let (app, state) = create_test_app_with_state(&home).await;
-    let pool = db::init_pool(&home.join("data.db")).await.unwrap();
-    for (id, name) in [("p-a", "Billing"), ("p-b", "Shop")] {
-        sqlx::query(
-            "INSERT INTO projects (id,name,created_at,updated_at) VALUES (?,?,'now','now')",
+
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri("/api/agents/main")
+                .body(Body::empty())
+                .unwrap(),
         )
-        .bind(id)
-        .bind(name)
-        .execute(&pool)
         .await
         .unwrap();
-    }
-    for (id, project) in [
-        ("general-chat", None),
-        ("a-chat", Some("p-a")),
-        ("b-chat", Some("p-b")),
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    let main_bot: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(main_bot["id"], "main");
+    assert_eq!(main_bot["name"], "Dino");
+
+    let (status, renamed) = send_json(
+        &app,
+        Method::POST,
+        "/api/agents",
+        json!({ "name": "main", "displayName": "Dino Prime" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{renamed}");
+    assert_eq!(renamed["id"], "main");
+    assert_eq!(renamed["name"], "Dino Prime");
+    for key in [
+        "description",
+        "systemPrompt",
+        "rules",
+        "avatar",
+        "model",
+        "inboxEnabled",
     ] {
-        sqlx::query(
-            "INSERT INTO conversations (id,title,created_at,updated_at,kind,owner_id,source,project_id) \
-             VALUES (?,?,'2026-10-01T00:00:00Z','2026-10-01T00:00:00Z','user','local','desktop',?)",
+        assert_eq!(renamed[key], main_bot[key], "{key} changed during rename");
+    }
+    let (_, fetched) = send_json(&app, Method::GET, "/api/agents/main", json!({})).await;
+    assert_eq!(fetched["name"], "Dino Prime");
+    let reloaded = rushdino_agent::AgentManager::with_pool(state.pool(), home.join("agents"));
+    reloaded.hydrate().await.unwrap();
+    let persisted = reloaded.get_main();
+    assert_eq!(persisted.name, "main");
+    assert_eq!(persisted.display_name.as_deref(), Some("Dino Prime"));
+    assert_eq!(
+        persisted.system_prompt,
+        main_bot["systemPrompt"].as_str().unwrap()
+    );
+
+    let (status, updated) = send_json(
+        &app,
+        Method::POST,
+        "/api/agents",
+        json!({
+            "name": "main",
+            "displayName": "Dino Prime",
+            "description": "Primary workspace coordinator",
+            "systemPrompt": "Updated minimal main prompt.",
+            "rules": "Keep answers brief.\nCoordinate peers cleanly.",
+            "create": false
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{updated}");
+    assert_eq!(updated["id"], "main");
+    assert_eq!(updated["name"], "Dino Prime");
+    assert_eq!(updated["systemPrompt"], "Updated minimal main prompt.");
+    assert_eq!(
+        updated["rules"],
+        "Keep answers brief.\nCoordinate peers cleanly."
+    );
+
+    let delete_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::DELETE)
+                .uri("/api/agents/main")
+                .body(Body::empty())
+                .unwrap(),
         )
-        .bind(id)
-        .bind(id)
-        .bind(project)
-        .execute(&pool)
         .await
         .unwrap();
-    }
-    pool.close().await;
-    let get = |uri: String, caller: Option<String>| {
-        let app = app.clone();
-        async move {
-            let mut request = Request::builder().method(Method::GET).uri(uri);
-            if let Some(caller) = caller {
-                request = request.header(TOKEN, caller);
-            }
-            let response = app
-                .oneshot(request.body(Body::empty()).unwrap())
-                .await
-                .unwrap();
-            let status = response.status();
-            let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
-            (
-                status,
-                serde_json::from_slice::<Value>(&body).unwrap_or(Value::Null),
-            )
-        }
-    };
-    let ours = |list: &Value| -> Vec<(String, String, Option<String>)> {
-        let mut found: Vec<_> = list["items"]
+    assert_eq!(delete_resp.status(), StatusCode::BAD_REQUEST);
+
+    let list_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri("/api/agents")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let list_body = to_bytes(list_resp.into_body(), usize::MAX).await.unwrap();
+    let listed: Value = serde_json::from_slice(&list_body).unwrap();
+    assert!(
+        !listed["items"]
             .as_array()
             .unwrap()
             .iter()
-            .filter(|item| item["id"].as_str().is_some_and(|id| id.ends_with("-chat")))
-            .map(|item| {
-                (
-                    item["id"].as_str().unwrap().to_owned(),
-                    item["layer"].as_str().unwrap().to_owned(),
-                    item["projectName"].as_str().map(str::to_owned),
-                )
+            .any(|item| item["id"] == "main"),
+        "GET /api/agents should list peer bots only, not duplicate main: {listed}"
+    );
+
+    let _ = std::fs::remove_dir_all(home);
+}
+
+#[tokio::test]
+async fn per_bot_memory_api_persists_and_stays_isolated_from_global_recall() {
+    let home = std::env::temp_dir().join(format!("rushdino-bot-memory-{}", uuid::Uuid::new_v4()));
+    let (app, state) = create_test_app_with_state(&home).await;
+
+    let create_req = Request::builder()
+        .method(Method::POST)
+        .uri("/api/agents")
+        .header("content-type", "application/json")
+        .body(Body::from(
+            json!({
+                "name": "research-scout",
+                "description": "Monitors RFCs",
+                "create": true
             })
-            .collect();
-        found.sort();
-        found
-    };
-    let row = |id: &str, layer: &str, name: Option<&str>| {
-        (id.to_owned(), layer.to_owned(), name.map(str::to_owned))
-    };
+            .to_string(),
+        ))
+        .unwrap();
+    let create_resp = app.clone().oneshot(create_req).await.unwrap();
+    assert_eq!(create_resp.status(), StatusCode::OK);
 
-    let (status, all) = get("/api/sessions".into(), None).await;
-    assert_eq!(status, StatusCode::OK, "{all}");
+    let task_memory = rushdino_agent::agent_task_memory::AgentTaskMemory::new(state.pool());
+    task_memory
+        .save_bot_memory(
+            "research-scout",
+            "Prefer primary RFC drafts and secret-bot-marker-77.",
+            "operator",
+        )
+        .await
+        .unwrap();
+    let versions = task_memory.seat_notes("research-scout").await.unwrap();
     assert_eq!(
-        ours(&all),
-        vec![
-            row("a-chat", "project", Some("Billing")),
-            row("b-chat", "project", Some("Shop")),
-            row("general-chat", "global", None),
-        ]
+        versions.first().map(|v| v.text.as_str()),
+        Some("Prefer primary RFC drafts and secret-bot-marker-77.")
     );
-    let (_, billing) = get("/api/sessions?project=p-a".into(), None).await;
-    assert_eq!(
-        ours(&billing),
-        vec![row("a-chat", "project", Some("Billing"))]
-    );
-    let (_, general) = get("/api/sessions?global=true".into(), None).await;
-    assert_eq!(ours(&general), vec![row("general-chat", "global", None)]);
 
-    let in_billing_token = crate::support::caller_token(
-        &state,
-        rushdino_agent::caller::Caller {
-            actor: "bronto".into(),
-            project: Some("p-a".into()),
-            ..Default::default()
-        },
+    // The seat notes are rows: undo saves the previous version again, here none.
+    task_memory.undo_bot_memory("research-scout").await.unwrap();
+    let versions_after = task_memory.seat_notes("research-scout").await.unwrap();
+    assert_eq!(versions_after.first().map(|v| v.text.as_str()), Some(""));
+    assert_eq!(versions_after.len(), 2, "{versions_after:?}");
+    assert!(
+        !home.join("agents/research-scout/MEMORY.md").exists(),
+        "seat notes are no longer a file"
     );
-    let in_billing = in_billing_token.secret().to_owned();
-    // A Project agent sees only its Project's sessions, not the operator's general ones
-    // (ADR 0064).
-    let (_, seen) = get("/api/sessions".into(), Some(in_billing.clone())).await;
-    assert_eq!(ours(&seen), vec![row("a-chat", "project", Some("Billing"))]);
-    for hidden in ["b-chat", "general-chat"] {
-        let (status, _) = get(format!("/api/sessions/{hidden}"), Some(in_billing.clone())).await;
-        assert_eq!(status, StatusCode::NOT_FOUND, "{hidden}");
-    }
-    // Main in that Project also sees general sessions (ADR 0049).
-    let main_in_billing_token = crate::support::caller_token(
-        &state,
-        rushdino_agent::caller::Caller {
-            actor: "main".into(),
-            project: Some("p-a".into()),
-            turn: rushdino_agent::caller::Turn::Main,
-            ..Default::default()
-        },
+
+    // A bot's private task log never reaches another turn's recall.
+    task_memory
+        .append_task(
+            "research-scout",
+            rushdino_agent::agent_task_memory::TaskEntry {
+                mission_id: None,
+                space_id: None,
+                task: "Check RFC",
+                outcome: "private-task-token-99",
+            },
+        )
+        .await
+        .unwrap();
+    let recall = rushdino_agent::recall::memory::MemoryRecall::new(
+        rushdino_agent::observations::ObservationStore::new(state.pool()),
     );
-    let (_, seen) = get(
-        "/api/sessions".into(),
-        Some(main_in_billing_token.secret().to_owned()),
+    let recall_ctx = rushdino_agent::ToolExecutionContext::default();
+    let raw = recall
+        .run(
+            &recall_ctx,
+            json!({ "query": "private-task-token-99", "maxResults": 5 }),
+        )
+        .await
+        .expect("recall run");
+    let parsed: Value = serde_json::from_str(&raw).expect("parse recall JSON");
+    assert_eq!(
+        parsed["memory"],
+        json!([]),
+        "private per-bot task log leaked: {parsed}"
+    );
+    assert_eq!(parsed["observations"], json!([]), "{parsed}");
+
+    let _ = std::fs::remove_dir_all(home);
+}
+
+#[tokio::test]
+async fn runtime_view_reports_full_deduped_tools_and_migration_unrestricts_legacy_bots() {
+    let home = std::env::temp_dir().join(format!("rushdino-team-runtime-{}", uuid::Uuid::new_v4()));
+    let (app, state) = create_test_app_with_state(&home).await;
+    let pool = state.pool();
+
+    // Verify new custom peer bots default to unrestricted tools (`NULL`) and expose the full
+    // teammate toolset without duplicate entries in `/api/agents/:id/runtime`.
+    let (status, created) = send_json(
+        &app,
+        Method::POST,
+        "/api/agents",
+        json!({
+            "name": "omni-bot",
+            "description": "Full tool peer bot",
+            "systemPrompt": "You help with everything."
+        }),
     )
     .await;
+    assert_eq!(status, StatusCode::OK, "{created}");
+
+    let (status, peer_runtime) =
+        send_json(&app, Method::GET, "/api/agents/omni-bot/runtime", json!({})).await;
+    assert_eq!(status, StatusCode::OK, "{peer_runtime}");
+    let mut enabled_peer_tools = Vec::new();
+    let mut all_peer_tools = Vec::new();
+    for section in peer_runtime["toolSections"].as_array().unwrap() {
+        for tool in section["tools"].as_array().unwrap() {
+            let id = tool["id"].as_str().unwrap().to_owned();
+            all_peer_tools.push(id.clone());
+            if tool["enabled"].as_bool().unwrap_or(false) {
+                enabled_peer_tools.push(id);
+            }
+        }
+    }
+    let unique_peer: std::collections::HashSet<&String> = all_peer_tools.iter().collect();
     assert_eq!(
-        ours(&seen),
-        vec![
-            row("a-chat", "project", Some("Billing")),
-            row("general-chat", "global", None),
-        ]
+        all_peer_tools.len(),
+        unique_peer.len(),
+        "duplicate tool entries in peer runtime: {all_peer_tools:?}"
     );
-    let (status, own) = get("/api/sessions/a-chat".into(), Some(in_billing)).await;
-    assert_eq!(status, StatusCode::OK, "{own}");
-    assert_eq!(own["session"]["projectName"], "Billing");
+    for expected in [
+        "bash",
+        "read",
+        "write",
+        "edit",
+        "glob",
+        "grep",
+        "web_search",
+        "web_fetch",
+        "request_user_input",
+        "send_user",
+        "channel_send",
+    ] {
+        assert!(
+            enabled_peer_tools.iter().any(|id| id == expected),
+            "peer runtime missing enabled tool `{expected}`: {enabled_peer_tools:?}"
+        );
+    }
+    assert!(!all_peer_tools.iter().any(|id| id == "message"));
+
+    // Verify Main and peer bots expose the exact same unified tool set with zero duplicates.
+    let (status, main_runtime) =
+        send_json(&app, Method::GET, "/api/agents/main/runtime", json!({})).await;
+    assert_eq!(status, StatusCode::OK, "{main_runtime}");
+    let mut enabled_main_tools = Vec::new();
+    let mut all_main_tools = Vec::new();
+    for section in main_runtime["toolSections"].as_array().unwrap() {
+        for tool in section["tools"].as_array().unwrap() {
+            let id = tool["id"].as_str().unwrap().to_owned();
+            all_main_tools.push(id.clone());
+            if tool["enabled"].as_bool().unwrap_or(false) {
+                enabled_main_tools.push(id);
+            }
+        }
+    }
+    let unique_main: std::collections::HashSet<&String> = all_main_tools.iter().collect();
+    assert_eq!(
+        all_main_tools.len(),
+        unique_main.len(),
+        "duplicate tool entries in main runtime: {all_main_tools:?}"
+    );
+    assert!(!all_main_tools.iter().any(|id| id == "message"));
+    enabled_peer_tools.sort();
+    enabled_main_tools.sort();
+    assert_eq!(enabled_peer_tools, enabled_main_tools);
+
+    // Verify migration clears legacy default `bash, read` and starter-bot lists while preserving
+    // custom tool restrictions and `__no_tools__`.
+    let now = "2026-12-01T00:00:00.000Z";
+    for (id, tools) in [
+        ("legacy-default", "bash, read"),
+        ("build-lead", "read, glob, grep, bash"),
+        ("custom-only", "read, glob"),
+        ("mute-bot", "__no_tools__"),
+    ] {
+        sqlx::query(
+            "INSERT INTO bots (id, display_name, description, system_prompt, tools, created_at, updated_at) \
+             VALUES (?, ?, '', 'prompt', ?, ?, ?)",
+        )
+        .bind(id)
+        .bind(id)
+        .bind(tools)
+        .bind(now)
+        .bind(now)
+        .execute(pool.as_ref())
+        .await
+        .unwrap();
+    }
+    let migration_sql = include_str!(
+        "../../../common/migrations_legacy_2026_11/20261201120000_unrestrict_default_bot_tools.sql"
+    );
+    sqlx::query(migration_sql)
+        .execute(pool.as_ref())
+        .await
+        .unwrap();
+    let load_tools = |id: &'static str| {
+        let pool = pool.clone();
+        async move {
+            sqlx::query_scalar::<_, Option<String>>("SELECT tools FROM bots WHERE id = ?")
+                .bind(id)
+                .fetch_one(pool.as_ref())
+                .await
+                .unwrap()
+        }
+    };
+    assert_eq!(load_tools("legacy-default").await, None);
+    assert_eq!(load_tools("build-lead").await, None);
+    assert_eq!(
+        load_tools("custom-only").await.as_deref(),
+        Some("read, glob")
+    );
+    assert_eq!(
+        load_tools("mute-bot").await.as_deref(),
+        Some("__no_tools__")
+    );
+
     let _ = std::fs::remove_dir_all(home);
 }

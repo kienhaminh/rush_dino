@@ -4,8 +4,6 @@ use serde::{Deserialize, Serialize};
 #[serde(rename_all = "snake_case")]
 pub enum SpanKind {
     Request,
-    WorkflowRun,
-    NodeAttempt,
     Delegation,
     AgentRun,
     LlmCall,
@@ -21,8 +19,6 @@ impl SpanKind {
     pub fn as_str(&self) -> &'static str {
         match self {
             Self::Request => "request",
-            Self::WorkflowRun => "workflow_run",
-            Self::NodeAttempt => "node_attempt",
             Self::Delegation => "delegation",
             Self::AgentRun => "agent_run",
             Self::LlmCall => "llm_call",
@@ -68,17 +64,6 @@ pub enum FailureClass {
 }
 
 impl FailureClass {
-    pub const ALL: [Self; 8] = [
-        Self::ToolError,
-        Self::Timeout,
-        Self::ProviderError,
-        Self::BudgetExceeded,
-        Self::LoopStall,
-        Self::RetriesExhausted,
-        Self::Cancelled,
-        Self::Killed,
-    ];
-
     pub fn as_str(&self) -> &'static str {
         match self {
             Self::ToolError => "tool_error",
@@ -102,10 +87,6 @@ pub struct SpanRecord {
     pub name: String,
     pub status: SpanStatus,
     pub conversation_id: Option<String>,
-    pub workflow_id: Option<String>,
-    pub node_attempt_id: Option<String>,
-    pub cron_job_id: Option<String>,
-    pub project_id: Option<String>,
     pub agent_id: Option<String>,
     pub epoch_id: Option<String>,
     pub failure_class: Option<String>,

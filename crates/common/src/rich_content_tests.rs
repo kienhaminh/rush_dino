@@ -30,30 +30,12 @@ fn fallback_text_keeps_json_verbatim_and_renders_markdown_as_plain_text() {
 }
 
 #[test]
-fn inline_components_compile_into_ui_blocks_between_markdown() {
-    let rich = RichContent::from_markdown(
-        "Intro with **bold**.\n\n<State name=\"seats\" value={8} />\n<Metric label=\"Seats\" value={seats} />\n\n```sh\nls\n```",
+fn inline_web_sources_survive_plain_text_delivery() {
+    let reply = RichContent::from_markdown(
+        "Chi tiết trong [bản **cập nhật**](https://example.org/news).\n\nXem thêm <https://example.org/demo>.",
     );
-    rich.validate().unwrap();
-    assert!(matches!(
-        &rich.blocks[0],
-        RichContentBlock::FormattedText { text, format: TextFormat::Markdown } if text == "Intro with **bold**."
-    ));
-    let RichContentBlock::Ui { ui } = &rich.blocks[1] else {
-        panic!("expected a ui block, got {:?}", rich.blocks[1]);
-    };
-    assert_eq!(ui.fallback_text, "Seats: 8");
-    assert!(matches!(&rich.blocks[2], RichContentBlock::CodeBlock { code, .. } if code == "ls"));
     assert_eq!(
-        rich.fallback_text,
-        "Intro with bold.\n\nSeats: 8\n\n```sh\nls\n```"
+        reply.fallback_text,
+        "Chi tiết trong bản cập nhật (https://example.org/news).\nXem thêm https://example.org/demo."
     );
-}
-
-#[test]
-fn a_reply_of_only_state_still_has_fallback_text() {
-    let rich = RichContent::from_markdown("<State name=\"a\" value={1} />");
-    rich.validate().unwrap();
-    assert!(matches!(&rich.blocks[0], RichContentBlock::Ui { .. }));
-    assert_eq!(rich.fallback_text, "Interactive view");
 }

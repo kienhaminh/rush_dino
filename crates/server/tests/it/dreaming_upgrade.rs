@@ -3,7 +3,7 @@
 //! no Jev call, extraction or Observation (ADR 0035, #315).
 //!
 //! Failure scenarios this E2E guards:
-//! - the first global or Project dream reads messages, follow-ups or failed tools stored before
+//! - the first dream reads messages, follow-ups or failed tools stored before
 //!   the upgrade;
 //! - a turn after the upgrade is not dreamed.
 //!
@@ -21,13 +21,12 @@ use crate::support::{
 const SEED_VERSION: i64 = 20261020150000;
 /// Marks every line stored before the upgrade.
 const LEGACY: &str = "LEGACY_HISTORY";
-const PROJECT: &str = "legacy-project";
 
 /// Builds `home/data.db` with every migration before the seed and stores a global and a
-/// Project conversation, each with a follow-up, and a failed tool call.
+/// second conversation, each with a follow-up, and a failed tool call.
 async fn seed_history(home: &Path) {
     rushdino_common::init::ensure_rushdino_dir_at(home).expect("create test home");
-    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../common/migrations");
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../common/migrations_legacy");
     let legacy = tempfile::tempdir().expect("legacy migration directory");
     for entry in std::fs::read_dir(source).expect("migration source") {
         let path = entry.expect("migration").path();
@@ -51,23 +50,13 @@ async fn seed_history(home: &Path) {
         .await
         .expect("legacy schema");
     let now = chrono::Utc::now().to_rfc3339();
-    sqlx::query("INSERT INTO projects (id,name,created_at,updated_at) VALUES (?1,'Legacy',?2,?2)")
-        .bind(PROJECT)
-        .bind(&now)
-        .execute(&pool)
-        .await
-        .expect("seed Project");
-    for (conversation, project) in [
-        ("legacy-main", None),
-        ("legacy-project-chat", Some(PROJECT)),
-    ] {
+    for conversation in ["legacy-main"] {
         sqlx::query(
             "INSERT INTO conversations (id,title,kind,owner_id,source,created_at,updated_at,project_id) \
-             VALUES (?1,'Legacy','user','local','desktop',?2,?2,?3)",
+             VALUES (?1,'Legacy','user','local','desktop',?2,?2,NULL)",
         )
         .bind(conversation)
         .bind(&now)
-        .bind(project)
         .execute(&pool)
         .await
         .expect("seed conversation");
@@ -141,8 +130,6 @@ async fn the_first_dream_after_an_upgrade_reads_none_of_the_earlier_history() {
 
     let global = env.dream().await;
     assert_eq!(global["status"], "skipped", "{global}");
-    let project = env.dream_of(PROJECT).await;
-    assert_eq!(project["status"], "skipped", "{project}");
 
     env.say("Plan the week.", "Here is the plan.").await;
     env.say("Actually, use bullet points.", "Sure.").await;
@@ -183,7 +170,7 @@ async fn the_first_dream_after_an_upgrade_reads_none_of_the_earlier_history() {
     assert_eq!(read_legacy(&extracted), 0, "the model read earlier history");
     write_artifact(
         "dreaming_upgrade.json",
-        &json!({"dreams": [global, project, after], "observations": observations,
+        &json!({"dreams": [global, after], "observations": observations,
             "jevFeedbackQuestions": feedback}),
     );
 }

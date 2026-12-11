@@ -35,8 +35,16 @@ pub fn validate_input_spec(spec: &InputRequestSpec) -> Result<()> {
         spec.description.as_deref(),
         MAX_DESCRIPTION_CHARS,
     )?;
-    validate_optional_text("submitLabel", spec.submit_label.as_deref(), MAX_LABEL_CHARS)?;
-    validate_optional_text("cancelLabel", spec.cancel_label.as_deref(), MAX_LABEL_CHARS)?;
+    validate_optional_text(
+        "submit_label",
+        spec.submit_label.as_deref(),
+        MAX_LABEL_CHARS,
+    )?;
+    validate_optional_text(
+        "cancel_label",
+        spec.cancel_label.as_deref(),
+        MAX_LABEL_CHARS,
+    )?;
 
     if spec.sections.len() > MAX_SECTIONS {
         return Err(validation(format!(
@@ -142,20 +150,20 @@ pub fn validate_field_definition(field: &InputFieldSpec) -> Result<()> {
     if let (Some(min), Some(max)) = (field.min_length, field.max_length) {
         if min > max {
             return Err(validation(format!(
-                "field '{}' has minLength greater than maxLength",
+                "field '{}' has min_length greater than max_length",
                 field.name
             )));
         }
     }
     if field.max_length.is_some_and(|max| max > MAX_TEXT_CHARS) {
         return Err(validation(format!(
-            "field '{}' maxLength may not exceed {MAX_TEXT_CHARS}",
+            "field '{}' max_length may not exceed {MAX_TEXT_CHARS}",
             field.name
         )));
     }
     if field.min_length.is_some_and(|min| min > MAX_TEXT_CHARS) {
         return Err(validation(format!(
-            "field '{}' minLength may not exceed {MAX_TEXT_CHARS}",
+            "field '{}' min_length may not exceed {MAX_TEXT_CHARS}",
             field.name
         )));
     }
@@ -249,7 +257,7 @@ pub fn validate_field_definition(field: &InputFieldSpec) -> Result<()> {
         InputFieldType::Number => {
             if field.min_length.is_some() || field.max_length.is_some() {
                 return Err(validation(format!(
-                    "field '{}' does not support minLength/maxLength",
+                    "field '{}' does not support min_length/max_length",
                     field.name
                 )));
             }

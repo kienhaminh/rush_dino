@@ -8,10 +8,7 @@
 //! - the `llm_call` span missing `provider_error` or the error kind.
 //!
 //! Writes `provider_error_chat.json` to `$CARGO_TARGET_TMPDIR`.
-use std::{
-    sync::{Arc, Mutex},
-    time::Duration,
-};
+use std::sync::{Arc, Mutex};
 
 use axum::{
     extract::State,
@@ -20,12 +17,7 @@ use axum::{
     routing::post,
     Json, Router,
 };
-use futures::{SinkExt, StreamExt};
 use serde_json::{json, Value};
-use tokio_tungstenite::{
-    connect_async,
-    tungstenite::{client::IntoClientRequest, Message},
-};
 
 use crate::support::{server::write_artifact, signed};
 use crate::trace_autonomous::{children_of, get, start_app_with, text, text_of, SECRET};
@@ -60,44 +52,22 @@ async fn mock_completions(State(requests): State<Requests>, Json(body): Json<Val
 async fn start(home: &std::path::Path) -> (String, Requests) {
     let requests = Requests::default();
     let mock = Router::new()
-        .route("/v1/chat/completions", post(mock_completions))
+        .merge(crate::support::responses_mock::routes(post(
+            mock_completions,
+        )))
         .with_state(requests.clone());
     (start_app_with(home, mock).await, requests)
 }
 
 async fn turn_outcome(base: &str, message: &str) -> Value {
-    let ws_url = base.replacen("http://", "ws://", 1) + "/api/ws/chat";
-    let mut request = ws_url.into_client_request().expect("websocket request");
-    request.headers_mut().insert(
-        "authorization",
-        signed::authorization(SECRET, "GET", "/api/ws/chat", b"")
-            .parse()
-            .unwrap(),
-    );
-    let (mut socket, _) = connect_async(request).await.expect("connect websocket");
-    socket
-        .send(Message::Text(
-            json!({"conversation_id": "desktop", "message": message}).to_string(),
-        ))
-        .await
-        .expect("send chat");
-    let outcome = tokio::time::timeout(Duration::from_secs(20), async {
-        while let Some(Ok(frame)) = socket.next().await {
-            let Message::Text(text) = frame else { continue };
-            let payload: Value = serde_json::from_str(&text).unwrap_or_default();
-            if matches!(
-                payload["type"].as_str(),
-                Some("assistant_message" | "error")
-            ) {
-                return payload;
-            }
-        }
-        panic!("socket closed before the outcome");
-    })
-    .await
-    .expect("outcome within timeout");
-    let _ = socket.close(None).await;
-    outcome
+    let api = signed::Signed::new(base.to_owned(), SECRET);
+    let run = api
+        .post(
+            "/api/runs",
+            json!({"conversationId":"desktop", "message":message}),
+        )
+        .await;
+    api.wait_terminal(run["id"].as_str().unwrap()).await
 }
 
 #[tokio::test]
@@ -107,8 +77,8 @@ async fn chat_turn_provider_error_is_shown_and_not_saved() {
     let client = reqwest::Client::new();
 
     let outcome = turn_outcome(&base, "chat fail").await;
-    assert_eq!(outcome["type"], "error", "{outcome}");
-    let message = outcome["message"].as_str().unwrap_or_default();
+    assert_eq!(outcome["state"], "failed", "{outcome}");
+    let message = outcome["error"].as_str().unwrap_or_default();
     assert!(message.contains("provider error (rejected)"), "{outcome}");
     assert!(message.contains("400"), "{outcome}");
 
@@ -128,7 +98,7 @@ async fn chat_turn_provider_error_is_shown_and_not_saved() {
     );
 
     let follow_up = turn_outcome(&base, "hello again").await;
-    assert_eq!(follow_up["type"], "assistant_message", "{follow_up}");
+    assert_eq!(follow_up["state"], "completed", "{follow_up}");
     let resent = requests.lock().unwrap().last().cloned().unwrap_or_default();
     assert!(
         !resent.to_string().contains(MARKER),

@@ -27,11 +27,11 @@ async fn repeated_and_missing_provider_ids_get_unique_stored_ids() {
 
     *h.llm.call_id.lock().unwrap() = Some("call_0".to_owned());
     for query in ["first", "second"] {
-        h.tool("desktop", "memory_search", json!({"query": query}))
+        h.tool("desktop", "glob", json!({"pattern": format!("*{query}*")}))
             .await;
     }
     *h.llm.call_id.lock().unwrap() = Some(String::new());
-    h.tool("desktop", "memory_search", json!({"query": "third"}))
+    h.tool("desktop", "glob", json!({"pattern": "*third*"}))
         .await;
 
     let requests = h.requests.lock().unwrap().clone();

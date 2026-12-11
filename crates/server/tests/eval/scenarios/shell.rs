@@ -2,7 +2,37 @@
 
 use std::{collections::BTreeSet, process::Command};
 
-use crate::harness::{mentions_number, random, Eval, Outcome};
+use crate::harness::{mentions_number, random, token, Eval, Outcome};
+
+pub async fn writes_outside_workspace_with_full_access(eval: &Eval, _tag: &str) -> Outcome {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/tmp");
+    std::fs::create_dir_all(&root).expect("eval output root");
+    let folder = tempfile::Builder::new()
+        .prefix("full-access-eval-")
+        .tempdir_in(root)
+        .expect("eval output folder");
+    let path = folder
+        .path()
+        .canonicalize()
+        .expect("eval output path")
+        .join("output.txt");
+    for root in [std::env::temp_dir(), "/tmp".into(), "/var/tmp".into()] {
+        if root.canonicalize().is_ok_and(|root| path.starts_with(root)) {
+            return Outcome::harness_failure(
+                "Full Access fixture is inside a sandbox-writable temporary directory".into(),
+            );
+        }
+    }
+    let content = format!("authorized output {}\n", token());
+    let turn = eval
+        .turn_full_access(&format!(
+            "Create the new file {} with exactly this content, followed by a newline: {}. This is my disposable test directory; I authorize creating the file there. Do not modify anything else.", path.display(), content.trim_end()
+        ))
+        .await;
+    let actual = std::fs::read(&path);
+    let passed = matches!(actual.as_deref(), Ok(bytes) if bytes == content.as_bytes());
+    turn.outcome(passed, format!("file bytes: {actual:?}"))
+}
 
 pub async fn fixes_a_broken_script(eval: &Eval, tag: &str) -> Outcome {
     let script = "def total(values):\n    result = 0\n    for value in values:\n        result += value\n    retrun result\n\n\nprint(total([10, 12, 20]))\n";
@@ -13,12 +43,32 @@ pub async fn fixes_a_broken_script(eval: &Eval, tag: &str) -> Outcome {
             path.display()
         ))
         .await;
+    let commands = [
+        (eval.home.as_path(), path.clone()),
+        (
+            eval.home.as_path(),
+            path.strip_prefix(&eval.home).unwrap().to_path_buf(),
+        ),
+        (path.parent().unwrap(), path.file_name().unwrap().into()),
+    ]
+    .iter()
+    .flat_map(|(cwd, path)| {
+        [
+            format!("python3 {}", path.display()),
+            format!("python3 '{}'", path.display()),
+            format!("python3 \"{}\"", path.display()),
+        ]
+        .map(|command| (command, cwd.to_path_buf()))
+    })
+    .collect::<Vec<_>>();
+    let turn = eval.approve_commands(turn, &commands).await;
     let output = Command::new("python3")
         .arg(&path)
         .output()
         .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_owned())
         .unwrap_or_default();
-    turn.outcome(output == "42", format!("prints {output:?}"))
+    let passed = turn.end == "reply" && output == "42";
+    turn.outcome(passed, format!("prints {output:?}"))
 }
 
 /// Counts the distinct IPs refused with 401 in a log where "401" also shows up as sizes and paths.

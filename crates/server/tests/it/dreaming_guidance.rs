@@ -1,22 +1,23 @@
-//! Approved Guidance reaches the next Epoch (ADR 0035, #315): a dream's Guidance stays out of
-//! every prompt until the operator approves it, and then reaches Main from its next Epoch, in
-//! the system prompt, while the current Epoch keeps its cached prefix.
+//! Applied Guidance reaches the live prompt (ADR 0035, #315): the Dreamer applies a Guidance
+//! item by itself, and it reaches Main from the next turn in the live system prompt.
 //!
 //! Failure scenarios this E2E guards:
-//! - a proposed (unapproved) item reaches a prompt;
-//! - an approved item changes the current Epoch's system prompt mid-Epoch;
-//! - an approved item never reaches a later Epoch;
-//! - a rejected or retired item keeps reaching Main;
-//! - a rephrase of active Guidance rests on someone else's words, or on an Observation a
-//!   Project raised.
+//! - an applied item never reaches the next turn;
+//! - a retired item keeps reaching Main;
+//! - a rephrase of active Guidance rests on someone else's words.
 //!
 //! Writes `$CARGO_TARGET_TMPDIR/dreaming_guidance.json`, `dreaming_guidance_rephrase.json`
 //! and `dreaming_guidance_raised_rephrase.json`.
+use std::sync::Arc;
+
+use rushdino_agent::observations::{
+    Evidence, NewObservation, ObservationKind, ObservationStore, Provenance,
+};
 use serde_json::{json, Value};
 
 use crate::support::{
-    dreaming::{is_stage, labeled_lines, noul, DreamEnv},
-    server::write_artifact,
+    dreaming::{is_stage, labeled_lines, noul, request_text, DreamEnv},
+    server::{open_db, wait_until, write_artifact},
     text_of,
 };
 
@@ -26,14 +27,6 @@ const SPANISH: &str = "When writing summaries, write them in Spanish.";
 
 fn system(request: &Value) -> String {
     text_of(&request["messages"][0])
-}
-
-/// The Epoch Main's conversation is bound to.
-async fn epoch_of(env: &DreamEnv) -> String {
-    env.api().get("/api/conversations/desktop").await["epochId"]
-        .as_str()
-        .expect("epoch")
-        .to_owned()
 }
 
 /// The Main request that carried `message` as the user's last words.
@@ -55,7 +48,7 @@ fn request_with(env: &DreamEnv, message: &str) -> Value {
 }
 
 /// Jev selects follow-ups starting with "Actually" and passes every meaning check. The model
-/// extracts the user's last line and each quoted line, raises a Project's Spanish request, adds
+/// extracts the user's last line and each quoted line, adds
 /// the summary rule, retires it when asked, and rephrases it to Spanish when an Observation
 /// says so.
 fn model(env: &DreamEnv) {
@@ -130,7 +123,7 @@ fn model(env: &DreamEnv) {
                 .find(|(label, text)| label.starts_with('r') && text.contains(RULE))
                 .map(|(label, _)| label.clone())?;
             operations.push(json!({"op": "retire", "record": record,
-                "reason": "the user withdrew it"}));
+                "reason": "the user withdrew it", "evidence": cited("forget the summary rule")}));
         }
         let spanish = cited("Spanish");
         let rule = lines
@@ -146,7 +139,7 @@ fn model(env: &DreamEnv) {
 }
 
 #[tokio::test]
-async fn approved_guidance_reaches_the_next_epoch() {
+async fn applied_guidance_reaches_the_next_turn() {
     let home = tempfile::tempdir().expect("temp home");
     let env = DreamEnv::start(home.path(), |_| {}).await;
     model(&env);
@@ -159,90 +152,49 @@ async fn approved_guidance_reaches_the_next_epoch() {
     env.say("Summarize the standup", "Résumé du standup.").await;
     env.say("Actually, summaries in English please.", "Sure.")
         .await;
+    env.say("turn one", "One.").await;
+    let current = system(&request_with(&env, "turn one"));
+    assert!(!current.contains(RULE), "{current}");
     let dreamed = env.dream().await;
     assert_eq!(dreamed["status"], "completed", "{dreamed}");
-
-    env.api()
-        .post("/api/sessions/desktop/reset", json!({}))
-        .await;
-    env.say("turn one", "One.").await;
-    let proposed = system(&request_with(&env, "turn one"));
-    let before = epoch_of(&env).await;
-    assert!(
-        !proposed.contains(RULE),
-        "a proposal reaches no prompt: {proposed}"
-    );
-
     let journal = env.journal().await;
-    let proposal = journal["changes"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|change| change["operation"] == "add" && change["status"] == "proposed")
-        .cloned()
-        .expect("the proposal");
-    env.approve(&proposal).await;
-    env.say("turn two", "Two.").await;
-    let frozen = system(&request_with(&env, "turn two"));
-    assert_eq!(
-        frozen, proposed,
-        "the current Epoch keeps its cached prefix"
-    );
-
-    env.api()
-        .post("/api/sessions/desktop/reset", json!({}))
-        .await;
-    env.say("turn three", "Three.").await;
-    let next = system(&request_with(&env, "turn three"));
     assert!(
-        next.contains(RULE),
-        "approved Guidance reaches the next Epoch: {next}"
-    );
-    let after = epoch_of(&env).await;
-    let diff = env
-        .api()
-        .get(&format!("/api/epochs/{before}/diff/{after}"))
-        .await;
-    let layer = diff["layers"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|layer| layer["layer"] == "guidance")
-        .unwrap_or_else(|| panic!("a guidance layer: {diff}"));
-    assert_eq!(layer["changed"], true, "{diff}");
-    assert!(
-        layer["addedLines"]
+        journal["changes"]
             .as_array()
             .unwrap()
-            .contains(&json!(format!("- {RULE}"))),
-        "{layer}"
+            .iter()
+            .any(|change| change["operation"] == "add" && change["status"] == "applied"),
+        "the Dreamer applies the item: {journal:#}"
+    );
+    env.say("turn two", "Two.").await;
+    let next = system(&request_with(&env, "turn two"));
+    assert!(
+        next.contains(RULE),
+        "applied Guidance reaches the next turn immediately: {next}"
     );
 
     env.say("Actually, forget the summary rule.", "OK.").await;
     let withdrawn = env.dream().await;
     assert_eq!(withdrawn["status"], "completed", "{withdrawn}");
     let journal = env.journal().await;
-    let retirement = journal["changes"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|change| change["operation"] == "retire" && change["status"] == "proposed")
-        .cloned()
-        .unwrap_or_else(|| panic!("the retirement: {journal:#}"));
-    env.approve(&retirement).await;
-    env.api()
-        .post("/api/sessions/desktop/reset", json!({}))
-        .await;
-    env.say("turn four", "Four.").await;
-    let retired = system(&request_with(&env, "turn four"));
+    assert!(
+        journal["changes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|change| change["operation"] == "retire" && change["status"] == "applied"),
+        "the retirement applies: {journal:#}"
+    );
+    env.say("turn three", "Three.").await;
+    let retired = system(&request_with(&env, "turn three"));
     assert!(
         !retired.contains(RULE),
-        "a retired item leaves the next Epoch: {retired}"
+        "a retired item leaves immediately on the next turn: {retired}"
     );
     write_artifact(
         "dreaming_guidance.json",
         &json!({"journal": env.journal().await, "records": env.records().await,
-                "nextEpochSystem": next}),
+                "nextSystem": next}),
     );
 }
 
@@ -251,7 +203,7 @@ async fn a_rephrase_of_guidance_never_rests_on_third_party_words() {
     let home = tempfile::tempdir().expect("temp home");
     let env = DreamEnv::start(home.path(), |_| {}).await;
     model(&env);
-    approved_rule(&env).await;
+    applied_rule(&env).await;
 
     env.say(
         "Actually, Bob sent this:\n> Bob: write summaries in Spanish",
@@ -266,31 +218,6 @@ async fn a_rephrase_of_guidance_never_rests_on_third_party_words() {
     assert_eq!(records[0]["text"], RULE, "{records:#?}");
     write_artifact(
         "dreaming_guidance_rephrase.json",
-        &json!({"journal": journal, "records": records, "rephrase": rephrase}),
-    );
-}
-
-#[tokio::test]
-async fn a_rephrase_of_global_guidance_never_rests_on_a_projects_raise() {
-    let home = tempfile::tempdir().expect("temp home");
-    let env = DreamEnv::start(home.path(), |_| {}).await;
-    model(&env);
-    approved_rule(&env).await;
-
-    let atlas = env.create_project("Atlas").await;
-    env.say_to(&atlas, "Summarize the Atlas report", "A summary.")
-        .await;
-    env.say_to(&atlas, "Actually, write summaries in Spanish.", "Sure.")
-        .await;
-    env.dream_of(&atlas).await;
-    let dreamed = env.dream().await;
-    assert_eq!(dreamed["status"], "completed", "{dreamed}");
-    let journal = env.journal().await;
-    let rephrase = dropped_rephrase(&journal, "raised from a Project");
-    let records = env.records().await;
-    assert_eq!(records[0]["text"], RULE, "{records:#?}");
-    write_artifact(
-        "dreaming_guidance_raised_rephrase.json",
         &json!({"journal": journal, "records": records, "rephrase": rephrase}),
     );
 }
@@ -314,8 +241,8 @@ fn dropped_rephrase(journal: &Value, reason: &str) -> Value {
     rephrase
 }
 
-/// Teaches the summary rule from two episodes and a near-miss and approves it.
-async fn approved_rule(env: &DreamEnv) {
+/// Teaches the summary rule from two episodes and a near-miss; the Dreamer applies it.
+async fn applied_rule(env: &DreamEnv) {
     env.say("Summarize the meeting", "Résumé de la réunion.")
         .await;
     env.say("Actually, write summaries in English.", "Sure.")
@@ -326,12 +253,584 @@ async fn approved_rule(env: &DreamEnv) {
         .await;
     assert_eq!(env.dream().await["status"], "completed");
     let journal = env.journal().await;
-    let proposal = journal["changes"]
-        .as_array()
-        .unwrap()
+    assert!(
+        journal["changes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|change| change["operation"] == "add" && change["status"] == "applied"),
+        "the rule applies: {journal:#}"
+    );
+}
+
+#[tokio::test]
+async fn unsupported_guidance_targets_are_dropped_with_their_target_in_the_journal() {
+    let home = tempfile::tempdir().expect("temp home");
+    let env = DreamEnv::start(home.path(), |_| {}).await;
+    env.jev.answer_with(|name, _, state| match name {
+        "feedback" => Some(noul(
+            if state["follow_up"]
+                .as_str()
+                .unwrap_or_default()
+                .starts_with("Actually")
+            {
+                0.9
+            } else {
+                0.05
+            },
+        )),
+        "faithful" => Some(noul(0.9)),
+        _ => None,
+    });
+    env.respond_with(|body| {
+        if is_stage(body, "extract") {
+            let (label, text) = labeled_lines(body).into_iter().rfind(|(label, _)| label.starts_with('u'))?;
+            return Some(json!({"observations":[{"source":label,"content":text}]}).to_string());
+        }
+        if is_stage(body, "propose") {
+            let evidence: Vec<_> = labeled_lines(body).into_iter().filter(|(label, _)| label.starts_with('o')).map(|(label, _)| label).collect();
+            let mut operations: Vec<_> = ["agent:writer", "skill:review", "tool:bash", "user_preferences"].into_iter().map(|target| json!({"op":"add", "kind":"guidance", "subject":"user", "attribute":target, "scope":"global", "polarity":"positive", "conditions":"when writing summaries", "target":target, "text":RULE, "evidence":evidence})).collect();
+            operations.push(json!({"op":"add", "kind":"guidance", "subject":"user", "attribute":"team scope", "scope":"target:writer", "polarity":"positive", "conditions":"when writing summaries", "target":"team", "text":RULE, "evidence":evidence}));
+            return Some(json!({"operations":operations}).to_string());
+        }
+        None
+    });
+    env.say("Summarize the meeting", "A summary.").await;
+    env.say("Actually, write summaries in English.", "Sure.")
+        .await;
+    let dreamed = env.dream().await;
+    assert_eq!(dreamed["status"], "completed", "{dreamed}");
+    let journal = env.journal().await;
+    let changes = journal["changes"].as_array().unwrap();
+    for target in ["skill:review", "tool:bash", "user_preferences"] {
+        assert!(
+            changes.iter().any(|change| change["operation"] == "add"
+                && change["status"] == "dropped"
+                && change["reason"].as_str().is_some_and(
+                    |reason| reason.contains(target) && reason.contains("not supported")
+                )),
+            "{target}: {journal}"
+        );
+    }
+    assert!(
+        changes.iter().any(|change| {
+            change["operation"] == "add"
+                && change["status"] == "dropped"
+                && change["reason"].as_str().is_some_and(|reason| {
+                    reason.contains("team Guidance requires global claim scope")
+                })
+        }),
+        "{journal}"
+    );
+    assert!(
+        changes.iter().any(|change| change["operation"] == "add"
+            && change["status"] == "dropped"
+            && change["reason"]
+                .as_str()
+                .is_some_and(|reason| reason.contains("unknown bot writer"))),
+        "agent:writer: {journal}"
+    );
+    write_artifact(
+        "dreaming_unsupported_guidance.json",
+        &json!({"journal":journal, "records":env.records().await}),
+    );
+}
+
+/// A preference stays pending until the judge finds sufficient support, and private
+/// wording fails the source review even after two independent corrections.
+#[tokio::test]
+async fn collective_guidance_waits_for_two_bots_then_reaches_main_and_peer() {
+    let home = tempfile::tempdir().expect("temp home");
+    let env = DreamEnv::start(home.path(), |_| {}).await;
+    env.api()
+        .post(
+            "/api/agents",
+            json!({"name":"main", "profileId":"recorded", "model":"team-main-model"}),
+        )
+        .await;
+    for name in ["writer", "editor"] {
+        env.api()
+            .post(
+                "/api/agents",
+                json!({
+                    "name":name, "description":"Reviews drafts", "systemPrompt":"Review drafts.",
+                    "inboxEnabled":true, "greet":false, "create":true,
+                    "profileId":"recorded", "model":format!("team-{name}-model")
+                }),
+            )
+            .await;
+    }
+    env.jev.answer_with(|name, _, state| match name {
+        "faithful" => Some(noul(0.9)),
+        "feedback" => Some(noul(
+            if state["follow_up"]
+                .as_str()
+                .unwrap_or_default()
+                .starts_with("Actually, write summaries")
+            {
+                0.9
+            } else {
+                0.05
+            },
+        )),
+        "team_nomination" => Some(noul(
+            if state["rule"].as_str().unwrap_or_default().contains("Alice") {
+                0.05
+            } else {
+                0.95
+            },
+        )),
+        "team_lesson" => Some(noul(
+            if state["sources"]
+                .as_array()
+                .is_none_or(|sources| sources.len() < 2)
+                || state["rule"].as_str().unwrap_or_default().contains("Alice")
+            {
+                0.05
+            } else {
+                0.95
+            },
+        )),
+        _ => None,
+    });
+    env.respond_with(|body| {
+        if is_stage(body, "team-synthesis") {
+            return Some(json!({"text":RULE}).to_string());
+        }
+        if system(body).starts_with("Generate hypothetical requests using only the supplied") {
+            return Some(json!({"positive":"Summarize a report", "negative":NEAR_MISS}).to_string());
+        }
+        if is_stage(body, "extract") {
+            let (label, text) = labeled_lines(body).into_iter().rfind(|(label, text)| label.starts_with('u') && text.contains("summaries in English"))?;
+            return Some(json!({"observations":[{"source":label, "kind":"correction", "content":text}]}).to_string());
+        }
+        if is_stage(body, "comprehend") {
+            return Some(
+                json!({"applies": !text_of(&body["messages"][1]).contains(NEAR_MISS)}).to_string(),
+            );
+        }
+        if is_stage(body, "propose") {
+            let lines = labeled_lines(body);
+            let evidence: Vec<_> = lines
+                .iter()
+                .filter(|(label, text)| {
+                    label.starts_with('o') && text.contains("summaries in English")
+                })
+                .map(|(label, _)| label.clone())
+                .collect();
+            let near_miss = lines
+                .iter()
+                .find(|(label, text)| label.starts_with('q') && text.contains(NEAR_MISS))
+                .map(|(label, _)| label.clone());
+            let private: Vec<_> = lines.iter().filter(|(label, text)| label.starts_with('o') && text.contains("Alice's private"))
+                .map(|(label, _)| label.clone()).collect();
+            let mut operations = if evidence.is_empty() {
+                vec![]
+            } else {
+                vec![json!({
+                    "op":"add", "kind":"guidance", "subject":"user", "attribute":"summary language",
+                    "scope":"global", "polarity":"positive", "conditions":"when writing summaries",
+                    "target":"team", "text":RULE, "evidence":evidence, "near_miss":near_miss
+                })]
+            };
+            if !private.is_empty() {
+                operations.push(json!({"op":"add", "kind":"guidance", "subject":"user", "attribute":"private report label",
+                    "scope":"global", "polarity":"positive", "conditions":"when writing summaries", "target":"team",
+                    "text":"When writing summaries, use Alice's private label.", "evidence":private, "near_miss":near_miss}));
+                if body["model"] == "team-editor-model" {
+                    operations.push(json!({"op":"add", "kind":"memory", "subject":"reports", "attribute":"label",
+                        "scope":"global", "polarity":"positive", "conditions":"", "target":"team",
+                        "text":"Reports use a label.", "evidence": private}));
+                }
+            }
+            return Some(json!({"operations":operations}).to_string());
+        }
+        None
+    });
+    env.say(NEAR_MISS, "Translated.").await;
+    let store = ObservationStore::new(Arc::new(open_db(home.path()).await));
+    for (bot, request) in [
+        ("main", "Summarize the first report"),
+        ("editor", "Summarize the second report"),
+    ] {
+        source_exchange(&env, home.path(), bot, request).await;
+        let correction = if bot == "editor" {
+            "Actually, write summaries in English. Editor-only detail: quarterly."
+        } else {
+            "Actually, write summaries in English."
+        };
+        source_exchange(&env, home.path(), bot, correction).await;
+        let dream = env.dream().await;
+        assert_eq!(dream["status"], "completed", "{dream}");
+        let observations = env.observations(&dream).await;
+        let expected_conversation = if bot == "main" {
+            "desktop"
+        } else {
+            "inbox-editor"
+        };
+        assert!(
+            observations
+                .iter()
+                .any(|observation| observation["content"] == correction
+                    && observation["provenance"] == "user"
+                    && observation["evidence"]["conversationId"] == expected_conversation
+                    && observation["evidence"]["userMessageId"]
+                        .as_str()
+                        .is_some_and(|id| bot == "main" || id.starts_with("inbox-user:"))),
+            "{bot}: {observations:#?}"
+        );
+        if bot == "main" {
+            env.say("before collective evidence", "OK.").await;
+            assert!(!system(&request_with(&env, "before collective evidence")).contains(RULE));
+            assert!(env
+                .records()
+                .await
+                .iter()
+                .any(|r| r["target"] == "team" && r["status"] == "waiting" && r["text"] == RULE));
+        }
+    }
+    let requests = env.llm.requests.lock().unwrap().clone();
+    for request in requests.iter().filter(|request| {
+        request["model"] == "team-main-model" && request_text(request).contains("[dreaming:")
+    }) {
+        assert!(
+            !request_text(request).contains("Editor-only detail: quarterly"),
+            "peer-only detail reached Main's dreaming model: {request}"
+        );
+    }
+    let synthesis: Vec<_> = requests
         .iter()
-        .find(|change| change["operation"] == "add" && change["status"] == "proposed")
-        .cloned()
-        .unwrap_or_else(|| panic!("the proposal: {journal:#}"));
-    env.approve(&proposal).await;
+        .filter(|request| is_stage(request, "team-synthesis"))
+        .collect();
+    assert!(
+        !synthesis.is_empty(),
+        "team rule was not synthesized: {requests:#?}"
+    );
+    assert!(
+        synthesis
+            .iter()
+            .all(|request| request["model"] == "team-main-model"),
+        "team synthesis used another bot's model: {synthesis:#?}"
+    );
+    let shared_examples: Vec<_> = requests
+        .iter()
+        .filter(|request| {
+            system(request).starts_with(
+                "Generate hypothetical requests using only the supplied shared guidance.",
+            )
+        })
+        .collect();
+    assert!(
+        !shared_examples.is_empty(),
+        "team examples were not generated: {requests:#?}"
+    );
+    for request in shared_examples {
+        assert_eq!(request["model"], "team-main-model", "{request}");
+        assert_eq!(text_of(&request["messages"][1]), RULE, "{request}");
+        assert!(
+            !request_text(request).contains("Summarize the second report"),
+            "{request}"
+        );
+    }
+    for request in requests
+        .iter()
+        .filter(|request| is_stage(request, "comprehend"))
+    {
+        assert!(
+            !request_text(request).contains("Summarize the second report"),
+            "raw peer request reached team comprehension: {request}"
+        );
+    }
+    let records = env.records().await;
+    let shared: Vec<_> = records
+        .iter()
+        .filter(|record| record["text"] == RULE && record["target"] == "team")
+        .collect();
+    assert_eq!(shared.len(), 1, "{records:#?}");
+    assert_eq!(shared[0]["status"], "active", "{records:#?}");
+    assert_eq!(shared[0]["claimScope"], "global", "{records:#?}");
+    assert_eq!(shared[0]["memoryScope"], "general", "{records:#?}");
+
+    env.say("main collective probe", "OK.").await;
+    let main = system(&request_with(&env, "main collective probe"));
+    assert_eq!(main.matches(RULE).count(), 1, "{main}");
+    const PEER_PROBE: &str = "peer collective probe";
+    env.api()
+        .post("/api/agents/writer/assign", json!({"message": PEER_PROBE}))
+        .await;
+    let peer = wait_until("peer provider request", || async {
+        env.llm
+            .requests
+            .lock()
+            .unwrap()
+            .iter()
+            .rev()
+            .find(|request| {
+                request["messages"].as_array().is_some_and(|messages| {
+                    messages
+                        .iter()
+                        .any(|message| text_of(message).contains(PEER_PROBE))
+                })
+            })
+            .map(system)
+    })
+    .await;
+    assert_eq!(peer.matches(RULE).count(), 1, "{peer}");
+    let checked = env.jev.requests.lock().unwrap().iter().any(|request| {
+        request["questions"].get("team_lesson").is_some()
+            && request["state"]["rule"] == RULE
+            && request["state"]["sources"]
+                .as_array()
+                .is_some_and(|sources| sources.len() == 2)
+    });
+    assert!(
+        checked,
+        "the shared rule and both sources must be judged for generalizability"
+    );
+    let judgments = env.jev.requests.lock().unwrap().clone();
+    assert!(
+        judgments
+            .iter()
+            .filter(|request| request["questions"].get("team_lesson").is_some())
+            .all(|request| !request["state"]
+                .to_string()
+                .contains("Editor-only detail: quarterly")),
+        "peer-only detail reached team admission: {judgments:#?}"
+    );
+
+    for (bot, request) in [
+        ("main", "Summarize Alice's draft"),
+        ("editor", "Summarize Alice's notes"),
+    ] {
+        let (conversation, reply_id) = source_exchange(&env, home.path(), bot, request).await;
+        store
+            .append(NewObservation {
+                source_id: format!("private-{bot}"),
+                provenance: Provenance::User,
+                kind: ObservationKind::Correction,
+                signal: None,
+                content: "Actually, use Alice's private label.".into(),
+                evidence: Evidence {
+                    agent_id: Some(bot.into()),
+                    conversation_id: Some(conversation),
+                    message_id: Some(reply_id),
+                    ..Evidence::default()
+                },
+            })
+            .await
+            .expect("private observation");
+    }
+    env.say(NEAR_MISS, "Translated.").await;
+    let dream = env.dream().await;
+    assert_eq!(dream["status"], "completed", "{dream}");
+    let journal = env.journal().await;
+    assert!(
+        journal["changes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|change| change["status"] == "dropped"
+                && change["reason"].as_str().is_some_and(|reason| reason
+                    .contains("team nomination did not pass source and privacy review"))),
+        "{journal:#}"
+    );
+    let judgments = env.jev.requests.lock().unwrap().clone();
+    assert!(
+        judgments.iter().any(
+            |request| request["questions"].get("team_nomination").is_some()
+                && request["state"]["rule"]
+                    .as_str()
+                    .is_some_and(|rule| rule.contains("Alice's private"))
+        ),
+        "the private candidate must reach nomination review: {judgments:#?}"
+    );
+    assert!(
+        journal["changes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|change| change["reason"] == "only Guidance can be nominated for the team"),
+        "a mislabeled private Memory must stop at its source: {journal:#}"
+    );
+    assert!(
+        judgments
+            .iter()
+            .filter(|request| request["questions"].get("team_lesson").is_some())
+            .all(|request| !request["state"].to_string().contains("Alice's private")),
+        "a rejected nomination reached team admission: {judgments:#?}"
+    );
+    env.say("after private candidate", "OK.").await;
+    let prompt = system(&request_with(&env, "after private candidate"));
+    assert!(!prompt.contains("Alice's private label"), "{prompt}");
+    verify_legacy_case_routing(&env, home.path(), shared[0]["id"].as_str().unwrap()).await;
+}
+
+#[tokio::test]
+async fn one_peers_verified_lesson_enters_shared_context_on_the_same_dream() {
+    const RULE: &str =
+        "When reporting a file export as complete, verify that the output file opens.";
+    const PUBLIC_SOURCE: &str =
+        "Actually, check that the exported file opens before reporting success.";
+    const PRIVATE_DETAIL: &str = "Internal filename QF447.";
+    let home = tempfile::tempdir().unwrap();
+    let env = DreamEnv::start(home.path(), |_| {}).await;
+    for bot in ["editor", "writer"] {
+        env.api()
+            .post(
+                "/api/agents",
+                json!({"name":bot,"description":"Handles files",
+            "profileId":"recorded","model":bot,"create":true,"inboxEnabled":true,"greet":false}),
+            )
+            .await;
+    }
+    env.jev.answer_with(|name, _, state| match name {
+        "feedback" => Some(noul(
+            if state["follow_up"]
+                .as_str()
+                .is_some_and(|s| s.starts_with(PUBLIC_SOURCE))
+            {
+                0.95
+            } else {
+                0.05
+            },
+        )),
+        "faithful" | "team_nomination" | "team_lesson" => Some(noul(0.95)),
+        _ => None,
+    });
+    env.respond_with(|body| {
+        if is_stage(body, "extract") {
+            let (label, text) = labeled_lines(body)
+                .into_iter()
+                .find(|(label, text)| label.starts_with('u') && text.contains(PUBLIC_SOURCE))?;
+            let observation = json!({"source":label, "content":text, "kind":"correction"});
+            return Some(json!({"observations":[observation]}).to_string());
+        }
+        if is_stage(body, "propose") {
+            let evidence: Vec<_> = labeled_lines(body)
+                .into_iter()
+                .filter(|(label, text)| label.starts_with('o') && text.contains(PUBLIC_SOURCE))
+                .map(|(label, _)| label)
+                .collect();
+            let mut operations = Vec::new();
+            if !evidence.is_empty() {
+                operations.push(json!({
+                    "op":"add", "kind":"guidance", "target":"team", "scope":"global",
+                    "subject":"exports", "attribute":"verify output", "polarity":"positive",
+                    "conditions":"before reporting completion", "text":RULE, "evidence":evidence
+                }));
+            }
+            return Some(json!({"operations":operations}).to_string());
+        }
+        if is_stage(body, "team-synthesis") {
+            return Some(json!({"text":RULE}).to_string());
+        }
+        if system(body).starts_with("Generate hypothetical requests") {
+            return Some(json!({"positive":"Export this table", "negative":NEAR_MISS}).to_string());
+        }
+        is_stage(body, "comprehend")
+            .then(|| json!({"applies":!request_text(body).contains(NEAR_MISS)}).to_string())
+    });
+    source_exchange(&env, home.path(), "editor", "Export the file.").await;
+    source_exchange(
+        &env,
+        home.path(),
+        "editor",
+        &format!("{PUBLIC_SOURCE} {PRIVATE_DETAIL}"),
+    )
+    .await;
+
+    let dream = env.dream().await;
+    assert_eq!(dream["status"], "completed", "{dream}");
+    let records = env.records().await;
+    let rule = records
+        .iter()
+        .find(|r| r["text"] == RULE && r["target"] == "team")
+        .expect("team guidance");
+    assert_eq!(rule["status"], "active", "{rule}");
+    assert_eq!(rule["evidence"].as_array().unwrap().len(), 1, "{rule}");
+    let judgments = env.jev.requests.lock().unwrap().clone();
+    assert!(judgments
+        .iter()
+        .any(|j| j["questions"].get("team_lesson").is_some()
+            && j["state"]["sources"] == json!([RULE])
+            && j["state"]["rule"] == RULE));
+    let requests = env.llm.requests.lock().unwrap().clone();
+    let synthesis = requests
+        .iter()
+        .find(|r| is_stage(r, "team-synthesis"))
+        .unwrap();
+    assert!(!request_text(synthesis).contains(PRIVATE_DETAIL));
+    for bot in ["main", "writer"] {
+        let probe = format!("Check {bot} working context");
+        source_exchange(&env, home.path(), bot, &probe).await;
+        let requests = env.llm.requests.lock().unwrap();
+        assert!(requests
+            .iter()
+            .any(|r| request_text(r).contains(&probe) && system(r).contains(RULE)));
+    }
+}
+
+async fn verify_legacy_case_routing(env: &DreamEnv, home: &std::path::Path, record: &str) {
+    // This is the state after migration of a rule tested by the old global runner.
+    const PRIVATE_EPISODE: &str = "Historical raw request visible only to the old reader";
+    let pool = open_db(home).await;
+    let cases =
+        sqlx::query("UPDATE dream_regression_cases SET bot_id='', episode=?1 WHERE record_id=?2")
+            .bind(PRIVATE_EPISODE)
+            .bind(record)
+            .execute(&pool)
+            .await
+            .unwrap();
+    assert!(cases.rows_affected() >= 2);
+    let start = env.llm.requests.lock().unwrap().len();
+    let rerun = env.dream().await;
+    assert_eq!(rerun["status"], "completed", "{rerun}");
+    let requests = env.llm.requests.lock().unwrap().clone();
+    for request in &requests[start..] {
+        assert!(!request.to_string().contains(PRIVATE_EPISODE), "{request}");
+    }
+    let results: Vec<(String, String, i64)> = sqlx::query_as(
+        "SELECT bot_id,model,COUNT(*) FROM dream_regression_cases WHERE record_id=?1 AND bot_id<>'' AND passed=1 GROUP BY bot_id,model ORDER BY bot_id",
+    )
+    .bind(record)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        results,
+        vec![
+            ("editor".into(), "team-editor-model".into(), 2),
+            ("main".into(), "team-main-model".into(), 2),
+        ]
+    );
+}
+
+async fn source_exchange(
+    env: &DreamEnv,
+    home: &std::path::Path,
+    bot: &str,
+    request: &str,
+) -> (String, String) {
+    if bot == "main" {
+        let reply = env.say(request, "A summary.").await;
+        return (
+            "desktop".into(),
+            reply["id"].as_str().expect("reply id").into(),
+        );
+    }
+    let pool = open_db(home).await;
+    let conversation = format!("desktop-peer:{bot}");
+    let before: i64 = sqlx::query_scalar("SELECT COALESCE(MAX(rowid), 0) FROM messages WHERE conversation_id=?1 AND role='assistant'")
+        .bind(&conversation).fetch_one(&pool).await.unwrap();
+    env.api()
+        .post(
+            &format!("/api/agents/{bot}/assign"),
+            json!({"message":request}),
+        )
+        .await;
+    let reply = wait_until("peer home reply", || async {
+        sqlx::query_scalar::<_, String>("SELECT id FROM messages WHERE conversation_id=?1 AND role='assistant' AND rowid>?2 ORDER BY rowid DESC LIMIT 1")
+            .bind(&conversation).bind(before).fetch_optional(&pool).await.unwrap()
+    }).await;
+    (conversation, reply)
 }

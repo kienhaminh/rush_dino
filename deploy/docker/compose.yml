@@ -1,0 +1,26 @@
+# RushDino server on any Docker host (a VPS, a home server, a NAS).
+#
+#   TS_AUTHKEY=tskey-auth-… docker compose -f deploy/docker/compose.yml up -d
+#
+# The server joins your tailnet as https://<TS_HOSTNAME>.<tailnet>.ts.net through
+# Tailscale Serve, so no port is published on the host. The auth key is only
+# needed on the first boot: the node's state stays on the volume.
+#
+# Connect RushDino Desktop with a one-time code (paste it into the connect screen):
+#   docker compose -f deploy/docker/compose.yml exec rushdino rushdino connect-code
+# or approve the 6-character code Desktop shows when it pairs without one:
+#   docker compose -f deploy/docker/compose.yml exec rushdino rushdino pair approve <CODE>
+
+services:
+  rushdino:
+    image: ghcr.io/kienhaminh/rushdino-server:${RUSHDINO_IMAGE_TAG:-dev}
+    restart: unless-stopped
+    environment:
+      TS_AUTHKEY: ${TS_AUTHKEY:-}
+      TS_HOSTNAME: ${TS_HOSTNAME:-rushdino}
+      TAILSCALE_ENABLED: ${TAILSCALE_ENABLED:-true}
+    volumes:
+      - rushdino-data:/data
+
+volumes:
+  rushdino-data:

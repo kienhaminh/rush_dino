@@ -2,14 +2,16 @@
 //! models.dev says which wire API each model speaks and what it costs. The merged list is
 //! cached under `model-catalogs/`; without one the bundled snapshot is used.
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::BTreeMap,
     path::{Path, PathBuf},
-    sync::Arc,
-    time::{Duration, Instant},
+    sync::{Arc, OnceLock},
+    time::Duration,
 };
 
+use async_trait::async_trait;
 use rushdino_common::{
-    config::{Provider, ProviderProfile},
+    config::ProviderProfile,
+    pricing::{register_provider_prices, ModelPrice},
     AppError, Result,
 };
 use rushdino_providers::{
@@ -18,62 +20,91 @@ use rushdino_providers::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use tokio::sync::Mutex;
 
-use crate::{openrouter_catalog::CatalogResult, AppState};
+use crate::gateway_catalog::{
+    cache_path, CachedCatalog, CatalogResult, CatalogSource, DiskCatalogCache, SnapshotMeta,
+};
 
-const REFRESH_EVERY: Duration = Duration::from_secs(6 * 60 * 60);
-const RETRY_EVERY: Duration = Duration::from_secs(5 * 60);
+const CACHE_PREFIX: &str = "opencode";
 
 #[derive(Clone, Serialize, Deserialize)]
-struct Entry {
+pub(crate) struct Entry {
     #[serde(flatten)]
     model: ModelInfo,
     api: OpenCodeApi,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    price: Option<ModelPrice>,
 }
 
 #[derive(Serialize, Deserialize)]
-struct Snapshot {
+pub(crate) struct OpenCodeSnapshot {
     base_url: String,
     synced_at: i64,
     models: Vec<Entry>,
 }
 
-#[derive(Default)]
-struct SyncStatus {
-    attempted_at: Option<Instant>,
-    failed: bool,
+impl SnapshotMeta for OpenCodeSnapshot {
+    fn base_url(&self) -> &str {
+        &self.base_url
+    }
+    fn synced_at(&self) -> i64 {
+        self.synced_at
+    }
+    fn is_empty(&self) -> bool {
+        self.models.is_empty()
+    }
 }
 
-pub(crate) struct OpenCodeCatalog {
-    data_dir: PathBuf,
+pub(crate) struct OpenCodeSource {
     metadata_url: String,
-    client: reqwest::Client,
-    endpoints: Mutex<HashMap<String, Arc<Mutex<SyncStatus>>>>,
 }
 
-fn cache_path(data_dir: &Path, base: &str) -> PathBuf {
-    data_dir.join("model-catalogs").join(format!(
-        "opencode-{}.json",
-        rushdino_common::digest::sha256_hex(base)
-    ))
+pub(crate) type OpenCodeCatalog = CachedCatalog<OpenCodeSource>;
+
+pub(crate) fn catalog(data_dir: PathBuf, metadata_url: String) -> OpenCodeCatalog {
+    CachedCatalog::new(
+        OpenCodeSource { metadata_url },
+        data_dir,
+        Duration::from_secs(20),
+    )
 }
 
-fn read_snapshot(data_dir: &Path, base: &str) -> Option<Snapshot> {
-    let bytes = std::fs::read(cache_path(data_dir, base)).ok()?;
-    let snapshot: Snapshot = serde_json::from_slice(&bytes).ok()?;
-    (snapshot.base_url == base && !snapshot.models.is_empty()).then_some(snapshot)
+#[derive(Clone)]
+struct CachedOpenCodeSnapshot {
+    models: Vec<ModelInfo>,
+    routes: BTreeMap<String, OpenCodeApi>,
 }
 
-fn cached_entries(data_dir: &Path, profile: &ProviderProfile) -> Option<Vec<Entry>> {
+fn opencode_disk_cache() -> &'static DiskCatalogCache<Arc<CachedOpenCodeSnapshot>> {
+    static CACHE: OnceLock<DiskCatalogCache<Arc<CachedOpenCodeSnapshot>>> = OnceLock::new();
+    CACHE.get_or_init(DiskCatalogCache::default)
+}
+
+fn cached_snapshot(
+    data_dir: &Path,
+    profile: &ProviderProfile,
+) -> Option<Arc<CachedOpenCodeSnapshot>> {
     let (base, _) = opencode::resolve_base_url(profile.base_url.as_deref()).ok()?;
-    read_snapshot(data_dir, &base).map(|snapshot| snapshot.models)
+    let path = cache_path(data_dir, CACHE_PREFIX, &base);
+    opencode_disk_cache().get_or_load(&path, |bytes| {
+        let snapshot: OpenCodeSnapshot = serde_json::from_slice(bytes).ok()?;
+        if snapshot.base_url() != base || snapshot.is_empty() {
+            return None;
+        }
+        let mut models = Vec::with_capacity(snapshot.models.len());
+        let mut routes = BTreeMap::new();
+        for entry in snapshot.models {
+            routes.insert(entry.model.id.clone(), entry.api);
+            models.push(entry.model);
+        }
+        Some(Arc::new(CachedOpenCodeSnapshot { models, routes }))
+    })
 }
 
 /// The last synced list, or the bundled snapshot before the first sync.
 pub(crate) fn cached_models(data_dir: &Path, profile: &ProviderProfile) -> Vec<ModelInfo> {
-    cached_entries(data_dir, profile)
-        .map(|entries| entries.into_iter().map(|entry| entry.model).collect())
+    cached_snapshot(data_dir, profile)
+        .map(|snapshot| snapshot.models.clone())
         .unwrap_or_else(|| opencode::catalog(profile.base_url.as_deref()))
 }
 
@@ -82,138 +113,97 @@ pub(crate) fn cached_routes(
     data_dir: &Path,
     profile: &ProviderProfile,
 ) -> BTreeMap<String, OpenCodeApi> {
-    cached_entries(data_dir, profile)
+    cached_snapshot(data_dir, profile)
+        .map(|snapshot| snapshot.routes.clone())
         .unwrap_or_default()
-        .into_iter()
-        .map(|entry| (entry.model.id, entry.api))
-        .collect()
 }
 
-/// Keeps every OpenCode profile's list current while the server runs. Each tick only fetches
-/// when a cache is older than [`REFRESH_EVERY`] or a failed sync is due a retry, and reloads the
-/// engine provider when a sync changed which API a model is routed to.
-pub(crate) fn spawn_sync(state: AppState) {
-    tokio::spawn(async move {
-        let mut timer = tokio::time::interval(RETRY_EVERY);
-        timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-        loop {
-            timer.tick().await;
-            let config = state.config();
-            let mut routes_changed = false;
-            for profile in config
-                .profiles
-                .iter()
-                .filter(|profile| profile.provider_kind == Provider::OpenCode)
-            {
-                let before = cached_routes(&config.data_dir, profile);
-                if state.opencode_catalog.models(profile, false).await.is_ok() {
-                    routes_changed |= cached_routes(&config.data_dir, profile) != before;
-                }
-            }
-            if routes_changed {
-                if let Err(error) = crate::refresh_engine_provider(&state).await {
-                    tracing::warn!(%error, "Unable to apply the synced OpenCode routes");
-                }
-            }
+/// Seeds live OpenCode prices from any cached snapshots already on disk.
+pub(crate) fn seed_cached_prices(data_dir: &Path) {
+    let Ok(entries) = std::fs::read_dir(data_dir.join("model-catalogs")) else {
+        return;
+    };
+    let mut prices = Vec::new();
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        if !name
+            .to_string_lossy()
+            .starts_with(&format!("{CACHE_PREFIX}-"))
+        {
+            continue;
         }
-    });
-}
-
-impl OpenCodeCatalog {
-    pub fn new(data_dir: PathBuf, metadata_url: String) -> Self {
-        Self {
-            data_dir,
-            metadata_url,
-            client: reqwest::Client::builder()
-                .timeout(Duration::from_secs(20))
-                .redirect(reqwest::redirect::Policy::none())
-                .build()
-                .expect("catalog HTTP client"),
-            endpoints: Mutex::new(HashMap::new()),
+        let Ok(bytes) = std::fs::read(entry.path()) else {
+            continue;
+        };
+        let Ok(snapshot) = serde_json::from_slice::<OpenCodeSnapshot>(&bytes) else {
+            continue;
+        };
+        for item in snapshot.models {
+            if let Some(price) = item.price {
+                prices.push((item.model.id, price));
+            }
         }
     }
+    if !prices.is_empty() {
+        register_provider_prices("opencode", prices);
+    }
+}
 
-    pub async fn models(&self, profile: &ProviderProfile, force: bool) -> Result<CatalogResult> {
-        let (base, plan) = opencode::resolve_base_url(profile.base_url.as_deref())?;
-        let endpoint = self
-            .endpoints
-            .lock()
-            .await
-            .entry(base.clone())
-            .or_default()
-            .clone();
-        let mut status = endpoint.lock().await;
-        let cached = read_snapshot(&self.data_dir, &base);
-        let fresh = cached.as_ref().is_some_and(|snapshot| {
-            let age = chrono::Utc::now()
-                .timestamp()
-                .saturating_sub(snapshot.synced_at);
-            age >= 0 && age < REFRESH_EVERY.as_secs() as i64
-        });
-        let retry_pending = status
-            .attempted_at
-            .is_some_and(|last| last.elapsed() < RETRY_EVERY);
-        let fallback = |cached: Option<Snapshot>| match cached {
-            Some(snapshot) => CatalogResult {
-                models: snapshot
-                    .models
-                    .into_iter()
-                    .map(|entry| entry.model)
-                    .collect(),
-                source: "cached_catalog",
-            },
-            None => CatalogResult {
-                models: opencode::catalog(Some(&base)),
-                source: "static_catalog",
-            },
-        };
-        if !force && ((fresh && !status.failed) || retry_pending) {
-            let mut result = fallback(cached);
-            if fresh && !status.failed && status.attempted_at.is_some() {
-                result.source = "opencode_api";
-            }
-            return Ok(result);
-        }
-        status.attempted_at = Some(Instant::now());
-        let previous = cached
-            .as_ref()
-            .map_or(&[][..], |snapshot| &snapshot.models[..]);
-        let entries = match self.fetch(&base, plan, previous).await {
-            Ok(entries) => entries,
-            Err(error) => {
-                status.failed = true;
-                tracing::warn!(%error, profile_id = %profile.id, "OpenCode catalog sync failed");
-                return Ok(fallback(cached));
-            }
-        };
-        let snapshot = Snapshot {
-            base_url: base.clone(),
-            synced_at: chrono::Utc::now().timestamp(),
-            models: entries,
-        };
-        if let Err(error) = persist(&cache_path(&self.data_dir, &base), &snapshot).await {
-            status.failed = true;
-            tracing::warn!(%error, "Unable to save OpenCode catalog");
-            return Ok(fallback(cached));
-        }
-        status.failed = false;
-        Ok(CatalogResult {
-            models: snapshot
-                .models
-                .into_iter()
-                .map(|entry| entry.model)
-                .collect(),
-            source: "opencode_api",
+fn register_snapshot_prices(models: &[Entry]) {
+    let prices: Vec<(String, ModelPrice)> = models
+        .iter()
+        .filter_map(|entry| entry.price.map(|price| (entry.model.id.clone(), price)))
+        .collect();
+    if !prices.is_empty() {
+        register_provider_prices("opencode", prices);
+    }
+}
+
+#[async_trait]
+impl CatalogSource for OpenCodeSource {
+    type Snapshot = OpenCodeSnapshot;
+
+    fn cache_prefix(&self) -> &'static str {
+        CACHE_PREFIX
+    }
+
+    fn live_source(&self) -> &'static str {
+        "opencode_api"
+    }
+
+    fn label(&self) -> &'static str {
+        "OpenCode"
+    }
+
+    fn resolve_base_url(&self, profile: &ProviderProfile) -> Result<String> {
+        opencode::resolve_base_url(profile.base_url.as_deref()).map(|(base, _)| base)
+    }
+
+    fn models_from_snapshot(&self, snapshot: &Self::Snapshot) -> Vec<ModelInfo> {
+        register_snapshot_prices(&snapshot.models);
+        snapshot
+            .models
+            .iter()
+            .map(|entry| entry.model.clone())
+            .collect()
+    }
+
+    fn empty_fallback(&self, base: &str) -> Option<CatalogResult> {
+        Some(CatalogResult {
+            models: opencode::catalog(Some(base)),
+            source: "static_catalog",
         })
     }
 
-    async fn fetch(
+    async fn fetch_snapshot(
         &self,
+        client: &reqwest::Client,
         base: &str,
-        plan: OpenCodePlan,
-        previous: &[Entry],
-    ) -> Result<Vec<Entry>> {
-        let live: Value = self.get_json(&format!("{base}/v1/models")).await?;
+        previous: Option<&Self::Snapshot>,
+    ) -> Result<Self::Snapshot> {
+        let (_, plan) = opencode::resolve_base_url(Some(base))?;
+        let previous = previous.map_or(&[][..], |snapshot| &snapshot.models[..]);
+        let live = get_json(client, &format!("{base}/v1/models")).await?;
         let ids: Vec<&str> = live["data"]
             .as_array()
             .ok_or_else(|| AppError::Provider("Invalid OpenCode model list".into()))?
@@ -222,7 +212,7 @@ impl OpenCodeCatalog {
             .collect();
         // Metadata only enriches the live list; without it the last sync, then the bundled
         // snapshot, still route known ids.
-        let metadata = match self.get_json(&self.metadata_url).await {
+        let metadata = match get_json(client, &self.metadata_url).await {
             Ok(document) => document[plan.models_dev_id()].clone(),
             Err(error) => {
                 tracing::warn!(%error, "models.dev metadata unavailable; using bundled routes");
@@ -243,27 +233,30 @@ impl OpenCodeCatalog {
                 "OpenCode listed no models RushDino can use".into(),
             ));
         }
-        Ok(entries)
+        Ok(OpenCodeSnapshot {
+            base_url: base.to_owned(),
+            synced_at: chrono::Utc::now().timestamp(),
+            models: entries,
+        })
     }
+}
 
-    async fn get_json(&self, url: &str) -> Result<Value> {
-        let response = self
-            .client
-            .get(url)
-            .send()
-            .await
-            .map_err(|_| AppError::Provider(format!("Unable to reach {url}")))?;
-        if !response.status().is_success() {
-            return Err(AppError::Provider(format!(
-                "{url} returned HTTP {}",
-                response.status()
-            )));
-        }
-        response
-            .json()
-            .await
-            .map_err(|_| AppError::Provider(format!("Invalid JSON from {url}")))
+async fn get_json(client: &reqwest::Client, url: &str) -> Result<Value> {
+    let response = client
+        .get(url)
+        .send()
+        .await
+        .map_err(|error| AppError::Provider(format!("Unable to reach {url}: {error}")))?;
+    if !response.status().is_success() {
+        return Err(AppError::Provider(format!(
+            "{url} returned HTTP {}",
+            response.status()
+        )));
     }
+    response
+        .json()
+        .await
+        .map_err(|error| AppError::Provider(format!("Invalid JSON from {url}: {error}")))
 }
 
 fn entry(plan: OpenCodePlan, provider: &Value, id: &str) -> Option<Entry> {
@@ -277,10 +270,20 @@ fn entry(plan: OpenCodePlan, provider: &Value, id: &str) -> Option<Entry> {
         plan.bundled_api(id)?
     };
     let cost = &meta["cost"];
-    let is_free = match (cost["input"].as_f64(), cost["output"].as_f64()) {
-        (Some(input), Some(output)) => input == 0.0 && output == 0.0,
-        _ => id.ends_with("-free"),
+    let parse_rate = |v: &Value| v.as_f64().filter(|n| n.is_finite() && *n >= 0.0);
+    let price = match (parse_rate(&cost["input"]), parse_rate(&cost["output"])) {
+        (Some(input), Some(output)) => Some(ModelPrice {
+            input,
+            output,
+            cache_read: parse_rate(&cost["cache_read"]).or_else(|| parse_rate(&cost["cacheRead"])),
+            cache_write: parse_rate(&cost["cache_write"])
+                .or_else(|| parse_rate(&cost["cacheWrite"])),
+        }),
+        _ => None,
     };
+    let is_free = price
+        .map(|p| p.input == 0.0 && p.output == 0.0)
+        .unwrap_or_else(|| id.ends_with("-free"));
     Some(Entry {
         model: ModelInfo {
             id: id.to_owned(),
@@ -295,20 +298,45 @@ fn entry(plan: OpenCodePlan, provider: &Value, id: &str) -> Option<Entry> {
             released_at: None,
         },
         api,
+        price,
     })
 }
 
-async fn persist(path: &Path, snapshot: &Snapshot) -> std::io::Result<()> {
-    tokio::fs::create_dir_all(path.parent().expect("catalog directory")).await?;
-    let temporary = path.with_extension(format!("{}.tmp", uuid::Uuid::new_v4()));
-    tokio::fs::write(
-        &temporary,
-        serde_json::to_vec(snapshot).map_err(std::io::Error::other)?,
-    )
-    .await?;
-    if let Err(error) = tokio::fs::rename(&temporary, path).await {
-        let _ = tokio::fs::remove_file(&temporary).await;
-        return Err(error);
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn opencode_entry_parses_live_cost_and_registers_pricing() {
+        let provider = json!({
+            "npm": "@ai-sdk/openai",
+            "models": {
+                "opencode-test-paid": {
+                    "name": "Paid Model",
+                    "cost": {
+                        "input": 3.0,
+                        "output": 15.0,
+                        "cache_read": 0.3,
+                        "cache_write": 3.75
+                    }
+                }
+            }
+        });
+        let item = entry(OpenCodePlan::Zen, &provider, "opencode-test-paid").expect("entry");
+        assert_eq!(item.model.is_free, Some(false));
+        let price = item.price.expect("price");
+        assert_eq!(price.input, 3.0);
+        assert_eq!(price.output, 15.0);
+        register_snapshot_prices(&[item]);
+        let micro = rushdino_common::pricing::estimate_cost_micro_usd(
+            "opencode",
+            "opencode-test-paid",
+            1_000_000,
+            100_000,
+            0,
+            0,
+        );
+        assert_eq!(micro, 4_500_000);
     }
-    Ok(())
 }

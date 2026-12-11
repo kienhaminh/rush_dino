@@ -9,12 +9,9 @@ use std::{
     process::Command,
 };
 
-use serde_json::json;
-use sha2::{Digest, Sha256};
-
 /// Path components that are never readable or writable from a domain,
 /// wherever they appear.
-pub const PROTECTED_NAMES: [&str; 3] = [".rushdino", ".supervisor", "credentials.toml"];
+pub const PROTECTED_NAMES: [&str; 2] = [".rushdino", "credentials.toml"];
 
 const SYSTEM_READ: [&str; 6] = [
     "/System",
@@ -30,7 +27,7 @@ pub struct DomainGrant {
     pub workspace: PathBuf,
     pub scratch: PathBuf,
     pub read_roots: Vec<PathBuf>,
-    /// Runtime homes, Supervisor state and other trees denied outright.
+    /// Runtime homes and other trees denied outright.
     pub protected: Vec<PathBuf>,
     /// When set, the workspace is read-only except these subtrees of it.
     pub outputs: Option<Vec<PathBuf>>,
@@ -83,7 +80,6 @@ pub fn sbpl_string(text: &str) -> Result<String, String> {
 #[derive(Debug, Clone)]
 pub struct CompiledPolicy {
     pub profile: String,
-    pub grant_sha256: String,
 }
 
 fn literal(path: &Path) -> Result<String, String> {
@@ -102,11 +98,6 @@ fn literal(path: &Path) -> Result<String, String> {
 fn protected_name(path: &Path) -> bool {
     path.components()
         .any(|c| PROTECTED_NAMES.iter().any(|name| c.as_os_str() == *name))
-}
-
-/// Compiles `grant` with the default `Allowances`.
-pub fn compile(grant: &DomainGrant) -> Result<CompiledPolicy, String> {
-    compile_with(grant, &Allowances::default())
 }
 
 /// Compiles `grant`; roots must already be canonical. A writable root
@@ -177,94 +168,7 @@ pub fn compile_with(grant: &DomainGrant, allow: &Allowances) -> Result<CompiledP
         ));
     }
     push_allowances(&mut profile, allow)?;
-    let mut canonical = json!({
-        "workspace": grant.workspace,
-        "scratch": grant.scratch,
-        "readRoots": grant.read_roots,
-        "protected": grant.protected,
-        "protectedNames": PROTECTED_NAMES,
-    });
-    if let Some(outputs) = &grant.outputs {
-        canonical["outputs"] = json!(outputs);
-    }
-    Ok(CompiledPolicy {
-        profile,
-        grant_sha256: format!("{:x}", Sha256::digest(canonical.to_string().as_bytes())),
-    })
-}
-
-/// A long-lived service domain: reads stay open like the shell fence, writes are confined to
-/// `writable`, `protected` is closed, and the network is `network`.
-#[derive(Debug, Clone)]
-pub struct ServiceGrant {
-    /// Canonical roots where writes are allowed; the first is the service's workspace.
-    pub writable: Vec<PathBuf>,
-    /// Canonical trees that can be neither read nor written.
-    pub protected: Vec<PathBuf>,
-    pub network: Network,
-    /// The Supervisor domain: its paired control name is denied so label membership holds
-    /// under an allow-default profile.
-    pub domain: String,
-}
-
-/// Compiles a service domain. The workspace may sit under a `.rushdino` folder of a project, so
-/// `PROTECTED_NAMES` is not applied; `protected` names the runtime state instead.
-pub fn compile_service(grant: &ServiceGrant) -> Result<CompiledPolicy, String> {
-    let Some(workspace) = grant.writable.first() else {
-        return Err("a service needs a workspace".into());
-    };
-    for root in &grant.writable {
-        if let Some(protected) = grant.protected.iter().find(|p| root.starts_with(p)) {
-            return Err(format!(
-                "{} is inside protected {}",
-                root.display(),
-                protected.display()
-            ));
-        }
-    }
-    if grant.domain.is_empty() || !grant.domain.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return Err(format!("domain {:?} is not a hex identifier", grant.domain));
-    }
-    let mut profile = String::from(
-        "(version 1)\n(allow default)\n(deny signal)\n(allow signal (target same-sandbox))\n\
-         (deny network*)\n(deny file-write* (subpath \"/\"))\n",
-    );
-    profile.push_str("(allow file-write*");
-    for root in &grant.writable {
-        profile.push_str(&format!(" (subpath {})", literal(root)?));
-    }
-    profile.push_str(")\n");
-    profile.push_str(
-        "(allow file-write* file-ioctl (literal \"/dev/null\") (literal \"/dev/zero\") \
-         (literal \"/dev/tty\") (literal \"/dev/dtracehelper\"))\n",
-    );
-    for root in &grant.protected {
-        profile.push_str(&format!(
-            "(deny file-read* file-write* (subpath {}))\n",
-            literal(root)?
-        ));
-    }
-    profile.push_str(&format!(
-        "(deny mach-lookup (global-name {}))\n",
-        sbpl_string(&format!("org.rushdino.control.{}", grant.domain))?
-    ));
-    push_allowances(
-        &mut profile,
-        &Allowances {
-            network: grant.network,
-            ..Allowances::default()
-        },
-    )?;
-    let canonical = json!({
-        "service": workspace,
-        "writable": grant.writable,
-        "protected": grant.protected,
-        "network": format!("{:?}", grant.network),
-    });
-    Ok(CompiledPolicy {
-        profile,
-        grant_sha256: format!("{:x}", Sha256::digest(canonical.to_string().as_bytes())),
-    })
+    Ok(CompiledPolicy { profile })
 }
 
 fn push_allowances(profile: &mut String, allow: &Allowances) -> Result<(), String> {
@@ -316,7 +220,3 @@ fn push_allowances(profile: &mut String, allow: &Allowances) -> Result<(), Strin
     }
     Ok(())
 }
-
-#[cfg(test)]
-#[path = "confinement_tests.rs"]
-mod tests;

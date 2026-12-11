@@ -1,5 +1,5 @@
 //! Guidance measurement and retirement (ADR 0035, #317): each dream judges, with Jev, every
-//! Main turn whose Epoch carried an approved item: whether the item's condition applied
+//! Main turn whose prompt carried an active item: whether the item's condition applied
 //! (an opportunity), whether the reply took its action (compliance), and whether the user
 //! corrected that reply (harm). Harm counts against an item only when it was the sole newly
 //! admitted item that complied on the turn; otherwise the turn is flagged for review.
@@ -16,6 +16,8 @@
 //! - an item retired for failing the regression suite returns untested when its Issue recurs.
 //!
 //! Writes `$CARGO_TARGET_TMPDIR/dreaming_measurement.json`.
+use std::path::Path;
+
 use serde_json::{json, Value};
 
 use crate::support::{
@@ -27,6 +29,23 @@ use crate::support::{
 const ENGLISH: &str = "When writing summaries, write them in English.";
 const TITLE: &str = "When writing summaries, start them with a title.";
 const NEAR_MISS: &str = "Translate the note into French";
+const RUNTIME_MODEL: &str = "gpt-6.2-sol";
+const PREVIOUS_RUNTIME_MODEL: &str = "recorded";
+
+/// Makes persisted regression cases look like measurements from the prior runtime model.
+async fn mark_regressions_from_previous_model(home: &Path, record_id: &str) {
+    let pool = rushdino_common::db::init_pool(&home.join("data.db"))
+        .await
+        .expect("open test database");
+    let updated = sqlx::query("UPDATE dream_regression_cases SET model=? WHERE record_id=?")
+        .bind(PREVIOUS_RUNTIME_MODEL)
+        .bind(record_id)
+        .execute(&pool)
+        .await
+        .expect("mark historical regression cases");
+    assert!(updated.rows_affected() > 0, "regression cases were seeded");
+    pool.close().await;
+}
 
 /// Jev selects follow-ups starting with "Actually", passes every meaning check and judges
 /// Guidance use with `judge(item, request)`: (opportunity, complied).
@@ -122,8 +141,8 @@ fn summaries(issues: [&'static str; 2]) -> impl Fn(&Value) -> Option<String> + S
     }
 }
 
-/// Teaches the English and title items, approves both and starts a fresh Epoch carrying them.
-async fn two_items_in_a_new_epoch(env: &DreamEnv) {
+/// Teaches the English and title items, which the Dreamer applies, and resets the session.
+async fn two_applied_items(env: &DreamEnv) {
     env.say("Summarize the meeting", "Résumé de la réunion.")
         .await;
     env.say(
@@ -145,13 +164,10 @@ async fn two_items_in_a_new_epoch(env: &DreamEnv) {
         .as_array()
         .expect("changes")
         .iter()
-        .filter(|change| change["operation"] == "add" && change["status"] == "proposed")
+        .filter(|change| change["operation"] == "add" && change["status"] == "applied")
         .cloned()
         .collect();
     assert_eq!(proposals.len(), 2, "{journal:#}");
-    for proposal in &proposals {
-        env.approve(proposal).await;
-    }
     env.api()
         .post("/api/sessions/desktop/reset", json!({}))
         .await;
@@ -178,7 +194,7 @@ async fn a_shared_correction_reverts_no_item_and_two_harms_revert_one() {
         (applies, applies)
     });
     model(&env, OWN_ISSUES);
-    two_items_in_a_new_epoch(&env).await;
+    two_applied_items(&env).await;
 
     env.say("Summarize the retro", "Retro summary.").await;
     env.say("Actually, that was wrong.", "Sorry.").await;
@@ -228,29 +244,19 @@ async fn a_shared_correction_reverts_no_item_and_two_harms_revert_one() {
 
     // A hand label disagreeing with Jev on one turn shows in the calibration.
     let id = english["id"].as_str().unwrap();
-    let measured = env
-        .api()
-        .get(&format!("/api/dreams/records/{id}/measurements"))
-        .await;
-    let demo = measured["measurements"]
-        .as_array()
-        .expect("measurements")
+    let measured = env.record_measurements(id).await;
+    let demo = measured
         .iter()
         .find(|turn| turn["request"] == "Summarize the demo")
         .cloned()
-        .unwrap_or_else(|| panic!("the demo turn: {measured:#}"));
+        .unwrap_or_else(|| panic!("the demo turn: {measured:#?}"));
     assert_eq!(
         (&demo["complied"], &demo["harm"]),
         (&json!(true), &json!(true))
     );
     let turn = demo["id"].as_str().unwrap();
-    env.api()
-        .post(
-            &format!("/api/dreams/measurements/{turn}/label"),
-            json!({"opportunity": true, "complied": false}),
-        )
-        .await;
-    let calibration = env.api().get("/api/dreams/calibration?scope=global").await;
+    env.label_measurement(turn, true, false).await;
+    let calibration = env.calibration().await;
     assert_eq!(calibration["labeled"], 1, "{calibration}");
     assert_eq!(calibration["opportunityAgreement"], 1.0, "{calibration}");
     assert_eq!(calibration["complianceAgreement"], 0.0, "{calibration}");
@@ -285,7 +291,7 @@ async fn a_low_compliance_item_retires_and_returns_when_its_issue_recurs() {
         (item == ENGLISH && request.starts_with("Summarize"), false)
     });
     model(&env, OWN_ISSUES);
-    two_items_in_a_new_epoch(&env).await;
+    two_applied_items(&env).await;
 
     env.say("Summarize the retro", "Résumé de la rétro.").await;
     env.say("Summarize the demo", "Résumé de la démo.").await;
@@ -301,8 +307,8 @@ async fn a_low_compliance_item_retires_and_returns_when_its_issue_recurs() {
     assert_eq!(retires.len(), 1, "{journal:#}");
     let retire = &retires[0];
     assert_eq!(
-        retire["status"], "proposed",
-        "Main Guidance waits: {retire}"
+        retire["status"], "applied",
+        "a measured retire applies: {retire}"
     );
     assert!(
         retire["reason"]
@@ -314,7 +320,6 @@ async fn a_low_compliance_item_retires_and_returns_when_its_issue_recurs() {
         retires_of(&journal, &record(&records, TITLE)["id"]).is_empty(),
         "an item without enough opportunities stays: {journal:#}"
     );
-    env.approve(retire).await;
     let records = env.records().await;
     assert_eq!(record(&records, ENGLISH)["status"], "retired");
 
@@ -332,8 +337,7 @@ async fn a_low_compliance_item_retires_and_returns_when_its_issue_recurs() {
         .filter(|change| change["operation"] == "return" && change["recordId"] == english["id"])
         .collect();
     assert_eq!(returns.len(), 1, "{returned:#}");
-    assert_eq!(returns[0]["status"], "proposed", "{}", returns[0]);
-    env.approve(returns[0]).await;
+    assert_eq!(returns[0]["status"], "applied", "{}", returns[0]);
     let after = env.records().await;
     assert_eq!(record(&after, ENGLISH)["status"], "active", "{after:#?}");
     assert_eq!(
@@ -352,30 +356,31 @@ async fn an_unanswered_reply_does_not_stop_measuring_other_conversations() {
     let home = tempfile::tempdir().expect("temp home");
     let env = DreamEnv::start(home.path(), |config| {
         config.dreaming.min_opportunities = 2;
-        config.dreaming.low_compliance_percent = 50;
+        // The item stays active, so the held reply is still measured after the first dream.
+        config.dreaming.low_compliance_percent = 0;
     })
     .await;
     evaluate(&env, |item, request| {
         (item == ENGLISH && request.starts_with("Summarize"), false)
     });
     model(&env, OWN_ISSUES);
-    two_items_in_a_new_epoch(&env).await;
+    two_applied_items(&env).await;
 
-    // Desktop ends on a reply the user has not answered; the mobile turns come after it.
+    // Desktop ends on a reply the user has not answered; the general session's turns come after it.
     env.say("Summarize the retro", "Résumé de la rétro.").await;
-    let mobile = env
+    let session = env
         .api()
         .post(
             "/api/conversations",
-            json!({"source": "mobile", "title": "Phone"}),
+            json!({"source": "session", "title": "Phone"}),
         )
         .await;
-    let mobile = mobile["id"].as_str().expect("conversation id").to_owned();
-    env.say_in(&mobile, "Summarize the demo", "Résumé de la démo.")
+    let session = session["id"].as_str().expect("conversation id").to_owned();
+    env.say_in(&session, "Summarize the demo", "Résumé de la démo.")
         .await;
-    env.say_in(&mobile, "Summarize the plan", "Résumé du plan.")
+    env.say_in(&session, "Summarize the plan", "Résumé du plan.")
         .await;
-    env.say_in(&mobile, "Thanks", "You're welcome.").await;
+    env.say_in(&session, "Thanks", "You're welcome.").await;
     let dreamed = env.dream().await;
     assert_eq!(dreamed["status"], "completed", "{dreamed}");
 
@@ -383,22 +388,17 @@ async fn an_unanswered_reply_does_not_stop_measuring_other_conversations() {
     let english = record(&records, ENGLISH);
     assert_eq!(
         english["effect"]["opportunities"], 2,
-        "both answered mobile turns are measured: {english}"
+        "both answered turns in the general session are measured: {english}"
     );
-    assert_eq!(english["effect"]["verdict"], "low_compliance", "{english}");
+    assert_eq!(english["status"], "active", "{english}");
 
     // Once the user answers on desktop, its held reply is measured too, and only once.
     env.say("Thanks", "You're welcome.").await;
     let dreamed = env.dream().await;
     assert_eq!(dreamed["status"], "completed", "{dreamed}");
     let id = english["id"].as_str().unwrap();
-    let measured = env
-        .api()
-        .get(&format!("/api/dreams/records/{id}/measurements"))
-        .await;
-    let mut requests: Vec<&str> = measured["measurements"]
-        .as_array()
-        .expect("measurements")
+    let measured = env.record_measurements(id).await;
+    let mut requests: Vec<&str> = measured
         .iter()
         .filter_map(|turn| turn["request"].as_str())
         .filter(|request| request.starts_with("Summarize"))
@@ -411,7 +411,7 @@ async fn an_unanswered_reply_does_not_stop_measuring_other_conversations() {
             "Summarize the plan",
             "Summarize the retro"
         ],
-        "{measured:#}"
+        "{measured:#?}"
     );
     write_artifact(
         "dreaming_measurement_conversations.json",
@@ -428,7 +428,7 @@ async fn a_new_instruction_after_a_complied_reply_is_not_harm() {
         (applies, applies)
     });
     model(&env, OWN_ISSUES);
-    two_items_in_a_new_epoch(&env).await;
+    two_applied_items(&env).await;
 
     env.say("Summarize the retro", "Retro summary.").await;
     env.say("Actually, going forward avoid emoji.", "Will do.")
@@ -441,19 +441,14 @@ async fn a_new_instruction_after_a_complied_reply_is_not_harm() {
     let records = env.records().await;
     let english = record(&records, ENGLISH);
     let id = english["id"].as_str().unwrap();
-    let measured = env
-        .api()
-        .get(&format!("/api/dreams/records/{id}/measurements"))
-        .await;
+    let measured = env.record_measurements(id).await;
     // Neither a new instruction nor a follow-up the model did not classify is a correction.
     for request in ["Summarize the retro", "Summarize the demo"] {
-        let turn = measured["measurements"]
-            .as_array()
-            .expect("measurements")
+        let turn = measured
             .iter()
             .find(|turn| turn["request"] == request)
             .cloned()
-            .unwrap_or_else(|| panic!("the {request} turn: {measured:#}"));
+            .unwrap_or_else(|| panic!("the {request} turn: {measured:#?}"));
         assert_eq!(
             (&turn["complied"], &turn["harm"], &turn["flagged"]),
             (&json!(true), &json!(false), &json!(false)),
@@ -476,7 +471,7 @@ async fn guidance_over_its_budget_retires_the_weakest_item() {
     .await;
     evaluate(&env, |_, _| (false, false));
     model(&env, OWN_ISSUES);
-    two_items_in_a_new_epoch(&env).await;
+    two_applied_items(&env).await;
 
     env.say("Summarize the retro", "Retro summary.").await;
     let dreamed = env.dream().await;
@@ -502,8 +497,8 @@ async fn guidance_over_its_budget_retires_the_weakest_item() {
     );
     assert_eq!(
         (&retires[0]["status"], &retires[0]["gate"]),
-        (&json!("proposed"), &json!("approval")),
-        "a retire of Guidance for Main waits: {}",
+        (&json!("applied"), &json!("auto")),
+        "a retire over budget applies: {}",
         retires[0]
     );
     write_artifact(
@@ -513,7 +508,7 @@ async fn guidance_over_its_budget_retires_the_weakest_item() {
 }
 
 #[tokio::test]
-async fn one_new_item_per_issue_enters_an_epoch() {
+async fn one_new_item_per_issue() {
     let home = tempfile::tempdir().expect("temp home");
     let env = DreamEnv::start(home.path(), |_| {}).await;
     evaluate(&env, |_, _| (false, false));
@@ -542,11 +537,11 @@ async fn one_new_item_per_issue_enters_an_epoch() {
         .iter()
         .filter(|change| change["operation"] == "add")
         .collect();
-    let proposed: Vec<&&Value> = adds
+    let applied: Vec<&&Value> = adds
         .iter()
-        .filter(|change| change["status"] == "proposed")
+        .filter(|change| change["status"] == "applied")
         .collect();
-    assert_eq!(proposed.len(), 1, "{journal:#}");
+    assert_eq!(applied.len(), 1, "{journal:#}");
     assert!(
         adds.iter().any(|change| change["status"] == "dropped"
             && change["reason"]
@@ -558,46 +553,36 @@ async fn one_new_item_per_issue_enters_an_epoch() {
 }
 
 #[tokio::test]
-async fn changing_the_runtime_model_reruns_the_regression_suite() {
+async fn historical_regressions_rerun_under_the_fixed_runtime_model() {
     let home = tempfile::tempdir().expect("temp home");
     let mut env = DreamEnv::start(home.path(), |_| {}).await;
     evaluate(&env, |_, _| (false, false));
     model(&env, OWN_ISSUES);
-    two_items_in_a_new_epoch(&env).await;
+    two_applied_items(&env).await;
     let records = env.records().await;
     let id = record(&records, ENGLISH)["id"].as_str().unwrap().to_owned();
-    let cases = |body: Value| body["cases"].as_array().cloned().expect("cases");
-    let tested = cases(
-        env.api()
-            .get(&format!("/api/dreams/records/{id}/cases"))
-            .await,
-    );
+    let tested = env.record_cases(&id).await;
     assert!(
-        !tested.is_empty() && tested.iter().all(|case| case["model"] == "recorded"),
+        !tested.is_empty() && tested.iter().all(|case| case["model"] == RUNTIME_MODEL),
         "{tested:#?}"
     );
-
-    let path = home.path().join("config.toml");
-    let mut config = rushdino_common::AppConfig::load_from_path(&path).expect("config");
-    let profile_id = config.profiles[0].id.clone();
-    config.chat_model_choice = Some(rushdino_common::config::ChatModelChoice {
-        profile_id,
-        model: "recorded-next".to_owned(),
-    });
-    config.save_to_path(&path).expect("save config");
+    mark_regressions_from_previous_model(home.path(), &id).await;
     env.restart(home.path()).await;
-    // Nothing new was said: the model change alone starts the dream's work.
+    // An unanswered check does not retire the rule or mark the new model as verified.
+    env.respond_with(|body| is_stage(body, "comprehend").then(|| "{}".to_owned()));
+    let unanswered = env.dream().await;
+    assert_eq!(unanswered["status"], "completed", "{unanswered}");
+    assert_eq!(record(&env.records().await, ENGLISH)["status"], "active");
+    assert_eq!(env.record_cases(&id).await.len(), tested.len());
+    model(&env, OWN_ISSUES);
+    // The next binary's fixed Main model makes prior-model measurements stale.
     let dreamed = env.dream().await;
     assert_eq!(dreamed["status"], "completed", "{dreamed}");
 
-    let rerun = cases(
-        env.api()
-            .get(&format!("/api/dreams/records/{id}/cases"))
-            .await,
-    );
+    let rerun = env.record_cases(&id).await;
     let next: Vec<&Value> = rerun
         .iter()
-        .filter(|case| case["model"] == "recorded-next")
+        .filter(|case| case["model"] == RUNTIME_MODEL)
         .collect();
     assert_eq!(next.len(), tested.len(), "every case reruns: {rerun:#?}");
     assert!(next.iter().all(|case| case["passed"] == true), "{rerun:#?}");
@@ -618,10 +603,15 @@ async fn an_item_that_failed_the_regression_suite_does_not_return_untested() {
     let home = tempfile::tempdir().expect("temp home");
     let mut env = DreamEnv::start(home.path(), |_| {}).await;
     evaluate(&env, |_, _| (false, false));
-    // The next runtime model misreads the English wording; the rephrase reads correctly.
+    // An updated runtime can misread an older Guidance item; its rephrase reads correctly.
+    env.respond_with(summaries(OWN_ISSUES));
+    two_applied_items(&env).await;
+    let records = env.records().await;
+    let english_id = record(&records, ENGLISH)["id"].as_str().unwrap().to_owned();
+    mark_regressions_from_previous_model(home.path(), &english_id).await;
     let base = summaries(OWN_ISSUES);
     env.respond_with(move |body| {
-        let misread = body["model"] == "recorded-next"
+        let misread = body["model"] == RUNTIME_MODEL
             && is_stage(body, "comprehend")
             && text_of(&body["messages"][1]).contains(&format!("reads: \"{ENGLISH}\""));
         if misread {
@@ -632,24 +622,22 @@ async fn an_item_that_failed_the_regression_suite_does_not_return_untested() {
         }
         base(body)
     });
-    two_items_in_a_new_epoch(&env).await;
-    let path = home.path().join("config.toml");
-    let mut config = rushdino_common::AppConfig::load_from_path(&path).expect("config");
-    let profile_id = config.profiles[0].id.clone();
-    config.chat_model_choice = Some(rushdino_common::config::ChatModelChoice {
-        profile_id,
-        model: "recorded-next".to_owned(),
-    });
-    config.save_to_path(&path).expect("save config");
     env.restart(home.path()).await;
     let dreamed = env.dream().await;
     assert_eq!(dreamed["status"], "completed", "{dreamed}");
+    let rerun_cases = env.record_cases(&english_id).await;
+    assert!(
+        rerun_cases
+            .iter()
+            .any(|case| { case["model"] == RUNTIME_MODEL && case["passed"] == false }),
+        "the failed case is saved under the current model: {rerun_cases:#?}"
+    );
     let records = env.records().await;
     let english = record(&records, ENGLISH).clone();
     let journal = env.journal().await;
     let retires = retires_of(&journal, &english["id"]);
     assert_eq!(retires.len(), 1, "{journal:#}");
-    env.approve(&retires[0]).await;
+    assert_eq!(retires[0]["status"], "applied", "{journal:#}");
 
     // The wrong-language Issue recurs under the model that misread the item.
     env.say("Summarize the plan", "Résumé du plan.").await;
@@ -671,9 +659,172 @@ async fn an_item_that_failed_the_regression_suite_does_not_return_untested() {
     );
     assert!(
         changes.iter().any(|change| change["operation"] == "add"
-            && change["status"] == "proposed"
+            && change["status"] == "applied"
             && change["text"] == REPHRASED),
         "a fresh add passes the comprehension test instead: {journal:#}"
     );
     write_artifact("dreaming_measurement_regression_return.json", &journal);
+}
+
+#[tokio::test]
+async fn failed_measurement_retries_without_blocking_siblings_or_later_turns() {
+    use std::sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    };
+
+    let home = tempfile::tempdir().expect("temp home");
+    let env = DreamEnv::start(home.path(), |config| {
+        config.dreaming.min_opportunities = 100;
+        config.dreaming.harm_to_revert = 100;
+    })
+    .await;
+    evaluate(&env, |_, _| (true, true));
+    model(&env, OWN_ISSUES);
+    two_applied_items(&env).await;
+    let fail = Arc::new(AtomicBool::new(true));
+    let fail_jev = fail.clone();
+    env.jev.answer_with(move |name, _, state| {
+        if state["item"] == TITLE
+            && state["request"] == "Summarize the retro"
+            && fail_jev.load(Ordering::SeqCst)
+        {
+            return Some(json!({"type":"noul", "noul":"invalid"}));
+        }
+        match name {
+            "feedback" => Some(noul(
+                state["follow_up"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .starts_with("Actually") as u8 as f64,
+            )),
+            "faithful" | "opportunity" | "complied" => Some(noul(0.9)),
+            _ => None,
+        }
+    });
+    env.say("Summarize the retro", "Retro summary.").await;
+    env.say("Actually, that was wrong.", "Sorry.").await;
+    env.say("Summarize the demo", "Demo summary.").await;
+    env.say("Thanks.", "You're welcome.").await;
+    assert_eq!(env.dream().await["status"], "completed");
+    let records = env.records().await;
+    let english = record(&records, ENGLISH)["id"].as_str().unwrap();
+    let title = record(&records, TITLE)["id"].as_str().unwrap();
+    let english_rows = env.record_measurements(english).await;
+    let title_rows = env.record_measurements(title).await;
+    assert!(english_rows
+        .iter()
+        .any(|m| m["request"] == "Summarize the retro"));
+    assert!(!title_rows
+        .iter()
+        .any(|m| m["request"] == "Summarize the retro"));
+    assert!(title_rows
+        .iter()
+        .any(|m| m["request"] == "Summarize the demo"));
+    fail.store(false, Ordering::SeqCst);
+    assert_eq!(env.dream().await["status"], "completed");
+    let english_rows = env.record_measurements(english).await;
+    let title_rows = env.record_measurements(title).await;
+    for rows in [&english_rows, &title_rows] {
+        let retro: Vec<_> = rows
+            .iter()
+            .filter(|m| m["request"] == "Summarize the retro")
+            .collect();
+        assert_eq!(retro.len(), 1, "{rows:#?}");
+        assert_eq!(retro[0]["harm"], false);
+        assert_eq!(retro[0]["flagged"], true);
+    }
+    let status = env.dream().await;
+    assert!(
+        status["status"] == "completed" || status["status"] == "skipped",
+        "{status}"
+    );
+    assert_eq!(env.record_measurements(title).await.len(), title_rows.len());
+}
+
+#[tokio::test]
+async fn pending_follow_up_keeps_only_its_reply_attribution_provisional() {
+    use std::sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    };
+
+    let home = tempfile::tempdir().expect("temp home");
+    let env = DreamEnv::start(home.path(), |config| {
+        config.dreaming.min_opportunities = 100;
+        config.dreaming.harm_to_revert = 100;
+    })
+    .await;
+    evaluate(&env, |_, _| (true, true));
+    model(&env, OWN_ISSUES);
+    two_applied_items(&env).await;
+    let fail = Arc::new(AtomicBool::new(true));
+    let fail_jev = fail.clone();
+    env.jev.answer_with(move |name, _, state| {
+        if name == "feedback"
+            && state["follow_up"] == "Actually, that was wrong."
+            && fail_jev.load(Ordering::SeqCst)
+        {
+            return Some(json!({"type":"noul", "noul":"invalid"}));
+        }
+        match name {
+            "feedback" => Some(noul(
+                state["follow_up"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .starts_with("Actually") as u8 as f64,
+            )),
+            "faithful" | "opportunity" | "complied" => Some(noul(0.9)),
+            _ => None,
+        }
+    });
+    env.say("Summarize the retro", "Retro summary.").await;
+    env.say("Actually, that was wrong.", "Sorry.").await;
+    env.say("Summarize the demo", "Demo summary.").await;
+    env.say("Thanks.", "You're welcome.").await;
+    assert_eq!(env.dream().await["status"], "completed");
+    let records = env.records().await;
+    let english = record(&records, ENGLISH)["id"].as_str().unwrap();
+    let title = record(&records, TITLE)["id"].as_str().unwrap();
+    for id in [english, title] {
+        let rows = env.record_measurements(id).await;
+        let retro = rows
+            .iter()
+            .find(|m| m["request"] == "Summarize the retro")
+            .unwrap();
+        assert_eq!(retro["harm"], false);
+        assert_eq!(retro["flagged"], false);
+        assert!(rows.iter().any(|m| m["request"] == "Summarize the demo"));
+    }
+    let retro_judgments = || {
+        env.jev
+            .requests
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|request| {
+                request["state"]["request"] == "Summarize the retro"
+                    && request["questions"]["opportunity"].is_object()
+            })
+            .count()
+    };
+    let judged = retro_judgments();
+    assert_eq!(judged, 2);
+    fail.store(false, Ordering::SeqCst);
+    assert_eq!(env.dream().await["status"], "completed");
+    for id in [english, title] {
+        let rows = env.record_measurements(id).await;
+        let retro: Vec<_> = rows
+            .iter()
+            .filter(|m| m["request"] == "Summarize the retro")
+            .collect();
+        assert_eq!(retro.len(), 1);
+        assert_eq!(retro[0]["harm"], false);
+        assert_eq!(retro[0]["flagged"], true);
+    }
+    assert_eq!(
+        retro_judgments(),
+        judged,
+        "successful judgments must be reused"
+    );
 }

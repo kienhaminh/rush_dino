@@ -1,7 +1,128 @@
+use std::{
+    path::PathBuf,
+    sync::{Arc, RwLock},
+};
+
 use chrono::{Local, SecondsFormat, Utc};
 use chrono_tz::Tz;
-use rushdino_common::models::{Message, Role};
-use rushdino_providers::types::ChatRequest;
+use rushdino_common::models::Role;
+use rushdino_providers::{types::ChatRequest, Provider};
+use sqlx::SqlitePool;
+
+/// The chat of the top-level run a delegated context acts for; its questions are asked there.
+#[derive(Debug, Clone)]
+pub struct RootChat {
+    pub session_id: Option<String>,
+    pub conversation_id: String,
+}
+
+/// A specific operator-authored message delivered to the current model run.
+#[derive(Debug, Clone)]
+pub struct OperatorMessage {
+    pub id: String,
+    pub text: String,
+    pub conversation_id: String,
+    pub said_at: chrono::DateTime<Utc>,
+}
+
+#[derive(Clone, Default)]
+pub struct ToolExecutionContext {
+    pub actor_id: String,
+    /// Trusted messages admitted to this run; never inherited by delegated turns.
+    pub operator_messages: Arc<RwLock<Vec<OperatorMessage>>>,
+    /// Successful source reads by this run, also shared with the local CLI tool bridge.
+    pub source_reads: crate::source_reads::SourceReads,
+    /// Current invocation, set by the tool dispatcher. Identifies a replay within a run.
+    pub tool_call_id: Option<String>,
+    /// Current request as presented to this turn, captured before any model output. It is
+    /// evidence for reviewing an action, never proof of the sender's identity or authority.
+    pub action_request: Option<Arc<str>>,
+    /// Output files generated for this channel turn, shared by its tool calls only.
+    pub generated_channel_images: Option<Arc<crate::images::GeneratedChannelImages>>,
+    /// Exact inbox receipt for this channel turn, never inherited by delegates.
+    pub channel_receipt_id: Option<String>,
+    /// Bound paired DM for an untrusted Telegram card selection, never inherited by delegates.
+    pub telegram_card_dm_id: Option<String>,
+    /// The channel turn serves a Telegram group or topic, where a bot can read the channel's
+    /// history, react and pick who speaks next; false in a DM and outside channels.
+    pub channel_group: bool,
+    pub session_id: Option<String>,
+    pub conversation_id: Option<String>,
+    pub run_id: Option<String>,
+    pub delegation_depth: u8,
+    /// Per-agent workspace directory override. When set, file tools resolve
+    /// relative paths against this directory instead of the engine's default.
+    pub workspace_override: Option<PathBuf>,
+    /// `workspace_override` is a Space folder the turn's mission is pinned to: shell and
+    /// file tools write only there, temp and package caches
+    /// (`crate::mission_folders`).
+    pub workspace_fenced: bool,
+    /// The top-level run an actor context acts for; limits on that run apply to its
+    /// teammate turns too.
+    pub root_run_id: Option<String>,
+    pub root_chat: Option<RootChat>,
+    /// The visible chat of a direct operator exchange. Delegated work has no such binding.
+    pub operator_chat_id: Option<String>,
+    /// Brief summary of the parent/requesting agent's context, passed down so
+    /// child agents understand the broader task chain they belong to.
+    pub parent_context: Option<String>,
+    /// The kind of turn, which decides whether actor `main` is Main (ADR 0064); a context built
+    /// for another agent from this one never copies it.
+    pub turn: crate::caller::Turn,
+    /// Linked chain identifier for inter-agent messages started from one turn.
+    pub mission_id: Option<String>,
+    /// Number of inter-agent message hops taken within the current mission.
+    pub hop_count: u8,
+    /// Active provider bound to this turn (used by HTML summarization in `web_fetch`).
+    pub turn_provider: Option<Arc<Provider>>,
+    /// Model actually selected for this turn, including its per-chat override.
+    pub turn_model: Option<String>,
+    /// Runtime SQLite pool for active-run abort checks & steering injection during the turn.
+    pub run_pool: Option<Arc<SqlitePool>>,
+    /// Event-driven cancellation signal for the active run and its descendants.
+    pub cancellation_token: Option<tokio_util::sync::CancellationToken>,
+}
+
+impl std::fmt::Debug for ToolExecutionContext {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ToolExecutionContext")
+            .field("actor_id", &self.actor_id)
+            .field("channel_receipt_id", &self.channel_receipt_id)
+            .field("telegram_card_dm_id", &self.telegram_card_dm_id)
+            .field("channel_group", &self.channel_group)
+            .field("session_id", &self.session_id)
+            .field("conversation_id", &self.conversation_id)
+            .field("run_id", &self.run_id)
+            .field("delegation_depth", &self.delegation_depth)
+            .field("workspace_override", &self.workspace_override)
+            .field("workspace_fenced", &self.workspace_fenced)
+            .field("root_run_id", &self.root_run_id)
+            .field("root_chat", &self.root_chat)
+            .field("parent_context", &self.parent_context)
+            .field("turn", &self.turn)
+            .field("mission_id", &self.mission_id)
+            .field("hop_count", &self.hop_count)
+            .field(
+                "turn_provider",
+                &self.turn_provider.as_ref().map(|p| p.model()),
+            )
+            .field("run_pool", &self.run_pool.is_some())
+            .field("cancellation_token", &self.cancellation_token.is_some())
+            .finish()
+    }
+}
+
+impl ToolExecutionContext {
+    /// Returns the non-empty actor id from context, defaulting to `"main"`.
+    pub fn actor_or_main(&self) -> &str {
+        let trimmed = self.actor_id.trim();
+        if trimmed.is_empty() {
+            "main"
+        } else {
+            trimmed
+        }
+    }
+}
 
 /// The machine's IANA time zone: `TZ` when it names one, otherwise the OS setting.
 pub(crate) fn system_time_zone() -> Option<(String, Tz)> {
@@ -12,8 +133,9 @@ pub(crate) fn system_time_zone() -> Option<(String, Tz)> {
         .or_else(|| iana_time_zone::get_timezone().ok().and_then(named))
 }
 
-pub(crate) fn add_current_time(request: &mut ChatRequest) {
-    let now = Utc::now();
+/// Deterministic timestamp header derived from a user message's persisted `created_at` so
+/// cross-turn model prefixes stay byte-identical without mutating stored display text.
+fn format_user_turn_time(now: chrono::DateTime<Utc>, message_id: &str) -> String {
     let (name, local) = match system_time_zone() {
         Some((name, zone)) => (name, now.with_timezone(&zone).fixed_offset()),
         None => {
@@ -21,23 +143,34 @@ pub(crate) fn add_current_time(request: &mut ChatRequest) {
             (format!("UTC{}", local.offset()), local)
         }
     };
-    let content = format!(
-        "[runtime context — ephemeral]\n## Current time\n\
-         Local time: {}\nUTC time: {}\nTime zone: {}\n\
-         These values come from the machine's clock at this model request. \
-         Use this date and time for today, now and relative dates, rather than dates \
-         from your training data or earlier conversation. Use the local time zone \
-         unless the user specifies another one.",
-        local.to_rfc3339_opts(SecondsFormat::Secs, false),
-        now.to_rfc3339_opts(SecondsFormat::Secs, true),
-        name,
-    );
-    let mut message = Message::new(uuid::Uuid::new_v4().to_string(), Role::User, content);
-    message.is_ephemeral = Some(true);
-    let index = request
-        .messages
-        .iter()
-        .rposition(|message| message.role == Role::User && message.is_ephemeral != Some(true))
-        .unwrap_or(request.messages.len());
-    request.messages.insert(index, message);
+    let timestamp = local.to_rfc3339_opts(SecondsFormat::Secs, false);
+    let receipt = message_id.strip_prefix("inbox-user:").unwrap_or(message_id);
+    if !receipt.is_empty()
+        && receipt.len() <= 160
+        && receipt
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b':'))
+    {
+        format!("[sent {timestamp} | {name} | request {receipt}]\n")
+    } else {
+        format!("[sent {timestamp} | {name}]\n")
+    }
+}
+
+/// Stamps every persisted (non-ephemeral) user message in `request` with `[sent ...]` if not
+/// already stamped, leaving stored SQLite history clean while keeping prompt prefixes stable
+/// across turns. Synthetic compacted-history summaries are skipped so they never acquire a
+/// per-turn wall-clock timestamp.
+pub(crate) fn stamp_user_message_times(request: &mut ChatRequest) {
+    for msg in &mut request.messages {
+        if msg.role == Role::User
+            && msg.is_ephemeral != Some(true)
+            && crate::compaction::summary_of(msg).is_none()
+        {
+            let prefix = format_user_turn_time(msg.created_at, &msg.id);
+            if !msg.content.starts_with(&prefix) {
+                msg.content = format!("{prefix}{}", msg.content);
+            }
+        }
+    }
 }

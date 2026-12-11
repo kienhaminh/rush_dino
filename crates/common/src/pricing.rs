@@ -2,23 +2,60 @@
 //!
 //! Single source of truth: `crates/common/data/provider-model-prices.json`
 //! (USD per 1M tokens). Unknown models cost zero rather than a guess.
-use std::{collections::BTreeMap, sync::OnceLock};
+use std::{
+    collections::{BTreeMap, HashMap},
+    sync::{OnceLock, RwLock},
+};
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Deserialize)]
 struct PricingDocument {
     providers: BTreeMap<String, BTreeMap<String, ModelPrice>>,
 }
 
-#[derive(Debug, Deserialize)]
-struct ModelPrice {
-    input: f64,
-    output: f64,
-    #[serde(rename = "cacheRead")]
-    cache_read: Option<f64>,
-    #[serde(rename = "cacheWrite")]
-    cache_write: Option<f64>,
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct ModelPrice {
+    pub input: f64,
+    pub output: f64,
+    #[serde(rename = "cacheRead", default)]
+    pub cache_read: Option<f64>,
+    #[serde(rename = "cacheWrite", default)]
+    pub cache_write: Option<f64>,
+}
+
+fn live_prices() -> &'static RwLock<HashMap<String, HashMap<String, ModelPrice>>> {
+    static LIVE: OnceLock<RwLock<HashMap<String, HashMap<String, ModelPrice>>>> = OnceLock::new();
+    LIVE.get_or_init(|| RwLock::new(HashMap::new()))
+}
+
+fn valid_rate(value: f64) -> bool {
+    value.is_finite() && value >= 0.0
+}
+
+fn valid_price(price: &ModelPrice) -> bool {
+    valid_rate(price.input)
+        && valid_rate(price.output)
+        && price.cache_read.is_none_or(valid_rate)
+        && price.cache_write.is_none_or(valid_rate)
+}
+
+/// Registers validated per-1M-token rates for `provider` (for example from a live gateway catalog).
+/// Entries with empty model names or non-finite/negative rates are dropped.
+pub fn register_provider_prices(
+    provider: &str,
+    entries: impl IntoIterator<Item = (String, ModelPrice)>,
+) {
+    let key = provider.to_ascii_lowercase().replace('-', "_");
+    let valid: HashMap<String, ModelPrice> = entries
+        .into_iter()
+        .filter_map(|(model, price)| {
+            let trimmed = model.trim();
+            (!trimmed.is_empty() && valid_price(&price)).then(|| (trimmed.to_owned(), price))
+        })
+        .collect();
+    let mut guard = live_prices().write().unwrap_or_else(|e| e.into_inner());
+    guard.insert(key, valid);
 }
 
 fn pricing_document() -> &'static PricingDocument {
@@ -29,14 +66,25 @@ fn pricing_document() -> &'static PricingDocument {
     })
 }
 
-fn lookup(provider: &str, model: &str) -> Option<&'static ModelPrice> {
-    let document = pricing_document();
+fn lookup(provider: &str, model: &str) -> Option<ModelPrice> {
     let key = provider.to_ascii_lowercase().replace('-', "_");
+    let lower = provider.to_ascii_lowercase();
+    if let Some(price) = live_prices()
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(&key)
+        .and_then(|models| models.get(model))
+        .copied()
+    {
+        return Some(price);
+    }
+    let document = pricing_document();
     if let Some(price) = document
         .providers
         .get(&key)
-        .or_else(|| document.providers.get(&provider.to_ascii_lowercase()))
+        .or_else(|| document.providers.get(&lower))
         .and_then(|models| models.get(model))
+        .copied()
     {
         return Some(price);
     }
@@ -44,10 +92,7 @@ fn lookup(provider: &str, model: &str) -> Option<&'static ModelPrice> {
         .providers
         .values()
         .find_map(|models| models.get(model))
-}
-
-pub fn is_priced(provider: &str, model: &str) -> bool {
-    lookup(provider, model).is_some()
+        .copied()
 }
 
 /// Cost of one usage record in micro-USD, or zero for unknown models.
@@ -86,4 +131,63 @@ pub fn estimate_cost_usd(
         prompt_tokens as f64 * rates.input / 1_000_000.0,
         completion_tokens as f64 * rates.output / 1_000_000.0,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn live_prices_override_static_and_reject_invalid_rates() {
+        register_provider_prices(
+            "pricing-test-provider",
+            [
+                (
+                    "valid-model".to_owned(),
+                    ModelPrice {
+                        input: 2.0,
+                        output: 4.0,
+                        cache_read: Some(0.5),
+                        cache_write: Some(2.5),
+                    },
+                ),
+                (
+                    "negative-model".to_owned(),
+                    ModelPrice {
+                        input: -1.0,
+                        output: 4.0,
+                        cache_read: None,
+                        cache_write: None,
+                    },
+                ),
+                (
+                    "nan-model".to_owned(),
+                    ModelPrice {
+                        input: f64::NAN,
+                        output: 1.0,
+                        cache_read: None,
+                        cache_write: None,
+                    },
+                ),
+            ],
+        );
+        // 500k fresh + 500k cache read + 250k completion = 1.0 + 0.25 + 1.0 = $2.25
+        let cost = estimate_cost_micro_usd(
+            "pricing-test-provider",
+            "valid-model",
+            1_000_000,
+            250_000,
+            500_000,
+            0,
+        );
+        assert_eq!(cost, 2_250_000);
+        assert_eq!(
+            estimate_cost_micro_usd("pricing-test-provider", "negative-model", 1000, 1000, 0, 0),
+            0
+        );
+        assert_eq!(
+            estimate_cost_micro_usd("pricing-test-provider", "nan-model", 1000, 1000, 0, 0),
+            0
+        );
+    }
 }

@@ -2,11 +2,7 @@ use pulldown_cmark::{Event, Parser, Tag, TagEnd};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::{
-    inline_ui::{self, UiBlock, UiSegment, UI_VERSION},
-    panel::PanelDocument,
-    AppError, Result,
-};
+use crate::{AppError, Result};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -34,15 +30,8 @@ pub enum RichContentBlock {
         url: String,
         alt: Option<String>,
     },
-    Openui {
-        panel: PanelDocument,
-    },
     LinkButtons {
         items: Vec<LinkTarget>,
-    },
-    /// Components the model wrote inline in its Markdown reply (ADR 0038).
-    Ui {
-        ui: UiBlock,
     },
 }
 
@@ -95,22 +84,7 @@ impl RichContent {
             return Self::plain_text(markdown);
         }
 
-        let blocks = match inline_ui::compile(&markdown) {
-            Some(compiled) => {
-                for diagnostic in &compiled.diagnostics {
-                    tracing::debug!(code = diagnostic.code, message = %diagnostic.message, "inline ui repaired");
-                }
-                compiled
-                    .segments
-                    .into_iter()
-                    .flat_map(|segment| match segment {
-                        UiSegment::Markdown(text) => parse_blocks(text.trim()),
-                        UiSegment::Ui(ui) => vec![RichContentBlock::Ui { ui }],
-                    })
-                    .collect()
-            }
-            None => parse_blocks(&markdown),
-        };
+        let blocks = parse_blocks(&markdown);
         let fallback_text = render_blocks_as_plain_text(&blocks);
 
         Self {
@@ -155,14 +129,6 @@ impl RichContent {
                 }
                 RichContentBlock::Image { url, .. } => {
                     validate_http_url(url)?;
-                }
-                RichContentBlock::Openui { panel } => panel.validate()?,
-                RichContentBlock::Ui { ui } => {
-                    if ui.version != UI_VERSION || ui.nodes.is_empty() {
-                        return Err(AppError::Validation(format!(
-                            "ui block requires version {UI_VERSION} and at least one node"
-                        )));
-                    }
                 }
                 RichContentBlock::LinkButtons { items } => {
                     validate_link_targets(items, true)?;
@@ -415,8 +381,6 @@ fn render_plain_text_block(block: &RichContentBlock) -> String {
             .as_ref()
             .map(|text| format!("{text}: {url}"))
             .unwrap_or_else(|| url.clone()),
-        RichContentBlock::Openui { panel } => panel.fallback_text.clone(),
-        RichContentBlock::Ui { ui } => ui.display_text().to_owned(),
         RichContentBlock::LinkButtons { items } => items
             .iter()
             .map(|item| format!("{}: {}", item.label, item.url))
@@ -425,12 +389,55 @@ fn render_plain_text_block(block: &RichContentBlock) -> String {
     }
 }
 
+pub fn source_link(label: &str, url: &str) -> String {
+    let mut escaped = String::with_capacity(label.len());
+    for c in label.chars() {
+        if matches!(c, '\\' | '[' | ']' | '*' | '_' | '`' | '<' | '>' | '&') {
+            escaped.push('\\');
+        }
+        escaped.push(c);
+    }
+    format!("[{escaped}]({url})")
+}
+
+pub fn has_markdown_link(markdown: &str, url: &str) -> bool {
+    markdown.contains(url) && Parser::new(markdown).any(|event| {
+        matches!(event, Event::Start(Tag::Link { dest_url, .. }) if dest_url.as_ref() == url)
+    })
+}
+
 fn markdown_to_plain_text(markdown: &str) -> String {
     let parser = Parser::new(markdown);
     let mut out = String::new();
+    let mut link = None;
 
     for event in parser {
         match event {
+            Event::Start(Tag::Link { dest_url, .. }) => {
+                link = Some((out.len(), dest_url));
+            }
+            Event::End(TagEnd::Link) => {
+                if let Some((start, url)) = link.take() {
+                    if url.strip_prefix("rushdino://source/").is_some_and(|id| {
+                        id.len() == 64
+                            && id
+                                .bytes()
+                                .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
+                    }) {
+                        let label = out.split_off(start);
+                        out.push_str(&source_link(&label, &url));
+                    } else if url.starts_with("https://") || url.starts_with("http://") {
+                        let label = &out[start..];
+                        if label.is_empty() {
+                            out.push_str(&url);
+                        } else if label != url.as_ref() {
+                            out.push_str(" (");
+                            out.push_str(&url);
+                            out.push(')');
+                        }
+                    }
+                }
+            }
             Event::Text(text) | Event::Code(text) => out.push_str(&text),
             Event::SoftBreak | Event::HardBreak => out.push('\n'),
             Event::Start(Tag::Item) => {

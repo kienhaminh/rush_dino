@@ -1,5 +1,6 @@
 mod anthropic;
 pub mod catalog;
+pub mod cli_headless;
 mod http;
 mod openai;
 pub mod opencode;
@@ -13,6 +14,7 @@ use rushdino_common::Result;
 use types::{ChatChunk, ChatRequest, ChatResponse, ProviderConfig};
 
 pub use anthropic::AnthropicProvider;
+pub use cli_headless::CliHeadlessProvider;
 pub use openai::completions::CompletionsProvider;
 pub use openai::OpenAIHybridProvider;
 pub use opencode::OpenCodeProvider;
@@ -23,48 +25,37 @@ pub fn estimate_tokens(text: &str) -> usize {
     (text.chars().count() / 4).max(1)
 }
 
+/// OpenRouter's OpenAI-compatible endpoint.
+pub const OPENROUTER_BASE_URL: &str = "https://openrouter.ai/api/v1";
 /// Vercel AI Gateway's OpenAI-compatible endpoint.
 pub const VERCEL_BASE_URL: &str = "https://ai-gateway.vercel.sh/v1";
 
 /// Backward-compat alias — other crates import `rushdino_providers::Provider`.
 pub type Provider = ProviderService;
 
+// Built once per run and cloned rarely, so OpenCode's larger variant is not worth a box.
+#[allow(clippy::large_enum_variant)]
 #[derive(Clone)]
 pub enum ProviderService {
-    Ollama(CompletionsProvider),
     OpenAI(OpenAIHybridProvider),
     OpenRouter(CompletionsProvider),
     Anthropic(AnthropicProvider),
     OpenCode(OpenCodeProvider),
     Vercel(CompletionsProvider),
+    CliHeadless(CliHeadlessProvider),
 }
 
 impl ProviderService {
     pub fn from_config(config: &ProviderConfig) -> Result<Self> {
         match config {
-            ProviderConfig::Ollama {
-                base_url,
-                model,
-                api_key,
-            } => Ok(Self::Ollama(CompletionsProvider::new(
-                base_url.clone(),
-                model.clone(),
-                api_key.clone(),
-                Some("ollama".to_owned()),
-            ))),
             ProviderConfig::OpenAI {
                 auth,
                 model,
                 base_url,
             } => {
-                let base_url = base_url
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .unwrap_or("https://api.openai.com/v1")
-                    .to_owned();
+                // Codex has a fixed endpoint; only a test build's loopback mock reads this.
                 Ok(Self::OpenAI(OpenAIHybridProvider::new(
-                    base_url,
+                    base_url.clone().unwrap_or_default(),
                     model.clone(),
                     auth.clone(),
                 )))
@@ -78,7 +69,7 @@ impl ProviderService {
                     .as_deref()
                     .map(str::trim)
                     .filter(|s| !s.is_empty())
-                    .unwrap_or("https://openrouter.ai/api/v1")
+                    .unwrap_or(OPENROUTER_BASE_URL)
                     .trim_end_matches('/')
                     .to_owned();
                 Ok(Self::OpenRouter(CompletionsProvider::new(
@@ -122,6 +113,17 @@ impl ProviderService {
                 api_key.clone(),
                 routes.clone(),
             )?)),
+            ProviderConfig::CliHeadless {
+                backend,
+                binary,
+                home,
+                model,
+            } => Ok(Self::CliHeadless(CliHeadlessProvider::new(
+                backend.clone(),
+                binary.clone(),
+                home.clone(),
+                model.clone(),
+            ))),
         }
     }
 
@@ -141,11 +143,11 @@ impl ProviderService {
         );
 
         let response = match self {
-            Self::Ollama(p) => p.chat(request).await,
             Self::OpenAI(p) => p.chat(request).await,
             Self::OpenRouter(p) | Self::Vercel(p) => p.chat(request).await,
             Self::Anthropic(p) => p.chat(request).await,
             Self::OpenCode(p) => p.chat(request).await,
+            Self::CliHeadless(p) => p.chat(request).await,
         }?;
 
         tracing::debug!(
@@ -160,13 +162,6 @@ impl ProviderService {
 
     pub async fn stream_chat(&self, request: ChatRequest) -> Result<mpsc::Receiver<ChatChunk>> {
         match self {
-            Self::Ollama(p) => {
-                p.stream_chat(
-                    request,
-                    openai::completions::CompletionsStreamOptions::default(),
-                )
-                .await
-            }
             Self::OpenAI(p) => p.stream_chat(request).await,
             Self::OpenRouter(p) | Self::Vercel(p) => {
                 let reasoning_effort = request
@@ -176,38 +171,43 @@ impl ProviderService {
                     .map(str::to_owned);
                 p.stream_chat(
                     request,
-                    openai::completions::CompletionsStreamOptions {
-                        reasoning_effort,
-                        ..Default::default()
-                    },
+                    openai::completions::CompletionsStreamOptions { reasoning_effort },
                 )
                 .await
             }
             Self::Anthropic(p) => p.stream_chat(request).await,
             Self::OpenCode(p) => p.stream_chat(request).await,
+            Self::CliHeadless(p) => p.stream_chat(request).await,
+        }
+    }
+
+    /// Whether this provider runs through an external headless CLI subprocess rather than direct HTTP.
+    pub fn is_cli_headless(&self) -> bool {
+        matches!(self, Self::CliHeadless(_))
+    }
+
+    /// Whether a no-tools, no-MCP request using `ChannelRestricted` can be used for an
+    /// isolated model decision. Claude and Antigravity explicitly disable their native tools
+    /// and MCP in this configuration. Other CLI adapters have not established that contract.
+    pub fn supports_isolated_no_tools(&self) -> bool {
+        match self {
+            Self::CliHeadless(provider) => matches!(
+                provider.backend,
+                types::CliBackendKind::Claude | types::CliBackendKind::Antigravity
+            ),
+            _ => true,
         }
     }
 
     /// Stable provider name recorded with traces, usage and run snapshots.
     pub fn label(&self) -> &'static str {
         match self {
-            Self::Ollama(_) => "ollama",
             Self::OpenAI(_) => "openai",
             Self::OpenRouter(_) => "openrouter",
             Self::Vercel(_) => "vercel",
             Self::Anthropic(_) => "anthropic",
             Self::OpenCode(_) => "opencode",
-        }
-    }
-
-    /// Subscription/OAuth auth: calls cost nothing per call.
-    pub fn subscription_auth(&self) -> bool {
-        match self {
-            Self::Ollama(_) => false,
-            Self::OpenAI(p) => p.is_codex(),
-            Self::OpenRouter(_) | Self::Vercel(_) => false,
-            Self::Anthropic(p) => p.is_oauth(),
-            Self::OpenCode(p) => p.plan() == opencode::OpenCodePlan::Go,
+            Self::CliHeadless(p) => p.backend.label(),
         }
     }
 
@@ -220,15 +220,7 @@ impl ProviderService {
     ) {
         use rushdino_common::config::{AuthMethod, Provider as Kind};
         match self {
-            Self::Ollama(_) => (Kind::Ollama, AuthMethod::None),
-            Self::OpenAI(p) => (
-                Kind::OpenAI,
-                if p.is_codex() {
-                    AuthMethod::OAuth
-                } else {
-                    AuthMethod::ApiKey
-                },
-            ),
+            Self::OpenAI(_) => (Kind::OpenAI, AuthMethod::OAuth),
             Self::OpenRouter(_) => (Kind::OpenRouter, AuthMethod::ApiKey),
             Self::Vercel(_) => (Kind::Vercel, AuthMethod::ApiKey),
             Self::Anthropic(p) => (
@@ -240,43 +232,68 @@ impl ProviderService {
                 },
             ),
             Self::OpenCode(_) => (Kind::OpenCode, AuthMethod::ApiKey),
+            Self::CliHeadless(p) => (p.backend.provider_kind(), AuthMethod::Cli),
         }
     }
 
     /// The model a tier stands for on this profile.
     pub fn resolve_tier(&self, tier: ModelTier) -> ResolvedModel {
+        if self.has_custom_endpoint() {
+            return ResolvedModel {
+                model: self.model().to_owned(),
+                reason: "this provider runs its chosen model for every tier".to_owned(),
+            };
+        }
         let (kind, auth) = self.kind_and_auth();
         tier::resolve_tier(&kind, &auth, tier, self.model())
     }
 
     /// The tier `model` stands for on this profile, if any.
     pub fn tier_of(&self, model: &str) -> Option<ModelTier> {
+        if self.has_custom_endpoint() {
+            return None;
+        }
         let (kind, auth) = self.kind_and_auth();
         tier::tier_of(&kind, &auth, model)
     }
 
     /// `tier`, lowered so it never stands for a costlier model than `ceiling`, the caller's model.
     pub fn cap_tier(&self, tier: ModelTier, ceiling: &str) -> ModelTier {
+        if self.has_custom_endpoint() {
+            return tier;
+        }
         let (kind, auth) = self.kind_and_auth();
         tier::cap_tier(&kind, &auth, tier, ceiling)
     }
 
-    /// Whether `model` may be pinned on this profile.
-    pub fn check_pinned_model(&self, model: &str) -> std::result::Result<(), String> {
-        if let Self::OpenCode(p) = self {
-            return p.check_model(model.trim());
+    /// Whether the connection overrides this provider's official endpoint.
+    pub fn has_custom_endpoint(&self) -> bool {
+        match self {
+            Self::OpenAI(p) => !p.is_codex(),
+            Self::OpenRouter(p) => !p
+                .base_url
+                .trim_end_matches('/')
+                .eq_ignore_ascii_case(OPENROUTER_BASE_URL),
+            Self::Vercel(p) => !p
+                .base_url
+                .trim_end_matches('/')
+                .eq_ignore_ascii_case(VERCEL_BASE_URL),
+            Self::Anthropic(p) => p.base_url.as_deref().is_some_and(|url| {
+                !url.trim_end_matches('/')
+                    .eq_ignore_ascii_case("https://api.anthropic.com")
+            }),
+            Self::OpenCode(p) => p.has_custom_endpoint(),
+            Self::CliHeadless(_) => false,
         }
-        let (kind, auth) = self.kind_and_auth();
-        tier::check_pinned_model(&kind, &auth, model)
     }
 
     pub fn model(&self) -> &str {
         match self {
-            Self::Ollama(p) => &p.model,
             Self::OpenAI(p) => p.model(),
             Self::OpenRouter(p) | Self::Vercel(p) => &p.model,
             Self::Anthropic(p) => &p.model,
             Self::OpenCode(p) => p.model(),
+            Self::CliHeadless(p) => &p.model,
         }
     }
 }
@@ -293,3 +310,11 @@ where
         }
     });
 }
+
+#[cfg(test)]
+#[path = "lib_tests.rs"]
+mod tests;
+
+#[cfg(test)]
+#[path = "stall_tests.rs"]
+mod stall_tests;

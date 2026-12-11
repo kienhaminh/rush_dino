@@ -30,6 +30,9 @@ pub struct Message {
     pub rich_content: Option<RichContent>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thinking: Option<String>,
+    /// Opaque Messages API blocks, in provider order, for exact tool-round replay.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anthropic_content: Option<Vec<Value>>,
     #[serde(default, skip_serializing_if = "Option::is_none", rename = "traceId")]
     pub trace_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -58,6 +61,7 @@ impl Message {
             tool_calls: None,
             rich_content: None,
             thinking: None,
+            anthropic_content: None,
             trace_id: None,
             cache_breakpoint: None,
             is_ephemeral: None,
@@ -70,6 +74,9 @@ impl Message {
 /// The operator's conversation in the macOS app. The schema seeds it.
 pub const DESKTOP_CONVERSATION_ID: &str = "desktop";
 
+/// Source for a private Telegram conversation paired by the operator.
+pub const TELEGRAM_DM_SOURCE: &str = "telegram_dm";
+
 pub const LOCAL_CONVERSATION_OWNER_ID: &str = "local";
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -77,21 +84,6 @@ pub const LOCAL_CONVERSATION_OWNER_ID: &str = "local";
 pub enum ConversationKind {
     User,
     Agent,
-}
-
-impl Conversation {
-    /// Rejects Activity that claims a project other than the persisted binding.
-    pub fn admit_project(&self, claimed: Option<&str>) -> crate::Result<()> {
-        match claimed {
-            Some(project) if self.project_id.as_deref() != Some(project) => {
-                Err(crate::AppError::Conflict(format!(
-                    "conversation {} is not bound to project {project}",
-                    self.id
-                )))
-            }
-            _ => Ok(()),
-        }
-    }
 }
 
 impl ConversationKind {
@@ -113,8 +105,6 @@ pub struct Conversation {
     pub owner_id: String,
     pub source: String,
     pub kind: ConversationKind,
-    #[serde(default)]
-    pub project_id: Option<String>,
     #[serde(default)]
     pub parent_id: Option<String>,
 }

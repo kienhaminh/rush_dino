@@ -1,47 +1,44 @@
-//! Who a request comes from (ADR 0053, 0061, 0063, 0064). The operator authenticates with an HMAC
-//! signature on the API listener or a browser session on the web listener, an agent with the
-//! caller token of its shell, a command task with its task credential. Every admission decision
-//! lives here; routes read only the outcome (`AuthenticatedOperator`, `routes::RequestCaller`).
+//! Who a request comes from. Every admission decision lives here: routes admit only the
+//! authenticated operator (`AuthenticatedOperator`), signed either with the operator HMAC secret
+//! or with a registered desktop's own Ed25519 key (`AuthenticatedDevice` says which), and refuse
+//! `tailscale-funnel-request` headers on every route.
 
 use std::{path::Path, sync::Arc};
 
 use axum::{
-    extract::{MatchedPath, Request, State},
-    http::{header, HeaderMap, HeaderValue, Method, StatusCode},
+    extract::{Request, State},
+    http::{header, Method, StatusCode},
     middleware::Next,
-    response::{IntoResponse, Response},
-    Json,
+    response::Response,
 };
-use rushdino_agent::{caller::Caller, caller_tokens::CALLER_TOKEN_HEADER};
-use rushdino_common::{CredentialsConfig, Result};
+use rushdino_common::{error::ApiErrorEnvelope, CredentialsConfig, Result};
 use rushdino_security::{
     auth_hmac::{verify_request, AuthError, NonceCache},
-    browser_session::{LaunchTokens, SessionKey, SESSION_TTL_SECS},
+    device_auth::{is_device_header, verify_device_request, DeviceAuthError},
 };
 
-use crate::{
-    api_routes::{self, Access},
-    commands::http::TASK_TOKEN_HEADER,
-    middleware::BODY_MAX_BYTES,
-    state::AppState,
-};
+use crate::{middleware::read_bounded_body, state::AppState};
 
 /// The operator's HMAC secret and the nonces it has seen.
-pub struct HmacAuthState {
-    pub secret: Vec<u8>,
-    pub nonce_cache: Arc<NonceCache>,
+pub(crate) struct HmacAuthState {
+    secret: Vec<u8>,
+    pub(crate) nonce_cache: Arc<NonceCache>,
 }
 
 impl HmacAuthState {
-    pub fn new(secret: Vec<u8>) -> Self {
+    pub(crate) fn new(secret: Vec<u8>) -> Self {
         Self {
             secret,
             nonce_cache: Arc::new(NonceCache::new()),
         }
     }
+
+    pub(crate) fn secret(&self) -> &[u8] {
+        &self.secret
+    }
 }
 
-/// `credentials` with an API secret: the one it carries (the macOS app hands its own per launch),
+/// `credentials` with an API secret: the one it carries (the desktop app hands its own per launch),
 /// else the credentials file's, written there first when the file has none. Operator
 /// authentication has no off switch.
 pub(crate) fn with_operator_secret(
@@ -62,127 +59,55 @@ pub(crate) fn secret_bytes(secret: &str) -> Vec<u8> {
     hex::decode(secret).unwrap_or_else(|_| secret.as_bytes().to_vec())
 }
 
-/// Launch tokens and the session cookie key of the web listener (ADR 0063).
-pub struct BrowserSessions {
-    launch: LaunchTokens,
-    key: SessionKey,
+pub const TAILSCALE_FUNNEL_HEADER: &str = "tailscale-funnel-request";
+
+/// The registered desktop a request was signed by; absent for operator-HMAC requests.
+#[derive(Clone, Debug)]
+pub struct AuthenticatedDevice(pub String);
+
+/// Routes reachable without a signature: liveness, the desktop pairing handshake and trading a
+/// one-time connect code for registering a device key.
+fn is_open_route(method: &Method, path: &str) -> bool {
+    path == "/healthz"
+        || (*method == Method::POST
+            && matches!(
+                path,
+                "/api/pair/start" | "/api/pair/complete" | "/api/devices/register"
+            ))
 }
-
-impl BrowserSessions {
-    pub fn new(api_secret: &[u8]) -> Self {
-        Self {
-            launch: LaunchTokens::default(),
-            key: SessionKey::derive(api_secret),
-        }
-    }
-
-    /// A one-time launch token for the operator to open the workspace with.
-    pub fn issue_launch_token(&self) -> String {
-        self.launch.issue()
-    }
-
-    /// Spends a launch token; true only for a live, unused one.
-    pub fn redeem_launch_token(&self, token: &str) -> bool {
-        self.launch.redeem(token)
-    }
-
-    fn start(&self) -> String {
-        self.key.issue(rushdino_common::time::unix_secs())
-    }
-
-    fn admits(&self, headers: &HeaderMap, cookie_name: &str) -> bool {
-        let now = rushdino_common::time::unix_secs();
-        cookie_values(headers, cookie_name).any(|value| self.key.verify(value, now))
-    }
-}
-
-/// The web listener's session cookie on `port`. Cookies do not separate ports, so the name does.
-pub fn session_cookie_name(port: u16) -> String {
-    format!("rushdino_session_{port}")
-}
-
-/// Marks an API request the web listener admitted on a browser session.
-#[derive(Debug, Clone, Copy)]
-pub struct BrowserSessionRequest;
 
 /// Authenticates every request to the API router.
 ///
-/// `/healthz` is open. A caller token runs as its agent and reaches only the routes marked for
-/// agents, and Main's also those marked for Main; a browser session (set by the web listener) or a valid HMAC signature is the operator;
-/// a task credential reaches only the command routes.
+/// The routes of `is_open_route` are unauthenticated; `tailscale-funnel-request` is refused on
+/// every route. Every other route is Operator-only and requires a valid operator HMAC signature
+/// or the signature of a registered, unrevoked device.
 pub async fn auth_middleware(
     State(state): State<AppState>,
     request: Request,
     next: Next,
 ) -> Response {
+    if request.headers().contains_key(TAILSCALE_FUNNEL_HEADER) {
+        return ApiErrorEnvelope::new(
+            "forbidden",
+            "tailscale funnel requests are forbidden",
+            false,
+        )
+        .into_response(StatusCode::FORBIDDEN);
+    }
+
     let path = request.uri().path().to_owned();
-    if path == "/healthz" {
-        return next.run(request).await;
-    }
-
-    // An agent's caller token authenticates its request on its own (ADR 0061). A token that does
-    // not resolve is refused, never treated as the operator.
-    if let Some(token) = request.headers().get(CALLER_TOKEN_HEADER) {
-        if request.headers().contains_key(header::AUTHORIZATION)
-            || request.headers().contains_key(TASK_TOKEN_HEADER)
-            || request
-                .extensions()
-                .get::<BrowserSessionRequest>()
-                .is_some()
-        {
-            return (StatusCode::UNAUTHORIZED, "ambiguous credentials").into_response();
-        }
-        let caller = token
-            .to_str()
-            .ok()
-            .and_then(|token| state.runtime.caller_tokens().resolve(token));
-        let Some(caller) = caller else {
-            return (
-                StatusCode::UNAUTHORIZED,
-                "unknown, revoked or expired caller token",
-            )
-                .into_response();
+    if is_open_route(request.method(), &path) {
+        let (parts, body) = request.into_parts();
+        let body_bytes = match read_bounded_body(body).await {
+            Ok(bytes) => bytes,
+            Err(response) => return *response,
         };
-        if let Some(refusal) = caller_refusal(&request, &caller) {
-            return refusal;
-        }
-        let mut request = request;
-        request
-            .extensions_mut()
-            .insert(crate::routes::AuthenticatedCaller(caller));
-        // The token stands in for the operator's signature on the agent and Main routes, which
-        // narrow the call to the agent.
-        request
-            .extensions_mut()
-            .insert(state.orchestration.principal());
-        return next.run(request).await;
-    }
-
-    if request
-        .extensions()
-        .get::<BrowserSessionRequest>()
-        .is_some()
-    {
-        let mut request = request;
-        request
-            .extensions_mut()
-            .insert(state.orchestration.principal());
-        return next.run(request).await;
-    }
-
-    // Task credentials are validated by the command routes and nowhere else.
-    if request.headers().contains_key(TASK_TOKEN_HEADER) {
-        if !path.starts_with("/api/commands/v1/") {
-            return (
-                StatusCode::FORBIDDEN,
-                Json(serde_json::json!({"error": "task_credential_not_accepted"})),
-            )
-                .into_response();
-        }
-        if request.headers().contains_key(header::AUTHORIZATION) {
-            return (StatusCode::UNAUTHORIZED, "ambiguous credentials").into_response();
-        }
-        return next.run(request).await;
+        return next
+            .run(Request::from_parts(
+                parts,
+                axum::body::Body::from(body_bytes),
+            ))
+            .await;
     }
 
     let Some(auth_value) = request
@@ -191,27 +116,91 @@ pub async fn auth_middleware(
         .and_then(|v| v.to_str().ok())
         .map(str::to_owned)
     else {
-        return (StatusCode::UNAUTHORIZED, "missing Authorization header").into_response();
+        return ApiErrorEnvelope::new("unauthenticated", "missing Authorization header", false)
+            .into_response(StatusCode::UNAUTHORIZED);
     };
     let method = request.method().as_str().to_owned();
-    // Buffer the body so we can hash it, then reconstruct the request.
-    let (mut parts, body) = request.into_parts();
-    let body_bytes = match axum::body::to_bytes(body, BODY_MAX_BYTES).await {
-        Ok(b) => b,
-        Err(_) => return (StatusCode::BAD_REQUEST, "failed to read request body").into_response(),
+    // Bundle imports may contain media. Bound the total memory spent buffering
+    // these signed requests before and during verification and ZIP decoding.
+    static ARCHIVE_SLOT: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
+    let importing = method == "POST" && path == "/api/knowledge/import";
+    let _slot = if importing {
+        match ARCHIVE_SLOT.try_acquire() {
+            Ok(slot) => Some(slot),
+            Err(_) => {
+                return ApiErrorEnvelope::new(
+                    "busy",
+                    "another Knowledge import is in progress",
+                    true,
+                )
+                .into_response(StatusCode::TOO_MANY_REQUESTS)
+            }
+        }
+    } else {
+        None
     };
+    let (mut parts, body) = request.into_parts();
+    let limit = if importing {
+        crate::knowledge_bundle::MAX_ARCHIVE
+    } else {
+        crate::middleware::BODY_MAX_BYTES
+    };
+    let body_bytes = match crate::middleware::read_body_with_limit(body, limit).await {
+        Ok(bytes) => bytes,
+        Err(response) => return *response,
+    };
+    if is_device_header(&auth_value) {
+        let devices = &state.devices;
+        let result = verify_device_request(
+            &auth_value,
+            rushdino_common::time::unix_secs(),
+            &method,
+            &path,
+            &body_bytes,
+            |device_id| devices.key_of(device_id),
+            &state.hmac_auth.nonce_cache,
+        );
+        return match result {
+            Ok(device_id) => {
+                devices.touch(&device_id);
+                parts.extensions.insert(state.operator.principal());
+                parts.extensions.insert(AuthenticatedDevice(device_id));
+                next.run(Request::from_parts(
+                    parts,
+                    axum::body::Body::from(body_bytes),
+                ))
+                .await
+            }
+            Err(error) => {
+                tracing::warn!("device auth rejected: {error}");
+                let (code, message) = match error {
+                    DeviceAuthError::TimestampExpired => {
+                        ("unauthenticated", "timestamp out of window")
+                    }
+                    DeviceAuthError::ReplayedNonce => ("unauthenticated", "replayed nonce"),
+                    DeviceAuthError::UnknownDevice => (
+                        "device_unknown",
+                        "this device is not registered with the server or was revoked",
+                    ),
+                    DeviceAuthError::InvalidSignature => ("unauthenticated", "invalid signature"),
+                    _ => ("unauthenticated", "unauthorized"),
+                };
+                ApiErrorEnvelope::new(code, message, false).into_response(StatusCode::UNAUTHORIZED)
+            }
+        };
+    }
     let result = verify_request(
         &auth_value,
         rushdino_common::time::unix_secs(),
         &method,
         &path,
         &body_bytes,
-        &state.hmac_auth.secret,
+        state.hmac_auth.secret(),
         &state.hmac_auth.nonce_cache,
     );
     match result {
         Ok(()) => {
-            parts.extensions.insert(state.orchestration.principal());
+            parts.extensions.insert(state.operator.principal());
             next.run(Request::from_parts(
                 parts,
                 axum::body::Body::from(body_bytes),
@@ -226,137 +215,8 @@ pub async fn auth_middleware(
                 AuthError::InvalidSignature => "invalid signature",
                 _ => "unauthorized",
             };
-            (StatusCode::UNAUTHORIZED, msg).into_response()
+            ApiErrorEnvelope::new("unauthenticated", msg, false)
+                .into_response(StatusCode::UNAUTHORIZED)
         }
     }
-}
-
-/// Why `caller` may not call the route a request matched, if it may not: any agent reaches an
-/// `Agent` route (ADR 0063), a background session only one that reads (ADR 0013), and only Main
-/// itself a `Main` route (ADR 0064). Everything else, an unmatched path included, is the
-/// operator's.
-fn caller_refusal(request: &Request, caller: &Caller) -> Option<Response> {
-    let Some(path) = request.extensions().get::<MatchedPath>() else {
-        return Some(operator_only());
-    };
-    let (method, path) = (request.method(), path.as_str());
-    match api_routes::access(method, path) {
-        Access::Agent if caller.reads_only() && !api_routes::reads(method, path) => {
-            Some(read_only())
-        }
-        Access::Agent => None,
-        Access::Main if caller.is_main() => None,
-        Access::Main | Access::Operator => Some(operator_only()),
-    }
-}
-
-fn read_only() -> Response {
-    (
-        StatusCode::FORBIDDEN,
-        Json(serde_json::json!({
-            "error": rushdino_agent::caller::READ_ONLY,
-            "message": "A background session only reads; this caller token cannot change anything.",
-        })),
-    )
-        .into_response()
-}
-
-fn operator_only() -> Response {
-    (
-        StatusCode::FORBIDDEN,
-        Json(serde_json::json!({
-            "error": "operator_only",
-            "message": "This route is the operator's (some are also Main's); this caller token cannot call it.",
-        })),
-    )
-        .into_response()
-}
-
-/// Admits an `/api/*` request on the web listener: it needs the listener's session cookie and
-/// carries no caller token. Returns the refusal, or marks the request as a browser session.
-pub(crate) fn admit_browser_api(
-    sessions: &BrowserSessions,
-    cookie_name: &str,
-    request: &mut Request,
-) -> Option<Response> {
-    let headers = request.headers_mut();
-    if headers.contains_key(CALLER_TOKEN_HEADER) {
-        return Some(
-            (
-                StatusCode::UNAUTHORIZED,
-                "caller tokens are not accepted by the web workspace",
-            )
-                .into_response(),
-        );
-    }
-    headers.remove(header::AUTHORIZATION);
-    headers.remove(TASK_TOKEN_HEADER);
-    if request.uri().path() != "/healthz" {
-        if !sessions.admits(request.headers(), cookie_name) {
-            return Some(
-                (
-                    StatusCode::UNAUTHORIZED,
-                    "no browser session: open the workspace with `rushdino open`",
-                )
-                    .into_response(),
-            );
-        }
-        request.headers_mut().remove(header::COOKIE);
-    }
-    request.extensions_mut().insert(BrowserSessionRequest);
-    None
-}
-
-/// Answers a page request that carries `?launch=<token>`: a live token becomes a session cookie
-/// and a redirect to the same path without the token. `None` when there is no launch token.
-pub(crate) fn launch(
-    sessions: &BrowserSessions,
-    cookie_name: &str,
-    request: &Request,
-) -> Option<Response> {
-    if !matches!(*request.method(), Method::GET | Method::HEAD)
-        || request.uri().path().starts_with("/api/")
-    {
-        return None;
-    }
-    let token = request.uri().query()?.split('&').find_map(|pair| {
-        let (name, value) = pair.split_once('=').unwrap_or((pair, ""));
-        (name == "launch").then_some(value)
-    })?;
-    if !sessions.redeem_launch_token(token) {
-        return Some(
-            (
-                StatusCode::UNAUTHORIZED,
-                "This launch link is invalid, already used or expired. Run `rushdino open` for a new one.",
-            )
-                .into_response(),
-        );
-    }
-    let cookie = format!(
-        "{cookie_name}={}; Path=/; HttpOnly; SameSite=Strict; Max-Age={SESSION_TTL_SECS}",
-        sessions.start()
-    );
-    let location = request.uri().path();
-    let mut response = StatusCode::SEE_OTHER.into_response();
-    let headers = response.headers_mut();
-    headers.insert(
-        header::LOCATION,
-        HeaderValue::from_str(location).unwrap_or(HeaderValue::from_static("/")),
-    );
-    if let Ok(cookie) = HeaderValue::from_str(&cookie) {
-        headers.insert(header::SET_COOKIE, cookie);
-    }
-    Some(response)
-}
-
-fn cookie_values<'a>(headers: &'a HeaderMap, name: &'a str) -> impl Iterator<Item = &'a str> {
-    headers
-        .get_all(header::COOKIE)
-        .iter()
-        .filter_map(|value| value.to_str().ok())
-        .flat_map(|value| value.split(';'))
-        .filter_map(move |pair| {
-            let (key, value) = pair.trim().split_once('=')?;
-            (key == name).then_some(value)
-        })
 }

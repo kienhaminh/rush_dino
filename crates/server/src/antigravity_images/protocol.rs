@@ -1,11 +1,9 @@
 use super::{error, remote_error};
+use crate::sidecar_process::{BoundedJsonLines, LineError};
 use rushdino_common::Result;
 use serde_json::Value;
 use std::path::Path;
-use tokio::{
-    io::{AsyncBufReadExt, BufReader},
-    process::ChildStdout,
-};
+use tokio::process::ChildStdout;
 
 pub(super) struct Image {
     pub conversation: String,
@@ -13,41 +11,25 @@ pub(super) struct Image {
 }
 
 pub(super) async fn read(stdout: ChildStdout, workspace: &Path) -> Result<Image> {
-    let mut reader = BufReader::new(stdout);
+    let mut lines = BoundedJsonLines::new(stdout, 1024 * 1024, Some(8 * 1024 * 1024));
     let mut conversation = None;
     let mut generation: Option<(u64, String, bool)> = None;
-    let mut total = 0;
     loop {
-        let mut bytes = Vec::new();
-        loop {
-            let available = reader
-                .fill_buf()
-                .await
-                .map_err(|_| error("could not read its event stream"))?;
-            if available.is_empty() {
+        let event = match lines.next_value().await {
+            Ok(value) => value,
+            Err(LineError::Eof) => {
                 return Err(error(if generation.is_some() {
                     "lost its event stream during image generation; outcome unknown"
                 } else {
                     "ended without a completed image"
                 }));
             }
-            let n = available
-                .iter()
-                .position(|b| *b == b'\n')
-                .map_or(available.len(), |i| i + 1);
-            if bytes.len() + n > 1024 * 1024 || total + n > 8 * 1024 * 1024 {
+            Err(LineError::LineTooLarge | LineError::TotalTooLarge) => {
                 return Err(error("returned an oversized event stream"));
             }
-            let done = available[n - 1] == b'\n';
-            bytes.extend_from_slice(&available[..n]);
-            total += n;
-            reader.consume(n);
-            if done {
-                break;
-            }
-        }
-        let event: Value = serde_json::from_slice(&bytes)
-            .map_err(|_| error("returned an invalid event stream"))?;
+            Err(LineError::InvalidJson) => return Err(error("returned an invalid event stream")),
+            Err(LineError::Io) => return Err(error("could not read its event stream")),
+        };
         match event["event"].as_str() {
             Some("init") => {
                 let id = event["conversation_id"]

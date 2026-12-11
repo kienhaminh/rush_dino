@@ -85,7 +85,7 @@ function MemoryScene({ running }: { running: boolean }) {
       <Chat phase={view} />
       <p className="flex flex-wrap items-baseline gap-x-2 text-[15px] text-fg sm:hidden">
         <span className="font-semibold text-accent-text">RushDino</span>
-        <span>“It goes out Monday, since you don&apos;t email clients on weekends.”</span>
+        <span>“Saturday&apos;s a weekend, and you don&apos;t email clients then. Want a short draft for Monday?”</span>
         <span className="text-[13px] text-fg-subtle">used 2 memories</span>
       </p>
 
@@ -215,7 +215,7 @@ function Chat({ phase }: { phase: number }) {
         {phase === RECALL && <Typing key="think-2" />}
         {phase >= REPLY && (
           <Bubble key="reply" delay={0.08}>
-            Done. It goes out Monday, since you don&apos;t email clients on weekends.
+            Saturday&apos;s a weekend, and you don&apos;t email clients then. Want a short draft for Monday?
           </Bubble>
         )}
         {phase >= USED && (

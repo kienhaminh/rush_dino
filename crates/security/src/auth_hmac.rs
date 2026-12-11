@@ -1,5 +1,5 @@
 use std::{
-    collections::HashMap,
+    collections::{HashSet, VecDeque},
     sync::Mutex,
     time::{Duration, Instant},
 };
@@ -16,6 +16,9 @@ type HmacSha256 = Hmac<Sha256>;
 pub const MAX_CLOCK_SKEW_SECS: u64 = 60;
 /// How long nonces are retained in the replay-prevention cache.
 const NONCE_TTL: Duration = Duration::from_secs(5 * 60);
+const MAX_NONCES: usize = 16_384;
+/// Precomputed SHA-256 hex digest of an empty byte slice.
+const EMPTY_SHA256_HEX: &str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
 
 #[derive(Debug, Error)]
 pub enum AuthError {
@@ -29,6 +32,8 @@ pub enum AuthError {
     ReplayedNonce,
     #[error("invalid HMAC signature")]
     InvalidSignature,
+    #[error("nonce cache at capacity")]
+    NonceCacheFull,
 }
 
 /// Parsed components from an `Authorization: HMAC-SHA256 <token>` header.
@@ -71,45 +76,67 @@ pub fn canonical_message(
     path: &str,
     body: &[u8],
 ) -> String {
-    let body_hash = hex::encode(Sha256::digest(body));
-    format!("{timestamp}:{nonce}:{method}:{path}:{body_hash}")
+    if body.is_empty() {
+        format!("{timestamp}:{nonce}:{method}:{path}:{EMPTY_SHA256_HEX}")
+    } else {
+        let body_hash = hex::encode(Sha256::digest(body));
+        format!("{timestamp}:{nonce}:{method}:{path}:{body_hash}")
+    }
+}
+
+fn compute_hmac_bytes(secret: &[u8], message: &str) -> [u8; 32] {
+    let mut mac = HmacSha256::new_from_slice(secret).expect("HMAC accepts any key length");
+    mac.update(message.as_bytes());
+    mac.finalize().into_bytes().into()
 }
 
 /// Compute HMAC-SHA256 over a canonical message using the given secret key.
 ///
 /// Returns the base64url-no-pad encoded signature.
 pub fn compute_hmac(secret: &[u8], message: &str) -> String {
-    let mut mac = HmacSha256::new_from_slice(secret).expect("HMAC accepts any key length");
-    mac.update(message.as_bytes());
-    let result = mac.finalize().into_bytes();
-    URL_SAFE_NO_PAD.encode(result)
+    URL_SAFE_NO_PAD.encode(compute_hmac_bytes(secret, message))
 }
 
-/// A simple in-memory nonce cache that evicts entries older than `NONCE_TTL`.
+/// Bounded replay protection. Live nonces are never evicted to admit another request.
 pub struct NonceCache {
-    inner: Mutex<HashMap<String, Instant>>,
+    inner: Mutex<Nonces>,
+}
+
+#[derive(Default)]
+struct Nonces {
+    seen: HashSet<[u8; 32]>,
+    expiry: VecDeque<(Instant, [u8; 32])>,
 }
 
 impl NonceCache {
     pub fn new() -> Self {
         Self {
-            inner: Mutex::new(HashMap::new()),
+            inner: Mutex::new(Nonces::default()),
         }
     }
 
-    /// Returns `true` if the nonce is fresh (not yet seen), and inserts it.
-    /// Returns `false` if the nonce was already seen (replay).
-    pub fn check_and_insert(&self, nonce: &str) -> bool {
-        let mut map = self.inner.lock().expect("nonce cache lock poisoned");
-        // Evict expired entries
+    /// Atomically remembers a verified request, refusing replays and saturation.
+    pub(crate) fn check_and_insert(&self, nonce: &str) -> Result<(), AuthError> {
+        let digest: [u8; 32] = Sha256::digest(nonce.as_bytes()).into();
+        let mut cache = self.inner.lock().expect("nonce cache lock poisoned");
         let now = Instant::now();
-        map.retain(|_, seen_at| now.duration_since(*seen_at) < NONCE_TTL);
-
-        if map.contains_key(nonce) {
-            return false;
+        while cache
+            .expiry
+            .front()
+            .is_some_and(|(expires, _)| *expires <= now)
+        {
+            let (_, expired) = cache.expiry.pop_front().expect("expiry front exists");
+            cache.seen.remove(&expired);
         }
-        map.insert(nonce.to_owned(), now);
-        true
+        if cache.seen.contains(&digest) {
+            return Err(AuthError::ReplayedNonce);
+        }
+        if cache.seen.len() >= MAX_NONCES {
+            return Err(AuthError::NonceCacheFull);
+        }
+        cache.seen.insert(digest);
+        cache.expiry.push_back((now + NONCE_TTL, digest));
+        Ok(())
     }
 }
 
@@ -124,8 +151,8 @@ impl Default for NonceCache {
 /// Checks:
 /// 1. Token parses correctly
 /// 2. Timestamp is within ±`MAX_CLOCK_SKEW_SECS` of `now_unix`
-/// 3. Nonce has not been seen before
-/// 4. HMAC matches in constant time
+/// 3. HMAC matches in constant time
+/// 4. Nonce is fresh and can be retained until expiry
 pub fn verify_request(
     header_value: &str,
     now_unix: u64,
@@ -143,75 +170,21 @@ pub fn verify_request(
         return Err(AuthError::TimestampExpired);
     }
 
-    // Replay check
-    if !nonce_cache.check_and_insert(&token.nonce) {
-        return Err(AuthError::ReplayedNonce);
-    }
-
-    // Signature check (constant-time compare)
-    let expected = compute_hmac(
-        secret,
-        &canonical_message(token.timestamp, &token.nonce, method, path, body),
-    );
+    // Signature check (constant-time compare on raw 32-byte MAC digest)
     let sig_bytes = URL_SAFE_NO_PAD
         .decode(&token.signature)
         .map_err(|_| AuthError::InvalidSignature)?;
-    let expected_bytes = URL_SAFE_NO_PAD
-        .decode(&expected)
-        .expect("compute_hmac produces valid base64");
+    let expected_bytes = compute_hmac_bytes(
+        secret,
+        &canonical_message(token.timestamp, &token.nonce, method, path, body),
+    );
 
-    if sig_bytes.ct_eq(&expected_bytes).into() {
-        Ok(())
-    } else {
-        Err(AuthError::InvalidSignature)
+    if !bool::from(sig_bytes.as_slice().ct_eq(&expected_bytes[..])) {
+        return Err(AuthError::InvalidSignature);
     }
+    nonce_cache.check_and_insert(&token.nonce)
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn secret() -> &'static [u8] {
-        b"test-secret-key-32-bytes-xxxxxxxx"
-    }
-
-    fn make_token(ts: u64, method: &str, path: &str, body: &[u8]) -> String {
-        let nonce = "abc123";
-        let sig = compute_hmac(secret(), &canonical_message(ts, nonce, method, path, body));
-        format!("HMAC-SHA256 {ts}.{nonce}.{sig}")
-    }
-
-    #[test]
-    fn expired_timestamp_rejected() {
-        let cache = NonceCache::new();
-        let now = 1_700_000_000u64;
-        let old = now - 120;
-        let header = make_token(old, "POST", "/api/chat", b"{}");
-        let result = verify_request(&header, now, "POST", "/api/chat", b"{}", secret(), &cache);
-        assert!(matches!(result, Err(AuthError::TimestampExpired)));
-    }
-
-    #[test]
-    fn replay_rejected() {
-        let cache = NonceCache::new();
-        let now = 1_700_000_000u64;
-        let header = make_token(now, "POST", "/api/chat", b"{}");
-        assert!(verify_request(&header, now, "POST", "/api/chat", b"{}", secret(), &cache).is_ok());
-        // Second request: reuse same nonce (abc123) to trigger replay rejection
-        let sig = compute_hmac(
-            secret(),
-            &canonical_message(now + 1, "abc123", "POST", "/api/chat", b"{}"),
-        );
-        let header2 = format!("HMAC-SHA256 {}.abc123.{sig}", now + 1);
-        let result = verify_request(
-            &header2,
-            now + 1,
-            "POST",
-            "/api/chat",
-            b"{}",
-            secret(),
-            &cache,
-        );
-        assert!(matches!(result, Err(AuthError::ReplayedNonce)));
-    }
-}
+#[path = "auth_hmac_tests.rs"]
+mod tests;

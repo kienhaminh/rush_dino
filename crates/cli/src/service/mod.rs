@@ -17,7 +17,9 @@ pub fn detect() -> Result<Box<dyn ServiceManager>> {
     return Ok(Box::new(macos::LaunchdManager::new()));
     #[cfg(target_os = "linux")]
     return Ok(Box::new(linux::SystemdManager::new()));
-    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    #[cfg(windows)]
+    return Ok(Box::new(windows::WindowsManager));
+    #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
     return Err(rushdino_common::AppError::Agent(
         "system service not supported on this OS; use --foreground".into(),
     ));
@@ -28,3 +30,7 @@ pub mod linux;
 #[cfg(target_os = "macos")]
 pub mod macos;
 pub mod systemd_unit;
+
+mod macos_plist;
+#[cfg(windows)]
+mod windows;

@@ -1,0 +1,200 @@
+use super::*;
+use std::path::Path;
+
+use std::sync::Arc;
+
+use rushdino_common::db;
+
+async fn tool_with_two_spaces() -> (SpaceTool, String, String, tempfile::TempDir) {
+    let home = tempfile::tempdir().unwrap();
+    let data_dir = home.path().join("runtime");
+    std::fs::create_dir(&data_dir).unwrap();
+    let pool = Arc::new(
+        db::open_and_migrate(&data_dir.join("data.db"))
+            .await
+            .unwrap(),
+    );
+    let store = SpaceStore::new(pool.clone(), data_dir);
+    let mut ids = Vec::new();
+    for name in ["Album", "Thesis"] {
+        let folder = home.path().join(name);
+        std::fs::create_dir(&folder).unwrap();
+        ids.push(store.add(folder.to_str().unwrap(), None).await.unwrap().id);
+    }
+    sqlx::query("INSERT INTO conversations (id, title, source, created_at, updated_at) VALUES ('c1', 'Chat', 'test', '2026-01-01', '2026-01-01')").execute(pool.as_ref()).await.unwrap();
+    (SpaceTool::new(store), ids[0].clone(), ids[1].clone(), home)
+}
+
+fn args(action: SpaceAction, space_id: &str) -> SpaceArgs {
+    SpaceArgs {
+        action,
+        space_id: Some(space_id.to_owned()),
+        path: None,
+        content: None,
+        expected_modified_at: None,
+        parent: None,
+        name: None,
+        kind: None,
+        title: None,
+        summary: None,
+        url: None,
+        operation_id: None,
+        manifest_paths: None,
+    }
+}
+
+#[tokio::test]
+async fn a_home_chat_can_publish_generated_bytes_to_a_chosen_space() {
+    let (tool, _, _, home) = tool_with_two_spaces().await;
+    let space = tool.store.create("Report").await.unwrap();
+    let docs = home.path().join("runtime/documents/images");
+    std::fs::create_dir_all(&docs).unwrap();
+    let image = docs.join("figure.png");
+    let bytes = [0x89, 0x50, 0x4e, 0x47, 0, 0xff];
+    std::fs::write(&image, bytes).unwrap();
+    let ctx = ToolContext {
+        actor_id: "artist".into(),
+        ..Default::default()
+    };
+    let import = |path: &Path| SpaceArgs {
+        path: Some(path.to_string_lossy().into_owned()),
+        ..args(SpaceAction::ImportArtifact, &space.id)
+    };
+    let result = tool.call(&ctx, import(&image)).await.unwrap();
+    assert_eq!(result["entry"]["last_editor"], "artist");
+    assert_eq!(
+        std::fs::read(Path::new(&space.path).join("figure.png")).unwrap(),
+        bytes
+    );
+    assert!(tool.call(&ctx, import(&image)).await.is_err());
+    let private = home.path().join("runtime/data.db");
+    assert!(tool.call(&ctx, import(&private)).await.is_err());
+    assert!(!Path::new(&space.path).join("data.db").exists());
+}
+
+#[tokio::test]
+async fn a_bot_writes_a_file_and_lists_it_as_a_result() {
+    let (tool, album, _, _home) = tool_with_two_spaces().await;
+    let ctx = ToolContext {
+        actor_id: "songwriter".into(),
+        conversation_id: Some("c1".into()),
+        ..Default::default()
+    };
+    let made = tool
+        .call(
+            &ctx,
+            SpaceArgs {
+                name: Some("Theme".into()),
+                kind: Some(NewFileKind::Song),
+                ..args(SpaceAction::CreateFile, &album)
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(made["entry"]["path"], "Theme.song");
+    let write = |expected: Option<String>| SpaceArgs {
+        path: Some("Theme.song".into()),
+        content: Some("{\"format\":\"rushdino.song\"}".into()),
+        expected_modified_at: expected,
+        ..args(SpaceAction::WriteFile, &album)
+    };
+    // Replacing a file the bot has not read is refused.
+    assert!(tool.call(&ctx, write(None)).await.is_err());
+    let read = tool
+        .call(
+            &ctx,
+            SpaceArgs {
+                path: Some("Theme.song".into()),
+                ..args(SpaceAction::ReadFile, &album)
+            },
+        )
+        .await
+        .unwrap();
+    let modified = read["file"]["modified_at"].as_str().map(str::to_owned);
+    tool.call(&ctx, write(modified)).await.unwrap();
+    let saved = tool
+        .call(
+            &ctx,
+            SpaceArgs {
+                path: Some("Theme.song".into()),
+                title: Some("Theme".into()),
+                operation_id: Some("theme-delivery".into()),
+                ..args(SpaceAction::SaveResult, &album)
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(saved["result"]["bot_id"], "songwriter");
+    assert_eq!(saved["result"]["conversation_id"], "c1");
+    let other_ctx = ToolContext {
+        actor_id: "other".into(),
+        conversation_id: Some("c2".into()),
+        ..Default::default()
+    };
+    let hidden = tool
+        .call(&other_ctx, args(SpaceAction::ListResults, &album))
+        .await
+        .unwrap();
+    assert!(hidden["items"].as_array().unwrap().is_empty());
+    let visible = tool
+        .call(&ctx, args(SpaceAction::ListResults, &album))
+        .await
+        .unwrap();
+    assert_eq!(visible["items"].as_array().unwrap().len(), 1);
+    let tree = tool
+        .call(&ctx, args(SpaceAction::ListFiles, &album))
+        .await
+        .unwrap();
+    assert_eq!(tree["entries"][0]["last_editor"], "songwriter");
+}
+
+#[tokio::test]
+async fn a_turn_fenced_to_one_space_cannot_write_in_another() {
+    let (tool, album, thesis, home) = tool_with_two_spaces().await;
+    let ctx = ToolContext {
+        actor_id: "main".into(),
+        workspace_fenced: true,
+        workspace_override: Some(home.path().join("Album").canonicalize().unwrap()),
+        ..Default::default()
+    };
+    let write = |space: &str| SpaceArgs {
+        path: Some("notes.md".into()),
+        content: Some("x".into()),
+        ..args(SpaceAction::WriteFile, space)
+    };
+    assert!(tool.call(&ctx, write(&album)).await.is_ok());
+    assert!(tool.call(&ctx, write(&thesis)).await.is_err());
+    assert!(!home.path().join("Thesis/notes.md").exists());
+    // A fenced turn cannot enumerate another Space or read its Knowledge through the file tool.
+    assert!(tool
+        .call(&ctx, args(SpaceAction::ListFiles, &thesis))
+        .await
+        .is_err());
+    let visible = tool
+        .call(&ctx, args(SpaceAction::ListSpaces, &thesis))
+        .await
+        .unwrap();
+    assert_eq!(visible["items"].as_array().unwrap().len(), 1);
+    assert_eq!(visible["items"][0]["id"], album);
+}
+
+#[tokio::test]
+async fn a_background_session_only_reads_spaces() {
+    let (tool, album, _thesis, home) = tool_with_two_spaces().await;
+    let ctx = ToolContext {
+        actor_id: "main".into(),
+        turn: rushdino_agent::caller::Turn::Background,
+        ..Default::default()
+    };
+    let write = SpaceArgs {
+        path: Some("notes.md".into()),
+        content: Some("x".into()),
+        ..args(SpaceAction::WriteFile, &album)
+    };
+    assert!(tool.call(&ctx, write).await.is_err());
+    assert!(!home.path().join("Album/notes.md").exists());
+    assert!(tool
+        .call(&ctx, args(SpaceAction::ListFiles, &album))
+        .await
+        .is_ok());
+}

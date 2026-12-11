@@ -1,7 +1,7 @@
-//! A `rushdino-server` child process wired to the recorded LLM and a scripted Jev, with helpers
+//! A server child process wired to the recorded LLM and a scripted Jev, with helpers
 //! to trigger a dream and wait for it (ADR 0035).
 use std::{
-    path::Path,
+    path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, Ordering},
         Arc, Mutex,
@@ -15,7 +15,7 @@ use axum::{
     routing::post,
     Json, Router,
 };
-use reqwest::Method;
+use rushdino_agent::{dreaming, observations::ObservationStore};
 use rushdino_common::{
     config::{AuthMethod, Provider, ProviderProfile},
     AppConfig, CredentialsConfig,
@@ -23,9 +23,9 @@ use rushdino_common::{
 use serde_json::{json, Map, Value};
 
 use super::{
-    server::{start_server_with_env, wait_until, ServerProcess},
+    server::{open_db, start_server_with_env, ServerProcess},
     signed::{OwnedServer, Signed},
-    tool_llm::{serve_llm, Llm, Responder},
+    tool_llm::{serve_llm_with_models, Llm, Responder},
 };
 
 const SECRET: &str = "dreaming-operator-secret";
@@ -52,7 +52,7 @@ impl Jev {
     }
 }
 
-async fn jev(State(jev): State<Jev>, Json(request): Json<Value>) -> Response {
+pub async fn jev(State(jev): State<Jev>, Json(request): Json<Value>) -> Response {
     jev.requests.lock().unwrap().push(request.clone());
     if jev.down.load(Ordering::SeqCst) {
         return (StatusCode::SERVICE_UNAVAILABLE, "down").into_response();
@@ -92,7 +92,7 @@ pub struct DreamEnv {
     pub server: ServerProcess,
     pub llm: Llm,
     pub jev: Jev,
-    port: u16,
+    home: PathBuf,
     jev_endpoint: String,
     _llm_server: OwnedServer,
     _jev_server: OwnedServer,
@@ -101,7 +101,28 @@ pub struct DreamEnv {
 impl DreamEnv {
     /// `configure` adjusts the config after the recorded provider is set.
     pub async fn start(home: &Path, configure: impl FnOnce(&mut AppConfig)) -> Self {
-        let (llm, llm_server) = serve_llm().await;
+        Self::start_with(home, configure, |_| {}).await
+    }
+
+    /// `configure` and `configure_credentials` adjust config and credentials after defaults.
+    pub async fn start_with(
+        home: &Path,
+        configure: impl FnOnce(&mut AppConfig),
+        configure_credentials: impl FnOnce(&mut CredentialsConfig),
+    ) -> Self {
+        let (llm, llm_server) = serve_llm_with_models(&[
+            "gpt-6.2-sol",
+            "model-main",
+            "model-editor",
+            "model-writer",
+            "team-main-model",
+            "team-editor-model",
+            "team-writer-model",
+            "editor",
+            "writer",
+            "recorded-main-judge",
+        ])
+        .await;
         let jev = Jev::default();
         let jev_server = OwnedServer::start(
             Router::new()
@@ -114,45 +135,49 @@ impl DreamEnv {
         config.profiles = vec![ProviderProfile {
             id: "recorded".to_owned(),
             name: "recorded".to_owned(),
-            provider_kind: Provider::Ollama,
-            auth_method: AuthMethod::None,
-            base_url: Some(llm_server.base.clone()),
+            provider_kind: Provider::OpenAI,
+            auth_method: AuthMethod::OAuth,
+            base_url: Some(format!("{}/v1", llm_server.base)),
         }];
         config.chat_model_choice = Some(rushdino_common::config::ChatModelChoice {
             profile_id: "recorded".to_owned(),
             model: "recorded".to_owned(),
         });
-        config.knowledge_graph.enabled = false;
-        // Tests start every dream; a run inside the overnight window must not start its own.
+        // Tests start every dream; a run inside the overnight window must not start its own,
+        // and turns sent right before `env.dream()` must commit immediately when no run is active.
         config.agent.jev = true;
         config.dreaming.scheduled = false;
-        let port = std::net::TcpListener::bind("127.0.0.1:0")
-            .expect("free port")
-            .local_addr()
-            .expect("addr")
-            .port();
-        config.host = "127.0.0.1".to_owned();
-        config.port = port;
+        config.dreaming.idle_commit_cooldown_minutes = 0;
         configure(&mut config);
+        config.host = "127.0.0.1".to_owned();
+        config.port = 0;
         config
             .save_to_path(&home.join("config.toml"))
             .expect("save config");
-        CredentialsConfig {
+        let mut credentials = CredentialsConfig {
             api_secret: Some(SECRET.to_owned()),
             typesafe_api_key: Some(JEV_KEY.to_owned()),
             ..Default::default()
-        }
-        .save_to_path(&home.join("credentials.toml"))
-        .expect("save credentials");
+        };
+        credentials.profiles.insert(
+            "recorded".to_owned(),
+            rushdino_common::config::ProfileSecrets {
+                access_token: Some("recorded-test-key".to_owned()),
+                ..Default::default()
+            },
+        );
+        configure_credentials(&mut credentials);
+        credentials
+            .save_to_path(&home.join("credentials.toml"))
+            .expect("save credentials");
         let jev_endpoint = format!("{}/jev", jev_server.base);
         let server =
-            start_server_with_env(home, port, SECRET, &[("TYPESAFE_ENDPOINT", &jev_endpoint)])
-                .await;
+            start_server_with_env(home, 0, SECRET, &[("TYPESAFE_ENDPOINT", &jev_endpoint)]).await;
         Self {
             server,
             llm,
             jev,
-            port,
+            home: home.to_path_buf(),
             jev_endpoint,
             _llm_server: llm_server,
             _jev_server: jev_server,
@@ -173,89 +198,7 @@ impl DreamEnv {
 
     /// Triggers a global dream and returns the finished run.
     pub async fn dream(&self) -> Value {
-        self.dream_of("global").await
-    }
-
-    /// Triggers a dream of `scope` (`global` or a Project id) and returns the finished run.
-    pub async fn dream_of(&self, scope: &str) -> Value {
-        let started = self
-            .api()
-            .post("/api/dreams", json!({"scope": scope}))
-            .await;
-        let id = started["run"]["id"]
-            .as_str()
-            .unwrap_or_else(|| panic!("dream of {scope}: {started}"))
-            .to_owned();
-        finished(self.api(), &id).await
-    }
-
-    /// Creates a Project named `name`; returns its id.
-    pub async fn create_project(&self, name: &str) -> String {
-        let project = self
-            .api()
-            .post("/api/projects", json!({"name": name}))
-            .await;
-        project["id"].as_str().expect("project id").to_owned()
-    }
-
-    /// Sends `message` from Main to `project`, whose Main session replies `reply`, and waits
-    /// until Main has the Project's result.
-    pub async fn say_to(&self, project: &str, message: &str, reply: &str) {
-        self.llm
-            .final_replies
-            .lock()
-            .unwrap()
-            .insert(message.to_owned(), reply.to_owned());
-        let (status, run) = self
-            .api()
-            .call(
-                Method::POST,
-                "/api/runs",
-                Some(json!({"message": message, "conversationId": "desktop",
-                    "projectId": project})),
-            )
-            .await;
-        assert!(status.is_success(), "{run}");
-        let id = run["id"].as_str().expect("run id").to_owned();
-        wait_until("the Project run to end", || async {
-            let waited = self
-                .api()
-                .get(&format!(
-                    "/api/runs/{id}/wait?timeoutMs=200&requireTerminal=true"
-                ))
-                .await;
-            matches!(
-                waited["state"].as_str(),
-                Some("completed" | "failed" | "aborted")
-            )
-            .then_some(())
-        })
-        .await;
-        super::project_evidence::wait_for_project_results(self.api(), &[id]).await;
-    }
-
-    /// Main hands `task` to `project` with `rushdino run start --project` from its own shell, as
-    /// it does for work the user asked of Main, and waits for the Project's result.
-    pub async fn hand_off(&self, project: &str, task: &str) {
-        let run = super::shell_run::call_from_main_shell(
-            self.api(),
-            Method::POST,
-            "/api/runs",
-            json!({"message": task, "conversationId": "desktop", "projectId": project}),
-        )
-        .await;
-        let run = run["id"]
-            .as_str()
-            .unwrap_or_else(|| panic!("run id: {run}"))
-            .to_owned();
-        let waited = self
-            .api()
-            .get(&format!(
-                "/api/runs/{run}/wait?timeoutMs=10000&requireTerminal=true"
-            ))
-            .await;
-        assert_eq!(waited["state"], "completed", "{waited}");
-        super::project_evidence::wait_for_project_results(self.api(), &[run]).await;
+        self.api().post("/__test/dreams", json!({})).await["run"].clone()
     }
 
     /// A Main turn whose reply is `reply`; returns the saved reply.
@@ -270,10 +213,7 @@ impl DreamEnv {
             .lock()
             .unwrap()
             .insert(message.to_owned(), reply.to_owned());
-        let answer = self.api().turn(conversation, message).await;
-        // The server limits WebSocket connects per second.
-        tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
-        answer
+        self.api().turn(conversation, message).await
     }
 
     /// Kills the server mid-work, as a crash would, and starts it again on the same home.
@@ -281,7 +221,7 @@ impl DreamEnv {
         self.server.crash().await;
         self.server = start_server_with_env(
             home,
-            self.port,
+            0,
             SECRET,
             &[("TYPESAFE_ENDPOINT", &self.jev_endpoint)],
         )
@@ -291,110 +231,94 @@ impl DreamEnv {
     /// The Observations `dream` extracted, oldest first.
     pub async fn observations(&self, dream: &Value) -> Vec<Value> {
         let id = dream["id"].as_str().expect("dream id");
-        self.api()
-            .get(&format!("/api/dreams/{id}/observations"))
-            .await["observations"]
+        let pool = Arc::new(open_db(&self.home).await);
+        let observations = ObservationStore::new(pool)
+            .by_dream(id)
+            .await
+            .unwrap_or_else(|err| panic!("observations of {dream}: {err}"));
+        serde_json::to_value(observations)
+            .expect("serialize observations")
             .as_array()
             .cloned()
-            .unwrap_or_else(|| panic!("observations of {dream}"))
+            .unwrap_or_default()
+    }
+
+    /// The comprehension cases a Guidance item passed.
+    pub async fn record_cases(&self, record_id: &str) -> Vec<Value> {
+        let pool = open_db(&self.home).await;
+        let cases = dreaming::records::cases(&pool, record_id)
+            .await
+            .expect("cases");
+        serde_json::to_value(cases)
+            .expect("serialize cases")
+            .as_array()
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// The Main turns measured for a Guidance item, oldest first.
+    pub async fn record_measurements(&self, record_id: &str) -> Vec<Value> {
+        let pool = open_db(&self.home).await;
+        let measurements = dreaming::measure::list(&pool, record_id)
+            .await
+            .expect("measurements");
+        serde_json::to_value(measurements)
+            .expect("serialize measurements")
+            .as_array()
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// Records a hand label on a measured turn for calibration tests.
+    pub async fn label_measurement(&self, id: &str, opportunity: bool, complied: bool) -> Value {
+        let pool = open_db(&self.home).await;
+        let updated = dreaming::measure::label(&pool, id, opportunity, complied)
+            .await
+            .expect("label measurement");
+        serde_json::to_value(updated).expect("serialize measurement")
+    }
+
+    /// How Jev's Guidance judgments agree with hand labels.
+    pub async fn calibration(&self) -> Value {
+        let pool = open_db(&self.home).await;
+        let summary = dreaming::measure::calibration(&pool)
+            .await
+            .expect("calibration");
+        serde_json::to_value(summary).expect("serialize calibration")
+    }
+
+    /// Review-only skill proposals and skipped observation audit.
+    pub async fn skill_proposals(&self) -> Value {
+        let pool = open_db(&self.home).await;
+        let listed = dreaming::skill_proposals::list(&pool)
+            .await
+            .expect("skill proposals");
+        serde_json::to_value(listed).expect("serialize skill proposals")
+    }
+
+    /// Records a review decision on a skill proposal without changing the skill.
+    pub async fn decide_skill_proposal(
+        &self,
+        id: &str,
+        decision: &str,
+    ) -> rushdino_common::Result<Value> {
+        let pool = open_db(&self.home).await;
+        let proposal = dreaming::skill_proposals::decide(&pool, &self.home, id, decision).await?;
+        Ok(serde_json::to_value(proposal).expect("serialize proposal"))
     }
 
     /// The global journal of dream changes, newest first.
     pub async fn journal(&self) -> Value {
-        self.journal_of("global").await
-    }
-
-    /// The journal of `scope`, newest first.
-    pub async fn journal_of(&self, scope: &str) -> Value {
-        self.api()
-            .get(&format!("/api/dreams/journal?scope={scope}"))
-            .await
+        self.api().get("/api/dreams/journal?scope=global").await
     }
 
     /// The global derived records.
     pub async fn records(&self) -> Vec<Value> {
-        self.records_of("global").await
-    }
-
-    /// The derived records of `scope`.
-    pub async fn records_of(&self, scope: &str) -> Vec<Value> {
-        self.api()
-            .get(&format!("/api/dreams/records?scope={scope}"))
-            .await["records"]
+        self.api().get("/api/dreams/records?scope=global").await["records"]
             .as_array()
             .cloned()
             .expect("records")
     }
-
-    /// Approves `change` against the version it was proposed on; returns the change.
-    pub async fn approve(&self, change: &Value) -> Value {
-        let id = change["id"].as_str().expect("change id");
-        let (status, approved) = self
-            .api()
-            .call(
-                Method::POST,
-                &format!("/api/dreams/journal/{id}/approve"),
-                Some(json!({"expectedVersion": change["baseVersion"]})),
-            )
-            .await;
-        assert!(status.is_success(), "{approved}");
-        approved
-    }
-
-    /// Starts a Main run on `message` and answers each question it asks with `decision`,
-    /// until the run ends.
-    pub async fn run_answering(&self, message: Value, decision: &str) {
-        let (status, run) = self
-            .api()
-            .call(
-                Method::POST,
-                "/api/runs",
-                Some(json!({"message": message.to_string(), "conversationId": "desktop"})),
-            )
-            .await;
-        assert!(status.is_success(), "{run}");
-        let run = run["id"].as_str().expect("run id").to_owned();
-        wait_until("the run to end", || async {
-            let pending = self.api().get("/api/input-requests").await;
-            if let Some(card) = pending["items"].as_array().and_then(|items| items.first()) {
-                let id = card["requestId"].as_str().expect("request id");
-                self.api()
-                    .post(
-                        &format!("/api/input-requests/{id}"),
-                        json!({"status": "submitted", "values": {"decision": decision}}),
-                    )
-                    .await;
-                return None;
-            }
-            let waited = self
-                .api()
-                .get(&format!(
-                    "/api/runs/{run}/wait?timeoutMs=200&requireTerminal=true"
-                ))
-                .await;
-            matches!(
-                waited["state"].as_str(),
-                Some("completed" | "failed" | "aborted")
-            )
-            .then_some(())
-        })
-        .await;
-    }
-
-    pub async fn kill_switch(&self, engaged: bool) {
-        self.api()
-            .post("/api/system/kill-switch", json!({"engaged": engaged}))
-            .await;
-    }
-}
-
-/// Waits until dream `id` stops running and returns it.
-pub async fn finished(api: &Signed, id: &str) -> Value {
-    wait_until("the dream to finish", || async {
-        let run = api.get(&format!("/api/dreams/{id}")).await;
-        (run["status"] != "running").then_some(run)
-    })
-    .await
 }
 
 /// The text of every message in a provider request, joined.

@@ -1,4 +1,4 @@
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
 
 use chrono::Utc;
@@ -17,47 +17,16 @@ use super::{
 #[derive(Debug, Clone, Default)]
 pub struct Attribution {
     pub conversation_id: Option<String>,
-    pub workflow_id: Option<String>,
-    pub node_attempt_id: Option<String>,
-    pub cron_job_id: Option<String>,
-    pub project_id: Option<String>,
     pub agent_id: Option<String>,
     pub epoch_id: Option<String>,
-    pub trial: Option<TrialIds>,
-}
-
-/// Stamped as attributes on every Span of a Trial.
-#[derive(Debug, Clone)]
-pub struct TrialIds {
-    pub experiment_id: String,
-    pub trial_id: String,
-}
-
-impl TrialIds {
-    fn stamp(&self, span: &mut SpanRecord) {
-        let mut attributes = span
-            .attributes_json
-            .as_deref()
-            .and_then(|json| serde_json::from_str::<serde_json::Value>(json).ok())
-            .filter(serde_json::Value::is_object)
-            .unwrap_or_else(|| serde_json::json!({}));
-        attributes["experiment_id"] = self.experiment_id.clone().into();
-        attributes["trial_id"] = self.trial_id.clone().into();
-        span.attributes_json = Some(attributes.to_string());
-    }
 }
 
 impl Attribution {
     fn overlay(&self, other: Attribution) -> Attribution {
         Attribution {
             conversation_id: other.conversation_id.or(self.conversation_id.clone()),
-            workflow_id: other.workflow_id.or(self.workflow_id.clone()),
-            node_attempt_id: other.node_attempt_id.or(self.node_attempt_id.clone()),
-            cron_job_id: other.cron_job_id.or(self.cron_job_id.clone()),
-            project_id: other.project_id.or(self.project_id.clone()),
             agent_id: other.agent_id.or(self.agent_id.clone()),
             epoch_id: other.epoch_id.or(self.epoch_id.clone()),
-            trial: other.trial.or(self.trial.clone()),
         }
     }
 }
@@ -91,6 +60,12 @@ pub struct ModelIdentity {
     pub auth_method: String,
 }
 
+/// Timing of one provider call; missing TTFT is not a zero-duration measurement.
+pub struct LlmTiming {
+    pub duration_ms: i64,
+    pub ttft_ms: Option<i64>,
+}
+
 /// Handle to one open span; children and LLM/tool calls attach under it.
 pub struct TraceContext {
     pub trace_id: String,
@@ -101,11 +76,11 @@ pub struct TraceContext {
     pub model: String,
     pub auth_method: String,
     pub attribution: Attribution,
+    bot_account: OnceLock<(String, String)>,
     parent: Option<Arc<TraceContext>>,
     started: Instant,
     failed_child: Mutex<Option<(String, Option<FailureClass>)>>,
     attributes: Mutex<serde_json::Map<String, serde_json::Value>>,
-    epoch_id: Mutex<Option<String>>,
 }
 
 impl TraceContext {
@@ -153,60 +128,27 @@ impl TraceContext {
         )
     }
 
-    /// Handle to a span recorded earlier, e.g. a Workflow run that outlives one dispatch.
-    pub fn attach(
-        store: Arc<TraceStore>,
-        trace_id: impl Into<String>,
-        span_id: impl Into<String>,
-        kind: SpanKind,
-        identity: ModelIdentity,
-        attribution: Attribution,
-    ) -> Arc<Self> {
-        Arc::new(Self {
-            trace_id: trace_id.into(),
-            span_id: span_id.into(),
-            kind,
-            store,
-            provider: identity.provider,
-            model: identity.model,
-            auth_method: identity.auth_method,
-            parent: None,
-            started: Instant::now(),
-            failed_child: Mutex::new(None),
-            attributes: Mutex::default(),
-            epoch_id: Mutex::new(attribution.epoch_id.clone()),
-            attribution,
-        })
+    pub fn child(self: &Arc<Self>, start: SpanStart<'_>) -> Arc<Self> {
+        self.child_with_identity(self.identity(), start)
     }
 
-    pub fn child(self: &Arc<Self>, start: SpanStart<'_>) -> Arc<Self> {
+    pub(crate) fn child_with_identity(
+        self: &Arc<Self>,
+        identity: ModelIdentity,
+        start: SpanStart<'_>,
+    ) -> Arc<Self> {
         Self::open(
             self.store.clone(),
             self.trace_id.clone(),
             Some(self.clone()),
-            self.identity(),
+            identity,
             self.attribution.clone(),
             start,
         )
     }
 
-    /// The Epoch this span's prompts come from; its later LLM calls record it.
-    /// Child spans build their own prompts and bind their own Epoch.
-    pub fn bind_epoch(&self, epoch_id: &str) {
-        if let Ok(mut slot) = self.epoch_id.lock() {
-            *slot = Some(epoch_id.to_owned());
-        }
-    }
-
-    fn epoch(&self) -> Option<String> {
-        self.epoch_id.lock().ok().and_then(|slot| slot.clone())
-    }
-
     fn current_attribution(&self) -> Attribution {
-        Attribution {
-            epoch_id: self.epoch(),
-            ..self.attribution.clone()
-        }
+        self.attribution.clone()
     }
 
     fn identity(&self) -> ModelIdentity {
@@ -226,9 +168,22 @@ impl TraceContext {
         start: SpanStart<'_>,
     ) -> Arc<Self> {
         let span_id = start.span_id.unwrap_or_else(|| Uuid::new_v4().to_string());
+        let inherited_bot = parent.as_ref().and_then(|parent| {
+            let (bot_id, account_id) = parent.bot_account()?;
+            if start
+                .attribution
+                .agent_id
+                .as_deref()
+                .is_none_or(|id| id == bot_id)
+            {
+                Some((bot_id.to_owned(), account_id.to_owned()))
+            } else {
+                None
+            }
+        });
         let attribution = inherited.overlay(start.attribution);
         let kind = start.kind;
-        let mut record = SpanRecord {
+        let record = SpanRecord {
             span_id: span_id.clone(),
             trace_id: trace_id.clone(),
             parent_span_id: parent.as_ref().map(|p| p.span_id.clone()),
@@ -236,10 +191,6 @@ impl TraceContext {
             name: start.name.to_owned(),
             status: SpanStatus::Running,
             conversation_id: attribution.conversation_id.clone(),
-            workflow_id: attribution.workflow_id.clone(),
-            node_attempt_id: attribution.node_attempt_id.clone(),
-            cron_job_id: attribution.cron_job_id.clone(),
-            project_id: attribution.project_id.clone(),
             agent_id: attribution.agent_id.clone(),
             epoch_id: attribution.epoch_id.clone(),
             failure_class: None,
@@ -259,10 +210,11 @@ impl TraceContext {
             started_at: Utc::now().to_rfc3339(),
             ended_at: None,
         };
-        if let Some(trial) = &attribution.trial {
-            trial.stamp(&mut record);
-        }
         store.record(record);
+        let bot_account = OnceLock::new();
+        if let Some(account) = inherited_bot {
+            let _ = bot_account.set(account);
+        }
         Arc::new(Self {
             trace_id,
             span_id,
@@ -275,9 +227,47 @@ impl TraceContext {
             started: Instant::now(),
             failed_child: Mutex::new(None),
             attributes: Mutex::default(),
-            epoch_id: Mutex::new(attribution.epoch_id.clone()),
             attribution,
+            bot_account,
         })
+    }
+
+    /// Bind the bot lifetime captured when this run was admitted.
+    pub fn bind_bot_account(&self, bot_id: &str, account_id: &str) {
+        let _ = self
+            .bot_account
+            .set((bot_id.to_owned(), account_id.to_owned()));
+    }
+
+    pub fn bot_account(&self) -> Option<(&str, &str)> {
+        self.bot_account
+            .get()
+            .map(|(bot, account)| (bot.as_str(), account.as_str()))
+    }
+
+    /// Record service use against the captured bot lifetime, without failing the run.
+    pub async fn record_bot_service(&self, service_key: &str) {
+        let Some((_, account_id)) = self.bot_account() else {
+            return;
+        };
+        let result = async {
+            let identity = rushdino_common::bot_service_identity::resolve_for_account(
+                self.store.pool(),
+                account_id,
+                service_key,
+            )
+            .await?;
+            rushdino_common::bot_service_identity::record_trace(
+                self.store.pool(),
+                &self.trace_id,
+                &identity,
+            )
+            .await
+        }
+        .await;
+        if let Err(error) = result {
+            tracing::warn!(%error, "trace bot service attribution failed");
+        }
     }
 
     fn leaf(&self, kind: SpanKind, name: &str, status: SpanStatus) -> SpanRecord {
@@ -291,10 +281,6 @@ impl TraceContext {
             name: name.to_owned(),
             status,
             conversation_id: attribution.conversation_id,
-            workflow_id: attribution.workflow_id,
-            node_attempt_id: attribution.node_attempt_id,
-            cron_job_id: attribution.cron_job_id,
-            project_id: attribution.project_id,
             agent_id: attribution.agent_id,
             epoch_id: attribution.epoch_id,
             failure_class: None,
@@ -316,10 +302,7 @@ impl TraceContext {
         }
     }
 
-    fn emit(&self, mut span: SpanRecord) {
-        if let Some(trial) = &self.attribution.trial {
-            trial.stamp(&mut span);
-        }
+    fn emit(&self, span: SpanRecord) {
         self.store.record(span);
     }
 
@@ -341,7 +324,7 @@ impl TraceContext {
         call: &LlmCall,
         response_excerpt: &str,
         usage: &Usage,
-        duration_ms: i64,
+        timing: LlmTiming,
         status: SpanStatus,
         reported: Option<&Usage>,
     ) {
@@ -355,20 +338,32 @@ impl TraceContext {
         let mut attributes = self.prefix_attributes(&span, call);
         if let Some(object) = attributes.as_object_mut() {
             object.extend(call.analytics(reported));
+            if let Some(ttft_ms) = timing.ttft_ms.filter(|ms| *ms >= 0) {
+                object.insert("ttftMs".into(), ttft_ms.into());
+            }
         }
         span.attributes_json = Some(attributes.to_string());
-        span.provider = Some(self.provider.clone());
-        span.model = Some(self.model.clone());
-        span.auth_method = Some(self.auth_method.clone());
+        let identity = call.identity.clone().unwrap_or_else(|| self.identity());
+        span.cost_micro_usd = Some(estimate_cost_micro_usd(
+            &identity.provider,
+            &identity.model,
+            usage,
+        ));
+        span.provider = Some(identity.provider);
+        span.model = Some(identity.model);
+        span.auth_method = Some(identity.auth_method);
         span.prompt_tokens = Some(i64::from(usage.prompt_tokens));
         span.completion_tokens = Some(i64::from(usage.completion_tokens));
         span.cache_read_tokens = usage.cache_read_tokens.map(i64::from);
         span.cache_write_tokens = usage.cache_write_tokens.map(i64::from);
-        span.cost_micro_usd = Some(estimate_cost_micro_usd(&self.provider, &self.model, usage));
-        span.duration_ms = Some(duration_ms);
+        span.duration_ms = Some(timing.duration_ms);
         span.input_excerpt = Some(call.excerpt.clone());
         span.output_excerpt = Some(response_excerpt.to_owned());
-        self.emit(span);
+        if let Some(context) = &call.context {
+            self.store.record_context(span, context.clone());
+        } else {
+            self.store.record(span);
+        }
     }
 
     /// Records a failed LLM call; a provider failure also tags this span.
@@ -393,7 +388,9 @@ impl TraceContext {
                     self.set_attribute("httpStatus", status.into());
                 }
                 Some(match failure.kind {
-                    rushdino_common::ProviderErrorKind::Timeout => FailureClass::Timeout,
+                    rushdino_common::ProviderErrorKind::Timeout
+                    | rushdino_common::ProviderErrorKind::FirstSignalTimeout
+                    | rushdino_common::ProviderErrorKind::StreamStalled => FailureClass::Timeout,
                     _ => FailureClass::ProviderError,
                 })
             }
@@ -402,49 +399,34 @@ impl TraceContext {
         span.attributes_json = Some(attributes.to_string());
         span.failure_class = class.map(|class| class.as_str().to_owned());
         self.note_child_failure(&span.span_id, class);
-        span.provider = Some(self.provider.clone());
-        span.model = Some(self.model.clone());
-        span.auth_method = Some(self.auth_method.clone());
+        let identity = call.identity.clone().unwrap_or_else(|| self.identity());
+        span.provider = Some(identity.provider);
+        span.model = Some(identity.model);
+        span.auth_method = Some(identity.auth_method);
         span.duration_ms = Some(duration_ms);
         span.input_excerpt = Some(call.excerpt.clone());
         span.output_excerpt = Some(message);
         self.emit(span);
     }
 
-    /// `prefixDigest`, plus `cache_prefix_changed` when the conversation's
-    /// prefix differs from its previous call in the same Epoch.
     fn prefix_attributes(&self, span: &SpanRecord, call: &LlmCall) -> serde_json::Value {
-        let mut attributes = serde_json::json!({ "prefixDigest": call.prefix_digest });
-        let (Some(conversation), Some(epoch)) = (&span.conversation_id, &span.epoch_id) else {
-            return attributes;
-        };
-        if !call.compare_prefix {
-            return attributes;
+        let mut object = serde_json::Map::new();
+        object.insert("prefixDigest".into(), call.prefix_digest.clone().into());
+        if call.compare_prefix {
+            if let Some(conv_id) = span.conversation_id.as_deref() {
+                if let Some(previous) = self.store.swap_prefix(conv_id, &call.prefix_digest) {
+                    tracing::warn!(
+                        conversation_id = conv_id,
+                        previous_prefix_digest = %previous,
+                        prefix_digest = %call.prefix_digest,
+                        "prompt cache prefix changed between calls"
+                    );
+                    object.insert("cache_prefix_changed".into(), true.into());
+                    object.insert("previousPrefixDigest".into(), previous.into());
+                }
+            }
         }
-        if let Some(previous) = self
-            .store
-            .swap_prefix(conversation, epoch, &call.prefix_digest)
-        {
-            tracing::warn!(
-                conversation_id = %conversation,
-                epoch_id = %epoch,
-                "prompt prefix changed within an epoch"
-            );
-            attributes["cache_prefix_changed"] = true.into();
-            attributes["previousPrefixDigest"] = previous.into();
-        }
-        attributes
-    }
-
-    /// A `control` Span under this one: a pause, cap hit or kill-switch change.
-    pub fn record_control(&self, name: &str, reason: &str, attributes: serde_json::Value) {
-        let mut span = self.leaf(SpanKind::Control, name, SpanStatus::Ok);
-        let mut attributes = attributes;
-        attributes["reason"] = reason.into();
-        span.attributes_json = Some(attributes.to_string());
-        span.duration_ms = Some(0);
-        span.output_excerpt = Some(reason.to_owned());
-        self.emit(span);
+        serde_json::Value::Object(object)
     }
 
     pub fn record_tool_call(
@@ -530,7 +512,7 @@ impl TraceContext {
             .map(|attributes| serde_json::Value::Object(attributes.clone()));
         self.store.finish(SpanFinish {
             span_id: self.span_id.clone(),
-            epoch_id: self.epoch(),
+            epoch_id: self.attribution.epoch_id.clone(),
             status,
             failure_class,
             caused_by,
@@ -562,3 +544,7 @@ pub fn excerpt_of_messages(
     }
     out
 }
+
+#[cfg(test)]
+#[path = "service_identity_tests.rs"]
+mod service_identity_tests;

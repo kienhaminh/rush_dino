@@ -1,8 +1,8 @@
 //! Cohort comparison of token usage through `GET /api/metrics/compare`.
 //!
 //! Against a mock OpenAI-compatible endpoint serving two models:
-//! - two turns on `alpha` (one call each) and two on `beta` (a `memory_search`
-//!   call, then the answer) return per-turn figures and deltas equal to the mock
+//! - two turns on `alpha` (one call each) and two on `beta` (a `rushdino memory search`
+//!   command through bash, then the answer) return per-turn figures and deltas equal to the mock
 //!   usage; `groupBy=model` returns the same figures; after retention rolls the
 //!   days up and deletes the spans, the figures are unchanged;
 //! - two Epochs of one conversation, the second with an added skill, return a
@@ -74,7 +74,7 @@ async fn mock_completions(State(usage): State<Usage>, Json(body): Json<Value>) -
     let delta = if search {
         json!({"choices": [{"index": 0, "delta": {"tool_calls": [{
             "index": 0, "id": format!("call_{}", uuid::Uuid::new_v4().simple()), "type": "function",
-            "function": {"name": "memory_search", "arguments": json!({"query": "release"}).to_string()},
+            "function": {"name": "bash", "arguments": json!({"command": "rushdino memory search release --json"}).to_string()},
         }]}, "finish_reason": "tool_calls"}]})
     } else if has_tools {
         json!({"choices": [{"index": 0, "delta": {"content": "Done."}, "finish_reason": "stop"}]})
@@ -102,7 +102,7 @@ fn profile(id: &str, base: &str) -> ProviderProfile {
         id: id.to_owned(),
         name: id.to_owned(),
         provider_kind: Provider::OpenAI,
-        auth_method: AuthMethod::ApiKey,
+        auth_method: AuthMethod::OAuth,
         base_url: Some(format!("{base}/v1")),
     }
 }
@@ -110,7 +110,7 @@ fn profile(id: &str, base: &str) -> ProviderProfile {
 async fn start(home: &Path, usage: Usage) -> Signed {
     let mock = serve(
         Router::new()
-            .route("/v1/chat/completions", post(mock_completions))
+            .merge(support::responses_mock::routes(post(mock_completions)))
             .with_state(usage),
     )
     .await;
@@ -125,8 +125,8 @@ async fn start(home: &Path, usage: Usage) -> Signed {
         credentials.profiles.insert(
             id.to_owned(),
             ProfileSecrets {
-                api_key: Some("test-key".to_owned()),
-                access_token: None,
+                api_key: None,
+                access_token: Some("test-key".to_owned()),
                 refresh_token: None,
                 token_expires_at: None,
             },
@@ -140,7 +140,6 @@ async fn start(home: &Path, usage: Usage) -> Signed {
 struct LlmSpan {
     trace_id: String,
     model: String,
-    epoch_id: String,
     purpose: String,
     cost: i64,
     breakdown: Value,
@@ -148,7 +147,7 @@ struct LlmSpan {
 
 async fn llm_spans(pool: &sqlx::SqlitePool) -> Vec<LlmSpan> {
     sqlx::query(
-        "SELECT trace_id, model, epoch_id, cost_micro_usd, attributes_json FROM trace_spans \
+        "SELECT trace_id, model, cost_micro_usd, attributes_json FROM trace_spans \
          WHERE kind = 'llm_call' ORDER BY started_at, rowid",
     )
     .fetch_all(pool)
@@ -163,7 +162,6 @@ async fn llm_spans(pool: &sqlx::SqlitePool) -> Vec<LlmSpan> {
         LlmSpan {
             trace_id: row.get("trace_id"),
             model: row.get::<Option<String>, _>("model").unwrap_or_default(),
-            epoch_id: row.get::<Option<String>, _>("epoch_id").unwrap_or_default(),
             purpose: attributes["purpose"]
                 .as_str()
                 .unwrap_or_default()
@@ -361,55 +359,57 @@ fn part(breakdown: &Value, name: &str) -> f64 {
 }
 
 #[tokio::test]
-async fn two_epochs_of_one_conversation_show_the_breakdown_delta() {
+async fn two_conversations_with_an_added_skill_show_the_breakdown_delta() {
     let home = tempfile::tempdir().expect("temp home");
     let api = start(home.path(), Usage::Estimated).await;
     let pool = open_db(home.path()).await;
-    api.turn("desktop", "Say hello.").await;
+    let conv_a = api
+        .post(
+            "/api/conversations",
+            json!({ "title": "Before Skill", "source": "session" }),
+        )
+        .await;
+    let first_conv = conv_a["id"].as_str().expect("first conversation id");
+    api.turn(first_conv, "Say hello.").await;
     wait_for_turn_calls(&pool, 1).await;
     api.post(
         "/api/skills",
         json!({
             "name": "compare-probe",
-            "description": "Probe skill that grows the skill index of the next Epoch for cohort comparison",
+            "description": "Probe skill that grows the live skill index for cohort comparison",
             "instructions": "Probe.",
         }),
     )
     .await;
-    api.post("/api/sessions/desktop/reset", json!({})).await;
-    api.turn("desktop", "Say hello.").await;
+    let conv_b = api
+        .post(
+            "/api/conversations",
+            json!({ "title": "After Skill", "source": "session" }),
+        )
+        .await;
+    let second_conv = conv_b["id"].as_str().expect("second conversation id");
+    assert_ne!(second_conv, first_conv);
+    api.turn(second_conv, "Say hello.").await;
     let spans = wait_for_turn_calls(&pool, 2).await;
     let (first, second) = (&spans[0], &spans[1]);
-    assert_ne!(first.epoch_id, second.epoch_id);
-    assert_eq!(
-        api.get("/api/conversations/desktop").await["epochId"],
-        second.epoch_id.as_str()
-    );
     assert_ne!(first.trace_id, second.trace_id);
 
     let response = api
         .get(&format!(
-            "/api/metrics/compare?conversationId=desktop&purpose=chat&a.epochId={}&b.epochId={}",
-            first.epoch_id, second.epoch_id
+            "/api/metrics/compare?purpose=chat&a.conversationId={first_conv}&b.conversationId={second_conv}"
         ))
         .await;
+    assert_eq!(response["a"]["figures"]["turns"], 1, "{response}");
+    assert_eq!(response["b"]["figures"]["turns"], 1, "{response}");
     let delta = &response["delta"]["meanPromptBreakdown"];
-    for name in [
-        "skillIndex",
-        "l2Slow",
-        "l1Static",
-        "history",
-        "toolDefinitions",
-    ] {
+    for name in ["skillIndex", "l1Static", "history", "toolDefinitions"] {
         let expected = part(&second.breakdown, name) - part(&first.breakdown, name);
-        assert_close(&delta[name], expected, name);
+        assert_close(&delta[name], expected, &format!("{name} in {response}"));
     }
     assert!(delta["skillIndex"].as_f64().unwrap() > 0.0, "{response}");
-    assert!(delta["l2Slow"].as_f64().unwrap() > 0.0, "{response}");
-    assert_eq!(response["a"]["figures"]["turns"], 1);
-    assert_eq!(response["b"]["figures"]["turns"], 1);
+    assert!(delta["l1Static"].as_f64().unwrap() > 0.0, "{response}");
 
-    write_artifact("metrics_compare_epochs.json", &response);
+    write_artifact("metrics_compare_conversations.json", &response);
 }
 
 #[tokio::test]
@@ -417,7 +417,7 @@ async fn an_empty_cohort_returns_zero_counts_and_null_rates() {
     let home = tempfile::tempdir().expect("temp home");
     let api = start(home.path(), Usage::PerModel).await;
     let response = api
-        .get("/api/metrics/compare?a.model=no-such-model&b.epochId=no-such-epoch&from=2026-01-01&to=2026-01-02")
+        .get("/api/metrics/compare?a.model=no-such-model&b.botId=no-such-agent&from=2026-01-01&to=2026-01-02")
         .await;
     for side in ["a", "b"] {
         let figures = &response[side]["figures"];

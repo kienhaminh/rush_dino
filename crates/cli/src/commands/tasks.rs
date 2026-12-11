@@ -4,160 +4,266 @@ use serde_json::{json, Value};
 
 use rushdino_common::{AppError, Result};
 
-use super::{client, print_json};
+use super::{client, print_json, segment, with_query};
 
-const SELECTIONS: &[&str] = &["auto", "pinned", "adaptive"];
-const ACTIONS: &[&str] = &["start", "pause", "resume", "cancel"];
+const STATUSES: &[&str] = &["backlog", "in_progress", "review", "blocked", "done"];
+const PRIORITIES: &[&str] = &["low", "medium", "high", "urgent"];
 
 #[derive(clap::Args, Debug)]
-pub struct TasksArgs {
+pub struct TaskArgs {
     #[command(subcommand)]
-    pub action: TasksAction,
+    pub action: TaskAction,
 }
 
+/// Manage Kanban tasks on the shared Bot Board (`/board`).
 #[derive(Subcommand, Debug)]
-pub enum TasksAction {
-    /// List tasks, optionally for one project
+pub enum TaskAction {
+    /// List board tasks
     List {
+        #[arg(long, value_parser = clap::builder::PossibleValuesParser::new(STATUSES))]
+        status: Option<String>,
         #[arg(long)]
-        project: Option<String>,
+        agent: Option<String>,
+        #[arg(long)]
+        q: Option<String>,
         #[arg(long)]
         json: bool,
     },
-    /// Show a task with its phases
+    /// Get one task by id
     Get {
         id: String,
         #[arg(long)]
         json: bool,
     },
-    /// Create a draft task; start it with `rushdino task command <id> start`
+    /// Create a task on the board
     Create {
         #[arg(long)]
-        project: String,
-        #[arg(long)]
         title: String,
-        /// The user's request, in their words
         #[arg(long)]
-        request: String,
-        /// A completion criterion; repeat for each
-        #[arg(long = "criterion", required = true)]
-        criteria: Vec<String>,
-        /// Workflow (process) id to prefer for the first phase
+        description: Option<String>,
+        #[arg(long, value_parser = clap::builder::PossibleValuesParser::new(STATUSES))]
+        status: Option<String>,
+        #[arg(long, value_parser = clap::builder::PossibleValuesParser::new(PRIORITIES))]
+        priority: Option<String>,
         #[arg(long)]
-        process: Option<String>,
-        #[arg(long, default_value = "auto", value_parser = clap::builder::PossibleValuesParser::new(SELECTIONS))]
-        selection: String,
+        agent: Option<String>,
+        #[arg(long)]
+        proof: Option<String>,
+        /// Comma-separated labels
+        #[arg(long)]
+        labels: Option<String>,
         #[arg(long)]
         json: bool,
     },
-    /// Start, pause, resume or cancel a task
-    Command {
+    /// Update a task's status, assignee, priority, or details
+    Update {
         id: String,
-        #[arg(value_parser = clap::builder::PossibleValuesParser::new(ACTIONS))]
-        action: String,
+        #[arg(long)]
+        title: Option<String>,
+        #[arg(long)]
+        description: Option<String>,
+        #[arg(long, value_parser = clap::builder::PossibleValuesParser::new(STATUSES))]
+        status: Option<String>,
+        #[arg(long, value_parser = clap::builder::PossibleValuesParser::new(PRIORITIES))]
+        priority: Option<String>,
+        #[arg(long)]
+        agent: Option<String>,
+        #[arg(long)]
+        proof: Option<String>,
+        /// Comma-separated labels
+        #[arg(long)]
+        labels: Option<String>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Dispatch a board task to a bot's inbox
+    Dispatch {
+        id: String,
+        #[arg(long)]
+        agent: Option<String>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Delete a task from the board
+    Delete {
+        id: String,
         #[arg(long)]
         json: bool,
     },
 }
 
-pub async fn run(args: TasksArgs) -> Result<()> {
+pub async fn run(args: TaskArgs) -> Result<()> {
     let client = client()?;
     match args.action {
-        TasksAction::List { project, json } => {
-            let path = match project {
-                Some(project) => format!("/api/tasks?projectId={project}"),
-                None => "/api/tasks".to_owned(),
-            };
-            let data = client.get(&path).await?;
+        TaskAction::List {
+            status,
+            agent,
+            q,
+            json,
+        } => {
+            let mut query = Vec::new();
+            if let Some(status) = status {
+                query.push(("status", status));
+            }
+            if let Some(agent) = agent {
+                query.push(("agent", agent));
+            }
+            if let Some(q) = q {
+                query.push(("q", q));
+            }
+            let data = client.get(&with_query("/api/tasks", &query)).await?;
             if json {
                 return print_json(&data);
             }
-            let items = items(&data);
+            let items = data["items"].as_array().cloned().unwrap_or_default();
             if items.is_empty() {
-                println!("{} No tasks.", "i".yellow());
+                println!("{} No board tasks.", "i".yellow());
+                return Ok(());
             }
-            for task in &items {
-                print_task(task);
+            for item in &items {
+                print_task(item);
             }
         }
-        TasksAction::Get { id, json } => {
-            let task = client.get(&format!("/api/tasks/{id}")).await?;
+        TaskAction::Get { id, json } => {
+            let data = client.get(&format!("/api/tasks/{}", segment(&id))).await?;
             if json {
-                return print_json(&task);
+                return print_json(&data);
             }
-            print_task(&task);
-            println!("      {}", task["request"].as_str().unwrap_or_default());
-            for phase in task["phases"].as_array().into_iter().flatten() {
-                println!(
-                    "      phase {}: {}",
-                    phase["process"]["name"].as_str().unwrap_or("-"),
-                    phase["state"].as_str().unwrap_or("-")
-                );
-            }
+            print_task(&data);
         }
-        TasksAction::Create {
-            project,
+        TaskAction::Create {
             title,
-            request,
-            criteria,
-            process,
-            selection,
+            description,
+            status,
+            priority,
+            agent,
+            proof,
+            labels,
             json,
         } => {
-            let body = json!({
-                "commandId": uuid::Uuid::new_v4().to_string(),
-                "expectedVersion": 0,
-                "title": title,
-                "request": request,
-                "criteria": criteria,
-                "projectId": project,
-                "preferredProcessId": process,
-                "workflowSelection": selection,
-            });
-            let task = client.post("/api/tasks", body).await?;
-            if json {
-                return print_json(&task);
+            let mut body = serde_json::Map::new();
+            body.insert("title".into(), json!(title));
+            if let Some(description) = description {
+                body.insert("description".into(), json!(description));
             }
-            println!(
-                "{} created draft task {}",
-                "✔".green(),
-                task["id"].as_str().unwrap_or("-").bold()
-            );
+            if let Some(status) = status {
+                body.insert("status".into(), json!(status));
+            }
+            if let Some(priority) = priority {
+                body.insert("priority".into(), json!(priority));
+            }
+            if let Some(agent) = agent {
+                body.insert("assignedAgent".into(), json!(agent));
+            }
+            if let Some(proof) = proof {
+                body.insert("expectedProof".into(), json!(proof));
+            }
+            if let Some(labels) = labels {
+                body.insert("labels".into(), json!(parse_labels(&labels)));
+            }
+            let data = client.post("/api/tasks", Value::Object(body)).await?;
+            if json {
+                return print_json(&data);
+            }
+            print_task(&data);
         }
-        TasksAction::Command { id, action, json } => {
-            let task = client.get(&format!("/api/tasks/{id}")).await?;
-            let version = task["version"].as_u64().ok_or_else(|| {
-                AppError::Agent(format!("task {id} has no version in its response"))
-            })?;
-            let body = json!({
-                "commandId": uuid::Uuid::new_v4().to_string(),
-                "expectedVersion": version,
-                "action": action,
-            });
-            let task = client
-                .post(&format!("/api/tasks/{id}/commands"), body)
+        TaskAction::Update {
+            id,
+            title,
+            description,
+            status,
+            priority,
+            agent,
+            proof,
+            labels,
+            json,
+        } => {
+            let mut body = serde_json::Map::new();
+            if let Some(title) = title {
+                body.insert("title".into(), json!(title));
+            }
+            if let Some(description) = description {
+                body.insert("description".into(), json!(description));
+            }
+            if let Some(status) = status {
+                body.insert("status".into(), json!(status));
+            }
+            if let Some(priority) = priority {
+                body.insert("priority".into(), json!(priority));
+            }
+            if let Some(agent) = agent {
+                body.insert("assignedAgent".into(), json!(agent));
+            }
+            if let Some(proof) = proof {
+                body.insert("expectedProof".into(), json!(proof));
+            }
+            if let Some(labels) = labels {
+                body.insert("labels".into(), json!(parse_labels(&labels)));
+            }
+            if body.is_empty() {
+                return Err(AppError::Validation("no fields to update".into()));
+            }
+            let data = client
+                .patch(&format!("/api/tasks/{}", segment(&id)), Value::Object(body))
                 .await?;
             if json {
-                return print_json(&task);
+                return print_json(&data);
             }
-            print_task(&task);
+            print_task(&data);
+        }
+        TaskAction::Dispatch { id, agent, json } => {
+            let mut body = serde_json::Map::new();
+            if let Some(agent) = agent {
+                body.insert("agentId".into(), json!(agent));
+            }
+            let data = client
+                .post(
+                    &format!("/api/tasks/{}/dispatch", segment(&id)),
+                    Value::Object(body),
+                )
+                .await?;
+            if json {
+                return print_json(&data);
+            }
+            print_task(&data["task"]);
+            if let Some(msg) = data["messageId"].as_str() {
+                println!("      dispatched message {}", msg.dimmed());
+            }
+        }
+        TaskAction::Delete { id, json } => {
+            let data = client
+                .delete(&format!("/api/tasks/{}", segment(&id)))
+                .await?;
+            if json {
+                return print_json(&data);
+            }
+            println!(
+                "{} deleted task {}",
+                "✔".green(),
+                data["id"].as_str().unwrap_or(&id).bold()
+            );
         }
     }
     Ok(())
 }
 
-fn items(data: &Value) -> Vec<Value> {
-    data.as_array()
-        .or_else(|| data["items"].as_array())
-        .cloned()
-        .unwrap_or_default()
+fn parse_labels(raw: &str) -> Vec<String> {
+    raw.split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .collect()
 }
 
 fn print_task(task: &Value) {
+    let text = |key: &str| task[key].as_str().unwrap_or("-").to_owned();
+    let assignee = task["assignedAgent"].as_str().unwrap_or("unassigned");
     println!(
-        "  {} {} {}",
-        task["state"].as_str().unwrap_or("-").cyan(),
-        task["title"].as_str().unwrap_or("-").bold(),
-        task["id"].as_str().unwrap_or("-").dimmed()
+        "  {} {} [{}] @{} {}",
+        text("status").cyan(),
+        text("title").bold(),
+        text("priority"),
+        assignee,
+        text("id").dimmed()
     );
 }

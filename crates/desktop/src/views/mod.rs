@@ -1,0 +1,24 @@
+pub mod board;
+pub mod brain;
+pub mod channels;
+pub mod chat;
+pub mod composer;
+pub mod connect;
+pub mod file_window;
+pub mod inspector_box;
+pub mod links;
+pub mod metrics;
+pub mod revision_view;
+pub mod routines;
+pub mod settings;
+pub mod spaces;
+pub mod team_feed;
+pub mod telegram;
+
+pub use board::BoardView;
+pub use brain::BrainView;
+pub use channels::ChannelsView;
+pub use chat::ChatView;
+pub use connect::ServerConnectView;
+pub use settings::SettingsView;
+pub use spaces::SpacesView;

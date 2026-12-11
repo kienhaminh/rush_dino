@@ -1,15 +1,15 @@
-//! Guidance passes a comprehension test before the operator sees it (ADR 0035, #315): the
+//! Guidance passes a comprehension test before the Dreamer applies it (ADR 0035, #315): the
 //! runtime model reads the assembled Epoch prompt with the item and predicts whether it applies
 //! to an evidence episode the item was not written from and to a near-miss request where its
 //! condition does not hold. Wording that fails is rephrased at most twice, then dropped.
 //!
 //! Failure scenarios this E2E guards:
-//! - Guidance with one episode is proposed, or approved, before it can be tested;
+//! - Guidance with one episode is applied before it can be tested;
 //! - the test runs without the Epoch prompt, shows the item's own earlier wording beside it, or
 //!   shows the outcome or the user's correction in the held-out episode;
 //! - an item citing several episodes is meaning-checked or rephrased from the held-out one;
-//! - an over-triggering item that applies to its near-miss is proposed, or a rephrase of an
-//!   approved item that does so replaces it;
+//! - an over-triggering item that applies to its near-miss is applied, or a rephrase of an
+//!   active item that does so replaces it;
 //! - an item that keeps failing is rephrased more than twice, or kept;
 //! - a passing item's cases are not shown in the journal or kept for reruns;
 //! - the test's model calls are not counted toward the dream's tokens.
@@ -144,6 +144,153 @@ fn item_of(call: &Value) -> String {
     rest.split_once('"').expect("its end").0.to_owned()
 }
 
+/// Upgrade must retain full legacy episodes, immutable Observations and other checkpoints.
+/// Missing source questions must not be reconstructed from ambiguous, truncated excerpts.
+#[tokio::test]
+async fn legacy_question_episodes_survive_upgrade_without_guessing_from_excerpts() {
+    use rushdino_common::db;
+
+    let home = tempfile::tempdir().expect("home");
+    let pool = db::init_pool(&home.path().join("data.db")).await.unwrap();
+    let previous = tempfile::tempdir().unwrap();
+    let migrations =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../common/migrations_legacy");
+    for entry in std::fs::read_dir(migrations).unwrap() {
+        let path = entry.unwrap().path();
+        let name = path.file_name().unwrap().to_str().unwrap();
+        if name.ends_with(".sql") && name < "20261111160000" {
+            std::fs::copy(&path, previous.path().join(name)).unwrap();
+        }
+    }
+    sqlx::migrate::Migrator::new(previous.path())
+        .await
+        .unwrap()
+        .run(&pool)
+        .await
+        .unwrap();
+    let question = format!(
+        "Available request: Summarize in English. Preserve the literal Answer: in quotations. {} Do not translate the quoted phrases.",
+        "Keep the original detail. ".repeat(30)
+    );
+    let evidence = json!({"agentId": "researcher", "derivedFrom": ["memory:source"]});
+    let mut excerpts = Vec::new();
+    for (id, request) in [
+        (
+            "first",
+            "Available request: Summarize the meeting in English.",
+        ),
+        ("held-out", question.as_str()),
+        ("orphan", "Unavailable request: Summarize in English."),
+    ] {
+        let excerpt: String = format!("researcher asked Main: {request} Answer: secret outcome")
+            .chars()
+            .take(500)
+            .collect();
+        sqlx::query("INSERT INTO observations (id,source_id,provenance,kind,signal,content,evidence_json,created_at) VALUES (?,?,'user','question_answer','asked_user',?,?,'2026-11-10T00:00:00Z')")
+            .bind(id).bind(format!("question:{id}")).bind(&excerpt).bind(evidence.to_string())
+            .execute(&pool).await.unwrap();
+        excerpts.push(excerpt);
+        if id != "orphan" {
+            sqlx::query("INSERT INTO main_questions (id,agent_id,question,question_key,status,answer,provenance,created_at) VALUES (?,'researcher',?,?,'answered','secret outcome','user','2026-11-10T00:00:00Z')")
+                .bind(id).bind(request).bind(id).execute(&pool).await.unwrap();
+        }
+    }
+    for status in ["escalated", "unanswered"] {
+        sqlx::query("INSERT INTO main_questions (id,agent_id,question,question_key,status,created_at) VALUES (?,'researcher','Not an Observation',?,?,'2026-11-10T00:00:00Z')")
+            .bind(status).bind(status).bind(status).execute(&pool).await.unwrap();
+    }
+    sqlx::query("INSERT OR REPLACE INTO dream_checkpoints (scope,message_rowid,tool_rowid,observation_sequence,question_sequence,updated_at) VALUES ('global',0,0,0,99,'before')")
+        .execute(&pool).await.unwrap();
+    pool.close().await;
+
+    let env = DreamEnv::start(home.path(), |_| {}).await;
+    let pool = db::init_pool(&home.path().join("data.db")).await.unwrap();
+    let retained: Vec<(String, String, String, String, String, String, String)> = sqlx::query_as(
+        "SELECT source_id,provenance,kind,signal,content,evidence_json,created_at FROM observations ORDER BY sequence",
+    ).fetch_all(&pool).await.unwrap();
+    assert_eq!(
+        retained.len(),
+        3,
+        "raw log entries are not new Observations"
+    );
+    for (index, (source, provenance, kind, signal, content, encoded, created)) in
+        retained.iter().enumerate()
+    {
+        assert_eq!(provenance, "user");
+        assert_eq!(kind, "question_answer");
+        assert_eq!(signal, "asked_user");
+        assert_eq!(content, &excerpts[index]);
+        assert_eq!(created, "2026-11-10T00:00:00Z");
+        let mut kept: Value = serde_json::from_str(encoded).unwrap();
+        let episode = kept.as_object_mut().unwrap().remove("legacyQuestion");
+        if source == "question:held-out" {
+            assert_eq!(episode, Some(json!(question)));
+        } else if source == "question:orphan" {
+            assert_eq!(episode, None);
+        }
+        assert_eq!(kept, evidence, "existing evidence stays intact");
+    }
+    let checkpoints: Vec<(i64, i64, i64, i64, String)> = sqlx::query_as(
+        "SELECT singleton,message_rowid,tool_rowid,observation_sequence,updated_at FROM dream_checkpoints",
+    ).fetch_all(&pool).await.unwrap();
+    assert_eq!(checkpoints, vec![(1, 0, 0, 0, "before".into()),]);
+    for mutation in [
+        "UPDATE observations SET content='changed'",
+        "DELETE FROM observations",
+    ] {
+        assert!(
+            sqlx::query(mutation).execute(&pool).await.is_err(),
+            "{mutation}"
+        );
+    }
+    pool.close().await;
+
+    evaluate(&env);
+    model(&env, RULE, |body| {
+        let available = labels(body, 'o', "Available request");
+        let mut orphaned = labels(body, 'o', "Unavailable request");
+        orphaned.extend(available.first().cloned());
+        let mut waiting = add(RULE, json!(orphaned), near_miss(body));
+        waiting["attribute"] = json!("unrecoverable language");
+        vec![add(RULE, json!(available), near_miss(body)), waiting]
+    });
+    env.say(NEAR_MISS, "Note traduite.").await;
+    let run = env.dream().await;
+    assert_eq!(run["status"], "completed", "{run}");
+    let journal = env.journal().await;
+    let additions = changes(&journal, "add");
+    assert_eq!(additions.len(), 2, "{journal:#}");
+    assert_eq!(
+        additions
+            .iter()
+            .filter(|change| change["status"] == "waiting")
+            .count(),
+        1,
+        "{journal:#}"
+    );
+    let proposal = additions
+        .iter()
+        .find(|change| change["status"] == "applied")
+        .expect("recoverable item applied");
+    assert_eq!(proposal["detail"]["comprehension"][0]["episode"], question);
+    let tested = calls(&env, 0, "comprehend");
+    assert_eq!(
+        tested.len(),
+        2,
+        "only the recoverable episode and its near-miss"
+    );
+    let held_out = text_of(&tested[0]["messages"][1]);
+    assert!(held_out.contains(&question), "{held_out}");
+    assert!(
+        !held_out.contains("secret outcome"),
+        "outcome stays held out"
+    );
+    write_artifact(
+        "dreaming_legacy_questions.json",
+        &json!({"run": run, "journal": journal, "checkpoints": checkpoints, "comprehension": tested}),
+    );
+}
+
 #[tokio::test]
 async fn guidance_waits_for_a_second_episode_then_passes_its_comprehension_test() {
     let home = tempfile::tempdir().expect("temp home");
@@ -199,8 +346,8 @@ async fn guidance_waits_for_a_second_episode_then_passes_its_comprehension_test(
         .api()
         .call(
             Method::POST,
-            &format!("/api/dreams/journal/{id}/approve"),
-            Some(json!({})),
+            &format!("/api/dreams/journal/{id}/undo"),
+            Some(json!({"reason": "wrong"})),
         )
         .await;
     assert_eq!(status, reqwest::StatusCode::CONFLICT, "{refused}");
@@ -234,12 +381,12 @@ async fn guidance_waits_for_a_second_episode_then_passes_its_comprehension_test(
         "a held-out episode and a near-miss, before and after one rephrase"
     );
     assert_eq!(calls(&env, from, "rephrase").len(), 1);
-    let epoch_start: String = main_system.chars().take(300).collect();
+    let main_prefix: String = main_system.chars().take(300).collect();
     for call in &tested {
         let system = text_of(&call["messages"][0]);
         assert!(
-            system.starts_with(&epoch_start),
-            "the Epoch prompt: {system}"
+            system.starts_with(&main_prefix),
+            "the assembled live system prompt: {system}"
         );
         assert!(
             system.contains("## Learned guidance")
@@ -263,10 +410,9 @@ async fn guidance_waits_for_a_second_episode_then_passes_its_comprehension_test(
 
     let journal = env.journal().await;
     let [proposal] = changes(&journal, "add").try_into().expect("one add");
-    assert_eq!(proposal["status"], "proposed", "{journal:#}");
-    // Guidance for Main waits for the operator, and the journal says why.
-    assert_eq!(proposal["gate"], "approval", "{proposal}");
-    assert!(proposal["gateReason"].is_string(), "{proposal}");
+    // The Dreamer applies Guidance by itself once it passes.
+    assert_eq!(proposal["status"], "applied", "{journal:#}");
+    assert_eq!(proposal["gate"], "auto", "{proposal}");
     assert_eq!(proposal["text"], RULE, "the rephrased wording");
     assert_eq!(proposal["detail"]["rephrased"], 1, "{proposal}");
     assert_eq!(proposal["detail"]["nearMiss"], NEAR_MISS, "{proposal}");
@@ -280,21 +426,16 @@ async fn guidance_waits_for_a_second_episode_then_passes_its_comprehension_test(
     );
     assert_eq!(shown[1]["episode"], NEAR_MISS);
     let record = proposal["recordId"].as_str().expect("record");
-    let kept = env
-        .api()
-        .get(&format!("/api/dreams/records/{record}/cases"))
-        .await;
-    let kept = kept["cases"].as_array().expect("cases");
+    let kept = env.record_cases(record).await;
     assert_eq!(kept.len(), 2, "{kept:#?}");
     for (case, applies) in kept.iter().zip([true, false]) {
         assert_eq!(case["applies"], applies, "{case}");
-        assert_eq!(case["model"], "recorded", "{case}");
+        assert_eq!(case["model"], "gpt-6.2-sol", "{case}");
         assert_eq!(case["changeId"], proposal["id"], "{case}");
     }
     assert_eq!(kept[1]["episode"], NEAR_MISS);
-    assert_eq!(env.records().await[0]["text"], RULE);
-    env.approve(&proposal).await;
     let records = env.records().await;
+    assert_eq!(records[0]["text"], RULE);
     assert_eq!(records[0]["status"], "active", "{records:#?}");
     assert_eq!(records[0]["evidence"].as_array().map(Vec::len), Some(2));
 
@@ -307,21 +448,16 @@ async fn guidance_waits_for_a_second_episode_then_passes_its_comprehension_test(
     assert_eq!(rephrases.len(), 3, "{journal:#}");
     let clarified = rephrases
         .iter()
-        .find(|change| change["status"] == "proposed")
+        .find(|change| change["status"] == "applied")
         .unwrap_or_else(|| panic!("the clarified rephrase: {rephrases:#?}"));
     assert_eq!(clarified["text"], RULE, "{clarified}");
     assert_eq!(clarified["detail"]["rephrased"], 1, "{clarified}");
-    let kept_now = env
-        .api()
-        .get(&format!("/api/dreams/records/{record}/cases"))
-        .await;
+    let kept_now = env.record_cases(record).await;
     assert!(
-        kept_now["cases"]
-            .as_array()
-            .expect("cases")
+        kept_now
             .iter()
             .any(|case| case["changeId"] == clarified["id"]),
-        "{kept_now}"
+        "{kept_now:?}"
     );
     for (text, reason) in [
         ("When writing summaries, use English.", "near-miss"),
@@ -355,8 +491,8 @@ async fn guidance_waits_for_a_second_episode_then_passes_its_comprehension_test(
     let records = env.records().await;
     assert_eq!(
         (&records[0]["text"], &records[0]["version"]),
-        (&json!(RULE), &json!(1)),
-        "a failed rephrase leaves the item"
+        (&json!(RULE), &json!(2)),
+        "only the passing rephrase writes the item"
     );
     write_artifact(
         "dreaming_comprehension.json",
@@ -444,7 +580,7 @@ async fn an_item_citing_two_episodes_is_written_without_the_held_out_one() {
 
     let journal = env.journal().await;
     let [proposal] = changes(&journal, "add").try_into().expect("one add");
-    assert_eq!(proposal["status"], "proposed", "{journal:#}");
+    assert_eq!(proposal["status"], "applied", "{journal:#}");
     assert_eq!(proposal["text"], RULE, "{proposal}");
     let held_out = "summaries in English please";
     let episodes: Vec<String> = calls(&env, from, "comprehend")
@@ -493,4 +629,120 @@ async fn an_item_citing_two_episodes_is_written_without_the_held_out_one() {
         "dreaming_held_out.json",
         &json!({"journal": journal, "faithfulSources": checked}),
     );
+}
+
+#[tokio::test]
+async fn merged_and_split_guidance_require_comprehension_for_every_output() {
+    let home = tempfile::tempdir().expect("temp home");
+    let env = DreamEnv::start(home.path(), |config| config.dreaming.max_operations = 20).await;
+    evaluate(&env);
+    model(&env, RULE, |body| {
+        let records = labels(body, 'r', "guidance");
+        let stage = labels(body, 'o', "Actually, reorganize");
+        if stage.is_empty() && records.is_empty() {
+            let evidence = labels(body, 'o', "English");
+            if evidence.len() < 2 {
+                return vec![];
+            }
+            let mut first = add(RULE, json!(evidence), near_miss(body));
+            first["attribute"] = json!("summary language");
+            let mut second = first.clone();
+            second["attribute"] = json!("summary style");
+            second["issue"] = json!("summary style");
+            second["text"] = json!("When writing summaries, use English.");
+            return vec![first, second];
+        }
+        if stage.is_empty() || records.len() < 2 {
+            return vec![];
+        }
+        vec![
+            json!({"op":"merge", "records":records, "text":RULE}),
+            json!({"op":"split", "record":records[0], "parts":[
+                {"text":RULE, "near_miss":near_miss(body)},
+                {"text":"When writing summaries, use English."}
+            ]}),
+        ]
+    });
+    env.say("Summarize the meeting", "Résumé.").await;
+    env.say("Actually, write summaries in English.", "Sure.")
+        .await;
+    env.say(NEAR_MISS, "Note traduite.").await;
+    env.say("Summarize the standup", "Résumé.").await;
+    env.say("Actually, summaries in English please.", "Sure.")
+        .await;
+    env.dream().await;
+    let initial = env.journal().await;
+    let adds = changes(&initial, "add");
+    assert_eq!(
+        adds.iter().filter(|c| c["status"] == "applied").count(),
+        2,
+        "{initial:#}"
+    );
+    env.say("Actually, reorganize the guidance.", "Sure.").await;
+    let from = sent(&env);
+    env.dream().await;
+    let journal = env.journal().await;
+    for op in ["merge", "split"] {
+        let changes = changes(&journal, op);
+        assert_eq!(changes.len(), 1, "{journal:#}");
+        assert_eq!(changes[0]["status"], "dropped", "{journal:#}");
+        assert!(changes[0]["reason"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("near-miss"));
+    }
+    assert_eq!(
+        env.records()
+            .await
+            .iter()
+            .filter(|r| r["status"] == "active")
+            .count(),
+        2
+    );
+    assert_eq!(
+        calls(&env, from, "comprehend").len(),
+        2,
+        "only the split's first part can be tested"
+    );
+    model(&env, RULE, |body| {
+        let records = labels(body, 'r', "active");
+        if !labels(body, 'o', "Actually, merge").is_empty() && records.len() >= 2 {
+            return vec![
+                json!({"op":"merge", "records":records, "text":RULE, "near_miss":near_miss(body)}),
+            ];
+        }
+        if !labels(body, 'o', "Actually, split").is_empty() && !records.is_empty() {
+            return vec![json!({"op":"split", "record":records[0], "parts":[
+                {"attribute":"summary language", "text":RULE, "near_miss":near_miss(body)},
+                {"attribute":"summary style", "text":"When writing summaries, use English.", "near_miss":near_miss(body)}
+            ]})];
+        }
+        vec![]
+    });
+    env.say("Actually, merge the guidance.", "Sure.").await;
+    let from = sent(&env);
+    env.dream().await;
+    let journal = env.journal().await;
+    let merge = changes(&journal, "merge")
+        .into_iter()
+        .find(|c| c["status"] == "applied")
+        .expect("tested merge");
+    assert_eq!(calls(&env, from, "comprehend").len(), 2);
+    let cases = env.record_cases(merge["recordId"].as_str().unwrap()).await;
+    assert_eq!(cases.len(), 2);
+
+    env.say("Actually, split the guidance.", "Sure.").await;
+    let from = sent(&env);
+    env.dream().await;
+    let journal = env.journal().await;
+    let split = changes(&journal, "split")
+        .into_iter()
+        .find(|c| c["status"] == "applied")
+        .expect("tested split");
+    assert_eq!(calls(&env, from, "comprehend").len(), 4);
+    for part in split["detail"]["parts"].as_array().unwrap() {
+        let cases = env.record_cases(part.as_str().unwrap()).await;
+        assert_eq!(cases.len(), 2, "{cases:?}");
+    }
+    write_artifact("dreaming_comprehension_edits.json", &journal);
 }

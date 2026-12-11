@@ -5,12 +5,20 @@ use axum::{
     routing::{get, post},
     Json, Router,
 };
-use rushdino_common::{AppConfig, CredentialsConfig};
+use rushdino_common::{
+    config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile},
+    AppConfig, CredentialsConfig,
+};
 use serde_json::{json, Value};
 
 use crate::support::{self, signed::serve};
 
 const KEY: &str = "vck-vercel-fixture-key";
+
+async fn main_completions(Json(body): Json<Value>) -> String {
+    let chunk = json!({"choices": [{"index": 0, "delta": {"content": format!("main:{}", body["model"])}, "finish_reason": "stop"}]});
+    format!("data: {chunk}\n\ndata: [DONE]\n\n")
+}
 
 type Upstream = std::sync::Arc<std::sync::Mutex<StatusCode>>;
 
@@ -76,15 +84,32 @@ async fn gateway_profile_lists_language_models_and_chats_through_completions() {
             .with_state(status.clone()),
     )
     .await;
-    let base = serve(
-        support::build_test_app(
-            home.path(),
-            AppConfig::default(),
-            CredentialsConfig::default(),
-        )
-        .await,
+    let main_upstream = serve(
+        Router::new().merge(crate::support::responses_mock::routes(post(
+            main_completions,
+        ))),
     )
     .await;
+    let config = AppConfig {
+        profiles: vec![ProviderProfile {
+            id: "main-openai".into(),
+            name: "Main OpenAI".into(),
+            provider_kind: Provider::OpenAI,
+            auth_method: AuthMethod::OAuth,
+            base_url: Some(format!("{main_upstream}/v1")),
+        }],
+        chat_model_choice: Some(support::chat_on("main-openai", "gpt-6.1-terra")),
+        ..Default::default()
+    };
+    let mut credentials = CredentialsConfig::default();
+    credentials.profiles.insert(
+        "main-openai".into(),
+        ProfileSecrets {
+            access_token: Some("main-openai-test-key".into()),
+            ..Default::default()
+        },
+    );
+    let base = serve(support::build_test_app(home.path(), config, credentials).await).await;
     let client = reqwest::Client::new();
 
     for (auth, base_url) in [
@@ -106,7 +131,7 @@ async fn gateway_profile_lists_language_models_and_chats_through_completions() {
         .unwrap();
     let id = created["id"].as_str().unwrap();
     let models_url = format!("{base}/api/providers/{id}/models");
-    let verify_url = format!("{base}/api/providers/{id}/verify");
+    let refresh_url = format!("{models_url}?refresh=true");
 
     let (source, live) = listed(&client, &models_url).await;
     assert_eq!(source, "vercel_api");
@@ -118,7 +143,6 @@ async fn gateway_profile_lists_language_models_and_chats_through_completions() {
     assert_eq!(live[0]["is_free"], false);
     assert_eq!(live[1]["is_free"], true);
 
-    support::pick_chat_model(&client, &base, id, "alibaba/qwen-free").await;
     let reply: Value = client
         .post(format!("{base}/api/chat"))
         .json(&json!({"profile_id": id, "model": "alibaba/qwen-free", "message": "Reply with the model name"}))
@@ -133,14 +157,7 @@ async fn gateway_profile_lists_language_models_and_chats_through_completions() {
     assert_eq!(reply["content"], "completions:alibaba/qwen-free");
 
     *status.lock().unwrap() = StatusCode::SERVICE_UNAVAILABLE;
-    client
-        .get(&verify_url)
-        .send()
-        .await
-        .unwrap()
-        .error_for_status()
-        .unwrap();
-    let (source, cached) = listed(&client, &models_url).await;
+    let (source, cached) = listed(&client, &refresh_url).await;
     assert_eq!(source, "cached_catalog");
     assert_eq!(cached.len(), 2);
 

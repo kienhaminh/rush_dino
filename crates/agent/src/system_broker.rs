@@ -3,19 +3,19 @@ use std::{path::PathBuf, sync::Arc};
 use async_trait::async_trait;
 use rushdino_common::Result;
 use rushdino_security::guardrail::types::SourceTag;
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ShellExecRequest {
     pub command: String,
-    /// The directory the command may write in, and where it starts when `host_cwd` is unset.
+    /// The workspace directory, and where the command starts when `host_cwd` is unset.
     pub workspace: PathBuf,
-    /// The runtime home, whose credentials and database the command cannot touch.
+    /// The runtime home, passed for workspace resolution.
     pub runtime_home: PathBuf,
-    /// Further directories the command may write in: the folders linked to the Project the
-    /// agent works for. The server drops any that is not a project directory.
-    pub writable: Vec<PathBuf>,
+    /// The workspace is a Space folder pinned to the mission (`crate::mission_folders`).
+    pub workspace_fenced: bool,
     pub host_cwd: Option<PathBuf>,
     pub timeout_secs: u64,
     pub session_id: Option<String>,
@@ -23,19 +23,18 @@ pub struct ShellExecRequest {
     pub run_id: Option<String>,
     /// The agent the command runs for; its shell gets a caller token bound to it (ADR 0061).
     pub caller: Option<crate::caller::Caller>,
+    /// Run under the OS guard on bot shells (`crate::shell_runner::guarded_shell`). Only a
+    /// command the operator allowed to run once without it sets this to `false`.
+    pub os_guard: bool,
 }
 
-/// How a shell command of a `ShellExecRequest` starts: its resolved directory, the fence it runs
-/// in (none where the fence is unavailable) and the environment it adds.
+/// Resolved working directory for a `ShellExecRequest`, and what the server adds to its
+/// environment (for a bot's command: the network proxy that logs where it connects).
 #[derive(Debug)]
 pub struct ShellLaunch {
     pub workspace: PathBuf,
     pub cwd: PathBuf,
-    pub fence: Option<crate::seatbelt::Fence>,
     pub env: Vec<(String, String)>,
-    /// The caller token in `env`, for an agent's command; whoever runs the command holds it until
-    /// the command ends, which revokes it (ADR 0061).
-    pub caller_token: Option<crate::caller_tokens::CallerToken>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -49,14 +48,14 @@ pub struct ShellExecResult {
     pub source_tag: SourceTag,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum InputRequestKind {
     Question,
     Form,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum InputFieldType {
     Text,
@@ -77,18 +76,23 @@ pub struct InputFieldOption {
     pub value: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct InputFieldCondition {
+    /// Name of the field to watch.
     pub field: String,
+    /// The value of that field that shows this one.
     pub equals: Value,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct InputFormSection {
+    /// What fields name in `section` to sit in this group.
     pub id: String,
+    /// Heading shown above the group.
     pub title: String,
+    /// Text shown under the heading.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
 }
@@ -162,6 +166,8 @@ pub struct InputRequestPayload {
 #[serde(rename_all = "camelCase")]
 pub struct InputRequest {
     pub request_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_id: Option<String>,
     pub session_id: String,
     pub conversation_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -210,8 +216,9 @@ pub struct ImageGenerationRequest {
 }
 
 #[async_trait]
-pub trait SystemBroker: Send + Sync {
+pub trait ShellExecutor: Send + Sync {
     async fn execute_shell(&self, request: ShellExecRequest) -> Result<ShellExecResult>;
+
     /// Resolves where and how `request`'s command would start, with the same refusals, directory
     /// and fence as `execute_shell`, without running it.
     async fn prepare_shell(&self, _request: &ShellExecRequest) -> Result<ShellLaunch> {
@@ -219,43 +226,40 @@ pub trait SystemBroker: Send + Sync {
             "background processes are unavailable through this broker".to_owned(),
         ))
     }
+
+    /// Executes the exact launch prepared and authorized by the caller.
+    async fn execute_prepared_shell(
+        &self,
+        _request: ShellExecRequest,
+        _launch: ShellLaunch,
+    ) -> Result<ShellExecResult> {
+        Err(rushdino_common::AppError::Agent(
+            "prepared shell execution is unavailable through this broker".into(),
+        ))
+    }
+}
+
+#[async_trait]
+pub trait UserInputBroker: Send + Sync {
     async fn request_user_input(&self, request: InputRequest) -> Result<InputRequestResult>;
+
     async fn discard_run_decisions(&self, _run_id: &str) -> Result<()> {
         Ok(())
     }
+
     /// Withdraws input request `request_id` whose asker stopped waiting; nothing when it is no
     /// longer pending.
     async fn withdraw_user_input(&self, _request_id: &str) -> Result<()> {
         Ok(())
     }
-    /// Read a durable Workflow record through the orchestration authority.
-    ///
-    /// Cron jobs use this to inspect their referenced Workflow without depending
-    /// on the retired workflow runner.
-    async fn inspect_workflow(&self, _workflow_id: &str) -> Result<Value> {
-        Err(rushdino_common::AppError::Agent(
-            "work inspection is unavailable through this broker".to_owned(),
-        ))
-    }
-    /// Start a scheduled Workflow run through the orchestration authority.
-    async fn start_scheduled_workflow(
-        &self,
-        _workflow_id: &str,
-        _cron_run_id: &str,
-        _input: Option<&str>,
-    ) -> Result<Value> {
-        Err(rushdino_common::AppError::Agent(
-            "scheduled work is unavailable through this broker".to_owned(),
-        ))
-    }
-    /// Whether `run_id` executes under a command task, whose file access
-    /// goes through the `files` commands only.
-    async fn runs_command_task(&self, _run_id: &str) -> Result<bool> {
-        Ok(false)
-    }
+}
+
+#[async_trait]
+pub trait ImageGenerator: Send + Sync {
     async fn codex_image_available(&self) -> Result<bool> {
         Ok(false)
     }
+
     async fn generate_codex_image(&self, _request: ImageGenerationRequest) -> Result<Vec<u8>> {
         Err(rushdino_common::AppError::ProviderFailed(
             rushdino_common::provider_failure::ProviderFailure {
@@ -265,6 +269,7 @@ pub trait SystemBroker: Send + Sync {
             },
         ))
     }
+
     async fn generate_antigravity_image(
         &self,
         _request: ImageGenerationRequest,
@@ -280,4 +285,11 @@ pub trait SystemBroker: Send + Sync {
     }
 }
 
+pub trait SystemBroker: ShellExecutor + UserInputBroker + ImageGenerator {}
+
+impl<T: ShellExecutor + UserInputBroker + ImageGenerator> SystemBroker for T {}
+
+pub type SharedShellExecutor = Arc<dyn ShellExecutor>;
+pub type SharedUserInputBroker = Arc<dyn UserInputBroker>;
+pub type SharedImageGenerator = Arc<dyn ImageGenerator>;
 pub type SharedSystemBroker = Arc<dyn SystemBroker>;

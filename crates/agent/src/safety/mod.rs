@@ -1,46 +1,66 @@
-//! Kill switch and auto-pause of failing cron jobs and Agents.
+//! Update-maintenance admission, auto-pause of failing Agents, and spend budgets.
 mod auto_pause;
-pub mod guarded;
-mod kill_switch;
+mod budget;
+mod maintenance;
 
-pub(crate) use auto_pause::health_of;
 pub use auto_pause::{AutoPause, ItemHealth, ItemKind, AUTO_PAUSED_FAILURES};
-pub use kill_switch::{KillSwitch, KillSwitchState};
+pub use budget::SpendBudgetStatus;
+pub use maintenance::MaintenanceAdmission;
 
-use rushdino_common::{AppError, HaltReason};
+use std::sync::{Arc, RwLock};
 
-pub const KILL_SWITCH: &str = HaltReason::KillSwitch.as_str();
-pub const AGENT_PAUSED: &str = HaltReason::AgentPaused.as_str();
-
-pub fn halted() -> AppError {
-    AppError::Halted(
-        HaltReason::KillSwitch,
-        "autonomous work is halted".to_owned(),
-    )
-}
+use rushdino_common::{config::LimitsConfig, AppError, HaltReason};
+use sqlx::SqlitePool;
 
 pub fn agent_paused(agent: &str) -> AppError {
     AppError::Halted(HaltReason::AgentPaused, format!("agent {agent} is paused"))
 }
 
-pub fn is_halted(error: &AppError) -> bool {
-    matches!(error, AppError::Halted(HaltReason::KillSwitch, _))
-}
-
 pub struct Safety {
-    pub kill_switch: std::sync::Arc<KillSwitch>,
-    pub auto_pause: std::sync::Arc<AutoPause>,
+    pool: SqlitePool,
+    limits: RwLock<LimitsConfig>,
+    budget_cache: tokio::sync::Mutex<Option<(std::time::Instant, SpendBudgetStatus)>>,
+    pub maintenance: Arc<MaintenanceAdmission>,
+    pub auto_pause: Arc<AutoPause>,
 }
 
 impl Safety {
     pub async fn load(
-        pool: sqlx::SqlitePool,
+        pool: SqlitePool,
         failures_before_pause: u32,
     ) -> rushdino_common::Result<Self> {
+        let limits = LimitsConfig {
+            consecutive_failures_before_pause: failures_before_pause,
+            ..Default::default()
+        };
         Ok(Self {
-            kill_switch: std::sync::Arc::new(KillSwitch::load(pool.clone()).await?),
-            auto_pause: std::sync::Arc::new(AutoPause::new(pool, failures_before_pause)),
+            auto_pause: Arc::new(AutoPause::new(pool.clone(), failures_before_pause)),
+            maintenance: Arc::new(MaintenanceAdmission::default()),
+            limits: RwLock::new(limits),
+            budget_cache: tokio::sync::Mutex::new(None),
+            pool,
         })
+    }
+
+    pub fn with_limits(self, limits: LimitsConfig) -> Self {
+        self.set_limits(limits);
+        self
+    }
+
+    pub fn set_limits(&self, limits: LimitsConfig) {
+        self.auto_pause
+            .set_threshold(limits.consecutive_failures_before_pause);
+        *self.limits.write().expect("safety limits lock poisoned") = limits;
+        if let Ok(mut guard) = self.budget_cache.try_lock() {
+            *guard = None;
+        }
+    }
+
+    pub fn limits(&self) -> LimitsConfig {
+        self.limits
+            .read()
+            .expect("safety limits lock poisoned")
+            .clone()
     }
 
     /// Counts one Agent run toward its auto-pause; logs instead of failing the caller.
@@ -58,17 +78,14 @@ impl Safety {
         }
     }
 
-    /// Records a run's outcome; kill-switch aborts are not counted.
+    /// Records a run's outcome.
     pub async fn record_agent_outcome<T>(
         &self,
         agent: &str,
         run_id: &str,
         outcome: &rushdino_common::Result<T>,
     ) {
-        match outcome {
-            Err(error) if is_halted(error) => {}
-            outcome => self.record_agent(agent, run_id, outcome.is_err()).await,
-        }
+        self.record_agent(agent, run_id, outcome.is_err()).await;
     }
 }
 

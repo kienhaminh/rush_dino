@@ -1,0 +1,119 @@
+name: Windows entrypoint
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  powershell-parser:
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shell: [powershell, pwsh]
+    defaults:
+      run:
+        shell: ${{ matrix.shell }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: Parse Windows entrypoint
+        run: |
+          foreach ($file in @('scripts/windows.ps1', 'scripts/windows-wsl.ps1', 'scripts/install.ps1')) {
+            $tokens = $null
+            $errors = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD $file), [ref]$tokens, [ref]$errors)
+            if ($errors.Count) { $errors | Out-String | Write-Error; exit 1 }
+          }
+
+
+      - name: Install and replace the published release with repository authentication
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $headers = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/vnd.github+json' }
+          $release = Invoke-RestMethod -Headers $headers 'https://api.github.com/repos/kienhaminh/rush_dino/releases/latest'
+          $directory = Join-Path $env:RUNNER_TEMP 'RushDino published install/bin'
+          & ./scripts/install.ps1 -InstallDirectory $directory -NoPath
+          $binary = Join-Path $directory 'rushdino.exe'
+          $expected = ($release.assets | Where-Object { $_.name -ceq 'rushdino-windows-x86_64.exe' }).digest
+          $actual = 'sha256:' + (Get-FileHash -LiteralPath $binary -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($expected -notmatch '^sha256:[a-f0-9]{64}$' -or $actual -cne $expected) {
+            throw 'Installed binary does not match the published release digest'
+          }
+          & ./scripts/install.ps1 -InstallDirectory $directory -NoPath
+          & $binary --help
+          if ($LASTEXITCODE -ne 0) { throw 'Reinstalled binary failed startup' }
+
+  desktop:
+    runs-on: windows-2022
+    defaults:
+      run:
+        shell: bash
+        working-directory: crates/desktop
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install the pinned desktop toolchain
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: crates/desktop
+          cache-on-failure: true
+      - name: Clippy
+        run: cargo clippy --locked --all-targets -- -D warnings
+      - name: Test
+        run: cargo test --locked
+      - name: Build release app
+        run: cargo build --locked --release
+
+  dispatch-contract:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Verify PowerShell-to-Bash dispatch with isolated fixtures
+        run: |
+          command -v pwsh
+          python3 -m unittest scripts.tests.test_windows_entrypoint -v
+
+  native-runtime:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+      - name: Build native CLI
+        shell: powershell
+        run: ./scripts/windows.ps1 -Action build
+      - name: Check native target
+        id: native_check
+        run: |
+          cargo check --workspace
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo clippy -p rushdino-cli --bin rushdino -- -D warnings
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Test native common contracts
+        if: ${{ !cancelled() && steps.native_check.outcome == 'success' }}
+        run: cargo test -p rushdino-common --lib
+      - name: Test native filesystem confinement
+        if: ${{ !cancelled() && steps.native_check.outcome == 'success' }}
+        run: cargo test -p rushdino-security --lib
+      - name: Test native CLI contracts
+        if: ${{ !cancelled() && steps.native_check.outcome == 'success' }}
+        run: cargo test -p rushdino-cli --bin rushdino
+      - name: Test native server lifecycle
+        if: ${{ !cancelled() && steps.native_check.outcome == 'success' }}
+        run: cargo test -p rushdino-cli --test windows_native
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: native-windows-evidence
+          path: target/tmp/windows_native/

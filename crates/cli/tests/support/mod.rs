@@ -1,10 +1,6 @@
 //! Shared harness for CLI E2E tests: disposable runtime homes, the production
 //! server on a real listener, the real `rushdino` binary and signed HTTP.
 
-#[path = "../../../server/tests/support/fake_cli.rs"]
-pub mod fake_cli;
-pub mod process;
-
 use std::{
     path::{Path, PathBuf},
     process::Command,
@@ -15,14 +11,13 @@ use std::{
 use axum::Router;
 use rushdino_common::{
     config::{AuthMethod, Provider, ProviderProfile},
-    db, init, AppConfig, CredentialsConfig,
+    init, test_db, AppConfig, CredentialsConfig,
 };
 use rushdino_security::auth_hmac::{canonical_message, compute_hmac};
-use serde_json::{json, Value};
+use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 pub const PROVIDER_KEY: &str = "sk-canary-provider-key-8d2e";
-pub const TASK_HEADER: &str = "x-rushdino-task-token";
 
 pub struct Cli {
     pub code: i32,
@@ -31,19 +26,15 @@ pub struct Cli {
 }
 
 impl Cli {
-    pub fn envelope(&self) -> Value {
-        let lines: Vec<&str> = self.stdout.lines().filter(|l| !l.is_empty()).collect();
-        assert_eq!(lines.len(), 1, "one JSON line on stdout: {}", self.stdout);
-        serde_json::from_str(lines[0]).expect("stdout is one JSON envelope")
+    pub fn json(&self) -> Value {
+        serde_json::from_str(self.stdout.trim())
+            .unwrap_or_else(|_| panic!("expected JSON stdout, got: {}", self.stdout))
     }
 }
 
-pub fn run_cli_env(home: &Path, env: &[(&str, &str)], args: &[&str]) -> Cli {
+fn run_cli_env(home: &Path, env: &[(&str, &str)], args: &[&str]) -> Cli {
     let mut command = Command::new(env!("CARGO_BIN_EXE_rushdino"));
-    command
-        .env("RUSHDINO_HOME", home)
-        .env_remove("RUSHDINO_TASK_CHANNEL")
-        .env_remove("RUSHDINO_TASK_STATE_DIR");
+    command.env("RUSHDINO_HOME", home);
     for (key, value) in env {
         command.env(key, value);
     }
@@ -75,25 +66,21 @@ pub async fn cli(home: &Path, args: &[&str]) -> Cli {
     cli_env(home, &[], args).await
 }
 
-/// Whether mode bits stop this process from reading a folder; as root they
-/// do not, so checks of an unreadable folder cannot be set up.
-pub fn modes_restrict_reads() -> bool {
-    use std::os::unix::fs::PermissionsExt;
-    let dir = tempfile::tempdir().expect("probe dir");
-    let locked = dir.path().join("locked");
-    std::fs::create_dir(&locked).expect("probe folder");
-    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).expect("chmod");
-    let restricted = std::fs::read_dir(&locked).is_err();
-    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o700)).expect("chmod");
-    restricted
-}
-
+/// A port nothing listens on yet. Tests run in parallel and the OS can hand a just-released
+/// port out again, so a port is never returned twice in one test process.
 pub fn free_port() -> u16 {
-    std::net::TcpListener::bind("127.0.0.1:0")
-        .expect("free port")
-        .local_addr()
-        .expect("addr")
-        .port()
+    static HANDED_OUT: std::sync::Mutex<std::collections::BTreeSet<u16>> =
+        std::sync::Mutex::new(std::collections::BTreeSet::new());
+    loop {
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .expect("free port")
+            .local_addr()
+            .expect("addr")
+            .port();
+        if HANDED_OUT.lock().expect("ports").insert(port) {
+            return port;
+        }
+    }
 }
 
 pub fn write_home(home: &Path, port: u16, secret: &str, llm: Option<&str>) -> AppConfig {
@@ -102,30 +89,42 @@ pub fn write_home(home: &Path, port: u16, secret: &str, llm: Option<&str>) -> Ap
     config.host = "127.0.0.1".to_owned();
     config.port = port;
     config.data_dir = home.to_path_buf();
+    // Never pick up codex or claude signed in on this machine: tests must not reach a real model.
+    config.local_clis.discover_system_paths = false;
     config.db_path = home.join("data.db");
     if let Some(base) = llm {
         config.profiles = vec![ProviderProfile {
             id: "recorded".to_owned(),
             name: "recorded".to_owned(),
-            provider_kind: Provider::Ollama,
-            auth_method: AuthMethod::None,
-            base_url: Some(base.to_owned()),
+            provider_kind: Provider::OpenAI,
+            auth_method: AuthMethod::OAuth,
+            base_url: Some(format!(
+                "{}/v1",
+                base.trim_end_matches('/').trim_end_matches("/v1")
+            )),
         }];
         config.chat_model_choice = Some(rushdino_common::config::ChatModelChoice {
             profile_id: "recorded".to_owned(),
-            model: "recorded".to_owned(),
+            model: "gpt-6.1-terra".to_owned(),
         });
     }
     config
         .save_to_path(&home.join("config.toml"))
         .expect("save config");
-    CredentialsConfig {
+    let mut credentials = CredentialsConfig {
         api_secret: Some(secret.to_owned()),
-        openai_api_key: Some(PROVIDER_KEY.to_owned()),
         ..Default::default()
-    }
-    .save_to_path(&home.join("credentials.toml"))
-    .expect("save credentials");
+    };
+    credentials.profiles.insert(
+        "recorded".to_owned(),
+        rushdino_common::config::ProfileSecrets {
+            access_token: Some(PROVIDER_KEY.to_owned()),
+            ..Default::default()
+        },
+    );
+    credentials
+        .save_to_path(&home.join("credentials.toml"))
+        .expect("save credentials");
     config
 }
 
@@ -134,8 +133,6 @@ pub fn write_home(home: &Path, port: u16, secret: &str, llm: Option<&str>) -> Ap
 pub struct Server {
     shutdown: tokio::sync::oneshot::Sender<()>,
     join: tokio::task::JoinHandle<()>,
-    /// The server's runtime, for what only it issues (caller tokens).
-    pub state: rushdino_server::AppState,
 }
 
 impl Server {
@@ -152,7 +149,7 @@ impl Server {
 }
 
 pub async fn start_server(home: &Path, config: AppConfig) -> Server {
-    let (app, listener, state) = build_server(home, config).await;
+    let (app, listener, _state) = build_server(home, config).await;
     let (shutdown, stopped) = tokio::sync::oneshot::channel::<()>();
     let join = tokio::spawn(async move {
         axum::serve(
@@ -167,29 +164,38 @@ pub async fn start_server(home: &Path, config: AppConfig) -> Server {
         .await
         .expect("serve")
     });
-    Server {
-        shutdown,
-        join,
-        state,
-    }
+    Server { shutdown, join }
 }
 
 async fn build_server(
     home: &Path,
     config: AppConfig,
 ) -> (Router, tokio::net::TcpListener, rushdino_server::AppState) {
-    std::fs::write(
-        home.join("agents").join("software-engineer.md"),
-        "---\nname: software-engineer\ndescription: Offline agent\n---\n\nOffline agent.\n",
-    )
-    .expect("seed agent");
     let credentials = CredentialsConfig::load_from_path(&home.join("credentials.toml"))
         .expect("load credentials");
-    let pool = Arc::new(
-        db::open_and_migrate(&config.db_path)
-            .await
-            .expect("open db"),
-    );
+    let pool = Arc::new(test_db::file_pool(&config.db_path).await.expect("open db"));
+    let seed = rushdino_agent::AgentManager::with_pool(pool.clone(), home.join("agents"));
+    seed.save_bot(&rushdino_agent::AgentTemplate {
+        name: "software-engineer".to_owned(),
+        display_name: None,
+        description: "Offline agent".to_owned(),
+        system_prompt: "Offline agent.".to_owned(),
+        rules: None,
+        icon: None,
+        tools: None,
+        skills: None,
+        color: None,
+        avatar: None,
+        profile_id: None,
+        model: None,
+        model_tier: None,
+        effort: None,
+        inbox_enabled: true,
+        claim_tags: None,
+        temperament: None,
+    })
+    .await
+    .expect("seed agent");
     let port = config.port;
     let (app, state) = rushdino_server::build_app_with_state(
         Arc::new(config),
@@ -200,72 +206,19 @@ async fn build_server(
     )
     .await
     .expect("build server");
+    state
+        .start_background_workers()
+        .await
+        .expect("start background workers");
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", port))
         .await
         .expect("bind server port");
     (app, listener, state)
 }
 
-/// A production server on its own runtime; `stop` shuts that runtime down,
-/// ending its background tasks the way a process exit would.
-pub struct IsolatedServer {
-    shutdown: tokio::sync::oneshot::Sender<()>,
-    thread: std::thread::JoinHandle<()>,
-}
-
-impl IsolatedServer {
-    pub async fn stop(self) {
-        let _ = self.shutdown.send(());
-        let thread = self.thread;
-        tokio::task::spawn_blocking(move || thread.join())
-            .await
-            .expect("join")
-            .expect("server thread");
-    }
-}
-
-pub async fn start_isolated_server(home: &Path, config: AppConfig) -> IsolatedServer {
-    let home = home.to_path_buf();
-    let (ready, started) = tokio::sync::oneshot::channel::<()>();
-    let (shutdown, stopped) = tokio::sync::oneshot::channel::<()>();
-    let thread = std::thread::spawn(move || {
-        let runtime = tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(4)
-            .enable_all()
-            .build()
-            .expect("server runtime");
-        runtime.block_on(async move {
-            let (app, listener, _state) = build_server(&home, config).await;
-            let _ = ready.send(());
-            axum::serve(
-                listener,
-                app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
-            )
-            .with_graceful_shutdown(async {
-                let _ = stopped.await;
-            })
-            .await
-            .expect("serve");
-        });
-        runtime.shutdown_timeout(Duration::from_secs(2));
-    });
-    started.await.expect("server started");
-    IsolatedServer { shutdown, thread }
-}
-
-pub async fn serve(app: Router) -> String {
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
-        .await
-        .expect("bind");
-    let addr = listener.local_addr().expect("addr");
-    tokio::spawn(async move { axum::serve(listener, app).await.expect("serve") });
-    format!("http://{addr}")
-}
-
 pub struct Http {
     base: String,
     secret: Option<String>,
-    task_token: Option<String>,
     client: reqwest::Client,
 }
 
@@ -274,16 +227,7 @@ impl Http {
         Self {
             base: format!("http://127.0.0.1:{port}"),
             secret: secret.map(str::to_owned),
-            task_token: None,
             client: reqwest::Client::new(),
-        }
-    }
-
-    /// Presents a task credential instead of the operator signature.
-    pub fn task(port: u16, token: &str) -> Self {
-        Self {
-            task_token: Some(token.to_owned()),
-            ..Self::new(port, None)
         }
     }
 
@@ -314,9 +258,6 @@ impl Http {
                 format!("HMAC-SHA256 {now}.{nonce}.{signature}"),
             );
         }
-        if let Some(token) = &self.task_token {
-            request = request.header(TASK_HEADER, token);
-        }
         if let Some(body) = body {
             request = request
                 .header("content-type", "application/json")
@@ -339,99 +280,6 @@ impl Http {
         self.send("POST", path, Some(body.to_string().into_bytes()))
             .await
     }
-
-    pub async fn invoke(&self, command: &str, version: u32, arguments: Value) -> (u16, Value) {
-        self.post(
-            "/api/commands/v1/invoke",
-            &json!({
-                "protocolVersion": 1,
-                "commandId": command,
-                "contractVersion": version,
-                "requestId": uuid::Uuid::new_v4().to_string(),
-                "arguments": arguments,
-            }),
-        )
-        .await
-    }
-}
-
-/// A restart revokes every task credential; the operator renews a live
-/// task's binding through its admission receipt, found by request ID.
-pub async fn renew(operator: &Http, home: &Path, task_id: &str) -> String {
-    let db = sqlx::SqlitePool::connect(&format!("sqlite://{}", home.join("data.db").display()))
-        .await
-        .expect("open db");
-    let request: String =
-        sqlx::query_scalar("SELECT request_id FROM command_task_admissions WHERE task_id = ?")
-            .bind(task_id)
-            .fetch_one(&db)
-            .await
-            .expect("admission request");
-    db.close().await;
-    let (status, receipt) = operator
-        .get(&format!("/api/commands/v1/receipts/{request}"))
-        .await;
-    assert_eq!(status, 202, "{receipt}");
-    receipt["data"]["credential"]["token"]
-        .as_str()
-        .unwrap_or_else(|| panic!("no renewed credential: {receipt}"))
-        .to_owned()
-}
-
-pub fn stable(envelope: &Value, volatile: &[&str]) -> Value {
-    let mut envelope = envelope.clone();
-    for key in volatile {
-        envelope.as_object_mut().expect("envelope").remove(*key);
-    }
-    envelope
-}
-
-pub fn ids(items: &Value) -> Vec<String> {
-    items
-        .as_array()
-        .expect("items")
-        .iter()
-        .map(|item| item["id"].as_str().expect("id").to_owned())
-        .collect()
-}
-
-pub fn assert_error(envelope: &Value, code: &str) {
-    assert_eq!(envelope["status"], "failed", "{envelope}");
-    assert_eq!(envelope["error"]["code"], code, "{envelope}");
-    assert!(envelope["error"]["recovery"].is_string(), "{envelope}");
-    assert_eq!(envelope["protocolVersion"], 1, "{envelope}");
-}
-
-#[derive(Default)]
-pub struct Evidence {
-    pub events: Vec<Value>,
-}
-
-impl Evidence {
-    pub fn record(&mut self, case: &str, adapter: &str, detail: Value) {
-        self.events
-            .push(json!({"seq": self.events.len() + 1, "case": case, "adapter": adapter, "detail": detail}));
-    }
-
-    pub fn cli(&mut self, case: &str, args: &[&str], out: &Cli) {
-        self.record(
-            case,
-            "cli",
-            json!({"args": args, "exit": out.code, "stdout": out.stdout, "stderr": out.stderr}),
-        );
-    }
-
-    pub fn transcript(&self) -> String {
-        serde_json::to_string(&self.events).unwrap()
-    }
-}
-
-pub fn head_commit() -> String {
-    Command::new("git")
-        .args(["rev-parse", "HEAD"])
-        .output()
-        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
-        .unwrap_or_default()
 }
 
 /// Writes manifest, events, replay instruction, extra files and SHA-256 sums

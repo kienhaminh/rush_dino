@@ -124,6 +124,7 @@ pub fn catalog(base_url: Option<&str>) -> Vec<ModelInfo> {
 
 #[derive(Clone)]
 pub struct OpenCodeProvider {
+    base_url: String,
     plan: OpenCodePlan,
     routes: BTreeMap<String, OpenCodeApi>,
     default_model: String,
@@ -150,6 +151,7 @@ impl OpenCodeProvider {
         let api_key = api_key.trim().to_owned();
         let openai_base = format!("{base}/openai/v1");
         Ok(Self {
+            base_url: base.clone(),
             plan,
             completions: CompletionsProvider::new(
                 openai_base.clone(),
@@ -171,19 +173,15 @@ impl OpenCodeProvider {
         })
     }
 
-    pub fn plan(&self) -> OpenCodePlan {
-        self.plan
-    }
-
     pub fn model(&self) -> &str {
         &self.default_model
     }
 
-    /// Whether `model` is served by this profile's plan over a supported API.
-    pub fn check_model(&self, model: &str) -> std::result::Result<(), String> {
-        lookup(self.plan, &self.routes, model)
-            .map(|_| ())
-            .map_err(|error| error.to_string())
+    pub fn has_custom_endpoint(&self) -> bool {
+        !self.base_url.eq_ignore_ascii_case(DEFAULT_BASE_URL)
+            && !self
+                .base_url
+                .eq_ignore_ascii_case("https://opencode.ai/inference/go")
     }
 
     fn api_for(&self, request: &ChatRequest) -> Result<OpenCodeApi> {
@@ -200,26 +198,20 @@ impl OpenCodeProvider {
     }
 
     pub async fn stream_chat(&self, request: ChatRequest) -> Result<mpsc::Receiver<ChatChunk>> {
+        let reasoning_effort = request
+            .thinking_level
+            .as_ref()
+            .and_then(|level| level.openai_reasoning_effort())
+            .map(str::to_owned);
         match self.api_for(&request)? {
             OpenCodeApi::ChatCompletions => {
-                let reasoning_effort = request
-                    .thinking_level
-                    .as_ref()
-                    .and_then(|level| level.openai_reasoning_effort())
-                    .map(str::to_owned);
                 self.completions
-                    .stream_chat(
-                        request,
-                        CompletionsStreamOptions {
-                            reasoning_effort,
-                            ..Default::default()
-                        },
-                    )
+                    .stream_chat(request, CompletionsStreamOptions { reasoning_effort })
                     .await
             }
             OpenCodeApi::Responses => {
                 self.responses
-                    .stream_chat(request, ResponsesStreamOptions::default())
+                    .stream_chat(request, ResponsesStreamOptions { reasoning_effort })
                     .await
             }
             OpenCodeApi::Messages => self.messages.stream_chat(request).await,
@@ -245,4 +237,77 @@ fn lookup(
                 "Model '{model}' is not available on {plan} over a supported API"
             ))
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::types::ThinkingLevel;
+    use rushdino_common::models::{Message, Role};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    #[tokio::test]
+    async fn responses_stream_chat_forwards_thinking_level() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut raw = Vec::new();
+            let mut buf = [0u8; 4096];
+            loop {
+                let n = socket.read(&mut buf).await.unwrap();
+                if n == 0 {
+                    break;
+                }
+                raw.extend_from_slice(&buf[..n]);
+                let text = String::from_utf8_lossy(&raw);
+                if let Some(end) = text.find("\r\n\r\n") {
+                    let len: usize = text[..end]
+                        .lines()
+                        .find_map(|l| {
+                            l.to_ascii_lowercase()
+                                .strip_prefix("content-length:")
+                                .map(|v| v.trim().parse().unwrap())
+                        })
+                        .unwrap_or(0);
+                    if raw.len() >= end + 4 + len {
+                        break;
+                    }
+                }
+            }
+            socket
+                .write_all(b"HTTP/1.1 500 Internal Server Error\r\ncontent-length: 0\r\n\r\n")
+                .await
+                .unwrap();
+            String::from_utf8_lossy(&raw).to_string()
+        });
+
+        let provider = OpenCodeProvider::new(
+            Some(&format!("http://{addr}/inference")),
+            "gpt-5.5".into(),
+            "opencode-key".into(),
+            BTreeMap::new(),
+        )
+        .unwrap();
+        let mut rx = provider
+            .stream_chat(ChatRequest {
+                messages: vec![Message::new("u", Role::User, "hi")],
+                tools: None,
+                temperature: None,
+                max_tokens: None,
+                model: None,
+                thinking_level: Some(ThinkingLevel::High),
+                prompt_cache_key: None,
+                system_layers: None,
+                mcp_bridge: None,
+                cli_sandbox: Default::default(),
+            })
+            .await
+            .unwrap();
+        while rx.recv().await.is_some() {}
+        let raw = server.await.unwrap();
+        let body = raw.split_once("\r\n\r\n").unwrap().1;
+        let payload: serde_json::Value = serde_json::from_str(body).unwrap();
+        assert_eq!(payload["reasoning"]["effort"], "high");
+    }
 }

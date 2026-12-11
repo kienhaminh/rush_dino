@@ -19,7 +19,7 @@ const viewports = [
 ].filter((vp) => !process.env.VIEWPORTS || process.env.VIEWPORTS.split(",").includes(vp.name));
 const schemes = (process.env.SCHEMES ?? "light,dark").split(",");
 const sections = (
-  process.env.SECTIONS ?? "top,agents,workflows,playbooks,memory,learning,tokens,messaging,models,safety,start"
+  process.env.SECTIONS ?? "top,agents,memory,learning,tokens,models,safety,start"
 ).split(",");
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

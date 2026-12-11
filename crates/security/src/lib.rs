@@ -1,13 +1,20 @@
-pub mod audit;
+// cargo hakari's workspace-hack only unifies dependency features; naming it here
+// keeps Cargo's unused_dependencies lint from flagging it.
+use rushdino_workspace_hack as _;
+
 pub mod auth_hmac;
-pub mod browser_session;
+pub mod bot_env;
 pub mod confinement;
+pub mod device_auth;
 pub mod glob;
-pub mod grants;
 pub mod guardrail;
-pub mod policy;
+#[cfg(target_os = "linux")]
+pub mod landlock_guard;
+pub mod pairing;
 pub mod rate_limit;
-pub mod shell_danger;
+pub mod shell_guard;
+pub mod spotlight;
 pub mod taint;
 pub mod validation;
-pub mod workspace_fs;
+
+pub use guardrail::secret_redactor::SecretRedactor;

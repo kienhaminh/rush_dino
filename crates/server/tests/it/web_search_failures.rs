@@ -1,22 +1,22 @@
-//! `web_search` against a local Brave stand-in.
+//! `web_search` against a local TinyFish stand-in.
 //!
-//! - The tool calls the configured `brave_search_endpoint` with the stored key.
+//! - The tool calls the configured `tinyfish_search_endpoint` with the stored key.
 //! - A failed search reaches the model as `[tool_error:web_search] <kind>: ...`
 //!   with a `Next:` line: 429 is `rate_limited`, 401 `auth_failed`, 502
 //!   `unavailable`, and a missing key `not_configured`.
 //! - After `rate_limited` or `auth_failed`, or once its one call per turn is
-//!   used, `web_search` is no longer offered to the model for the rest of the
-//!   turn, and a call made anyway is refused without reaching Brave; the next
-//!   turn may call it again.
+//!   used, a further `web_search` call is refused without reaching TinyFish for
+//!   the rest of the turn; the next turn may call it again. The offered tool list
+//!   stays the same through the turn, so the provider's prompt cache holds.
 //! - A batch that is rate-limited stops sending queries, and keeps the results
 //!   it already has.
 //! - The turn still completes, and each tool span carries its `errorKind`.
 //!
 //! Failure modes this guards:
-//! - the endpoint stays hard-coded to Brave, so the configured one is never called;
+//! - the endpoint stays hard-coded to TinyFish, so the configured one is never called;
 //! - every failure reads the same, so the model cannot tell a rate limit from an outage;
 //! - the model keeps calling a rate-limited or unauthorised service within the turn;
-//! - a tool that is refused for the rest of the turn is still offered to the model;
+//! - the offered tool list changes mid-turn and breaks the provider's prompt cache;
 //! - a shut-out leaks into the next turn;
 //! - a rate-limited batch keeps sending queries, or drops the results it had;
 //! - a failed search ends the turn instead of returning to the model.
@@ -38,28 +38,32 @@ use axum::{
 };
 use serde_json::{json, Value};
 
-use crate::support::{server::write_artifact, signed::serve, tool_llm::ToolHarness};
+use crate::support::{
+    server::write_artifact,
+    signed::serve,
+    tool_llm::{outside_body, ToolHarness},
+};
 
-const KEY: &str = "brave-fixture-key";
+const KEY: &str = "tinyfish-fixture-key";
 
 #[derive(Clone, Default)]
-struct Brave {
-    /// `(query, subscription token)` of every request, in order.
+struct TinyFish {
+    /// `(query, X-API-Key)` of every request, in order.
     hits: Arc<Mutex<Vec<(String, String)>>>,
 }
 
-async fn brave(
-    State(brave): State<Brave>,
+async fn tinyfish(
+    State(tinyfish): State<TinyFish>,
     Query(params): Query<HashMap<String, String>>,
     headers: HeaderMap,
 ) -> Response {
-    let query = params.get("q").cloned().unwrap_or_default();
+    let query = params.get("query").cloned().unwrap_or_default();
     let token = headers
-        .get("x-subscription-token")
+        .get("x-api-key")
         .and_then(|value| value.to_str().ok())
         .unwrap_or_default()
         .to_owned();
-    brave.hits.lock().unwrap().push((query.clone(), token));
+    tinyfish.hits.lock().unwrap().push((query.clone(), token));
     match query.as_str() {
         "busy" => (
             StatusCode::TOO_MANY_REQUESTS,
@@ -67,39 +71,46 @@ async fn brave(
             r#"{"type":"ErrorResponse","error":{"code":"RATE_LIMITED"}}"#,
         )
             .into_response(),
-        "locked" => (StatusCode::UNAUTHORIZED, "invalid subscription token").into_response(),
+        "locked" => (StatusCode::UNAUTHORIZED, "invalid API key").into_response(),
         "down" => (StatusCode::BAD_GATEWAY, "upstream unavailable").into_response(),
-        _ => Json(json!({"web": {"results": [{
-            "title": "VN-Index closes at 1769",
-            "url": "https://example.com/vn-index",
-            "description": "The index fell 0.91%."
-        }]}}))
+        _ => Json(json!({
+            "query": query,
+            "results": [{
+                "position": 1,
+                "site_name": "example.com",
+                "title": "VN-Index closes at 1769",
+                "url": "https://example.com/vn-index",
+                "snippet": "The index fell 0.91%."
+            }],
+            "total_results": 1,
+            "page": 0
+        }))
         .into_response(),
     }
 }
 
-async fn start(home: &std::path::Path, key: Option<&str>) -> (ToolHarness, Brave) {
-    let mock = Brave::default();
+async fn start(home: &std::path::Path, key: Option<&str>) -> (ToolHarness, TinyFish) {
+    let mock = TinyFish::default();
     let url = serve(
         Router::new()
-            .route("/search", get(brave))
+            .route("/search", get(tinyfish))
             .with_state(mock.clone()),
     )
     .await;
     let h = ToolHarness::start_with_credentials(
         home,
         |config| {
-            config.brave_search_endpoint = format!("{url}/search");
+            config.tinyfish_search_endpoint = format!("{url}/search");
             config.security.allowed_external_hosts = vec!["127.0.0.1".to_owned()];
         },
-        |credentials| credentials.brave_api_key = key.map(str::to_owned),
+        |credentials| credentials.tinyfish_api_key = key.map(str::to_owned),
     )
     .await;
     (h, mock)
 }
 
-fn queries(brave: &Brave) -> Vec<String> {
-    brave
+fn queries(tinyfish: &TinyFish) -> Vec<String> {
+    tinyfish
         .hits
         .lock()
         .unwrap()
@@ -161,27 +172,37 @@ async fn search_spans(h: &ToolHarness) -> Vec<Value> {
 #[tokio::test]
 async fn web_search_calls_the_configured_endpoint() {
     let home = tempfile::tempdir().expect("temp home");
-    let (h, brave) = start(home.path(), Some(KEY)).await;
+    let (h, tinyfish) = start(home.path(), Some(KEY)).await;
 
     let results = h
         .steps(
             "desktop",
-            vec![vec![discover()], vec![search("vn-index today")]],
+            vec![
+                vec![discover()],
+                vec![search("vn-index today")],
+                vec![search("vn-index again")],
+            ],
         )
         .await;
     let result = content(&results[1]).to_owned();
     let offered = offered_from(&h, 0);
     assert!(offers_search(&offered[1]), "{offered:?}");
     assert!(
-        !offers_search(&offered[2]),
-        "one call per turn, so it is withdrawn after the call: {offered:?}"
+        offered.windows(2).all(|pair| pair[0] == pair[1]),
+        "the offered tools stay the same through the turn: {offered:?}"
     );
-    let parsed: Value = serde_json::from_str(&result).unwrap_or_default();
+    let refused = content(&results[2]);
+    assert!(
+        refused.contains("web_search has been called 1 time(s) this turn (max 1)"),
+        "one call per turn, so the second is refused: {refused}"
+    );
+    // Search results are written outside the workspace.
+    let parsed: Value = serde_json::from_str(outside_body(&result)).unwrap_or_default();
     assert_eq!(
         parsed["results"][0]["title"], "VN-Index closes at 1769",
         "{result}"
     );
-    let hits = brave.hits.lock().unwrap().clone();
+    let hits = tinyfish.hits.lock().unwrap().clone();
     assert_eq!(hits, vec![("vn-index today".to_owned(), KEY.to_owned())]);
 
     write_artifact(
@@ -193,7 +214,7 @@ async fn web_search_calls_the_configured_endpoint() {
 #[tokio::test]
 async fn a_rate_limited_search_shuts_web_search_out_for_the_turn() {
     let home = tempfile::tempdir().expect("temp home");
-    let (h, brave) = start(home.path(), Some(KEY)).await;
+    let (h, tinyfish) = start(home.path(), Some(KEY)).await;
 
     let results = h
         .steps(
@@ -208,8 +229,8 @@ async fn a_rate_limited_search_shuts_web_search_out_for_the_turn() {
     let offered = offered_from(&h, 0);
     assert!(offers_search(&offered[1]), "{offered:?}");
     assert!(
-        offered[2..].iter().all(|tools| !offers_search(tools)),
-        "withdrawn once rate-limited: {offered:?}"
+        offered.windows(2).all(|pair| pair[0] == pair[1]),
+        "the offered tools stay the same through the turn: {offered:?}"
     );
     assert_eq!(results.len(), 3, "{results:?}");
     let limited = content(&results[1]);
@@ -227,9 +248,9 @@ async fn a_rate_limited_search_shuts_web_search_out_for_the_turn() {
         "{refused}"
     );
     assert_eq!(
-        queries(&brave),
+        queries(&tinyfish),
         ["busy"],
-        "the refused call never reaches Brave"
+        "the refused call never reaches TinyFish"
     );
 
     // Spans are written asynchronously.
@@ -246,14 +267,14 @@ async fn a_rate_limited_search_shuts_web_search_out_for_the_turn() {
 
     write_artifact(
         "web_search_rate_limited.json",
-        &json!({"results": results, "brave": queries(&brave), "spans": spans}),
+        &json!({"results": results, "tinyfish": queries(&tinyfish), "spans": spans}),
     );
 }
 
 #[tokio::test]
 async fn each_failure_reaches_the_model_with_its_kind() {
     let home = tempfile::tempdir().expect("temp home");
-    let (h, brave) = start(home.path(), Some(KEY)).await;
+    let (h, tinyfish) = start(home.path(), Some(KEY)).await;
 
     let locked = h
         .steps(
@@ -301,7 +322,7 @@ async fn each_failure_reaches_the_model_with_its_kind() {
             json!({"queries": ["vn-index", "busy", "never sent"]}),
         )
         .await;
-    let parsed: Value = serde_json::from_str(&batch).unwrap_or_default();
+    let parsed: Value = serde_json::from_str(outside_body(&batch)).unwrap_or_default();
     let searches = parsed["searches"].as_array().cloned().unwrap_or_default();
     assert_eq!(searches.len(), 2, "{batch}");
     assert_eq!(
@@ -316,7 +337,7 @@ async fn each_failure_reaches_the_model_with_its_kind() {
         "{batch}"
     );
     assert_eq!(
-        queries(&brave),
+        queries(&tinyfish),
         ["locked", "down", "vn-index", "busy"],
         "a rate-limited batch stops sending queries"
     );
@@ -324,21 +345,21 @@ async fn each_failure_reaches_the_model_with_its_kind() {
     write_artifact(
         "web_search_failure_kinds.json",
         &json!({"authFailed": locked, "unavailable": down, "batch": parsed,
-                "brave": queries(&brave)}),
+                "tinyfish": queries(&tinyfish)}),
     );
 }
 
 #[tokio::test]
 async fn a_missing_key_is_not_configured() {
     let home = tempfile::tempdir().expect("temp home");
-    let (h, brave) = start(home.path(), None).await;
+    let (h, tinyfish) = start(home.path(), None).await;
 
     let result = h
         .tool("desktop", "web_search", json!({"query": "vn-index"}))
         .await;
     assert!(
         result.starts_with(
-            "[tool_error:web_search] not_configured: no Brave Search API key is configured"
+            "[tool_error:web_search] not_configured: no TinyFish API key is configured"
         ),
         "{result}"
     );
@@ -346,7 +367,7 @@ async fn a_missing_key_is_not_configured() {
         result.contains("\nNext: The tool is not set up"),
         "{result}"
     );
-    assert!(queries(&brave).is_empty());
+    assert!(queries(&tinyfish).is_empty());
 
     write_artifact("web_search_not_configured.json", &json!({"result": result}));
 }

@@ -8,11 +8,10 @@ use serde_json::json;
 
 use rushdino_common::Result;
 
-use super::{references_sensitive_file, ToolExecutionContext};
+use crate::shell_runner::references_sensitive_file;
 use crate::{
-    system_broker::{
-        InputRequest, InputRequestResult, ShellExecRequest, ShellExecResult, SystemBroker,
-    },
+    runtime_context::ToolExecutionContext,
+    system_broker::{ShellExecRequest, ShellExecResult, ShellExecutor, ShellLaunch},
     tool_registry::Tool,
 };
 
@@ -22,7 +21,7 @@ struct MockBroker {
 }
 
 #[async_trait]
-impl SystemBroker for MockBroker {
+impl ShellExecutor for MockBroker {
     async fn execute_shell(&self, request: ShellExecRequest) -> Result<ShellExecResult> {
         *self
             .last_request
@@ -37,42 +36,52 @@ impl SystemBroker for MockBroker {
         })
     }
 
-    async fn request_user_input(&self, _request: InputRequest) -> Result<InputRequestResult> {
-        Ok(InputRequestResult::cancelled())
+    async fn prepare_shell(&self, request: &ShellExecRequest) -> Result<ShellLaunch> {
+        Ok(ShellLaunch {
+            workspace: request.workspace.clone(),
+            cwd: PathBuf::from("/tmp/host"),
+            env: Vec::new(),
+        })
+    }
+
+    async fn execute_prepared_shell(
+        &self,
+        request: ShellExecRequest,
+        _: ShellLaunch,
+    ) -> Result<ShellExecResult> {
+        self.execute_shell(request).await
     }
 }
 
 #[tokio::test]
 async fn shell_exec_forwards_request_to_broker() {
     let broker = Arc::new(MockBroker::default());
-    let library = Arc::new(crate::library::Library::new(
-        sqlx::SqlitePool::connect_lazy("sqlite::memory:").expect("lazy pool"),
-        PathBuf::from("/tmp/home"),
-        None,
-    ));
-    let tool = super::ShellExecTool::new(30, broker.clone(), PathBuf::from("/tmp/home"), library);
+    let tool = super::ShellExecTool::new(30, broker.clone(), PathBuf::from("/tmp/home"));
 
-    let output = super::with_tool_execution_context(
-        ToolExecutionContext {
-            actor_id: "main".to_owned(),
-            session_id: Some("session-1".to_owned()),
-            conversation_id: Some("conv-1".to_owned()),
-            run_id: Some("run-1".to_owned()),
-            delegation_depth: 0,
-            turn: crate::caller::Turn::Agent,
-            workspace_override: None,
-            root_run_id: None,
-            root_chat: None,
-            parent_context: None,
-            ws_event_tx: None,
-        },
-        tool.execute(json!({
-            "command": "pwd",
-            "cwd": "/tmp/example"
-        })),
-    )
-    .await
-    .expect("tool should succeed");
+    let context = ToolExecutionContext {
+        actor_id: "main".to_owned(),
+        session_id: Some("session-1".to_owned()),
+        conversation_id: Some("conv-1".to_owned()),
+        run_id: Some("run-1".to_owned()),
+        delegation_depth: 0,
+        turn: crate::caller::Turn::Agent,
+        workspace_override: None,
+        workspace_fenced: false,
+        root_run_id: None,
+        root_chat: None,
+        parent_context: None,
+        ..Default::default()
+    };
+    let output = tool
+        .execute_with_context(
+            &context,
+            json!({
+                "command": "pwd",
+                "cwd": "/tmp/example"
+            }),
+        )
+        .await
+        .expect("tool should succeed");
 
     let request = broker
         .last_request
@@ -87,18 +96,23 @@ async fn shell_exec_forwards_request_to_broker() {
     assert_eq!(request.conversation_id.as_deref(), Some("conv-1"));
     assert_eq!(request.run_id.as_deref(), Some("run-1"));
     assert!(output.contains("cwd: /tmp/host"));
+
+    let refused = tool
+        .execute_with_context(&context, json!({"command":"cat credentials.toml"}))
+        .await
+        .unwrap_err();
+    assert_eq!(refused.error_code(), "credential_file_forbidden");
+    assert!(tool
+        .execute(json!({"command":"cat credentials.toml"}))
+        .await
+        .is_err());
 }
 
 #[tokio::test]
 async fn shell_exec_accepts_bounded_long_checks_and_rejects_invalid_deadlines_before_launch() {
     let broker = Arc::new(MockBroker::default());
-    let library = Arc::new(crate::library::Library::new(
-        sqlx::SqlitePool::connect_lazy("sqlite::memory:").expect("lazy pool"),
-        PathBuf::from("/tmp/home"),
-        None,
-    ));
-    let tool = super::ShellExecTool::new(30, broker.clone(), PathBuf::from("/tmp/home"), library);
-    tool.execute(json!({"command":"cargo test --workspace", "timeoutSeconds":900}))
+    let tool = super::ShellExecTool::new(30, broker.clone(), PathBuf::from("/tmp/home"));
+    tool.execute(json!({"command":"cargo test --workspace", "timeout_seconds":900}))
         .await
         .expect("long check admitted");
     assert_eq!(
@@ -133,24 +147,55 @@ async fn shell_exec_accepts_bounded_long_checks_and_rejects_invalid_deadlines_be
 #[tokio::test]
 async fn a_backgrounded_command_is_refused_with_a_hint_and_never_runs() {
     let broker = Arc::new(MockBroker::default());
-    let library = Arc::new(crate::library::Library::new(
-        sqlx::SqlitePool::connect_lazy("sqlite::memory:").expect("lazy pool"),
-        PathBuf::from("/tmp/home"),
-        None,
-    ));
-    let tool = super::ShellExecTool::new(30, broker.clone(), PathBuf::from("/tmp/home"), library);
+    let tool = super::ShellExecTool::new(30, broker.clone(), PathBuf::from("/tmp/home"));
     for command in ["npm run dev &", "nohup python -m http.server"] {
         let error = tool
             .execute(json!({ "command": command }))
             .await
             .expect_err("backgrounded command admitted")
             .to_string();
-        assert!(error.contains("rushdino process start"), "{error}");
+        assert!(error.contains("background_process"), "{error}");
         assert!(broker.last_request.lock().unwrap().is_none());
     }
     tool.execute(json!({"command": "cargo build && cargo test"}))
         .await
         .expect("a chained command runs");
+}
+
+#[tokio::test]
+async fn shell_timeout_suggests_background_process() {
+    struct TimeoutBroker;
+    #[async_trait]
+    impl ShellExecutor for TimeoutBroker {
+        async fn execute_shell(&self, _request: ShellExecRequest) -> Result<ShellExecResult> {
+            Err(rushdino_common::AppError::Agent(
+                "shell_exec timed out".to_owned(),
+            ))
+        }
+        async fn prepare_shell(&self, request: &ShellExecRequest) -> Result<ShellLaunch> {
+            Ok(ShellLaunch {
+                workspace: request.workspace.clone(),
+                cwd: PathBuf::from("/tmp"),
+                env: Vec::new(),
+            })
+        }
+        async fn execute_prepared_shell(
+            &self,
+            request: ShellExecRequest,
+            _: ShellLaunch,
+        ) -> Result<ShellExecResult> {
+            self.execute_shell(request).await
+        }
+    }
+
+    let tool = super::ShellExecTool::new(1, Arc::new(TimeoutBroker), PathBuf::from("/tmp/home"));
+    let err = tool
+        .execute(json!({ "command": "sleep 10" }))
+        .await
+        .expect_err("timed out shell should return error")
+        .to_string();
+    assert!(err.contains("timed out"), "{err}");
+    assert!(err.contains("background_process"), "{err}");
 }
 
 #[test]
@@ -173,49 +218,24 @@ fn env_files_are_sensitive_but_environ_is_not() {
     }
 }
 
-#[tokio::test]
-async fn workspace_only_closes_the_project_folders_to_shell_writes() {
-    let home = tempfile::tempdir().unwrap();
-    let pool = rushdino_common::db::init_pool(&home.path().join("test.db"))
-        .await
-        .unwrap();
-    rushdino_common::db::run_migrations(&pool).await.unwrap();
-    sqlx::query(
-        "INSERT INTO projects(id,name,created_at,updated_at) VALUES('shop','shop','now','now')",
-    )
-    .execute(&pool)
-    .await
-    .unwrap();
-    sqlx::query(
-        "INSERT INTO project_folders(id,project_id,path,name,created_at) \
-         VALUES('folder','shop','/work/shop','shop','now')",
-    )
-    .execute(&pool)
-    .await
-    .unwrap();
-    let broker = Arc::new(MockBroker::default());
-    let library = Arc::new(crate::library::Library::new(
-        pool,
-        home.path().to_path_buf(),
-        None,
-    ));
-    let tool = super::ShellExecTool::new(30, broker.clone(), home.path().to_path_buf(), library);
-    let writable =
-        |broker: &MockBroker| broker.last_request.lock().unwrap().take().unwrap().writable;
-    let project = || Some(crate::project_scope::ProjectScope::Project("shop".into()));
-
-    crate::project_scope::within(project(), tool.execute(json!({"command":"true"})))
-        .await
-        .unwrap();
-    assert_eq!(writable(&broker), vec![PathBuf::from("/work/shop")]);
-
-    crate::project_scope::within(
-        project(),
-        super::workspace_only(tool.execute(json!({"command":"true"}))),
-    )
-    .await
-    .unwrap();
-    assert!(writable(&broker).is_empty());
+#[test]
+fn env_templates_are_not_sensitive_but_a_real_env_file_beside_one_is() {
+    for command in [
+        "cat .env.example",
+        "cat web/.env.sample | grep API",
+        "diff .env.template .env.example",
+        "git diff -- '.env.example'",
+    ] {
+        assert!(!references_sensitive_file(command), "{command}");
+    }
+    for command in [
+        "cp .env.example .env",
+        "cat .env.example .env.local",
+        "cat .env.example.local",
+        "cat .env.examples",
+    ] {
+        assert!(references_sensitive_file(command), "{command}");
+    }
 }
 
 #[test]
@@ -232,4 +252,234 @@ fn long_output_keeps_its_head_and_tail_and_says_what_was_cut() {
     let vietnamese = "đ".repeat(3_000);
     let clipped = super::clip_output(&vietnamese, 1_000);
     assert!(clipped.starts_with(&"đ".repeat(500)));
+}
+
+mod lifting_the_guard {
+    use std::{
+        collections::VecDeque,
+        path::PathBuf,
+        sync::{Arc, Mutex},
+    };
+
+    use async_trait::async_trait;
+    use serde_json::json;
+
+    use rushdino_common::Result;
+
+    use crate::{
+        caller::Turn,
+        runtime_context::ToolExecutionContext,
+        shell_runner::NESTED_SANDBOX,
+        system_broker::{
+            InputRequest, InputRequestResult, ShellExecRequest, ShellExecResult, ShellExecutor,
+            ShellLaunch, UserInputBroker,
+        },
+        tool_registry::Tool,
+    };
+
+    /// A shell where a command's own sandbox fails under the OS guard and works without it.
+    #[derive(Default)]
+    struct NestedShell {
+        runs: Mutex<Vec<ShellExecRequest>>,
+    }
+
+    #[async_trait]
+    impl ShellExecutor for NestedShell {
+        async fn execute_shell(&self, request: ShellExecRequest) -> Result<ShellExecResult> {
+            let nested = request.os_guard && request.command.contains("swift build");
+            self.runs.lock().unwrap().push(request);
+            Ok(ShellExecResult {
+                exit_status: if nested {
+                    "exit status: 1"
+                } else {
+                    "exit status: 0"
+                }
+                .to_owned(),
+                stdout: if nested { "" } else { "Build complete!" }.to_owned(),
+                stderr: if nested {
+                    format!("{NESTED_SANDBOX}\n")
+                } else {
+                    String::new()
+                },
+                cwd: PathBuf::from("/tmp/host"),
+                source_tag: rushdino_security::guardrail::types::SourceTag::LocalFile,
+            })
+        }
+
+        async fn prepare_shell(&self, request: &ShellExecRequest) -> Result<ShellLaunch> {
+            Ok(ShellLaunch {
+                workspace: request.workspace.clone(),
+                cwd: PathBuf::from("/tmp/host"),
+                env: Vec::new(),
+            })
+        }
+
+        async fn execute_prepared_shell(
+            &self,
+            request: ShellExecRequest,
+            _: ShellLaunch,
+        ) -> Result<ShellExecResult> {
+            self.execute_shell(request).await
+        }
+    }
+
+    /// The operator's answers in order (`None` closes the card unanswered), and what they saw.
+    struct Operator {
+        answers: Mutex<VecDeque<Option<&'static str>>>,
+        asked: Mutex<Vec<InputRequest>>,
+    }
+
+    impl Operator {
+        fn answering(answers: &[Option<&'static str>]) -> Arc<Self> {
+            Arc::new(Self {
+                answers: Mutex::new(answers.iter().copied().collect()),
+                asked: Mutex::default(),
+            })
+        }
+    }
+
+    #[async_trait]
+    impl UserInputBroker for Operator {
+        async fn request_user_input(&self, request: InputRequest) -> Result<InputRequestResult> {
+            self.asked.lock().unwrap().push(request);
+            Ok(match self.answers.lock().unwrap().pop_front().flatten() {
+                Some(answer) => InputRequestResult::submitted(json!({ "answer": answer })),
+                None => InputRequestResult::cancelled(),
+            })
+        }
+    }
+
+    fn chat_turn() -> ToolExecutionContext {
+        ToolExecutionContext {
+            actor_id: "builder".to_owned(),
+            session_id: Some("session-1".to_owned()),
+            conversation_id: Some("desktop".to_owned()),
+            run_id: Some("run-1".to_owned()),
+            turn: Turn::Agent,
+            ..Default::default()
+        }
+    }
+
+    fn tool(shell: &Arc<NestedShell>, operator: &Arc<Operator>) -> super::super::ShellExecTool {
+        super::super::ShellExecTool::new(30, shell.clone(), PathBuf::from("/tmp/home"))
+            .with_operator(operator.clone())
+    }
+
+    fn guards(shell: &NestedShell) -> Vec<bool> {
+        shell
+            .runs
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|run| run.os_guard)
+            .collect()
+    }
+
+    // Failure cases: the command reruns without the guard on its own, reruns a different
+    // command, or the operator cannot see what would run.
+    #[tokio::test]
+    async fn a_command_whose_own_sandbox_failed_reruns_unguarded_once_when_the_operator_allows() {
+        let shell = Arc::new(NestedShell::default());
+        let operator = Operator::answering(&[Some("once")]);
+        let output = tool(&shell, &operator)
+            .execute_with_context(&chat_turn(), json!({ "command": "swift build -c release" }))
+            .await
+            .expect("bash runs");
+
+        assert_eq!(guards(&shell), [true, false]);
+        assert!(shell
+            .runs
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|run| run.command == "swift build -c release"));
+        assert!(output.contains("Build complete!"), "{output}");
+        assert!(
+            output.contains("the operator allowed this one command"),
+            "{output}"
+        );
+
+        let asked = operator.asked.lock().unwrap().clone();
+        assert_eq!(asked.len(), 1);
+        let spec = &asked[0].payload.spec;
+        assert!(spec.title.contains("builder"), "{}", spec.title);
+        let description = spec.description.as_deref().unwrap_or_default();
+        assert!(
+            description.contains("swift build -c release"),
+            "{description}"
+        );
+        assert!(description.contains("credentials"), "{description}");
+        assert_eq!(asked[0].conversation_id, "desktop");
+        assert_eq!(asked[0].run_id.as_deref(), Some("run-1"));
+
+        // The next command runs under the guard again.
+        tool(&shell, &operator)
+            .execute_with_context(&chat_turn(), json!({ "command": "ls" }))
+            .await
+            .unwrap();
+        assert_eq!(guards(&shell), [true, false, true]);
+    }
+
+    // Failure case: a refusal, or a card closed unanswered, still runs the command unguarded.
+    #[tokio::test]
+    async fn a_refusal_or_no_answer_keeps_the_guard_and_says_so() {
+        for answer in [Some("deny"), None] {
+            let shell = Arc::new(NestedShell::default());
+            let operator = Operator::answering(&[answer]);
+            let output = tool(&shell, &operator)
+                .execute_with_context(&chat_turn(), json!({ "command": "swift build" }))
+                .await
+                .expect("bash answers");
+            assert_eq!(guards(&shell), [true], "{answer:?}");
+            assert_eq!(operator.asked.lock().unwrap().len(), 1);
+            assert!(output.contains(NESTED_SANDBOX), "{output}");
+            assert!(output.contains("--disable-sandbox"), "{output}");
+            assert!(output.contains("did not allow"), "{output}");
+        }
+    }
+
+    // Failure cases: a turn nobody can answer for, an outside chat, a background session or a
+    // command too long to show whole asks the operator or runs unguarded; an ordinary command
+    // asks at all.
+    #[tokio::test]
+    async fn only_a_chat_turn_with_a_command_shown_whole_asks() {
+        let no_chat = ToolExecutionContext {
+            run_id: None,
+            ..chat_turn()
+        };
+        let channel = ToolExecutionContext {
+            conversation_id: Some("channel-shop".to_owned()),
+            ..chat_turn()
+        };
+        let background = ToolExecutionContext {
+            turn: Turn::Background,
+            ..chat_turn()
+        };
+        let long = format!("swift build {}", "-Xswiftc -v ".repeat(400));
+        for (context, command, why) in [
+            (&no_chat, "swift build", "no chat"),
+            (&channel, "swift build", "outside chat"),
+            (&background, "swift build", "background session"),
+            (&chat_turn(), long.as_str(), "too long"),
+        ] {
+            let shell = Arc::new(NestedShell::default());
+            let operator = Operator::answering(&[Some("once")]);
+            let output = tool(&shell, &operator)
+                .execute_with_context(context, json!({ "command": command }))
+                .await
+                .expect("bash answers");
+            assert_eq!(guards(&shell), [true], "{why}");
+            assert!(operator.asked.lock().unwrap().is_empty(), "{why}");
+            assert!(output.contains(why), "{why}: {output}");
+        }
+
+        let shell = Arc::new(NestedShell::default());
+        let operator = Operator::answering(&[Some("once")]);
+        tool(&shell, &operator)
+            .execute_with_context(&chat_turn(), json!({ "command": "cargo test" }))
+            .await
+            .unwrap();
+        assert_eq!(guards(&shell), [true]);
+        assert!(operator.asked.lock().unwrap().is_empty());
+    }
 }

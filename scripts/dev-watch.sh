@@ -1,13 +1,8 @@
 #!/usr/bin/env bash
-# The default launcher owns Vite/HMR and watches only backend build inputs.
+# Live-dev watcher for the server and the GPUI desktop app (`--desktop` is accepted for older habits).
 set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-if [[ "${1:-}" == "--macos" ]]; then
+if [[ "${1:-}" == "--desktop" ]]; then
   shift
-  exec "$ROOT_DIR/scripts/dev-watch-macos.sh" "$@"
 fi
-if [[ $# -gt 0 ]]; then
-  echo "usage: $0 [--macos]" >&2
-  exit 2
-fi
-exec "$ROOT_DIR/scripts/build-and-run.sh"
+exec "$ROOT_DIR/scripts/dev-server-desktop.sh" "$@"

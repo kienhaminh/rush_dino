@@ -10,7 +10,10 @@ use std::{
 };
 
 use axum::{extract::State, routing::post, Json, Router};
-use rushdino_common::config::{AuthMethod, Provider, ProviderProfile};
+use rushdino_common::{
+    config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile},
+    AppConfig, CredentialsConfig,
+};
 use serde_json::{json, Value};
 
 type Captured = Arc<Mutex<Vec<Value>>>;
@@ -33,9 +36,9 @@ fn profile(id: &str, base_url: &str) -> ProviderProfile {
     ProviderProfile {
         id: id.to_owned(),
         name: id.to_owned(),
-        provider_kind: Provider::Ollama,
-        auth_method: AuthMethod::None,
-        base_url: Some(base_url.to_owned()),
+        provider_kind: Provider::OpenAI,
+        auth_method: AuthMethod::OAuth,
+        base_url: Some(format!("{base_url}/v1")),
     }
 }
 
@@ -66,7 +69,11 @@ fn user_texts(request: &Value) -> Vec<String> {
         .expect("messages")
         .iter()
         .filter(|m| m["role"] == "user" && !support::is_runtime_context(m))
-        .filter_map(|m| m["content"].as_str().map(str::to_owned))
+        .filter_map(|m| {
+            m["content"]
+                .as_str()
+                .map(|content| support::tool_llm::strip_sent_header(content).to_owned())
+        })
         .collect()
 }
 
@@ -86,16 +93,35 @@ async fn run(home: &Path) -> Value {
     let captured: Captured = Arc::default();
     let mock = serve(
         Router::new()
-            .route("/v1/chat/completions", post(mock_completions))
+            .merge(support::responses_mock::routes(post(mock_completions)))
             .with_state(captured.clone()),
     )
     .await;
-    let app = support::create_test_app(
-        home,
-        vec![profile("model-a", &mock), profile("model-b", &mock)],
-        "model-a",
-    )
-    .await;
+    rushdino_common::init::ensure_rushdino_dir_at(home).expect("create test home");
+    let mut config = AppConfig::load_from_path(&home.join("config.toml")).expect("load config");
+    config.profiles = vec![
+        ProviderProfile {
+            id: "main-openai".into(),
+            name: "Main OpenAI".into(),
+            provider_kind: Provider::OpenAI,
+            auth_method: AuthMethod::OAuth,
+            base_url: Some(format!("{mock}/v1")),
+        },
+        profile("model-a", &mock),
+        profile("model-b", &mock),
+    ];
+    config.chat_model_choice = Some(support::chat_on("main-openai", "gpt-6.1-terra"));
+    let mut credentials = CredentialsConfig::default();
+    for id in ["main-openai", "model-a", "model-b"] {
+        credentials.profiles.insert(
+            id.into(),
+            ProfileSecrets {
+                access_token: Some("main-openai-test-key".into()),
+                ..Default::default()
+            },
+        );
+    }
+    let app = support::build_test_app(home, config, credentials).await;
     let base = serve(app).await;
     let client = reqwest::Client::new();
 

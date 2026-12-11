@@ -33,7 +33,7 @@ pub struct InputRequestList {
 /// `GET /api/input-requests`: the questions waiting for the user, across conversations.
 pub async fn list_input_requests(State(state): State<AppState>) -> Json<InputRequestList> {
     Json(InputRequestList {
-        items: state.input_gate.list_pending().await,
+        items: state.input_gate.list_pending(),
     })
 }
 
@@ -59,10 +59,7 @@ pub async fn resolve_input_request(
         }
     };
 
-    let request = state
-        .input_gate
-        .resolve(&request_id, result.clone())
-        .await?;
+    let request = state.input_gate.resolve(&request_id, result.clone())?;
 
     let _ = state
         .runtime_logs

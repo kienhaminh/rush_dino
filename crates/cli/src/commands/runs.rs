@@ -1,10 +1,13 @@
+use std::time::Duration;
+
 use clap::Subcommand;
 use colored::Colorize;
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 
 use rushdino_common::Result;
 
-use super::{client, print_json};
+use super::{client, print_json, segment, with_query};
+use crate::journal::{self, Recorded};
 
 const STATES: &[&str] = &[
     "queued",
@@ -17,6 +20,8 @@ const STATES: &[&str] = &[
     "aborted",
 ];
 
+const WAIT_UNTIL: &[&str] = &["actionable", "terminal"];
+
 #[derive(clap::Args, Debug)]
 pub struct RunsArgs {
     #[command(subcommand)]
@@ -25,48 +30,51 @@ pub struct RunsArgs {
 
 #[derive(Subcommand, Debug)]
 pub enum RunsAction {
+    /// Start a run on the running server
+    Start {
+        #[arg(long)]
+        message: String,
+        #[arg(long)]
+        conversation_id: Option<String>,
+        #[arg(long)]
+        session_id: Option<String>,
+        #[arg(long = "profile-id", alias = "profile")]
+        profile_id: Option<String>,
+        #[arg(long)]
+        model: Option<String>,
+        #[arg(long)]
+        thinking_mode: Option<String>,
+        /// Skill names to attach, repeatable or comma-separated
+        #[arg(long = "skill", alias = "skills", value_delimiter = ',')]
+        skills: Vec<String>,
+        /// Durable idempotency key for safe retry on uncertain transport
+        #[arg(long)]
+        request_id: Option<String>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Get one run with its events
+    Get {
+        id: String,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Wait for a run to reach an actionable or terminal state
+    Wait {
+        id: String,
+        #[arg(long, default_value = "actionable", value_parser = clap::builder::PossibleValuesParser::new(WAIT_UNTIL))]
+        until: String,
+        #[arg(long, default_value_t = 25_000)]
+        timeout_ms: u64,
+        #[arg(long)]
+        json: bool,
+    },
     /// List recent runs
     List {
         #[arg(long, value_parser = clap::builder::PossibleValuesParser::new(STATES))]
         state: Option<String>,
         #[arg(long, default_value_t = 20)]
         limit: u32,
-        #[arg(long)]
-        json: bool,
-    },
-    /// Show a run and its latest events
-    Get {
-        id: String,
-        #[arg(long)]
-        json: bool,
-    },
-    /// Start a run
-    Start {
-        #[arg(long)]
-        message: String,
-        /// Project ID or name
-        #[arg(long)]
-        project: Option<String>,
-        /// Run in this session (an ID from `session list`) instead of Main's desktop chat
-        #[arg(long, conflicts_with = "project")]
-        conversation: Option<String>,
-        #[arg(long)]
-        session: Option<String>,
-        #[arg(long)]
-        profile: Option<String>,
-        #[arg(long)]
-        model: Option<String>,
-        #[arg(long)]
-        json: bool,
-    },
-    /// Wait until a run changes state or finishes
-    Wait {
-        id: String,
-        #[arg(long, default_value_t = 25_000)]
-        timeout_ms: u64,
-        /// Keep waiting until the run finishes
-        #[arg(long)]
-        finished: bool,
         #[arg(long)]
         json: bool,
     },
@@ -81,11 +89,93 @@ pub enum RunsAction {
 pub async fn run(args: RunsArgs) -> Result<()> {
     let client = client()?;
     match args.action {
-        RunsAction::List { state, limit, json } => {
-            let mut path = format!("/api/runs?limit={limit}");
-            if let Some(state) = state {
-                path.push_str(&format!("&state={state}"));
+        RunsAction::Start {
+            message,
+            conversation_id,
+            session_id,
+            profile_id,
+            model,
+            thinking_mode,
+            skills,
+            request_id,
+            json,
+        } => {
+            let mut body = Map::new();
+            body.insert("message".into(), json!(message));
+            if let Some(conversation_id) = conversation_id {
+                body.insert("conversationId".into(), json!(conversation_id));
             }
+            if let Some(session_id) = session_id {
+                body.insert("sessionId".into(), json!(session_id));
+            }
+            if let Some(profile_id) = profile_id {
+                body.insert("profileId".into(), json!(profile_id));
+            }
+            if let Some(model) = model {
+                body.insert("model".into(), json!(model));
+            }
+            if let Some(thinking_mode) = thinking_mode {
+                body.insert("thinkingMode".into(), json!(thinking_mode));
+            }
+            if !skills.is_empty() {
+                body.insert("skillNames".into(), json!(skills));
+            }
+            if let Some(request_id) = request_id {
+                let journal_root = rushdino_common::init::default_home_dir();
+                match journal::record(
+                    &journal_root,
+                    &request_id,
+                    &Value::Object(body.clone()),
+                    "/api/runs",
+                )? {
+                    Recorded::New => eprintln!("rushdino: run start request {request_id}"),
+                    Recorded::Retry => eprintln!(
+                        "rushdino: run start request {request_id} (retrying the journaled request)"
+                    ),
+                }
+                body.insert("requestId".into(), json!(request_id));
+            }
+            let data = client.post("/api/runs", Value::Object(body)).await?;
+            if json {
+                return print_json(&data);
+            }
+            print_run(&data);
+        }
+        RunsAction::Get { id, json } => {
+            let data = client.get(&format!("/api/runs/{}", segment(&id))).await?;
+            if json {
+                return print_json(&data);
+            }
+            let snapshot = data.get("snapshot").unwrap_or(&data);
+            print_run(snapshot);
+        }
+        RunsAction::Wait {
+            id,
+            until,
+            timeout_ms,
+            json,
+        } => {
+            let require_terminal = until == "terminal";
+            let path = with_query(
+                &format!("/api/runs/{}/wait", segment(&id)),
+                &[
+                    ("timeoutMs", timeout_ms.to_string()),
+                    ("requireTerminal", require_terminal.to_string()),
+                ],
+            );
+            let http_timeout = Duration::from_secs((timeout_ms / 1000).saturating_add(15).max(30));
+            let data = client.get_with_timeout(&path, http_timeout).await?;
+            if json {
+                return print_json(&data);
+            }
+            print_run(&data);
+        }
+        RunsAction::List { state, limit, json } => {
+            let mut query = vec![("limit", limit.to_string())];
+            if let Some(state) = state {
+                query.push(("state", state));
+            }
+            let path = with_query("/api/runs", &query);
             let data = client.get(&path).await?;
             if json {
                 return print_json(&data);
@@ -98,61 +188,9 @@ pub async fn run(args: RunsArgs) -> Result<()> {
                 print_run(item);
             }
         }
-        RunsAction::Get { id, json } => {
-            let data = client.get(&format!("/api/runs/{id}")).await?;
-            if json {
-                return print_json(&data);
-            }
-            print_run(&data["snapshot"]);
-            let events = data["events"].as_array().map_or(0, Vec::len);
-            println!("      {events} events");
-            if let Some(output) = data["snapshot"]["outputText"].as_str() {
-                println!("\n{output}");
-            }
-        }
-        RunsAction::Start {
-            message,
-            project,
-            conversation,
-            session,
-            profile,
-            model,
-            json,
-        } => {
-            let body = json!({
-                "message": message,
-                "projectId": project,
-                "conversationId": conversation,
-                "sessionId": session,
-                "profileId": profile,
-                "model": model,
-            });
-            let data = client.post("/api/runs", body).await?;
-            if json {
-                return print_json(&data);
-            }
-            println!("{} started run", "✔".green());
-            print_run(&data);
-        }
-        RunsAction::Wait {
-            id,
-            timeout_ms,
-            finished,
-            json,
-        } => {
-            let data = client
-                .get(&format!(
-                    "/api/runs/{id}/wait?timeoutMs={timeout_ms}&requireTerminal={finished}"
-                ))
-                .await?;
-            if json {
-                return print_json(&data);
-            }
-            print_run(&data);
-        }
         RunsAction::Abort { id, json } => {
             let data = client
-                .post(&format!("/api/runs/{id}/abort"), json!({}))
+                .post(&format!("/api/runs/{}/abort", segment(&id)), json!({}))
                 .await?;
             if json {
                 return print_json(&data);

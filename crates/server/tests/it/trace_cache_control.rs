@@ -1,26 +1,20 @@
 //! Caching and safety show up in traces and metrics. Against a mock
 //! OpenAI-compatible provider that reports cached prompt tokens:
-//! - desktop turns in one Epoch, a tool-call iteration included, record that
-//!   Epoch and one prompt-prefix digest on every `llm_call` Span, without
+//! - desktop turns with an unchanged live prefix, a tool-call iteration included,
+//!   record one prompt-prefix digest on every `llm_call` Span, without
 //!   `cache_prefix_changed`;
-//! - a prefix forced to change under the same Epoch id records
+//! - a live prefix change (adding a pinned instruction) records
 //!   `cache_prefix_changed` with the previous digest;
-//! - a kill-switch engage and release each produce a `control` Span with its
-//!   reason;
 //! - `/api/metrics` returns the cache hit rate per Agent and per model from the
 //!   mock usage: the main conversation at 80%.
 //!
 //! Writes the evidence to `$CARGO_TARGET_TMPDIR/trace_cache_control.json`.
 //!
 //! Failure modes this guards:
-//! - `llm_call` Spans leave `epochId` empty, or record a different Epoch than
-//!   the conversation is bound to;
 //! - the digest hashes volatile parts (history, per-turn context), so every
 //!   call looks changed;
 //! - the no-tools wrap-up or a tool-call iteration raises a false warning;
-//! - the digest is derived from the Epoch, so a real prefix change under the
-//!   same Epoch goes unnoticed;
-//! - a kill-switch change records no Span, or records one when unchanged;
+//! - a real prefix change goes unnoticed;
 //! - the hit rate mixes agents, counts prompt tokens twice, or divides by calls.
 use crate::support;
 
@@ -37,7 +31,8 @@ use support::{
     text_of,
 };
 
-const MODEL: &str = "gpt-6-astra";
+// This fixture speaks Chat Completions; Responses streaming has separate coverage.
+const MODEL: &str = "gpt-6.2-sol";
 const SECRET: &str = "trace-cache-control-secret";
 
 async fn mock_completions(Json(body): Json<Value>) -> String {
@@ -51,9 +46,12 @@ async fn mock_completions(Json(body): Json<Value>) -> String {
         .unwrap_or_default();
 
     let (content, tool) = if last["role"] == "tool" {
-        ("Workflows listed.".to_owned(), None)
-    } else if last_user.contains("list workflows") {
-        (String::new(), Some(json!({"action": "list"})))
+        ("File checked.".to_owned(), None)
+    } else if last_user.contains("check the file") {
+        (
+            String::new(),
+            Some(json!({"path": "/nonexistent/trace-cache-control.txt"})),
+        )
     } else {
         ("Noted.".to_owned(), None)
     };
@@ -66,7 +64,7 @@ async fn mock_completions(Json(body): Json<Value>) -> String {
             "id": "x", "object": "chat.completion.chunk",
             "choices": [{"index": 0, "delta": {"tool_calls": [{
                 "index": 0, "id": format!("call_{}", uuid::Uuid::new_v4().simple()), "type": "function",
-                "function": {"name": "workflow", "arguments": arguments.to_string()},
+                "function": {"name": "read", "arguments": arguments.to_string()},
             }]}, "finish_reason": "tool_calls"}],
         }),
     };
@@ -81,14 +79,28 @@ async fn mock_completions(Json(body): Json<Value>) -> String {
 }
 
 async fn start(home: &Path) -> Signed {
-    let mock = serve(Router::new().route("/v1/chat/completions", post(mock_completions))).await;
+    let mock = serve(
+        Router::new()
+            .merge(crate::support::responses_mock::routes(post(
+                mock_completions,
+            )))
+            .fallback(
+                |method: axum::http::Method, uri: axum::http::Uri| async move {
+                    (
+                        axum::http::StatusCode::NOT_FOUND,
+                        format!("unexpected mock provider request: {method} {uri}"),
+                    )
+                },
+            ),
+    )
+    .await;
     rushdino_common::init::ensure_rushdino_dir_at(home).expect("create home");
     let mut config = AppConfig::load_from_path(&home.join("config.toml")).expect("load config");
     config.profiles = vec![ProviderProfile {
         id: "cache-mock".to_owned(),
         name: "cache-mock".to_owned(),
         provider_kind: Provider::OpenAI,
-        auth_method: AuthMethod::ApiKey,
+        auth_method: AuthMethod::OAuth,
         base_url: Some(format!("{mock}/v1")),
     }];
     config.chat_model_choice = Some(rushdino_common::config::ChatModelChoice {
@@ -103,8 +115,8 @@ async fn start(home: &Path) -> Signed {
     credentials.profiles.insert(
         "cache-mock".to_owned(),
         ProfileSecrets {
-            api_key: Some("test-key".to_owned()),
-            access_token: None,
+            api_key: None,
+            access_token: Some("test-key".to_owned()),
             refresh_token: None,
             token_expires_at: None,
         },
@@ -147,45 +159,33 @@ fn desktop_calls(span: &Value) -> bool {
     span["kind"] == "llm_call" && span["conversationId"] == "desktop"
 }
 
-fn control(span: &Value, name: &str) -> bool {
-    span["kind"] == "control" && span["name"] == name
-}
-
-async fn force_prefix_change(home: &Path, epoch: &str) {
-    let db = rushdino_common::db::init_pool(&home.join("data.db"))
-        .await
-        .expect("open database");
-    let changed = sqlx::query(
-        "UPDATE prompt_epochs SET layers_json = \
-         json_set(layers_json, '$.l3_fast', json_extract(layers_json, '$.l3_fast') || ' FORCED_PREFIX_CHANGE') \
-         WHERE id = ?",
-    )
-    .bind(epoch)
-    .execute(&db)
-    .await
-    .expect("rewrite epoch layers")
-    .rows_affected();
-    assert_eq!(changed, 1, "epoch {epoch} not found");
-    db.close().await;
-}
-
 async fn run(home: &Path) -> Value {
     let api = start(home).await;
 
-    api.turn("desktop", "list workflows").await;
+    api.turn("desktop", "check the file").await;
     api.turn("desktop", "hello").await;
-    let epoch = api.get("/api/conversations/desktop").await["epochId"]
-        .as_str()
-        .expect("bound epoch")
-        .to_owned();
     let stable = wait_for(&api, 3, desktop_calls).await;
     assert_eq!(stable.len(), 3, "tool call, its follow-up, one more turn");
+    let selected = &stable[0];
+    let context_path = format!(
+        "/api/traces/{}/spans/{}/context",
+        selected["traceId"].as_str().unwrap(),
+        selected["spanId"].as_str().unwrap()
+    );
+    let context = api.get(&context_path).await;
+    assert!(context["sections"]
+        .as_array()
+        .is_some_and(
+            |sections| sections.iter().any(|section| section["label"] == "Messages"
+                && section["content"]
+                    .as_str()
+                    .is_some_and(|text| text.contains("check the file")))
+        ));
     let digest = stable[0]["attributes"]["prefixDigest"]
         .as_str()
         .expect("prefix digest")
         .to_owned();
     for span in &stable {
-        assert_eq!(span["epochId"], epoch.as_str(), "{span}");
         assert_eq!(
             span["attributes"]["prefixDigest"],
             digest.as_str(),
@@ -197,16 +197,24 @@ async fn run(home: &Path) -> Value {
         );
     }
     let turn_roots = wait_for(&api, 2, |s| {
-        s["kind"] == "request" && s["conversationId"] == "desktop" && s["epochId"] == epoch.as_str()
+        s["kind"] == "request" && s["conversationId"] == "desktop"
     })
     .await;
     assert_eq!(turn_roots.len(), 2, "{turn_roots:?}");
 
-    force_prefix_change(home, &epoch).await;
+    // Pins come from Main or the Dreamer; a new one changes the live prefix.
+    let pool = support::server::open_db(home).await;
+    sqlx::query(
+        "INSERT INTO pinned_instructions (id, text, original_text, attribute, created_at, updated_at, instructed_at) \
+         VALUES ('probe-pin', ?1, ?1, 'response tone', datetime('now'), datetime('now'), datetime('now'))",
+    )
+    .bind("Always keep answers concise.")
+    .execute(&pool)
+    .await
+    .expect("seed a pin");
     api.turn("desktop", "hello after the change").await;
     let changed = wait_for(&api, 4, desktop_calls).await;
     let forced = changed.last().expect("forced call");
-    assert_eq!(forced["epochId"], epoch.as_str(), "{forced}");
     assert_ne!(
         forced["attributes"]["prefixDigest"],
         digest.as_str(),
@@ -228,7 +236,7 @@ async fn run(home: &Path) -> Value {
     let rate_of = |agent: Value| {
         agents
             .iter()
-            .find(|entry| entry["agentId"] == agent)
+            .find(|entry| entry["botId"] == agent)
             .unwrap_or_else(|| panic!("no cache entry for {agent}: {cache}"))
             .clone()
     };
@@ -248,36 +256,15 @@ async fn run(home: &Path) -> Value {
         "{cache}"
     );
 
-    let set = |engaged: bool| {
-        api.send(
-            reqwest::Method::POST,
-            "/api/system/kill-switch",
-            json!({"engaged": engaged, "source": "desktop"}),
-        )
-    };
-    set(true).await;
-    set(true).await;
-    set(false).await;
-    let engaged = wait_for(&api, 1, |s| control(s, "kill_switch_engaged")).await;
-    let released = wait_for(&api, 1, |s| control(s, "kill_switch_released")).await;
-    assert_eq!(engaged.len(), 1, "an unchanged engage recorded again");
-    for (span, state) in [(&engaged[0], true), (&released[0], false)] {
-        assert_eq!(span["attributes"]["reason"], "kill_switch", "{span}");
-        assert_eq!(span["attributes"]["engaged"], state, "{span}");
-        assert_eq!(span["attributes"]["actor"], "operator:desktop", "{span}");
-    }
-
     json!({
-        "epochId": epoch,
         "stablePrefix": {"digest": digest, "calls": stable.len()},
         "forcedChange": forced["attributes"],
         "cacheMetrics": cache,
-        "killSwitch": {"engaged": engaged[0], "released": released[0]},
     })
 }
 
 #[tokio::test]
-async fn spans_record_epoch_prefix_and_control_events_and_metrics_expose_cache_hit_rate() {
+async fn spans_record_prefix_and_control_events_and_metrics_expose_cache_hit_rate() {
     let home = tempfile::tempdir().expect("temp home");
     let artifact = run(home.path()).await;
     let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join("trace_cache_control.json");

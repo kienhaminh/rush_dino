@@ -36,6 +36,9 @@ if [[ -d "$path" ]]; then
   exit 0
 fi
 
+count="$(git -C "$root" worktree list --porcelain | grep -c '^worktree ')"
+((count < 3)) || die "two linked worktrees already exist; reuse an assigned checkout or ask its owner to release one"
+
 exclude="$(git -C "$root" rev-parse --path-format=absolute --git-common-dir)/info/exclude"
 mkdir -p "$(dirname "$exclude")"
 if ! grep -qxF "$EXCLUDE_LINE" "$exclude" 2>/dev/null; then

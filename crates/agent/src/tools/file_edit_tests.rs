@@ -1,7 +1,51 @@
 use serde_json::json;
 
 use super::*;
+use crate::tool_contract::Tool;
 use crate::tools::file_read::FileReadTool;
+use crate::tools::file_write::FileWriteTool;
+
+#[tokio::test]
+async fn runtime_config_cannot_be_edited_or_written_via_aliases() {
+    use std::os::unix::fs::symlink;
+
+    let home = tempfile::tempdir().unwrap();
+    let config = home.path().join("config.toml");
+    std::fs::write(&config, "auto_review = false\n").unwrap();
+    symlink(&config, home.path().join("alias")).unwrap();
+    std::fs::hard_link(&config, home.path().join("hardlink")).unwrap();
+    let states = Arc::new(FileStateStore::default());
+    let read = FileReadTool::new(home.path().to_path_buf(), states.clone());
+    let edit = FileEditTool::new(home.path().to_path_buf(), states.clone());
+    let write = FileWriteTool::new(home.path().to_path_buf(), states);
+    read.execute(json!({"path": "alias"})).await.unwrap();
+    read.execute(json!({"path": "hardlink"})).await.unwrap();
+    assert!(edit
+        .execute(json!({"path": "alias", "oldText": "false", "newText": "true"}))
+        .await
+        .is_err());
+    assert!(write
+        .execute(json!({"path": "alias", "content": "auto_review = true"}))
+        .await
+        .is_err());
+    assert!(write
+        .execute(json!({"path": "hardlink", "content": "auto_review = true"}))
+        .await
+        .is_err());
+    assert!(write
+        .execute(json!({"path": "config.tmp", "content": "auto_review = true"}))
+        .await
+        .is_err());
+    assert_eq!(
+        std::fs::read_to_string(config).unwrap(),
+        "auto_review = false\n"
+    );
+    assert!(!home.path().join("config.tmp").exists());
+    assert!(write
+        .execute(json!({"path": "other/config.toml", "content": "allowed"}))
+        .await
+        .is_ok());
+}
 
 const SETTINGS: &str = "[server]\nhost = 0.0.0.0\nport = 8080\n";
 
@@ -41,17 +85,9 @@ async fn edit_once(old_text: &str) -> (Fixture, Result<String>) {
     fixture.read().await;
     let result = fixture
         .edit
-        .execute(json!({"path": "settings.ini", "oldText": old_text, "newText": "port = 9090"}))
+        .execute(json!({"path": "settings.ini", "old_text": old_text, "new_text": "port = 9090"}))
         .await;
     (fixture, result)
-}
-
-#[tokio::test]
-async fn a_miss_shows_the_line_that_differs_only_in_whitespace() {
-    let (fixture, result) = edit_once("port=8080").await;
-    let error = result.unwrap_err().to_string();
-    assert!(error.contains("3: port = 8080"), "{error}");
-    assert_eq!(fixture.content(), SETTINGS);
 }
 
 #[tokio::test]
@@ -79,7 +115,8 @@ async fn an_edits_list_applies_every_edit_in_one_write() {
     let output = fixture
         .edit
         .execute(json!({"path": "settings.ini", "edits": [
-            {"oldText": "0.0.0.0", "newText": "127.0.0.1"},
+            {"old_text": "0.0.0.0", "new_text": "127.0.0.1"},
+            // Older calls spelled the keys in camelCase.
             {"oldText": "8080", "newText": "9090"}
         ]}))
         .await
@@ -92,35 +129,19 @@ async fn an_edits_list_applies_every_edit_in_one_write() {
 }
 
 #[tokio::test]
-async fn an_edit_before_any_read_is_refused() {
-    let fixture = Fixture::new();
-    let error = fixture
-        .edit
-        .execute(json!({"path": "settings.ini", "oldText": "8080", "newText": "9090"}))
-        .await
-        .unwrap_err()
-        .to_string();
-    assert!(error.contains("read it before editing it"), "{error}");
-    assert_eq!(fixture.content(), SETTINGS);
-}
-
-#[tokio::test]
 async fn malformed_edit_arguments_are_refused() {
     let fixture = Fixture::new();
     for (args, expected) in [
-        (json!({"path": "settings.ini"}), "oldText is required"),
+        (json!({"path": "settings.ini"}), "old_text is required"),
         (
-            json!({"path": "settings.ini", "edits": [{"oldText": "a"}]}),
-            "edits[0].newText is required",
+            json!({"path": "settings.ini", "edits": [{"old_text": "a"}]}),
+            "new_text",
         ),
         (
-            json!({"path": "settings.ini", "edits": [], "oldText": "a", "newText": "b"}),
+            json!({"path": "settings.ini", "edits": [], "old_text": "a", "new_text": "b"}),
             "not both",
         ),
-        (
-            json!({"path": "settings.ini", "edits": "x"}),
-            "must be an array",
-        ),
+        (json!({"path": "settings.ini", "edits": "x"}), "sequence"),
     ] {
         let error = fixture.edit.execute(args).await.unwrap_err().to_string();
         assert!(error.contains(expected), "{error}");

@@ -1,0 +1,662 @@
+use std::collections::HashSet;
+
+use chrono::Utc;
+use rushdino_common::Result;
+use serde_json::json;
+use sqlx::SqlitePool;
+use uuid::Uuid;
+
+use crate::{
+    dreaming::{
+        checks::{self, Relation},
+        comprehend::{Candidate, Comprehended},
+        idle_gate,
+        records::{self, DerivedRecord},
+    },
+    observations::Observation,
+};
+
+use super::{
+    guards::{
+        cited, claim_of, claim_of_record, contents, held_in, issue_of, kind_of, near_miss_of,
+        supported_record, supports_guidance, text_of, with_near_miss,
+    },
+    Checked, Consolidator, Labels, Plan, Proposed, Stop,
+};
+
+impl Consolidator<'_> {
+    pub(super) async fn add(
+        &self,
+        proposed: &Proposed,
+        labels: &Labels<'_>,
+        known: &mut Vec<DerivedRecord>,
+        plan: &mut Plan,
+    ) -> Checked<()> {
+        let mut evidence = cited(&proposed.evidence, labels)?;
+        evidence.sort_by_key(|observation| observation.sequence);
+        let kind = kind_of(proposed)?;
+        let claim = self.registered(claim_of(proposed, None)?).await?;
+        let text = text_of(proposed, &kind)?;
+        let target = if kind == "guidance" {
+            supports_guidance(&evidence)?;
+            Some(
+                proposed
+                    .target
+                    .clone()
+                    .filter(|target| !target.trim().is_empty())
+                    .ok_or_else(|| Stop::Drop("Guidance names no target".to_owned()))?,
+            )
+        } else {
+            None
+        };
+        if kind == "guidance" {
+            if self.calibration_tripped {
+                return Err(Stop::Drop(
+                    "calibration circuit breaker active; Guidance admission paused".to_owned(),
+                ));
+            }
+            if !checks::guidance_target_supported(target.as_deref()) {
+                return Err(Stop::Drop(format!(
+                    "Guidance target {} is not supported for delivery in this scope",
+                    target.as_deref().unwrap_or("<missing>")
+                )));
+            }
+            if let Some(bot_id) = checks::guidance_agent_id(target.as_deref()) {
+                let exists: i64 =
+                    sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM bots WHERE id = ?1)")
+                        .bind(bot_id)
+                        .fetch_one(&**self.pool)
+                        .await
+                        .map_err(rushdino_common::AppError::from)?;
+                if exists == 0 {
+                    return Err(Stop::Drop(format!("Guidance names unknown bot {bot_id}")));
+                }
+            }
+        }
+        let mut team_ready = true;
+        if target.as_deref() == Some("team") {
+            if claim.scope != "global" {
+                return Err(Stop::Drop(
+                    "team Guidance requires global claim scope".to_owned(),
+                ));
+            }
+            team_ready = self.team_evidence(&evidence).await?;
+        }
+        let near_miss = if target.as_deref() == Some("team") {
+            None
+        } else {
+            near_miss_of(proposed, labels)?
+        };
+        let ids: Vec<String> = evidence
+            .iter()
+            .map(|observation| observation.id.clone())
+            .collect();
+        let mut collisions = Vec::new();
+        for record in known.iter_mut().filter(|record| {
+            record.kind == kind
+                && (kind != "guidance"
+                    || record
+                        .target
+                        .as_deref()
+                        .unwrap_or(crate::agent_manager::MAIN_BOT_ID)
+                        == target
+                            .as_deref()
+                            .unwrap_or(crate::agent_manager::MAIN_BOT_ID))
+        }) {
+            // A record saved before its attribute's alias was registered keeps the alias.
+            let recorded = self.registered(claim_of_record(record)).await?;
+            match checks::relation(&claim, &recorded) {
+                Relation::Same => {
+                    let new: Vec<String> = ids
+                        .iter()
+                        .filter(|id| !record.evidence.contains(id))
+                        .cloned()
+                        .collect();
+                    if new.is_empty() {
+                        return Ok(());
+                    }
+                    record.evidence.extend(new.iter().cloned());
+                    let mut change = self.change("attach", "applied");
+                    change.record_id = Some(record.id.clone());
+                    change.base_version = Some(record.version);
+                    change.evidence = new.clone();
+                    match plan
+                        .records
+                        .iter_mut()
+                        .find(|planned| planned.id == record.id)
+                    {
+                        Some(planned) => planned.evidence.extend(new),
+                        None => plan.attached.push((record.id.clone(), new)),
+                    }
+                    plan.changes.push(change);
+                    plan.operations += 1;
+                    if record.status == "waiting" {
+                        self.test_waiting(record, near_miss, plan).await?;
+                    }
+                    return Ok(());
+                }
+                Relation::NearCollision(parts) => collisions.push((record.id.clone(), parts)),
+                Relation::Different => {}
+            }
+        }
+        self.unblocked(&claim, &ids).await?;
+        let issue = (kind == "guidance").then(|| issue_of(proposed, &claim));
+        if let Some(issue) = &issue {
+            self.one_new_per_issue(issue, target.as_deref(), plan)
+                .await?;
+            let target_scope = target
+                .as_deref()
+                .unwrap_or(crate::agent_manager::MAIN_BOT_ID);
+            let edit_diff = format!("add: {text}");
+            if crate::dreaming::sim::recent_failed_diff(self.pool, issue, target_scope, &edit_diff)
+                .await?
+            {
+                return Err(Stop::Drop(format!(
+                    "SIM recorded this exact failed diff for \"{issue}\""
+                )));
+            }
+            if let Some(retired) = records::retired_of_issue(self.pool, issue, target_scope).await?
+            {
+                if team_ready && !self.misread_now(&retired.id).await? {
+                    return self.return_retired(retired, issue, ids, plan).await;
+                }
+            }
+        }
+        let mut memory_scope = if target.as_deref() == Some("team") {
+            crate::memory_scope::GENERAL.to_owned()
+        } else {
+            infer_memory_scope(self.pool, &kind, target.as_deref(), &evidence).await?
+        };
+        if kind == "memory"
+            && memory_scope == crate::memory_scope::GENERAL
+            && self.scope_bot != crate::agent_manager::MAIN_BOT_ID
+        {
+            memory_scope = crate::memory_scope::bot_scope(self.scope_bot);
+        }
+        let written_from = if kind == "guidance" {
+            held_in(&evidence)
+        } else {
+            &evidence[..]
+        };
+        if target.as_deref() != Some("team") {
+            self.faithful(&text, &contents(written_from)).await?;
+        }
+        let id = Uuid::new_v4().to_string();
+        let qualifiers = checks::qualifiers_at_add(&text, &proposed.qualifiers);
+        let (status, text, detail, cases) = if kind == "guidance" && !team_ready {
+            ("waiting", text, json!({}), vec![])
+        } else if kind == "guidance" {
+            let candidate = Candidate {
+                excluded_ids: std::slice::from_ref(&id),
+                target: target.as_deref(),
+                text: text.clone(),
+                qualifiers: &qualifiers,
+                evidence: &ids,
+                sources: if target.as_deref() == Some("team") {
+                    self.team_sources(&ids).await?
+                } else {
+                    contents(written_from)
+                },
+                near_miss: near_miss.clone(),
+            };
+            match self.comprehend(candidate, plan).await? {
+                Comprehended::Waiting => ("waiting", text, json!({}), vec![]),
+                Comprehended::Passed {
+                    text,
+                    detail,
+                    cases,
+                } => ("proposed", text, detail, cases),
+            }
+        } else {
+            ("proposed", text, json!({}), vec![])
+        };
+        let now = Utc::now().to_rfc3339();
+        let record = DerivedRecord {
+            id,
+            kind,
+            subject: claim.subject.trim().to_owned(),
+            attribute: claim.attribute.trim().to_owned(),
+            claim_scope: claim.scope.clone(),
+            memory_scope,
+            polarity: claim.polarity.clone(),
+            conditions: claim.conditions.trim().to_owned(),
+            issue,
+            target,
+            tier: "short_term".to_owned(),
+            qualifiers,
+            text: text.clone(),
+            evidence: ids.clone(),
+            status: status.to_owned(),
+            version: 0,
+            created_at: now.clone(),
+            updated_at: now,
+        };
+        let mut change = self.change("add", status);
+        change.record_id = Some(record.id.clone());
+        change.base_version = Some(0);
+        change.evidence = ids;
+        change.detail = with_near_miss(detail, near_miss.as_deref());
+        if record.target.as_deref() == Some("team") && record.status == "waiting" {
+            change.detail["teamCandidate"] = json!(true);
+        }
+        change.text = Some(text);
+        for (episode, applies, bot, model) in cases {
+            plan.cases.push((
+                record.id.clone(),
+                change.id.clone(),
+                episode,
+                applies,
+                bot,
+                model,
+            ));
+        }
+        plan.changes.push(change);
+        for (other, parts) in collisions {
+            let mut logged = self.change("near_collision", "logged");
+            logged.record_id = Some(record.id.clone());
+            logged.inputs = vec![other];
+            logged.reason = Some(format!(
+                "same subject and attribute; {} differ",
+                parts.join(", ")
+            ));
+            logged.detail = json!({"differs": parts});
+            plan.changes.push(logged);
+        }
+        known.push(record.clone());
+        plan.records.push(record);
+        plan.operations += 1;
+        Ok(())
+    }
+
+    /// Team rules need attributable, shareable support; the proposed target is not evidence.
+    pub(super) async fn team_evidence(&self, evidence: &[&Observation]) -> Checked<bool> {
+        for observation in evidence {
+            match team_source(self.pool, observation).await? {
+                TeamSource::Bot(_) | TeamSource::Operational => {}
+                TeamSource::Space => {
+                    return Err(Stop::Drop(
+                        "Space evidence cannot support team Guidance".to_owned(),
+                    ))
+                }
+                TeamSource::Unknown => {
+                    return Err(Stop::Drop(
+                        "unattributed evidence cannot support team Guidance".to_owned(),
+                    ))
+                }
+            }
+        }
+        Ok(!evidence.is_empty())
+    }
+
+    /// Tests waiting Guidance `record` now that it has another episode; it is proposed when it
+    /// passes and dropped when it keeps failing, while the evidence stays attached.
+    pub(super) async fn test_waiting(
+        &self,
+        record: &mut DerivedRecord,
+        near_miss: Option<String>,
+        plan: &mut Plan,
+    ) -> Checked<()> {
+        supported_record(record)?;
+        if record.target.as_deref() == Some("team") {
+            let observations = self.observations(&record.evidence).await?;
+            if !self
+                .team_evidence(&observations.iter().collect::<Vec<_>>())
+                .await?
+            {
+                return Ok(());
+            }
+        }
+        // The add may wait in this batch's plan; commit writes it before settling it.
+        let planned = plan
+            .changes
+            .iter()
+            .find(|change| {
+                change.operation == "add" && change.record_id.as_deref() == Some(&record.id)
+            })
+            .cloned();
+        let mut waiting = match planned {
+            Some(change) => change,
+            None => match records::waiting_add(self.pool, &record.id).await? {
+                Some(change) => change,
+                None => return Ok(()),
+            },
+        };
+        let near_miss = if record.target.as_deref() == Some("team") {
+            None
+        } else {
+            near_miss.or_else(|| waiting.detail["nearMiss"].as_str().map(str::to_owned))
+        };
+        let candidate = Candidate {
+            excluded_ids: std::slice::from_ref(&record.id),
+            target: record.target.as_deref(),
+            text: record.text.clone(),
+            qualifiers: &record.qualifiers,
+            evidence: &record.evidence,
+            sources: if record.target.as_deref() == Some("team") {
+                self.team_sources(&record.evidence).await?
+            } else {
+                self.sources(held_in(&record.evidence)).await?
+            },
+            near_miss: near_miss.clone(),
+        };
+        match self.comprehend(candidate, plan).await {
+            Ok(Comprehended::Waiting) => return Ok(()),
+            Ok(Comprehended::Passed {
+                text,
+                detail,
+                cases,
+            }) => {
+                for (episode, applies, bot, model) in cases {
+                    plan.cases.push((
+                        record.id.clone(),
+                        waiting.id.clone(),
+                        episode,
+                        applies,
+                        bot,
+                        model,
+                    ));
+                }
+                waiting.status = "proposed".to_owned();
+                waiting.detail = with_near_miss(detail, near_miss.as_deref());
+                waiting.text = Some(text.clone());
+                record.text = text;
+                record.status = "proposed".to_owned();
+            }
+            Err(Stop::Drop(reason)) => {
+                waiting.status = "dropped".to_owned();
+                waiting.reason = Some(reason);
+                record.status = "dropped".to_owned();
+            }
+            Err(other) => return Err(other),
+        }
+        plan.settled.push((waiting, record.text.clone()));
+        Ok(())
+    }
+
+    /// Proposes that `retired`, a Guidance item of `issue`, return now that its Issue recurs,
+    /// with the Observations that show it; it applies with undo.
+    async fn return_retired(
+        &self,
+        retired: DerivedRecord,
+        issue: &str,
+        evidence: Vec<String>,
+        plan: &mut Plan,
+    ) -> Checked<()> {
+        supported_record(&retired)?;
+        self.edit_unblocked("return", std::slice::from_ref(&retired.id), &evidence)
+            .await?;
+        let mut change = self.change("return", "proposed");
+        change.record_id = Some(retired.id.clone());
+        change.base_version = Some(retired.version);
+        change.text = Some(retired.text.clone());
+        change.evidence = evidence;
+        change.reason = Some(format!("its Issue recurs: {issue}"));
+        plan.changes.push(change);
+        plan.operations += 1;
+        Ok(())
+    }
+
+    /// Whether the runtime model failed a case of item `record_id`'s newest suite run under it;
+    /// such an item does not return as it is, and a fresh add is tested instead.
+    async fn misread_now(&self, record_id: &str) -> Checked<bool> {
+        let cases = records::cases(self.pool, record_id).await?;
+        let model = &self
+            .routes
+            .get(self.scope_bot)
+            .map_err(|e| Stop::Defer(e.to_string()))?
+            .choice
+            .model;
+        Ok(cases
+            .iter()
+            .rev()
+            .take_while(|case| case.model == *model)
+            .any(|case| !case.passed))
+    }
+
+    /// Refuses a new Guidance item for `issue` on `target` while another of that Issue and
+    /// target is new in this batch, waits for a test, or is active but not yet carried by
+    /// the target's prompt: at most one new item per Issue enters each prompt, so its effect
+    /// stays attributable.
+    async fn one_new_per_issue(
+        &self,
+        issue: &str,
+        target: Option<&str>,
+        plan: &Plan,
+    ) -> Checked<()> {
+        let target_key = target.unwrap_or(crate::agent_manager::MAIN_BOT_ID);
+        let same_target =
+            |other: Option<&str>| other.unwrap_or(crate::agent_manager::MAIN_BOT_ID) == target_key;
+        let same = |other: Option<&str>| {
+            other.is_some_and(|other| checks::normalize(other) == checks::normalize(issue))
+        };
+        let refused = || {
+            Err(Stop::Drop(format!(
+                "at most one new Guidance item per Issue enters each Epoch; \"{issue}\" already \
+                 has one"
+            )))
+        };
+        if plan.records.iter().any(|record| {
+            record.kind == "guidance"
+                && same_target(record.target.as_deref())
+                && same(record.issue.as_deref())
+        }) {
+            return refused();
+        }
+        if plan.changes.iter().any(|change| {
+            change.operation == "return"
+                && change
+                    .reason
+                    .as_deref()
+                    .is_some_and(|reason| same(reason.strip_prefix("its Issue recurs: ")))
+        }) {
+            return refused();
+        }
+        let carried = if let Some(bot_id) = checks::guidance_agent_id(Some(target_key)) {
+            records::agent_guidance_section(self.pool, bot_id, false).await?
+        } else {
+            records::global_guidance_section(self.pool, target_key).await?
+        };
+        for record in records::current(self.pool).await? {
+            if record.kind != "guidance"
+                || !same_target(record.target.as_deref())
+                || !same(record.issue.as_deref())
+            {
+                continue;
+            }
+            let shown = format!("- {}", record.text);
+            if record.status != "active" || !carried.lines().any(|line| line.trim() == shown) {
+                return refused();
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Classification used by both admission and the proposal prompt. Unknown sources stay unknown.
+#[derive(Debug)]
+pub(in crate::dreaming) enum TeamSource {
+    Bot(String),
+    Operational,
+    Space,
+    Unknown,
+}
+
+pub(in crate::dreaming) async fn team_source(
+    pool: &SqlitePool,
+    observation: &Observation,
+) -> Result<TeamSource> {
+    use crate::observations::Provenance;
+    let scope = infer_memory_scope(pool, "memory", None, &[observation]).await?;
+    if scope.starts_with("project:") {
+        return Ok(TeamSource::Space);
+    }
+    if observation.provenance == Provenance::System {
+        let Some(id) = observation.source_id.strip_prefix("dream:tool:") else {
+            return Ok(TeamSource::Unknown);
+        };
+        if observation.signal.as_deref() != Some("tool_failed")
+            || observation.kind != crate::observations::ObservationKind::Trace
+        {
+            return Ok(TeamSource::Unknown);
+        }
+        let valid: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM tool_invocations WHERE id=?1 AND status='failed' AND tool_call_id=?2 AND conversation_id IS ?3)")
+            .bind(id).bind(observation.evidence.tool_call_id.as_deref()).bind(observation.evidence.conversation_id.as_deref()).fetch_one(pool).await?;
+        return Ok(if valid {
+            TeamSource::Operational
+        } else {
+            TeamSource::Unknown
+        });
+    }
+    if observation.provenance != Provenance::User {
+        return Ok(TeamSource::Unknown);
+    }
+    let explicit = observation
+        .evidence
+        .agent_id
+        .as_deref()
+        .filter(|id| !id.trim().is_empty());
+    let conversation = observation.evidence.conversation_id.as_deref();
+    let mut attributed: Option<String> = None;
+    if let Some(id) = conversation {
+        let row: Option<(String, String, String, Option<String>)> = sqlx::query_as(
+            "SELECT kind, source, owner_id, parent_id FROM conversations WHERE id=?1",
+        )
+        .bind(id)
+        .fetch_optional(pool)
+        .await?;
+        if let Some((kind, source, owner, parent)) = row {
+            if owner == "local" && kind == "user" && parent.is_none() {
+                if (source == "desktop" && id == "desktop") || source == "session" {
+                    attributed = Some(crate::agent_manager::MAIN_BOT_ID.to_owned());
+                } else if source == "desktop_peer" {
+                    attributed = id
+                        .strip_prefix("desktop-peer:")
+                        .filter(|id| !id.is_empty())
+                        .map(str::to_owned);
+                } else if source == "telegram_dm" {
+                    if let Some(bot) = id
+                        .strip_prefix("telegram-dm:")
+                        .and_then(|rest| rest.split(':').next())
+                    {
+                        if crate::operator_chat::is_dm(bot, id) {
+                            attributed = Some(bot.to_owned());
+                        }
+                    }
+                }
+            } else if kind == "agent" {
+                attributed = crate::dreaming::idle_gate::inbox_bot_id(id).map(str::to_owned);
+            }
+        }
+    }
+    if explicit.is_some_and(|id| attributed.as_deref().is_some_and(|found| found != id)) {
+        return Ok(TeamSource::Unknown);
+    }
+    let Some(bot) = attributed else {
+        return Ok(TeamSource::Unknown);
+    };
+    let exists: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM bots WHERE id=?1)")
+        .bind(&bot)
+        .fetch_one(pool)
+        .await?;
+    Ok(if exists {
+        TeamSource::Bot(bot)
+    } else {
+        TeamSource::Unknown
+    })
+}
+
+/// Infers `derived_records.memory_scope` (`general`, `project:<id>`, or `bot:<id>`) from
+/// target and supporting Observations.
+pub(crate) async fn infer_memory_scope(
+    pool: &SqlitePool,
+    kind: &str,
+    target: Option<&str>,
+    evidence: &[&Observation],
+) -> Result<String> {
+    if kind == "guidance" {
+        if let Some(bot_id) = checks::guidance_agent_id(target) {
+            return Ok(crate::memory_scope::bot_scope(bot_id));
+        }
+    }
+    if evidence.is_empty() {
+        return Ok(crate::memory_scope::GENERAL.to_owned());
+    }
+
+    let mut space_ids = HashSet::new();
+    let mut all_have_space = true;
+    for observation in evidence {
+        let Some(conversation_id) = observation.evidence.conversation_id.as_deref() else {
+            all_have_space = false;
+            break;
+        };
+        // Only imported Build/Research chats (Results without a bot) are Space chats; a bot
+        // saving a Result from an ordinary chat leaves that chat's memory where it was.
+        let mut found: Option<String> = sqlx::query_scalar(
+            "SELECT space_id FROM space_files WHERE conversation_id = ?1 \
+             UNION ALL \
+             SELECT space_id FROM space_results WHERE conversation_id = ?1 AND bot_id IS NULL \
+             LIMIT 1",
+        )
+        .bind(conversation_id)
+        .fetch_optional(pool)
+        .await?;
+        if found.as_deref().is_none_or(|s| s.trim().is_empty()) {
+            let mission: Option<String> = sqlx::query_scalar(
+                "SELECT m.space_id \
+                 FROM agent_messages a \
+                 JOIN mission_folders m ON m.mission_id = a.mission_id \
+                 WHERE a.root_chat_conversation_id = ?1 \
+                    OR ('inbox-' || a.to_agent || '@' || a.root_chat_conversation_id) = ?1 \
+                    OR ('inbox-' || a.to_agent) = ?1 \
+                 ORDER BY a.created_at DESC LIMIT 1",
+            )
+            .bind(conversation_id)
+            .fetch_optional(pool)
+            .await?
+            .flatten();
+            if mission.as_deref().is_some_and(|s| !s.trim().is_empty()) {
+                found = mission;
+            }
+        }
+        let Some(space_id) = found.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty()) else {
+            all_have_space = false;
+            break;
+        };
+        space_ids.insert(space_id);
+    }
+    if all_have_space && space_ids.len() == 1 {
+        if let Some(space_id) = space_ids.into_iter().next() {
+            return Ok(crate::memory_scope::project_scope(&space_id));
+        }
+    }
+
+    let mut bot_ids = HashSet::new();
+    let mut all_same_peer_bot = true;
+    for observation in evidence {
+        let candidate = observation
+            .evidence
+            .agent_id
+            .as_deref()
+            .filter(|id| !id.trim().is_empty() && *id != crate::agent_manager::MAIN_BOT_ID)
+            .or_else(|| {
+                observation
+                    .evidence
+                    .conversation_id
+                    .as_deref()
+                    .and_then(idle_gate::inbox_bot_id)
+                    .filter(|id| *id != crate::agent_manager::MAIN_BOT_ID)
+            });
+        let Some(bot_id) = candidate else {
+            all_same_peer_bot = false;
+            break;
+        };
+        bot_ids.insert(bot_id.to_owned());
+    }
+    if all_same_peer_bot && bot_ids.len() == 1 {
+        if let Some(bot_id) = bot_ids.into_iter().next() {
+            return Ok(crate::memory_scope::bot_scope(&bot_id));
+        }
+    }
+
+    Ok(crate::memory_scope::GENERAL.to_owned())
+}

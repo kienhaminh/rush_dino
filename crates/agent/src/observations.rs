@@ -1,8 +1,8 @@
 //! Observations: immutable, append-only records a dream extracts from a turn that carries
 //! feedback (ADR 0035); foreground work appends none.
-//! A record's scope is its Project, or global when `project_id` is `None`. Appending is
-//! idempotent on `source_id`: reprocessing a source returns the record it already produced.
-//! No dream consolidates records yet, so every record counts as unconsolidated.
+//! Appending is idempotent on `source_id`: reprocessing a source returns the record it already produced.
+//! Records at or below `dream_checkpoints.observation_sequence` are consolidated; records past it
+//! remain unconsolidated and recallable within their scope.
 
 use std::{cmp::Reverse, collections::BinaryHeap, sync::Arc};
 
@@ -109,9 +109,6 @@ pub struct Evidence {
     /// Text the speaker quoted from someone else; it keeps `third_party` provenance.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub third_party_quotes: Vec<String>,
-    /// The Project whose dream raised this global Observation, with its entities removed.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub raised_from: Option<String>,
     /// What Main cited for an answer to a team agent (`<kind>:<id>`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub derived_from: Vec<String>,
@@ -120,7 +117,6 @@ pub struct Evidence {
 #[derive(Debug, Clone)]
 pub struct NewObservation {
     pub source_id: String,
-    pub project_id: Option<String>,
     pub provenance: Provenance,
     pub kind: ObservationKind,
     pub signal: Option<String>,
@@ -134,7 +130,6 @@ pub struct Observation {
     pub id: String,
     pub sequence: i64,
     pub source_id: String,
-    pub project_id: Option<String>,
     pub provenance: Provenance,
     pub kind: ObservationKind,
     pub signal: Option<String>,
@@ -144,7 +139,7 @@ pub struct Observation {
 }
 
 const COLUMNS: &str =
-    "id,sequence,source_id,project_id,provenance,kind,signal,content,evidence_json,created_at";
+    "id,sequence,source_id,provenance,kind,signal,content,evidence_json,created_at";
 
 #[derive(Clone)]
 pub struct ObservationStore {
@@ -200,18 +195,12 @@ impl ObservationStore {
         .collect()
     }
 
-    /// Records of one scope appended after `after_sequence`, oldest first.
-    pub async fn list_since(
-        &self,
-        project_id: Option<&str>,
-        after_sequence: i64,
-        limit: i64,
-    ) -> Result<Vec<Observation>> {
+    /// Records appended after `after_sequence`, oldest first.
+    pub async fn list_since(&self, after_sequence: i64, limit: i64) -> Result<Vec<Observation>> {
         sqlx::query(&format!(
             "SELECT {COLUMNS} FROM observations \
-             WHERE project_id IS ?1 AND sequence > ?2 ORDER BY sequence LIMIT ?3"
+             WHERE sequence > ?1 ORDER BY sequence LIMIT ?2"
         ))
-        .bind(project_id)
         .bind(after_sequence)
         .bind(limit)
         .fetch_all(self.pool.as_ref())
@@ -221,28 +210,47 @@ impl ObservationStore {
         .collect()
     }
 
-    /// Unconsolidated records of one scope sharing a query term, most matching terms first.
-    /// Records a Project raised are left out: only the global dream reads them.
+    /// Unconsolidated records in `scopes` sharing a query term, most matching terms first.
     pub async fn search_unconsolidated(
         &self,
-        project_id: Option<&str>,
         query: &str,
         limit: usize,
+        scopes: &crate::memory_scope::RecallScopes,
     ) -> Result<Vec<Observation>> {
+        if limit == 0 {
+            return Ok(Vec::new());
+        }
         let (terms, whole_words) = search_terms(query);
         if terms.is_empty() {
             return Ok(Vec::new());
         }
-        // SQLite folds only ASCII case, so every record of the scope is scored here, keeping
-        // only the best `limit` in memory.
-        let sql = format!(
-            "SELECT {COLUMNS} FROM observations \
-             WHERE project_id IS ? AND json_extract(evidence_json, '$.raisedFrom') IS NULL"
-        );
-        let mut rows = sqlx::query(&sql).bind(project_id).fetch(self.pool.as_ref());
+        // SQLite folds only ASCII case, so only unconsolidated records past the dream checkpoint
+        // are streamed and scored here, filtered by `RecallScopes`. An observation from a Space
+        // file's chat, or from an old Build/Research chat imported as a Result (no bot), belongs to
+        // that Space. A bot saving a Result from an ordinary chat does not move that chat.
+        let sql = "SELECT o.id, o.sequence, o.source_id, o.provenance, o.kind, o.signal, o.content, \
+                    o.evidence_json, o.created_at, c.kind AS conv_kind, \
+                    (SELECT sf.space_id FROM space_files sf \
+                        WHERE sf.conversation_id = json_extract(o.evidence_json, '$.conversationId') \
+                     UNION ALL \
+                     SELECT sr.space_id FROM space_results sr \
+                        WHERE sr.conversation_id = json_extract(o.evidence_json, '$.conversationId') \
+                          AND sr.bot_id IS NULL \
+                     LIMIT 1) AS space_id \
+             FROM shareable_observations o \
+             LEFT JOIN conversations c ON c.id = json_extract(o.evidence_json, '$.conversationId') \
+             WHERE o.sequence > COALESCE((SELECT observation_sequence FROM dream_checkpoints WHERE singleton = 1), 0)";
+        let mut rows = sqlx::query(sql).fetch(self.pool.as_ref());
         let mut best: BinaryHeap<Reverse<Ranked>> =
             BinaryHeap::with_capacity(limit.saturating_add(1));
         while let Some(row) = rows.try_next().await? {
+            let evidence_raw: &str = row.try_get("evidence_json")?;
+            let evidence: Evidence = serde_json::from_str(evidence_raw).unwrap_or_default();
+            let conv_kind: Option<String> = row.try_get("conv_kind")?;
+            let space_id: Option<String> = row.try_get("space_id")?;
+            if !observation_in_scope(&evidence, conv_kind.as_deref(), space_id.as_deref(), scopes) {
+                continue;
+            }
             let content = row.try_get::<&str, _>("content")?.to_lowercase();
             let words: Vec<&str> = content.split(|ch: char| !ch.is_alphanumeric()).collect();
             let score = terms
@@ -268,7 +276,7 @@ impl ObservationStore {
             }
             best.push(Reverse(Ranked {
                 score,
-                observation: map_row(&row)?,
+                observation: map_row_with_evidence(&row, evidence)?,
             }));
             if best.len() > limit {
                 best.pop();
@@ -280,6 +288,43 @@ impl ObservationStore {
             .map(|Reverse(ranked)| ranked.observation)
             .collect())
     }
+}
+
+fn observation_in_scope(
+    evidence: &Evidence,
+    conv_kind: Option<&str>,
+    space_id: Option<&str>,
+    scopes: &crate::memory_scope::RecallScopes,
+) -> bool {
+    let conv_id = evidence
+        .conversation_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    if conv_id.is_some_and(|cid| crate::channel_turn::channel_of_conversation(cid).is_some()) {
+        return false;
+    }
+    let bot_from_conv = conv_id.and_then(|cid| {
+        cid.strip_prefix(crate::agent_message_store::INBOX_PREFIX)
+            .map(|rest| rest.split('@').next().unwrap_or(rest))
+            .filter(|bot| !bot.is_empty())
+    });
+    let agent_id = evidence
+        .agent_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or(bot_from_conv);
+    if let Some(bot) = agent_id {
+        return scopes.bot.as_deref() == Some(bot);
+    }
+    if conv_kind == Some("agent") {
+        return false;
+    }
+    if let Some(space) = space_id.map(str::trim).filter(|s| !s.is_empty()) {
+        return scopes.project.as_deref() == Some(space);
+    }
+    true
 }
 
 /// Appends `observation` as extracted by `dream_id`, in the dream's transaction; `false` when
@@ -301,12 +346,11 @@ async fn insert<'c>(
         .map_err(|error| AppError::Agent(error.to_string()))?;
     let inserted = sqlx::query(
         "INSERT OR IGNORE INTO observations \
-         (id,source_id,project_id,provenance,kind,signal,content,evidence_json,created_at,dream_id) \
-         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
+         (id,source_id,provenance,kind,signal,content,evidence_json,created_at,dream_id) \
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)",
     )
     .bind(Uuid::new_v4().to_string())
     .bind(&observation.source_id)
-    .bind(&observation.project_id)
     .bind(observation.provenance.as_str())
     .bind(observation.kind.as_str())
     .bind(&observation.signal)
@@ -366,20 +410,6 @@ pub fn split_quotes(text: &str) -> (String, Vec<String>) {
     (own.join("\n").trim().to_owned(), quotes)
 }
 
-/// The Project `conversation_id` is bound to; `None` for a global or missing conversation.
-pub(crate) async fn conversation_scope(
-    pool: &SqlitePool,
-    conversation_id: &str,
-) -> Result<Option<String>> {
-    Ok(
-        sqlx::query_scalar::<_, Option<String>>("SELECT project_id FROM conversations WHERE id=?")
-            .bind(conversation_id)
-            .fetch_optional(pool)
-            .await?
-            .flatten(),
-    )
-}
-
 /// The query's words, and whether they match only whole words: a query of only short words
 /// ("Go", "CI") would otherwise match inside longer ones.
 fn search_terms(query: &str) -> (Vec<String>, bool) {
@@ -400,16 +430,19 @@ fn search_terms(query: &str) -> (Vec<String>, bool) {
 
 fn map_row(row: &SqliteRow) -> Result<Observation> {
     let evidence: String = row.try_get("evidence_json")?;
+    map_row_with_evidence(row, serde_json::from_str(&evidence).unwrap_or_default())
+}
+
+fn map_row_with_evidence(row: &SqliteRow, evidence: Evidence) -> Result<Observation> {
     Ok(Observation {
         id: row.try_get("id")?,
         sequence: row.try_get("sequence")?,
         source_id: row.try_get("source_id")?,
-        project_id: row.try_get("project_id")?,
         provenance: Provenance::parse(row.try_get::<&str, _>("provenance")?)?,
         kind: ObservationKind::parse(row.try_get::<&str, _>("kind")?)?,
         signal: row.try_get("signal")?,
         content: row.try_get("content")?,
-        evidence: serde_json::from_str(&evidence).unwrap_or_default(),
+        evidence,
         created_at: row.try_get("created_at")?,
     })
 }

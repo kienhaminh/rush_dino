@@ -1,72 +1,118 @@
+mod agent_runtime_view;
+mod agent_tools;
+mod agent_workspace_service;
+#[cfg(feature = "test-support")]
 pub mod antigravity_images;
+#[cfg(not(feature = "test-support"))]
+mod antigravity_images;
 pub mod api_routes;
+mod attention_service;
 mod background_choice;
-mod chat_broadcast;
+mod background_workers;
+mod broker;
+mod browser;
+mod capabilities_service;
+mod channels;
+mod cli_providers;
+mod cli_setup;
 #[cfg(target_os = "macos")]
 mod codex_app_server;
 mod codex_dictation;
-mod codex_image_service;
 mod codex_images;
 mod codex_oauth;
-pub mod commands;
-pub mod cron_runtime;
+mod config_service;
+mod config_store;
+mod context_admin;
+pub mod context_hub;
+mod conversation_updates;
+mod devices;
 mod dream_schedule;
-pub mod environments;
-mod epoch_retention;
+mod egress;
+mod gateway_catalog;
 mod host_metrics;
-#[cfg(target_os = "macos")]
+mod idle_compaction;
 mod image_artifacts;
+mod input_guard;
+#[cfg(feature = "test-support")]
 pub mod input_request_gate;
-mod knowledge_graph_bridge;
+#[cfg(not(feature = "test-support"))]
+mod input_request_gate;
+mod knowledge;
+mod knowledge_bundle;
 mod local_cli;
-pub mod mcp_manager;
-pub mod middleware;
+mod mcp_connectors;
+mod mcp_manager;
+mod metrics_service;
+mod middleware;
 mod oauth_callback;
 mod opencode_catalog;
 mod openrouter_catalog;
-pub mod orchestration;
-mod project_store;
-mod provider_connections;
+mod operator;
+pub mod parent_lifeline;
+mod pending_map;
+mod pending_oauth;
+mod provider_profiles;
 mod provider_runtime;
-pub mod request_auth;
-pub mod routes;
+mod request_auth;
+mod routes;
+mod run_operations;
 mod run_overrides;
 mod runtime_log_store;
 mod runtime_state;
+mod security_watch;
+#[cfg(target_os = "macos")]
+mod sidecar_process;
+mod spaces;
 mod startup;
-pub mod state;
-pub mod suite_schedules;
-mod system_broker;
+mod state;
+pub mod state_transfer;
+mod system_diagnostics;
 mod telegram;
 mod trace_retention;
-mod usage_pricing;
+mod update_maintenance;
+mod uploads;
 mod vercel_catalog;
-pub mod web_host;
-pub mod web_listener;
-mod writable_folders;
-pub mod ws;
+mod workers;
 
 use std::sync::Arc;
 
 use sqlx::SqlitePool;
 
 use std::future::IntoFuture;
+use std::net::SocketAddr;
 
 use axum::{middleware as axum_middleware, Router};
 pub use state::AppState;
+
+/// Runs Dreaming without exposing a production trigger.
+#[cfg(feature = "test-support")]
+pub async fn run_dream_for_tests(state: &AppState) -> Result<rushdino_agent::dreaming::DreamRun> {
+    state
+        .engine()?
+        .dreamer()
+        .await?
+        .run(state.config().dreaming.clone())
+        .await
+}
+
 use tokio::net::TcpListener;
-use tower_http::trace::TraceLayer;
-
-use rushdino_common::{asset_sync, db, init, AppConfig, AppError, CredentialsConfig, Result};
-
-use crate::{
-    middleware::{body_limit_middleware, cors_layer, rate_limit_middleware},
-    provider_runtime::refresh_runtime_from_disk,
-    request_auth::auth_middleware,
-    runtime_log_store::RuntimeLogStore,
+use tower_http::{
+    compression::{
+        predicate::{DefaultPredicate, NotForContentType, Predicate},
+        CompressionLayer,
+    },
+    trace::TraceLayer,
 };
 
-/// Build the Axum application router and return initialized state.
+use rushdino_common::{db, init, AppConfig, AppError, CredentialsConfig, Result};
+
+use crate::{
+    middleware::rate_limit_middleware, provider_runtime::refresh_runtime_from_disk,
+    request_auth::auth_middleware,
+};
+
+/// Build the router and recover core state without activating background workers.
+/// Call `AppState::start_background_workers` before serving requests.
 pub async fn build_app_with_state(
     config: Arc<AppConfig>,
     credentials: Arc<CredentialsConfig>,
@@ -74,56 +120,98 @@ pub async fn build_app_with_state(
     credentials_path: std::path::PathBuf,
     pool: Arc<SqlitePool>,
 ) -> Result<(Router, AppState)> {
-    rushdino_common::starter_team::ensure_shared_pm(&config.data_dir)?;
-    let credentials = request_auth::with_operator_secret(credentials, &credentials_path)?;
-    let orchestration = Arc::new(orchestration::OrchestrationService::new(&config, &pool).await?);
-    let services = startup::ServerServices::new(
-        config.clone(),
+    build_app_with_endpoint(
+        config,
         credentials,
-        config_path,
-        credentials_path,
+        runtime_state::RuntimeConfigPaths {
+            config: config_path,
+            credentials: credentials_path,
+        },
         pool,
-        orchestration,
-    )?;
-    let state = services.start().await?;
+        std::convert::identity,
+    )
+    .await
+}
+
+async fn build_app_with_endpoint(
+    config: Arc<AppConfig>,
+    credentials: Arc<CredentialsConfig>,
+    paths: runtime_state::RuntimeConfigPaths,
+    pool: Arc<SqlitePool>,
+    prepare_state: fn(AppState) -> AppState,
+) -> Result<(Router, AppState)> {
+    // Memory lives in SQLite: the old Memory files are imported once; a failure leaves them as
+    // they were and the next start tries again (docs/features/memory.md, One store).
+    match rushdino_agent::memory_import::import_memory_files(&pool, &config.data_dir).await {
+        Ok(report) if report.files > 0 => tracing::info!(?report, "imported the old Memory files"),
+        Ok(_) => {}
+        Err(error) => {
+            tracing::warn!(%error, "could not import the old Memory files; retrying on the next start")
+        }
+    }
+    let credentials = request_auth::with_operator_secret(credentials, &paths.credentials)?;
+    let safety = Arc::new(
+        rushdino_agent::safety::Safety::load(
+            (*pool).clone(),
+            config.limits.consecutive_failures_before_pause,
+        )
+        .await?
+        .with_limits(config.limits.clone()),
+    );
+    let operator = Arc::new(operator::OperatorIdentity::new(&pool).await?);
+    let services =
+        startup::ServerServices::new(config.clone(), credentials, paths, pool, safety, operator)?;
+    let state = prepare_state(services.start().await?);
+    let compression = CompressionLayer::new()
+        .compress_when(DefaultPredicate::new().and(NotForContentType::new("text/event-stream")));
     let app = api_routes::router()
-        .layer(axum_middleware::from_fn_with_state(
-            state.clone(),
-            rate_limit_middleware,
-        ))
         .layer(axum_middleware::from_fn_with_state(
             state.clone(),
             auth_middleware,
         ))
-        .layer(axum_middleware::from_fn(body_limit_middleware))
-        .layer(cors_layer(&config))
+        .layer(axum_middleware::from_fn_with_state(
+            state.clone(),
+            rate_limit_middleware,
+        ))
+        .layer(compression)
         .layer(TraceLayer::new_for_http())
         .with_state(state.clone());
 
     Ok((app, state))
 }
 
-/// Build the Axum application router with all state wired up.
-pub async fn build_app(
-    config: Arc<AppConfig>,
-    credentials: Arc<CredentialsConfig>,
-    config_path: std::path::PathBuf,
-    credentials_path: std::path::PathBuf,
-    pool: Arc<SqlitePool>,
-) -> Result<Router> {
-    let (app, _) =
-        build_app_with_state(config, credentials, config_path, credentials_path, pool).await?;
-    Ok(app)
+/// Runs the server on the default home. `api_secret` is the operator secret a launching app hands
+/// over (the desktop app's per-launch secret); without it the credentials file's secret is used.
+pub async fn run_server(api_secret: Option<String>) -> Result<()> {
+    run_server_with_state(api_secret, std::convert::identity, |app, _, _| app).await
 }
 
-/// Runs the server on the default home. `api_secret` is the operator secret a launching app hands
-/// over (the macOS app's per-launch secret); without it the credentials file's secret is used.
-pub async fn run_server(api_secret: Option<String>) -> Result<()> {
-    init::ensure_rushdino_dir()?;
+/// Entry point for the integration-test executable, absent from normal builds.
+#[cfg(feature = "test-support")]
+pub async fn run_server_for_tests(
+    api_secret: Option<String>,
+    prepare_app: fn(Router, AppState, SocketAddr) -> Router,
+) -> Result<()> {
+    run_server_with_state(
+        api_secret,
+        AppState::with_relaxed_limits_for_tests,
+        prepare_app,
+    )
+    .await
+}
 
+async fn run_server_with_state(
+    api_secret: Option<String>,
+    prepare_state: fn(AppState) -> AppState,
+    prepare_app: fn(Router, AppState, SocketAddr) -> Router,
+) -> Result<()> {
+    let shutdown = ShutdownRequest::install()?;
     let home = init::default_home_dir();
+    let _home_lock = rushdino_common::server_lifetime::lock_home(&home)?;
+    init::ensure_rushdino_dir_at(&home)?;
     let config_path = home.join("config.toml");
     let credentials_path = home.join("credentials.toml");
+    apply_staged_state(&home, &config_path).await?;
     let config = Arc::new(AppConfig::load_from_path(&config_path)?);
     let mut credentials = CredentialsConfig::load()?;
     if api_secret.is_some() {
@@ -132,117 +220,156 @@ pub async fn run_server(api_secret: Option<String>) -> Result<()> {
     let credentials = Arc::new(credentials);
 
     let pool = Arc::new(db::open_and_migrate(&config.db_path).await?);
-
-    let (app, state) = build_app_with_state(
-        config.clone(),
-        credentials,
-        config_path,
-        credentials_path,
-        pool,
-    )
-    .await?;
+    // Logs once whether bot shells get the Landlock guard, so a host that blocks it shows.
+    #[cfg(target_os = "linux")]
+    tokio::task::spawn_blocking(rushdino_security::landlock_guard::available);
 
     let addr = format!("{}:{}", config.host, config.port);
     let listener = TcpListener::bind(&addr).await?;
-    tracing::info!("rushdino server listening on http://{addr}");
 
-    let web = if config.web.enabled {
-        let web_app = web_host::router(app.clone(), &config.web, state.browser_sessions.clone())?;
-        let web_addr = format!("{}:{}", config.web.host, config.web.port);
-        let web_listener = TcpListener::bind(&web_addr).await?;
-        if config.web.assets_dir.is_none() && !web_host::has_embedded_assets() {
-            tracing::warn!(
-                "web.enabled is set but this build embeds no frontend; set web.assets_dir"
-            );
-        }
-        tracing::info!("browser workspace listening on http://{web_addr}");
-        state
-            .environments
-            .set_shared_port(web_listener.local_addr()?.port());
-        Some((web_listener, web_app))
-    } else {
-        None
+    let (app, state) = build_app_with_endpoint(
+        config.clone(),
+        credentials,
+        runtime_state::RuntimeConfigPaths {
+            config: config_path,
+            credentials: credentials_path,
+        },
+        pool,
+        prepare_state,
+    )
+    .await?;
+
+    let bound_addr = listener.local_addr()?;
+    let app = prepare_app(app, state.clone(), bound_addr);
+    tracing::info!("rushdino server listening on http://{bound_addr}");
+
+    state.start_background_workers().await?;
+    let serving = axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .with_graceful_shutdown(shutdown.clone().requested())
+    .into_future();
+    let served = tokio::select! {
+        result = serving => result,
+        _ = async { shutdown.clone().requested().await; tokio::time::sleep(std::time::Duration::from_secs(2)).await; } => Ok(()),
     };
-
-    if config.environments.proxy_enabled {
-        let proxy_addr = ("127.0.0.1", config.environments.proxy_port);
-        match TcpListener::bind(proxy_addr).await {
-            Ok(listener) => {
-                let port = listener.local_addr()?.port();
-                state.environments.set_proxy_port(port);
-                tracing::info!("environment proxy listening on http://*.localhost:{port}");
-                tokio::spawn(environments::proxy::serve(
-                    listener,
-                    state.environments.clone(),
-                ));
-            }
-            Err(error) => tracing::warn!(
-                %error,
-                port = config.environments.proxy_port,
-                "environment proxy cannot bind; environments are reachable on their direct ports"
-            ),
-        }
+    #[cfg(windows)]
+    if std::env::var_os("RUSHDINO_NATIVE_SERVICE").is_some() {
+        let marker = init::default_home_dir().join("service/stop-request");
+        let _ = tokio::fs::remove_file(marker).await;
     }
-
-    let asset_home = init::default_home_dir();
-    tokio::spawn(async move {
-        if let Err(e) = asset_sync::sync_bundled_assets(&asset_home).await {
-            tracing::warn!("asset_sync failed: {e}");
-        }
-    });
-
-    let api = axum::serve(listener, app).with_graceful_shutdown(shutdown_signal());
-    let served = match web {
-        Some((web_listener, web_app)) => {
-            let web = web_listener::serve(
-                web_listener,
-                web_app,
-                state.environments.clone(),
-                Arc::new(web_host::operator_hosts(&config.web)),
-                shutdown_signal(),
-            );
-            let (api, ()) = tokio::join!(api.into_future(), web);
-            api
-        }
-        None => api.await,
-    };
-    state.environments.stop_all().await;
-    state.runtime.background_processes().shutdown().await;
+    state.shutdown().await;
     served.map_err(|e| AppError::Agent(format!("server error: {e}")))
 }
 
-async fn log_runtime(
-    store: &RuntimeLogStore,
-    level: &str,
-    target: &str,
-    message: &str,
-    fields: Option<serde_json::Value>,
-) -> Result<()> {
-    store.insert(level, target, message, fields).await
+/// Applies an import or undo staged for this start, before anything opens the database.
+async fn apply_staged_state(home: &std::path::Path, config_path: &std::path::Path) -> Result<()> {
+    if !home.join(state_transfer::DIR).is_dir() {
+        return Ok(());
+    }
+    let db_path = AppConfig::load_from_path(config_path)?.db_path;
+    match state_transfer::apply_pending(home, &db_path).await? {
+        state_transfer::ApplyOutcome::Nothing => {}
+        state_transfer::ApplyOutcome::Imported { backup } => {
+            tracing::info!(%backup, "applied the imported state; the state it replaced is kept")
+        }
+        state_transfer::ApplyOutcome::Restored { from, backup } => {
+            tracing::info!(%from, %backup, "brought back the state from before the last import")
+        }
+        state_transfer::ApplyOutcome::Failed(error) => {
+            tracing::error!(%error, "could not apply the imported state; nothing changed")
+        }
+    }
+    Ok(())
+}
+
+/// Set when the server stops to restart itself (an import was staged); the process that ran it
+/// starts it again in place.
+static RESTART_REQUESTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The running server's stop request, so the server can stop itself to restart.
+static STOP: std::sync::Mutex<Option<Arc<tokio::sync::watch::Sender<bool>>>> =
+    std::sync::Mutex::new(None);
+
+/// Whether the server that just stopped asked to be started again.
+pub fn restart_requested() -> bool {
+    RESTART_REQUESTED.load(std::sync::atomic::Ordering::Acquire)
+}
+
+/// Stops the server gracefully and asks its process to start it again.
+pub(crate) fn request_restart() {
+    RESTART_REQUESTED.store(true, std::sync::atomic::Ordering::Release);
+    if let Some(stop) = STOP
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .as_ref()
+    {
+        let _ = stop.send(true);
+    }
 }
 
 pub async fn refresh_engine_provider(state: &AppState) -> Result<()> {
     refresh_runtime_from_disk(state.runtime.as_ref(), Some(state.mcp_manager.as_ref())).await
 }
 
-async fn shutdown_signal() {
-    let ctrl_c = async {
-        let _ = tokio::signal::ctrl_c().await;
-    };
+/// The process's stop request. Its OS signal handlers are registered when it is installed,
+/// before the server binds, so a stop that lands while the server is still starting takes
+/// the graceful path instead of the default kill. Every listener shares the one request.
+#[derive(Clone)]
+struct ShutdownRequest(tokio::sync::watch::Receiver<bool>);
 
-    #[cfg(unix)]
-    let terminate = async {
-        use tokio::signal::unix::{signal, SignalKind};
-        if let Ok(mut sigterm) = signal(SignalKind::terminate()) {
-            sigterm.recv().await;
-        }
-    };
+impl ShutdownRequest {
+    fn install() -> Result<Self> {
+        let (requested, receiver) = tokio::sync::watch::channel(false);
+        let requested = Arc::new(requested);
+        *STOP.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(requested.clone());
+        #[cfg(unix)]
+        let os_stop = {
+            use tokio::signal::unix::{signal, SignalKind};
+            let mut terminate = signal(SignalKind::terminate())?;
+            let mut interrupt = signal(SignalKind::interrupt())?;
+            async move {
+                tokio::select! {
+                    _ = terminate.recv() => {},
+                    _ = interrupt.recv() => {},
+                }
+            }
+        };
+        #[cfg(windows)]
+        let os_stop = async {
+            let native_service_stop = async {
+                if std::env::var_os("RUSHDINO_NATIVE_SERVICE").is_none() {
+                    return std::future::pending::<()>().await;
+                }
+                let marker = rushdino_common::init::default_home_dir().join("service/stop-request");
+                loop {
+                    if marker.is_file() {
+                        break;
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+                }
+            };
+            tokio::select! {
+                _ = tokio::signal::ctrl_c() => {},
+                _ = native_service_stop => {},
+            }
+        };
+        #[cfg(not(any(unix, windows)))]
+        let os_stop = async {
+            let _ = tokio::signal::ctrl_c().await;
+        };
+        tokio::spawn(async move {
+            tokio::select! {
+                _ = os_stop => {},
+                _ = parent_lifeline::closed() => {},
+            }
+            let _ = requested.send(true);
+        });
+        Ok(Self(receiver))
+    }
 
-    #[cfg(not(unix))]
-    let terminate = std::future::pending::<()>();
-
-    tokio::select! {
-        _ = ctrl_c => {},
-        _ = terminate => {},
+    async fn requested(mut self) {
+        let _ = self.0.wait_for(|requested| *requested).await;
     }
 }

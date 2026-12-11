@@ -3,7 +3,7 @@
 import { AnimatePresence, motion } from "motion/react";
 import Image from "next/image";
 import { useEffect, useState, type ReactNode } from "react";
-import { AgentMark, type CrewName, type Status } from "./crew";
+import { AgentMark, type AgentStatus, type TeamName } from "./team";
 import { EASE } from "./slide";
 import { useReducedMotion } from "./use-media";
 
@@ -14,7 +14,9 @@ const CARDS = 3;
 const ASK = 5;
 const HOLD: Record<number, number> = { 0: 300, 1: 800, 2: 500, 3: 1400, 4: 1400 };
 
-const STEPS: { label: string; agent: CrewName; at: [number, number] }[] = [
+type StepStatus = AgentStatus | "done";
+
+const STEPS: { label: string; agent: TeamName; at: [number, number] }[] = [
   { label: "Gather facts", agent: "ptera", at: [3, 4] },
   { label: "Write copy", agent: "para", at: [4, 5] },
   { label: "Checklist", agent: "bronto", at: [4, 5] },
@@ -23,16 +25,16 @@ const STEPS: { label: string; agent: CrewName; at: [number, number] }[] = [
 
 const ICON = {
   chat: "M2.5 4.5a2 2 0 0 1 2-2h7a2 2 0 0 1 2 2v4.5a2 2 0 0 1-2 2H7l-3 2.5v-2.5h0a2 2 0 0 1-1.5-2z",
-  herd: "M6 7a2.2 2.2 0 1 0 0-4.4A2.2 2.2 0 0 0 6 7zM2 13a4 4 0 0 1 8 0M11 7.2a1.9 1.9 0 1 0 0-3.8M11.5 9.3A3.4 3.4 0 0 1 14 13",
-  workflows: "M4 3v10M4 8h4.5a3 3 0 0 0 3-3V3M11.5 13v-2.5",
+  agents: "M6 7a2.2 2.2 0 1 0 0-4.4A2.2 2.2 0 0 0 6 7zM2 13a4 4 0 0 1 8 0M11 7.2a1.9 1.9 0 1 0 0-3.8M11.5 9.3A3.4 3.4 0 0 1 14 13",
+  learning: "M13 9.2A5.5 5.5 0 0 1 6.8 3a5.5 5.5 0 1 0 6.2 6.2z",
   brain:
     "M8 3.5a2.5 2.5 0 0 0-4.6 1.4A2.6 2.6 0 0 0 4 10a2.3 2.3 0 0 0 4 1.7zm0 0a2.5 2.5 0 0 1 4.6 1.4A2.6 2.6 0 0 1 12 10a2.3 2.3 0 0 1-4 1.7",
 };
 
 const SIDEBAR = [
   { name: "Chat", icon: ICON.chat },
-  { name: "The Herd", icon: ICON.herd },
-  { name: "Workflows", icon: ICON.workflows },
+  { name: "Agents", icon: ICON.agents },
+  { name: "Learning", icon: ICON.learning },
   { name: "Brain", icon: ICON.brain },
 ];
 
@@ -61,7 +63,7 @@ export function HeroWindow({ running }: { running: boolean }) {
     return () => window.clearTimeout(id);
   }, [running, reduced, phase, typed]);
 
-  const step = (s: (typeof STEPS)[number]): Status => {
+  const step = (s: (typeof STEPS)[number]): StepStatus => {
     if (s.agent === "anky" && view >= ASK) return "waiting";
     return view >= s.at[1] ? "done" : view >= s.at[0] ? "running" : "idle";
   };
@@ -100,14 +102,7 @@ export function HeroWindow({ running }: { running: boolean }) {
                 <path d={item.icon} />
               </svg>
               <span className="flex-1">{item.name}</span>
-              <AnimatePresence>
-                {item.name === "Workflows" && view >= CARDS && <Badge key="w">1</Badge>}
-                {item.name === "Chat" && asking && (
-                  <Badge key="a" amber>
-                    1
-                  </Badge>
-                )}
-              </AnimatePresence>
+              <AnimatePresence>{item.name === "Chat" && asking && <Badge key="a">1</Badge>}</AnimatePresence>
             </span>
           ))}
         </nav>
@@ -154,7 +149,7 @@ export function HeroWindow({ running }: { running: boolean }) {
                     transition={{ duration: 0.35, ease: EASE, delay: 0.08 }}
                     className="rounded-2xl rounded-bl-md border border-line bg-surface-sunken px-3 py-1.5 text-[13.5px] leading-snug text-fg"
                   >
-                    On it. Four steps, and I&apos;ll check with you before the site changes.
+                    On it. Four teammates, and I&apos;ll check with you before the site changes.
                   </motion.p>
                 )}
               </AnimatePresence>
@@ -164,7 +159,7 @@ export function HeroWindow({ running }: { running: boolean }) {
           <div className="grid h-[140px] gap-3 sm:grid-cols-[minmax(0,1.75fr)_minmax(0,1fr)_minmax(0,1fr)]">
             <Card show={view >= CARDS} delay={0}>
               <p className="flex items-center justify-between gap-2 text-[11px] font-medium">
-                <Label icon={ICON.workflows}>Workflow</Label>
+                <Label icon={ICON.agents}>Sample team</Label>
                 <span className={asking ? "text-attention" : "text-fg-subtle"}>
                   {asking ? "Waiting for your answer" : `${done} of ${STEPS.length} done`}
                 </span>
@@ -250,16 +245,14 @@ function Label({ icon, children }: { icon: string; children: ReactNode }) {
   );
 }
 
-function Badge({ amber, children }: { amber?: boolean; children: ReactNode }) {
+function Badge({ children }: { children: ReactNode }) {
   return (
     <motion.span
       initial={{ scale: 0 }}
       animate={{ scale: 1 }}
       exit={{ scale: 0 }}
       transition={{ type: "spring", stiffness: 500, damping: 20 }}
-      className={`flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[10px] font-semibold ${
-        amber ? "bg-attention-fill text-canvas" : "bg-accent text-on-accent"
-      }`}
+      className="flex h-4 min-w-4 items-center justify-center rounded-full bg-attention-fill px-1 text-[10px] font-semibold text-canvas"
     >
       {children}
     </motion.span>

@@ -1,0 +1,37 @@
+pre head=123f4c30356e65104dfc09d8a3893313019cb05c tracked_dirty=0
+origin/dev=a88f251ac1f0ba72a01624a4e6b43f46c9156dbc merge-base=a88f251ac1f0ba72a01624a4e6b43f46c9156dbc
+ crates/agent/src/seatbelt.rs                | 25 ++++++---
+ crates/agent/src/tools/bash.rs              | 10 ++++
+ crates/agent/src/tools/delegate_to_agent.rs | 86 ++++++++++++++++++++++++++++-
+ scripts/check-always-on.sh                  |  5 ++
+ 4 files changed, 114 insertions(+), 12 deletions(-)
+added #[test]/#[tokio::test]: 2
+mock mentions added: 0
+supervisor procs before: 0
+check-always-on s1 rc=0 4 PASS lines
+check-always-on s2 rc=0 3 PASS lines
+check-always-on s3 rc=0 4 PASS lines
+check-always-on h6 rc=0 5 PASS lines
+ws-1 rc=0 aborts=0 pass=1354 fail=0 ign=6 failed=[]
+ws-1 wall=1069s
+ws-1 test tools::delegate_to_agent::tests::temp_lock_released_after_shell_failure ... ok
+ws-1 test tools::delegate_to_agent::tests::temp_paths_share_one_write_lock ... ok
+ws-1 test tools::delegate_to_agent::tests::the_same_write_scope_is_serialized_and_another_scope_is_not ... ok
+ws-1 test project_pm::an_interrupted_project_request_recovers_after_server_restart ... ok
+ws-1 orphan supervisors from this tree: 19 [86840 86986 86990 86994 90726 91277 91647 91651 91682 91837 91996 91998 92371 92373 92407 92452 92607 92626 92663 ]
+ws-1 after reap: 0
+ws-2 rc=101 aborts=0 pass=1353 fail=1 ign=6 failed=[task_preparation::preparation_uses_responses_without_temperature_for_gpt_6 ]
+ws-2 wall=1013s
+ws-2 test tools::delegate_to_agent::tests::temp_lock_released_after_shell_failure ... ok
+ws-2 test tools::delegate_to_agent::tests::the_same_write_scope_is_serialized_and_another_scope_is_not ... ok
+ws-2 test tools::delegate_to_agent::tests::temp_paths_share_one_write_lock ... ok
+ws-2 test project_pm::an_interrupted_project_request_recovers_after_server_restart ... ok
+ws-2 orphan supervisors from this tree: 19 [92330 92376 92380 92384 96153 96622 97390 97553 97772 97837 97850 97955 98078 98121 98145 98174 98405 98450 98506 ]
+ws-2 after reap: 0
+bun-install rc=0
+bun-test-1 rc=0  341 pass  0 fail 
+bun-test-2 rc=0  341 pass  0 fail 
+bun-build rc=0
+post head=123f4c30356e65104dfc09d8a3893313019cb05c tracked_dirty=0
+cleanup target/ web/dist removed; 25Gi free
+DONE

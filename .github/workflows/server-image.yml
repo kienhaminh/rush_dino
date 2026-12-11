@@ -1,0 +1,114 @@
+name: Server image
+
+# Verify Linux binaries and the multi-arch image for server changes proposed to main.
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "crates/**"
+      - "!crates/desktop/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "rust-toolchain.toml"
+      - "deploy/**"
+      - ".github/workflows/server-image.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: server-image-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Use thin LTO for pull-request builds.
+  CARGO_PROFILE_RELEASE_LTO: thin
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+
+jobs:
+  build:
+    runs-on: ${{ matrix.runner }}
+    defaults:
+      run:
+        shell: bash
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-gnu
+            artifact: rushdino-linux-x86_64
+            runner: ubuntu-22.04
+          - target: aarch64-unknown-linux-gnu
+            artifact: rushdino-linux-aarch64
+            runner: ubuntu-22.04-arm
+    steps:
+      - uses: actions/checkout@v5
+      # rust-toolchain.toml pins the workspace toolchain; install the target for that one.
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.1
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: server-image-${{ matrix.target }}
+          cache-on-failure: true
+      - name: Build server
+        run: |
+          cargo build --locked --release --target ${{ matrix.target }} -p rushdino-cli
+          target/${{ matrix.target }}/release/rushdino --help > /dev/null
+      - name: Prepare artifact
+        run: |
+          mkdir -p dist
+          cp target/${{ matrix.target }}/release/rushdino dist/${{ matrix.artifact }}
+          cd dist
+          sha256sum ${{ matrix.artifact }} > ${{ matrix.artifact }}.sha256
+      - uses: actions/upload-artifact@v6
+        with:
+          name: ${{ matrix.artifact }}
+          path: dist/*
+          retention-days: 14
+
+  image:
+    # A pull request from a fork gets a read-only token and cannot push.
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    needs: build
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v5
+        with:
+          path: prebuilt-raw
+          pattern: rushdino-linux-*
+          merge-multiple: true
+      - name: Verify binaries and stage Docker build context
+        run: |
+          (cd prebuilt-raw && sha256sum -c rushdino-linux-x86_64.sha256 && sha256sum -c rushdino-linux-aarch64.sha256)
+          mkdir -p docker-ctx/prebuilt docker-ctx/deploy/railway
+          cp prebuilt-raw/rushdino-linux-x86_64 docker-ctx/prebuilt/rushdino-amd64
+          cp prebuilt-raw/rushdino-linux-aarch64 docker-ctx/prebuilt/rushdino-arm64
+          chmod +x docker-ctx/prebuilt/rushdino-amd64 docker-ctx/prebuilt/rushdino-arm64
+          cp deploy/railway/entrypoint.sh docker-ctx/deploy/railway/entrypoint.sh
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ github.repository_owner }}/rushdino-server
+          tags: |
+            type=ref,event=pr
+      - uses: docker/build-push-action@v6
+        with:
+          context: docker-ctx
+          file: deploy/railway/Dockerfile.prebuilt
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}

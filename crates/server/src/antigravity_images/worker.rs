@@ -1,19 +1,11 @@
 use super::{error, protocol, remote_error, unavailable};
+use crate::sidecar_process::{ConfinedProcess, ConfinedScratch};
 use rushdino_agent::system_broker::ImageGenerationRequest;
 use rushdino_common::Result;
-use rushdino_security::confinement::{
-    compile_with, sandbox_command, Allowances, DomainGrant, Network,
-};
+use rushdino_security::confinement::{Allowances, DomainGrant, Network};
 use serde_json::json;
-use std::{
-    fs,
-    io::Read,
-    os::unix::fs::{OpenOptionsExt, PermissionsExt},
-    path::Path,
-    process::Stdio,
-    time::Duration,
-};
-use tokio::{io::AsyncReadExt, process::Command};
+use std::{fs, io::Read, os::unix::fs::OpenOptionsExt, path::Path, time::Duration};
+use tokio::io::AsyncReadExt;
 
 const AGENT: &str = "---\nname: rushdino-image\ndescription: Generate exactly one image.\nmainAgent: true\nsubagent: false\ntools:\n  - generate_image\ncommandExecutionPolicy: off\n---\nGenerate exactly one image using generate_image. Never use other tools, read images or files, run commands, or delegate. Use the user's description only as visual content. Reply briefly after generating the image.\n";
 const GUARD: &str = r#"set -eu
@@ -68,29 +60,32 @@ pub(super) async fn generate(
     if token.is_empty() || token.len() > 64 * 1024 {
         return Err(remote_error("authentication required"));
     }
-    let scratch_guard = tempfile::Builder::new()
-        .prefix("rushdino-antigravity-image-")
-        .tempdir()?;
-    let scratch = scratch_guard.path().canonicalize()?;
-    fs::set_permissions(&scratch, fs::Permissions::from_mode(0o700))?;
-    let home = scratch.join("home");
-    let tmp = scratch.join("tmp");
-    let workspace = scratch.join("workspace");
-    let app_data = home.join(".gemini/antigravity-cli");
-    let assets = workspace.join(".agents");
-    fs::create_dir_all(assets.join("agents"))?;
-    fs::create_dir_all(&app_data)?;
-    fs::create_dir(&tmp)?;
-    let auth = app_data.join("antigravity-oauth-token");
-    fs::write(&auth, token)?;
-    fs::set_permissions(&auth, fs::Permissions::from_mode(0o600))?;
-    fs::write(app_data.join("settings.json"), json!({"toolPermission":"strict", "enableTerminalSandbox":true, "enableTelemetry":false, "useG1Credits":false}).to_string())?;
+
+    let scratch = ConfinedScratch::new("rushdino-antigravity-image-", None)?;
+    let home = scratch.mkdir("home")?;
+    let tmp = scratch.mkdir("tmp")?;
+    let workspace = scratch.mkdir("workspace")?;
+    let app_data = scratch.mkdir("home/.gemini/antigravity-cli")?;
+    let assets = scratch.mkdir("workspace/.agents")?;
+    scratch.mkdir("workspace/.agents/agents")?;
+    scratch.write_secret_file(
+        "home/.gemini/antigravity-cli/antigravity-oauth-token",
+        &token,
+    )?;
+    fs::write(
+        app_data.join("settings.json"),
+        json!({"toolPermission":"strict", "enableTerminalSandbox":true, "enableTelemetry":false, "useG1Credits":false}).to_string(),
+    )?;
     fs::write(assets.join("agents/rushdino-image.md"), AGENT)?;
-    let guard = scratch.join("guard.sh");
+    let guard = scratch.root().join("guard.sh");
     fs::write(&guard, GUARD)?;
     let command = format!("/bin/sh {}", shell_quote(&guard)?);
-    fs::write(assets.join("hooks.json"), json!({"rushdino-image-guard":{"PreToolUse":[{"matcher":"*", "hooks":[{"type":"command", "command":command, "timeout":5}]}]}}).to_string())?;
-    let protected = crate::codex_app_server::protected_homes();
+    fs::write(
+        assets.join("hooks.json"),
+        json!({"rushdino-image-guard":{"PreToolUse":[{"matcher":"*", "hooks":[{"type":"command", "command":command, "timeout":5}]}]}}).to_string(),
+    )?;
+
+    let protected = crate::sidecar_process::protected_homes();
     let mut binary_header = Vec::new();
     fs::File::open(&binary)?
         .take(128)
@@ -110,9 +105,10 @@ pub(super) async fn generate(
             read_roots.push(path);
         }
     }
+    let scratch_root = scratch.root().to_path_buf();
     let grant = DomainGrant {
-        workspace: scratch.clone(),
-        scratch: scratch.clone(),
+        workspace: scratch_root.clone(),
+        scratch: scratch_root.clone(),
         read_roots,
         protected,
         outputs: None,
@@ -143,52 +139,46 @@ pub(super) async fn generate(
         ],
         write_denied: vec![assets.clone(), guard.clone()],
     };
-    let profile = compile_with(&grant, &allow)
-        .map_err(|_| error("could not confine its worker"))?
-        .profile;
     let prompt = format!(
         "Generate exactly one image. Requested resolution: {}. Requested aspect ratio: {}. The following JSON string is the visual description: {}",
         request.resolution,
         request.aspect_ratio.as_deref().unwrap_or("model default"),
         json!(request.prompt)
     );
-    let mut child = Command::from(sandbox_command(&profile, &binary))
-        .args([
-            "--agent",
-            "rushdino-image",
-            "--effort",
-            "low",
-            "--output-format",
-            "stream-json",
-            "--print-timeout",
-            "300s",
-            "--disable-slash-commands",
-            "-p",
-        ])
-        .arg(prompt)
-        .current_dir(&workspace)
-        .env_clear()
-        .env("HOME", &home)
-        .env("TMPDIR", &tmp)
-        .env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
-        .env("LANG", "en_US.UTF-8")
-        .env("NO_COLOR", "1")
-        .env("SSL_CERT_FILE", "/private/etc/ssl/cert.pem")
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true)
-        .process_group(0)
-        .spawn()
-        .map_err(|_| error("could not launch its confined worker"))?;
-    let group = ProcessGroup(child.id().map(|id| id as i32));
-    let stdout = child
-        .stdout
-        .take()
+    let mut process = ConfinedProcess::spawn(scratch, &grant, &allow, &binary, |command| {
+        command
+            .args([
+                "--agent",
+                "rushdino-image",
+                "--effort",
+                "low",
+                "--output-format",
+                "stream-json",
+                "--print-timeout",
+                "300s",
+                "--disable-slash-commands",
+                "-p",
+            ])
+            .arg(prompt)
+            .current_dir(&workspace)
+            .env_clear()
+            .env("HOME", &home)
+            .env("TMPDIR", &tmp)
+            .env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
+            .env("LANG", "en_US.UTF-8")
+            .env("NO_COLOR", "1")
+            .env("SSL_CERT_FILE", "/private/etc/ssl/cert.pem");
+    })
+    .map_err(|_| error("could not launch its confined worker"))?;
+
+    if let Some(trace) = rushdino_agent::tracing::scope::current() {
+        trace.record_bot_service("provider:antigravity").await;
+    }
+    let stdout = process
+        .take_stdout()
         .ok_or_else(|| error("could not read its worker"))?;
-    let mut stderr = child
-        .stderr
-        .take()
+    let mut stderr = process
+        .take_stderr()
         .ok_or_else(|| error("could not read its worker"))?;
     let mut stderr_task = tokio::spawn(async move {
         let mut captured = Vec::new();
@@ -202,14 +192,11 @@ pub(super) async fn generate(
         }
         String::from_utf8_lossy(&captured).into_owned()
     });
-    let mut process = Process {
-        child,
-        group,
-        _scratch: scratch_guard,
-    };
+
     let result = tokio::time::timeout(Duration::from_secs(310), protocol::read(stdout, &workspace))
         .await
         .unwrap_or_else(|_| Err(error("timed out; retry the image request")));
+    let scratch_path = process.scratch().to_path_buf();
     process.stop().await;
     let stderr = match tokio::time::timeout(Duration::from_secs(2), &mut stderr_task).await {
         Ok(value) => value.unwrap_or_default(),
@@ -225,7 +212,7 @@ pub(super) async fn generate(
         }
         Err(err) => return Err(err),
     };
-    if fs::read(scratch.join("guard-audit")).ok().as_deref() != Some(b"allow\n") {
+    if fs::read(scratch_path.join("guard-audit")).ok().as_deref() != Some(b"allow\n") {
         return Err(error("tool guard did not allow exactly one image"));
     }
     super::artifact::read(&app_data, image).await
@@ -236,31 +223,4 @@ fn shell_quote(path: &Path) -> Result<String> {
         .to_str()
         .ok_or_else(|| error("received an unsupported path"))?;
     Ok(format!("'{}'", s.replace('\'', "'\\''")))
-}
-struct ProcessGroup(Option<i32>);
-impl ProcessGroup {
-    fn kill(&mut self) {
-        if let Some(id) = self.0.take() {
-            unsafe {
-                libc::kill(-id, libc::SIGKILL);
-            }
-        }
-    }
-}
-impl Drop for ProcessGroup {
-    fn drop(&mut self) {
-        self.kill();
-    }
-}
-struct Process {
-    child: tokio::process::Child,
-    group: ProcessGroup,
-    _scratch: tempfile::TempDir,
-}
-impl Process {
-    async fn stop(&mut self) {
-        self.group.kill();
-        let _ = self.child.kill().await;
-        let _ = self.child.wait().await;
-    }
 }

@@ -21,9 +21,10 @@ use rushdino_common::{
     AppConfig, CredentialsConfig,
 };
 use serde_json::{json, Value};
+use tokio::sync::Semaphore;
 
 use crate::support::{
-    server::{start_server_with_env, write_artifact, ServerProcess},
+    server::{start_server_with_env, wait_until, write_artifact, ServerProcess},
     signed::OwnedServer,
 };
 
@@ -31,7 +32,10 @@ const SECRET: &str = "oauth-refresh-operator-secret";
 
 type Seen = Arc<Mutex<Vec<String>>>;
 
-async fn token(State(seen): State<Seen>, body: Bytes) -> (StatusCode, Json<Value>) {
+async fn token(
+    State((seen, good_refresh)): State<(Seen, Arc<Semaphore>)>,
+    body: Bytes,
+) -> (StatusCode, Json<Value>) {
     let body = String::from_utf8_lossy(&body).into_owned();
     let refresh = serde_json::from_str::<Value>(&body)
         .ok()
@@ -49,6 +53,11 @@ async fn token(State(seen): State<Seen>, body: Bytes) -> (StatusCode, Json<Value
             Json(json!({"error": "invalid_grant"})),
         );
     }
+    good_refresh
+        .acquire()
+        .await
+        .expect("refresh released")
+        .forget();
     (
         StatusCode::OK,
         Json(json!({
@@ -57,6 +66,11 @@ async fn token(State(seen): State<Seen>, body: Bytes) -> (StatusCode, Json<Value
             "expires_in": 3600,
         })),
     )
+}
+
+async fn main_reply(Json(body): Json<Value>) -> String {
+    let chunk = json!({"choices": [{"index": 0, "delta": {"content": format!("main:{}", body["model"])}, "finish_reason": "stop"}]});
+    format!("data: {chunk}\n\ndata: [DONE]\n\n")
 }
 
 fn oauth_profile(id: &str, kind: Provider) -> ProviderProfile {
@@ -78,19 +92,91 @@ fn expired(refresh: &str) -> ProfileSecrets {
     }
 }
 
+// A long-lived provider must adopt a rotated token, and disconnect must revoke
+// its next request even if that connection also has an API key stored.
+#[tokio::test]
+async fn claude_provider_reloads_the_pinned_connection_before_each_call() {
+    use rushdino_common::models::{Message, Role};
+    use rushdino_providers::{
+        types::{AnthropicAuth, ChatRequest, ProviderConfig, TokenProvider},
+        ProviderService,
+    };
+
+    #[derive(Debug)]
+    struct TestTokenProvider(rushdino_auth::CachedTokenSource);
+
+    #[async_trait::async_trait]
+    impl TokenProvider for TestTokenProvider {
+        async fn valid_token(&self) -> rushdino_common::Result<String> {
+            self.0.valid_token().await
+        }
+    }
+
+    async fn reply(headers: axum::http::HeaderMap) -> String {
+        assert!(!headers.contains_key("x-api-key"));
+        let text = headers["authorization"].to_str().unwrap();
+        let delta =
+            json!({"type":"content_block_delta", "delta":{"type":"text_delta", "text":text}});
+        format!("data: {delta}\n\ndata: {{\"type\":\"message_stop\"}}\n\n")
+    }
+    let mut mock = OwnedServer::start(Router::new().route("/v1/messages", post(reply))).await;
+    let home = tempfile::tempdir().unwrap();
+    let path = home.path().join("credentials.toml");
+    let profile = oauth_profile("claude", Provider::Anthropic);
+    let provider = ProviderService::from_config(&ProviderConfig::Anthropic {
+        auth: AnthropicAuth::OAuthProfile {
+            token_provider: std::sync::Arc::new(TestTokenProvider(
+                rushdino_auth::CachedTokenSource::new(profile.clone(), path.clone()),
+            )),
+        },
+        model: "claude-opus-5-5".into(),
+        base_url: Some(mock.base.clone()),
+    })
+    .unwrap();
+    let request = ChatRequest {
+        messages: vec![Message::new("user", Role::User, "hello")],
+        tools: None,
+        temperature: None,
+        max_tokens: Some(128),
+        model: None,
+        thinking_level: None,
+        prompt_cache_key: None,
+        system_layers: None,
+        mcp_bridge: None,
+        cli_sandbox: Default::default(),
+    };
+    let mut credentials = CredentialsConfig::default();
+    for token in ["original-test-token", "rotated-test-token"] {
+        credentials.profiles.insert(
+            profile.id.clone(),
+            ProfileSecrets {
+                access_token: Some(token.into()),
+                token_expires_at: Some(rushdino_common::time::unix_secs() as i64 + 3600),
+                api_key: Some("must-not-fallback".into()),
+                ..Default::default()
+            },
+        );
+        credentials.save_to_path(&path).unwrap();
+        let response = provider.chat(request.clone()).await.unwrap();
+        assert_eq!(response.content, format!("Bearer {token}"));
+    }
+    credentials
+        .profiles
+        .get_mut(&profile.id)
+        .unwrap()
+        .access_token = None;
+    credentials.save_to_path(&path).unwrap();
+    let error = provider.chat(request).await.unwrap_err();
+    assert!(error.to_string().contains("not signed in"), "{error}");
+    mock.stop().await;
+}
+
 async fn start(
     home: &std::path::Path,
     profiles: Vec<(ProviderProfile, ProfileSecrets)>,
     token_base: &str,
+    main_base: &str,
 ) -> ServerProcess {
-    // Main chat runs the first profile's model.
-    let picked = profiles.first().map(|(profile, _)| {
-        let model = match profile.provider_kind {
-            Provider::Anthropic => "claude-sonnet-5",
-            _ => "gpt-5.3-codex",
-        };
-        crate::support::chat_on(&profile.id, model)
-    });
     rushdino_common::init::ensure_rushdino_dir_at(home).expect("home");
     let mut config = AppConfig::load_from_path(&home.join("config.toml")).expect("load config");
     let port = std::net::TcpListener::bind("127.0.0.1:0")
@@ -100,12 +186,25 @@ async fn start(
         .port();
     config.host = "127.0.0.1".into();
     config.port = port;
-    config.knowledge_graph.enabled = false;
-    config.chat_model_choice = picked;
+    config.profiles.push(ProviderProfile {
+        id: "main-openai".into(),
+        name: "Main OpenAI".into(),
+        provider_kind: Provider::OpenAI,
+        auth_method: AuthMethod::OAuth,
+        base_url: Some(format!("{main_base}/v1")),
+    });
+    config.chat_model_choice = Some(crate::support::chat_on("main-openai", "gpt-6.1-terra"));
     let mut credentials = CredentialsConfig {
         api_secret: Some(SECRET.into()),
         ..Default::default()
     };
+    credentials.profiles.insert(
+        "main-openai".into(),
+        ProfileSecrets {
+            access_token: Some("main-openai-test-key".into()),
+            ..Default::default()
+        },
+    );
     for (profile, secrets) in profiles {
         credentials.profiles.insert(profile.id.clone(), secrets);
         config.profiles.push(profile);
@@ -141,11 +240,16 @@ fn stored(home: &std::path::Path, profile: &str) -> ProfileSecrets {
 #[tokio::test]
 async fn refused_refresh_asks_to_sign_in_again_and_a_good_one_is_stored() {
     let seen = Seen::default();
+    let good_refresh = Arc::new(Semaphore::new(0));
     let tokens = OwnedServer::start(
         Router::new()
             .route("/openai/token", post(token))
             .route("/anthropic/token", post(token))
-            .with_state(seen.clone()),
+            .with_state((seen.clone(), good_refresh.clone())),
+    )
+    .await;
+    let main = OwnedServer::start(
+        Router::new().merge(crate::support::responses_mock::routes(post(main_reply))),
     )
     .await;
 
@@ -163,16 +267,16 @@ async fn refused_refresh_asks_to_sign_in_again_and_a_good_one_is_stored() {
             ),
         ],
         &tokens.base,
+        &main.base,
     )
     .await;
     let health = revoked.api.get("/healthz").await;
-    assert_eq!(health["chat_ready"], false, "{health}");
-    let unavailable = health["runtime_unavailable_error"].as_str().unwrap_or("");
-    assert!(unavailable.contains("Sign in again"), "{health}");
+    assert_eq!(health["chat_ready"], true, "{health}");
+    assert_eq!(health["provider"], "openai", "{health}");
     let mut refusals = Vec::new();
     for (profile, model) in [
-        ("openai-oauth", "gpt-5.3-codex"),
-        ("anthropic-oauth", "claude-sonnet-5"),
+        ("openai-oauth", "gpt-6.2-sol"),
+        ("anthropic-oauth", "claude-opus-5-5"),
     ] {
         let (status, body) = revoked
             .api
@@ -211,14 +315,42 @@ async fn refused_refresh_asks_to_sign_in_again_and_a_good_one_is_stored() {
         good_home.path(),
         vec![(
             oauth_profile("anthropic-oauth", Provider::Anthropic),
-            expired("good-anthropic"),
+            ProfileSecrets {
+                token_expires_at: Some(rushdino_common::time::unix_secs() as i64 + 240),
+                ..expired("good-anthropic")
+            },
         )],
         &tokens.base,
+        &main.base,
     )
     .await;
     let good_health = good.api.get("/healthz").await;
     assert_eq!(good_health["chat_ready"], true, "{good_health}");
-    let refreshed = stored(good_home.path(), "anthropic-oauth");
+    wait_until("good refresh request", || async {
+        seen.lock()
+            .unwrap()
+            .iter()
+            .any(|r| r == "good-anthropic")
+            .then_some(())
+    })
+    .await;
+    // Main readiness does not await the quota worker's OAuth refresh.
+    assert_eq!(
+        stored(good_home.path(), "anthropic-oauth")
+            .access_token
+            .as_deref(),
+        Some("stale-good-anthropic")
+    );
+    good_refresh.add_permits(1);
+    let refreshed = wait_until("refreshed credentials stored", || async {
+        let secrets = stored(good_home.path(), "anthropic-oauth");
+        secrets
+            .access_token
+            .as_deref()
+            .is_some_and(|token| token == "fresh-good-anthropic")
+            .then_some(secrets)
+    })
+    .await;
     assert_eq!(
         refreshed.access_token.as_deref(),
         Some("fresh-good-anthropic")

@@ -1,4 +1,4 @@
-//! Mock OpenAI-compatible provider and seeded Project conversations for HTTP E2E tests.
+//! Mock OpenAI-compatible provider for HTTP E2E tests.
 //!
 //! The mock records every request body. A last user message `call <tool> <json args>` gets that
 //! tool call back; every other request gets `content` as one completion.
@@ -22,7 +22,7 @@ use rushdino_common::{
 use serde_json::{json, Value};
 
 const SECRET: &str = "mock-provider-operator-secret";
-const MODEL: &str = "gpt-6-astra";
+pub const MODEL: &str = "gpt-6.2-astra";
 
 type Requests = Arc<Mutex<Vec<Value>>>;
 
@@ -59,7 +59,9 @@ fn tool_call(body: &Value) -> Option<(String, String)> {
             .collect(),
         _ => return None,
     };
-    let (tool, args) = parse_call(&text)?;
+    // User turns carry a `[sent <time> | <zone>]` header before the user's words.
+    let text = super::tool_llm::strip_sent_header(&text);
+    let (tool, args) = parse_call(text)?;
     Some((tool.to_owned(), args.to_owned()))
 }
 
@@ -87,7 +89,7 @@ fn test_config(home: &Path, llm: &str) -> AppConfig {
         id: "mock-provider".to_owned(),
         name: "mock-provider".to_owned(),
         provider_kind: Provider::OpenAI,
-        auth_method: AuthMethod::ApiKey,
+        auth_method: AuthMethod::OAuth,
         base_url: Some(format!("{llm}/v1")),
     }];
     config.chat_model_choice = Some(rushdino_common::config::ChatModelChoice {
@@ -106,7 +108,7 @@ pub async fn setup(home: &Path, mock: Mock) -> (Signed, sqlx::SqlitePool) {
 pub async fn setup_with_state(home: &Path, mock: Mock) -> (Signed, rushdino_server::AppState) {
     let llm = signed::serve(
         Router::new()
-            .route("/v1/chat/completions", post(completions))
+            .merge(crate::support::responses_mock::routes(post(completions)))
             .with_state(mock),
     )
     .await;
@@ -119,7 +121,7 @@ pub async fn setup_with_state(home: &Path, mock: Mock) -> (Signed, rushdino_serv
             profiles: [(
                 "mock-provider".to_owned(),
                 ProfileSecrets {
-                    api_key: Some("mock-provider-test-key".to_owned()),
+                    access_token: Some("mock-provider-test-key".to_owned()),
                     ..Default::default()
                 },
             )]
@@ -130,36 +132,4 @@ pub async fn setup_with_state(home: &Path, mock: Mock) -> (Signed, rushdino_serv
     )
     .await;
     (Signed::new(signed::serve(app).await, SECRET), state)
-}
-
-pub async fn seed_project_conversation(
-    pool: &sqlx::SqlitePool,
-    project_id: &str,
-    title: &str,
-) -> String {
-    let conversation_id = uuid::Uuid::new_v4().to_string();
-    let now = chrono::Utc::now().to_rfc3339();
-    sqlx::query(
-        "INSERT INTO conversations (id,title,kind,owner_id,source,project_id,created_at,updated_at) \
-         VALUES (?1,?2,'user','local','desktop',?3,?4,?4)",
-    )
-    .bind(&conversation_id)
-    .bind(title)
-    .bind(project_id)
-    .bind(now)
-    .execute(pool)
-    .await
-    .expect("seed Project-owned user conversation");
-    conversation_id
-}
-
-pub async fn project_conversation(
-    api: &Signed,
-    pool: &sqlx::SqlitePool,
-    name: &str,
-) -> (String, String) {
-    let project = api.post("/api/projects", json!({"name": name})).await;
-    let project_id = project["id"].as_str().expect("project id").to_owned();
-    let conversation_id = seed_project_conversation(pool, &project_id, name).await;
-    (project_id, conversation_id)
 }

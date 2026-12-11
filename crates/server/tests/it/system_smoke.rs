@@ -5,47 +5,43 @@ use std::path::Path;
 use axum::{
     body::{to_bytes, Body},
     http::{Method, Request, StatusCode},
+    routing::post,
+    Json, Router,
 };
 use rushdino_common::{
-    config::{AuthMethod, Provider, ProviderProfile},
+    config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile},
     AppConfig, CredentialsConfig,
 };
-use rushdino_security::auth_hmac::{canonical_message, compute_hmac};
 use serde_json::{json, Value};
-use std::time::{SystemTime, UNIX_EPOCH};
 use tower::util::ServiceExt;
 
 async fn create_test_app(home: &Path) -> axum::Router {
-    let profile = ProviderProfile {
-        id: "offline-ollama".to_owned(),
-        name: "Offline Ollama".to_owned(),
-        provider_kind: Provider::Ollama,
-        auth_method: AuthMethod::None,
-        base_url: Some("http://127.0.0.1:11434".to_owned()),
-    };
-    support::create_test_app(home, vec![profile], "llama3.2").await
-}
-
-async fn create_operator_test_app(home: &Path) -> axum::Router {
+    async fn reply(Json(body): Json<Value>) -> String {
+        let chunk = json!({"choices": [{"index": 0, "delta": {"content": format!("mock:{}", body["model"])}, "finish_reason": "stop"}]});
+        format!("data: {chunk}\n\ndata: [DONE]\n\n")
+    }
+    let upstream =
+        support::signed::serve(Router::new().merge(support::responses_mock::routes(post(reply))))
+            .await;
     rushdino_common::init::ensure_rushdino_dir_at(home).expect("create test home");
     let mut config = AppConfig::load_from_path(&home.join("config.toml")).expect("load config");
-    let profile = ProviderProfile {
-        id: "offline-ollama".to_owned(),
-        name: "Offline Ollama".to_owned(),
-        provider_kind: Provider::Ollama,
-        auth_method: AuthMethod::None,
-        base_url: Some("http://127.0.0.1:11434".to_owned()),
-    };
-    config.profiles = vec![profile];
-    support::build_test_app(
-        home,
-        config,
-        CredentialsConfig {
-            api_secret: Some("system-smoke-operator-secret".to_owned()),
+    config.profiles = vec![ProviderProfile {
+        id: "main-openai".into(),
+        name: "Main OpenAI".into(),
+        provider_kind: Provider::OpenAI,
+        auth_method: AuthMethod::OAuth,
+        base_url: Some(format!("{upstream}/v1")),
+    }];
+    config.chat_model_choice = Some(support::chat_on("main-openai", "gpt-6.1-terra"));
+    let mut credentials = CredentialsConfig::default();
+    credentials.profiles.insert(
+        "main-openai".into(),
+        ProfileSecrets {
+            access_token: Some("main-openai-test-key".into()),
             ..Default::default()
         },
-    )
-    .await
+    );
+    support::build_test_app(home, config, credentials).await
 }
 
 async fn send_json(
@@ -80,51 +76,6 @@ async fn send_empty(app: &axum::Router, method: Method, uri: &str) -> (StatusCod
     send_json(app, method, uri, json!({})).await
 }
 
-async fn send_operator_json(
-    app: &axum::Router,
-    method: Method,
-    uri: &str,
-    body: Value,
-) -> (StatusCode, Vec<u8>) {
-    const SECRET: &str = "system-smoke-operator-secret";
-    let body = if body.is_null() {
-        Vec::new()
-    } else {
-        serde_json::to_vec(&body).expect("serialize operator request")
-    };
-    let timestamp = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .expect("clock is after epoch")
-        .as_secs();
-    let nonce = uuid::Uuid::new_v4().to_string();
-    let signature = compute_hmac(
-        SECRET.as_bytes(),
-        &canonical_message(timestamp, &nonce, method.as_str(), uri, &body),
-    );
-    let response = app
-        .clone()
-        .oneshot(
-            Request::builder()
-                .method(method)
-                .uri(uri)
-                .header("content-type", "application/json")
-                .header(
-                    "authorization",
-                    format!("HMAC-SHA256 {timestamp}.{nonce}.{signature}"),
-                )
-                .body(Body::from(body))
-                .expect("build operator request"),
-        )
-        .await
-        .expect("send operator request");
-    let status = response.status();
-    let bytes = to_bytes(response.into_body(), usize::MAX)
-        .await
-        .expect("read operator response")
-        .to_vec();
-    (status, bytes)
-}
-
 #[tokio::test]
 async fn startup_reconciles_stale_runs_and_provider_reload_preserves_history() {
     let home = tempfile::tempdir().expect("create temp home");
@@ -136,7 +87,7 @@ async fn startup_reconciles_stale_runs_and_provider_reload_preserves_history() {
         .expect("migrate");
     sqlx::query(
         "INSERT INTO runtime_runs (id, kind, state, title, provider, model, created_at, updated_at)
-         VALUES ('stale-run', 'assistant', 'running', 'Interrupted run', 'ollama', 'llama3.2', ?1, ?1)",
+         VALUES ('stale-run', 'assistant', 'running', 'Interrupted run', 'openai', 'fixture-model', ?1, ?1)",
     )
     .bind(chrono::Utc::now().to_rfc3339())
     .execute(&pool)
@@ -144,7 +95,7 @@ async fn startup_reconciles_stale_runs_and_provider_reload_preserves_history() {
     .expect("seed stale run");
     sqlx::query(
         "INSERT INTO runtime_runs (id, kind, state, title, provider, model, created_at, updated_at)
-         VALUES ('post-boot-run', 'assistant', 'running', 'Started after boot', 'ollama', 'llama3.2', ?1, ?1)",
+         VALUES ('post-boot-run', 'assistant', 'running', 'Started after boot', 'openai', 'fixture-model', ?1, ?1)",
     )
     .bind((chrono::Utc::now() + chrono::Duration::hours(1)).to_rfc3339())
     .execute(&pool)
@@ -182,7 +133,7 @@ async fn startup_reconciles_stale_runs_and_provider_reload_preserves_history() {
 
     sqlx::query(
         "INSERT INTO runtime_runs (id, kind, state, title, provider, model, created_at, updated_at)
-         VALUES ('current-run', 'assistant', 'running', 'Current run', 'ollama', 'llama3.2', ?1, ?1)",
+         VALUES ('current-run', 'assistant', 'running', 'Current run', 'openai', 'fixture-model', ?1, ?1)",
     )
     .bind(chrono::Utc::now().to_rfc3339())
     .execute(&pool)
@@ -225,34 +176,6 @@ async fn startup_reconciles_stale_runs_and_provider_reload_preserves_history() {
 }
 
 #[tokio::test]
-async fn plans_route_lists_graph_work_and_rejects_legacy_definition_posts() {
-    let home = tempfile::tempdir().expect("create operator test home");
-    let app = create_operator_test_app(home.path()).await;
-
-    let (status, body) = send_operator_json(&app, Method::GET, "/api/workflows", Value::Null).await;
-    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
-    let body: Value = serde_json::from_slice(&body).expect("workflow list JSON");
-    assert_eq!(body["items"].as_array().expect("workflow items").len(), 0);
-
-    let (status, body) = send_operator_json(
-        &app,
-        Method::POST,
-        "/api/workflows",
-        json!({
-            "name": "Legacy workflow",
-            "steps": [{"name": "old", "agentId": "software-engineer"}]
-        }),
-    )
-    .await;
-    assert_eq!(
-        status,
-        StatusCode::UNPROCESSABLE_ENTITY,
-        "{}",
-        String::from_utf8_lossy(&body)
-    );
-}
-
-#[tokio::test]
 async fn offline_app_smoke_covers_core_routes() {
     let home = std::env::temp_dir().join(format!("rushdino-server-smoke-{}", uuid::Uuid::new_v4()));
     let app = create_test_app(&home).await;
@@ -260,7 +183,7 @@ async fn offline_app_smoke_covers_core_routes() {
     let (status, health) = send_empty(&app, Method::GET, "/healthz").await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(health["status"], "ok");
-    assert_eq!(health["provider"], "ollama");
+    assert_eq!(health["provider"], "openai");
 
     let (status, config_before) = send_empty(&app, Method::GET, "/api/config").await;
     assert_eq!(status, StatusCode::OK);
@@ -341,37 +264,23 @@ async fn offline_app_smoke_covers_core_routes() {
         "creating extra sessions is not supported"
     );
 
-    let (status, cron_job) = send_json(
-        &app,
-        Method::POST,
-        "/api/cron",
-        json!({
-            "name": "Smoke Cron",
-            "description": "Offline cron smoke job",
-            "schedule": { "kind": "every", "interval_seconds": 3600 },
-            "target": {
-                "kind": "agent_turn",
-                "message": "Summarize smoke coverage",
-                "title": "Smoke cron turn"
-            },
-            "enabled": true
-        }),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(cron_job["name"], "Smoke Cron");
-
     for route in [
         "/api/runs",
-        "/api/cron",
         "/api/input-requests",
         "/api/system/summary",
-        "/api/system/soul-memory",
+        "/api/system/prompt",
         "/api/system/tools",
     ] {
         let (status, _body) = send_empty(&app, Method::GET, route).await;
         assert_eq!(status, StatusCode::OK, "route {route} should be healthy");
     }
+
+    let (status, body) = send_empty(&app, Method::GET, "/api/runs/does-not-exist").await;
+    assert_eq!(
+        status,
+        StatusCode::NOT_FOUND,
+        "missing run should 404: {body}"
+    );
 
     let _ = std::fs::remove_dir_all(home);
 }

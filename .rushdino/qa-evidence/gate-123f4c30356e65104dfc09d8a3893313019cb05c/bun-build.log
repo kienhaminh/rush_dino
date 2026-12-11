@@ -1,0 +1,148 @@
+$ bun run build:panel && tsc -b && vite build
+$ bun run scripts/build-panel.mjs
+vite v8.3.3 building client environment for production...
+transforming...
+✓ 2248 modules transformed.
+rendering chunks...
+computing gzip size...
+dist-panel/assets/style.css  153.87 kB │ gzip:  25.43 kB
+dist-panel/assets/panel.js   688.56 kB │ gzip: 218.05 kB
+
+[plugin builtin:vite-reporter] 
+(!) Some chunks are larger than 500 kB after minification. Consider:
+- Using dynamic import() to code-split the application
+- Use build.rolldownOptions.output.codeSplitting to improve chunking: https://rolldown.rs/reference/OutputOptions.codeSplitting
+- Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.
+✓ built in 852ms
+Shared OpenUI panel: /Users/kien.ha/Code/RushDino/.rushdino/worktrees/temp-write-lock/web/dist-panel/panel.html
+Web asset: /Users/kien.ha/Code/RushDino/.rushdino/worktrees/temp-write-lock/web/public/openui/panel.html
+Prompt artifact: /Users/kien.ha/Code/RushDino/.rushdino/worktrees/temp-write-lock/crates/agent/prompts/openui-prompt.txt
+vite v8.3.3 building client environment for production...
+transforming...
+✓ 3485 modules transformed.
+rendering chunks...
+computing gzip size...
+dist/index.html                                                     2.19 kB │ gzip:   0.68 kB
+dist/assets/ibm-plex-mono-vietnamese-500-normal-C8zxqsMH.woff       5.61 kB
+dist/assets/ibm-plex-mono-vietnamese-400-normal-DDuiU_S-.woff       5.62 kB
+dist/assets/ibm-plex-mono-cyrillic-ext-500-normal-BIfNGwUT.woff     5.77 kB
+dist/assets/ibm-plex-mono-cyrillic-ext-400-normal-DMdlQ8Kv.woff     5.82 kB
+dist/assets/ibm-plex-mono-vietnamese-400-normal-BulugwFq.woff2      5.86 kB
+dist/assets/ibm-plex-mono-vietnamese-500-normal-DZ4AoWbu.woff2      6.04 kB
+dist/assets/ibm-plex-mono-cyrillic-ext-400-normal-xuaO2J-f.woff2    6.91 kB
+dist/assets/ibm-plex-mono-cyrillic-ext-500-normal-BqneJy0T.woff2    6.97 kB
+dist/assets/ibm-plex-mono-cyrillic-400-normal-CEL4l2ZJ.woff         7.20 kB
+dist/assets/ibm-plex-mono-cyrillic-500-normal-Ael50iVv.woff         7.20 kB
+dist/assets/ibm-plex-mono-cyrillic-400-normal-BSMlKf0J.woff2        8.35 kB
+dist/assets/ibm-plex-mono-cyrillic-500-normal-Bq9vWWag.woff2        8.46 kB
+dist/assets/inter-vietnamese-wght-normal-CBcvBZtf.woff2            10.25 kB
+dist/assets/inter-greek-ext-wght-normal-DlzME5K_.woff2             11.23 kB
+dist/assets/ibm-plex-mono-latin-ext-400-normal-D3D2R8hC.woff       11.76 kB
+dist/assets/ibm-plex-mono-latin-ext-500-normal-CZ70TYgx.woff       11.76 kB
+dist/assets/ibm-plex-mono-latin-400-normal-CvHOgSBP.woff           13.14 kB
+dist/assets/ibm-plex-mono-latin-500-normal-CB9ihrfo.woff           13.15 kB
+dist/assets/ibm-plex-mono-latin-ext-400-normal-BmRBH3aV.woff2      13.34 kB
+dist/assets/ibm-plex-mono-latin-ext-500-normal-CAhNIIs5.woff2      13.43 kB
+dist/assets/ibm-plex-mono-latin-400-normal-DMJ8VG8y.woff2          14.70 kB
+dist/assets/ibm-plex-mono-latin-500-normal-DSY6xOcd.woff2          14.88 kB
+dist/assets/inter-cyrillic-wght-normal-DqGufNeO.woff2              18.74 kB
+dist/assets/inter-greek-wght-normal-CkhJZR-_.woff2                 18.99 kB
+dist/assets/inter-cyrillic-ext-wght-normal-BOeWTOD4.woff2          25.96 kB
+dist/assets/inter-latin-wght-normal-Dx4kXJAl.woff2                 48.25 kB
+dist/assets/inter-latin-ext-wght-normal-DO1Apj_S.woff2             85.06 kB
+dist/assets/AutomationsPage-BCDcwq7Y.css                            0.41 kB │ gzip:   0.20 kB
+dist/assets/AgentsPage-BDPQx1WV.css                                 0.88 kB │ gzip:   0.45 kB
+dist/assets/ProcessesPage-zScCJx9Y.css                              1.21 kB │ gzip:   0.48 kB
+dist/assets/StudioPage-DjSnKDN7.css                                 1.69 kB │ gzip:   0.51 kB
+dist/assets/LearningPage-Pnr7pFns.css                               2.46 kB │ gzip:   0.78 kB
+dist/assets/ChatPage-CC7f_cvk.css                                   4.16 kB │ gzip:   1.30 kB
+dist/assets/BrainPage-RhEHjAG2.css                                  4.68 kB │ gzip:   1.24 kB
+dist/assets/chart-DOaP-gt6.css                                      7.98 kB │ gzip:   1.79 kB
+dist/assets/TaskDetailPage-CnJkCjgL.css                             8.29 kB │ gzip:   2.14 kB
+dist/assets/TeamActivityPage-z_nKJ7Jo.css                           8.82 kB │ gzip:   2.16 kB
+dist/assets/AgentInboxPage-DEDnz2ny.css                            10.33 kB │ gzip:   2.59 kB
+dist/assets/marker-DNJ2wxFF.css                                    13.74 kB │ gzip:   2.94 kB
+dist/assets/ProjectPage-Z3vw3NMp.css                               16.22 kB │ gzip:   3.19 kB
+dist/assets/workflows-Dn4zvHr7.css                                 21.31 kB │ gzip:   4.25 kB
+dist/assets/SettingsPage-DiDukcYP.css                              22.12 kB │ gzip:   4.30 kB
+dist/assets/index-BWIFch6n.css                                    158.75 kB │ gzip:  26.28 kB
+dist/assets/isElementDisabled-KSuuBj8D.js                           0.11 kB │ gzip:   0.11 kB
+dist/assets/check-DfAnIKm0.js                                       0.15 kB │ gzip:   0.16 kB
+dist/assets/chevron-down-BZEXdGWh.js                                0.15 kB │ gzip:   0.15 kB
+dist/assets/circle-BWZfHm2k.js                                      0.16 kB │ gzip:   0.15 kB
+dist/assets/usd-C_pT5ujy.js                                         0.16 kB │ gzip:   0.14 kB
+dist/assets/rotate-ccw-DZFYy3OS.js                                  0.23 kB │ gzip:   0.20 kB
+dist/assets/ToolbarRootContext-CFw8lEXK.js                          0.23 kB │ gzip:   0.20 kB
+dist/assets/git-branch-BbaXadO4.js                                  0.26 kB │ gzip:   0.21 kB
+dist/assets/external-link-BXeyJLGk.js                               0.28 kB │ gzip:   0.22 kB
+dist/assets/ellipsis-DKLT9aqO.js                                    0.28 kB │ gzip:   0.20 kB
+dist/assets/minus-BRvb0AkX.js                                       0.28 kB │ gzip:   0.20 kB
+dist/assets/useControlled-DaRWanj9.js                               0.29 kB │ gzip:   0.24 kB
+dist/assets/workflow-DzWTuzIi.js                                    0.29 kB │ gzip:   0.22 kB
+dist/assets/Separator-C2ywSeDn.js                                   0.32 kB │ gzip:   0.24 kB
+dist/assets/api-CJYBmds-.js                                         0.34 kB │ gzip:   0.22 kB
+dist/assets/useValueChanged-BxO7EmvP.js                             0.37 kB │ gzip:   0.28 kB
+dist/assets/StudiosPage-DKEVDUqK.js                                 0.42 kB │ gzip:   0.31 kB
+dist/assets/workflow-node-model-CCp21ZIr.js                         0.50 kB │ gzip:   0.29 kB
+dist/assets/ProjectsIndex-BSVXkihn.js                               0.53 kB │ gzip:   0.38 kB
+dist/assets/useCompositeItem-C0njsjkC.js                            0.54 kB │ gzip:   0.38 kB
+dist/assets/api-0fOMefi8.js                                         0.67 kB │ gzip:   0.34 kB
+dist/assets/workflow-definition-B1y8D_Xk.js                         0.70 kB │ gzip:   0.44 kB
+dist/assets/library-api-DMp-B4yZ.js                                 0.71 kB │ gzip:   0.31 kB
+dist/assets/rolldown-runtime-hePW80VL.js                            0.71 kB │ gzip:   0.42 kB
+dist/assets/PageHeading-DElthtZW.js                                 0.80 kB │ gzip:   0.35 kB
+dist/assets/useTriggerFocusGuards-CRNQU0eq.js                       0.80 kB │ gzip:   0.45 kB
+dist/assets/api-CV7uEnCm.js                                         1.26 kB │ gzip:   0.49 kB
+dist/assets/api-CE3pxZcY.js                                         1.82 kB │ gzip:   0.85 kB
+dist/assets/card-DIl46i1a.js                                        1.86 kB │ gzip:   0.68 kB
+dist/assets/useFocus-Gtl48qSG.js                                    1.97 kB │ gzip:   0.95 kB
+dist/assets/useRegisterFieldControl-vkMfIoBn.js                     2.20 kB │ gzip:   1.04 kB
+dist/assets/useCompositeListItem-BcicMkyV.js                        3.25 kB │ gzip:   1.45 kB
+dist/assets/dialog-Cr9ZBVmj.js                                      3.49 kB │ gzip:   1.28 kB
+dist/assets/AgentAvatar-TPEvLLja.js                                 3.50 kB │ gzip:   1.68 kB
+dist/assets/AgentPage-ByxqhYh2.js                                   4.86 kB │ gzip:   1.94 kB
+dist/assets/checkbox-Bp9U6Xmv.js                                    6.13 kB │ gzip:   2.91 kB
+dist/assets/radio-group-BWc8tFP_.js                                 6.54 kB │ gzip:   2.97 kB
+dist/assets/AgentsPage-CN-hFNWV.js                                  6.97 kB │ gzip:   2.69 kB
+dist/assets/TelegramPage-KxXfuZys.js                                7.07 kB │ gzip:   2.70 kB
+dist/assets/QuestionForm-BFzVHUjQ.js                                7.11 kB │ gzip:   2.59 kB
+dist/assets/WorkflowDefinitionPage-BwVS7j6D.js                      7.15 kB │ gzip:   2.45 kB
+dist/assets/DialogTitle-CPuTF4MQ.js                                 8.33 kB │ gzip:   3.03 kB
+dist/assets/tabs-CyaNx3Eh.js                                        9.44 kB │ gzip:   3.63 kB
+dist/assets/workflows-68O7NK3N.js                                  10.30 kB │ gzip:   3.92 kB
+dist/assets/getPseudoElementBounds-DjboNuKI.js                     10.33 kB │ gzip:   4.19 kB
+dist/assets/popover-CFCvcDUA.js                                    10.73 kB │ gzip:   4.14 kB
+dist/assets/safePolygon-Dwid3xhe.js                                10.92 kB │ gzip:   3.95 kB
+dist/assets/scroll-area-CEyL3qB9.js                                14.28 kB │ gzip:   5.63 kB
+dist/assets/LearningPage-CcQUU9l3.js                               15.92 kB │ gzip:   5.08 kB
+dist/assets/AutomationsPage-DYtbytjn.js                            16.24 kB │ gzip:   5.59 kB
+dist/assets/TeamActivityPage-DDW0NG26.js                           16.71 kB │ gzip:   5.55 kB
+dist/assets/AgentInboxPage-BSsUtxlx.js                             17.22 kB │ gzip:   5.87 kB
+dist/assets/api-abHG4tuQ.js                                        17.98 kB │ gzip:   6.51 kB
+dist/assets/ExperimentsPage-CSidmNLk.js                            19.18 kB │ gzip:   5.69 kB
+dist/assets/ProcessesPage-nD6GU7UT.js                              21.13 kB │ gzip:   6.58 kB
+dist/assets/StudioPage-ta2BHKT1.js                                 21.22 kB │ gzip:   7.23 kB
+dist/assets/dropdown-menu-BnqeizS-.js                              22.59 kB │ gzip:   7.88 kB
+dist/assets/BrainPage-CHVOegBW.js                                  22.90 kB │ gzip:   7.22 kB
+dist/assets/usePositioner-Bt8ADRGx.js                              26.25 kB │ gzip:  10.20 kB
+dist/assets/WorkflowsPage-Bnpl7jwm.js                              28.74 kB │ gzip:   8.47 kB
+dist/assets/select-DaW0-Iwu.js                                     32.37 kB │ gzip:  11.21 kB
+dist/assets/ChatPage-ouUGXU_Y.js                                   37.43 kB │ gzip:  13.04 kB
+dist/assets/badge-B4Tc7Mbh.js                                      51.02 kB │ gzip:  17.78 kB
+dist/assets/TaskDetailPage-COqud4H1.js                             52.17 kB │ gzip:  14.53 kB
+dist/assets/spinner-DYNbJwHh.js                                    52.39 kB │ gzip:  20.72 kB
+dist/assets/head.lottie-Dng7qTPN.js                                56.38 kB │ gzip:   5.74 kB
+dist/assets/ProjectPage-DSjiKddo.js                                60.69 kB │ gzip:  16.62 kB
+dist/assets/useQuery-CkECEXQX.js                                   63.48 kB │ gzip:  21.79 kB
+dist/assets/marker-CE3XahVZ.js                                    103.34 kB │ gzip:  32.42 kB
+dist/assets/SettingsPage-DiItLoUF.js                              128.53 kB │ gzip:  35.27 kB
+dist/assets/lottie_light-DSIvQuvH.js                              169.13 kB │ gzip:  47.43 kB
+dist/assets/chart-DMrvOahE.js                                     383.54 kB │ gzip: 112.33 kB
+dist/assets/index-D967Yyw9.js                                     537.39 kB │ gzip: 164.67 kB
+
+[plugin builtin:vite-reporter] 
+(!) Some chunks are larger than 500 kB after minification. Consider:
+- Using dynamic import() to code-split the application
+- Use build.rolldownOptions.output.codeSplitting to improve chunking: https://rolldown.rs/reference/OutputOptions.codeSplitting
+- Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.
+✓ built in 554ms

@@ -1,14 +1,20 @@
 //! Image generation an agent or the operator runs with `rushdino image generate`: one image from
-//! a text prompt, saved under the runtime home's `documents/images`. Auto tries OpenAI OAuth
+//! a text prompt, saved in a pinned Space, channel bot workspace, or runtime `documents/images`. Auto tries OpenAI OAuth
 //! through Codex, then Antigravity Google sign-in, then a Gemini API key when a backend is
 //! unavailable or denies auth or quota; a named backend never switches.
-use std::{path::PathBuf, sync::Arc, time::Duration};
+use std::{
+    io::Write,
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine as _;
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 
 use rushdino_common::{
     provider_failure::ProviderFailure, service_usage::ServiceUsageStore, AppError, Result,
@@ -16,7 +22,7 @@ use rushdino_common::{
 
 use crate::{
     caller::Caller,
-    system_broker::{ImageGenerationRequest, SharedSystemBroker},
+    system_broker::{ImageGenerationRequest, SharedImageGenerator},
 };
 
 #[path = "images_routing.rs"]
@@ -28,7 +34,7 @@ pub const ASPECT_RATIOS: [&str; 10] = [
 ];
 pub const PROVIDERS: [&str; 4] = ["auto", "codex", "antigravity", "gemini"];
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ImageRequest {
     pub prompt: String,
@@ -47,6 +53,9 @@ pub struct ImageRequest {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GeneratedImage {
+    /// Digest of the backend bytes, captured before the file is exposed.
+    #[serde(skip)]
+    pub(crate) digest: [u8; 32],
     /// The backend that made it: `codex`, `antigravity` or `gemini`.
     pub provider: &'static str,
     pub path: PathBuf,
@@ -56,12 +65,29 @@ pub struct GeneratedImage {
     pub fallback: Vec<String>,
 }
 
+/// Images created during one channel turn, held only in trusted runtime memory.
+#[derive(Default)]
+pub struct GeneratedChannelImages(Mutex<std::collections::HashMap<PathBuf, [u8; 32]>>);
+
+impl GeneratedChannelImages {
+    pub fn record(&self, path: PathBuf, digest: [u8; 32]) {
+        if let Ok(mut images) = self.0.lock() {
+            images.insert(path, digest);
+        }
+    }
+
+    pub fn digest(&self, path: &Path) -> Option<[u8; 32]> {
+        self.0.lock().ok()?.get(path).copied()
+    }
+}
+
 pub struct ImageGenerator {
     api_key: Option<String>,
     images_dir: PathBuf,
+    runtime_home: Option<PathBuf>,
     endpoint: String,
     usage_store: Option<Arc<ServiceUsageStore>>,
-    image_broker: Option<SharedSystemBroker>,
+    image_broker: Option<SharedImageGenerator>,
 }
 
 /// Longest one Gemini request may take.
@@ -73,10 +99,16 @@ impl ImageGenerator {
         Self {
             api_key,
             images_dir,
+            runtime_home: None,
             endpoint: DEFAULT_ENDPOINT.to_owned(),
             usage_store: None,
             image_broker: None,
         }
+    }
+
+    pub fn with_runtime_home(mut self, home: PathBuf) -> Self {
+        self.runtime_home = Some(home);
+        self
     }
 
     pub fn with_endpoint(mut self, endpoint: impl Into<String>) -> Self {
@@ -89,18 +121,26 @@ impl ImageGenerator {
         self
     }
 
-    pub fn with_image_broker(mut self, broker: SharedSystemBroker) -> Self {
+    pub fn with_image_broker(mut self, broker: SharedImageGenerator) -> Self {
         self.image_broker = Some(broker);
         self
     }
 
-    /// Generates one image for `caller` (none for the operator); the broker refuses a Codex or
-    /// Antigravity image inside a command task and while the kill switch is engaged.
+    /// Generates one image for `caller` (none for the operator).
     pub async fn generate(
         &self,
         request: ImageRequest,
         caller: Option<&Caller>,
     ) -> Result<GeneratedImage> {
+        if caller.is_some_and(Caller::reads_only) {
+            return Err(AppError::Refused {
+                kind: rushdino_common::error::RefusalKind::Forbidden,
+                code: crate::caller::READ_ONLY,
+                message: "background sessions cannot generate images".into(),
+            });
+        }
+        let destination =
+            ImageDestination::new(&self.images_dir, self.runtime_home.as_deref(), caller)?;
         let prompt = request.prompt.trim();
         if prompt.is_empty() {
             return Err(AppError::Validation("prompt is required".to_owned()));
@@ -141,30 +181,25 @@ impl ImageGenerator {
             run_id: caller.and_then(|caller| caller.run.clone()),
         };
         if provider == "auto" {
-            self.generate_auto(&request, name).await
+            self.generate_auto(&request, name, &destination).await
         } else {
-            self.generate_provider(provider, &request, name).await
+            self.generate_provider(provider, &request, name, &destination)
+                .await
         }
     }
 }
 
 impl ImageGenerator {
-    fn output_path(&self, filename: &str) -> Result<PathBuf> {
-        std::fs::create_dir_all(&self.images_dir)
-            .map_err(|e| AppError::Agent(format!("failed to save image: {e}")))?;
-        let timestamp = Utc::now().format("%Y-%m-%d-%H-%M-%S-%f").to_string();
-        let output_filename = format!("{timestamp}-{filename}.png");
-        Ok(self.images_dir.join(output_filename))
-    }
-
     async fn generate_gemini(
         &self,
         api_key: &str,
         prompt: &str,
         resolution: &str,
         aspect_ratio: Option<&str>,
-        output_path: PathBuf,
+        filename: &str,
+        destination: &ImageDestination,
     ) -> Result<GeneratedImage> {
+        let trace = crate::tracing::scope::current();
         let mut image_config = json!({ "imageSize": resolution });
         if let Some(ratio) = aspect_ratio {
             image_config["aspectRatio"] = json!(ratio);
@@ -185,6 +220,9 @@ impl ImageGenerator {
             .json(&body)
             .send()
             .await;
+        if let Some(trace) = trace {
+            trace.record_bot_service("provider:google").await;
+        }
         let response = match response {
             Ok(response) => response,
             Err(error) => {
@@ -235,14 +273,11 @@ impl ImageGenerator {
             .ok_or_else(|| AppError::Agent("no image returned by model".to_owned()))?;
 
         let mut text_lines: Vec<String> = Vec::new();
-        let mut image_saved = false;
 
         for part in parts {
-            if !image_saved {
-                if let Some(text) = part.get("text").and_then(Value::as_str) {
-                    text_lines.push(text.to_owned());
-                    continue;
-                }
+            if let Some(text) = part.get("text").and_then(Value::as_str) {
+                text_lines.push(text.to_owned());
+                continue;
             }
 
             if let Some(inline_data) = part.get("inlineData") {
@@ -264,24 +299,194 @@ impl ImageGenerator {
                     .decode(data_str)
                     .map_err(|e| AppError::Agent(format!("failed to decode image data: {e}")))?;
 
-                std::fs::write(&output_path, &bytes)
-                    .map_err(|e| AppError::Agent(format!("failed to save image: {e}")))?;
-
-                image_saved = true;
-                break;
+                let output_path = destination.save(filename, &bytes)?;
+                return Ok(GeneratedImage {
+                    provider: "gemini",
+                    digest: Sha256::digest(&bytes).into(),
+                    path: output_path,
+                    notes: text_lines,
+                    fallback: Vec::new(),
+                });
             }
         }
 
-        if !image_saved {
-            return Err(AppError::Agent("no image returned by model".to_owned()));
-        }
+        Err(AppError::Agent("no image returned by model".to_owned()))
+    }
+}
 
-        Ok(GeneratedImage {
-            provider: "gemini",
-            path: output_path,
-            notes: text_lines,
-            fallback: Vec::new(),
-        })
+/// The destination is derived only from the trusted caller, never image arguments.
+struct ImageDestination {
+    root: PathBuf,
+    mission: Option<String>,
+    fenced: bool,
+    #[cfg(unix)]
+    identity: Option<(u64, u64)>,
+}
+
+impl ImageDestination {
+    fn new(
+        default_root: &Path,
+        runtime_home: Option<&Path>,
+        caller: Option<&Caller>,
+    ) -> Result<Self> {
+        let fenced_caller = caller.filter(|caller| caller.workspace_fenced);
+        let (root, mission, fenced) = if let Some(caller) = fenced_caller {
+            if crate::channel_turn::channel_of_context(&caller.context()).is_some() {
+                return Err(AppError::Validation(
+                    "a turn from an outside channel cannot change Space files".into(),
+                ));
+            }
+            let root = caller
+                .workspace
+                .as_deref()
+                .ok_or_else(|| AppError::Validation("Space workspace is missing".into()))?;
+            let mission = caller
+                .mission_id
+                .clone()
+                .filter(|id| !id.is_empty())
+                .ok_or_else(|| AppError::Validation("Space mission is missing".into()))?;
+            (PathBuf::from(root), Some(mission), true)
+        } else if let Some(caller) = caller
+            .filter(|caller| crate::channel_turn::channel_of_context(&caller.context()).is_some())
+        {
+            let home = runtime_home
+                .ok_or_else(|| AppError::Validation("image home is unavailable".into()))?;
+            let workspace = caller.workspace.as_deref().map(Path::new);
+            let root = crate::channel_turn::channel_workspace(home, &caller.actor, workspace)?;
+            (root, None, true)
+        } else {
+            (default_root.to_path_buf(), None, false)
+        };
+        #[cfg(unix)]
+        let identity = if fenced {
+            use std::os::unix::fs::MetadataExt;
+            let metadata = std::fs::metadata(&root)?;
+            Some((metadata.dev(), metadata.ino()))
+        } else {
+            None
+        };
+        let destination = Self {
+            root,
+            mission,
+            fenced,
+            #[cfg(unix)]
+            identity,
+        };
+        if fenced {
+            destination.check_root()?;
+        }
+        Ok(destination)
+    }
+
+    fn check_root(&self) -> Result<()> {
+        if self.fenced {
+            crate::mission_folders::ensure_live(self.mission.as_deref())?;
+            let canonical = self.root.canonicalize().map_err(|error| {
+                AppError::Validation(format!("Space folder is unavailable: {error}"))
+            })?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::MetadataExt;
+                let metadata = std::fs::metadata(&canonical)?;
+                if Some((metadata.dev(), metadata.ino())) != self.identity {
+                    return Err(AppError::Validation(
+                        "Space folder was replaced or is unavailable".into(),
+                    ));
+                }
+            }
+            if canonical != self.root || !canonical.is_dir() {
+                return Err(AppError::Validation(
+                    "Space folder was replaced or is unavailable".into(),
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    fn save(&self, name: &str, bytes: &[u8]) -> Result<PathBuf> {
+        if !self.fenced {
+            std::fs::create_dir_all(&self.root)?;
+        }
+        self.check_root()?;
+        let timestamp = Utc::now().format("%Y-%m-%d-%H-%M-%S-%f").to_string();
+        let filename = format!("{timestamp}-{name}.png");
+        let path = self.root.join(&filename);
+        if self.fenced {
+            crate::mission_folders::check_write(&self.root, &path)?;
+        }
+        self.save_new(&filename, bytes)?;
+        Ok(path)
+    }
+
+    #[cfg(unix)]
+    fn save_new(&self, filename: &str, bytes: &[u8]) -> Result<()> {
+        use std::os::{
+            fd::{AsRawFd, FromRawFd},
+            unix::{ffi::OsStrExt, fs::MetadataExt},
+        };
+        let root = std::fs::File::open(&self.root)?;
+        let root_metadata = root.metadata()?;
+        let current = std::fs::metadata(&self.root)?;
+        if !root_metadata.is_dir()
+            || root_metadata.dev() != current.dev()
+            || root_metadata.ino() != current.ino()
+        {
+            return Err(AppError::Validation("image destination changed".into()));
+        }
+        self.check_root()?;
+        let name = std::ffi::CString::new(std::ffi::OsStr::new(filename).as_bytes())
+            .map_err(|_| AppError::Validation("invalid image filename".into()))?;
+        // A directory descriptor and O_EXCL prevent symlink following and overwrites even if
+        // another actor changes the directory while the backend is generating.
+        let fd = unsafe {
+            libc::openat(
+                root.as_raw_fd(),
+                name.as_ptr(),
+                libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+                0o600,
+            )
+        };
+        if fd < 0 {
+            return Err(AppError::Io(std::io::Error::last_os_error()));
+        }
+        let mut file = unsafe { std::fs::File::from_raw_fd(fd) };
+        let result = (|| -> Result<()> {
+            file.write_all(bytes)?;
+            self.check_root()?;
+            let current = std::fs::metadata(&self.root)?;
+            if root_metadata.dev() != current.dev() || root_metadata.ino() != current.ino() {
+                return Err(AppError::Validation("image destination changed".into()));
+            }
+            Ok(())
+        })();
+        if result.is_err() {
+            unsafe {
+                libc::unlinkat(root.as_raw_fd(), name.as_ptr(), 0);
+            }
+        }
+        result
+    }
+
+    #[cfg(not(unix))]
+    fn save_new(&self, filename: &str, bytes: &[u8]) -> Result<()> {
+        if self.fenced {
+            return Err(AppError::Validation(
+                "saving images in a Space is unavailable on this platform".into(),
+            ));
+        }
+        let path = self.root.join(filename);
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)?;
+        let result = file
+            .write_all(bytes)
+            .map_err(AppError::Io)
+            .and_then(|_| self.check_root());
+        if result.is_err() {
+            let _ = std::fs::remove_file(path);
+        }
+        result
     }
 }
 

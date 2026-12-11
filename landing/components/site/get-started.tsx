@@ -23,7 +23,7 @@ export function GetStarted() {
         <DownloadSoon />
         <a
           href={REPO_URL}
-          className="inline-flex h-12 items-center gap-2.5 rounded-xl bg-accent px-5 font-semibold text-on-accent transition-colors hover:bg-accent-hover"
+          className="inline-flex h-12 items-center gap-2.5 rounded-xl bg-primary px-5 font-semibold text-on-primary transition-colors hover:bg-primary-hover"
         >
           <GitHubIcon className="size-[18px]" />
           Follow on GitHub

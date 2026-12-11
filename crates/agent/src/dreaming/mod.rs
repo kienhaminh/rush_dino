@@ -1,244 +1,334 @@
 //! Dreaming (ADR 0035): the background Dreamer is the only writer of derived Memory and
-//! Guidance. A dream reads what changed in its scope since its checkpoint and stops on the kill
-//! switch; every write is transactional with its checkpoint, so a stopped or interrupted dream
+//! Guidance. A dream reads what changed in its scope since its checkpoint;
+//! every write is transactional with its checkpoint, so an interrupted dream
 //! resumes without duplicate effects.
 mod checks;
 mod comprehend;
 mod consolidate;
+pub(crate) mod experience;
+mod experience_sources;
 mod gather;
-mod library;
+pub mod golden_eval;
+pub(crate) mod idle_gate;
+pub mod judge;
 pub mod measure;
-mod raise;
+mod private_pins;
+pub mod promotion;
 pub mod records;
+pub mod research;
+pub(crate) mod routing;
 pub mod runs;
 pub mod schedule;
+pub mod sim;
+pub mod skill_proposals;
+mod team_nominations;
 
 use std::sync::Arc;
 
-use rushdino_common::{config::DreamingConfig, jev::JevClient, Result};
+use rushdino_common::{config::DreamingConfig, Result};
 use serde_json::json;
 use sqlx::SqlitePool;
 use uuid::Uuid;
 
 use crate::{
+    agent_manager::{AgentManager, MAIN_BOT_ID},
     background_model::BackgroundModels,
-    epoch::PromptVariant,
-    library::Library,
-    safety::{self, KillSwitch},
-    system_prompt::PromptLayers,
+    jev::JevClient,
     tracing::{scope, Purpose, SpanKind, SpanStart, TraceContext, TraceStore},
 };
 use consolidate::{Consolidated, Consolidator};
 use gather::{Gathered, Gatherer};
-pub use runs::{Checkpoint, DreamRun, DreamScope, DreamStatus, DreamTrigger};
+pub use runs::{Checkpoint, DreamRun, DreamStatus};
+
+/// Flushes staged Dreaming changes for bots that are now sleeping past `cooldown_minutes`.
+pub async fn flush_staged_changes(pool: &SqlitePool, cooldown_minutes: u32) -> Result<usize> {
+    idle_gate::flush_staged_for_idle_bots(
+        pool,
+        chrono::Duration::minutes(i64::from(cooldown_minutes)),
+        chrono::Utc::now(),
+    )
+    .await
+}
 
 #[derive(Clone)]
 pub struct Dreamer {
     pool: Arc<SqlitePool>,
-    kill: Arc<KillSwitch>,
     jev: Option<Arc<JevClient>>,
+    decisions: Option<Arc<judge::DecisionsClient>>,
     tracer: Arc<TraceStore>,
     background: BackgroundModels,
-    /// Main's prompt as its next Epoch would freeze it, for the comprehension test.
-    epoch: Arc<PromptLayers>,
-    /// The runtime home, whose Project Libraries Project dreams keep.
+    bots: Arc<AgentManager>,
+    /// Main's base prompt without guidance/pins, for comprehension tests.
+    base_prompt: Arc<String>,
+    /// The runtime home containing skills considered for proposals.
     home: std::path::PathBuf,
-}
-
-impl crate::engine::AgentEngine {
-    /// A Dreamer for `scope`; its comprehension test reads the prompt `scope`'s next Epoch would
-    /// freeze: Main's, or the Project Main session's, with its tools, context and Guidance.
-    pub async fn dreamer(&self, scope: &DreamScope) -> Dreamer {
-        let epoch = match scope.project() {
-            None => self.current_epoch_snapshot(PromptVariant::Operator).await,
-            Some(project) => self.project_main_snapshot(project).await,
-        };
-        Dreamer {
-            pool: self.pool.clone(),
-            kill: self.safety.kill_switch.clone(),
-            jev: self.jev.clone(),
-            tracer: self.tracer.clone(),
-            background: self.background.clone(),
-            epoch: Arc::new(epoch.layers),
-            home: self.memory.root().clone(),
-        }
-    }
+    /// The longest a Pinned instruction may be, as Main's pins are bounded.
+    pin_max_chars: usize,
+    /// Runtime safety guards (daily/weekly spend budgets).
+    safety: Arc<crate::safety::Safety>,
+    /// Tool registry providing read-only `web_search` for quarantined research.
+    tools: Arc<crate::tool_registry::ToolRegistry>,
 }
 
 /// Why a dream ended, when it did not complete.
 type Outcome = (DreamStatus, Option<String>);
 
 impl Dreamer {
-    /// Starts a dream of `scope` in the background; refuses while one is running.
-    pub async fn start(
-        &self,
-        scope: DreamScope,
-        trigger: DreamTrigger,
-        settings: DreamingConfig,
-    ) -> Result<DreamRun> {
-        let run = self.begin(&scope, trigger).await?;
-        let dreamer = self.clone();
-        let id = run.id.clone();
-        tokio::spawn(async move { dreamer.execute(&scope, &id, &settings).await });
-        Ok(run)
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn new(
+        pool: Arc<SqlitePool>,
+        jev: Option<Arc<JevClient>>,
+        decisions: Option<Arc<judge::DecisionsClient>>,
+        tracer: Arc<TraceStore>,
+        background: BackgroundModels,
+        bots: Arc<AgentManager>,
+        base_prompt: Arc<String>,
+        home: std::path::PathBuf,
+        pin_max_chars: usize,
+        safety: Arc<crate::safety::Safety>,
+        tools: Arc<crate::tool_registry::ToolRegistry>,
+    ) -> Self {
+        Self {
+            pool,
+            jev,
+            decisions,
+            tracer,
+            background,
+            bots,
+            base_prompt,
+            home,
+            pin_max_chars,
+            safety,
+            tools,
+        }
     }
 
-    /// Dreams `scope` to its end and returns the finished run; refuses while one is running.
-    pub async fn run(
-        &self,
-        scope: DreamScope,
-        trigger: DreamTrigger,
-        settings: DreamingConfig,
-    ) -> Result<DreamRun> {
-        let run = self.begin(&scope, trigger).await?;
-        self.execute(&scope, &run.id, &settings).await;
+    /// Dreams to completion and returns the finished run; refuses while one is running.
+    pub async fn run(&self, settings: DreamingConfig) -> Result<DreamRun> {
+        let run = runs::begin(&self.pool).await?;
+        self.execute(&run.id, &settings).await;
         runs::get(&self.pool, &run.id).await
     }
 
-    async fn begin(&self, scope: &DreamScope, trigger: DreamTrigger) -> Result<DreamRun> {
-        if let Some(project) = scope.project() {
-            let known: bool =
-                sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM projects WHERE id=?1)")
-                    .bind(project)
-                    .fetch_one(self.pool.as_ref())
-                    .await?;
-            if !known {
-                return Err(rushdino_common::AppError::NotFound(format!(
-                    "project {project}"
-                )));
-            }
-        }
-        runs::begin(&self.pool, scope, trigger).await
-    }
-
-    async fn execute(&self, scope: &DreamScope, id: &str, settings: &DreamingConfig) {
-        let dreamed = safety::guarded::killable(
-            self.kill.clone(),
-            self.kill.guard(self.dream(scope, id, settings)),
-        )
-        .await;
-        let (status, detail) = match dreamed {
+    async fn execute(&self, id: &str, settings: &DreamingConfig) {
+        let dreamed = Box::pin(self.dream(id, settings)).await;
+        let (status, mut detail) = match dreamed {
             Ok(outcome) => outcome,
-            Err(error) if safety::is_halted(&error) => (
-                DreamStatus::Stopped,
-                Some("the kill switch is engaged".to_owned()),
-            ),
             Err(error) => {
-                tracing::warn!(scope = scope.as_str(), %error, "dream failed");
+                tracing::warn!(%error, "dream failed");
                 (DreamStatus::Failed, Some(error.to_string()))
             }
         };
+        if status == DreamStatus::Completed {
+            match sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM dream_judge_retries")
+                .fetch_one(self.pool.as_ref())
+                .await
+            {
+                Ok(count) if count > 0 => {
+                    let pending = format!("pending evaluations for a later dream: {count}");
+                    detail = Some(
+                        detail
+                            .map_or_else(|| pending.clone(), |prior| format!("{prior}. {pending}")),
+                    );
+                }
+                Err(error) => {
+                    tracing::warn!(dream = id, %error, "could not count pending evaluations")
+                }
+                _ => {}
+            }
+        }
         if let Err(error) = runs::finish(&self.pool, id, status, detail.as_deref()).await {
             tracing::warn!(dream = id, %error, "dream outcome not saved");
         }
     }
 
-    async fn dream(
-        &self,
-        scope: &DreamScope,
-        id: &str,
-        settings: &DreamingConfig,
-    ) -> Result<Outcome> {
-        records::expire(&self.pool, scope, settings.approval_expiry_hours).await?;
-        let checkpoint = runs::checkpoint(&self.pool, scope).await?;
-        let latest = latest(&self.pool, scope).await?;
-        let runtime = self.background.runtime().await;
-        let library_behind = scope.project().is_some()
-            && latest.observation_sequence > runs::library_sequence(&self.pool, scope).await?;
-        let questions = crate::main_questions::MainQuestions::new((*self.pool).clone());
-        let questions_behind = questions.latest(scope.project()).await?
-            > runs::question_sequence(&self.pool, scope).await?;
-        if !latest.is_beyond(&checkpoint)
-            && !library_behind
-            && !questions_behind
-            && !records::stale_regressions(&self.pool, scope, &runtime.model).await?
-        {
-            return Ok((
+    async fn dream(&self, id: &str, settings: &DreamingConfig) -> Result<Outcome> {
+        flush_staged_changes(&self.pool, settings.idle_commit_cooldown_minutes).await?;
+        let checkpoint = runs::checkpoint(&self.pool).await?;
+        let latest = latest(&self.pool).await?;
+        let experience_pending = experience_sources::has_pending(&self.pool).await?;
+        let experience_ready =
+            settings.max_operations > 0 && settings.token_budget / 2 >= experience::RESERVE;
+        let pending_judgments: bool =
+            sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM dream_judge_retries)")
+                .fetch_one(self.pool.as_ref())
+                .await?;
+        let has_work = pending_judgments
+            || (experience_pending && experience_ready)
+            || latest.is_beyond(&checkpoint)
+            || skill_proposals::has_ready(
+                &self.pool,
+                &self.home,
+                settings.token_budget,
+                settings.max_operations,
+            )
+            .await?
+            || sim::has_stale_model(&self.pool).await?
+            || (settings.web_research_enabled && research::has_queued_agenda(&self.pool).await?);
+        let skipped = || {
+            Ok((
                 DreamStatus::Skipped,
-                Some("nothing new since the checkpoint".to_owned()),
+                Some(if experience_pending && !experience_ready {
+                    "personal experience waits for a larger token or operation budget".to_owned()
+                } else {
+                    "nothing new since the checkpoint".to_owned()
+                }),
+            ))
+        };
+        // Skip idle installs before probing subscription CLIs. An active rule can still
+        // need a regression check when its owner's available model has changed.
+        if !has_work && records::active_guidance(&self.pool).await?.is_empty() {
+            return skipped();
+        }
+        let choices = routing::DreamChoices::resolve(&self.background, &self.bots).await;
+        let routes = routing::DreamRoutes::new(
+            &choices,
+            self.jev.as_deref(),
+            self.decisions.as_deref(),
+            &self.pool,
+            id,
+            settings.token_budget,
+        );
+        if !has_work && !records::stale_regressions(&self.pool, &routes).await? {
+            return skipped();
+        }
+        if let Err(err) = self.safety.check_spend_budget().await {
+            return Ok((
+                DreamStatus::Deferred,
+                Some(format!("spend budget reached; dreaming deferred: {err}")),
             ));
         }
-        let name = format!("dream: {}", scope.as_str());
+        let name = "dream";
         let trace = TraceContext::root(
             self.tracer.clone(),
             Uuid::new_v4().to_string(),
-            runtime.trace_identity(),
+            routes
+                .get(MAIN_BOT_ID)
+                .map(|route| route.choice.trace_identity())
+                .unwrap_or_default(),
             SpanStart {
                 attributes: Some(json!({"purpose": Purpose::Dreaming.as_str(), "dreamId": id})),
-                ..SpanStart::new(SpanKind::Request, &name)
+                ..SpanStart::new(SpanKind::Request, name)
             },
         );
         runs::set_trace(&self.pool, id, &trace.trace_id).await?;
-        let gatherer = Gatherer {
-            pool: &self.pool,
-            jev: self.jev.as_deref(),
-            provider: &runtime.provider,
-            model: &runtime.model,
-            dream_id: id,
-            scope,
-            token_budget: settings.token_budget,
-        };
         let outcome: Result<Outcome> = scope::within(Some(&trace), async {
+            match (experience::Distiller {
+                pool: &self.pool,
+                routes: &routes,
+                dream_id: id,
+                budget: settings.token_budget / 2,
+                max_operations: settings.max_operations,
+            })
+            .run()
+            .await
+            {
+                Ok(count) => tracing::debug!(
+                    dream = id,
+                    reviewed = count,
+                    "personal experience stage finished"
+                ),
+                Err(error) => tracing::warn!(dream = id, %error, "experience stage failed"),
+            }
+            let spent = runs::spent(&self.pool, id).await?;
+            let remaining = settings.token_budget.saturating_sub(spent);
+            if remaining == 0 {
+                return Ok(over_budget());
+            }
+            let gatherer = Gatherer {
+                pool: &self.pool,
+                routes: &routes,
+                dream_id: id,
+                token_budget: remaining,
+            };
             match gatherer.run(checkpoint).await? {
-                Gathered::Deferred(reason) => return Ok((DreamStatus::Deferred, Some(reason))),
                 Gathered::OverBudget => return Ok(over_budget()),
                 Gathered::Done => {}
             }
+            if let Err(error) = research::mine_learning_gaps(&self.pool).await {
+                tracing::warn!(dream = id, %error, "learning gap mining failed");
+            }
+            let spent = runs::spent(&self.pool, id).await?;
+            if settings.web_research_enabled && settings.max_research_per_dream > 0 {
+                let searcher = research::RegistryWebSearcher {
+                    tools: self.tools.clone(),
+                };
+                if let Err(error) = (research::Researcher {
+                    pool: &self.pool,
+                    home: &self.home,
+                    routes: &routes,
+                    safety: &self.safety,
+                    searcher: &searcher,
+                    dream_id: id,
+                    max_items: settings.max_research_per_dream,
+                    token_budget: settings.token_budget.saturating_sub(spent),
+                })
+                .run()
+                .await
+                {
+                    tracing::warn!(dream = id, %error, "web research stage failed");
+                }
+            }
+            let spent = runs::spent(&self.pool, id).await?;
+            let skill_failure = match routes.get(MAIN_BOT_ID) {
+                Ok(main) => (skill_proposals::Proposer {
+                    pool: &self.pool,
+                    routes: &routes,
+                    home: &self.home,
+                    provider: &main.choice.provider,
+                    model: &main.choice.model,
+                    dream_id: id,
+                    budget: settings.token_budget.saturating_sub(spent),
+                    max_operations: settings.max_operations,
+                })
+                .run()
+                .await
+                .err(),
+                Err(_) => None, // The skill checkpoint stays pending until Main is available.
+            };
+            if let Some(error) = &skill_failure {
+                tracing::warn!(dream = id, %error, "skill proposal stage failed");
+            }
             let measurer = measure::Measurer {
                 pool: &self.pool,
-                jev: self.jev.as_deref(),
+                routes: &routes,
                 dream_id: id,
-                scope,
                 settings,
             };
-            if let measure::Measured::Deferred(reason) = measurer.run().await? {
-                return Ok((DreamStatus::Deferred, Some(reason)));
-            }
-            let spent = u64::try_from(runs::get(&self.pool, id).await?.tokens).unwrap_or(0);
+            measurer.run().await?;
+            let calibration_tripped = measure::calibration_tripped(&self.pool, settings).await?;
             let consolidator = Consolidator {
                 pool: &self.pool,
-                jev: self.jev.as_deref(),
-                provider: &runtime.provider,
-                model: &runtime.model,
-                epoch: &self.epoch,
+                routes: &routes,
+                scope_bot: MAIN_BOT_ID,
+                base_prompt: &self.base_prompt,
                 dream_id: id,
-                scope,
                 max_operations: settings.max_operations,
-                token_budget: settings.token_budget.saturating_sub(spent),
+                token_budget: settings.token_budget,
+                pin_max_chars: self.pin_max_chars,
+                idle_commit_cooldown_minutes: settings.idle_commit_cooldown_minutes,
+                calibration_tripped,
             };
             consolidator.rerun_regressions().await?;
-            let after = runs::checkpoint(&self.pool, scope)
-                .await?
-                .observation_sequence;
+            let after = runs::checkpoint(&self.pool).await?.observation_sequence;
             let outcome = match consolidator.run(after).await? {
                 Consolidated::Done => (DreamStatus::Completed, None),
                 Consolidated::Bounded => bounded(settings),
                 Consolidated::OverBudget => return Ok(over_budget()),
-                Consolidated::Deferred(reason) => return Ok((DreamStatus::Deferred, Some(reason))),
             };
-            if let Some(project) = scope.project() {
-                let library = Library::new((*self.pool).clone(), self.home.clone(), None);
-                let spent = u64::try_from(runs::get(&self.pool, id).await?.tokens).unwrap_or(0);
-                let housekept = library::Housekeeper {
-                    pool: &self.pool,
-                    library: &library,
-                    provider: &runtime.provider,
-                    model: &runtime.model,
-                    dream_id: id,
-                    scope,
-                    project,
-                    recent_hours: settings.recent_document_hours,
-                    max_operations: settings.max_operations,
-                    token_budget: settings.token_budget.saturating_sub(spent),
-                }
-                .run()
-                .await?;
-                match housekept {
-                    library::Housekept::Done => {}
-                    library::Housekept::Bounded => return Ok(bounded(settings)),
-                    library::Housekept::OverBudget => return Ok(over_budget()),
-                }
-            }
+            let outcome = if skill_failure.is_some() {
+                let (status, detail) = outcome;
+                let warning = "skill proposal stage failed; see server log";
+                (
+                    status,
+                    Some(detail.map_or_else(
+                        || warning.to_owned(),
+                        |detail| format!("{detail}; {warning}"),
+                    )),
+                )
+            } else {
+                outcome
+            };
             Ok(outcome)
         })
         .await;
@@ -283,58 +373,32 @@ fn embedded_json(content: &str) -> Option<&str> {
     }
 }
 
-/// Main's global operator conversations, which the global dream reads.
-pub(crate) const GLOBAL_CONVERSATIONS: &str = "SELECT id FROM conversations \
-     WHERE kind='user' AND project_id IS NULL AND source IN ('desktop','mobile','telegram')";
+/// Main's operator conversations, which the dream reads; never outside channels or event triggers.
+pub(crate) const CONVERSATIONS: &str =
+    "SELECT id FROM conversations WHERE (kind='user' AND (source IN ('desktop','session') \
+      OR (source='telegram_dm' AND id GLOB 'telegram-dm:main:*'))) \
+     OR (kind='agent' AND id NOT LIKE 'inbox-%@channel-%' AND id NOT LIKE 'inbox-%@trigger-%')";
 
-/// The conversations of the scope whose Project id is bound at `?{n}`: Main's global ones when
-/// it is NULL, else every conversation of that Project.
-pub(crate) fn conversations_of(n: usize) -> String {
-    format!(
-        "SELECT id FROM conversations WHERE (?{n} IS NULL AND id IN ({GLOBAL_CONVERSATIONS})) \
-         OR project_id=?{n}"
-    )
-}
-
-/// The messages the user sent a Project from Main's conversation, by id.
-const PROJECT_REQUESTS: &str = "SELECT 'project-user-' || run_id FROM runtime_run_projects";
-
-/// The condition on `messages` that keeps what the user and Main said in the scope whose Project
-/// id is bound at `?{n}`: for the global dream, Main's global conversations without the requests
-/// the user sent a Project; for a Project dream, those requests, the Project's own user
-/// conversations and its Project Main session, without the session's copy of a request the
-/// user sent.
-pub(crate) fn messages_of(n: usize) -> String {
-    format!(
-        "((?{n} IS NULL AND conversation_id IN ({GLOBAL_CONVERSATIONS}) \
-           AND id NOT IN ({PROJECT_REQUESTS})) \
-          OR conversation_id IN (SELECT id FROM conversations WHERE project_id=?{n} AND kind='user') \
-          OR id IN ({PROJECT_REQUESTS} WHERE project_id=?{n}) \
-          OR (conversation_id='project-main-' || ?{n} \
-              AND id NOT IN (SELECT 'project-input-' || run_id || '-task' FROM runtime_run_projects \
-                  WHERE project_id=?{n} \
-                  AND EXISTS (SELECT 1 FROM messages m WHERE m.id='project-user-' || run_id))))"
-    )
+/// Messages in Main's operator conversations.
+pub(crate) fn messages_of() -> String {
+    format!("conversation_id IN ({CONVERSATIONS})")
 }
 
 /// The newest message, tool failure and Observation of `scope`.
-async fn latest(pool: &SqlitePool, scope: &DreamScope) -> Result<Checkpoint> {
+async fn latest(pool: &SqlitePool) -> Result<Checkpoint> {
     let message_rowid: i64 = sqlx::query_scalar(&format!(
         "SELECT COALESCE(MAX(rowid),0) FROM messages WHERE {}",
-        messages_of(1)
+        messages_of()
     ))
-    .bind(scope.project())
     .fetch_one(pool)
     .await?;
     let tool_rowid: i64 = sqlx::query_scalar(&format!(
         "SELECT COALESCE(MAX(rowid),0) FROM tool_invocations \
-         WHERE status IN ('failed','blocked') AND conversation_id IN ({})",
-        conversations_of(1)
+         WHERE status IN ('failed','blocked') AND conversation_id IN ({CONVERSATIONS})"
     ))
-    .bind(scope.project())
     .fetch_one(pool)
     .await?;
-    let observation_sequence = latest_observation(pool, scope).await?;
+    let observation_sequence = latest_observation(pool).await?;
     Ok(Checkpoint {
         message_rowid,
         tool_rowid,
@@ -342,11 +406,10 @@ async fn latest(pool: &SqlitePool, scope: &DreamScope) -> Result<Checkpoint> {
     })
 }
 
-async fn latest_observation(pool: &SqlitePool, scope: &DreamScope) -> Result<i64> {
-    Ok(sqlx::query_scalar(
-        "SELECT COALESCE(MAX(sequence),0) FROM observations WHERE project_id IS ?1",
+async fn latest_observation(pool: &SqlitePool) -> Result<i64> {
+    Ok(
+        sqlx::query_scalar("SELECT COALESCE(MAX(sequence),0) FROM observations")
+            .fetch_one(pool)
+            .await?,
     )
-    .bind(scope.project())
-    .fetch_one(pool)
-    .await?)
 }

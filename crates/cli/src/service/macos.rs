@@ -20,36 +20,12 @@ impl LaunchdManager {
     }
 
     fn plist_content(binary: &str, log: &str) -> String {
-        let home = dirs::home_dir()
-            .unwrap_or_else(|| PathBuf::from("."))
-            .to_string_lossy()
-            .into_owned();
-        format!(
-            r#"<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>Label</key>
-  <string>{LABEL}</string>
-  <key>ProgramArguments</key>
-  <array>
-    <string>{binary}</string>
-    <string>start</string>
-    <string>--foreground</string>
-  </array>
-  <key>RunAtLoad</key>
-  <true/>
-  <key>KeepAlive</key>
-  <true/>
-  <key>StandardOutPath</key>
-  <string>{log}</string>
-  <key>StandardErrorPath</key>
-  <string>{log}</string>
-  <key>WorkingDirectory</key>
-  <string>{home}</string>
-</dict>
-</plist>
-"#
+        let home = dirs::home_dir().unwrap_or_else(|| PathBuf::from("."));
+        super::macos_plist::render(
+            binary,
+            log,
+            &home,
+            &rushdino_common::init::canonical_home_dir(),
         )
     }
 }

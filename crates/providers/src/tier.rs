@@ -4,8 +4,7 @@
 //! Ways this can go wrong, written before the code:
 //! - an unknown tier is accepted, or a tier resolves to a model the profile's catalog lacks;
 //! - a tier ordered by capability is not ordered by cost (fast dearer than deep);
-//! - a local Ollama profile, whose models are not in the catalog, crashes or ignores the tier;
-//! - a pinned model name that no catalog lists is accepted for a provider that has a catalog;
+//! - a profile whose models are not in a bundled catalog crashes or ignores the tier;
 //! - the resolution is cached and stale after the profile changes;
 //! - a cost claim invents dollars for a sign-in profile that is metered by quota;
 //! - a sub-agent's tier resolves to a costlier model than the caller's own.
@@ -13,7 +12,7 @@ use serde::{Deserialize, Serialize};
 
 use rushdino_common::config::{AuthMethod, Provider as ProviderKind};
 
-use crate::catalog::get_static_models_for_auth;
+use crate::catalog::get_static_models;
 
 /// Ordered by capability and cost: `Fast < Balanced < Deep`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -57,21 +56,21 @@ pub struct ResolvedModel {
 }
 
 /// `[fast, balanced, deep]` for providers with a bundled tier catalog.
+/// All OpenAI tiers stay at `gpt-6.2-sol` and all Anthropic tiers use `claude-opus-5-5`
+/// so bots never drop to smaller legacy models.
 fn row(kind: &ProviderKind, auth: &AuthMethod) -> Option<[&'static str; 3]> {
     match (kind, auth) {
         (ProviderKind::OpenAI, AuthMethod::OAuth) => {
-            Some(["gpt-6-luna", "gpt-6-sol", "gpt-6-astra"])
+            Some(["gpt-6.2-sol", "gpt-6.2-sol", "gpt-6.2-sol"])
         }
-        (ProviderKind::OpenAI, _) => Some(["gpt-6-luna", "gpt-6-sol", "gpt-6-astra"]),
-        (ProviderKind::Anthropic, _) => Some([
-            "claude-haiku-4-5-20251001",
-            "claude-sonnet-5",
-            "claude-fable-5-1",
-        ]),
-        (ProviderKind::Ollama, _) => None,
+        (ProviderKind::OpenAI, _) => Some(["gpt-6.2-sol", "gpt-6.2-sol", "gpt-6.2-sol"]),
+        (ProviderKind::Anthropic, _) => {
+            Some(["claude-opus-5-5", "claude-opus-5-5", "claude-opus-5-5"])
+        }
         (ProviderKind::OpenRouter, _) => None,
         (ProviderKind::OpenCode, _) => None,
         (ProviderKind::Vercel, _) => None,
+        (ProviderKind::Antigravity, _) => None,
     }
 }
 
@@ -88,10 +87,7 @@ pub fn resolve_tier(
         };
     };
     let id = models[tier.index()];
-    if get_static_models_for_auth(kind.clone(), auth)
-        .iter()
-        .any(|m| m.id == id)
-    {
+    if get_static_models(kind.clone()).iter().any(|m| m.id == id) {
         ResolvedModel {
             model: id.to_owned(),
             reason: format!("the {} tier of this provider", tier.as_str()),
@@ -124,58 +120,6 @@ pub fn cap_tier(
     }
 }
 
-/// Bundled providers validate pinned names against their catalog.
-pub fn check_pinned_model(
-    kind: &ProviderKind,
-    auth: &AuthMethod,
-    model: &str,
-) -> Result<(), String> {
-    if model.trim().is_empty() || model.contains(['\n', '\r']) {
-        return Err("a model name is one non-empty line".to_owned());
-    }
-    if matches!(
-        kind,
-        ProviderKind::Ollama | ProviderKind::OpenRouter | ProviderKind::Vercel
-    ) {
-        return Ok(());
-    }
-    let models = get_static_models_for_auth(kind.clone(), auth);
-    if models.iter().any(|m| m.id == model.trim()) {
-        Ok(())
-    } else {
-        let mut known: Vec<&str> = models.iter().map(|m| m.id.as_str()).collect();
-        known.truncate(12);
-        Err(format!(
-            "{model:?} is not a model of the active provider; known models include {}. To choose by capability instead of by name, set a model tier (fast, balanced or deep)",
-            known.join(", ")
-        ))
-    }
-}
-
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_tier_never_rises_above_the_callers_model() {
-        let (kind, auth) = (ProviderKind::OpenAI, AuthMethod::ApiKey);
-        assert_eq!(
-            tier_of(&kind, &auth, "gpt-6-sol"),
-            Some(ModelTier::Balanced)
-        );
-        assert_eq!(tier_of(&kind, &auth, "gpt-4.1"), None);
-        for (tier, ceiling, capped) in [
-            (ModelTier::Deep, "gpt-6-luna", ModelTier::Fast),
-            (ModelTier::Deep, "gpt-6-sol", ModelTier::Balanced),
-            (ModelTier::Fast, "gpt-6-astra", ModelTier::Fast),
-            (ModelTier::Balanced, "gpt-6-astra", ModelTier::Balanced),
-            (ModelTier::Deep, "gpt-4.1", ModelTier::Deep),
-        ] {
-            assert_eq!(
-                cap_tier(&kind, &auth, tier, ceiling),
-                capped,
-                "{tier:?} under {ceiling}"
-            );
-        }
-    }
-}
+#[path = "tier_tests.rs"]
+mod tests;

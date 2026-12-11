@@ -4,6 +4,7 @@
 
 use std::path::Path;
 
+use axum::{routing::post, Json, Router};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use rushdino_agent::images::GeneratedImage;
 use rushdino_common::{
@@ -43,13 +44,21 @@ async fn fixture(mode: &str, expired: bool) -> (tempfile::TempDir, rushdino_serv
     let mut config = AppConfig::load_from_path(&home.join("config.toml")).unwrap();
     config.local_clis.bin_dirs = vec![bin];
     config.agent.tool_evaluation = false;
+    async fn main_reply(Json(body): Json<Value>) -> String {
+        let chunk = json!({"choices": [{"index": 0, "delta": {"content": format!("mock:{}", body["model"])}, "finish_reason": "stop"}]});
+        format!("data: {chunk}\n\ndata: [DONE]\n\n")
+    }
+    let main_upstream = support::signed::serve(
+        Router::new().merge(support::responses_mock::routes(post(main_reply))),
+    )
+    .await;
     config.profiles = vec![
         ProviderProfile {
-            id: "offline".into(),
-            name: "Offline".into(),
-            provider_kind: Provider::Ollama,
-            auth_method: AuthMethod::None,
-            base_url: Some("http://127.0.0.1:1".into()),
+            id: "main-openai".into(),
+            name: "Main OpenAI".into(),
+            provider_kind: Provider::OpenAI,
+            auth_method: AuthMethod::OAuth,
+            base_url: Some(format!("{main_upstream}/v1")),
         },
         ProviderProfile {
             id: "image-oauth".into(),
@@ -60,10 +69,17 @@ async fn fixture(mode: &str, expired: bool) -> (tempfile::TempDir, rushdino_serv
         },
     ];
     config.chat_model_choice = Some(rushdino_common::config::ChatModelChoice {
-        profile_id: "offline".into(),
-        model: "fixture".into(),
+        profile_id: "main-openai".into(),
+        model: "gpt-6.1-terra".into(),
     });
     let mut credentials = CredentialsConfig::default();
+    credentials.profiles.insert(
+        "main-openai".into(),
+        ProfileSecrets {
+            access_token: Some("main-openai-test-key".into()),
+            ..Default::default()
+        },
+    );
     credentials.profiles.insert(
         "image-oauth".into(),
         ProfileSecrets {
@@ -151,6 +167,58 @@ async fn image_generation_uses_rushdino_oauth_in_an_isolated_codex_worker() {
     .unwrap();
 }
 
+async fn assert_codex_failure_mode(mode: &'static str) {
+    let (dir, state) = fixture(mode, false).await;
+    let error = generate(
+        &state,
+        json!({"provider": "codex", "prompt": "dinosaur", "name": "failure"}),
+    )
+    .await
+    .unwrap_err();
+    if matches!(mode, "quota" | "auth_error") {
+        assert!(
+            matches!(&error, rushdino_common::AppError::ProviderFailed(failure)
+            if failure.kind == if mode == "quota" { rushdino_common::provider_failure::ProviderErrorKind::RateLimited }
+            else { rushdino_common::provider_failure::ProviderErrorKind::Rejected }),
+            "{error}"
+        );
+    } else {
+        assert!(
+            !matches!(&error, rushdino_common::AppError::ProviderFailed(_)),
+            "{error}"
+        );
+    }
+    let error = error.to_string();
+    assert!(
+        !error.contains(&oauth_token()),
+        "credential leaked for {mode}"
+    );
+    assert!(
+        error.to_lowercase().contains("codex"),
+        "wrong backend error: {error}"
+    );
+    if mode == "quota" {
+        assert!(
+            error.contains("quota exceeded"),
+            "wrong quota error: {error}"
+        );
+    }
+    if mode == "auth_error" {
+        assert!(
+            error.contains("refreshed OpenAI connection"),
+            "wrong auth error: {error}"
+        );
+    }
+    if mode == "network_error" {
+        assert!(
+            error.contains("connection failed"),
+            "wrong connection error: {error}"
+        );
+    }
+    let images = dir.path().join("runtime/documents/images");
+    assert!(!images.exists() || std::fs::read_dir(images).unwrap().next().is_none());
+}
+
 #[tokio::test]
 async fn codex_failures_never_return_text_as_an_image_or_switch_to_gemini() {
     for mode in [
@@ -163,55 +231,7 @@ async fn codex_failures_never_return_text_as_an_image_or_switch_to_gemini() {
         "auth_error",
         "network_error",
     ] {
-        let (dir, state) = fixture(mode, false).await;
-        let error = generate(
-            &state,
-            json!({"provider": "codex", "prompt": "dinosaur", "name": "failure"}),
-        )
-        .await
-        .unwrap_err();
-        if matches!(mode, "quota" | "auth_error") {
-            assert!(
-                matches!(&error, rushdino_common::AppError::ProviderFailed(failure)
-                if failure.kind == if mode == "quota" { rushdino_common::provider_failure::ProviderErrorKind::RateLimited }
-                else { rushdino_common::provider_failure::ProviderErrorKind::Rejected }),
-                "{error}"
-            );
-        } else {
-            assert!(
-                !matches!(&error, rushdino_common::AppError::ProviderFailed(_)),
-                "{error}"
-            );
-        }
-        let error = error.to_string();
-        assert!(
-            !error.contains(&oauth_token()),
-            "credential leaked for {mode}"
-        );
-        assert!(
-            error.to_lowercase().contains("codex"),
-            "wrong backend error: {error}"
-        );
-        if mode == "quota" {
-            assert!(
-                error.contains("quota exceeded"),
-                "wrong quota error: {error}"
-            );
-        }
-        if mode == "auth_error" {
-            assert!(
-                error.contains("refreshed OpenAI connection"),
-                "wrong auth error: {error}"
-            );
-        }
-        if mode == "network_error" {
-            assert!(
-                error.contains("connection failed"),
-                "wrong connection error: {error}"
-            );
-        }
-        let images = dir.path().join("runtime/documents/images");
-        assert!(!images.exists() || std::fs::read_dir(images).unwrap().next().is_none());
+        assert_codex_failure_mode(mode).await;
     }
 }
 
@@ -247,7 +267,10 @@ async fn expired_oauth_requires_reconnection_without_starting_image_worker() {
 
 #[tokio::test]
 async fn cancelled_image_call_stops_its_worker_and_removes_temporary_runtime() {
-    let (_dir, state) = fixture("hang", false).await;
+    let (dir, state) = fixture("hang", false).await;
+    let scratches = dir.path().join("codex-scratches");
+    std::fs::create_dir(&scratches).unwrap();
+    state.set_codex_image_scratch_in_for_tests(Some(scratches.clone()));
     let call = tokio::spawn(async move {
         generate(
             &state,
@@ -255,45 +278,35 @@ async fn cancelled_image_call_stops_its_worker_and_removes_temporary_runtime() {
         )
         .await
     });
-    let (pid, marker) = tokio::time::timeout(std::time::Duration::from_secs(15), async {
+    let wait = tokio::time::timeout(std::time::Duration::from_secs(15), async {
         loop {
-            let entries = std::fs::read_dir(std::env::temp_dir()).unwrap();
-            for entry in entries.flatten() {
-                if !entry
-                    .file_name()
-                    .to_string_lossy()
-                    .starts_with("rushdino-codex-image-")
-                {
-                    continue;
-                }
-                for candidate in walkdir::WalkDir::new(entry.path())
-                    .max_depth(3)
-                    .into_iter()
-                    .flatten()
-                {
-                    if candidate.file_name() != "hanging-worker.json" {
-                        continue;
-                    }
-                    if let Ok(bytes) = std::fs::read(candidate.path()) {
+            if let Ok(entries) = std::fs::read_dir(&scratches) {
+                for entry in entries.flatten() {
+                    let marker = entry.path().join("codex-home").join("hanging-worker.json");
+                    if let Ok(bytes) = std::fs::read(&marker) {
                         if let Ok(value) = serde_json::from_slice::<Value>(&bytes) {
-                            return (
-                                value["pid"].as_i64().unwrap() as i32,
-                                candidate.path().to_owned(),
-                            );
+                            let pid = value["pid"].as_i64().unwrap() as i32;
+                            let home = value
+                                .get("codexHome")
+                                .and_then(|v| v.as_str())
+                                .map(std::path::PathBuf::from)
+                                .unwrap_or_else(|| marker.parent().unwrap().to_owned());
+                            return (pid, home);
                         }
                     }
                 }
             }
-            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
         }
     })
-    .await
-    .expect("worker reached generation");
+    .await;
     call.abort();
-    let _ = call.await;
+    assert!(call.await.unwrap_err().is_cancelled());
+    let (pid, codex_home) = wait.expect("worker reached generation");
+    let scratch = codex_home.parent().unwrap();
     tokio::time::timeout(std::time::Duration::from_secs(10), async {
-        while unsafe { libc::kill(pid, 0) } == 0 || marker.exists() {
-            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        while unsafe { libc::kill(pid, 0) } == 0 || scratch.exists() {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
         }
     })
     .await
@@ -336,9 +349,9 @@ async fn live_rushdino_image_generation_uses_using_openai_oauth() {
         ProviderProfile {
             id: "offline".into(),
             name: "Offline".into(),
-            provider_kind: Provider::Ollama,
-            auth_method: AuthMethod::None,
-            base_url: Some("http://127.0.0.1:1".into()),
+            provider_kind: Provider::OpenAI,
+            auth_method: AuthMethod::OAuth,
+            base_url: Some("http://127.0.0.1:1/v1".into()),
         },
         profile.clone(),
     ];
@@ -350,6 +363,13 @@ async fn live_rushdino_image_generation_uses_using_openai_oauth() {
     credentials
         .profiles
         .insert(profile.id.clone(), source.profiles[&profile.id].clone());
+    credentials.profiles.insert(
+        "offline".into(),
+        ProfileSecrets {
+            access_token: Some("fixture-key".into()),
+            ..Default::default()
+        },
+    );
     let (_, state) = support::build_test_app_with_state(&home, config, credentials).await;
     let start = std::time::Instant::now();
     let result = generate(&state, json!({

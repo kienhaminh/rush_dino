@@ -32,9 +32,9 @@ pub struct Usage {
 
 /// Unified thinking/reasoning level across all providers.
 ///
-/// - OpenAI: maps to `reasoning_effort` ("minimal"…"xhigh") or disabled.
+/// - OpenAI: maps to `reasoning_effort` ("minimal"…"max") or an omitted override.
 /// - Anthropic: maps to `thinking.budget_tokens` (token-based) or effort level (adaptive models).
-/// - "xhigh" is only supported by select OpenAI models (gpt-5.*-codex-max, gpt-5.2+).
+/// - Supported effort levels depend on the model and transport; see the catalog.
 /// - "adaptive" lets the model choose its own reasoning depth.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 #[serde(rename_all = "lowercase")]
@@ -46,6 +46,7 @@ pub enum ThinkingLevel {
     Medium,
     High,
     Xhigh,
+    Max,
     Adaptive,
 }
 
@@ -57,11 +58,14 @@ impl ThinkingLevel {
             ThinkingLevel::Minimal => Some(1024),
             ThinkingLevel::Low => Some(2048),
             ThinkingLevel::Medium => Some(8192),
-            ThinkingLevel::High | ThinkingLevel::Xhigh | ThinkingLevel::Adaptive => Some(16384),
+            ThinkingLevel::High
+            | ThinkingLevel::Xhigh
+            | ThinkingLevel::Max
+            | ThinkingLevel::Adaptive => Some(16384),
         }
     }
 
-    /// Effort level for Anthropic adaptive thinking models (Opus 4.6, Sonnet 4.6).
+    /// Native effort level for Anthropic adaptive thinking models.
     /// Returns `None` for `Off`.
     pub fn anthropic_effort(&self) -> Option<&'static str> {
         match self {
@@ -69,7 +73,8 @@ impl ThinkingLevel {
             ThinkingLevel::Minimal | ThinkingLevel::Low => Some("low"),
             ThinkingLevel::Medium | ThinkingLevel::Adaptive => Some("medium"),
             ThinkingLevel::High => Some("high"),
-            ThinkingLevel::Xhigh => Some("high"),
+            ThinkingLevel::Xhigh => Some("xhigh"),
+            ThinkingLevel::Max => Some("max"),
         }
     }
 
@@ -82,6 +87,7 @@ impl ThinkingLevel {
             ThinkingLevel::Medium | ThinkingLevel::Adaptive => Some("medium"),
             ThinkingLevel::High => Some("high"),
             ThinkingLevel::Xhigh => Some("xhigh"),
+            ThinkingLevel::Max => Some("max"),
         }
     }
 
@@ -93,6 +99,7 @@ impl ThinkingLevel {
             ThinkingLevel::Medium => "medium",
             ThinkingLevel::High => "high",
             ThinkingLevel::Xhigh => "xhigh",
+            ThinkingLevel::Max => "max",
             ThinkingLevel::Adaptive => "adaptive",
         }
     }
@@ -105,13 +112,70 @@ impl ThinkingLevel {
             "medium" => Some(ThinkingLevel::Medium),
             "high" => Some(ThinkingLevel::High),
             "xhigh" => Some(ThinkingLevel::Xhigh),
+            "max" => Some(ThinkingLevel::Max),
             "adaptive" => Some(ThinkingLevel::Adaptive),
             _ => None,
         }
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum CliBackendKind {
+    Claude,
+    Antigravity,
+    Codex,
+    OpenCode,
+}
+
+impl CliBackendKind {
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::Claude => "anthropic",
+            Self::Antigravity => "antigravity",
+            Self::Codex => "openai",
+            Self::OpenCode => "opencode",
+        }
+    }
+
+    pub fn provider_kind(&self) -> rushdino_common::config::Provider {
+        match self {
+            Self::Claude => rushdino_common::config::Provider::Anthropic,
+            Self::Antigravity => rushdino_common::config::Provider::Antigravity,
+            Self::Codex => rushdino_common::config::Provider::OpenAI,
+            Self::OpenCode => rushdino_common::config::Provider::OpenCode,
+        }
+    }
+}
+
+/// Loopback MCP bridge exposed by `rushdino-agent` to a single headless CLI turn.
+#[derive(Debug, Clone)]
+pub struct McpBridgeEndpoint {
+    pub url: String,
+    pub bearer_token: String,
+    pub server_name: String,
+    pub tool_names: Vec<String>,
+}
+
+/// What a headless CLI's own built-in tools (its shell and file editing, not RushDino's tools on
+/// the MCP bridge) may change during one request. RushDino decides it for each turn and every CLI
+/// adapter turns it into that CLI's own flags on every call, so the operator's personal CLI
+/// config (for example `sandbox_mode` in `~/.codex/config.toml`) never widens it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum CliSandbox {
+    /// An outside-channel turn: apply the adapter's additional native-tool restrictions.
+    /// CLI support differs; this setting alone does not guarantee bridge-only actions.
+    ChannelRestricted,
+    /// Read anywhere, write nowhere. Requests without a turn workspace: background calls and Main
+    /// outside a Space, whose workspace is the runtime home.
+    #[default]
+    ReadOnly,
+    /// Write only inside `root` and the system temp folders, without network; the CLI starts
+    /// in `root`. `root` is the turn's workspace: its Space folder, or a teammate's own folder.
+    WorkspaceWrite { root: std::path::PathBuf },
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ChatRequest {
     pub messages: Vec<Message>,
     pub tools: Option<Vec<ToolDefinition>>,
@@ -123,6 +187,12 @@ pub struct ChatRequest {
     pub prompt_cache_key: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub system_layers: Option<Vec<String>>,
+    #[serde(skip)]
+    pub mcp_bridge: Option<McpBridgeEndpoint>,
+    /// What a headless CLI's own built-in tools may change during this request. Ignored by
+    /// providers that are not local CLIs.
+    #[serde(skip)]
+    pub cli_sandbox: CliSandbox,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -140,6 +210,8 @@ pub struct ChatResponse {
     pub ttft_ms: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thinking: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anthropic_content: Option<Vec<serde_json::Value>>,
 }
 
 impl ChatResponse {
@@ -156,6 +228,7 @@ impl ChatResponse {
             total_ms: None,
             ttft_ms: None,
             thinking: None,
+            anthropic_content: None,
         };
         while let Some(chunk) = stream.recv().await {
             if let Some(error) = chunk.error {
@@ -166,28 +239,47 @@ impl ChatResponse {
             if let Some(delta) = chunk.thinking_delta {
                 response.thinking.get_or_insert_default().push_str(&delta);
             }
+            if let Some(blocks) = chunk.anthropic_content {
+                response
+                    .anthropic_content
+                    .get_or_insert_default()
+                    .extend(blocks);
+            }
             if chunk.usage.is_some() {
                 response.usage = chunk.usage;
+            }
+            if let Some(reason) = chunk.finish_reason {
+                response.finish_reason = reason;
             }
             if chunk.done {
                 response.total_ms = chunk.total_ms;
                 response.ttft_ms = chunk.ttft_ms;
-                break;
+                return Ok(response);
             }
         }
-        Ok(response)
+        Err(rushdino_common::AppError::ProviderFailed(
+            rushdino_common::ProviderFailure::stream("stream ended before the response finished"),
+        ))
     }
 }
+
+#[cfg(test)]
+#[path = "types_tests.rs"]
+mod tests;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ChatChunk {
     pub delta: String,
     pub tool_calls: Vec<ToolCall>,
     pub done: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub finish_reason: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub usage: Option<Usage>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub thinking_delta: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anthropic_content: Option<Vec<serde_json::Value>>,
     /// Wall-clock milliseconds for the entire provider call (set on the final done chunk).
     #[serde(default)]
     pub total_ms: Option<i64>,
@@ -205,8 +297,10 @@ impl ChatChunk {
             delta: String::new(),
             tool_calls: Vec::new(),
             done: false,
+            finish_reason: None,
             usage: None,
             thinking_delta: None,
+            anthropic_content: None,
             total_ms: None,
             ttft_ms: None,
             error: None,
@@ -274,34 +368,67 @@ pub struct OpenRouterModelInfo {
     pub free_detected_at: Option<i64>,
 }
 
-/// Authentication method for OpenAI-compatible providers.
-/// - `ApiKey`: standard API key, routes to `https://api.openai.com/v1`
-/// - `Codex`: ChatGPT OAuth token, routes to `https://chatgpt.com/backend-api/codex/responses`
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(tag = "method", rename_all = "snake_case")]
+/// Async OAuth token provider supplied by the auth/runtime layer so `rushdino-providers`
+/// stays decoupled from `rushdino-auth`.
+#[async_trait::async_trait]
+pub trait TokenProvider: Send + Sync + std::fmt::Debug {
+    async fn valid_token(&self) -> rushdino_common::Result<String>;
+}
+
+/// Authentication for OpenAI, which connects only by subscription sign-in.
+/// - `Codex`: static ChatGPT OAuth token (used in tests/direct construction)
+/// - `CodexProfile`: profile-backed token resolved via [`TokenProvider`]
+#[derive(Debug, Clone)]
 pub enum OpenAIAuth {
-    ApiKey { api_key: String },
-    Codex { access_token: String },
+    Codex {
+        access_token: String,
+    },
+    CodexProfile {
+        token_provider: std::sync::Arc<dyn TokenProvider>,
+    },
+}
+
+impl OpenAIAuth {
+    pub async fn oauth_token(&self) -> rushdino_common::Result<String> {
+        match self {
+            Self::Codex { access_token } => Ok(access_token.trim().to_owned()),
+            Self::CodexProfile { token_provider } => token_provider.valid_token().await,
+        }
+    }
 }
 
 /// Authentication method for Anthropic providers.
 /// - `ApiKey`: standard API key sent as `x-api-key` header
 /// - `OAuth`: OAuth access token sent as `Authorization: Bearer` header
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(tag = "method", rename_all = "snake_case")]
+/// - `OAuthProfile`: profile-backed token resolved via [`TokenProvider`]
+#[derive(Debug, Clone)]
 pub enum AnthropicAuth {
-    ApiKey { api_key: String },
-    OAuth { access_token: String },
+    ApiKey {
+        api_key: String,
+    },
+    OAuth {
+        access_token: String,
+    },
+    /// A pinned connection whose token is resolved again before every request.
+    OAuthProfile {
+        token_provider: std::sync::Arc<dyn TokenProvider>,
+    },
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case")]
+impl AnthropicAuth {
+    pub async fn oauth_token(&self) -> rushdino_common::Result<String> {
+        match self {
+            Self::OAuth { access_token } => Ok(access_token.trim().to_owned()),
+            Self::OAuthProfile { token_provider } => token_provider.valid_token().await,
+            Self::ApiKey { .. } => Err(rushdino_common::AppError::Validation(
+                "OAuth profile required".into(),
+            )),
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
 pub enum ProviderConfig {
-    Ollama {
-        base_url: String,
-        model: String,
-        api_key: Option<String>,
-    },
     OpenAI {
         auth: OpenAIAuth,
         model: String,
@@ -329,7 +456,14 @@ pub enum ProviderConfig {
         model: String,
         api_key: String,
         base_url: Option<String>,
-        #[serde(default)]
         routes: BTreeMap<String, crate::opencode::OpenCodeApi>,
+    },
+    /// Headless local CLI backend (`claude`, `agy`, `codex`, `opencode`) authenticated by the
+    /// operator's own CLI login without extracting credentials.
+    CliHeadless {
+        backend: CliBackendKind,
+        binary: std::path::PathBuf,
+        home: std::path::PathBuf,
+        model: String,
     },
 }

@@ -1,0 +1,151 @@
+//! macOS menu bar and standard shortcuts (Apple HIG: app, File, Edit, View and Window menus;
+//! every shortcut is reachable from a menu item).
+
+use gpui::{App, KeyBinding, Menu, MenuItem, OsAction, SystemMenuType, actions};
+use gpui_component::input;
+
+pub use crate::macos_app::APP_NAME;
+
+actions!(
+    rushdino,
+    [
+        About,
+        Quit,
+        OpenSettings,
+        NewConversation,
+        CloseWindow,
+        Minimize,
+        Zoom,
+        ToggleSidebar,
+        Hide,
+        HideOthers,
+        ShowAll
+    ]
+);
+
+/// Window-independent shortcuts. Window actions are handled by the root shell.
+pub fn key_bindings() -> Vec<KeyBinding> {
+    vec![
+        KeyBinding::new("cmd-q", Quit, None),
+        KeyBinding::new("cmd-h", Hide, None),
+        KeyBinding::new("alt-cmd-h", HideOthers, None),
+        KeyBinding::new("cmd-,", OpenSettings, None),
+        KeyBinding::new("cmd-n", NewConversation, None),
+        KeyBinding::new("cmd-w", CloseWindow, None),
+        KeyBinding::new("cmd-m", Minimize, None),
+        KeyBinding::new("cmd-\\", ToggleSidebar, None),
+    ]
+}
+
+pub fn app_menus() -> Vec<Menu> {
+    vec![
+        Menu::new(APP_NAME).items([
+            MenuItem::action(format!("About {APP_NAME}"), About),
+            MenuItem::separator(),
+            MenuItem::action("Settings…", OpenSettings),
+            MenuItem::separator(),
+            MenuItem::os_submenu("Services", SystemMenuType::Services),
+            MenuItem::separator(),
+            MenuItem::action(format!("Hide {APP_NAME}"), Hide),
+            MenuItem::action("Hide Others", HideOthers),
+            MenuItem::action("Show All", ShowAll),
+            MenuItem::separator(),
+            MenuItem::action(format!("Quit {APP_NAME}"), Quit),
+        ]),
+        Menu::new("File").items([
+            MenuItem::action("New Conversation", NewConversation),
+            MenuItem::separator(),
+            MenuItem::action("Close Window", CloseWindow),
+        ]),
+        Menu::new("Edit").items([
+            MenuItem::os_action("Undo", input::Undo, OsAction::Undo),
+            MenuItem::os_action("Redo", input::Redo, OsAction::Redo),
+            MenuItem::separator(),
+            MenuItem::os_action("Cut", input::Cut, OsAction::Cut),
+            MenuItem::os_action("Copy", input::Copy, OsAction::Copy),
+            MenuItem::os_action("Paste", input::Paste, OsAction::Paste),
+            MenuItem::os_action("Select All", input::SelectAll, OsAction::SelectAll),
+        ]),
+        Menu::new("View").items([MenuItem::action("Toggle Sidebar", ToggleSidebar)]),
+        Menu::new("Window").items([
+            MenuItem::action("Minimize", Minimize),
+            MenuItem::action("Zoom", Zoom),
+        ]),
+    ]
+}
+
+/// Installs the menu bar, the shortcuts and the app-level handlers. The app quits when its
+/// last window closes (single-window app).
+pub fn init(cx: &mut App) {
+    cx.bind_keys(key_bindings());
+    cx.on_action(|_: &About, _| crate::macos_app::show_about_panel());
+    cx.on_action(|_: &Quit, cx| cx.quit());
+    cx.on_action(|_: &Hide, cx| cx.hide());
+    cx.on_action(|_: &HideOthers, cx| cx.hide_other_apps());
+    cx.on_action(|_: &ShowAll, cx| cx.unhide_other_apps());
+    cx.on_window_closed(|cx, _| {
+        if cx.windows().is_empty() {
+            cx.quit();
+        }
+    })
+    .detach();
+    cx.set_menus(app_menus());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::{Action, Keystroke};
+
+    fn bound_action(keys: &'static str) -> Option<&'static str> {
+        let typed = [Keystroke::parse(keys).unwrap()];
+        key_bindings()
+            .iter()
+            .find(|b| b.match_keystrokes(&typed) == Some(false))
+            .map(|b| b.action().name())
+    }
+
+    fn menu_actions(items: &[MenuItem], out: &mut Vec<&'static str>) {
+        for item in items {
+            match item {
+                MenuItem::Action { action, .. } => out.push(action.name()),
+                MenuItem::Submenu(menu) => menu_actions(&menu.items, out),
+                _ => {}
+            }
+        }
+    }
+
+    #[test]
+    fn standard_mac_shortcuts_map_to_their_actions() {
+        assert_eq!(bound_action("cmd-q"), Some(Quit.name()));
+        assert_eq!(bound_action("cmd-h"), Some(Hide.name()));
+        assert_eq!(bound_action("alt-cmd-h"), Some(HideOthers.name()));
+        assert_eq!(bound_action("cmd-,"), Some(OpenSettings.name()));
+        assert_eq!(bound_action("cmd-n"), Some(NewConversation.name()));
+        assert_eq!(bound_action("cmd-w"), Some(CloseWindow.name()));
+        assert_eq!(bound_action("cmd-m"), Some(Minimize.name()));
+        assert_eq!(bound_action("cmd-\\"), Some(ToggleSidebar.name()));
+    }
+
+    #[test]
+    fn every_shortcut_is_reachable_from_a_menu() {
+        let menus = app_menus();
+        let names: Vec<_> = menus.iter().map(|m| m.name.as_ref()).collect();
+        assert_eq!(names, [APP_NAME, "File", "Edit", "View", "Window"]);
+        assert!(matches!(
+            &menus[0].items[0],
+            MenuItem::Action { name, .. } if name.as_ref() == "About RushDino"
+        ));
+        let mut actions = Vec::new();
+        for menu in &menus {
+            menu_actions(&menu.items, &mut actions);
+        }
+        for binding in key_bindings() {
+            let name = binding.action().name();
+            assert!(
+                actions.contains(&name),
+                "{name} has a shortcut but no menu item"
+            );
+        }
+    }
+}

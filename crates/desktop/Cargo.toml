@@ -1,0 +1,96 @@
+[workspace]
+
+[package]
+name = "rushdino-desktop"
+version = "0.1.4"
+edition = "2024"
+license = "MIT"
+authors = ["RushDino Contributors"]
+
+# Produce executable `RushDino` so unbundled macOS runs show "RushDino" in the Menu Bar, Dock, and Cmd+Tab.
+[[bin]]
+name = "RushDino"
+path = "src/main.rs"
+
+[dependencies]
+usvg = "=0.46.0"
+kurbo = "=0.13.1"
+gpui = { package = "gpui-pre", version = "=0.3.14" }
+gpui-platform = { package = "gpui-pre-platform", version = "=0.3.14", features = ["font-kit", "wayland", "x11"] }
+gpui-component = { version = "0.11.0", features = ["syntect"] }
+# Same version gpui-component pins; named directly only for its motion types (`Spring`, `Easing`).
+gpui-base = "0.11.0"
+gpui-kit-markdown-editor = "=0.4.1"
+markdown = "1.0.0"
+gpui-kit-assets = "0.11.0"
+tokio = { version = "1", features = ["full"] }
+tokio-tungstenite = { version = "0.23", features = ["rustls-tls-native-roots"] }
+futures = "0.3"
+reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls", "gzip", "http2"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+semver = "1"
+tempfile = "3"
+hmac = "0.12"
+ed25519-dalek = { version = "2", default-features = false, features = ["std", "zeroize"] }
+base64 = "0.22"
+hex = "0.4"
+rand = "0.9"
+uuid = { version = "1", features = ["v4", "serde"] }
+anyhow = "1"
+thiserror = "1"
+chrono = { version = "0.4", features = ["serde"] }
+log = "0.4"
+open = "5"
+dirs = "5"
+keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service"] }
+image = { version = "0.25", optional = true }
+
+[features]
+visual-snapshot = [
+    "gpui/test-support",
+    "gpui-platform/test-support",
+    "dep:image",
+]
+
+[[example]]
+name = "capture_ui"
+path = "examples/capture_ui.rs"
+required-features = ["visual-snapshot"]
+
+[[test]]
+name = "space_rich_editor"
+path = "tests/space_rich_editor.rs"
+required-features = ["visual-snapshot"]
+harness = false
+
+[[test]]
+name = "composer_restart"
+path = "tests/composer_restart.rs"
+required-features = ["visual-snapshot"]
+harness = false
+
+[[example]]
+name = "frame_sandbox_check"
+path = "examples/frame_sandbox_check.rs"
+required-features = ["visual-snapshot"]
+
+[target.'cfg(target_os = "macos")'.dependencies]
+libc = "0.2"
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSAccessibility", "NSWorkspace", "NSImage", "NSImageRep", "NSBitmapImageRep", "NSGraphics", "NSResponder", "NSView", "NSWindow", "NSAppearance", "NSApplication"] }
+# Design frames: HTML drawn by a hidden WebKit view with scripts and network off, shown as an image.
+objc2 = "0.6.3"
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSString", "NSError", "NSData", "NSDictionary", "NSArray", "NSGeometry", "NSURL", "NSURLRequest", "NSObject", "NSValue", "NSRunLoop", "NSDate"] }
+block2 = "0.6.2"
+objc2-web-kit = { version = "0.3.2", default-features = false, features = ["std", "block2", "objc2-app-kit", "objc2-core-foundation", "WKWebView", "WKWebViewConfiguration", "WKWebpagePreferences", "WKSnapshotConfiguration", "WKWebsiteDataStore", "WKNavigationDelegate", "WKNavigationAction", "WKNavigation", "WKContentRuleList", "WKContentRuleListStore", "WKUserContentController", "WKPreferences", "WKFrameInfo", "WKScriptMessage", "WKScriptMessageHandler", "WKUIDelegate", "WKSecurityOrigin"] }
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+gpui-apple = { package = "gpui-pre-apple", version = "=0.3.14", features = ["font-kit"] }
+
+# Debug builds still optimize dependencies (GPUI, gpui-component, taffy, text shaping):
+# unoptimized they make layout and paint visibly slow. The app's own crate keeps full debug
+# info for fast incremental rebuilds. Mirrors the root workspace's `[profile.dev.package."*"]`.
+[profile.dev.package."*"]
+opt-level = 2
+debug = false

@@ -7,7 +7,6 @@ use super::completions::{
 };
 use crate::types::{ChatRequest, ToolDefinition};
 
-/// The streamed `/chat/completions` request body for `request`.
 pub(super) fn request_body(
     request: ChatRequest,
     model_id: String,
@@ -15,7 +14,6 @@ pub(super) fn request_body(
     provider: &str,
     stream_opts: &CompletionsStreamOptions,
 ) -> Value {
-    // Extract system prompt from system_layers or messages
     let system_prompt: Option<String> = request
         .system_layers
         .as_ref()
@@ -28,7 +26,6 @@ pub(super) fn request_body(
                 .map(|m| m.content.clone())
         });
 
-    // Filter system messages out — they're sent as the "system" param
     let conversation: Vec<rushdino_common::models::Message> = request
         .messages
         .into_iter()
@@ -37,25 +34,18 @@ pub(super) fn request_body(
 
     let messages = convert_messages(&conversation, compat, provider, system_prompt.as_deref());
 
-    // Build request body
     let mut body = json!({
         "model": model_id,
         "messages": messages,
         "stream": true,
+        "stream_options": { "include_usage": true },
     });
 
-    // Usage in streaming
-    if compat.supports_usage_in_streaming {
-        body["stream_options"] = json!({ "include_usage": true });
-    }
-
-    // store: false (opt-out of server-side storage)
     if compat.supports_store {
         body["store"] = json!(false);
     }
 
-    // Max tokens
-    if let Some(max_tok) = request.max_tokens.or(stream_opts.max_tokens) {
+    if let Some(max_tok) = request.max_tokens {
         match compat.max_tokens_field {
             MaxTokensField::MaxTokens => {
                 body["max_tokens"] = json!(max_tok);
@@ -66,53 +56,31 @@ pub(super) fn request_body(
         }
     }
 
-    // Temperature
-    if let Some(temp) = request
-        .temperature
-        .or(stream_opts.temperature.map(|t| t as f32))
-    {
+    if let Some(temp) = request.temperature {
         body["temperature"] = json!(temp);
     }
 
-    // Tools
     if let Some(tools) = &request.tools {
         body["tools"] = json!(convert_tools(tools, compat));
     }
 
-    // Tool choice
-    if let Some(tc) = &stream_opts.tool_choice {
-        body["tool_choice"] = tc.clone();
-    }
-
-    // Reasoning effort
     if let Some(effort) = &stream_opts.reasoning_effort {
         let mapped = map_reasoning_effort(effort, &compat.reasoning_effort_map);
-        if compat.thinking_format == ThinkingFormat::Zai
-            || compat.thinking_format == ThinkingFormat::Qwen
-        {
+        if compat.thinking_format == ThinkingFormat::Zai {
             body["enable_thinking"] = json!(!effort.is_empty());
         } else if compat.supports_reasoning_effort {
             body["reasoning_effort"] = json!(mapped);
         }
     }
 
-    // Prompt cache key (session affinity)
-    if let Some(cache_key) = request
-        .prompt_cache_key
-        .as_ref()
-        .or(stream_opts.session_id.as_ref())
-    {
+    if let Some(cache_key) = request.prompt_cache_key {
         body["prompt_cache_key"] = json!(cache_key);
     }
 
     body
 }
 
-// -----------------------------------------------------------------------
-// Mistral tool-call ID normalisation
-// -----------------------------------------------------------------------
-
-/// Mistral requires tool call IDs to be exactly 9 alphanumeric characters.
+// Mistral requires 9-character alphanumeric tool call IDs.
 fn normalize_mistral_tool_id(id: &str) -> String {
     let mut normalized: String = id.chars().filter(|c| c.is_alphanumeric()).collect();
     if normalized.len() < 9 {
@@ -125,13 +93,11 @@ fn normalize_mistral_tool_id(id: &str) -> String {
     normalized
 }
 
-/// Normalize a tool call ID depending on compat requirements.
 fn normalize_tool_call_id(id: &str, compat: &OpenAICompletionsCompat, provider: &str) -> String {
     if compat.requires_mistral_tool_ids {
         return normalize_mistral_tool_id(id);
     }
 
-    // Handle pipe-separated IDs from OpenAI Responses API: {call_id}|{id}
     if id.contains('|') {
         let call_id = id.split('|').next().unwrap_or(id);
         let sanitized: String = call_id
@@ -154,12 +120,6 @@ fn normalize_tool_call_id(id: &str, compat: &OpenAICompletionsCompat, provider: 
     id.to_owned()
 }
 
-// -----------------------------------------------------------------------
-// Message conversion
-// -----------------------------------------------------------------------
-
-/// Convert our internal `Message` list to OpenAI chat completion params.
-/// Mirrors `convertMessages` in the TypeScript source.
 fn convert_messages(
     messages: &[rushdino_common::models::Message],
     compat: &OpenAICompletionsCompat,
@@ -170,7 +130,6 @@ fn convert_messages(
 
     let mut params: Vec<Value> = Vec::new();
 
-    // System / developer prompt
     if let Some(sys) = system_prompt {
         let role = if compat.supports_developer_role {
             "developer"
@@ -180,41 +139,21 @@ fn convert_messages(
         params.push(json!({ "role": role, "content": sys }));
     }
 
-    let mut last_role: Option<String> = None;
     let mut i = 0;
 
     while i < messages.len() {
         let msg = &messages[i];
 
-        // Some providers require a synthetic assistant message between tool results and user
-        if compat.requires_assistant_after_tool_result
-            && last_role.as_deref() == Some("tool")
-            && msg.role == Role::User
-        {
-            params.push(json!({
-                "role": "assistant",
-                "content": "I have processed the tool results."
-            }));
-        }
-
         match msg.role {
-            Role::System => {
-                // Already handled above via system_prompt; skip inline system messages
-                last_role = Some("system".to_owned());
-            }
+            Role::System => {}
 
             Role::User => {
                 params.push(json!({ "role": "user", "content": &msg.content }));
-                last_role = Some("user".to_owned());
             }
 
             Role::Assistant => {
                 let text_content: Value = if msg.content.trim().is_empty() {
-                    if compat.requires_assistant_after_tool_result {
-                        Value::String(String::new())
-                    } else {
-                        Value::Null
-                    }
+                    Value::Null
                 } else if provider == "github-copilot" {
                     Value::String(msg.content.clone())
                 } else {
@@ -226,7 +165,6 @@ fn convert_messages(
                     "content": text_content,
                 });
 
-                // Tool calls
                 if let Some(calls) = &msg.tool_calls {
                     if !calls.is_empty() {
                         let tool_calls_json: Vec<Value> = calls
@@ -248,14 +186,11 @@ fn convert_messages(
                 }
 
                 params.push(assistant_msg);
-                last_role = Some("assistant".to_owned());
             }
 
             Role::Tool => {
-                // Collect consecutive tool-result messages
                 while i < messages.len() && messages[i].role == Role::Tool {
                     let tool_msg = &messages[i];
-                    // id is always a String (not Optional) — use directly
                     let call_id = normalize_tool_call_id(&tool_msg.id, compat, provider);
                     params.push(json!({
                         "role": "tool",
@@ -265,8 +200,7 @@ fn convert_messages(
                     i += 1;
                 }
 
-                last_role = Some("tool".to_owned());
-                continue; // i already advanced
+                continue;
             }
         }
 
@@ -276,10 +210,6 @@ fn convert_messages(
     params
 }
 
-// -----------------------------------------------------------------------
-// Tool conversion
-// -----------------------------------------------------------------------
-
 pub(super) fn convert_tools(
     tools: &[ToolDefinition],
     compat: &OpenAICompletionsCompat,
@@ -287,9 +217,7 @@ pub(super) fn convert_tools(
     tools
         .iter()
         .map(|tool| {
-            // strict=true makes OpenAI guarantee the model output matches the schema.
-            // It requires additionalProperties=false, which we inject here so individual
-            // tools don't need to remember to include it.
+            // strict=true requires additionalProperties=false on the top-level object schema.
             let mut params = tool.parameters.clone();
             let strict = compat.supports_strict_mode && params.get("oneOf").is_none();
             if strict {
@@ -316,10 +244,6 @@ pub(super) fn convert_tools(
         })
         .collect()
 }
-
-// -----------------------------------------------------------------------
-// Reasoning effort mapping
-// -----------------------------------------------------------------------
 
 fn map_reasoning_effort(effort: &str, map: &HashMap<String, String>) -> String {
     map.get(effort)

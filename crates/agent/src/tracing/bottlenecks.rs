@@ -7,14 +7,12 @@ use sqlx::{Row, SqlitePool};
 
 use rushdino_common::Result;
 
-use crate::system_prompt::PromptLayers;
-
 use super::rollup::RollupFilter;
 
 const TOP_ITEMS: usize = 20;
 const TOP_TRACES: usize = 3;
 const SUB_PARTS: [&str; 2] = ["skillIndex", "agentIndex"];
-const SIDE_PURPOSES: [&str; 4] = ["compaction", "kg_extraction", "web_fetch", "dreaming"];
+const SIDE_PURPOSES: [&str; 3] = ["compaction", "web_fetch", "dreaming"];
 
 pub const SKILLS_NOTE: &str = "Correlation, not cause: turns that read a skill may differ from \
      turns that did not for reasons other than the skill.";
@@ -72,7 +70,7 @@ pub struct SkillSection {
 #[serde(rename_all = "camelCase")]
 pub struct CacheBreakItem {
     pub conversation_id: String,
-    pub agent_id: Option<String>,
+    pub bot_id: Option<String>,
     pub breaks: i64,
     /// Cache-write tokens of each break call and the later calls of its turn.
     pub cache_write_tokens_after: i64,
@@ -84,7 +82,7 @@ pub struct CacheBreakItem {
 pub struct LoopItem {
     pub trace_id: String,
     pub conversation_id: Option<String>,
-    pub agent_id: Option<String>,
+    pub bot_id: Option<String>,
     pub llm_calls: i64,
     pub tool_calls: i64,
     pub prompt_tokens: i64,
@@ -109,7 +107,6 @@ struct Span {
     name: String,
     conversation_id: Option<String>,
     agent_id: Option<String>,
-    epoch_id: Option<String>,
     attributes: serde_json::Value,
     input_excerpt: Option<String>,
     prompt_tokens: i64,
@@ -158,14 +155,13 @@ async fn load_spans(pool: &SqlitePool, filter: &RollupFilter) -> Result<Vec<Span
          input_excerpt, prompt_tokens, completion_tokens, cache_write_tokens, started_at \
          FROM trace_spans WHERE kind IN ('llm_call', 'tool_call') \
          AND (?1 IS NULL OR started_at >= ?1) AND (?2 IS NULL OR started_at < ?2) \
-         AND (?3 IS NULL OR project_id = ?3) AND (?4 IS NULL OR agent_id = ?4) \
-         AND (?5 IS NULL OR provider = ?5) AND (?6 IS NULL OR model = ?6) \
-         AND (?7 IS NULL OR epoch_id = ?7) AND (?8 IS NULL OR conversation_id = ?8) \
+         AND (?3 IS NULL OR agent_id = ?3) \
+         AND (?4 IS NULL OR provider = ?4) AND (?5 IS NULL OR model = ?5) \
+         AND (?6 IS NULL OR epoch_id = ?6) AND (?7 IS NULL OR conversation_id = ?7) \
          ORDER BY started_at, rowid",
     )
     .bind(&filter.from)
     .bind(&filter.to)
-    .bind(&filter.project_id)
     .bind(&filter.agent_id)
     .bind(&filter.provider)
     .bind(&filter.model)
@@ -181,7 +177,6 @@ async fn load_spans(pool: &SqlitePool, filter: &RollupFilter) -> Result<Vec<Span
             name: row.get("name"),
             conversation_id: row.get("conversation_id"),
             agent_id: row.get("agent_id"),
-            epoch_id: row.get("epoch_id"),
             attributes: row
                 .get::<Option<String>, _>("attributes_json")
                 .and_then(|raw| serde_json::from_str(&raw).ok())
@@ -265,7 +260,7 @@ fn prompt_parts(spans: &[Span]) -> Vec<PromptPartItem> {
             share: (prompt_tokens > 0).then(|| tokens as f64 / prompt_tokens as f64),
             within: SUB_PARTS
                 .contains(&part.as_str())
-                .then(|| "l2Slow".to_owned()),
+                .then(|| "l1Static".to_owned()),
             trace_ids: top_traces(&weights[&part]),
             part,
             tokens,
@@ -318,34 +313,7 @@ fn tools(spans: &[Span], turns: &Turns) -> Vec<ToolItem> {
     items
 }
 
-async fn epoch_skill_entries(
-    pool: &SqlitePool,
-    spans: &[Span],
-) -> Result<HashMap<String, Vec<(String, i64)>>> {
-    let ids: BTreeSet<&str> = spans.iter().filter_map(|s| s.epoch_id.as_deref()).collect();
-    let mut out = HashMap::new();
-    for id in ids {
-        let layers: Option<String> =
-            sqlx::query_scalar("SELECT layers_json FROM prompt_epochs WHERE id = ?1")
-                .bind(id)
-                .fetch_optional(pool)
-                .await?;
-        let Some(layers) = layers.and_then(|raw| serde_json::from_str::<PromptLayers>(&raw).ok())
-        else {
-            continue;
-        };
-        let entries = layers
-            .skill_index()
-            .into_iter()
-            .map(|(name, line)| (name, rushdino_providers::estimate_tokens(&line) as i64))
-            .collect();
-        out.insert(id.to_owned(), entries);
-    }
-    Ok(out)
-}
-
-async fn skills(pool: &SqlitePool, spans: &[Span], turns: &Turns<'_>) -> Result<Vec<SkillItem>> {
-    let entries = epoch_skill_entries(pool, spans).await?;
+async fn skills(spans: &[Span], turns: &Turns<'_>) -> Result<Vec<SkillItem>> {
     #[derive(Default)]
     struct Acc<'a> {
         entry_tokens: i64,
@@ -357,13 +325,18 @@ async fn skills(pool: &SqlitePool, spans: &[Span], turns: &Turns<'_>) -> Result<
     }
     let mut by_skill: BTreeMap<String, Acc> = BTreeMap::new();
     for span in spans {
-        if span.kind == "llm_call" && span.breakdown_part("skillIndex").unwrap_or(0) > 0 {
-            let listed = span.epoch_id.as_ref().and_then(|id| entries.get(id));
-            for (name, tokens) in listed.into_iter().flatten() {
-                let acc = by_skill.entry(name.clone()).or_default();
-                acc.entry_tokens = *tokens;
-                acc.index_tokens += tokens;
-                acc.offered.insert(&span.trace_id);
+        if span.kind == "llm_call" {
+            if let Some(offered) = span.attributes["offeredSkills"].as_array() {
+                for entry in offered {
+                    let Some(name) = entry["name"].as_str() else {
+                        continue;
+                    };
+                    let tokens = entry["tokens"].as_i64().unwrap_or(0);
+                    let acc = by_skill.entry(name.to_owned()).or_default();
+                    acc.entry_tokens = tokens;
+                    acc.index_tokens += tokens;
+                    acc.offered.insert(&span.trace_id);
+                }
             }
         }
         if let Some(name) = span.skill_read() {
@@ -432,7 +405,7 @@ fn cache_breaks(spans: &[Span], turns: &Turns) -> Vec<CacheBreakItem> {
             .entry((conversation.clone(), span.agent_id.clone()))
             .or_insert_with(|| CacheBreakItem {
                 conversation_id: conversation,
-                agent_id: span.agent_id.clone(),
+                bot_id: span.agent_id.clone(),
                 breaks: 0,
                 cache_write_tokens_after: 0,
                 trace_ids: Vec::new(),
@@ -465,7 +438,7 @@ fn loops(turns: &Turns) -> Vec<LoopItem> {
             Some(LoopItem {
                 trace_id: (*trace).to_owned(),
                 conversation_id: first.conversation_id.clone(),
-                agent_id: first.agent_id.clone(),
+                bot_id: first.agent_id.clone(),
                 llm_calls: calls.len() as i64,
                 tool_calls: spans.iter().filter(|s| s.kind == "tool_call").count() as i64,
                 prompt_tokens: prompt,
@@ -494,7 +467,7 @@ pub async fn rank(pool: &SqlitePool, filter: &RollupFilter) -> Result<Bottleneck
         tools: tools(&spans, &turns),
         skills: SkillSection {
             note: SKILLS_NOTE,
-            items: skills(pool, &spans, &turns).await?,
+            items: skills(&spans, &turns).await?,
         },
         cache_breaks: cache_breaks(&spans, &turns),
         loops: loops(&turns),

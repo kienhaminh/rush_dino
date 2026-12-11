@@ -3,9 +3,9 @@
 //! Against a mock OpenAI-compatible endpoint:
 //! - a turn that reads one skill's `SKILL.md` and fetches a large page ranks
 //!   `web_fetch` first among tools and that skill first among skills, with
-//!   result, carried, read and index-entry tokens equal to what the spans and
-//!   the Epoch recorded;
-//! - a prefix forced to change under the same Epoch shows up under cache
+//!   result, carried, read and index-entry tokens equal to what the spans
+//!   recorded;
+//! - a prefix changed by adding a pinned instruction shows up under cache
 //!   breaks with the conversation id;
 //! - every ranked item links to a trace the trace API opens.
 //!
@@ -109,19 +109,20 @@ async fn start(home: &Path) -> Signed {
     let pages = serve_pages().await;
     let mock = serve(
         Router::new()
-            .route("/v1/chat/completions", post(mock_completions))
+            .merge(support::responses_mock::routes(post(mock_completions)))
             .with_state(pages),
     )
     .await;
     rushdino_common::init::ensure_rushdino_dir_at(home).expect("home");
     let mut config = AppConfig::load_from_path(&home.join("config.toml")).expect("config");
+    config.security.allowed_external_hosts = vec!["localhost".to_owned(), "127.0.0.1".to_owned()];
     // Exercise static-index accounting for sessions without skill discovery.
     config.capabilities.disabled_tools = vec!["skill_search".into(), "skill_load".into()];
     config.profiles = vec![ProviderProfile {
         id: "mock".to_owned(),
         name: "mock".to_owned(),
         provider_kind: Provider::OpenAI,
-        auth_method: AuthMethod::ApiKey,
+        auth_method: AuthMethod::OAuth,
         base_url: Some(format!("{mock}/v1")),
     }];
     config.chat_model_choice = Some(rushdino_common::config::ChatModelChoice {
@@ -132,8 +133,8 @@ async fn start(home: &Path) -> Signed {
     credentials.profiles.insert(
         "mock".to_owned(),
         ProfileSecrets {
-            api_key: Some("test-key".to_owned()),
-            access_token: None,
+            api_key: None,
+            access_token: Some("test-key".to_owned()),
             refresh_token: None,
             token_expires_at: None,
         },
@@ -182,20 +183,6 @@ async fn turn_calls(pool: &sqlx::SqlitePool, trace: &str) -> i64 {
     .fetch_one(pool)
     .await
     .unwrap()
-}
-
-async fn force_prefix_change(pool: &sqlx::SqlitePool, epoch: &str) {
-    let changed = sqlx::query(
-        "UPDATE prompt_epochs SET layers_json = \
-         json_set(layers_json, '$.l3_fast', json_extract(layers_json, '$.l3_fast') || ' FORCED_PREFIX_CHANGE') \
-         WHERE id = ?",
-    )
-    .bind(epoch)
-    .execute(pool)
-    .await
-    .expect("rewrite epoch layers")
-    .rows_affected();
-    assert_eq!(changed, 1, "epoch {epoch} not found");
 }
 
 fn estimate(text: &str) -> i64 {
@@ -255,12 +242,16 @@ async fn a_turn_that_reads_a_skill_and_fetches_a_large_page_ranks_both_first() {
     .await;
     assert_eq!(later_calls, 1, "one answer after the tools");
 
-    let epoch = api.get("/api/conversations/desktop").await["epochId"]
-        .as_str()
-        .expect("bound epoch")
-        .to_owned();
     tokio::time::sleep(Duration::from_millis(300)).await;
-    force_prefix_change(&pool, &epoch).await;
+    // Pins come from Main or the Dreamer; a new one changes the live prefix.
+    sqlx::query(
+        "INSERT INTO pinned_instructions (id, text, original_text, attribute, created_at, updated_at, instructed_at) \
+         VALUES ('probe-pin', ?1, ?1, 'response tone', datetime('now'), datetime('now'), datetime('now'))",
+    )
+    .bind("Always answer concisely in plain text.")
+    .execute(&pool)
+    .await
+    .expect("seed a pin");
     api.turn("desktop", "Anything else?").await;
     wait_until("the forced prefix change", || async {
         let found: i64 = sqlx::query_scalar(
@@ -309,7 +300,7 @@ async fn a_turn_that_reads_a_skill_and_fetches_a_large_page_ranks_both_first() {
     let parts = ranked["promptParts"].as_array().unwrap();
     assert!(!parts.is_empty());
     let skill_index = item(&ranked["promptParts"], "part", "skillIndex");
-    assert_eq!(skill_index["within"], "l2Slow");
+    assert_eq!(skill_index["within"], "l1Static");
 
     let breaks = item(&ranked["cacheBreaks"], "conversationId", "desktop");
     assert_eq!(breaks["breaks"], 1, "{ranked}");

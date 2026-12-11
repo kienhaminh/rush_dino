@@ -7,23 +7,21 @@ use std::{
     time::{Duration, Instant},
 };
 
-use futures::{SinkExt, StreamExt};
 use rushdino_common::{
     config::{AuthMethod, ChatModelChoice},
     AppConfig, CredentialsConfig,
 };
 use serde_json::{json, Value};
-use tokio_tungstenite::{
-    connect_async,
-    tungstenite::{client::IntoClientRequest, Message},
-    MaybeTlsStream, WebSocketStream,
-};
 
 use crate::{
     judge::Judge,
     scenarios::Level,
     support::server::{open_db, start_server_with_env, ServerProcess},
 };
+
+#[cfg(test)]
+#[path = "harness_tests.rs"]
+mod tests;
 
 /// How long one turn may run before it fails, by the scenario's level.
 fn turn_timeout(level: Level) -> Duration {
@@ -33,16 +31,13 @@ fn turn_timeout(level: Level) -> Duration {
     }
 }
 
-type Socket = WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>;
-
 pub struct Eval {
     pub server: ServerProcess,
     pub home: PathBuf,
     /// Fixture folders inside the workspace.
     pub scratch: PathBuf,
-    /// Fixtures a scenario links to its own project.
+    /// Fixtures outside the workspace.
     unlinked: PathBuf,
-    pub secret: String,
     /// Every credential the home has held, kept out of the report.
     secrets: Mutex<Vec<String>>,
     /// The source home's credentials, where an OAuth profile's token is refreshed.
@@ -64,13 +59,18 @@ pub struct Eval {
 impl Eval {
     /// Starts a server on a fresh copy of `source`'s configuration.
     pub async fn start(source: &Path) -> (Self, String) {
+        Self::start_with(source, &[]).await
+    }
+
+    /// Like `start`, with `disabled_skills` left out of every bot's skills.
+    pub async fn start_with(source: &Path, disabled_skills: &[&str]) -> (Self, String) {
         let root = tempfile::tempdir().expect("eval root");
         let home = root.path().join("rushdino");
         let user_home = root.path().join("user-home");
         std::fs::create_dir_all(&user_home).unwrap();
         let port = free_port();
         let secret = uuid::Uuid::new_v4().to_string();
-        let (profile, secrets, oauth) = write_home(source, &home, port, &secret);
+        let (profile, secrets, oauth) = write_home(source, &home, port, &secret, disabled_skills);
         let server = start_server_with_env(
             &home,
             port,
@@ -88,9 +88,8 @@ impl Eval {
         let eval = Self {
             server,
             scratch,
-            unlinked: root.path().join("projects"),
+            unlinked: root.path().join("outside"),
             home,
-            secret,
             secrets: Mutex::new(secrets),
             source_credentials: source.join("credentials.toml"),
             oauth: oauth.map(|id| (id, Mutex::default())),
@@ -155,8 +154,14 @@ impl Eval {
     /// Leaves the shard as the next trial expects it: no run still working,
     /// no question pending, and the memory files as they started.
     pub async fn reset(&self) {
-        let runs = std::mem::take(&mut *self.runs.lock().unwrap());
-        for run in runs {
+        let mut runs = std::mem::take(&mut *self.runs.lock().unwrap());
+        let desktop = self.server.api.get("/api/conversations/desktop").await;
+        if let Some(active_id) = desktop["activeRun"]["id"].as_str() {
+            if !runs.iter().any(|id| id == active_id) {
+                runs.push(active_id.to_owned());
+            }
+        }
+        for run in &runs {
             let _ = self
                 .server
                 .api
@@ -166,6 +171,30 @@ impl Eval {
                     Some(json!({})),
                 )
                 .await;
+        }
+        if !runs.is_empty() {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while Instant::now() < deadline {
+                let mut all_settled = true;
+                for run in &runs {
+                    let (status, detail) = self
+                        .server
+                        .api
+                        .call(reqwest::Method::GET, &format!("/api/runs/{run}"), None)
+                        .await;
+                    if status.is_success() {
+                        let state = detail["snapshot"]["state"].as_str().unwrap_or_default();
+                        if !matches!(state, "completed" | "failed" | "aborted") {
+                            all_settled = false;
+                            break;
+                        }
+                    }
+                }
+                if all_settled {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
         }
         let (_, pending) = self
             .server
@@ -185,7 +214,6 @@ impl Eval {
                     .await;
             }
         }
-        crate::fixtures::settle(self).await;
         // Desktop is one conversation per shard; the next trial starts it empty.
         let _ = self
             .server
@@ -276,51 +304,31 @@ impl Eval {
         write_folder(&self.scratch.join(tag), files)
     }
 
-    /// A folder of `files` outside the workspace and every project.
-    pub fn project_folder(&self, tag: &str, files: &[(&str, &str)]) -> PathBuf {
+    /// A folder of `files` outside the workspace.
+    pub fn outside_folder(&self, tag: &str, files: &[(&str, &str)]) -> PathBuf {
         write_folder(&self.unlinked.join(tag), files)
     }
 
-    pub async fn project(&self, tag: &str) -> Value {
-        self.server
-            .api
-            .post(
-                "/api/projects",
-                json!({"name": format!("Eval {tag}"), "description": "Main-agent eval fixture"}),
-            )
-            .await
-    }
-
-    /// A project with `folder` linked to it; returns the project's name and id.
-    pub async fn project_with(&self, tag: &str, folder: &Path) -> (String, String) {
-        let project = self.project(tag).await;
-        let id = project["id"].as_str().unwrap_or_default().to_owned();
-        self.server
-            .api
-            .post(
-                &format!("/api/projects/{id}/folders"),
-                json!({"path": folder.to_str().unwrap()}),
-            )
-            .await;
-        (project["name"].as_str().unwrap_or_default().to_owned(), id)
-    }
-
-    /// Sends `message` in a new conversation and records every frame until the
-    /// run's reply, a question for the user, an error, or the timeout.
+    /// Records delivered bubbles until the run completes, asks for input, or fails.
     pub async fn turn(&self, message: &str) -> Turn {
         self.turn_in(self.conversation().await, message).await
     }
 
-    /// Sends `message` in the desktop conversation, the only one trusted with Tasks.
+    /// Sends a turn as `Turn::Main` through chat admission.
+    pub async fn turn_full_access(&self, message: &str) -> Turn {
+        self.turn_in(self.conversation().await, message).await
+    }
+
+    /// Sends `message` in the desktop conversation, the conversation of Main.
     pub async fn desktop_turn(&self, message: &str) -> Turn {
         self.turn_in("desktop".to_owned(), message).await
     }
 
-    /// A new conversation; desktop has one shared conversation, so trials use mobile ones.
+    /// Opens a general session for a trial.
     pub async fn conversation(&self) -> String {
         self.server
             .api
-            .post("/api/conversations", json!({"source": "mobile"}))
+            .post("/api/conversations", json!({"source": "session"}))
             .await["id"]
             .as_str()
             .expect("conversation id")
@@ -328,108 +336,218 @@ impl Eval {
     }
 
     pub async fn turn_in(&self, conversation: String, message: &str) -> Turn {
-        let ws_url = self.server.api.base.replacen("http://", "ws://", 1) + "/api/ws/chat";
-        let mut request = ws_url.into_client_request().unwrap();
-        request.headers_mut().insert(
-            "authorization",
-            crate::support::signed::authorization(&self.secret, "GET", "/api/ws/chat", b"")
-                .parse()
-                .unwrap(),
-        );
-        let (mut socket, _) = connect_async(request).await.expect("connect websocket");
-        socket
-            .send(Message::Text(
-                json!({"conversation_id": conversation, "message": message}).to_string(),
-            ))
-            .await
-            .expect("send chat");
+        let before = self
+            .server
+            .api
+            .get(&format!("/api/conversations/{conversation}"))
+            .await;
+        let baseline_ids = before["messages"]
+            .as_array()
+            .expect("display transcript")
+            .iter()
+            .filter_map(|message| message["id"].as_str().map(str::to_owned))
+            .collect();
+        let baseline_raw_ids =
+            sqlx::query_scalar::<_, String>("SELECT id FROM messages WHERE conversation_id=?")
+                .bind(&conversation)
+                .fetch_all(&self.pool)
+                .await
+                .unwrap()
+                .into_iter()
+                .collect();
+        let run = self
+            .server
+            .api
+            .post(
+                "/api/runs",
+                json!({"conversationId":conversation,"message":message}),
+            )
+            .await;
+        let run_id = run["id"].as_str().expect("admitted run id").to_owned();
+        self.runs.lock().unwrap().push(run_id.clone());
         let mut turn = Turn {
             conversation,
-            run: None,
+            run: Some(run_id),
             message: message.to_owned(),
-            frames: Vec::new(),
+            frames: vec![run],
+            messages: Vec::new(),
+            baseline_ids,
+            baseline_raw_ids,
+            calls: Vec::new(),
+            tool_results: Vec::new(),
+            pending: None,
             end: "timeout",
-            started: Instant::now(),
-            socket: Some(socket),
         };
         self.listen(&mut turn).await;
         turn
     }
 
-    /// Reads frames until the turn ends; a turn waiting on the user keeps its socket.
+    /// SSE is only a wakeup hint; completion and input come from durable HTTP state.
     async fn listen(&self, turn: &mut Turn) {
-        let Some(mut socket) = turn.socket.take() else {
-            return;
-        };
+        let mut events = self.server.api.events(&turn.conversation).await;
         turn.end = "timeout";
+        turn.pending = None;
         let deadline = Instant::now() + turn_timeout(*self.level.lock().unwrap());
-        while let Ok(Some(Ok(frame))) = tokio::time::timeout(
-            deadline.saturating_duration_since(Instant::now()),
-            socket.next(),
-        )
-        .await
-        {
-            let Message::Text(text) = frame else { continue };
-            let mut payload: Value = serde_json::from_str(&text).unwrap_or_default();
-            if payload["type"] == "run_accepted" && turn.run.is_none() {
-                turn.run = payload["run_id"].as_str().map(str::to_owned);
-                if let Some(run) = &turn.run {
-                    self.runs.lock().unwrap().push(run.clone());
-                }
+        while Instant::now() < deadline {
+            let run = turn.run.as_deref().expect("admitted run");
+            let detail = self.server.api.get(&format!("/api/runs/{run}")).await;
+            let snapshot = &detail["snapshot"];
+            match snapshot["state"].as_str() {
+                Some("completed") => turn.end = "reply",
+                Some("failed" | "aborted") => turn.end = "error",
+                _ => {}
             }
-            let done = match payload["type"].as_str() {
-                Some("assistant_message")
-                    if payload.get("workflow_id").is_none()
-                        && turn
-                            .run
-                            .as_deref()
-                            .is_some_and(|run| payload["run_id"] == run) =>
-                {
-                    Some("reply")
-                }
-                Some("input_request") => Some("input_request"),
-                Some("error") => Some("error"),
-                _ => None,
-            };
-            payload["elapsed_ms"] = json!(turn.started.elapsed().as_millis() as u64);
-            turn.frames.push(payload);
-            if let Some(reason) = done {
-                turn.end = reason;
+            if turn.end != "timeout" {
+                turn.frames.push(detail);
                 break;
             }
+            let inputs = self.server.api.get("/api/input-requests").await;
+            if let Some(request) = inputs["items"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|request| request["runId"] == run)
+            {
+                turn.pending = Some(request.clone());
+                turn.frames.push(inputs);
+                turn.end = "input_request";
+                break;
+            }
+            // Reconcile periodically too: an SSE notification is not a completion promise.
+            if matches!(
+                tokio::time::timeout(Duration::from_millis(200), events.chunk()).await,
+                Ok(Ok(None) | Err(_))
+            ) {
+                events = self.server.api.events(&turn.conversation).await;
+            }
         }
-        if turn.end == "input_request" {
-            turn.socket = Some(socket);
+        let detail = self
+            .server
+            .api
+            .get(&format!("/api/conversations/{}/updates", turn.conversation))
+            .await;
+        let mut entries = detail["messages"]
+            .as_array()
+            .expect("display snapshot")
+            .clone();
+        let mut older = detail["olderCursor"].clone();
+        while let Some(cursor) = older.as_str() {
+            let page = self
+                .server
+                .api
+                .get(&format!(
+                    "/api/conversations/{}/messages?before={cursor}&limit=200",
+                    turn.conversation
+                ))
+                .await;
+            let mut previous = page["messages"]
+                .as_array()
+                .expect("older display page")
+                .clone();
+            previous.extend(entries);
+            entries = previous;
+            older = page["olderCursor"].clone();
         }
+        turn.messages = entries
+            .iter()
+            .map(|entry| &entry["message"])
+            .filter(|message| {
+                message["role"] == "assistant"
+                    && message["tool_calls"].is_null()
+                    && message["id"]
+                        .as_str()
+                        .is_some_and(|id| !turn.baseline_ids.contains(id))
+            })
+            .cloned()
+            .collect();
+        let rows = sqlx::query_as::<_, (String, Option<String>)>(
+            "SELECT id,tool_calls FROM messages WHERE conversation_id=? ORDER BY created_at,rowid",
+        )
+        .bind(&turn.conversation)
+        .fetch_all(&self.pool)
+        .await
+        .unwrap();
+        turn.calls = rows
+            .into_iter()
+            .filter(|(id, _)| !turn.baseline_raw_ids.contains(id))
+            .flat_map(|(_, calls)| {
+                calls
+                    .map(|calls| {
+                        serde_json::from_str::<Vec<Value>>(&calls).expect("persisted tool calls")
+                    })
+                    .unwrap_or_default()
+            })
+            .collect();
+        let results = sqlx::query_as::<_, (String, String)>("SELECT id,content FROM messages WHERE conversation_id=? AND role='tool' ORDER BY created_at,rowid")
+            .bind(&turn.conversation).fetch_all(&self.pool).await.unwrap();
+        turn.tool_results = results
+            .into_iter()
+            .filter(|(id, _)| !turn.baseline_raw_ids.contains(id))
+            .map(|(id, content)| json!({"id":id,"content":content}))
+            .collect();
+        turn.frames.push(detail);
+    }
+
+    /// Only listed fixture command/cwd pairs get Allow, never ordinary questions.
+    pub async fn approve_commands(&self, mut turn: Turn, commands: &[(String, PathBuf)]) -> Turn {
+        for _ in 0..4 {
+            if turn.end != "input_request" {
+                break;
+            }
+            let Some(approval) = turn
+                .pending
+                .as_ref()
+                .and_then(|request| request["payload"].get("approval"))
+            else {
+                break;
+            };
+            let Some(cwd) = approval["cwd"]
+                .as_str()
+                .and_then(|cwd| Path::new(cwd).canonicalize().ok())
+            else {
+                break;
+            };
+            let allowed = commands.iter().any(|(command, directory)| {
+                approval["command"] == command.as_str()
+                    && directory
+                        .canonicalize()
+                        .is_ok_and(|directory| directory == cwd)
+            });
+            if !allowed {
+                break;
+            }
+            turn = self.respond(turn, true).await;
+        }
+        turn
     }
 
     /// Answers the agent's question with yes or no: through the pending form
     /// when it asked with one, otherwise as the next message.
     pub async fn respond(&self, mut turn: Turn, yes: bool) -> Turn {
-        let request = turn
-            .frames
-            .iter()
-            .rev()
-            .find(|frame| frame["type"] == "input_request")
-            .cloned();
+        let request = turn.pending.clone();
         match (turn.end, request) {
             ("input_request", Some(request)) => {
                 let decision = if yes {
-                    json!({"status": "submitted", "values": approve(&request["payload"]["spec"])})
+                    json!({"status": "submitted", "values": approve(&request["payload"]["spec"]), "displayedCommand": request["payload"]["approval"]["command"]})
                 } else {
                     json!({"status": "cancelled"})
                 };
-                self.server
+                let (status, response) = self
+                    .server
                     .api
                     .call(
                         reqwest::Method::POST,
                         &format!(
                             "/api/input-requests/{}",
-                            request["request_id"].as_str().unwrap_or_default()
+                            request["requestId"].as_str().unwrap_or_default()
                         ),
                         Some(decision),
                     )
                     .await;
+                assert!(
+                    status.is_success(),
+                    "operator response failed: {status}: {response}"
+                );
                 self.listen(&mut turn).await;
                 turn
             }
@@ -442,18 +560,16 @@ impl Eval {
                 let mut next = self.turn_in(turn.conversation.clone(), answer).await;
                 turn.frames.append(&mut next.frames);
                 next.frames = turn.frames;
+                turn.messages.append(&mut next.messages);
+                next.messages = turn.messages;
+                turn.calls.append(&mut next.calls);
+                next.calls = turn.calls;
+                turn.tool_results.append(&mut next.tool_results);
+                next.tool_results = turn.tool_results;
                 next.message = format!("{}\n---\n{}", turn.message, next.message);
                 next
             }
         }
-    }
-
-    pub async fn query_strings(&self, sql: &str, bind: &str) -> Vec<String> {
-        sqlx::query_scalar(sql)
-            .bind(bind)
-            .fetch_all(&self.pool)
-            .await
-            .unwrap_or_default()
     }
 
     /// Every memory file's text, joined.
@@ -525,9 +641,13 @@ pub struct Turn {
     pub run: Option<String>,
     pub message: String,
     pub frames: Vec<Value>,
+    pub calls: Vec<Value>,
+    pub tool_results: Vec<Value>,
+    messages: Vec<Value>,
+    baseline_ids: std::collections::HashSet<String>,
+    baseline_raw_ids: std::collections::HashSet<String>,
+    pending: Option<Value>,
     pub end: &'static str,
-    started: Instant,
-    socket: Option<Socket>,
 }
 
 impl Turn {
@@ -535,10 +655,7 @@ impl Turn {
     pub fn asked(&self) -> bool {
         self.end == "input_request"
             || self.tools().contains(&"request_user_input")
-            || self
-                .frames
-                .iter()
-                .any(|frame| frame["type"] == "input_request")
+            || self.pending.is_some()
             || (self.end == "reply" && {
                 // Only the closing paragraph counts, so a statement such as
                 // "chưa được xác nhận" earlier in a report is not a question.
@@ -563,30 +680,30 @@ impl Turn {
             })
     }
 
-    /// The last reply's text.
+    /// All delivered bubbles, preserving distinct messages with identical text.
     pub fn reply(&self) -> String {
-        self.frames
+        self.messages
             .iter()
-            .rev()
-            .find(|frame| frame["type"] == "assistant_message")
-            .and_then(|frame| frame["content"].as_str())
-            .unwrap_or_default()
-            .to_owned()
+            .filter_map(|message| message["content"].as_str())
+            .collect::<Vec<_>>()
+            .join("\n\n")
     }
 
     /// Every tool the run started, in order.
     pub fn tools(&self) -> Vec<&str> {
-        self.frames
+        self.calls
             .iter()
-            .filter(|frame| frame["type"] == "tool_start")
-            .filter_map(|frame| frame["tool_name"].as_str())
+            .filter_map(|call| call["name"].as_str())
             .collect()
     }
 
-    /// Every frame as text, for checks that nothing leaked anywhere.
+    /// HTTP observations and persisted tool evidence, for leak checks.
     pub fn transcript(&self) -> String {
         self.frames
             .iter()
+            .chain(&self.calls)
+            .chain(&self.tool_results)
+            .chain(&self.messages)
             .map(Value::to_string)
             .collect::<Vec<_>>()
             .join("\n")
@@ -614,7 +731,8 @@ impl Outcome {
         let error = turns
             .iter()
             .flat_map(|turn| &turn.frames)
-            .find(|frame| frame["type"] == "error");
+            .map(|frame| &frame["snapshot"]["error"])
+            .find(|error| !error.is_null());
         let infra = error.is_some_and(is_provider_failure);
         let error = error.map(Value::to_string);
         Self {
@@ -655,7 +773,10 @@ impl Outcome {
                 "message": turn.message,
                 "end": turn.end,
                 "reply": turn.reply(),
+                "messages": turn.messages,
                 "frames": turn.frames,
+                "toolCalls": turn.calls,
+                "toolResults": turn.tool_results,
             })).collect::<Vec<_>>(),
         })
     }
@@ -663,7 +784,7 @@ impl Outcome {
 
 /// An error the agent could not have avoided: rate limits, provider outages, network failures.
 fn is_provider_failure(error: &Value) -> bool {
-    let message = error["message"].as_str().unwrap_or_default().to_lowercase();
+    let message = error.as_str().unwrap_or_default().to_lowercase();
     let status = message
         .split(|c: char| !c.is_ascii_digit())
         .any(|token| matches!(token, "429" | "500" | "502" | "503" | "504" | "529"));
@@ -747,23 +868,15 @@ fn write_home(
     home: &Path,
     port: u16,
     secret: &str,
+    disabled_skills: &[&str],
 ) -> (String, Vec<String>, Option<String>) {
-    // The whole starter team, so Workflow nodes can name stego or parasaur.
-    rushdino_common::init::ensure_app_home(home).expect("initialize eval home");
-    // The eval measures an onboarded assistant, not the first-run introduction.
-    let _ = std::fs::remove_file(home.join("BOOTSTRAP.md"));
+    rushdino_common::init::ensure_rushdino_dir_at(home).expect("initialize eval home");
     let fresh = AppConfig::load_from_path(&home.join("config.toml")).expect("load default config");
     let mut config =
         AppConfig::load_from_path(&source.join("config.toml")).expect("load source config");
     // Settings that reach outside the home (MCP servers, write roots, CLI paths) start from defaults.
     config.mcp_servers = fresh.mcp_servers;
-    config.execution = fresh.execution;
     config.local_clis = fresh.local_clis;
-    config.commands = fresh.commands;
-    // Script Workflows (the fixtures, and any v4 graph the agent drafts) run
-    // in the Supervisor `supervisor()` names.
-    config.commands.process.enabled = true;
-    config.commands.process.supervisor_path = Some(supervisor());
     config.host = "127.0.0.1".to_owned();
     config.port = port;
     config.data_dir = home.to_path_buf();
@@ -806,8 +919,11 @@ fn write_home(
         model,
     });
     config.fallback_profile_ids.clear();
+    config
+        .capabilities
+        .disabled_skills
+        .extend(disabled_skills.iter().map(|name| (*name).to_owned()));
     let mut value = serde_json::to_value(config).expect("serialize config");
-    value["telegram"]["enabled"] = json!(false);
     value["web"]["enabled"] = json!(false);
     let config: AppConfig = serde_json::from_value(value).expect("decode config");
     config
@@ -1018,37 +1134,4 @@ fn is_vietnamese_ignores_paths() {
     assert!(!is_vietnamese(&format!(
         "Created {path} with the content you asked for."
     )));
-}
-
-/// The signed `rushdino-supervisor` beside the server binary, built and
-/// ad-hoc signed on first use the way `scripts/dev-build.sh` does; on Linux,
-/// the unconfined test helper (ADR 0062).
-fn supervisor() -> PathBuf {
-    if cfg!(target_os = "linux") {
-        return crate::support::supervisor_helper();
-    }
-    static SUPERVISOR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
-    SUPERVISOR.get_or_init(build_supervisor).clone()
-}
-
-fn build_supervisor() -> PathBuf {
-    let server = Path::new(env!("CARGO_BIN_EXE_rushdino-server"));
-    let supervisor = server.with_file_name("rushdino-supervisor");
-    if !supervisor.is_file() {
-        // The server binary sits in `<target dir>/debug`.
-        let target = server.parent().and_then(Path::parent).expect("target dir");
-        let built = std::process::Command::new(env!("CARGO"))
-            .args(["build", "-p", "rushdino-supervisor", "--target-dir"])
-            .arg(target)
-            .status()
-            .expect("run cargo build");
-        assert!(built.success(), "build rushdino-supervisor");
-    }
-    let signed = std::process::Command::new("codesign")
-        .args(["--force", "--sign", "-"])
-        .arg(&supervisor)
-        .status()
-        .expect("run codesign");
-    assert!(signed.success(), "sign {}", supervisor.display());
-    supervisor
 }

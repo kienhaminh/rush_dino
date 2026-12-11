@@ -1,172 +1,199 @@
-//! Failure mode: an Observation store that cannot be read fails the whole search, hiding the
-//! memory files that match.
+//! Failure modes: one bot's or one project's Memory reaching another turn, or an Observation
+//! store that cannot be read hiding the records that match.
 use std::sync::Arc;
 
 use serde_json::{json, Value};
 use sqlx::SqlitePool;
 
 use super::*;
+use crate::runtime_context::ToolExecutionContext;
 
 #[tokio::test]
-async fn file_results_survive_an_unreadable_observation_store() {
-    let home = tempfile::tempdir().expect("home");
-    std::fs::write(home.path().join("MEMORY.md"), "The user prefers tabs.\n").unwrap();
-    // No migrations: the observations table does not exist, so its query fails.
-    let pool = SqlitePool::connect(":memory:").await.expect("sqlite");
-    let tool = MemoryRecall::new(
-        Arc::new(MemoryManager::new(home.path().to_path_buf())),
-        ObservationStore::new(Arc::new(pool)),
-        None,
-    );
-    let output = tool.run(json!({"query": "tabs"})).await.expect("search");
-    let output: Value = serde_json::from_str(&output).unwrap();
-    assert_eq!(
-        output["global"]["files"][0]["path"], "MEMORY.md",
-        "{output}"
-    );
-    assert_eq!(output["global"]["observations"], json!([]), "{output}");
-    assert!(output.get("project").is_none(), "{output}");
+async fn recall_excludes_observations_linked_to_a_personal_instruction() {
+    use crate::observations::{Evidence, NewObservation, ObservationKind, Provenance};
+    use crate::pinned_instructions::{NewPin, PinScope, PinnedInstructions, TrustedPinSource};
+
+    let pool = Arc::new(rushdino_common::test_db::memory_pool().await.unwrap());
+    sqlx::query("INSERT INTO conversations(id,title,kind,source,created_at,updated_at) VALUES ('chat','Chat','user','desktop','now','now')")
+        .execute(pool.as_ref()).await.unwrap();
+    sqlx::query("INSERT INTO messages(id,conversation_id,role,content,created_at) VALUES ('inbox-user:receipt','chat','user','Private rule','now'), ('reply','chat','assistant','Got it','now')")
+        .execute(pool.as_ref()).await.unwrap();
+    let observations = ObservationStore::new(pool.clone());
+    for (label, user_id, message_id, redacted) in [
+        ("direct", "receipt", "", false),
+        ("transcript", "", "inbox-user:receipt", false),
+        ("old summary", "later", "reply", false),
+        ("clean follow-up", "later", "reply", true),
+        ("still private", "receipt", "reply", true),
+        ("independent", "unrelated", "", false),
+    ] {
+        let evidence = Evidence {
+            user_message_id: Some(user_id.into()),
+            message_id: Some(message_id.into()),
+            derived_from: redacted
+                .then(|| "private-pin-context-redacted".into())
+                .into_iter()
+                .collect(),
+            ..Default::default()
+        };
+        observations
+            .append(NewObservation {
+                source_id: label.into(),
+                provenance: Provenance::User,
+                kind: ObservationKind::Correction,
+                signal: None,
+                content: format!("deploy {label}"),
+                evidence,
+            })
+            .await
+            .unwrap();
+    }
+    PinnedInstructions::new(pool, 2000)
+        .create_scoped(
+            NewPin {
+                text: "Private rule".into(),
+                ..Default::default()
+            },
+            TrustedPinSource {
+                bot_id: "alice".into(),
+                message_id: "receipt".into(),
+                conversation_id: "chat".into(),
+            },
+            PinScope::Personal("alice".into()),
+        )
+        .await
+        .unwrap();
+    let found = MemoryRecall::new(observations)
+        .run(&ToolExecutionContext::default(), json!({"query":"deploy"}))
+        .await
+        .unwrap();
+    let found: Value = serde_json::from_str(&found).unwrap();
+    let mut results: Vec<_> = found["observations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["content"].as_str().unwrap())
+        .collect();
+    results.sort_unstable();
+    assert_eq!(results, ["deploy clean follow-up", "deploy independent"]);
 }
 
-/// Failure modes: a Project's Memory read as global Memory, another Project's Memory leaking
-/// into this one, or a search outside any Project missing Project Memory or merging Projects.
-#[tokio::test]
-async fn memory_comes_in_separate_project_and_global_layers() {
-    let home = tempfile::tempdir().expect("home");
-    let pool = Arc::new(
-        sqlx::sqlite::SqlitePoolOptions::new()
-            .max_connections(1)
-            .connect("sqlite::memory:")
-            .await
-            .unwrap(),
-    );
-    rushdino_common::db::run_migrations(&pool).await.unwrap();
+async fn record(pool: &SqlitePool, id: &str, memory_scope: &str, text: &str) {
     sqlx::query(
-        "INSERT INTO projects (id,name,created_at,updated_at) \
-         VALUES ('p1','Billing','now','now'), ('p2','Shop','now','now')",
+        "INSERT INTO derived_records (id,kind,subject,attribute,claim_scope,polarity,text,status,created_at,updated_at,memory_scope) \
+         VALUES (?1,'memory',?1,'fact','global','positive',?2,'active','now','now',?3)",
+    )
+    .bind(id)
+    .bind(text)
+    .bind(memory_scope)
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+async fn found_ids(tool: &MemoryRecall, context: Option<ToolExecutionContext>) -> Vec<String> {
+    let ctx = context.unwrap_or_default();
+    let output = tool.run(&ctx, json!({"query": "deploy"})).await;
+    let output: Value = serde_json::from_str(&output.unwrap()).unwrap();
+    let mut ids: Vec<String> = output["memory"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|record| record["id"].as_str().unwrap().to_owned())
+        .collect();
+    ids.sort();
+    ids
+}
+
+#[tokio::test]
+async fn search_returns_only_the_scopes_the_turn_may_recall() {
+    let pool = Arc::new(rushdino_common::test_db::memory_pool().await.unwrap());
+    record(&pool, "general", "general", "We deploy on Fridays.").await;
+    record(&pool, "scout", "bot:scout", "Scout checks deploy logs.").await;
+    record(&pool, "other-bot", "bot:builder", "Builder deploy secret.").await;
+    record(&pool, "p1", "project:p1", "P1 deploy uses fly.").await;
+    record(&pool, "p2", "project:p2", "P2 deploy uses vercel.").await;
+    sqlx::query(
+        "INSERT INTO mission_folders (mission_id, folder, space_id) VALUES ('m1','/tmp/x','p1')",
     )
     .execute(pool.as_ref())
     .await
     .unwrap();
-    for (id, scope, text) in [
-        ("g", "global", "The user writes prices in euros."),
-        ("a", "p1", "Billing prices are shown in dollars."),
-        ("b", "p2", "Shop prices are shown in yen."),
-    ] {
-        sqlx::query(
-            "INSERT INTO derived_records (id,scope,kind,subject,attribute,claim_scope,polarity,text,status,created_at,updated_at) \
-             VALUES (?,?,'memory','prices','currency',?,'positive',?,'active','now','now')",
-        )
-        .bind(id)
-        .bind(scope)
-        .bind(scope)
-        .bind(text)
-        .execute(pool.as_ref())
-        .await
-        .unwrap();
-    }
-    let tool = MemoryRecall::new(
-        Arc::new(MemoryManager::new(home.path().to_path_buf())),
-        ObservationStore::new(pool),
-        None,
-    );
-    let in_project = |args: Value| {
-        project_scope::within(
-            Some(project_scope::ProjectScope::Project("p1".into())),
-            tool.run(args),
-        )
+    let tool = MemoryRecall::new(ObservationStore::new(pool));
+
+    assert_eq!(found_ids(&tool, None).await, ["general"]);
+    let scout_on_p1 = ToolExecutionContext {
+        actor_id: "scout".into(),
+        mission_id: Some("m1".into()),
+        ..Default::default()
     };
-
-    let both: Value =
-        serde_json::from_str(&in_project(json!({"query": "prices"})).await.unwrap()).unwrap();
-    assert_eq!(both["project"]["name"], "Billing", "{both}");
-    assert_eq!(both["project"]["memory"][0]["id"], "a", "{both}");
-    assert_eq!(both["project"]["memory"].as_array().unwrap().len(), 1);
-    assert_eq!(both["global"]["memory"][0]["id"], "g", "{both}");
-    assert_eq!(both["global"]["memory"].as_array().unwrap().len(), 1);
-    assert!(
-        !both.to_string().contains("yen"),
-        "another Project leaked: {both}"
-    );
-    assert!(both["precedence"].is_string());
-
-    let project_only: Value = serde_json::from_str(
-        &in_project(json!({"query": "prices", "layer": "project"}))
-            .await
-            .unwrap(),
-    )
-    .unwrap();
-    assert!(project_only.get("global").is_none(), "{project_only}");
-
-    let outside: Value =
-        serde_json::from_str(&tool.run(json!({"query": "prices"})).await.unwrap()).unwrap();
-    // Outside any Project the harness finds every Project's Memory, each in its own layer.
-    assert!(outside.get("project").is_none(), "{outside}");
-    assert_eq!(outside["global"]["memory"][0]["id"], "g");
-    let projects: Vec<(String, String)> = outside["projects"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|layer| {
-            assert_eq!(layer["memory"].as_array().unwrap().len(), 1, "{layer}");
-            (
-                layer["projectId"].as_str().unwrap().to_owned(),
-                layer["memory"][0]["id"].as_str().unwrap().to_owned(),
-            )
-        })
-        .collect();
     assert_eq!(
-        projects,
-        [
-            ("p1".to_owned(), "a".to_owned()),
-            ("p2".to_owned(), "b".to_owned())
-        ],
-        "{outside}"
+        found_ids(&tool, Some(scout_on_p1)).await,
+        ["general", "p1", "scout"]
     );
-    assert_eq!(outside["projects"][0]["name"], "Billing");
-    assert!(outside["precedence"].is_string());
-    let projects_only: Value = serde_json::from_str(
+    let main_elsewhere = ToolExecutionContext {
+        actor_id: "main".into(),
+        mission_id: Some("chat-mission".into()),
+        ..Default::default()
+    };
+    assert_eq!(found_ids(&tool, Some(main_elsewhere)).await, ["general"]);
+}
+
+#[tokio::test]
+async fn records_survive_an_unreadable_observation_store() {
+    let pool = Arc::new(rushdino_common::test_db::memory_pool().await.unwrap());
+    record(&pool, "tabs", "general", "The user prefers tabs.").await;
+    sqlx::query("DROP TABLE observations")
+        .execute(pool.as_ref())
+        .await
+        .unwrap();
+    let tool = MemoryRecall::new(ObservationStore::new(pool));
+    let output = tool
+        .run(&ToolExecutionContext::default(), json!({"query": "tabs"}))
+        .await
+        .expect("search");
+    let output: Value = serde_json::from_str(&output).unwrap();
+    assert_eq!(output["memory"][0]["id"], "tabs", "{output}");
+    assert_eq!(output["observations"], json!([]), "{output}");
+}
+
+/// Failure mode: a search that returns records without their evidence, or leaves out the
+/// Observations dreams have not consolidated yet.
+#[tokio::test]
+async fn memory_search_returns_records_and_unconsolidated_observations() {
+    let pool = Arc::new(rushdino_common::test_db::memory_pool().await.unwrap());
+    sqlx::query(
+        "INSERT INTO derived_records (id,kind,subject,attribute,claim_scope,polarity,text,evidence_json,status,created_at,updated_at) \
+         VALUES ('g','memory','prices','currency','global','positive','The user writes prices in euros.','[\"o1\"]','active','now','now')",
+    )
+    .execute(pool.as_ref())
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO observations (id,source_id,provenance,kind,content,evidence_json,created_at) \
+         VALUES ('o1','source-1','user','correction','Prices use euros.', \
+                 '{\"conversationId\":\"chat-1\",\"messageId\":\"message-1\"}','now')",
+    )
+    .execute(pool.as_ref())
+    .await
+    .unwrap();
+    let tool = MemoryRecall::new(ObservationStore::new(pool));
+    let found: Value = serde_json::from_str(
         &tool
-            .run(json!({"query": "prices", "layer": "project"}))
+            .run(&ToolExecutionContext::default(), json!({"query": "prices"}))
             .await
             .unwrap(),
     )
     .unwrap();
-    assert!(projects_only.get("global").is_none(), "{projects_only}");
-    assert_eq!(projects_only["projects"].as_array().unwrap().len(), 2);
-
-    // A shared Telegram group is read by other people: it gets no Project Memory.
-    let pool = tool.observations.pool().clone();
-    sqlx::query("INSERT INTO conversations (id,title,created_at,updated_at,kind,owner_id,source) VALUES ('group','Group','now','now','user','local','telegram')")
-        .execute(pool.as_ref())
-        .await
-        .unwrap();
-    sqlx::query("INSERT INTO telegram_group_bindings (bot_id,chat_id,conversation_id,title,created_at) VALUES (1,2,'group','Group','now')")
-        .execute(pool.as_ref())
-        .await
-        .unwrap();
-    let in_group = crate::tools::bash::ToolExecutionContext {
-        actor_id: "main".into(),
-        session_id: None,
-        conversation_id: Some("group".into()),
-        run_id: None,
-        delegation_depth: 0,
-        turn: crate::caller::Turn::Agent,
-        workspace_override: None,
-        root_run_id: None,
-        root_chat: None,
-        parent_context: None,
-        ws_event_tx: None,
-    };
-    let group: Value = serde_json::from_str(
-        &crate::tools::bash::with_tool_execution_context(
-            in_group,
-            tool.run(json!({"query": "prices"})),
-        )
-        .await
-        .unwrap(),
-    )
-    .unwrap();
-    assert!(group.get("projects").is_none(), "{group}");
-    assert!(!group.to_string().contains("dollars"), "{group}");
+    assert_eq!(found["memory"][0]["id"], "g", "{found}");
+    assert_eq!(found["memory"][0]["evidence"], json!(["o1"]));
+    assert_eq!(
+        found["observations"][0]["evidence"]["conversationId"],
+        "chat-1"
+    );
+    assert_eq!(
+        found["observations"][0]["evidence"]["messageId"],
+        "message-1"
+    );
+    assert_eq!(found["memory"].as_array().unwrap().len(), 1);
 }

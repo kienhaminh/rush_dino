@@ -1,158 +1,191 @@
 "use client";
 
-import { AnimatePresence, motion, type Variants } from "motion/react";
-import { useState } from "react";
-import { Soon } from "./soon";
+import { AnimatePresence, motion } from "motion/react";
+import { useState, type ReactNode } from "react";
 import { EASE, Slide, SlideHeader } from "./slide";
 
-const VARIANTS = [
+type Status = "proposed" | "applied" | "approved" | "rejected" | "undone";
+type Change = { id: string; kind: string; text: string; note?: string; applies?: string; notFor?: string };
+
+const CHANGES: Change[] = [
+  { id: "memory", kind: "New memory", text: "Prefers bullet summaries", note: "From your correction on Tuesday" },
   {
-    id: "A",
-    name: "Current research skill",
-    tokens: 2140,
-    seconds: 41,
-    output: [
-      "Acme is a well-known brand, but it ships slowly. I read five sources on it, including its changelog, two reviews and",
-    ],
+    id: "guidance",
+    kind: "New guidance",
+    text: "When summarizing research, lead with a bullet list.",
+    applies: "Summarize three competitors",
+    notFor: "Draft a reply to Acme",
   },
-  {
-    id: "B",
-    name: "New research skill",
-    tokens: 1610,
-    seconds: 33,
-    output: ["Acme: strong brand, ships slowly", "Globex: cheapest, weak support", "Initech: fast, few integrations"],
-  },
-] as const;
+];
 
-type Pick = (typeof VARIANTS)[number]["id"];
+const START: Record<string, Status> = { memory: "applied", guidance: "proposed" };
 
-const MAX_TOKENS = 2400;
-const MAX_SECONDS = 48;
-
-const grow: Variants = {
-  off: { width: "0%", transition: { duration: 0.1 } },
-  on: ({ i, width }: { i: number; width: number }) => ({
-    width: `${width}%`,
-    transition: { duration: 1.3, ease: EASE, delay: 0.4 + i * 0.12 },
-  }),
+const OUTCOME: Record<Exclude<Status, "proposed">, string> = {
+  applied: "Applied",
+  approved: "Approved",
+  rejected: "Rejected",
+  undone: "Undone",
 };
 
 export function Learning() {
-  const [kept, setKept] = useState<Pick | null>(null);
+  const [status, setStatus] = useState(START);
+  const set = (id: string, next: Status) => setStatus((all) => ({ ...all, [id]: next }));
+  const changed = CHANGES.some((c) => status[c.id] !== START[c.id]);
+  const proposed = CHANGES.filter((c) => status[c.id] === "proposed");
+  const decided = CHANGES.filter((c) => status[c.id] !== "proposed");
 
   return (
     <Slide id="learning" label="Learning">
       <SlideHeader title="Gets better as you use it.">
-        It learns from each day&apos;s work <Soon className="mx-0.5 -translate-y-px" />. Curious whether a change helps?
-        Try two versions side by side and keep the better one.
+        When things are quiet, RushDino dreams: it looks back over your chats and proposes what to remember or do
+        differently. Routine memory changes it applies itself. Changes that reach Main or the team wait for your OK.
       </SlideHeader>
 
       <div className="mt-7 max-w-[880px] short:mt-5">
-        <div className="flex items-start gap-3 text-[14px]">
-          <span className="mt-0.5 shrink-0 rounded-md border border-line bg-surface px-1.5 py-0.5 text-[12px] font-semibold text-fg-muted">
-            Today
-          </span>
-          <p className="text-fg-muted">
-            <span className="text-fg">Learned: you like bullet summaries, so they&apos;re the default now.</span> <Soon />
-          </p>
-        </div>
-
-        <div className="mt-4 overflow-hidden rounded-2xl border border-line bg-surface shadow-lift">
+        <div className="overflow-hidden rounded-2xl border border-line bg-surface shadow-lift">
           <div className="flex items-center gap-2 border-b border-line bg-surface-sunken px-4 py-2.5 text-[13px]">
-            <span className="text-fg-subtle">Same request</span>
-            <span className="font-medium text-fg">Research three competitors</span>
-            <span className="ml-auto text-fg-subtle">Sample run</span>
-          </div>
-          <div className="grid sm:grid-cols-2">
-            {VARIANTS.map((v, i) => {
-              const inUse = kept === v.id;
-              const dimmed = kept !== null && !inUse;
-              return (
-                <div
-                  key={v.id}
-                  className={`flex flex-col p-4 transition-opacity duration-300 ${i === 0 ? "border-b border-line sm:border-r sm:border-b-0" : ""} ${
-                    dimmed ? "opacity-45" : ""
-                  }`}
+            <span className="font-medium text-fg">Learning</span>
+            <span className="ml-auto flex items-center gap-3 text-fg-subtle">
+              {changed && (
+                <button
+                  type="button"
+                  onClick={() => setStatus(START)}
+                  className="font-medium text-accent-text hover:underline"
                 >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="flex items-center gap-2">
-                      <span
-                        className={`flex size-6 items-center justify-center rounded-md text-[12px] font-bold ${
-                          inUse ? "bg-success text-canvas" : "bg-fill-strong text-fg"
-                        }`}
-                      >
-                        {v.id}
-                      </span>
-                      <span className="text-[14px] font-semibold text-fg">{v.name}</span>
-                    </span>
-                    {inUse && <span className="text-[12px] font-medium text-success">In use</span>}
-                  </div>
-
-                  <div className="relative mt-3 hidden h-[76px] overflow-hidden text-[13.5px] leading-relaxed text-fg-muted sm:block">
-                    {v.id === "A" ? (
-                      <p>{v.output[0]}</p>
-                    ) : (
-                      <ul className="flex flex-col gap-0.5">
-                        {v.output.map((line) => (
-                          <li key={line} className="flex gap-2">
-                            <span className="mt-[9px] size-1 shrink-0 rounded-full bg-fg-subtle" />
-                            <span className="text-fg">{line}</span>
-                          </li>
-                        ))}
-                      </ul>
-                    )}
-                    {v.id === "A" && <span className="absolute inset-x-0 bottom-0 h-8 bg-gradient-to-t from-surface" />}
-                  </div>
-
-                  <Meter label="Tokens" value={v.tokens.toLocaleString("en-US")} width={(v.tokens / MAX_TOKENS) * 100} i={i * 2} />
-                  <Meter label="Time" value={`${v.seconds} s`} width={(v.seconds / MAX_SECONDS) * 100} i={i * 2 + 1} />
-
-                  <button
-                    type="button"
-                    disabled={kept !== null}
-                    onClick={() => setKept(v.id)}
-                    className="mt-4 h-9 self-start rounded-lg border border-line-strong bg-surface-raised px-3.5 text-sm font-semibold text-fg transition-colors hover:border-fg disabled:pointer-events-none disabled:opacity-0"
-                  >
-                    Keep {v.id}
-                  </button>
-                </div>
-              );
-            })}
+                  Reset sample
+                </button>
+              )}
+              <span>Sample dream</span>
+            </span>
           </div>
-          <AnimatePresence initial={false}>
-            {kept && (
-              <motion.div
-                initial={{ height: 0, opacity: 0 }}
-                animate={{ height: "auto", opacity: 1 }}
-                exit={{ height: 0, opacity: 0 }}
-                transition={{ duration: 0.3, ease: EASE }}
-                className="overflow-hidden border-t border-line bg-surface-sunken"
-              >
-                <p className="flex items-center gap-3 px-4 py-2.5 text-sm" aria-live="polite">
-                  <span className="font-semibold text-success">Variant {kept} is in use now.</span>
-                  <button type="button" onClick={() => setKept(null)} className="font-medium text-accent-text hover:underline">
-                    Undo
-                  </button>
-                </p>
-              </motion.div>
-            )}
-          </AnimatePresence>
+
+          <div className="min-h-[300px] px-2 py-2 sm:min-h-[272px]">
+            <Section title="Proposed changes" count={proposed.length}>
+              {proposed.length === 0 && <li className="px-2.5 py-2 text-[13px] text-fg-subtle">Nothing waits for you.</li>}
+              {proposed.map((c) => (
+                <Row
+                  key={c.id}
+                  change={c}
+                  actions={
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => set(c.id, "rejected")}
+                        className="h-8 rounded-lg px-3 text-[13px] font-medium text-fg transition-colors hover:bg-fill"
+                      >
+                        Reject
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => set(c.id, "approved")}
+                        className="h-8 rounded-lg bg-primary px-3.5 text-[13px] font-semibold text-on-primary transition-colors hover:bg-primary-hover"
+                      >
+                        Approve
+                      </button>
+                    </>
+                  }
+                />
+              ))}
+            </Section>
+            <Section title="Changes" count={decided.length}>
+              {decided.map((c) => {
+                const outcome = status[c.id] as Exclude<Status, "proposed">;
+                const kept = outcome === "applied" || outcome === "approved";
+                return (
+                  <Row
+                    key={c.id}
+                    change={c}
+                    actions={
+                      <>
+                        <span
+                          className={`rounded-md px-2 py-0.5 text-[12px] font-semibold ${
+                            kept ? "bg-success/15 text-success" : "bg-fill text-fg-muted"
+                          }`}
+                          aria-live="polite"
+                        >
+                          {OUTCOME[outcome]}
+                        </span>
+                        {kept && (
+                          <button
+                            type="button"
+                            onClick={() => set(c.id, "undone")}
+                            className="h-8 rounded-lg px-2.5 text-[13px] font-medium text-accent-text transition-colors hover:bg-fill"
+                          >
+                            Undo
+                          </button>
+                        )}
+                      </>
+                    }
+                  />
+                );
+              })}
+            </Section>
+          </div>
         </div>
       </div>
     </Slide>
   );
 }
 
-function Meter({ label, value, width, i }: { label: string; value: string; width: number; i: number }) {
+function Section({ title, count, children }: { title: string; count: number; children: ReactNode }) {
   return (
-    <div className="mt-2.5">
-      <div className="flex items-baseline justify-between text-[12px]">
-        <span className="text-fg-subtle">{label}</span>
-        <span className="font-semibold text-fg tabular-nums">{value}</span>
+    <section>
+      <h3 className="flex items-center gap-2 px-2.5 pt-2 pb-1 text-[12.5px] font-semibold text-fg-muted">
+        {title}
+        <span className="rounded-full bg-fill px-1.5 text-[11px] font-medium text-fg-subtle tabular-nums">{count}</span>
+      </h3>
+      <ul>
+        <AnimatePresence initial={false}>{children}</AnimatePresence>
+      </ul>
+    </section>
+  );
+}
+
+function Row({ change, actions }: { change: Change; actions: ReactNode }) {
+  return (
+    <motion.li
+      initial={{ opacity: 0, y: 6 }}
+      animate={{ opacity: 1, y: 0, transition: { duration: 0.35, ease: EASE } }}
+      exit={{ opacity: 0, transition: { duration: 0.15 } }}
+      className="flex flex-wrap items-start gap-x-3 gap-y-2 rounded-xl px-2.5 py-2.5 hover:bg-fill/50 sm:flex-nowrap"
+    >
+      <span className="mt-0.5 shrink-0 rounded-md border border-line bg-surface px-1.5 py-0.5 text-[12px] font-semibold whitespace-nowrap text-fg-muted">
+        {change.kind}
+      </span>
+      <div className="min-w-0 flex-1 basis-full sm:basis-0">
+        <p className="text-[14px] font-medium text-fg">{change.text}</p>
+        {change.note && <p className="mt-0.5 text-[12.5px] text-fg-subtle">{change.note}</p>}
+        {change.applies && (
+          <p className="mt-1.5 flex items-start gap-1.5 text-[12.5px] text-fg-muted">
+            <Glyph d="M3 8.5 6.5 12 13 4.5" tone="text-success" />
+            Applies to: {change.applies}
+          </p>
+        )}
+        {change.notFor && (
+          <p className="mt-0.5 flex items-start gap-1.5 text-[12.5px] text-fg-muted">
+            <Glyph d="m4 4 8 8M12 4l-8 8" tone="text-danger" />
+            Not for: {change.notFor}
+          </p>
+        )}
       </div>
-      <div className="mt-1 h-2 overflow-hidden rounded-full bg-fill">
-        <motion.div variants={grow} custom={{ i, width }} className="h-full rounded-full bg-accent" />
-      </div>
-    </div>
+      <div className="flex shrink-0 items-center gap-1.5">{actions}</div>
+    </motion.li>
+  );
+}
+
+function Glyph({ d, tone }: { d: string; tone: string }) {
+  return (
+    <svg
+      viewBox="0 0 16 16"
+      className={`mt-0.5 size-3 shrink-0 ${tone}`}
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden
+    >
+      <path d={d} />
+    </svg>
   );
 }

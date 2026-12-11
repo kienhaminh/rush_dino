@@ -2,7 +2,7 @@ use base64::{engine::general_purpose::STANDARD, Engine as _};
 use serde_json::Value;
 use tokio::process::{ChildStdin, ChildStdout};
 
-use crate::codex_app_server::Dialect;
+use crate::codex_app_server::{Dialect, HandshakeStage};
 use rushdino_common::{
     provider_failure::{ProviderErrorKind, ProviderFailure},
     AppError, Result,
@@ -48,21 +48,36 @@ impl Client {
         Self(crate::codex_app_server::Client::new(stdin, stdout))
     }
 
-    pub(super) async fn notify(&mut self, method: &str, params: Value) -> Result<()> {
-        self.0.notify(method, params).await
-    }
-
     pub(super) async fn request(&mut self, method: &str, params: Value) -> Result<Value> {
         self.0
             .request(method, params)
             .await
-            .map_err(|error| match error {
-                AppError::ProviderFailed(mut failure) => {
-                    failure.message = format!("Codex image request {method}: {}", failure.message);
-                    AppError::ProviderFailed(failure)
-                }
-                other => AppError::Agent(format!("Codex image request {method}: {other}")),
+            .map_err(|error| Self::map_request_error(method, error))
+    }
+
+    pub(super) async fn handshake(
+        &mut self,
+        client_name: &str,
+        auth: &crate::codex_oauth::CodexOAuthAuth,
+    ) -> Result<()> {
+        self.0
+            .handshake(client_name, auth)
+            .await
+            .map_err(|(stage, error)| match stage {
+                HandshakeStage::Initialize => Self::map_request_error("initialize", error),
+                HandshakeStage::Initialized => error,
+                HandshakeStage::Login => Self::map_request_error("account/login/start", error),
             })
+    }
+
+    fn map_request_error(method: &str, error: AppError) -> AppError {
+        match error {
+            AppError::ProviderFailed(mut failure) => {
+                failure.message = format!("Codex image request {method}: {}", failure.message);
+                AppError::ProviderFailed(failure)
+            }
+            other => AppError::Agent(format!("Codex image request {method}: {other}")),
+        }
     }
 
     pub(super) async fn image_result(&mut self, thread_id: &str, turn_id: &str) -> Result<Vec<u8>> {
@@ -142,17 +157,16 @@ impl Client {
                         });
                     }
                 }
-                "item/started" => {
+                "item/started"
                     if params["threadId"].as_str() == Some(thread_id)
-                        && params["turnId"].as_str() == Some(turn_id)
-                    {
-                        let item_type = params["item"]["type"].as_str().ok_or_else(failed)?;
-                        if !matches!(
-                            item_type,
-                            "userMessage" | "agentMessage" | "reasoning" | "imageGeneration"
-                        ) {
-                            return Err(unsupported_action());
-                        }
+                        && params["turnId"].as_str() == Some(turn_id) =>
+                {
+                    let item_type = params["item"]["type"].as_str().ok_or_else(failed)?;
+                    if !matches!(
+                        item_type,
+                        "userMessage" | "agentMessage" | "reasoning" | "imageGeneration"
+                    ) {
+                        return Err(unsupported_action());
                     }
                 }
                 _ => {}

@@ -1,6 +1,6 @@
 //! Failure modes: a hint for an unrelated message (noise every turn), a hint that imports whole
-//! records instead of pointing at them, another Project's item reaching a Project turn, or no
-//! command telling the agent how to read further.
+//! records instead of pointing at them, no command telling the agent how to read further, or
+//! another bot's Memory in the hint.
 use std::sync::Arc;
 
 use sqlx::SqlitePool;
@@ -8,104 +8,128 @@ use sqlx::SqlitePool;
 use super::*;
 
 async fn pool() -> Arc<SqlitePool> {
-    let pool = Arc::new(
-        sqlx::sqlite::SqlitePoolOptions::new()
-            .max_connections(1)
-            .connect("sqlite::memory:")
-            .await
-            .unwrap(),
-    );
-    rushdino_common::db::run_migrations(&pool).await.unwrap();
+    let pool = Arc::new(rushdino_common::test_db::memory_pool().await.unwrap());
     sqlx::query(
-        "INSERT INTO projects (id,name,created_at,updated_at) \
-         VALUES ('p1','Billing','now','now'), ('p2','Shop','now','now')",
+        "INSERT INTO derived_records (id,kind,subject,attribute,claim_scope,polarity,text,status,created_at,updated_at) \
+         VALUES ('a','memory','invoices','rounding','global','positive',?,'active','now','now')",
     )
+    .bind(format!(
+        "Invoices round totals to whole dollars. {}",
+        "x".repeat(400)
+    ))
     .execute(pool.as_ref())
     .await
     .unwrap();
-    for (id, scope, text) in [
-        (
-            "a",
-            "p1",
-            &format!(
-                "Invoices round totals to whole dollars. {}",
-                "x".repeat(400)
-            ),
-        ),
-        (
-            "b",
-            "p2",
-            &"Shop invoices round totals to whole yen.".to_owned(),
-        ),
-    ] {
-        sqlx::query(
-            "INSERT INTO derived_records (id,scope,kind,subject,attribute,claim_scope,polarity,text,status,created_at,updated_at) \
-             VALUES (?,?,'memory','invoices','rounding',?,'positive',?,'active','now','now')",
-        )
-        .bind(id)
-        .bind(scope)
-        .bind(scope)
-        .bind(text)
-        .execute(pool.as_ref())
-        .await
-        .unwrap();
-    }
     pool
 }
 
 #[tokio::test]
 async fn a_related_message_gets_one_short_pointer_and_an_unrelated_one_none() {
-    let home = tempfile::tempdir().unwrap();
     let pool = pool().await;
-    let memory = MemoryManager::new(home.path().to_path_buf());
-    let library = Library::new((*pool).clone(), home.path().to_path_buf(), None);
     let sources = RecallSources {
         pool: pool.as_ref(),
-        memory: &memory,
-        library: &library,
-        graph: None,
+        scopes: RecallScopes::default(),
     };
-    let in_billing = ProjectScope::Project("p1".into());
-
-    let hint = hint(&sources, "How do invoices round their totals?", &in_billing)
+    let related = hint(&sources, "How do invoices round their totals?")
         .await
         .expect("a related message gets a hint");
-    assert!(hint.contains("Memory [Project Billing]"), "{hint}");
-    assert!(hint.contains("rushdino memory search"), "{hint}");
+    assert!(related.contains("Memory:"), "{related}");
+    assert!(related.contains("`memory` tool"), "{related}");
     assert!(
-        hint.contains('…'),
-        "a long record is cut, not imported: {hint}"
+        related.contains('…'),
+        "a long record is cut, not imported: {related}"
     );
-    assert!(hint.chars().count() < 600, "{hint}");
-    assert!(!hint.contains("yen"), "another Project leaked: {hint}");
+    assert!(related.chars().count() < 600, "{related}");
 
-    assert!(
-        hint_for(&sources, "Write a haiku about autumn leaves", &in_billing)
-            .await
-            .is_none()
-    );
-    assert!(hint_for(&sources, "ok", &in_billing).await.is_none());
+    assert!(hint(&sources, "Write a haiku about autumn leaves")
+        .await
+        .is_none());
+    assert!(hint(&sources, "ok").await.is_none());
 
-    // A memory file line counts when no distilled record relates.
-    std::fs::write(
-        home.path().join("MEMORY.md"),
-        "The user drinks oolong tea every morning.\n",
+    // Another bot's record never reaches this turn's hint.
+    sqlx::query(
+        "INSERT INTO derived_records (id,kind,subject,attribute,claim_scope,polarity,text,status,created_at,updated_at,memory_scope) \
+         VALUES ('b','memory','tea','morning','global','positive','The user drinks oolong tea every morning.','active','now','now','bot:scout')",
     )
-    .unwrap();
-    let tea = hint_for(
-        &sources,
-        "Which tea does the user drink?",
-        &ProjectScope::Main,
-    )
+    .execute(pool.as_ref())
     .await
-    .expect("a memory-file line relates");
-    assert!(tea.contains("MEMORY.md"), "{tea}");
+    .unwrap();
+    assert!(hint(&sources, "Which tea does the user drink?")
+        .await
+        .is_none());
+    let scout = RecallSources {
+        pool: pool.as_ref(),
+        scopes: RecallScopes {
+            bot: Some("scout".into()),
+            project: None,
+        },
+    };
+    assert!(hint(&scout, "Which tea does the user drink?")
+        .await
+        .is_some());
 }
 
-async fn hint_for(
-    sources: &RecallSources<'_>,
-    message: &str,
-    scope: &ProjectScope,
-) -> Option<String> {
-    hint(sources, message, scope).await
+#[tokio::test]
+async fn fts5_search_ranks_bm25_tracks_triggers_and_sanitizes_operators() {
+    let pool = pool().await;
+    let scopes = vec!["general".to_owned()];
+
+    // Trigger INSERT & stemming (`running` -> `run`).
+    sqlx::query(
+        "INSERT INTO derived_records (id,kind,subject,attribute,claim_scope,polarity,text,status,created_at,updated_at) \
+         VALUES ('m1','memory','builds','schedule','global','positive','Nightly builds run sequentially.','active','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z')",
+    )
+    .execute(pool.as_ref())
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO derived_records (id,kind,subject,attribute,claim_scope,polarity,text,status,created_at,updated_at) \
+         VALUES ('m2','memory','deploy','pipeline','global','positive','The deploy script prepares release archives for staging servers.','active','2026-01-01T00:00:00Z','2026-01-02T00:00:00Z')",
+    )
+    .execute(pool.as_ref())
+    .await
+    .unwrap();
+
+    // FTS5 operator keywords & quotes should not error.
+    let hits = crate::dreaming::records::search_memory(
+        pool.as_ref(),
+        "\"running\" AND OR NOT deploy archive?",
+        5,
+        &scopes,
+    )
+    .await
+    .unwrap();
+    assert!(!hits.is_empty());
+
+    // Stemmed search `"running"` matches `"run"`.
+    let stemmed =
+        crate::dreaming::records::search_memory(pool.as_ref(), "running builds", 5, &scopes)
+            .await
+            .unwrap();
+    assert_eq!(stemmed[0].id, "m1");
+
+    // Trigger UPDATE removes old text from index and indexes new text.
+    sqlx::query("UPDATE derived_records SET text='Weekly cleanup rotates old logs.' WHERE id='m1'")
+        .execute(pool.as_ref())
+        .await
+        .unwrap();
+    let stale = crate::dreaming::records::search_memory(pool.as_ref(), "nightly", 5, &scopes)
+        .await
+        .unwrap();
+    assert!(stale.iter().all(|r| r.id != "m1"));
+    let updated = crate::dreaming::records::search_memory(pool.as_ref(), "rotates", 5, &scopes)
+        .await
+        .unwrap();
+    assert_eq!(updated[0].id, "m1");
+
+    // Trigger DELETE removes record from index.
+    sqlx::query("DELETE FROM derived_records WHERE id='m1'")
+        .execute(pool.as_ref())
+        .await
+        .unwrap();
+    let after_delete =
+        crate::dreaming::records::search_memory(pool.as_ref(), "rotates", 5, &scopes)
+            .await
+            .unwrap();
+    assert!(after_delete.is_empty());
 }

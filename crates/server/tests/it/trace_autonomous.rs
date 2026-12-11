@@ -1,34 +1,18 @@
 //! P1-A2 traces for autonomous work and span retention.
 //!
-//! - A two-node schema 4 script Workflow whose second script outlives its
-//!   timeout records workflow_run → node_attempt, classifies the failing
-//!   attempt, and the workflow_run points at it. Workflow node payloads expose
-//!   the traceId.
-//! - A cron trigger is exactly one trace root, labelled with the cron job,
-//!   with the turn's LLM call under it.
 //! - Retention rolls seeded old spans into daily aggregates, deletes old
 //!   unpinned spans, keeps pinned ones, and a second run changes nothing.
 //!
 //! Failure modes this guards:
-//! - a failed attempt is unclassified or the workflow_run never closes;
-//! - a cron agent turn records a second, unlabelled chat root;
 //! - rollup double counts pinned spans or partially deleted days;
-//! - NULL project/agent keys defeat the aggregate primary key.
+//! - NULL agent keys defeat the aggregate primary key.
 //!
-//! - A Workflow Run started by a cron job carries that job, so filtering traces
-//!   by the cron job returns both the trigger root and the Workflow run root.
 //! - A delegation is a child span of the delegating turn, with the
 //!   delegate's LLM call under it.
 //!
-//! Writes `trace_workflow_run.json`, `trace_cron.json`, `trace_cron_workflow.json`,
-//! `trace_delegation.json`, and `trace_retention.json` to `$CARGO_TARGET_TMPDIR`.
+//! Writes `trace_delegation.json` and `trace_retention.json` to `$CARGO_TARGET_TMPDIR`.
 use crate::support;
-use crate::support::{
-    server::write_artifact,
-    signed,
-    signed::serve,
-    two_part_workflow::{enable_scripts, script_graph, script_node},
-};
+use crate::support::{server::write_artifact, signed, signed::serve};
 
 use std::{path::Path, time::Duration};
 
@@ -38,61 +22,17 @@ use axum::{
     Json, Router,
 };
 use chrono::{Duration as ChronoDuration, Utc};
-use futures::{SinkExt, StreamExt};
 use rushdino_common::{
     config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile},
     AppConfig, CredentialsConfig,
 };
 use serde_json::{json, Value};
 use sqlx::Row;
-use tokio_tungstenite::{
-    connect_async,
-    tungstenite::{client::IntoClientRequest, Message},
-};
 
-const MODEL: &str = "gpt-6-astra";
+const MODEL: &str = "gpt-6.2-astra";
 pub(crate) const SECRET: &str = "trace-autonomous-secret";
 
 pub(crate) use crate::support::text_of;
-
-fn note_graph() -> Value {
-    script_graph(
-        "Write a nightly note",
-        &["Part C is written"],
-        vec![script_node("c", &[], "Part C: the night.", 60)],
-    )
-}
-
-/// Part A returns; part B loops past its one-second timeout.
-fn workflow_graph() -> Value {
-    let mut late = script_node("b", &["a"], "Part B: too late.", 1);
-    late["script"]["source"] = json!("for (;;) {}");
-    script_graph(
-        "Write a two-part note",
-        &["Part A is written", "Part B is written"],
-        vec![script_node("a", &[], "Part A: the opening.", 60), late],
-    )
-}
-
-/// Creates a Workflow over HTTP in a fresh Project.
-async fn create_workflow(client: &reqwest::Client, base: &str, graph: Value) -> String {
-    let project = post_json(
-        client,
-        format!("{base}/api/projects"),
-        json!({"name": "Traces"}),
-    )
-    .await;
-    let created = post_json(
-        client,
-        format!("{base}/api/workflows"),
-        json!({"commandId": format!("create-{}", uuid::Uuid::new_v4()), "expectedVersion": 0, "projectId": project["id"], "graph": graph}),
-    )
-    .await;
-    created["workflowId"]
-        .as_str()
-        .unwrap_or_else(|| panic!("workflow id: {created}"))
-        .to_owned()
-}
 
 pub(crate) fn sse(delta: Value) -> Response {
     let usage = json!({
@@ -123,15 +63,15 @@ async fn mock_completions(Json(body): Json<Value>) -> Response {
         return text("scouted: three facts");
     }
     if last["role"] == "tool" {
-        return text("Workflow drafted.");
+        return text("Message sent.");
     }
-    if last_user.contains("delegate please") {
+    if last_user.contains("message scout please") {
         return tool_call(
-            "delegate",
-            json!({"agent_name": "scout", "task": "Find three facts"}),
+            "message_agent",
+            json!({"to": "scout", "content": "Find three facts"}),
         );
     }
-    text("cron done")
+    text("done")
 }
 
 pub(crate) fn tool_call(name: &str, arguments: Value) -> Response {
@@ -182,43 +122,18 @@ pub(crate) async fn post_json(client: &reqwest::Client, url: String, body: Value
 }
 
 pub(crate) async fn turn(base: &str, message: &str) {
-    let ws_url = base.replacen("http://", "ws://", 1) + "/api/ws/chat";
-    let mut request = ws_url.into_client_request().expect("websocket request");
-    request.headers_mut().insert(
-        "authorization",
-        signed::authorization(SECRET, "GET", "/api/ws/chat", b"")
-            .parse()
-            .unwrap(),
-    );
-    let (mut socket, _) = connect_async(request).await.expect("connect websocket");
-    socket
-        .send(Message::Text(
-            json!({"conversation_id": "desktop", "message": message}).to_string(),
-        ))
-        .await
-        .expect("send chat");
-    tokio::time::timeout(Duration::from_secs(20), async {
-        while let Some(Ok(frame)) = socket.next().await {
-            let Message::Text(text) = frame else { continue };
-            let payload: Value = serde_json::from_str(&text).unwrap_or_default();
-            match payload["type"].as_str() {
-                Some("assistant_message") if payload.get("workflow_id").is_none() => return,
-                Some("error") => panic!("chat failed: {payload}"),
-                _ => {}
-            }
-        }
-        panic!("socket closed before the reply");
-    })
-    .await
-    .expect("reply within timeout");
-    let _ = socket.close(None).await;
+    signed::Signed::new(base.to_owned(), SECRET)
+        .turn("desktop", message)
+        .await;
 }
 
 async fn start_app(home: &Path) -> String {
     start_app_configured(
         home,
-        Router::new().route("/v1/chat/completions", post(mock_completions)),
-        enable_scripts,
+        Router::new().merge(crate::support::responses_mock::routes(post(
+            mock_completions,
+        ))),
+        |_| {},
     )
     .await
 }
@@ -239,12 +154,12 @@ async fn start_app_configured(
         id: "trace-mock".to_owned(),
         name: "trace-mock".to_owned(),
         provider_kind: Provider::OpenAI,
-        auth_method: AuthMethod::ApiKey,
+        auth_method: AuthMethod::OAuth,
         base_url: Some(format!("{mock}/v1")),
     }];
     config.chat_model_choice = Some(rushdino_common::config::ChatModelChoice {
         profile_id: "trace-mock".to_owned(),
-        model: MODEL.to_owned(),
+        model: "gpt-4o".to_owned(),
     });
     configure(&mut config);
     let mut credentials = CredentialsConfig {
@@ -254,8 +169,8 @@ async fn start_app_configured(
     credentials.profiles.insert(
         "trace-mock".to_owned(),
         ProfileSecrets {
-            api_key: Some("test-key".to_owned()),
-            access_token: None,
+            api_key: None,
+            access_token: Some("test-key".to_owned()),
             refresh_token: None,
             token_expires_at: None,
         },
@@ -271,180 +186,7 @@ pub(crate) fn children_of(node: &Value) -> Vec<&Value> {
 }
 
 #[tokio::test]
-async fn workflow_run_trace_classifies_timed_out_attempt_and_points_parent_at_it() {
-    let home = tempfile::tempdir().expect("temp home");
-    let base = start_app(home.path()).await;
-    let client = reqwest::Client::new();
-
-    let workflow = create_workflow(&client, &base, workflow_graph()).await;
-    post_json(
-        &client,
-        format!("{base}/api/workflows/{workflow}/commands"),
-        json!({"action": "start", "commandId": "trace-start", "expectedVersion": 1}),
-    )
-    .await;
-
-    let detail = tokio::time::timeout(Duration::from_secs(30), async {
-        loop {
-            let detail = get(&client, format!("{base}/api/workflows/{workflow}")).await;
-            if matches!(detail["state"].as_str(), Some("failed" | "unknown")) {
-                return detail;
-            }
-            assert_ne!(detail["state"], "completed", "{detail}");
-            tokio::time::sleep(Duration::from_millis(100)).await;
-        }
-    })
-    .await
-    .expect("workflow settles");
-    let trace_id = detail["traceId"]
-        .as_str()
-        .expect("workflow traceId")
-        .to_owned();
-    for attempt in detail["attempts"].as_array().expect("attempts") {
-        assert_eq!(attempt["traceId"], trace_id, "{attempt}");
-    }
-
-    let tree = tokio::time::timeout(Duration::from_secs(20), async {
-        loop {
-            let trace = get(&client, format!("{base}/api/traces/{trace_id}")).await;
-            if trace["root"]["span"]["status"] != "running" {
-                return trace;
-            }
-            tokio::time::sleep(Duration::from_millis(200)).await;
-        }
-    })
-    .await
-    .expect("workflow run span closes");
-
-    let root = &tree["root"];
-    assert_eq!(root["span"]["kind"], "workflow_run", "{root}");
-    assert_eq!(root["span"]["workflowId"], workflow, "{root}");
-    assert_eq!(root["span"]["status"], "error", "{root}");
-    assert_eq!(root["span"]["failureClass"], "timeout", "{root}");
-    assert!(
-        root["span"]["durationMs"].as_i64().unwrap_or(0) > 0,
-        "{root}"
-    );
-
-    let attempts = children_of(root);
-    assert_eq!(attempts.len(), 2, "{root}");
-    let by_node = |id: &str| {
-        attempts
-            .iter()
-            .find(|a| a["span"]["name"] == id)
-            .copied()
-            .unwrap_or_else(|| panic!("attempt for node {id}: {root}"))
-    };
-    let ok_attempt = by_node("a");
-    assert_eq!(ok_attempt["span"]["kind"], "node_attempt");
-    assert_eq!(ok_attempt["span"]["status"], "ok", "{ok_attempt}");
-
-    let failed = by_node("b");
-    assert_eq!(failed["span"]["kind"], "node_attempt");
-    assert_eq!(failed["span"]["status"], "error", "{failed}");
-    assert_eq!(failed["span"]["failureClass"], "timeout", "{failed}");
-    assert_eq!(
-        root["span"]["attributes"]["causedBySpanId"], failed["span"]["spanId"],
-        "{root}"
-    );
-    assert_eq!(failed["span"]["nodeAttemptId"], failed["span"]["spanId"]);
-
-    write_artifact(
-        "trace_workflow_run.json",
-        &json!({"workflowId": workflow, "traceId": trace_id, "workflow": detail, "trace": tree}),
-    );
-}
-
-#[tokio::test]
-async fn cron_trigger_is_its_own_labelled_trace_root() {
-    let home = tempfile::tempdir().expect("temp home");
-    let base = start_app(home.path()).await;
-    let client = reqwest::Client::new();
-
-    let cron = post_json(
-        &client,
-        format!("{base}/api/cron"),
-        json!({
-            "name": "Nightly digest",
-            "schedule": {"kind": "every", "interval_seconds": 3600},
-            "target": {"kind": "agent_turn", "message": "cron ping", "title": "Nightly digest"},
-            "enabled": true
-        }),
-    )
-    .await;
-    let cron_id = cron["id"].as_str().expect("cron id").to_owned();
-    post_json(&client, format!("{base}/api/cron/{cron_id}/run"), json!({})).await;
-
-    let runs = get(&client, format!("{base}/api/cron/{cron_id}/runs")).await;
-    let run_ids: Vec<String> = runs
-        .as_array()
-        .or_else(|| runs["runs"].as_array())
-        .or_else(|| runs["items"].as_array())
-        .expect("cron runs")
-        .iter()
-        .filter_map(|run| run["id"].as_str().map(str::to_owned))
-        .collect();
-    assert!(!run_ids.is_empty(), "{runs}");
-
-    let list = tokio::time::timeout(Duration::from_secs(20), async {
-        loop {
-            let list = get(&client, format!("{base}/api/traces?limit=50")).await;
-            let settled = list["items"]
-                .as_array()
-                .is_some_and(|items| items.iter().all(|item| item["status"] != "running"));
-            if list["total"].as_i64().unwrap_or(0) >= run_ids.len() as i64 && settled {
-                return list;
-            }
-            tokio::time::sleep(Duration::from_millis(200)).await;
-        }
-    })
-    .await
-    .expect("cron trace appears");
-
-    let items = list["items"].as_array().expect("items");
-    assert_eq!(items.len(), run_ids.len(), "one root per cron run: {list}");
-    let root = &items[0];
-    assert_eq!(root["kind"], "request", "{root}");
-    assert_eq!(root["name"], "cron: Nightly digest", "{root}");
-    assert_eq!(root["cronJobId"], cron_id, "{root}");
-    assert_eq!(root["status"], "ok", "{root}");
-
-    let filtered = get(
-        &client,
-        format!("{base}/api/traces?cronJobId={cron_id}&limit=50"),
-    )
-    .await;
-    assert_eq!(filtered["total"], list["total"], "{filtered}");
-
-    let trace_id = root["traceId"].as_str().expect("traceId");
-    let tree = get(&client, format!("{base}/api/traces/{trace_id}")).await;
-    let span = &tree["root"]["span"];
-    assert_eq!(
-        span["attributes"]["cronJobName"], "Nightly digest",
-        "{span}"
-    );
-    assert!(
-        run_ids
-            .iter()
-            .any(|id| span["attributes"]["cronRunId"] == *id),
-        "{span}"
-    );
-    let calls = children_of(&tree["root"]);
-    assert!(
-        calls
-            .iter()
-            .any(|c| c["span"]["kind"] == "llm_call" && c["span"]["cronJobId"] == cron_id),
-        "{tree}"
-    );
-
-    write_artifact(
-        "trace_cron.json",
-        &json!({"cronJobId": cron_id, "runs": run_ids, "roots": list, "trace": tree}),
-    );
-}
-
-#[tokio::test]
-async fn delegation_is_a_child_span_of_the_delegating_turn() {
+async fn message_agent_links_main_turn_and_inbox_trace() {
     let home = tempfile::tempdir().expect("temp home");
     let base = start_app(home.path()).await;
     let client = reqwest::Client::new();
@@ -454,24 +196,29 @@ async fn delegation_is_a_child_span_of_the_delegating_turn() {
         json!({
             "name": "scout",
             "description": "Finds facts",
-            "systemPrompt": "You scout facts for the team."
+            "systemPrompt": "You scout facts for the team.",
+            "inboxEnabled": true,
+            "greet": false
         }),
     )
     .await;
 
-    turn(&base, "delegate please").await;
+    turn(&base, "message scout please").await;
 
     let tree = tokio::time::timeout(Duration::from_secs(20), async {
         loop {
             let list = get(
                 &client,
-                format!("{base}/api/traces?conversationId=desktop&limit=5"),
+                format!("{base}/api/traces?conversationId=desktop&limit=10"),
             )
             .await;
-            if let Some(root) = list["items"].as_array().and_then(|items| items.first()) {
-                if root["status"] != "running" {
-                    let trace_id = root["traceId"].as_str().expect("traceId");
-                    return get(&client, format!("{base}/api/traces/{trace_id}")).await;
+            for item in list["items"].as_array().into_iter().flatten() {
+                if item["status"] != "running" {
+                    let trace_id = item["traceId"].as_str().expect("traceId");
+                    let tree = get(&client, format!("{base}/api/traces/{trace_id}")).await;
+                    if tree["root"]["span"]["outputExcerpt"] == "Message sent." {
+                        return tree;
+                    }
                 }
             }
             tokio::time::sleep(Duration::from_millis(200)).await;
@@ -483,118 +230,46 @@ async fn delegation_is_a_child_span_of_the_delegating_turn() {
     let root = &tree["root"];
     assert_eq!(root["span"]["kind"], "request", "{root}");
     let children = children_of(root);
-    let delegation = children
-        .iter()
-        .find(|child| child["span"]["kind"] == "delegation")
-        .unwrap_or_else(|| panic!("delegation span under the turn: {root}"));
-    assert_eq!(delegation["span"]["name"], "scout", "{delegation}");
-    assert_eq!(delegation["span"]["agentId"], "scout", "{delegation}");
-    assert_eq!(delegation["span"]["status"], "ok", "{delegation}");
-    assert_eq!(delegation["span"]["inputExcerpt"], "Find three facts");
-    let calls = children_of(delegation);
-    assert_eq!(calls.len(), 1, "{delegation}");
-    assert_eq!(calls[0]["span"]["kind"], "llm_call");
-    assert_eq!(calls[0]["span"]["agentId"], "scout");
-    assert!(root["span"]["epochId"].is_string(), "{root}");
-    assert_eq!(
-        delegation["span"]["epochId"], root["span"]["epochId"],
-        "the delegate's prompt comes from the turn's Epoch: {delegation}"
-    );
-    assert_eq!(calls[0]["span"]["epochId"], root["span"]["epochId"]);
-    assert_eq!(calls[0]["span"]["outputExcerpt"], "scouted: three facts");
     assert!(
-        children.iter().any(
-            |child| child["span"]["kind"] == "tool_call" && child["span"]["name"] == "delegate"
-        ),
+        children
+            .iter()
+            .any(|child| child["span"]["kind"] == "tool_call"
+                && child["span"]["name"] == "message_agent"),
         "{root}"
     );
 
-    write_artifact("trace_delegation.json", &json!({"trace": tree}));
-}
-
-#[tokio::test]
-async fn cron_started_workflow_run_is_found_by_its_cron_job() {
-    let home = tempfile::tempdir().expect("temp home");
-    let base = start_app(home.path()).await;
-    let client = reqwest::Client::new();
-
-    let template = create_workflow(&client, &base, note_graph()).await;
-    let cron = post_json(
-        &client,
-        format!("{base}/api/cron"),
-        json!({
-            "name": "Nightly note",
-            "schedule": {"kind": "every", "interval_seconds": 3600},
-            "target": {"kind": "workflow_run", "workflow_id": template},
-            "enabled": true
-        }),
-    )
-    .await;
-    let cron_id = cron["id"].as_str().expect("cron id").to_owned();
-    let triggered = post_json(&client, format!("{base}/api/cron/{cron_id}/run"), json!({})).await;
-    let workflow = triggered["workflowId"]
-        .as_str()
-        .expect("scheduled workflow id")
-        .to_owned();
-    assert_ne!(workflow, template);
-
-    let list = tokio::time::timeout(Duration::from_secs(20), async {
+    let scout_tree = tokio::time::timeout(Duration::from_secs(20), async {
         loop {
-            let list = get(
-                &client,
-                format!("{base}/api/traces?cronJobId={cron_id}&limit=10"),
-            )
-            .await;
-            if list["total"].as_i64().unwrap_or(0) >= 2 {
-                return list;
+            let list = get(&client, format!("{base}/api/traces?agentId=scout&limit=5")).await;
+            if let Some(item) = list["items"].as_array().and_then(|items| items.first()) {
+                if item["status"] != "running" {
+                    let trace_id = item["traceId"].as_str().expect("traceId");
+                    return get(&client, format!("{base}/api/traces/{trace_id}")).await;
+                }
             }
             tokio::time::sleep(Duration::from_millis(200)).await;
         }
     })
     .await
-    .expect("cron and workflow run roots appear");
+    .expect("scout inbox trace closes");
 
-    let items = list["items"].as_array().expect("items");
-    assert_eq!(items.len(), 2, "cron root plus workflow run root: {list}");
-    let cron_root = items
-        .iter()
-        .find(|item| item["kind"] == "request")
-        .unwrap_or_else(|| panic!("cron root: {list}"));
-    let run_root = items
-        .iter()
-        .find(|item| item["kind"] == "workflow_run")
-        .unwrap_or_else(|| panic!("workflow run root: {list}"));
-    assert_eq!(cron_root["name"], "cron: Nightly note", "{cron_root}");
-    assert_eq!(run_root["name"], "cron: Nightly note", "{run_root}");
-    assert_eq!(run_root["cronJobId"], cron_id, "{run_root}");
-    assert_eq!(run_root["workflowId"], workflow, "{run_root}");
-
-    let cron_trace = get(
-        &client,
-        format!(
-            "{base}/api/traces/{}",
-            cron_root["traceId"].as_str().unwrap()
-        ),
-    )
-    .await;
-    let run_trace = get(
-        &client,
-        format!(
-            "{base}/api/traces/{}",
-            run_root["traceId"].as_str().unwrap()
-        ),
-    )
-    .await;
-    let run_span = &run_trace["root"]["span"];
-    assert_eq!(run_span["attributes"]["cronJobName"], "Nightly note");
+    let scout_root = &scout_tree["root"];
+    assert_eq!(scout_root["span"]["name"], "inbox: scout", "{scout_root}");
+    assert_eq!(scout_root["span"]["agentId"], "scout", "{scout_root}");
+    assert_eq!(scout_root["span"]["status"], "ok", "{scout_root}");
+    assert_eq!(scout_root["span"]["inputExcerpt"], "Find three facts");
+    let scout_calls = children_of(scout_root);
+    assert_eq!(scout_calls.len(), 1, "{scout_root}");
+    assert_eq!(scout_calls[0]["span"]["kind"], "llm_call");
+    assert_eq!(scout_calls[0]["span"]["agentId"], "scout");
     assert_eq!(
-        run_span["attributes"]["cronRunId"], cron_trace["root"]["span"]["attributes"]["cronRunId"],
-        "{run_span}"
+        scout_calls[0]["span"]["outputExcerpt"],
+        "scouted: three facts"
     );
 
     write_artifact(
-        "trace_cron_workflow.json",
-        &json!({"cronJobId": cron_id, "workflowId": workflow, "roots": list, "workflowRun": run_trace}),
+        "trace_message_agent.json",
+        &json!({"mainTrace": tree, "scoutTrace": scout_tree}),
     );
 }
 
@@ -617,7 +292,7 @@ async fn seed(pool: &sqlx::SqlitePool, seed: Seed<'_>) {
         "INSERT INTO trace_spans (span_id, trace_id, parent_span_id, kind, name, status, failure_class, \
          agent_id, model, retention_pin, prompt_tokens, completion_tokens, cache_read_tokens, \
          cost_micro_usd, duration_ms, started_at, ended_at, created_at) \
-         VALUES (?1, ?2, NULL, ?3, ?3, ?4, ?5, ?6, 'gpt-6-astra', ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?13, ?13)",
+         VALUES (?1, ?2, NULL, ?3, ?3, ?4, ?5, ?6, 'gpt-6.2-astra', ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?13, ?13)",
     )
     .bind(seed.span_id)
     .bind(format!("trace-{}", seed.span_id))
@@ -646,7 +321,6 @@ async fn aggregates(pool: &sqlx::SqlitePool) -> Vec<Value> {
         .map(|row| {
             json!({
                 "day": row.get::<String, _>("day"),
-                "projectId": row.get::<String, _>("project_id"),
                 "agentId": row.get::<String, _>("agent_id"),
                 "model": row.get::<String, _>("model"),
                 "kind": row.get::<String, _>("kind"),
@@ -780,7 +454,6 @@ async fn retention_rolls_up_old_spans_and_keeps_pinned_ones() {
     assert_eq!(old_llm["day"], old.to_string());
     assert_eq!(old_llm["kind"], "llm_call");
     assert_eq!(old_llm["agentId"], "");
-    assert_eq!(old_llm["projectId"], "");
     assert_eq!(old_llm["model"], MODEL);
     assert_eq!(old_llm["spanCount"], 5);
     assert_eq!(old_llm["failureCount"], 1);

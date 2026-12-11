@@ -1,0 +1,277 @@
+use super::*;
+use crate::{caller::Turn, runtime_context::ToolExecutionContext};
+use rushdino_providers::{types::ProviderConfig, ProviderService};
+
+#[tokio::test]
+async fn stop_closes_provider_transport_before_headers_and_during_idle_streams() {
+    use std::time::Duration;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    for headers_sent in [false, true] {
+        for stop_parent in [false, true] {
+            let (runtime, pool) = crate::runtime::AgentRuntime::in_memory().await;
+            let (parent, _) = runtime
+                .submit_assistant_run("parent", "parent", "parent", "parent", "test", "test")
+                .await
+                .unwrap();
+            let (run, _) = runtime
+                .submit_assistant_run("main", "desktop", "stop", "stop", "test", "test")
+                .await
+                .unwrap();
+            sqlx::query("UPDATE runtime_runs SET parent_run_id=? WHERE id=?")
+                .bind(&parent.id)
+                .bind(&run.id)
+                .execute(&*pool)
+                .await
+                .unwrap();
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let address = listener.local_addr().unwrap();
+            let (ready, arrived) = tokio::sync::oneshot::channel();
+            let server = tokio::spawn(async move {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut request = Vec::new();
+                let mut buffer = [0u8; 4096];
+                loop {
+                    let n = socket.read(&mut buffer).await.unwrap();
+                    assert_ne!(n, 0, "provider request must arrive before Stop");
+                    request.extend_from_slice(&buffer[..n]);
+                    let text = String::from_utf8_lossy(&request);
+                    if let Some(end) = text.find("\r\n\r\n") {
+                        let length: usize = text[..end]
+                            .lines()
+                            .find_map(|line| {
+                                line.to_ascii_lowercase()
+                                    .strip_prefix("content-length:")
+                                    .map(|value| value.trim().parse().unwrap())
+                            })
+                            .unwrap();
+                        if request.len() >= end + 4 + length {
+                            break;
+                        }
+                    }
+                }
+                if headers_sent {
+                    socket.write_all(concat!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: 1000000\r\n\r\n",
+                            "data: {\"choices\":[{\"delta\":{\"content\":\"unfinished\"}}]}\n\n"
+                        ).as_bytes()).await.unwrap();
+                }
+                ready.send(()).unwrap();
+                match tokio::time::timeout(Duration::from_secs(2), socket.read(&mut buffer)).await {
+                    Ok(Ok(0)) => {}
+                    Ok(Err(error)) if error.kind() == std::io::ErrorKind::ConnectionReset => {}
+                    other => panic!("Stop must close the provider connection: {other:?}"),
+                }
+            });
+            let provider = ProviderService::from_config(&ProviderConfig::OpenRouter {
+                model: "test".into(),
+                api_key: "fixture-key".into(),
+                base_url: Some(format!("http://{address}/v1")),
+            })
+            .unwrap();
+            let cancellation_token = runtime.cancellation_token(&run.id).await;
+            let context = ToolExecutionContext {
+                actor_id: "main".into(),
+                session_id: None,
+                conversation_id: Some("desktop".into()),
+                run_id: Some(run.id.clone()),
+                delegation_depth: 0,
+                workspace_override: None,
+                workspace_fenced: false,
+                root_run_id: None,
+                root_chat: None,
+                parent_context: None,
+                turn: Turn::Main,
+                run_pool: Some(pool),
+                cancellation_token: Some(cancellation_token),
+                ..Default::default()
+            };
+            let request = ChatRequest {
+                messages: vec![Message::new("user", Role::User, "stop")],
+                tools: None,
+                temperature: None,
+                max_tokens: None,
+                model: None,
+                thinking_level: None,
+                prompt_cache_key: None,
+                system_layers: None,
+                mcp_bridge: None,
+                cli_sandbox: Default::default(),
+            };
+            let call = crate::tracing::LlmCall::start(&request, crate::tracing::Purpose::Chat);
+            let mut turns = ModelTurns {
+                provider: &provider,
+                exec_ctx: &context,
+                trace_id: None,
+                trace: None,
+                total_usage: None,
+                event_tx: None,
+                sent_reply: Default::default(),
+            };
+            let work = turns.call(request, &call);
+            let stop = async {
+                arrived.await.unwrap();
+                runtime
+                    .abort_run(if stop_parent { &parent.id } else { &run.id })
+                    .await
+                    .unwrap();
+            };
+            let (result, _) =
+                tokio::time::timeout(Duration::from_secs(3), async { tokio::join!(work, stop) })
+                    .await
+                    .expect("provider cancellation must not wait for data");
+            assert!(
+                result.is_err(),
+                "a partial provider response cannot complete the run"
+            );
+            server.await.unwrap();
+            if !stop_parent {
+                assert!(!runtime.get_run(&parent.id).await.unwrap().abort_requested);
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn model_turns_call_streams_deltas_and_resets_draft_when_tool_calls_arrive() {
+    use rushdino_common::models::ToolCall;
+
+    let (tx, rx) = mpsc::channel(16);
+    let (event_tx, mut event_rx) = mpsc::channel(32);
+
+    // 1. Pure text + thinking stream emits deltas and collects identical response.
+    tx.send(ChatChunk::thinking("ponder ")).await.unwrap();
+    tx.send(ChatChunk::text("Hello ")).await.unwrap();
+    tx.send(ChatChunk::text("world!")).await.unwrap();
+    tx.send(ChatChunk {
+        delta: String::new(),
+        tool_calls: Vec::new(),
+        done: true,
+        finish_reason: Some("stop".to_owned()),
+        usage: None,
+        thinking_delta: None,
+        anthropic_content: None,
+        total_ms: Some(42),
+        ttft_ms: Some(12),
+        error: None,
+    })
+    .await
+    .unwrap();
+    drop(tx);
+
+    let response = collect_and_stream_chunks(rx, Some(&event_tx), &Default::default())
+        .await
+        .unwrap();
+    assert_eq!(response.content, "Hello world!");
+    assert_eq!(response.thinking.as_deref(), Some("ponder "));
+    assert_eq!(response.finish_reason, "stop");
+    assert_eq!(response.ttft_ms, Some(12));
+    assert_eq!(response.total_ms, Some(42));
+
+    let mut streamed_text = String::new();
+    let mut streamed_thinking = String::new();
+    let mut saw_reset = false;
+    while let Ok(ev) = event_rx.try_recv() {
+        match ev {
+            StreamingEvent::TextDelta { text } => streamed_text.push_str(&text),
+            StreamingEvent::ThinkingDelta { thinking } => streamed_thinking.push_str(&thinking),
+            StreamingEvent::DraftReset => saw_reset = true,
+            _ => {}
+        }
+    }
+    assert_eq!(streamed_text, "Hello world!");
+    assert_eq!(streamed_thinking, "ponder ");
+    assert!(!saw_reset);
+
+    // 2. Tool call chunk triggers DraftReset and suppresses further text deltas.
+    let (tx2, rx2) = mpsc::channel(16);
+    tx2.send(ChatChunk::text("Internal preamble"))
+        .await
+        .unwrap();
+    tx2.send(ChatChunk::calls(vec![ToolCall {
+        id: "tc-1".to_owned(),
+        name: "read".to_owned(),
+        arguments: serde_json::json!({"path": "Cargo.toml"}),
+    }]))
+    .await
+    .unwrap();
+    tx2.send(ChatChunk::text(" trailing")).await.unwrap();
+    tx2.send(ChatChunk::end()).await.unwrap();
+    drop(tx2);
+
+    let response2 = collect_and_stream_chunks(rx2, Some(&event_tx), &Default::default())
+        .await
+        .unwrap();
+    assert_eq!(response2.tool_calls.len(), 1);
+    assert_eq!(response2.content, "Internal preamble trailing");
+
+    let mut events2 = Vec::new();
+    while let Ok(ev) = event_rx.try_recv() {
+        events2.push(ev);
+    }
+    assert!(
+        events2
+            .iter()
+            .any(|e| matches!(e, StreamingEvent::DraftReset)),
+        "expected DraftReset when tool call arrived: {events2:?}"
+    );
+    assert!(
+        !events2
+            .iter()
+            .any(|e| matches!(e, StreamingEvent::TextDelta { text } if text.contains("trailing"))),
+        "trailing text after tool call must be suppressed: {events2:?}"
+    );
+}
+
+async fn stream_after_send_user(sent: serde_json::Value, chunks: &[&str]) -> (String, String) {
+    let (tx, rx) = mpsc::channel(16);
+    let (event_tx, mut event_rx) = mpsc::channel(32);
+    for chunk in chunks {
+        tx.send(ChatChunk::text(*chunk)).await.unwrap();
+    }
+    tx.send(ChatChunk::end()).await.unwrap();
+    drop(tx);
+    let sent_reply = SentReply::default();
+    note_send_user(&sent_reply, &sent);
+    let response = collect_and_stream_chunks(rx, Some(&event_tx), &sent_reply)
+        .await
+        .unwrap();
+    let mut streamed = String::new();
+    while let Ok(ev) = event_rx.try_recv() {
+        if let StreamingEvent::TextDelta { text } = ev {
+            streamed.push_str(&text);
+        }
+    }
+    (response.content, streamed)
+}
+
+#[tokio::test]
+async fn closing_text_after_a_final_send_is_not_streamed() {
+    let (content, streamed) = stream_after_send_user(
+        serde_json::json!({"text": "Here is the answer.", "final": true}),
+        &["Here is ", "the answer ", "again."],
+    )
+    .await;
+    assert_eq!(content, "Here is the answer again.");
+    assert!(streamed.is_empty(), "replay must not stream: {streamed:?}");
+}
+
+#[tokio::test]
+async fn an_answer_after_a_progress_message_streams_in_full() {
+    let (_, streamed) = stream_after_send_user(
+        serde_json::json!({"text": "On it, reading the code."}),
+        &["On it", ", the bug is ", "in feed.rs."],
+    )
+    .await;
+    assert_eq!(streamed, "On it, the bug is in feed.rs.");
+}
+
+#[tokio::test]
+async fn an_exact_repeat_of_the_sent_message_is_not_streamed() {
+    let (_, streamed) = stream_after_send_user(
+        serde_json::json!({"text": "On it, reading the code."}),
+        &["On it, ", "reading the code."],
+    )
+    .await;
+    assert!(streamed.is_empty(), "{streamed:?}");
+}

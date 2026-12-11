@@ -13,6 +13,8 @@ pub enum ProviderErrorKind {
     /// An error event or dropped connection after the request was sent.
     StreamError,
     Timeout,
+    FirstSignalTimeout,
+    StreamStalled,
     /// Vercel AI Gateway refuses accounts without a credit card on file.
     AccountVerificationRequired,
     /// OpenCode free models refuse requests from outside OpenCode.
@@ -20,7 +22,7 @@ pub enum ProviderErrorKind {
 }
 
 impl ProviderErrorKind {
-    pub fn as_str(self) -> &'static str {
+    pub const fn as_str(self) -> &'static str {
         match self {
             Self::Rejected => "rejected",
             Self::RateLimited => "rate_limited",
@@ -28,21 +30,24 @@ impl ProviderErrorKind {
             Self::ConnectFailed => "connect_failed",
             Self::StreamError => "stream_error",
             Self::Timeout => "timeout",
+            Self::FirstSignalTimeout => "first_signal_timeout",
+            Self::StreamStalled => "stream_stalled",
             Self::AccountVerificationRequired => "account_verification_required",
             Self::FreeTierRestricted => "free_tier_restricted",
         }
     }
 
-    /// No output was produced, so the call definitely failed.
-    pub fn is_definite(self) -> bool {
+    /// True when retrying the same provider call later can succeed.
+    pub const fn is_retryable(self) -> bool {
         matches!(
             self,
-            Self::Rejected
-                | Self::RateLimited
+            Self::RateLimited
                 | Self::Unavailable
                 | Self::ConnectFailed
-                | Self::AccountVerificationRequired
-                | Self::FreeTierRestricted
+                | Self::StreamError
+                | Self::Timeout
+                | Self::FirstSignalTimeout
+                | Self::StreamStalled
         )
     }
 }
@@ -119,6 +124,28 @@ impl ProviderFailure {
             kind: ProviderErrorKind::StreamError,
             http_status: None,
             message: message.into(),
+        }
+    }
+
+    pub fn stalled(started: bool, timeout: std::time::Duration) -> Self {
+        let (kind, reason) = if started {
+            (
+                ProviderErrorKind::StreamStalled,
+                "stopped producing content",
+            )
+        } else {
+            (
+                ProviderErrorKind::FirstSignalTimeout,
+                "did not produce its first content",
+            )
+        };
+        Self {
+            kind,
+            http_status: None,
+            message: format!(
+                "The provider {reason} within {}s. Send a new message to try again; previous work was not replayed.",
+                timeout.as_secs()
+            ),
         }
     }
 }

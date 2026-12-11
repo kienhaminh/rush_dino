@@ -1,0 +1,74 @@
+//! Fixture seam for `capture_ui`: settings data normally comes from the server, so a
+//! snapshot run seeds it here before the window (and its `SettingsView`) is built.
+
+use std::cell::RefCell;
+
+use serde_json::Value;
+
+use crate::client::state_transfer::{LinkedSpace, MoveFailure, MoveReport, Progress};
+use crate::models::{CliProviderStatus, UpdateStatusSnapshot};
+use crate::state::TransferServer;
+
+pub use super::connectors::Panel as ConnectorPanel;
+
+#[derive(Debug, Clone, Default)]
+pub struct SettingsFixture {
+    pub config: Option<Value>,
+    pub config_error: Option<String>,
+    /// Raw `/api/mcp/status` body; `Err` stands for a failed load.
+    pub connectors: Option<Result<Value, String>>,
+    /// Raw `/api/mcp/presets` body.
+    pub connector_presets: Option<Value>,
+    /// What Settings › Connectors shows under Available.
+    pub connector_panel: Option<ConnectorPanel>,
+    /// The connector whose removal waits to be confirmed.
+    pub connector_removing: Option<String>,
+    /// The connector whose OAuth client is asked for.
+    pub connector_client_form: Option<String>,
+    /// Seeded `/api/providers/clis` result for `capture_ui`.
+    pub cli_providers: Option<Result<Vec<CliProviderStatus>, String>>,
+    /// Seeded `/api/version/status` snapshot for `capture_ui`.
+    pub update_status: Option<UpdateStatusSnapshot>,
+    /// Keep the page scrolled to its end, to capture what lies below the fold.
+    pub scroll_to_bottom: bool,
+    /// Raw `/api/devices` and `/api/pair/requests` bodies, and a connect code just made.
+    pub devices: Option<Value>,
+    pub pair_requests: Option<Value>,
+    pub connect_code: Option<String>,
+    /// Raw `/api/providers/clis/setup/:id` body with the CLI's name, shown as running on a
+    /// server elsewhere.
+    pub cli_setup: Option<(Value, String)>,
+    /// The Move data dialog, open.
+    pub move_data: Option<MoveDataFixture>,
+}
+
+/// The Move data dialog from its first server to its second, at `shown`.
+#[derive(Debug, Clone)]
+pub struct MoveDataFixture {
+    pub servers: Vec<TransferServer>,
+    pub linked: Vec<LinkedSpace>,
+    pub hand_over: bool,
+    pub merge: bool,
+    pub shown: MoveDataShown,
+}
+
+#[derive(Debug, Clone)]
+pub enum MoveDataShown {
+    Choosing,
+    Running(Progress),
+    Done(MoveReport),
+    Failed(MoveFailure),
+}
+
+thread_local! {
+    static FIXTURE: RefCell<Option<SettingsFixture>> = const { RefCell::new(None) };
+}
+
+/// Seeds every `SettingsView` built on this thread from now on; `None` clears it.
+pub fn set(fixture: Option<SettingsFixture>) {
+    FIXTURE.with(|f| *f.borrow_mut() = fixture);
+}
+
+pub(super) fn current() -> Option<SettingsFixture> {
+    FIXTURE.with(|f| f.borrow().clone())
+}

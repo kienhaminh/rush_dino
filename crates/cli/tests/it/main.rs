@@ -4,31 +4,15 @@
 #[path = "../support/mod.rs"]
 mod support;
 
-mod agent_cli_skill;
-mod artifacts;
+mod automatic_updates;
 mod background_processes;
 mod cli_routes;
-mod command_discovery;
-mod contained_process;
-mod desktop_traces;
+mod devices_cli;
 mod domain_cli;
-mod execution_recovery;
 mod headless_setup;
-mod kill_switch_cli;
 mod legacy_config;
-mod machine_health;
 mod operator_auth_cli;
-mod process_sessions;
-mod project_checks;
-mod project_files;
-mod project_folders;
-mod repo_context;
-mod schema_baseline;
-mod script_worker;
+mod pair_cli;
+mod parent_lifeline;
+mod rest_cli;
 mod session_cli;
-mod task_admission;
-mod trial_cli;
-mod verification_settle;
-mod verified_checks;
-mod workspace_integrate;
-mod workspace_snapshots;

@@ -1,0 +1,6 @@
+# Formatting-only commits for `git blame` to skip. GitHub reads this file
+# automatically; locally run once:
+#   git config blame.ignoreRevsFile .git-blame-ignore-revs
+
+# style: format the whole repo with rustfmt
+8ef2aacd9b61da8a4f8721d3a37b6af60c0c4749

@@ -3,14 +3,56 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use serde_json::{json, Value};
 
-use crate::tool_registry::{SessionToolContext, Tool};
+use crate::tool_registry::{
+    SessionToolContext, Tool, ToolCategory, ToolMetadata, ToolRegistry, ToolSource,
+};
 
-struct FakeTool(&'static str);
+struct FakeTool {
+    name: &'static str,
+    source: ToolSource,
+}
+
+impl FakeTool {
+    fn base(name: &'static str) -> Arc<dyn Tool> {
+        Arc::new(Self {
+            name,
+            source: ToolSource::BuiltIn,
+        })
+    }
+
+    fn workspace(name: &'static str) -> Arc<dyn Tool> {
+        Arc::new(Self {
+            name,
+            source: ToolSource::BuiltIn,
+        })
+    }
+
+    fn core(name: &'static str) -> Arc<dyn Tool> {
+        Arc::new(Self {
+            name,
+            source: ToolSource::ServerCore,
+        })
+    }
+
+    fn mcp(server: &str, name: &'static str) -> Arc<dyn Tool> {
+        Arc::new(Self {
+            name,
+            source: ToolSource::Mcp(server.to_owned()),
+        })
+    }
+
+    fn unlisted(name: &'static str) -> Arc<dyn Tool> {
+        Arc::new(Self {
+            name,
+            source: ToolSource::BuiltIn,
+        })
+    }
+}
 
 #[async_trait]
 impl Tool for FakeTool {
     fn name(&self) -> &str {
-        self.0
+        self.name
     }
 
     fn description(&self) -> &str {
@@ -21,7 +63,22 @@ impl Tool for FakeTool {
         json!({"type":"object","properties":{}})
     }
 
-    async fn execute(&self, _: Value) -> rushdino_common::Result<String> {
+    fn metadata(&self) -> ToolMetadata {
+        ToolMetadata {
+            name: self.name.into(),
+            category: ToolCategory::Registered,
+            source: self.source.clone(),
+            max_calls_per_turn: None,
+            concurrency_safe: false,
+            timeout: None,
+        }
+    }
+
+    async fn execute_with_context(
+        &self,
+        _: &crate::ToolContext,
+        _: Value,
+    ) -> rushdino_common::Result<String> {
         Ok(String::new())
     }
 }
@@ -37,54 +94,78 @@ fn names(context: &SessionToolContext) -> Vec<String> {
 }
 
 #[test]
-fn team_agents_get_only_basic_tools_and_bash_for_the_cli() {
-    let pool: Vec<Arc<dyn Tool>> = [
-        "bash",
-        "read",
-        "write",
-        "edit",
-        "glob",
-        "grep",
-        "web_fetch",
-        "skill_search",
-        "skill_load",
-        "delegate",
-        "agent_inbox",
-        "library_search",
-        "workflow",
-        "ask_main",
-    ]
-    .into_iter()
-    .map(|name| Arc::new(FakeTool(name)) as Arc<dyn Tool>)
-    .collect();
-    let context = SessionToolContext::new(pool);
-
-    let teammate = context.for_teammate(&["write", "glob", "agent_inbox", "library_search"]);
+fn normal_bots_share_main_catalog_and_live_disabled_tools() {
+    let registry = Arc::new(ToolRegistry::new());
+    for tool in [
+        FakeTool::base("read"),
+        FakeTool::workspace("write"),
+        FakeTool::unlisted("contextual"),
+    ] {
+        registry.insert(tool);
+    }
+    registry.replace_source(
+        ToolSource::Mcp("github".into()),
+        vec![FakeTool::mcp("github", "github_issue")],
+    );
+    let ctx = SessionToolContext::with_external(registry.enabled_tools(), registry.clone());
     assert_eq!(
-        names(&teammate),
-        [
-            "bash",
-            "glob",
-            "read",
-            "skill_load",
-            "skill_search",
-            "write"
-        ]
+        names(&ctx.workspace()),
+        ["contextual", "github_issue", "read", "write"]
+    );
+    registry.set_disabled(vec!["github_issue".to_owned(), "write".to_owned()]);
+    assert_eq!(names(&ctx.workspace()), ["contextual", "read"]);
+    let (_, turn) = ctx.workspace().for_turn(&registry);
+    assert_eq!(names(&turn), ["contextual", "read"]);
+    registry.set_disabled(vec![]);
+    registry.insert(FakeTool::base("added_later"));
+    registry.replace_source(ToolSource::Mcp("github".into()), vec![]);
+    let (_, next_turn) = ctx.workspace().for_turn(&registry);
+    assert_eq!(
+        names(&next_turn),
+        ["added_later", "contextual", "read", "write"]
+    );
+}
+
+#[test]
+fn colliding_tool_names_are_deduplicated_across_builtin_and_mcp_sources() {
+    let registry = Arc::new(ToolRegistry::new());
+    for tool in [
+        FakeTool::base("bash"),
+        FakeTool::base("read"),
+        FakeTool::base("send_user"),
+        FakeTool::core("capabilities"),
+    ] {
+        registry.insert(tool);
+    }
+    registry.replace_source(
+        ToolSource::Mcp("custom".into()),
+        vec![
+            FakeTool::mcp("custom", "read"),
+            FakeTool::mcp("custom", "shared_ext"),
+        ],
+    );
+    registry.replace_source(
+        ToolSource::Mcp("github".into()),
+        vec![
+            FakeTool::mcp("github", "read"),
+            FakeTool::mcp("github", "shared_ext"),
+            FakeTool::mcp("github", "github_issue"),
+        ],
     );
 
-    let unrestricted = context.for_teammate(&[]);
-    assert!(!names(&unrestricted).contains(&"workflow".to_owned()));
-    assert!(!names(&unrestricted).contains(&"delegate".to_owned()));
-    assert!(names(&unrestricted).contains(&"web_fetch".to_owned()));
+    let assert_unique = |list: Vec<String>, label: &str| {
+        let unique: std::collections::HashSet<&String> = list.iter().collect();
+        assert_eq!(
+            list.len(),
+            unique.len(),
+            "duplicate tool names in {label}: {list:?}"
+        );
+    };
 
-    let coordinator = context.for_project_main();
-    assert!(names(&coordinator).contains(&"delegate".to_owned()));
-    assert!(!names(&coordinator).contains(&"workflow".to_owned()));
+    let mut reg_names: Vec<String> = registry.definitions().into_iter().map(|d| d.name).collect();
+    reg_names.sort();
+    assert_unique(reg_names, "ToolRegistry::definitions");
 
-    let specialist = context.for_project_specialist(&["read", "delegate"]);
-    assert!(!names(&specialist).contains(&"delegate".to_owned()));
-    assert!(names(&specialist).contains(&"bash".to_owned()));
-
-    let none = context.for_teammate(&["__workflow_session_no_tools__"]);
-    assert!(names(&none).is_empty());
+    let ctx = SessionToolContext::with_external(registry.enabled_tools(), registry.clone());
+    assert_unique(names(&ctx.workspace()), "workspace");
 }

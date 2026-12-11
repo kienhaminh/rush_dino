@@ -3,16 +3,15 @@
 import { AnimatePresence, motion, useAnimate, type Variants } from "motion/react";
 import Image from "next/image";
 import { useEffect, useState } from "react";
-import { CREW, Mark, type CrewName } from "./crew";
-import { Soon } from "./soon";
+import { TEAM, Mark, type TeamName } from "./team";
 import { EASE, Slide, SlideHeader } from "./slide";
 import { useActiveSlide } from "./story-store";
 import { useReducedMotion } from "./use-media";
 
 type Agent = {
-  id: CrewName;
+  id: TeamName;
   job: string;
-  skills: string[];
+  tags: string[];
   brief: string;
   x: number;
   y: number;
@@ -28,7 +27,7 @@ const AGENTS: Agent[] = [
   {
     id: "ptera",
     job: "Finds and checks sources",
-    skills: ["web search", "notes"],
+    tags: ["research", "sources"],
     brief: "looks things up and says how sure it is.",
     x: 400,
     y: 70,
@@ -37,7 +36,7 @@ const AGENTS: Agent[] = [
   {
     id: "bronto",
     job: "Breaks big jobs into steps",
-    skills: ["workflows", "schedules"],
+    tags: ["planning"],
     brief: "turns a goal into steps and tracks what's left.",
     x: 400,
     y: 230,
@@ -46,7 +45,7 @@ const AGENTS: Agent[] = [
   {
     id: "para",
     job: "Drafts in your voice",
-    skills: ["docs", "email"],
+    tags: ["writing", "drafts"],
     brief: "writes first drafts in your style.",
     x: 660,
     y: 50,
@@ -55,7 +54,7 @@ const AGENTS: Agent[] = [
   {
     id: "anky",
     job: "Writes and fixes code",
-    skills: ["Claude Code", "git"],
+    tags: ["code", "tests"],
     brief: "changes code, runs the tests and explains why.",
     x: 660,
     y: 250,
@@ -109,7 +108,7 @@ const tracks: Variants = {
 export function Agents() {
   const active = useActiveSlide() === "agents";
   const reduced = useReducedMotion();
-  const [selected, setSelected] = useState<CrewName | "new">("ptera");
+  const [selected, setSelected] = useState<TeamName | "new">("ptera");
   const [touched, setTouched] = useState(false);
   const [rex, nod] = useAnimate<HTMLSpanElement>();
   const [egg, wobble] = useAnimate<SVGSVGElement>();
@@ -128,7 +127,7 @@ export function Agents() {
     nod(rex.current, { rotate: [-3, 0] }, { duration: 0.3, ease: EASE });
   }, [selected, reduced, nod, rex]);
 
-  const choose = (id: CrewName | "new") => {
+  const choose = (id: TeamName | "new") => {
     setTouched(true);
     setSelected(id);
     if (id === "new" && !reduced && egg.current) wobble(egg.current, { rotate: [0, -4, 4, -4, 4, 0] }, { duration: 0.6 });
@@ -136,9 +135,9 @@ export function Agents() {
 
   return (
     <Slide id="agents" label="Agents">
-      <SlideHeader title="Rex leads. The herd works.">
-        Each dinosaur has one job and its own skills. Use the ones it comes with, or hatch your own with instructions in
-        plain words.
+      <SlideHeader title="Rex leads. The team works.">
+        Rex does what it can itself and hands the rest to teammates. A new install starts with Rex alone; you add
+        teammates with instructions in plain words. These four are samples.
       </SlideHeader>
 
       <div className="relative mt-8 hidden max-w-[880px] sm:block short:mt-5" style={{ aspectRatio: `${VW} / ${VH}` }}>
@@ -152,12 +151,12 @@ export function Agents() {
                     key={k}
                     transform={`translate(${p.x.toFixed(1)} ${p.y.toFixed(1)}) rotate(${p.a.toFixed(0)})`}
                     style={{
-                      color: lit ? CREW[a.id].color : "transparent",
+                      color: lit ? TEAM[a.id].color : "transparent",
                       transition: "color 250ms ease",
                       transitionDelay: lit && !reduced ? `${k * 80}ms` : "0ms",
                     }}
                   >
-                    <Foot kind={CREW[a.id].foot} />
+                    <Foot kind={TEAM[a.id].foot} />
                   </g>
                 ))}
               </motion.g>
@@ -178,9 +177,7 @@ export function Agents() {
           </span>
           <span className="headline mt-1 !text-[26px] text-fg">Rex</span>
           <span className="text-sm text-fg-muted">your assistant, the T. rex</span>
-          <span className="mt-1 flex items-center gap-1.5 text-[12px] text-fg-subtle">
-            Call it anything <Soon />
-          </span>
+          <span className="mt-1 text-[12px] text-fg-subtle">Call it anything in Settings</span>
         </div>
 
         {AGENTS.map((a, i) => (
@@ -225,7 +222,7 @@ export function Agents() {
               selected === "new" ? "text-accent-text" : "text-fg-muted group-hover:text-fg"
             }`}
           >
-            Hire an agent
+            Add an agent
           </span>
         </motion.button>
       </div>
@@ -235,9 +232,7 @@ export function Agents() {
           <Image src="/mascot.png" alt="" width={64} height={64} className="size-16 shrink-0" />
           <span>
             <span className="block font-semibold text-fg">Rex, your assistant</span>
-            <span className="flex items-center gap-1.5 text-[12px] text-fg-subtle">
-              Call it anything <Soon />
-            </span>
+            <span className="block text-[12px] text-fg-subtle">Call it anything in Settings</span>
           </span>
         </div>
         {AGENTS.map((a) => (
@@ -251,7 +246,7 @@ export function Agents() {
             selected === "new" ? "border-accent text-accent-text" : "border-line-strong text-fg-muted"
           }`}
         >
-          + Hire an agent
+          + Add an agent
         </button>
       </div>
 
@@ -268,11 +263,11 @@ export function Agents() {
           >
             {agent ? (
               <>
-                <span className="font-semibold text-fg">{CREW[agent.id].name}</span>, the{" "}
-                {CREW[agent.id].species.toLowerCase()}, {agent.brief}
+                <span className="font-semibold text-fg">{TEAM[agent.id].name}</span>, the{" "}
+                {TEAM[agent.id].species.toLowerCase()}, {agent.brief}
               </>
             ) : (
-              "Name it, describe the job and pick its skills. It joins the herd."
+              "Name it, describe the job and write its instructions. It joins your team."
             )}
           </motion.p>
         </AnimatePresence>
@@ -321,7 +316,7 @@ function DinoCard({
   onSelect: () => void;
   compact?: boolean;
 }) {
-  const { color, name, species } = CREW[agent.id];
+  const { color, name, species } = TEAM[agent.id];
   return (
     <button
       type="button"
@@ -350,9 +345,9 @@ function DinoCard({
       </span>
       {!compact && (
         <span className="mt-2 flex gap-1 border-t border-line pt-2 text-[12px]">
-          {agent.skills.map((skill) => (
-            <span key={skill} className="rounded-md bg-fill px-1.5 py-0.5 whitespace-nowrap text-fg-muted">
-              {skill}
+          {agent.tags.map((tag) => (
+            <span key={tag} className="rounded-md bg-fill px-1.5 py-0.5 whitespace-nowrap text-fg-muted">
+              {tag}
             </span>
           ))}
         </span>

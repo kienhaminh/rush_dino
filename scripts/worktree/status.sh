@@ -5,7 +5,7 @@
 #
 # Columns: name, branch, clean|dirty, merged|unmerged into --into (default: the main checkout's
 # HEAD) or new when nothing was committed in it yet, and owner: "scripts" for worktrees these
-# scripts created, "server" for environments.
+# scripts created, "server" for any other.
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 

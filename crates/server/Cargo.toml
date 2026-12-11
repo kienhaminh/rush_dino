@@ -8,55 +8,55 @@ license.workspace = true
 name = "rushdino_server"
 path = "src/lib.rs"
 
+# Separate executable for child-process integration fixtures; never the production entry point.
 [[bin]]
-name = "rushdino-server"
-path = "src/main.rs"
-
-# The unconfined Supervisor for Linux integration tests (ADR 0062).
-[[bin]]
-name = "rushdino-supervisor-test"
-path = "src/bin/supervisor_test.rs"
-required-features = ["test-backend"]
+name = "rushdino-server-it"
+path = "tests/support/server_main.rs"
+required-features = ["test-support"]
+test = false
+bench = false
 
 [features]
-# Lets integration tests run the Supervisor without OS confinement on Linux
-# (ADR 0062). Enabled only by dev-dependencies, so no release build has it.
-test-backend = ["rushdino-supervisor/test-backend"]
+# Integration-only state builders and the loopback mock that stands in for a signed-in
+# OpenAI or Anthropic account, enabled through the self dev-dependency.
+test-support = [
+    "rushdino-auth/test-support",
+    "rushdino-common/test-support",
+    "rushdino-providers/test-support",
+]
 
 [dependencies]
 async-trait.workspace = true
 arc-swap.workspace = true
 base64.workspace = true
-figment.workspace = true
 hex.workspace = true
+ed25519-dalek = { version = "2", default-features = false, features = ["std"] }
 ipnet = { workspace = true }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
-sha1 = "0.10"
 sha2.workspace = true
-similar = "2"
 axum.workspace = true
 chrono.workspace = true
 dirs.workspace = true
 libc = "0.2"
+# ChaCha20-Poly1305 and PBKDF2 for state bundles; already built for rustls.
+ring = "0.17"
 futures.workspace = true
+flate2 = "1"
 serde.workspace = true
 serde_json.workspace = true
-oxc_allocator = "=0.126.0"
-oxc_ast = "=0.126.0"
-oxc_ast_visit = "=0.126.0"
-oxc_diagnostics = "=0.126.0"
-oxc_parser = "=0.126.0"
-oxc_semantic = "=0.126.0"
-oxc_span = "=0.126.0"
+serde_yaml = "0.9"
+zip = { version = "2.6.1", default-features = false, features = ["flate2", "deflate-flate2"] }
 sqlx.workspace = true
-sysinfo = { version = "0.38.2", default-features = false, features = ["system"] }
+sysinfo = { version = "0.38.2", default-features = false, features = ["system", "disk"] }
 tokio.workspace = true
-tower-http.workspace = true
-hyper-util.workspace = true
+tokio-util.workspace = true
+toml.workspace = true
+tower-http = { workspace = true, features = ["compression-gzip"] }
 tracing.workspace = true
 tracing-subscriber.workspace = true
 uuid.workspace = true
-reqwest.workspace = true
+reqwest = { workspace = true, features = ["multipart"] }
+schemars.workspace = true
 anyhow.workspace = true
 url.workspace = true
 bytes = "1"
@@ -64,19 +64,16 @@ rushdino-common = { path = "../common" }
 rushdino-auth = { path = "../auth" }
 rushdino-providers = { path = "../providers" }
 rushdino-agent = { path = "../agent" }
-rushdino-knowledge-graph = { path = "../knowledge-graph" }
 rushdino-security = { path = "../security" }
-rushdino-supervisor = { path = "../supervisor" }
-self_update = { workspace = true }
 tempfile = "3"
-tower.workspace = true
 rushdino-workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [dev-dependencies]
-rushdino-server = { path = ".", features = ["test-backend"] }
-# The script worker's engine, to check the lint's globals against it.
-rquickjs.workspace = true
+rushdino-common = { path = "../common", features = ["test-support"] }
+rushdino-agent = { path = "../agent", features = ["test-support"] }
+rushdino-server = { path = ".", features = ["test-support"] }
 walkdir.workspace = true
 uuid.workspace = true
 sqlx.workspace = true
+tower.workspace = true
 tokio-tungstenite = { version = "0.23", features = ["rustls-tls-native-roots"] }

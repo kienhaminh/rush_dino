@@ -4,8 +4,7 @@ use async_trait::async_trait;
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use rushdino_agent::{
     images::{GeneratedImage, ImageGenerator, ImageRequest},
-    system_broker::ImageGenerationRequest,
-    InputRequest, InputRequestResult, ShellExecRequest, ShellExecResult, SystemBroker,
+    system_broker::{ImageGenerationRequest, ImageGenerator as ImageBackendBroker},
 };
 use rushdino_common::{
     config::{AuthMethod, Provider, ProviderProfile},
@@ -27,13 +26,7 @@ struct Broker {
     auth: PathBuf,
 }
 #[async_trait]
-impl SystemBroker for Broker {
-    async fn execute_shell(&self, _: ShellExecRequest) -> Result<ShellExecResult> {
-        unreachable!()
-    }
-    async fn request_user_input(&self, _: InputRequest) -> Result<InputRequestResult> {
-        unreachable!()
-    }
+impl ImageBackendBroker for Broker {
     async fn generate_antigravity_image(&self, request: ImageGenerationRequest) -> Result<Vec<u8>> {
         rushdino_server::antigravity_images::generate(&self.binary, &self.auth, &request).await
     }
@@ -266,18 +259,24 @@ async fn live_image_generation_uses_antigravity_google_sign_in() {
     config.profiles = vec![ProviderProfile {
         id: "offline".into(),
         name: "Offline".into(),
-        provider_kind: Provider::Ollama,
-        auth_method: AuthMethod::None,
-        base_url: Some("http://127.0.0.1:1".into()),
+        provider_kind: Provider::OpenAI,
+        auth_method: AuthMethod::OAuth,
+        base_url: Some("http://127.0.0.1:1/v1".into()),
     }];
     config.chat_model_choice = Some(rushdino_common::config::ChatModelChoice {
         profile_id: "offline".into(),
         model: "fixture".into(),
     });
     config.local_clis.bin_dirs = vec![operator.join(".local/bin")];
-    let (_, state) =
-        crate::support::build_test_app_with_state(&home, config, CredentialsConfig::default())
-            .await;
+    let mut credentials = CredentialsConfig::default();
+    credentials.profiles.insert(
+        "offline".into(),
+        rushdino_common::config::ProfileSecrets {
+            access_token: Some("fixture-key".into()),
+            ..Default::default()
+        },
+    );
+    let (_, state) = crate::support::build_test_app_with_state(&home, config, credentials).await;
     let start = std::time::Instant::now();
     let result = state.engine().unwrap().generate_image(request(json!({"provider":"antigravity","prompt":"A friendly orange dinosaur beside a blue gear, clean flat illustration, white background","name":"antigravity_dinosaur","resolution":"1K","aspectRatio":"1:1"})), None).await.unwrap();
     let png = std::fs::read(saved(&result)).unwrap();

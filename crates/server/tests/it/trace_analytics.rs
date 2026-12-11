@@ -3,17 +3,15 @@
 //! size.
 //!
 //! Against a mock OpenAI-compatible endpoint that labels every request it serves:
-//! - a desktop turn that runs `web_fetch`, compacts, and extracts knowledge-graph
-//!   triples yields one span per served request, each with the matching purpose,
-//!   all under the turn's root;
+//! - a desktop turn that runs `web_fetch` and compacts yields one span per served
+//!   request, each with the matching purpose in the turn's trace;
 //! - each span's breakdown parts sum to the reported `prompt_tokens`; a new skill
 //!   grows `skillIndex`/`l2Slow` and leaves `toolDefinitions`; a large tool result
 //!   grows `toolResults` and is recorded in full as `resultBytes`;
 //! - a mock without usage yields `breakdownScaled: false` and the turn completes.
 //!
 //! Failure modes this guards:
-//! - compaction, knowledge-graph, or `web_fetch` calls reach the provider untraced;
-//! - background-style calls inside a turn open their own roots;
+//! - compaction or `web_fetch` calls reach the provider untraced;
 //! - a streamed or plain call records two spans, or none on failure;
 //! - the breakdown is scaled when the provider reported nothing;
 //! - the excerpt length is recorded instead of the result length.
@@ -36,7 +34,7 @@ use std::{
 
 use axum::{extract::State, http::header, routing::get, routing::post, Json, Router};
 use rushdino_common::{
-    config::{AuthMethod, Provider, ProviderProfile},
+    config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile},
     AppConfig, CredentialsConfig,
 };
 use serde_json::{json, Value};
@@ -136,13 +134,6 @@ async fn mock_completions(State(mock): State<Mock>, Json(body): Json<Value>) -> 
         } else {
             ("main", "All done.".to_owned(), Vec::new())
         }
-    } else if system.contains("Extract factual triples") {
-        (
-            "kg",
-            json!({"triples": [{"subject": "user", "predicate": "reads", "object": "release_notes"}]})
-                .to_string(),
-            Vec::new(),
-        )
     } else if last_user.starts_with("Summarize the following conversation") {
         ("summary", "- fetched the notes".to_owned(), Vec::new())
     } else if system.contains("web content extraction assistant") {
@@ -193,27 +184,38 @@ async fn serve_pages(big_chars: usize) -> String {
 async fn start(home: &Path, mock: Mock, configure: impl FnOnce(&mut AppConfig)) -> String {
     let mock_base = serve(
         Router::new()
-            .route("/v1/chat/completions", post(mock_completions))
+            .merge(crate::support::responses_mock::routes(post(
+                mock_completions,
+            )))
             .with_state(mock),
     )
     .await;
     rushdino_common::init::ensure_rushdino_dir_at(home).expect("home");
     let mut config = AppConfig::load_from_path(&home.join("config.toml")).expect("config");
+    config.security.allowed_external_hosts = vec!["localhost".to_owned(), "127.0.0.1".to_owned()];
     // Exercise static-index accounting for sessions without skill discovery.
     config.capabilities.disabled_tools = vec!["skill_search".into(), "skill_load".into()];
     config.profiles = vec![ProviderProfile {
         id: "analytics-mock".to_owned(),
         name: "analytics-mock".to_owned(),
-        provider_kind: Provider::Ollama,
-        auth_method: AuthMethod::None,
-        base_url: Some(mock_base),
+        provider_kind: Provider::OpenAI,
+        auth_method: AuthMethod::OAuth,
+        base_url: Some(format!("{mock_base}/v1")),
     }];
     config.chat_model_choice = Some(rushdino_common::config::ChatModelChoice {
         profile_id: "analytics-mock".to_owned(),
-        model: "gpt-5.4".to_owned(),
+        model: "gpt-6.1-terra".to_owned(),
     });
     configure(&mut config);
-    let app = support::build_test_app(home, config, CredentialsConfig::default()).await;
+    let mut credentials = CredentialsConfig::default();
+    credentials.profiles.insert(
+        "analytics-mock".to_owned(),
+        ProfileSecrets {
+            access_token: Some("test-key".to_owned()),
+            ..Default::default()
+        },
+    );
+    let app = support::build_test_app(home, config, credentials).await;
     serve(app).await
 }
 
@@ -329,18 +331,17 @@ async fn every_provider_call_in_a_turn_is_one_span_with_its_purpose() {
         ..Default::default()
     };
     let base = start(home.path(), mock.clone(), |config| {
-        config.knowledge_graph.enabled = true;
         config.agent.max_context_tokens = Some(12_000);
     })
     .await;
 
     chat(&base, "Read the release notes and the big notes file.").await;
 
+    let pool = open_db(home.path()).await;
     let labels = mock.labels();
-    for label in ["main", "web_fetch", "summary", "kg"] {
+    for label in ["main", "web_fetch", "summary"] {
         assert!(labels.get(label).is_some_and(|n| *n > 0), "{labels:?}");
     }
-    let pool = open_db(home.path()).await;
     let llm = llm_spans_when(&pool, mock.served()).await;
     tokio::time::sleep(Duration::from_millis(300)).await;
     let all = spans(&pool).await;
@@ -358,7 +359,6 @@ async fn every_provider_call_in_a_turn_is_one_span_with_its_purpose() {
         ("tool_loop", labels["main"] - 1),
         ("web_fetch", labels["web_fetch"]),
         ("compaction", labels["summary"]),
-        ("kg_extraction", labels["kg"]),
     ]
     .into_iter()
     .filter(|(_, n)| *n > 0)
@@ -367,15 +367,19 @@ async fn every_provider_call_in_a_turn_is_one_span_with_its_purpose() {
     assert_eq!(purposes, expected, "{labels:?}");
 
     let roots: Vec<&Span> = all.iter().filter(|s| s.parent.is_none()).collect();
-    assert_eq!(roots.len(), 1, "background roots: {roots:#?}");
-    let root = roots[0];
+    let root = roots.iter().copied().next().expect("turn root");
     for span in &llm_now {
-        assert_eq!(span.trace_id, root.trace_id, "{span:?}");
+        let parent = roots
+            .iter()
+            .copied()
+            .find(|candidate| candidate.trace_id == span.trace_id)
+            .expect("llm trace root");
         assert_eq!(
             span.parent.as_deref(),
-            Some(root.span_id.as_str()),
+            Some(parent.span_id.as_str()),
             "{span:?}"
         );
+        assert_eq!(span.trace_id, root.trace_id, "{span:?}");
     }
 
     let fetches: Vec<&Span> = all
@@ -510,7 +514,7 @@ async fn prompt_breakdown_sums_to_reported_tokens_and_tracks_changes() {
         chat_two.attributes,
         chat_one.attributes
     );
-    assert!(part(chat_two, "l2Slow") > part(chat_one, "l2Slow"));
+    assert!(part(chat_two, "l1Static") > part(chat_one, "l1Static"));
     let (tools_one, tools_two) = (
         part(chat_one, "toolDefinitions"),
         part(chat_two, "toolDefinitions"),

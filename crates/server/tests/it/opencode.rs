@@ -6,12 +6,20 @@ use axum::{
     routing::post,
     Json, Router,
 };
-use rushdino_common::{AppConfig, CredentialsConfig};
+use rushdino_common::{
+    config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile},
+    AppConfig, CredentialsConfig,
+};
 use serde_json::{json, Value};
 
 use crate::support::{self, signed::serve};
 
 const KEY: &str = "sk-opencode-fixture-key";
+
+async fn main_completions(Json(body): Json<Value>) -> String {
+    let chunk = json!({"choices": [{"index": 0, "delta": {"content": format!("main:{}", body["model"])}, "finish_reason": "stop"}]});
+    format!("data: {chunk}\n\ndata: [DONE]\n\n")
+}
 
 async fn completions(headers: HeaderMap, Json(body): Json<Value>) -> Response {
     assert_eq!(headers["authorization"], format!("Bearer {KEY}"));
@@ -62,6 +70,32 @@ fn profile(name: &str, auth: &str, base_url: String) -> Value {
     json!({"name": name, "provider_kind": "opencode", "auth_method": auth, "base_url": base_url, "api_key": KEY})
 }
 
+async fn build_app_with_main(home: &Path, mut config: AppConfig) -> Router {
+    let main_upstream = serve(
+        Router::new().merge(crate::support::responses_mock::routes(post(
+            main_completions,
+        ))),
+    )
+    .await;
+    config.profiles.push(ProviderProfile {
+        id: "main-openai".into(),
+        name: "Main OpenAI".into(),
+        provider_kind: Provider::OpenAI,
+        auth_method: AuthMethod::OAuth,
+        base_url: Some(format!("{main_upstream}/v1")),
+    });
+    config.chat_model_choice = Some(support::chat_on("main-openai", "gpt-6.1-terra"));
+    let mut credentials = CredentialsConfig::default();
+    credentials.profiles.insert(
+        "main-openai".into(),
+        ProfileSecrets {
+            access_token: Some("main-openai-test-key".into()),
+            ..Default::default()
+        },
+    );
+    support::build_test_app(home, config, credentials).await
+}
+
 async fn model_ids(client: &reqwest::Client, base: &str, id: &str) -> Vec<String> {
     let models: Value = client
         .get(format!("{base}/api/providers/{id}/models"))
@@ -102,15 +136,7 @@ async fn zen_and_go_profiles_route_each_model_to_its_wire_api() {
             .route("/inference/go/anthropic/v1/messages", post(messages)),
     )
     .await;
-    let base = serve(
-        support::build_test_app(
-            home.path(),
-            AppConfig::default(),
-            CredentialsConfig::default(),
-        )
-        .await,
-    )
-    .await;
+    let base = serve(build_app_with_main(home.path(), AppConfig::default()).await).await;
     let client = reqwest::Client::new();
 
     for (auth, base_url) in [
@@ -156,7 +182,6 @@ async fn zen_and_go_profiles_route_each_model_to_its_wire_api() {
         assert!(!models.iter().any(|id| id.starts_with("gemini")));
     }
 
-    support::pick_chat_model(&client, &base, zen_id, "glm-5.3").await;
     let zen_reply: Value = chat(&client, &base, zen_id, "glm-5.3")
         .await
         .error_for_status()
@@ -282,9 +307,7 @@ async fn live_catalog_lists_routes_and_marks_free_models() {
         opencode_metadata_url: format!("{upstream}/api.json"),
         ..AppConfig::default()
     };
-    let base =
-        serve(support::build_test_app(home.path(), config, CredentialsConfig::default()).await)
-            .await;
+    let base = serve(build_app_with_main(home.path(), config).await).await;
     let client = reqwest::Client::new();
     let zen: Value = create(
         &client,
@@ -298,17 +321,9 @@ async fn live_catalog_lists_routes_and_marks_free_models() {
     .await
     .unwrap();
     let id = zen["id"].as_str().unwrap();
-    let verify_url = format!("{base}/api/providers/{id}/verify");
-    let models_url = format!("{base}/api/providers/{id}/models");
+    let refresh_url = format!("{base}/api/providers/{id}/models?refresh=true");
 
-    client
-        .get(&verify_url)
-        .send()
-        .await
-        .unwrap()
-        .error_for_status()
-        .unwrap();
-    let (source, live) = listed(&client, &models_url).await;
+    let (source, live) = listed(&client, &refresh_url).await;
     assert_eq!(source, "opencode_api");
     let ids: Vec<&str> = live.iter().map(|m| m["id"].as_str().unwrap()).collect();
     assert_eq!(ids, ["glm-5.3", "brand-new-free"]);
@@ -328,14 +343,7 @@ async fn live_catalog_lists_routes_and_marks_free_models() {
     assert_eq!(reply["content"], "messages:brand-new-free");
 
     state.lock().unwrap().live = axum::http::StatusCode::SERVICE_UNAVAILABLE;
-    client
-        .get(&verify_url)
-        .send()
-        .await
-        .unwrap()
-        .error_for_status()
-        .unwrap();
-    let (source, kept) = listed(&client, &models_url).await;
+    let (source, kept) = listed(&client, &refresh_url).await;
     assert_eq!(source, "cached_catalog");
     assert_eq!(kept, live);
 
@@ -352,14 +360,7 @@ async fn live_catalog_lists_routes_and_marks_free_models() {
         state.live = axum::http::StatusCode::OK;
         state.metadata = axum::http::StatusCode::SERVICE_UNAVAILABLE;
     }
-    client
-        .get(&verify_url)
-        .send()
-        .await
-        .unwrap()
-        .error_for_status()
-        .unwrap();
-    let (_, without_metadata) = listed(&client, &models_url).await;
+    let (_, without_metadata) = listed(&client, &refresh_url).await;
     let ids: Vec<&str> = without_metadata
         .iter()
         .map(|m| m["id"].as_str().unwrap())

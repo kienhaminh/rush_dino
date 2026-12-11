@@ -4,64 +4,44 @@ use axum::{
     Router,
 };
 
-use crate::{commands, orchestration, routes, telegram, ws, AppState};
-
-/// Who may call a route besides the operator (ADR 0063, 0064).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Access {
-    /// The operator alone: an agent's caller token gets 403 `operator_only`.
-    Operator,
-    /// Also Main's own caller token (`Caller::is_main`): workspace management Main drives through
-    /// the CLI. Any other agent's token gets 403 `operator_only`; a Project-scoped route still
-    /// binds Main to the Project it works in.
-    Main,
-    /// Also any agent through its caller token; the route narrows the call to that agent.
-    Agent,
-}
+use crate::{routes, AppState};
 
 /// One method on one path.
 #[derive(Debug, Clone, Copy)]
 pub struct Route {
     pub path: &'static str,
     pub method: &'static str,
-    pub access: Access,
+    pub body_schema: Option<fn() -> serde_json::Value>,
 }
 
-/// How `method` on the matched `path` may be called; an unknown route is the operator's.
-pub fn access(method: &axum::http::Method, path: &str) -> Access {
-    ROUTES
-        .iter()
-        .find(|route| route.path == path && route.method == method.as_str())
-        .map_or(Access::Operator, |route| route.access)
+macro_rules! route_body_schema {
+    () => {
+        None
+    };
+    ($body:ty) => {
+        Some(|| {
+            serde_json::to_value(schemars::schema_for!($body))
+                .expect("route request body schema should serialize")
+        })
+    };
 }
 
-/// Agent routes that only read although they are not `GET`: their domain functions narrow a
-/// background session to reads (the catalog to read capabilities, recall without the inbox).
-const READING_POSTS: [&str; 2] = ["/api/commands/v1/invoke", "/api/agent-tools/:kind"];
-
-/// Whether `method` on the matched `path` only reads, which is all a background session may do
-/// (ADR 0013).
-pub fn reads(method: &axum::http::Method, path: &str) -> bool {
-    *method == axum::http::Method::GET
-        || (*method == axum::http::Method::POST && READING_POSTS.contains(&path))
-}
-
-/// A route is the operator's unless its line says `Main` or `Agent` before the purpose.
+/// Every HTTP route is Operator-only (Operator HMAC).
 macro_rules! api_routes {
-    (@access) => { Access::Operator };
-    (@access $access:ident) => { Access::$access };
-    ($($path:literal { $($method:ident $handler:path => $($access:ident)? $purpose:literal),+ $(,)? })*) => {
+    (
+        $($path:literal { $($method:ident $handler:path $([body $body:ty])? => $purpose:literal),+ $(,)? })*
+    ) => {
         pub(crate) fn router() -> Router<AppState> {
             Router::new()
                 $(.route($path, MethodRouter::new()$(.on(MethodFilter::$method, $handler))+))*
         }
 
-        /// Every route with who may call it; a test walks it to keep agents off operator routes.
+        /// Every route served by the server; a CLI contract test validates CLI paths and bodies against it.
         pub const ROUTES: &[Route] = &[
             $($(Route {
                 path: $path,
                 method: stringify!($method),
-                access: api_routes!(@access $($access)?),
+                body_schema: route_body_schema!($($body)?),
             },)+)*
         ];
     };
@@ -69,104 +49,81 @@ macro_rules! api_routes {
 
 api_routes! {
     "/healthz" {
-        GET routes::health::healthz => "Liveness probe",
-    }
-    "/api/commands/v1/catalog" {
-        GET commands::http::list => Agent "List the documented commands",
-    }
-    "/api/commands/v1/catalog/:command_id" {
-        GET commands::http::describe => Agent "Describe one command contract",
-    }
-    "/api/commands/v1/invoke" {
-        POST commands::http::invoke => Agent "Invoke a command by envelope",
-    }
-    "/api/commands/v1/tasks" {
-        POST commands::http::tasks => "Admit a new task",
-    }
-    "/api/commands/v1/receipts/:request_id" {
-        GET commands::http::receipt => Agent "Read a command receipt after a lost response",
-    }
-    "/api/commands/v1/tasks/:task_id/events" {
-        GET commands::http::task_events => "Task events after a cursor",
-    }
-    "/api/commands/v1/tasks/:task_id/executions/:execution_id" {
-        GET commands::http::task_execution => "One task execution",
-    }
-    "/api/commands/v1/tasks/:task_id/artifacts/:artifact_id" {
-        GET commands::http::task_artifact => "One task artifact",
+        GET routes::system::healthz => "Liveness probe",
     }
     "/api/chat" {
         POST routes::chat::chat => "Send a chat message to Main and wait for the reply",
     }
-    "/api/ws/chat" {
-        GET ws::ws_chat => "Chat WebSocket",
-    }
     "/api/ws/dictation" {
         GET routes::dictation::socket => "Dictation WebSocket",
     }
-    "/api/dictation/client" {
-        GET routes::dictation::client => "Dictation client page",
-    }
     "/api/dictation/capabilities" {
         GET routes::dictation::capabilities => "Dictation engines available here",
+    }
+    "/api/context-hub/status" {
+        GET routes::context_hub::status => "Inspect Context Hub storage and queues",
+    }
+    "/api/spaces/:id/knowledge/verify" {
+        POST routes::knowledge::verify [body crate::routes::knowledge::ReviewRequest] => "Record operator verification of an exact revision",
+    }
+    "/api/spaces/:id/knowledge/reindex" {
+        POST routes::knowledge::reindex => "Capture the next batch of legacy Knowledge pages",
+    }
+    "/api/context-hub/sources" {
+        POST routes::context_hub::start [body crate::context_hub::StartRequest] => "Start or resume a Context Hub source",
+    }
+    "/api/context-hub/sources/:id" {
+        GET routes::context_hub::metadata => "Get Context Hub source metadata",
+    }
+    "/api/context-hub/sources/:id/pieces/:offset" {
+        PUT routes::context_hub::write_piece => "Write a Context Hub source piece",
+        GET routes::context_hub::read_piece => "Read a Context Hub source piece",
+    }
+    "/api/context-hub/sources/:id/finish" {
+        POST routes::context_hub::finish => "Verify and finish a Context Hub source",
     }
     "/api/conversations" {
         GET routes::conversations::list_conversations => "List conversations",
         POST routes::conversations::create_conversation => "Create a conversation",
     }
     "/api/sessions" {
-        GET routes::sessions::list_sessions => Agent "List chat sessions",
-    }
-    "/api/agent-sessions" {
-        GET routes::sessions::list_agent_sessions => Agent "List agent sessions",
+        GET routes::runs::list_sessions => "List chat sessions",
     }
     "/api/sessions/:id" {
-        GET routes::sessions::get_session => Agent "Get a session with its messages",
+        GET routes::runs::get_session => "Get a session with its messages",
     }
     "/api/sessions/:id/reset" {
-        POST routes::sessions::reset_session => Main "Clear a session's history",
+        POST routes::runs::reset_session [body crate::routes::common::EmptyBody] => "Clear a session's history",
     }
     "/api/sessions/:id/runs" {
-        GET routes::runs::list_session_runs => Main "List a session's runs",
-    }
-    "/api/cron" {
-        GET routes::cron::list_cron_jobs => Agent "List cron jobs",
-        POST routes::cron::create_cron_job => Agent "Create a cron job",
-    }
-    "/api/cron/:id" {
-        GET routes::cron::get_cron_job => Agent "Get a cron job",
-        PATCH routes::cron::update_cron_job => Agent "Update a cron job",
-        DELETE routes::cron::delete_cron_job => Agent "Delete a cron job",
-    }
-    "/api/cron/:id/pause" {
-        POST routes::cron::pause_cron_job => Agent "Pause a cron job",
-    }
-    "/api/cron/:id/resume" {
-        POST routes::cron::resume_cron_job => Agent "Resume a cron job",
-    }
-    "/api/cron/:id/run" {
-        POST routes::cron::run_cron_job => Agent "Run a cron job now",
-    }
-    "/api/cron/:id/runs" {
-        GET routes::cron::list_cron_runs => Agent "List a cron job's runs",
+        GET routes::runs::list_session_runs => "List a session's runs",
     }
     "/api/logs" {
         GET routes::logs::get_logs => "Read runtime logs",
+    }
+    "/api/security/log" {
+        GET routes::security::log => "Read the security log, newest first",
+    }
+    "/api/security/egress" {
+        GET routes::security::egress => "List the network hosts bots' commands reached",
+    }
+    "/api/security/verify" {
+        GET routes::security::verify => "Check that no row of the security log was changed or removed",
     }
     "/api/metrics" {
         GET routes::metrics::get_metrics => "Usage and cost metrics",
     }
     "/api/metrics/prompt-cache" {
-        GET routes::metrics_prompt_cache::get_prompt_cache => "Prompt cache metrics",
+        GET routes::metrics::get_prompt_cache => "Prompt cache metrics",
     }
     "/api/metrics/compare" {
-        GET routes::metrics_compare::compare => "Compare metrics between periods",
+        GET routes::metrics::compare => "Compare metrics between periods",
     }
     "/api/metrics/bottlenecks" {
-        GET routes::metrics_bottlenecks::bottlenecks => "Slowest tools and steps",
+        GET routes::metrics::bottlenecks => "Slowest tools and steps",
     }
     "/api/images" {
-        POST routes::images::generate_image => Agent "Generate an image as the calling agent",
+        POST routes::agents::generate_image [body rushdino_agent::images::ImageRequest] => "Generate an image as the calling agent",
     }
     "/api/input-requests" {
         GET routes::input_requests::list_input_requests => "Questions waiting for the user",
@@ -175,24 +132,23 @@ api_routes! {
         POST routes::input_requests::resolve_input_request => "Answer or cancel a waiting question",
     }
     "/api/runs" {
-        GET routes::runs::list_runs => Agent "List runs",
-        POST routes::runs::create_run => Agent "Start a run",
+        GET routes::runs::list_runs => "List runs",
+        POST routes::runs::create_run [body crate::routes::runs::CreateRunRequest] => "Start a run",
     }
     "/api/background-runs" {
-        GET routes::background_runs::list_background_runs => "List background runs",
-        POST routes::background_runs::create_background_run => "Start a background run",
+        GET routes::runs::list_background_runs => "List background runs",
     }
     "/api/runs/:id" {
-        GET routes::runs::get_run => Agent "Get a run",
-    }
-    "/api/runs/:id/summary" {
-        POST routes::runs::summarize_run => "Title a completed run",
+        GET routes::runs::get_run => "Get a run",
     }
     "/api/runs/:id/abort" {
-        POST routes::runs::abort_run => Main "Abort a run",
+        POST routes::runs::abort_run [body crate::routes::common::EmptyBody] => "Abort a run",
+    }
+    "/api/runs/:id/steer" {
+        POST routes::runs::steer_run [body crate::routes::runs::SteerRunRequest] => "Steer the active Main run",
     }
     "/api/runs/:id/wait" {
-        GET routes::runs::wait_for_run => Agent "Wait for a run to finish",
+        GET routes::runs::wait_for_run => "Wait for a run to finish",
     }
     "/api/system/summary" {
         GET routes::system::get_system_summary => "System summary",
@@ -203,460 +159,494 @@ api_routes! {
     "/api/system/doctor" {
         GET routes::system::get_doctor_report => "Doctor report",
     }
-    "/api/system/kill-switch" {
-        GET routes::kill_switch::get_kill_switch => Agent "Kill switch state",
-        POST routes::kill_switch::set_kill_switch => Agent "Engage or release the kill switch; an agent may only engage it",
+    "/api/system/capabilities" {
+        GET routes::system::get_capabilities => "Installed local CLIs and provider connection capabilities",
     }
-    "/api/web/launch-tokens" {
-        POST routes::browser_sessions::issue => "Issue a one-time launch token for the web workspace",
+    "/api/pair/start" {
+        POST routes::pair::start [body crate::routes::pair::StartPairRequest] => "Start a challenge-bound desktop pairing request",
     }
-    "/api/web/launch-tokens/redeem" {
-        POST routes::browser_sessions::redeem => "Spend a launch token for the loopback dev gateway's own session",
+    "/api/pair/complete" {
+        POST routes::pair::complete [body crate::routes::pair::CompletePairRequest] => "Complete a desktop pairing request and exchange the challenge secret",
+    }
+    "/api/pair/requests" {
+        GET routes::pair::list_requests => "List pending desktop pairing requests",
+    }
+    "/api/pair/approve" {
+        POST routes::pair::approve [body crate::routes::pair::PairCodeRequest] => "Approve a pending desktop pairing code",
+    }
+    "/api/pair/deny" {
+        POST routes::pair::deny [body crate::routes::pair::PairCodeRequest] => "Deny a pending desktop pairing code",
+    }
+    "/api/devices/register" {
+        POST routes::devices::register_with_code [body crate::routes::devices::RegisterWithCodeRequest] => "Register a desktop's device key with a one-time connect code",
+    }
+    "/api/devices" {
+        GET routes::devices::list => "List the desktops registered with their own key",
+        POST routes::devices::register [body crate::routes::devices::RegisterDeviceRequest] => "Register a device key for the signed-in operator",
+    }
+    "/api/devices/connect-codes" {
+        POST routes::devices::create_connect_code [body crate::routes::common::EmptyBody] => "Make a one-time connect code for one more desktop",
+    }
+    "/api/devices/:id" {
+        PATCH routes::devices::rename [body crate::routes::devices::RenameDeviceRequest] => "Rename a registered desktop",
+    }
+    "/api/devices/:id/revoke" {
+        POST routes::devices::revoke [body crate::routes::common::EmptyBody] => "Revoke a desktop's key",
     }
     "/api/system/thinking-level" {
         PATCH routes::system::patch_thinking_level => "Set the thinking level",
     }
-    "/api/agent-tools/:kind" {
-        POST routes::agent_tools::run => Agent "Run a recall or inbox tool as the calling agent, or as Main",
-    }
-    "/api/system/soul-memory" {
-        GET routes::soul_memory::get_soul_memory_state => "Soul and memory files",
-    }
-    "/api/system/soul-memory/file" {
-        PATCH routes::soul_memory::patch_core_file => "Edit a core soul or memory file",
-    }
-    "/api/system/soul-memory/daily/:date" {
-        PUT routes::soul_memory::put_daily_memory_file => "Write a daily memory file",
+    "/api/search/:kind" {
+        POST routes::conversations::run_search [body crate::routes::conversations::SearchRequest] => "Run a memory or conversation history search",
     }
     "/api/system/prompt" {
-        GET routes::soul_memory::get_system_prompt => "Main's system prompt",
+        GET routes::system::get_system_prompt => "Main's system prompt",
     }
     "/api/system/tools" {
-        GET routes::soul_memory::get_registered_tools => "Registered agent tools",
+        GET routes::system::get_registered_tools => "Registered agent tools",
     }
     "/api/agents" {
-        GET routes::agents::list_agents => Agent "List agents",
-        POST routes::agent_team::persist_agent => Main "Create or update an agent",
+        GET routes::agents::list_agents => "List agents",
+        POST routes::agents::persist_agent [body rushdino_agent::PersistTeammateInput] => "Create or update a peer bot",
+    }
+    "/api/agents/:id/service-identities" {
+        GET routes::agents::list_service_identities => "List the service identities of this bot account",
+    }
+    "/api/agents/main" {
+        GET routes::agents::get_main_agent => "Get primary bot (main)",
+        DELETE routes::agents::delete_main_agent => "Reject deleting primary bot (main)",
     }
     "/api/team-activity" {
         GET routes::team_activity::list_team_activity => "List agent team messages",
     }
-    "/api/team-activity/:id" {
-        GET routes::team_activity::get_team_activity_message => "Get an agent team message",
+    "/api/attention" {
+        GET routes::system::get_attention => "Unified operator attention inbox across questions, bots, blockers, routines, and spend",
     }
-    "/api/agents/progress" {
-        GET routes::agent_progress::get_agent_progress => "Progress of working agents",
+    "/api/agent-loops" {
+        GET routes::agent_loops::list_loops => "List recurring agent loops",
+        POST routes::agent_loops::create_loop [body crate::routes::agent_loops::CreateAgentLoopBody] => "Create a recurring agent loop",
+    }
+    "/api/agent-loops/:id" {
+        GET routes::agent_loops::get_loop => "Get a recurring agent loop",
+        PATCH routes::agent_loops::update_loop [body crate::routes::agent_loops::UpdateAgentLoopBody] => "Update a recurring agent loop",
+        DELETE routes::agent_loops::delete_loop => "Delete a recurring agent loop",
+    }
+    "/api/agent-loops/:id/run" {
+        POST routes::agent_loops::run_loop [body crate::routes::common::EmptyBody] => "Trigger a recurring agent loop immediately",
+    }
+    "/api/agent-loops/:id/runs" {
+        GET routes::agent_loops::list_loop_runs => "List execution history of a recurring agent loop",
+    }
+    "/api/event-triggers" {
+        GET routes::event_triggers::list_triggers => "List event triggers",
+        POST routes::event_triggers::create_trigger [body rushdino_agent::CreateEventTriggerInput] => "Create an event trigger",
+    }
+    "/api/event-triggers/:id" {
+        PATCH routes::event_triggers::update_trigger [body rushdino_agent::UpdateEventTriggerInput] => "Update an event trigger",
+        DELETE routes::event_triggers::delete_trigger => "Delete an event trigger",
+    }
+    "/api/event-triggers/:id/fire" {
+        POST routes::event_triggers::fire_trigger [body rushdino_agent::FireEventTriggerInput] => "Fire an event trigger and wake the target bot if actionable",
+    }
+    "/api/event-triggers/:id/deliveries" {
+        GET routes::event_triggers::list_deliveries => "List recent deliveries for an event trigger",
     }
     "/api/agents/:id" {
-        DELETE routes::agents::delete_agent => Main "Delete an agent",
+        GET routes::agents::get_agent => "Get a single agent",
+        PATCH routes::agents::update_agent [body crate::routes::agents::UpdateAgentRequest] => "Update an existing agent",
+        DELETE routes::agents::delete_agent => "Delete an agent",
     }
     "/api/agents/:id/assign" {
-        POST routes::agent_team::assign_agent_work => Main "Assign work to an agent",
-    }
-    "/api/agents/:id/handoff" {
-        POST routes::agent_team::handoff_agent_work => Main "Hand work off to an agent",
+        POST routes::agents::assign_agent_work [body crate::routes::agents::AssignWorkRequest] => "Assign work to a peer bot",
     }
     "/api/agents/:id/resume" {
-        POST routes::agents::resume_agent => Main "Resume a paused agent",
-    }
-    "/api/agents/:id/avatar.lottie.json" {
-        GET routes::agents::get_agent_avatar => "Agent avatar animation",
+        POST routes::agents::resume_agent => "Resume a paused agent",
     }
     "/api/agents/:id/runtime" {
-        GET routes::agents::get_agent_runtime => Agent "Agent runtime state",
+        GET routes::agents::get_agent_runtime => "Agent runtime state",
     }
-    "/api/agents/:id/files/:filename" {
-        PATCH routes::agents::update_agent_file => "Edit an agent workspace file",
-    }
-    "/api/background-processes" {
-        GET routes::background_processes::list => Agent "List the background processes the caller sees",
-        POST routes::background_processes::start => Agent "Start a background process as the caller",
-    }
-    "/api/background-processes/:id" {
-        GET routes::background_processes::get => Agent "Get a background process",
-    }
-    "/api/background-processes/:id/logs" {
-        GET routes::background_processes::logs => Agent "Read a background process's output",
-    }
-    "/api/background-processes/:id/wait" {
-        POST routes::background_processes::wait => Agent "Wait for a background process's output line or exit",
-    }
-    "/api/background-processes/:id/stop" {
-        POST routes::background_processes::stop => Agent "Stop a background process and its process group",
-    }
-    "/api/environments" {
-        GET routes::environments::list_environments => Main "List runnable environments",
-        POST routes::environments::create_environment => Main "Create a project environment and start it",
-    }
-    "/api/environments/:id" {
-        GET routes::environments::get_environment => Main "Get an environment",
-        DELETE routes::environments::remove_environment => Main "Stop an environment and remove its worktree",
-    }
-    "/api/environments/:id/start" {
-        POST routes::environments::start_environment => Main "Start an environment's services",
-    }
-    "/api/environments/:id/stop" {
-        POST routes::environments::stop_environment => Main "Stop an environment's services",
-    }
-    "/api/environments/:id/logs" {
-        GET routes::environments::environment_logs => Main "Tail an environment service log",
-    }
-    "/api/environments/:id/handoff" {
-        GET routes::environments::handoff_preflight => "What a handoff of an environment would meet",
-        POST routes::environments::hand_off_environment => "Open a draft PR, merge or discard an environment",
-    }
-    "/api/projects" {
-        GET routes::projects::list_projects => Agent "List projects",
-        POST routes::projects::create_project => Main "Create a project",
-    }
-    "/api/projects/:id" {
-        GET routes::projects::get_project => Agent "Get a project",
-        PATCH routes::projects::update_project => Main "Update a project",
-        DELETE routes::projects::delete_project => Main "Delete a project",
-    }
-    "/api/projects/:id/workflows" {
-        GET routes::projects::list_project_workflows => "List a project's workflows",
-        POST routes::projects::link_project_workflow => "Link a workflow to a project",
-    }
-    "/api/projects/:id/workflows/:workflow_id" {
-        DELETE routes::projects::unlink_project_workflow => "Unlink a workflow from a project",
-    }
-    "/api/projects/:id/folders" {
-        GET routes::projects::list_project_folders => "List a project's folders",
-        POST routes::projects::add_project_folder => "Add a folder to a project",
-    }
-    "/api/projects/:id/folders/:folder_id" {
-        DELETE routes::projects::delete_project_folder => "Remove a folder from a project",
-    }
-    "/api/projects/:id/library/uploads" {
-        GET routes::library::uploads => "List a project's library uploads",
-        POST routes::library::upload => "Upload a file to a project's library",
-    }
-    "/api/projects/:id/library/uploads/:name/text" {
-        GET routes::library::upload_text => "Extracted text of a library upload",
-    }
-    "/api/projects/:id/library/documents" {
-        GET routes::library::documents => "List a project's library documents",
-    }
-    "/api/projects/:id/library/marks" {
-        GET routes::library::marks => "List the outdated marks and link repairs Project dreams keep on a project's library documents",
-    }
-    "/api/projects/:id/library/documents/text" {
-        GET routes::library::document_text => "Extracted text of a library document",
-    }
-    "/api/projects/:id/specs" {
-        GET routes::specs::list => Agent "List a project's specs",
-    }
-    "/api/projects/:id/specs/:slug" {
-        GET routes::specs::get => Agent "Get a spec",
-    }
-    "/api/projects/:id/specs/:slug/draft" {
-        POST routes::specs::draft => Agent "Open or replace a spec's draft",
-    }
-    "/api/projects/:id/specs/:slug/submit" {
-        POST routes::specs::submit => Agent "Submit a spec's draft for approval",
-    }
-    "/api/projects/:id/specs/:slug/revisions/:revision/decision" {
-        POST routes::specs::decide => "Accept or reject a spec revision",
-    }
-    "/api/projects/:id/specs/:slug/retire" {
-        POST routes::specs::retire => "Retire a spec",
-    }
-    "/api/projects/:id/specs/:slug/reinstate" {
-        POST routes::specs::reinstate => "Reinstate a retired spec",
-    }
-    "/api/projects/:id/conversations" {
-        GET routes::projects::list_project_conversations => "List a project's conversations",
-    }
-    "/api/workflow-templates" {
-        GET orchestration::workflows_api::templates_list => "List workflow templates",
-    }
-    "/api/workflow-templates/commands" {
-        POST orchestration::workflows_api::template_command => "Run a workflow template command",
-    }
-    "/api/processes" {
-        GET orchestration::process::list => Main "List phase guides",
-        POST orchestration::process::create => Main "Create a phase guide",
-    }
-    "/api/processes/:id/approve" {
-        POST orchestration::process::approve => "Approve a phase guide",
-    }
-    "/api/processes/:id" {
-        PUT orchestration::process::update => Main "Update a phase guide",
+    "/api/agents/:id/team" {
+        PUT routes::agents::set_agent_team [body crate::routes::agents::SetAgentTeamRequest] => "Set whom a bot reports to and whether it pulls its next task by itself",
     }
     "/api/tasks" {
-        GET orchestration::task::list => Agent "List tasks",
-        POST orchestration::task::create => Agent "Create a task",
+        GET routes::bot_tasks::list_tasks => "List Kanban board bot tasks",
+        POST routes::bot_tasks::create_task [body rushdino_agent::CreateBotTaskInput] => "Create a Kanban board bot task",
     }
     "/api/tasks/:id" {
-        GET orchestration::task::get => Agent "Get a task",
-        PUT orchestration::task::update => Agent "Update a draft task",
+        GET routes::bot_tasks::get_task => "Get one Kanban board bot task",
+        PATCH routes::bot_tasks::update_task [body rushdino_agent::UpdateBotTaskInput] => "Update a Kanban board bot task",
+        DELETE routes::bot_tasks::delete_task => "Delete a Kanban board bot task",
     }
-    "/api/tasks/:id/commands" {
-        POST orchestration::task::command => Agent "Start, pause, resume or cancel a task",
+    "/api/tasks/:id/notes" {
+        GET routes::bot_tasks::list_notes => "List notes left on a board task",
+        POST routes::bot_tasks::add_note [body crate::routes::bot_tasks::AddNoteRequest] => "Leave a note on a board task without interrupting its bot",
     }
-    "/api/workflows" {
-        GET orchestration::workflows_api::list => Agent "List workflows",
-        POST orchestration::workflows_api::create => Agent "Create a workflow",
+    "/api/tasks/:id/dispatch" {
+        POST routes::bot_tasks::dispatch_task [body crate::routes::bot_tasks::DispatchTaskRequest] => "Dispatch a Kanban board task to a bot inbox",
     }
-    "/api/workflows/:id" {
-        GET orchestration::workflows_api::get => Agent "Get a workflow",
-        DELETE orchestration::workflows_api::delete => Agent "Delete a workflow",
+    "/api/rooms" {
+        GET routes::team_rooms::list_rooms => "List team rooms, with details for one chat's rooms",
     }
-    "/api/workflows/:id/commands" {
-        POST orchestration::workflows_api::command => Agent "Pause, resume, cancel or retry a workflow",
+    "/api/rooms/:id" {
+        GET routes::team_rooms::get_room => "Get one team room with its members, tasks and posts",
     }
-    "/api/workflows/:id/nodes" {
-        GET orchestration::workflows_api::nodes => Agent "List a workflow's nodes",
+    "/api/agents/:id/telegram" {
+        GET routes::telegram::get_connection => "Read a bot's Telegram connection status",
+        PUT routes::telegram::connect => "Connect a bot to Telegram with a BotFather token",
+        DELETE routes::telegram::disconnect => "Disconnect a bot from Telegram and remove its token",
     }
-    "/api/workflows/:id/nodes/:node_id/attempts" {
-        GET orchestration::workflows_api::node_attempts => Agent "List a workflow node's attempts",
+    "/api/agents/:id/telegram/pair" {
+        POST routes::telegram::regenerate_pairing => "Generate a fresh one-time Telegram pairing code for a bot",
     }
-    "/api/workflows/:id/events" {
-        GET orchestration::workflows_api::events => Agent "List a workflow's events",
+    "/api/channels" {
+        GET routes::channels::list => "List outside chats the bots sit in, pending ones first",
+    }
+    "/api/channels/:id" {
+        GET routes::channels::get => "Read one outside chat with its seats",
+        PATCH routes::channels::update [body crate::routes::channels::UpdateChannelRequest] => "Set an outside chat's state or notes",
+    }
+    "/api/channels/:id/messages" {
+        GET routes::channels::messages => "Read an outside chat's recent messages in and out",
+    }
+    "/api/channels/:id/activity" {
+        GET routes::channels::activity => "Read what the bots did in an outside chat, newest first",
+    }
+    "/api/channels/:id/tasks" {
+        GET routes::channels::tasks => "Read board tasks started from an outside chat and what from it needs the operator",
+    }
+    "/api/channels/:id/people" {
+        GET routes::channels::people => "Read who wrote in an outside chat, and the operator, with platform roles",
+    }
+    "/api/background-processes" {
+        GET routes::background_processes::list => "List the background processes the caller sees",
+        POST routes::background_processes::start [body rushdino_agent::engine_background_processes::StartProcess] => "Start a background process as the caller",
+    }
+    "/api/background-processes/:id" {
+        GET routes::background_processes::get => "Get a background process",
+    }
+    "/api/background-processes/:id/logs" {
+        GET routes::background_processes::logs => "Read a background process's output",
+    }
+    "/api/background-processes/:id/wait" {
+        POST routes::background_processes::wait [body rushdino_agent::background_processes::WaitQuery] => "Wait for a background process's output line or exit",
+    }
+    "/api/background-processes/:id/stop" {
+        POST routes::background_processes::stop [body crate::routes::common::EmptyBody] => "Stop a background process and its process group",
     }
     "/api/conversations/:id" {
         GET routes::conversations::get_conversation => "Get a conversation",
     }
+    "/api/conversations/:id/updates" {
+        GET routes::conversations::get_updates => "Read incremental conversation display updates",
+    }
+    "/api/conversations/:id/events" {
+        GET routes::conversations::get_events => "Watch conversation display invalidations",
+    }
+    "/api/conversations/:id/messages" {
+        GET routes::conversations::get_messages => "Read an older conversation display page",
+    }
+    "/api/conversations/:id/compact" {
+        POST routes::conversations::compact_conversation => "Manually compact a conversation",
+    }
     "/api/dreams" {
         GET routes::dreams::list => "List a scope's dreams, newest first",
-        POST routes::dreams::start => "Start a dream of a scope (operator trigger)",
     }
     "/api/dreams/journal" {
         GET routes::dreams::journal => "List a scope's journal of dream changes, newest first",
     }
-    "/api/dreams/journal/:id/approve" {
-        POST routes::dreams::approve => "Approve a dream proposal against the record version it was proposed on",
-    }
-    "/api/dreams/journal/:id/reject" {
-        POST routes::dreams::reject => "Reject a dream proposal as wrong, unclear or not now",
-    }
     "/api/dreams/journal/:id/undo" {
-        POST routes::dreams::undo => "Undo an applied dream change as wrong, unclear or not now",
+        POST routes::dreams::undo => "Undo a change the Dreamer applied, as wrong, unclear or not now",
     }
     "/api/dreams/records" {
         GET routes::dreams::records => "List a scope's derived Memory records and Guidance items",
     }
-    "/api/dreams/records/:id/measurements" {
-        GET routes::dreams::measurements => "List the Main turns measured for a Guidance item",
+    "/api/dreams/sim" {
+        GET routes::dreams::list_sim => "List Self-Improvement Memory (SIM) ledger entries",
     }
-    "/api/dreams/measurements/:id/label" {
-        POST routes::dreams::label => "Hand-label a measured turn's opportunity and compliance",
+    "/api/dreams/skill-proposals" {
+        GET routes::dreams::list_skill_proposals => "List Dreamer skill and SOP proposals",
     }
-    "/api/dreams/calibration" {
-        GET routes::dreams::calibration => "Compare Jev's Guidance judgments with the hand-labeled sample",
+    "/api/dreams/skill-proposals/:id/decide" {
+        POST routes::dreams::decide_skill_proposal => "Record an acknowledgement or dismissal for a skill proposal",
     }
-    "/api/dreams/records/:id/cases" {
-        GET routes::dreams::cases => "List the comprehension cases a Guidance item passed, rerun when the runtime model changes",
+    "/api/dreams/skill-proposals/:id/apply" {
+        POST routes::dreams::apply_skill_proposal => "Apply a skill proposal to its installed SKILL.md",
+    }
+    "/api/dreams/health" {
+        GET routes::dreams::health_digest => "Get Dreamer health digest and judge calibration status",
+    }
+    "/api/dreams/learning-agenda" {
+        GET routes::dreams::list_learning_agenda => "List gap-driven Learning Agenda items",
+        POST routes::dreams::enqueue_learning_agenda [body rushdino_agent::dreaming::research::NewAgendaItemInput] => "Enqueue a Learning Agenda item for quarantined web research",
+    }
+    "/api/dreams/learning-agenda/:id/dismiss" {
+        POST routes::dreams::dismiss_learning_agenda => "Dismiss a queued Learning Agenda item",
+    }
+    "/api/dreams/research-briefs" {
+        GET routes::dreams::list_research_briefs => "List third_party Research Briefs",
     }
     "/api/dreams/:id" {
         GET routes::dreams::get => "Read one dream",
     }
-    "/api/dreams/:id/observations" {
-        GET routes::dreams::observations => "List the Observations a dream extracted",
-    }
     "/api/pinned-instructions" {
-        GET routes::pinned_instructions::list => "List the user's active pinned instructions",
-        POST routes::pinned_instructions::create => "Pin an instruction, superseding the pin on its claim key",
+        GET routes::dreams::list_pinned_instructions => "List the user's active pinned instructions",
     }
-    "/api/pinned-instructions/:id" {
-        PATCH routes::pinned_instructions::edit => "Edit a pinned instruction",
-        DELETE routes::pinned_instructions::remove => "Remove a pinned instruction",
-    }
-    "/api/conversations/:conversation_id/messages/:message_id/panels/:panel_id/state" {
-        GET routes::panels::get_state => "Read saved panel controls",
-        PUT routes::panels::save_state => "Save panel controls at an expected version",
-    }
-    "/api/conversations/:conversation_id/messages/:message_id/panels/:panel_id/actions" {
-        POST routes::panels::action => "Validate a panel navigation action",
-    }
-    "/api/epochs" {
-        GET routes::epochs::list_epochs => "List epochs",
-    }
-    "/api/epochs/retention" {
-        GET routes::epoch_retention::preview => "Preview epoch retention cleanup",
-        POST routes::epoch_retention::cleanup => "Delete epochs past retention",
-    }
-    "/api/epochs/:a/diff/:b" {
-        GET routes::epochs::diff_epochs => "Diff two epochs",
-    }
-    "/api/experiments" {
-        GET routes::experiments::list_experiments => "List experiments",
-        POST routes::experiments::create_experiment => "Create an experiment",
-    }
-    "/api/experiments/:id" {
-        GET routes::experiments::get_experiment => "Get an experiment",
-    }
-    "/api/experiments/:id/archive" {
-        POST routes::experiments::archive_experiment => "Archive an experiment",
-    }
-    "/api/experiments/:id/models" {
-        PUT routes::experiments::set_models => "Set an experiment's models",
-    }
-    "/api/experiments/:id/stop" {
-        POST routes::experiments::stop_trials => "Stop an experiment's trials",
-    }
-    "/api/experiments/:id/trials" {
-        POST routes::trials::run_trials => "Run trials",
-    }
-    "/api/experiments/:id/inputs/:input_id" {
-        GET routes::trials::get_input_trials => "Trials for one input",
-    }
-    "/api/experiments/:id/trials/:trial_id/diff" {
-        GET routes::trials::get_trial_diff => "Diff of a trial's changes",
-    }
-    "/api/experiments/:id/trials/:trial_id/apply" {
-        POST routes::trials::apply_trial => "Apply a trial's changes",
-    }
-    "/api/experiments/:id/results" {
-        GET routes::trial_results::get_results => "Experiment results",
-    }
-    "/api/experiments/:id/suite-runs" {
-        POST routes::suites::run_suite => "Run a suite with an experiment's models",
-    }
-    "/api/suites" {
-        GET routes::suites::list_suites => "List suites",
-        POST routes::suites::create_suite => "Create a suite",
-    }
-    "/api/suites/:id" {
-        GET routes::suites::get_suite => "Get a suite",
-    }
-    "/api/suites/:id/versions" {
-        POST routes::suites::add_version => "Add a suite version",
-    }
-    "/api/suites/:id/versions/:version/fixtures" {
-        GET routes::suites::get_web_fixtures => "Web fixtures of a suite version",
-    }
-    "/api/suites/:id/archive" {
-        POST routes::suites::archive_suite => "Archive a suite",
-    }
-    "/api/suites/:id/schedules" {
-        POST routes::suites::create_schedule => "Schedule a suite",
-    }
-    "/api/suite-schedules/:id" {
-        PUT routes::suites::update_schedule => "Update a suite schedule",
-    }
-    "/api/suite-runs/:run_id" {
-        GET routes::suites::get_suite_run => "Get a suite run",
+    "/api/brain/changes" {
+        GET routes::dreams::changes => "List Brain's changelog: what the bots added, edited, retired and deleted",
     }
     "/api/traces" {
         GET routes::traces::list_traces => "List traces",
     }
+    "/api/traces/:trace_id/spans/:span_id/context" {
+        GET routes::traces::get_context => "Get recorded model context",
+    }
     "/api/traces/:trace_id" {
         GET routes::traces::get_trace => "Get a trace",
     }
-    "/api/graph/facts" {
-        GET routes::graph::facts => "List knowledge graph facts",
-    }
-    "/api/graph/facts/:id" {
-        DELETE routes::graph::delete_fact => "Delete a knowledge graph fact",
-    }
     "/api/config" {
-        GET routes::config::get_config => Main "Read config.toml; an agent gets secrets redacted",
-        PATCH routes::config::patch_config => Main "Merge-patch config.toml; an agent only the keys Main may set",
+        GET routes::config::get_config => "Read config.toml",
+        PATCH routes::config::patch_config [body crate::routes::config::ConfigPatchBody] => "Merge-patch config.toml",
+    }
+    "/api/config/reload" {
+        POST routes::config::reload_config [body crate::routes::common::EmptyBody] => "Read config.toml and credentials.toml again after an edit outside the server",
     }
     "/api/credentials" {
         GET routes::config::get_credentials => "Read credentials, masked",
-        PATCH routes::config::patch_credentials => "Merge-patch credentials.toml",
+        PATCH routes::config::patch_credentials [body crate::routes::config::ConfigPatchBody] => "Merge-patch credentials.toml",
     }
     "/api/profiles" {
         GET routes::providers::list_profiles => "List provider profiles",
-        POST routes::providers::create_profile => "Create a provider profile",
+        POST routes::providers::create_profile [body crate::routes::providers::CreateProfileBody] => "Create a provider profile",
     }
     "/api/skills" {
-        GET routes::skills::list_skills => Main "List installed skills",
-        POST routes::skills::upsert_skill => Main "Install or update a skill",
-    }
-    "/api/studios" {
-        GET routes::studios::list => "List Studios",
-    }
-    "/api/studios/:id" {
-        GET routes::studios::detail => "Read a Studio and its revisions",
-        DELETE routes::studios::delete => "Delete a Studio and its bundles",
-    }
-    "/api/studios/:id/revisions" {
-        POST routes::studios::publish => "Publish an operator-written Studio revision",
-    }
-    "/api/studios/:id/revisions/:revision/decision" {
-        POST routes::studios::decide => "Approve or reject a revision's permissions",
-    }
-    "/api/studios/:id/revisions/:revision/activate" {
-        POST routes::studios::activate => "Run an earlier or later ready revision",
-    }
-    "/api/studios/:id/revisions/:revision/files/*path" {
-        GET routes::studios::file => "Read a ready revision's file with its policy",
-    }
-    "/api/studios/:id/storage" {
-        GET routes::studios::storage_list => "List a Studio's storage keys for a revision",
-    }
-    "/api/studios/:id/storage/:key" {
-        GET routes::studios::storage_get => "Read a Studio storage value",
-        PUT routes::studios::storage_set => "Write or remove a Studio storage value",
-    }
-    "/api/studios/:id/sessions" {
-        POST routes::studios::open_session => "Open the Studio session for a Project or none",
-    }
-    "/api/studios/:id/sessions/:conversation/state" {
-        PUT routes::studios::publish_state => "Publish the app's state summary",
-    }
-    "/api/studios/:id/sessions/:conversation/messages" {
-        POST routes::studios::send_message => "Admit a Run in the Studio session",
-    }
-    "/api/studios/:id/sessions/:conversation/actions" {
-        GET routes::studios::pending_actions => "Claim Studio action calls for the open page",
-        DELETE routes::studios::close_actions => "Tell waiting action calls the page closed",
-    }
-    "/api/studios/:id/sessions/:conversation/actions/:call" {
-        POST routes::studios::resolve_action => "Return the app's result for an action call",
-    }
-    "/api/studios/:id/sessions/:conversation/files" {
-        GET routes::studios::project_files_list => "List the bound Project's managed files",
-    }
-    "/api/studios/:id/sessions/:conversation/files/*path" {
-        GET routes::studios::project_file_read => "Read a bound Project's managed text file",
-        PUT routes::studios::project_file_write => "Write a bound Project's managed text file",
+        GET routes::skills::list_skills => "List installed skills",
+        POST routes::skills::upsert_skill [body crate::routes::skills::UpsertSkillRequest] => "Install or update a skill",
     }
     "/api/skill-catalog" {
-        GET routes::skills::skill_catalog => Main "Skills available to install",
+        GET routes::skills::skill_catalog => "Skills available to install",
     }
     "/api/skills/:name" {
-        DELETE routes::skills::delete_skill => Main "Remove a skill",
+        DELETE routes::skills::delete_skill => "Remove a skill",
     }
     "/api/mcp/status" {
-        GET routes::mcp::get_mcp_status => "MCP server status",
+        GET routes::system::get_mcp_status => "MCP server status",
     }
-    "/api/telegram/status" {
-        GET telegram::status => "Telegram connection status",
+    "/api/mcp/presets" {
+        GET routes::connectors::presets => "Ready-made connectors (Gmail, Google Drive)",
     }
-    "/api/channels/telegram/metrics" {
-        GET telegram::metrics::get_metrics => "Telegram channel metrics",
+    "/api/mcp/servers" {
+        POST routes::connectors::add [body crate::mcp_connectors::NewConnector] => "Add a connector (an MCP server)",
     }
-    "/api/telegram/pairing" {
-        GET telegram::pairing::get_pairing => "Telegram pairing state",
-        POST telegram::pairing::create_pairing => "Start Telegram pairing",
-        DELETE telegram::pairing::cancel_pairing => "Cancel Telegram pairing",
+    "/api/mcp/servers/:name" {
+        PATCH routes::connectors::update [body crate::mcp_connectors::ConnectorPatch] => "Change a connector's address or scopes",
+        DELETE routes::connectors::remove => "Remove a connector and revoke its sign-in",
     }
-    "/api/telegram/pairing/users/:user_id" {
-        DELETE telegram::pairing::revoke_user => "Revoke a paired Telegram user",
+    "/api/mcp/servers/:name/oauth-client" {
+        PUT routes::connectors::set_client [body crate::mcp_connectors::ClientInput] => "Save the OAuth client for a connector's authorization server",
+    }
+    "/api/mcp/servers/:name/sign-in" {
+        POST routes::connectors::sign_in [body crate::routes::connectors::SignInRequest] => "Start signing in to a connector",
+    }
+    "/api/mcp/servers/:name/sign-in/complete" {
+        POST routes::connectors::complete_sign_in [body crate::routes::connectors::CompleteSignInRequest] => "Finish a connector sign-in with the browser's redirect URL",
+    }
+    "/api/mcp/servers/:name/sign-out" {
+        POST routes::connectors::sign_out [body crate::routes::common::EmptyBody] => "Sign out of a connector and revoke its sign-in",
+    }
+    "/api/mcp/servers/:name/tools-reviewed" {
+        POST routes::connectors::tools_reviewed [body crate::routes::common::EmptyBody] => "Mark a connector's changed tools reviewed",
+    }
+    "/api/context-handoffs" {
+        GET routes::context_handoffs::list => "List handoffs visible in a Space",
+        POST routes::context_handoffs::write [body crate::routes::context_handoffs::HandoffRequest] => "Leave context for a recipient",
+    }
+    "/api/context-handoffs/:id" {
+        GET routes::context_handoffs::history => "Inspect handoff revisions",
+    }
+    "/api/spaces/:id/knowledge/reference" {
+        GET crate::knowledge_bundle::reader::reference => "Open a relative link from an exact Knowledge revision",
+    }
+    "/api/spaces/:id/knowledge/releases" {
+        GET crate::knowledge_bundle::list => "List pinned Knowledge releases",
+        POST crate::knowledge_bundle::publish [body crate::knowledge_bundle::Selection] => "Publish a portable Knowledge release",
+    }
+    "/api/spaces/:id/knowledge/releases/selection" {
+        POST crate::knowledge_bundle::selection::select [body crate::knowledge_bundle::selection::Change] => "Select a Knowledge release for new Space turns",
+    }
+    "/api/spaces/:id/knowledge/releases/:release/download" {
+        GET crate::knowledge_bundle::download => "Download a fixed OKF release",
+    }
+    "/api/knowledge/import" {
+        POST crate::knowledge_bundle::import => "Import an OKF archive into a managed Space",
+    }
+    "/api/knowledge/shared" {
+        GET routes::knowledge::list_shared => "Find shared Knowledge",
+        POST routes::knowledge::share [body crate::routes::knowledge::ShareRequest] => "Share a pinned Knowledge revision",
+        DELETE routes::knowledge::unshare => "Withdraw a Knowledge share",
+    }
+    "/api/knowledge/promotions/:id/apply" {
+        POST routes::knowledge_promotions::apply => "Apply a reviewed promotion",
+    }
+    "/api/knowledge/promotions/:id/undo" {
+        POST routes::knowledge_promotions::undo [body crate::routes::knowledge_promotions::RejectRequest] => "Undo a Memory promotion",
+    }
+    "/api/context-hub/policies" {
+        GET routes::context_policies::list => "List approved policy bindings",
+        POST routes::context_policies::activate [body crate::routes::context_policies::Activation] => "Activate a pinned Knowledge policy for a scope",
+    }
+    "/api/context-hub/policies/:id" {
+        DELETE routes::context_policies::revoke => "Revoke a policy binding",
+    }
+    "/api/context-hub/source-grants" {
+        POST routes::context_policies::grant [body crate::routes::context_policies::Grant] => "Grant scoped access to an immutable source",
+    }
+    "/api/context-hub/source-grants/:id" {
+        DELETE routes::context_policies::revoke_grant => "Revoke a scoped source grant",
+    }
+    "/api/spaces/:id/knowledge" {
+        GET routes::knowledge::list => "Find Knowledge pages in a Space",
+    }
+    "/api/spaces/:id/knowledge/save" {
+        POST routes::knowledge::save [body crate::routes::knowledge::SaveRequest] => "Write a Knowledge page against its parent revision",
+    }
+    "/api/spaces/:id/knowledge/open" {
+        GET routes::knowledge::open => "Open a Knowledge page revision",
+    }
+    "/api/knowledge/promotions" {
+        GET routes::knowledge_promotions::list => "List proposed Memory promotions",
+    }
+    "/api/knowledge/promotions/:id/reject" {
+        POST routes::knowledge_promotions::reject [body crate::routes::knowledge_promotions::RejectRequest] => "Reject a Memory promotion",
+    }
+    "/api/spaces" {
+        GET routes::spaces::list_spaces => "List Spaces",
+        POST routes::spaces::add_space [body crate::routes::spaces::AddSpaceRequest] => "Add a local folder as a Space",
+    }
+    "/api/uploads" {
+        POST routes::uploads::start [body crate::uploads::StartUploadRequest] => "Start sending files from a desktop to a chat's uploads folder, a Space or a state import",
+    }
+    "/api/state" {
+        GET routes::state::status => "Whether an import waits for a restart, and what the last one did",
+    }
+    "/api/state/exports" {
+        POST routes::state::start_export [body crate::routes::state::ExportRequest] => "Start writing an encrypted bundle of this server's state",
+    }
+    "/api/state/exports/:id" {
+        GET routes::state::get_job => "Status of an export or import",
+        DELETE routes::state::delete_export => "Delete an export's bundle once it was sent on",
+    }
+    "/api/state/exports/:id/download" {
+        GET routes::state::download_export => "Download an export's bundle",
+    }
+    "/api/state/imports" {
+        POST routes::state::start_import [body crate::routes::state::ImportRequest] => "Check and stage an uploaded bundle; the server restarts to replace its state with it",
+    }
+    "/api/state/imports/:id" {
+        GET routes::state::get_job => "Status of an import",
+    }
+    "/api/state/apply" {
+        POST routes::state::apply [body crate::routes::common::EmptyBody] => "Restart to apply an import or undo the CLI staged",
+    }
+    "/api/state/linked-spaces" {
+        GET routes::state::linked_spaces => "Linked Spaces an export would clone, copy or leave out",
+    }
+    "/api/state/hand-over" {
+        POST routes::state::hand_over [body crate::routes::state::HandOverRequest] => "Finish handing this server's work over: complete once the target took it, or resume it here",
+    }
+    "/api/uploads/:id" {
+        DELETE routes::uploads::cancel => "Cancel an upload and drop what arrived",
+    }
+    "/api/uploads/:id/files/:index/:offset" {
+        PUT routes::uploads::write_piece => "Send one piece of an uploaded file",
+    }
+    "/api/uploads/:id/finish" {
+        POST routes::uploads::finish => "Put an upload's files in place once every piece arrived",
+    }
+    "/api/spaces/browse" {
+        GET routes::spaces::browse_folders => "Browse folders on the machine when adding a Space",
+    }
+    "/api/spaces/:id" {
+        GET routes::spaces::get_space => "Get a Space",
+        PATCH routes::spaces::rename_space [body crate::routes::spaces::RenameSpaceRequest] => "Rename a Space",
+        DELETE routes::spaces::remove_space => "Remove a Space without touching its folder",
+    }
+    "/api/spaces/:id/tree" {
+        GET routes::spaces::tree => "List a Space's folders and files with their kinds",
+    }
+    "/api/spaces/:id/file" {
+        GET routes::spaces::read_file => "Read one file of a Space",
+        PUT routes::spaces::write_file [body crate::routes::spaces::WriteFileRequest] => "Write one text file of a Space",
+    }
+    "/api/spaces/:id/download" {
+        GET routes::spaces::download_file => "Download one file of a Space as it is",
+    }
+    "/api/spaces/:id/folders" {
+        POST routes::spaces::create_folder [body crate::routes::spaces::CreateFolderRequest] => "Make a folder in a Space",
+    }
+    "/api/spaces/:id/files" {
+        POST routes::spaces::create_file [body crate::routes::spaces::CreateFileRequest] => "Make a new canvas, song or doc in a Space",
+    }
+    "/api/spaces/:id/files/markdown-copy" {
+        POST routes::spaces::markdown_copy [body crate::routes::spaces::PathRequest] => "Copy a text file as Markdown",
+    }
+    "/api/spaces/:id/import" {
+        POST routes::spaces::import_files [body crate::routes::spaces::ImportRequest] => "Copy local files or folders into a Space",
+    }
+    "/api/spaces/:id/move" {
+        POST routes::spaces::move_entry [body crate::routes::spaces::MoveRequest] => "Move or rename a file or folder of a Space",
+    }
+    "/api/spaces/:id/entries" {
+        DELETE routes::spaces::trash_entry => "Move a file or folder of a Space to its trash",
+    }
+    "/api/spaces/:id/canvas" {
+        GET routes::spaces::canvas => "List a canvas's pages and frames",
+    }
+    "/api/spaces/:id/files/open" {
+        POST routes::spaces::open_file [body crate::routes::spaces::PathRequest] => "Open a file's team chat, with its tasks and team posts",
+    }
+    "/api/spaces/:id/files/detail" {
+        GET routes::spaces::file_detail => "Read an opened file's team chat, tasks and team posts",
+    }
+    "/api/spaces/:id/files/messages" {
+        POST routes::spaces::send_message [body crate::spaces::FileMessageRequest] => "Send or steer a message to Main on one file of a Space",
+    }
+    "/api/spaces/:id/results" {
+        GET routes::spaces::results => "List what the bots made for a Space",
+    }
+    "/api/spaces/:id/presence" {
+        GET routes::spaces::presence => "List the bots working on a Space's files now",
+    }
+    "/api/spaces/:id/cursors" {
+        GET routes::spaces::cursors => "List each bot's cursor in an opened file: where its latest tool calls work",
     }
     "/api/profiles/:id" {
-        PUT routes::providers::update_profile => "Update a provider profile",
+        PUT routes::providers::update_profile [body crate::routes::providers::UpdateProfileBody] => "Update a provider profile",
         DELETE routes::providers::delete_profile => "Delete a provider profile",
     }
     "/api/providers/:profile_id/models" {
         GET routes::providers::list_provider_models => "List a provider's models",
     }
     "/api/providers/usage" {
-        GET routes::metrics_subscriptions::get_usage => "Read provider subscription usage",
+        GET routes::metrics::get_usage => "Read provider subscription usage",
     }
-    "/api/providers/:profile_id/verify" {
-        GET routes::providers::verify_provider_connection => "Check a provider connection",
+    "/api/providers/clis" {
+        GET routes::providers::list_cli_providers => "Inspect auto-detected local provider CLIs",
     }
-    "/api/providers/:profile_id/connection" {
-        GET routes::providers::provider_connection => "Read a profile's last connection test",
+    "/api/providers/clis/refresh" {
+        POST routes::providers::refresh_cli_providers => "Re-probe local provider CLIs and refresh their subscription quotas",
     }
-    "/api/providers/:profile_id/test-connection" {
-        POST routes::providers::test_provider_connection => "Send a short real inference request with the model Main chat picked for a profile",
+    "/api/providers/clis/:cli/install" {
+        POST routes::providers::cli_setup::install => "Install a coding agent CLI on the server's machine with its vendor's install script",
+    }
+    "/api/providers/clis/:cli/sign-in" {
+        POST routes::providers::cli_setup::sign_in => "Start a coding agent CLI's sign-in on the server's machine and read the page to open",
+    }
+    "/api/providers/clis/setup/:id" {
+        GET routes::providers::cli_setup::session => "Read how a CLI install or sign-in is going",
+        DELETE routes::providers::cli_setup::cancel => "Stop a CLI install or sign-in",
+    }
+    "/api/providers/clis/setup/:id/code" {
+        POST routes::providers::cli_setup::send_code [body crate::cli_setup::SendCodeBody] => "Pass the code a sign-in page showed to the CLI waiting for it",
     }
     "/api/providers/:profile_id/connect-oauth/start" {
         POST routes::providers::connect_profile_oauth_start => "Start OAuth for a provider profile",
@@ -668,24 +658,33 @@ api_routes! {
         GET routes::providers::connect_profile_oauth_status => "Read how a provider sign-in finished at the local callback",
     }
     "/api/providers/openrouter/connect/start" {
-        POST routes::openrouter_oauth::connect_start => "Start connecting OpenRouter",
+        POST routes::providers::openrouter_oauth::connect_start => "Start connecting OpenRouter",
     }
     "/api/providers/openrouter/connect/complete" {
-        POST routes::openrouter_oauth::connect_complete => "Finish connecting OpenRouter",
+        POST routes::providers::openrouter_oauth::connect_complete => "Finish connecting OpenRouter",
     }
-    "/api/providers/openrouter/connect/cancel" {
-        POST routes::openrouter_oauth::connect_cancel => "Cancel connecting OpenRouter",
+    "/api/version/status" {
+        GET routes::version::status_handler => "Read current update settings, staged binary, receipts, and repair state",
+    }
+    "/api/version/mode" {
+        PATCH routes::version::set_mode_handler [body crate::routes::version::UpdateModeRequest] => "Persist automatic update mode while preserving any pinned version hold",
     }
     "/api/version/check" {
-        GET routes::version::check_version => "Check for a newer release",
+        POST routes::version::check_handler [body crate::routes::common::EmptyBody] => "Check GitHub releases and stage a newer update if available",
+    }
+    "/api/version/retry" {
+        POST routes::version::retry_handler [body crate::routes::common::EmptyBody] => "Clear a recorded update failure and queue an apply request",
+    }
+    "/api/version/readiness" {
+        GET routes::version::readiness_handler => "Check whether the server is idle before update preflight",
+    }
+    "/api/version/prepare" {
+        POST routes::version::prepare_handler [body crate::routes::common::EmptyBody] => "Prepare an idle server for an update",
+    }
+    "/api/version/cancel" {
+        POST routes::version::cancel_handler [body crate::routes::common::EmptyBody] => "Release update maintenance",
     }
     "/api/version/upgrade" {
-        POST routes::version::trigger_upgrade => "Upgrade to the newest release",
-    }
-    "/api/version/restart" {
-        POST routes::version::trigger_restart => "Restart the server",
-    }
-    "/api/version/skip" {
-        POST routes::version::skip_version => "Skip a release",
+        POST routes::version::trigger_upgrade [body crate::routes::common::EmptyBody] => "Upgrade to the newest release",
     }
 }

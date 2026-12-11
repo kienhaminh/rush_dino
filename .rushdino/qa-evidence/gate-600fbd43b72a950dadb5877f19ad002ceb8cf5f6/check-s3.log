@@ -1,0 +1,4 @@
+PASS temp_paths_share_one_write_lock
+PASS temp_lock_released_after_shell_failure
+PASS the_same_write_scope_is_serialized_and_another_scope_is_not
+PASS s3

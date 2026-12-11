@@ -1,9 +1,9 @@
-use std::{collections::HashMap, time::Instant};
+use std::collections::HashMap;
 
-use futures::StreamExt;
 use reqwest::Response;
 use serde_json::{json, Value};
 use tokio::sync::mpsc;
+use tokio::time::Instant;
 
 use rushdino_common::{models::ToolCall, ProviderFailure};
 
@@ -15,8 +15,9 @@ pub(super) async fn process_completions_stream(
     tx: mpsc::Sender<ChatChunk>,
     call_start: Instant,
 ) {
+    let mut watchdog = crate::http::StreamWatchdog::new(call_start);
     let mut stream = response.bytes_stream();
-    let mut buffer = String::new();
+    let mut buffer = crate::http::SseLineBuffer::default();
     // Pending tool calls in stream order, accumulating arguments across deltas:
     // (call_id, name, partial_args)
     let mut pending_calls: Vec<(String, String, String)> = Vec::new();
@@ -28,21 +29,20 @@ pub(super) async fn process_completions_stream(
     // Track time-to-first-token (ms from request sent to first text delta received).
     let mut ttft_ms: Option<i64> = None;
 
-    let mut finished = false;
-    while let Some(item) = stream.next().await {
+    let mut finish_reason: Option<String> = None;
+    while let Some(item) = watchdog.next(&mut stream).await {
         let chunk = match item {
             Ok(chunk) => chunk,
             Err(e) => {
-                let failure = ProviderFailure::stream(format!("stream dropped: {e}"));
-                let _ = tx.send(ChatChunk::failed(failure)).await;
+                let _ = tx.send(ChatChunk::failed(e)).await;
                 return;
             }
         };
-        buffer.push_str(&String::from_utf8_lossy(&chunk));
+        buffer.push_chunk(&chunk);
 
-        while let Some(idx) = buffer.find('\n') {
-            let line = buffer[..idx].trim().to_owned();
-            buffer = buffer[idx + 1..].to_owned();
+        while let Some(line_bytes) = buffer.next_line() {
+            let line_cow = String::from_utf8_lossy(line_bytes);
+            let line = line_cow.trim();
 
             if !line.starts_with("data:") {
                 continue;
@@ -52,6 +52,7 @@ pub(super) async fn process_completions_stream(
                 let _ = tx
                     .send(ChatChunk {
                         usage: pending_usage,
+                        finish_reason: Some(finish_reason.unwrap_or_else(|| "unknown".to_owned())),
                         total_ms: Some(call_start.elapsed().as_millis() as i64),
                         ttft_ms,
                         ..ChatChunk::end()
@@ -72,11 +73,39 @@ pub(super) async fn process_completions_stream(
                 let _ = tx.send(ChatChunk::failed(failure)).await;
                 return;
             }
-            if value
+            if let Some(reason) = value
                 .pointer("/choices/0/finish_reason")
-                .is_some_and(|reason| !reason.is_null())
+                .and_then(Value::as_str)
             {
-                finished = true;
+                watchdog.progress();
+                finish_reason = Some(reason.to_owned());
+            }
+
+            if value.pointer("/choices/0/delta").is_some_and(|delta| {
+                ["content", "reasoning_content", "reasoning"]
+                    .iter()
+                    .any(|key| {
+                        delta
+                            .get(key)
+                            .and_then(Value::as_str)
+                            .is_some_and(|text| !text.is_empty())
+                    })
+                    || delta
+                        .get("tool_calls")
+                        .and_then(Value::as_array)
+                        .is_some_and(|calls| {
+                            calls.iter().any(|call| {
+                                ["/id", "/function/name", "/function/arguments"].iter().any(
+                                    |path| {
+                                        call.pointer(path)
+                                            .and_then(Value::as_str)
+                                            .is_some_and(|text| !text.is_empty())
+                                    },
+                                )
+                            })
+                        })
+            }) {
+                watchdog.progress();
             }
 
             // Usage event: OpenAI sends a chunk with empty choices[] and a usage field
@@ -163,12 +192,12 @@ pub(super) async fn process_completions_stream(
             }
 
             // Check finish_reason: if tool_calls, finalise pending
-            let finish_reason = value
+            let current_finish_reason = value
                 .pointer("/choices/0/finish_reason")
                 .and_then(Value::as_str)
                 .unwrap_or_default();
 
-            if finish_reason == "tool_calls" {
+            if current_finish_reason == "tool_calls" {
                 // Provider ids can be missing or repeat across responses, and
                 // RushDino keys stored tool messages by id.
                 for (id, name, args_str) in pending_calls.drain(..) {
@@ -199,9 +228,10 @@ pub(super) async fn process_completions_stream(
             // AFTER this chunk but BEFORE [DONE] when include_usage=true. Let [DONE]
             // be the terminator so we always capture usage.
         }
+        buffer.compact();
     }
 
-    if !finished {
+    if finish_reason.is_none() {
         let failure = ProviderFailure::stream("stream ended before the response finished");
         let _ = tx.send(ChatChunk::failed(failure)).await;
         return;
@@ -209,6 +239,7 @@ pub(super) async fn process_completions_stream(
     let _ = tx
         .send(ChatChunk {
             usage: pending_usage,
+            finish_reason,
             total_ms: Some(call_start.elapsed().as_millis() as i64),
             ttft_ms,
             ..ChatChunk::end()

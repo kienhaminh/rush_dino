@@ -1,13 +1,17 @@
-use std::{collections::HashMap, sync::Arc, time::Duration};
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex as StdMutex, MutexGuard},
+    time::Duration,
+};
 
-use chrono::{DateTime, Utc};
-use serde_json::Value;
-use tokio::sync::{mpsc, oneshot, Mutex};
+use chrono::Utc;
+use tokio::sync::oneshot;
 use uuid::Uuid;
 
 use rushdino_agent::{
     input_validation::{validate_input_spec, validate_input_values},
-    InputRequest, InputRequestPayload, InputRequestResult, InputRequestStatus,
+    ConversationCommitNotifier, InputRequest, InputRequestPayload, InputRequestResult,
+    InputRequestStatus,
 };
 use rushdino_common::{AppError, Result};
 
@@ -15,58 +19,97 @@ const DEFAULT_INPUT_REQUEST_TIMEOUT: Duration = Duration::from_secs(1800);
 
 struct PendingInputRequest {
     request: InputRequest,
-    created_at: DateTime<Utc>,
     responder: oneshot::Sender<InputRequestResult>,
+    generation: Uuid,
+}
+
+#[derive(Default)]
+struct PendingRequests {
+    entries: HashMap<String, PendingInputRequest>,
+    revision: u64,
+}
+
+struct PendingGuard<'a> {
+    pending: &'a StdMutex<PendingRequests>,
+    request_id: String,
+    conversation_id: String,
+    generation: Uuid,
+    notifier: Option<&'a Arc<ConversationCommitNotifier>>,
+}
+
+impl Drop for PendingGuard<'_> {
+    fn drop(&mut self) {
+        let removed = {
+            let mut pending = self.pending.lock().unwrap_or_else(|e| e.into_inner());
+            if pending
+                .entries
+                .get(&self.request_id)
+                .is_some_and(|entry| entry.generation == self.generation)
+            {
+                pending.entries.remove(&self.request_id);
+                pending.revision += 1;
+                true
+            } else {
+                false
+            }
+        };
+        if removed {
+            if let Some(notifier) = self.notifier {
+                notifier.notify_conversation(&self.conversation_id);
+            }
+        }
+    }
 }
 
 pub struct InputRequestGate {
-    sessions: Mutex<HashMap<String, mpsc::Sender<InputRequest>>>,
-    pending: Mutex<HashMap<String, PendingInputRequest>>,
+    pending: StdMutex<PendingRequests>,
     timeout: Duration,
+    notifier: Option<Arc<ConversationCommitNotifier>>,
 }
 
 impl InputRequestGate {
-    pub fn new() -> Arc<Self> {
-        Self::with_timeout(DEFAULT_INPUT_REQUEST_TIMEOUT)
+    fn lock_pending(&self) -> MutexGuard<'_, PendingRequests> {
+        self.pending.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    pub fn with_timeout(timeout: Duration) -> Arc<Self> {
+    fn notify(&self, conversation_id: &str) {
+        if let Some(notifier) = &self.notifier {
+            notifier.notify_conversation(conversation_id);
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn for_tests() -> Arc<Self> {
+        Self::for_tests_with_timeout(DEFAULT_INPUT_REQUEST_TIMEOUT)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn for_tests_with_timeout(timeout: Duration) -> Arc<Self> {
         Arc::new(Self {
-            sessions: Mutex::new(HashMap::new()),
-            pending: Mutex::new(HashMap::new()),
+            pending: StdMutex::new(PendingRequests::default()),
             timeout,
+            notifier: None,
         })
     }
 
-    pub async fn register_session(&self, session_id: &str) -> mpsc::Receiver<InputRequest> {
-        let (tx, rx) = mpsc::channel(64);
-        self.sessions.lock().await.insert(session_id.to_owned(), tx);
-        rx
+    pub fn new() -> Arc<Self> {
+        Arc::new(Self {
+            pending: StdMutex::new(PendingRequests::default()),
+            timeout: DEFAULT_INPUT_REQUEST_TIMEOUT,
+            notifier: None,
+        })
     }
 
-    pub async fn unregister_session(&self, session_id: &str) {
-        self.sessions.lock().await.remove(session_id);
+    pub(crate) fn with_notifier(notifier: Arc<ConversationCommitNotifier>) -> Arc<Self> {
+        Arc::new(Self {
+            pending: StdMutex::new(PendingRequests::default()),
+            timeout: DEFAULT_INPUT_REQUEST_TIMEOUT,
+            notifier: Some(notifier),
+        })
     }
 
-    pub async fn request_input(
-        &self,
-        session_id: &str,
-        conversation_id: &str,
-        run_id: Option<&str>,
-        payload: InputRequestPayload,
-    ) -> Result<InputRequestResult> {
-        self.request_input_as(
-            Uuid::new_v4().to_string(),
-            session_id,
-            conversation_id,
-            run_id,
-            payload,
-        )
-        .await
-    }
-
-    /// Like `request_input`, under the caller's `request_id`, so a caller that records the
-    /// request can name the one the user sees.
+    /// Requests user input under the caller's `request_id` so UI polling observes the same
+    /// request identity.
     pub async fn request_input_as(
         &self,
         request_id: String,
@@ -75,275 +118,172 @@ impl InputRequestGate {
         run_id: Option<&str>,
         payload: InputRequestPayload,
     ) -> Result<InputRequestResult> {
-        validate_input_spec(&payload.spec)?;
         let created_at = Utc::now();
         let request = InputRequest {
-            request_id: request_id.clone(),
+            request_id,
+            agent_id: None,
             session_id: session_id.to_owned(),
             conversation_id: conversation_id.to_owned(),
             run_id: run_id.map(ToOwned::to_owned),
             payload,
             created_at: created_at.to_rfc3339(),
         };
+        self.request_input(request).await
+    }
+
+    /// Puts `request` up for the user, as is, and waits for the answer.
+    pub(crate) async fn request_input(&self, request: InputRequest) -> Result<InputRequestResult> {
+        validate_input_spec(&request.payload.spec)?;
+        let request_id = request.request_id.clone();
+        let conversation_id = request.conversation_id.clone();
         let (response_tx, response_rx) = oneshot::channel();
 
-        self.pending.lock().await.insert(
-            request_id.clone(),
-            PendingInputRequest {
-                request: request.clone(),
-                created_at,
-                responder: response_tx,
-            },
-        );
-
-        if let Some(sender) = self.sessions.lock().await.get(session_id).cloned() {
-            if sender.send(request).await.is_err() {
-                tracing::warn!(
-                    session_id = session_id,
-                    "failed to deliver input request to live session"
-                );
-            }
+        let generation = Uuid::new_v4();
+        {
+            let mut pending = self.lock_pending();
+            pending.entries.insert(
+                request_id.clone(),
+                PendingInputRequest {
+                    request,
+                    responder: response_tx,
+                    generation,
+                },
+            );
+            pending.revision += 1;
         }
+        self.notify(&conversation_id);
 
-        match tokio::time::timeout(self.timeout, response_rx).await {
-            Ok(Ok(result)) => Ok(result),
-            Ok(Err(_)) => Err(AppError::Agent(
-                "input request failed: response channel dropped".to_owned(),
-            )),
-            Err(_) => {
-                self.pending.lock().await.remove(&request_id);
-                Err(AppError::Agent(format!(
+        let _guard = PendingGuard {
+            pending: &self.pending,
+            request_id: request_id.clone(),
+            conversation_id,
+            generation,
+            notifier: self.notifier.as_ref(),
+        };
+
+        let response = tokio::time::timeout(self.timeout, response_rx)
+            .await
+            .map_err(|_| {
+                AppError::Agent(format!(
                     "input request timed out after {}s",
                     self.timeout.as_secs()
-                )))
-            }
-        }
+                ))
+            })?;
+        response.map_err(|_| {
+            AppError::Agent("input request failed: response channel dropped".to_owned())
+        })
     }
 
-    pub async fn has_pending(&self, request_id: &str) -> bool {
-        self.pending.lock().await.contains_key(request_id)
+    pub fn has_pending(&self, request_id: &str) -> bool {
+        self.lock_pending().entries.contains_key(request_id)
     }
 
-    pub async fn list_pending(&self) -> Vec<InputRequest> {
-        let mut pending = self
-            .pending
-            .lock()
-            .await
+    pub(crate) fn live_snapshot_for_conversation(&self, id: &str) -> (u64, Vec<InputRequest>) {
+        let pending = self.lock_pending();
+        (
+            pending.revision,
+            pending
+                .entries
+                .values()
+                .filter(|entry| entry.request.conversation_id == id)
+                .map(|entry| entry.request.clone())
+                .collect(),
+        )
+    }
+
+    pub(crate) fn live_revision(&self) -> u64 {
+        self.lock_pending().revision
+    }
+
+    pub fn list_pending(&self) -> Vec<InputRequest> {
+        let mut pending: Vec<InputRequest> = self
+            .lock_pending()
+            .entries
             .values()
-            .map(|entry| (entry.created_at, entry.request.clone()))
-            .collect::<Vec<_>>();
-        pending.sort_by_key(|entry| std::cmp::Reverse(entry.0));
-        pending.into_iter().map(|(_, request)| request).collect()
+            .map(|entry| entry.request.clone())
+            .collect();
+        pending.sort_by(|a, b| b.created_at.cmp(&a.created_at));
+        pending
     }
 
-    pub async fn list_pending_for_conversation(&self, conversation_id: &str) -> Vec<InputRequest> {
-        let mut pending = self
-            .pending
-            .lock()
-            .await
+    pub fn list_pending_for_conversation(&self, conversation_id: &str) -> Vec<InputRequest> {
+        let mut pending: Vec<InputRequest> = self
+            .lock_pending()
+            .entries
             .values()
             .filter(|entry| entry.request.conversation_id == conversation_id)
-            .map(|entry| (entry.created_at, entry.request.clone()))
-            .collect::<Vec<_>>();
-        pending.sort_by_key(|entry| entry.0);
-        pending.into_iter().map(|(_, request)| request).collect()
+            .map(|entry| entry.request.clone())
+            .collect();
+        pending.sort_by(|a, b| a.created_at.cmp(&b.created_at));
+        pending
     }
 
-    pub async fn find_pending_for_run(&self, run_id: &str) -> Option<InputRequest> {
-        self.pending
-            .lock()
-            .await
+    pub fn find_pending_for_run(&self, run_id: &str) -> Option<InputRequest> {
+        self.lock_pending()
+            .entries
             .values()
-            .find(|entry| entry.request.run_id.as_deref() == Some(run_id))
+            .filter(|entry| entry.request.run_id.as_deref() == Some(run_id))
+            .max_by(|a, b| a.request.created_at.cmp(&b.request.created_at))
             .map(|entry| entry.request.clone())
     }
 
-    pub async fn resolve(
-        &self,
-        request_id: &str,
-        result: InputRequestResult,
-    ) -> Result<InputRequest> {
-        let mut pending = self.pending.lock().await;
-        let Some(entry) = pending.get(request_id) else {
-            return Err(AppError::NotFound(format!(
-                "input request '{request_id}' not found"
-            )));
+    /// Cancels every still-pending input request for `run_id` atomically without aborting on
+    /// entries concurrently resolved by the operator.
+    pub fn discard_for_run(&self, run_id: &str) {
+        let removed: Vec<PendingInputRequest> = {
+            let mut pending = self.lock_pending();
+            let matching_ids: Vec<String> = pending
+                .entries
+                .iter()
+                .filter(|(_, entry)| entry.request.run_id.as_deref() == Some(run_id))
+                .map(|(id, _)| id.clone())
+                .collect();
+            if matching_ids.is_empty() {
+                return;
+            }
+            pending.revision += 1;
+            matching_ids
+                .into_iter()
+                .filter_map(|id| pending.entries.remove(&id))
+                .collect()
         };
-        if result.status == InputRequestStatus::Submitted {
-            let values = result.values.as_ref().ok_or_else(|| {
-                AppError::Validation("submitted input request requires values".to_owned())
+        for entry in removed {
+            let conv_id = entry.request.conversation_id;
+            let _ = entry.responder.send(InputRequestResult::cancelled());
+            self.notify(&conv_id);
+        }
+    }
+
+    pub fn resolve(&self, request_id: &str, result: InputRequestResult) -> Result<InputRequest> {
+        let (request, responder) = {
+            let mut pending = self.lock_pending();
+            let spec = &pending
+                .entries
+                .get(request_id)
+                .ok_or_else(|| {
+                    AppError::NotFound(format!("input request '{request_id}' not found"))
+                })?
+                .request
+                .payload
+                .spec;
+            if result.status == InputRequestStatus::Submitted {
+                let values = result.values.as_ref().ok_or_else(|| {
+                    AppError::Validation("submitted input request requires values".to_owned())
+                })?;
+                validate_input_values(spec, values)?;
+            }
+            let entry = pending.entries.remove(request_id).ok_or_else(|| {
+                AppError::NotFound(format!("input request '{request_id}' not found"))
             })?;
-            validate_input_values(&entry.request.payload.spec, values)?;
-        }
-        let entry = pending
-            .remove(request_id)
-            .expect("pending request was checked while holding its lock");
-        let request = entry.request.clone();
-        let _ = entry.responder.send(result);
+            pending.revision += 1;
+            (entry.request, entry.responder)
+        };
+        let _ = responder.send(result);
+        self.notify(&request.conversation_id);
         Ok(request)
-    }
-
-    /// Submits `values` read from a free-text chat reply. They skip the spec's validation:
-    /// the asking agent interprets them.
-    pub async fn answer_in_words(&self, request_id: &str, values: Value) -> Result<InputRequest> {
-        let entry = self
-            .pending
-            .lock()
-            .await
-            .remove(request_id)
-            .ok_or_else(|| AppError::NotFound(format!("input request '{request_id}' not found")))?;
-        let _ = entry.responder.send(InputRequestResult::submitted(values));
-        Ok(entry.request)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use std::time::Duration;
-
-    use serde_json::json;
-
-    use rushdino_agent::{
-        InputFieldOption, InputFieldSpec, InputFieldType, InputRequestKind, InputRequestPayload,
-        InputRequestResult, InputRequestSpec,
-    };
-
-    use super::InputRequestGate;
-
-    fn sample_spec() -> InputRequestSpec {
-        InputRequestSpec {
-            version: 1,
-            columns: 1,
-            kind: InputRequestKind::Question,
-            title: "Project details".to_owned(),
-            description: Some("Tell me about the target".to_owned()),
-            submit_label: None,
-            cancel_label: None,
-            fields: vec![InputFieldSpec {
-                name: "project_name".to_owned(),
-                label: "Project name".to_owned(),
-                description: Some("Used in the final summary".to_owned()),
-                field_type: InputFieldType::Select,
-                required: true,
-                placeholder: None,
-                default_value: None,
-                min: None,
-                max: None,
-                min_length: None,
-                max_length: None,
-                options: vec![
-                    InputFieldOption {
-                        label: "RushDino".to_owned(),
-                        value: "rushdino".to_owned(),
-                    },
-                    InputFieldOption {
-                        label: "Gateway".to_owned(),
-                        value: "gateway".to_owned(),
-                    },
-                ],
-                section: None,
-                visible_when: None,
-            }],
-            sections: Vec::new(),
-        }
-    }
-
-    #[tokio::test]
-    async fn request_is_delivered_and_resolves_with_submitted_values() {
-        let gate = InputRequestGate::with_timeout(Duration::from_secs(1));
-        let mut rx = gate.register_session("session-1").await;
-
-        let gate_clone = gate.clone();
-        let waiter = tokio::spawn(async move {
-            gate_clone
-                .request_input(
-                    "session-1",
-                    "conv-1",
-                    Some("run-1"),
-                    InputRequestPayload {
-                        spec: sample_spec(),
-                    },
-                )
-                .await
-        });
-
-        let request = rx.recv().await.expect("request should be emitted");
-        assert_eq!(request.session_id, "session-1");
-        assert_eq!(request.conversation_id, "conv-1");
-        assert_eq!(request.run_id.as_deref(), Some("run-1"));
-        assert_eq!(request.payload.spec.fields.len(), 1);
-
-        let resolution = InputRequestResult::submitted(json!({
-            "project_name": "rushdino"
-        }));
-        let resolved = gate
-            .resolve(&request.request_id, resolution.clone())
-            .await
-            .expect("request should resolve");
-        assert_eq!(resolved.request_id, request.request_id);
-
-        let result = waiter
-            .await
-            .expect("waiter should complete")
-            .expect("request should succeed");
-        assert_eq!(result, resolution);
-    }
-
-    #[tokio::test]
-    async fn request_survives_session_unregister_for_reload_recovery() {
-        let gate = InputRequestGate::with_timeout(Duration::from_secs(1));
-        let mut rx = gate.register_session("session-1").await;
-
-        let gate_clone = gate.clone();
-        let waiter = tokio::spawn(async move {
-            gate_clone
-                .request_input(
-                    "session-1",
-                    "conv-1",
-                    Some("run-1"),
-                    InputRequestPayload {
-                        spec: sample_spec(),
-                    },
-                )
-                .await
-        });
-
-        let request = rx.recv().await.expect("request should be emitted");
-        gate.unregister_session("session-1").await;
-
-        assert!(gate.has_pending(&request.request_id).await);
-
-        let result = InputRequestResult::cancelled();
-        gate.resolve(&request.request_id, result.clone())
-            .await
-            .expect("reload recovery should still resolve");
-
-        let waited = waiter
-            .await
-            .expect("waiter should complete")
-            .expect("request should succeed");
-        assert_eq!(waited, result);
-    }
-
-    #[tokio::test]
-    async fn request_times_out_when_unanswered() {
-        let gate = InputRequestGate::with_timeout(Duration::from_millis(50));
-
-        let result = gate
-            .request_input(
-                "session-1",
-                "conv-1",
-                Some("run-1"),
-                InputRequestPayload {
-                    spec: sample_spec(),
-                },
-            )
-            .await;
-
-        assert!(result.is_err());
     }
 }
 
 #[cfg(test)]
 #[path = "input_request_gate_tests.rs"]
-mod contract_tests;
+mod tests;

@@ -1,4 +1,4 @@
-use std::time::Duration;
+use std::{sync::OnceLock, time::Duration};
 
 use chrono::{DateTime, SecondsFormat, Utc};
 use reqwest::{redirect::Policy, Client, StatusCode};
@@ -8,6 +8,7 @@ use serde_json::Value;
 use rushdino_common::{AppError, Result};
 
 use crate::{
+    anthropic::CLAUDE_CLI_USER_AGENT,
     openai::codex_responses::extract_account_id,
     types::{AnthropicAuth, OpenAIAuth, ProviderConfig},
 };
@@ -21,6 +22,23 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
 pub struct SubscriptionQuotaSnapshot {
     pub plan_type: Option<String>,
     pub windows: Vec<QuotaWindow>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub credits: Option<QuotaCredits>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QuotaCredits {
+    pub has_credits: bool,
+    pub unlimited: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub balance: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub used: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unit: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -33,25 +51,35 @@ pub struct QuotaWindow {
     pub resets_at: Option<String>,
 }
 
+fn quota_client() -> Result<Client> {
+    static CLIENT: OnceLock<std::result::Result<Client, ()>> = OnceLock::new();
+    CLIENT
+        .get_or_init(|| {
+            Client::builder()
+                .redirect(Policy::none())
+                .timeout(REQUEST_TIMEOUT)
+                .build()
+                .map_err(|_| ())
+        })
+        .clone()
+        .map_err(|()| provider_error("subscription quota client could not be created"))
+}
+
 pub async fn fetch(config: &ProviderConfig) -> Result<SubscriptionQuotaSnapshot> {
-    let client = Client::builder()
-        .redirect(Policy::none())
-        .timeout(REQUEST_TIMEOUT)
-        .build()
-        .map_err(|_| provider_error("subscription quota client could not be created"))?;
+    let client = quota_client()?;
 
     match config {
         ProviderConfig::OpenAI {
-            auth: OpenAIAuth::Codex { access_token },
+            auth: auth @ (OpenAIAuth::Codex { .. } | OpenAIAuth::CodexProfile { .. }),
             base_url,
             ..
         } => {
-            let access_token = access_token.trim();
-            let account_id = extract_account_id(access_token)
+            let access_token = auth.oauth_token().await?;
+            let account_id = extract_account_id(&access_token)
                 .map_err(|_| provider_error("subscription quota account context is unavailable"))?;
             let response = client
                 .get(openai_usage_url(base_url.as_deref()))
-                .bearer_auth(access_token)
+                .bearer_auth(access_token.trim())
                 .header("chatgpt-account-id", account_id)
                 .header("cache-control", "no-store")
                 .send()
@@ -61,16 +89,16 @@ pub async fn fetch(config: &ProviderConfig) -> Result<SubscriptionQuotaSnapshot>
             snapshot_with_windows(parse_openai(&payload))
         }
         ProviderConfig::Anthropic {
-            auth: AnthropicAuth::OAuth { access_token },
+            auth: auth @ (AnthropicAuth::OAuth { .. } | AnthropicAuth::OAuthProfile { .. }),
             base_url,
             ..
         } => {
-            let access_token = access_token.trim();
+            let access_token = auth.oauth_token().await?;
             let response = client
                 .get(anthropic_usage_url(base_url.as_deref()))
                 .bearer_auth(access_token)
                 .header("anthropic-beta", "oauth-2025-04-20")
-                .header("user-agent", "claude-cli/1.0.0")
+                .header("user-agent", CLAUDE_CLI_USER_AGENT)
                 .header("x-app", "cli")
                 .header("cache-control", "no-store")
                 .send()
@@ -133,7 +161,7 @@ async fn response_json(response: reqwest::Response) -> Result<Value> {
 }
 
 fn snapshot_with_windows(snapshot: SubscriptionQuotaSnapshot) -> Result<SubscriptionQuotaSnapshot> {
-    if snapshot.windows.is_empty() {
+    if snapshot.windows.is_empty() && snapshot.credits.is_none() {
         Err(provider_error("subscription quota is unavailable"))
     } else {
         Ok(snapshot)
@@ -144,6 +172,7 @@ fn parse_openai(payload: &Value) -> SubscriptionQuotaSnapshot {
     let mut snapshot = SubscriptionQuotaSnapshot {
         plan_type: string_field(payload, "plan_type"),
         windows: Vec::new(),
+        credits: parse_openai_credits(payload),
     };
 
     append_openai_limit(
@@ -251,6 +280,7 @@ fn parse_anthropic(payload: &Value) -> SubscriptionQuotaSnapshot {
     let mut snapshot = SubscriptionQuotaSnapshot {
         plan_type,
         windows: Vec::new(),
+        credits: parse_anthropic_credits(payload),
     };
 
     let Some(object) = payload.as_object() else {
@@ -378,8 +408,155 @@ fn provider_error(message: &str) -> AppError {
     AppError::Provider(message.to_owned())
 }
 
+fn number_field(value: &Value, field: &str) -> Option<f64> {
+    let raw = value.get(field)?;
+    let parsed = match raw {
+        Value::Number(num) => num.as_f64(),
+        Value::String(text) => {
+            let trimmed = text.trim();
+            if trimmed.is_empty() {
+                None
+            } else {
+                trimmed.parse::<f64>().ok()
+            }
+        }
+        _ => None,
+    }?;
+    (parsed.is_finite() && parsed >= 0.0).then_some(parsed)
+}
+
+fn parse_openai_credits(payload: &Value) -> Option<QuotaCredits> {
+    let credits = payload.get("credits")?.as_object()?;
+    let has_credits = credits
+        .get("has_credits")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let unlimited = credits
+        .get("unlimited")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let balance = number_field(payload.get("credits")?, "balance");
+    if !has_credits && !unlimited && balance.is_none() {
+        return None;
+    }
+    Some(QuotaCredits {
+        has_credits: has_credits || balance.is_some_and(|b| b > 0.0),
+        unlimited,
+        balance,
+        used: None,
+        limit: None,
+        unit: balance.map(|_| "credits".to_owned()),
+    })
+}
+
+fn parse_anthropic_credits(payload: &Value) -> Option<QuotaCredits> {
+    let extra = payload.get("extra_usage")?;
+    if !extra
+        .get("is_enabled")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+    {
+        return None;
+    }
+    let used = number_field(extra, "used_credits").map(|cents| cents / 100.0);
+    let limit = number_field(extra, "monthly_limit").map(|cents| cents / 100.0);
+    let balance = match (limit, used) {
+        (Some(l), Some(u)) => Some((l - u).max(0.0)),
+        _ => None,
+    };
+    Some(QuotaCredits {
+        has_credits: balance.is_none_or(|b| b > 0.0),
+        unlimited: limit.is_none(),
+        balance,
+        used,
+        limit,
+        unit: Some("usd".to_owned()),
+    })
+}
+
 fn status_error(status: StatusCode) -> AppError {
     provider_error(&format!(
         "subscription quota request failed with status {status}"
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn parses_openai_credits_from_string_float_and_unlimited() {
+        let string_balance = parse_openai(&json!({
+            "plan_type": "plus",
+            "credits": { "has_credits": true, "unlimited": false, "balance": "62500" }
+        }));
+        assert_eq!(
+            string_balance.credits,
+            Some(QuotaCredits {
+                has_credits: true,
+                unlimited: false,
+                balance: Some(62500.0),
+                used: None,
+                limit: None,
+                unit: Some("credits".to_owned()),
+            })
+        );
+
+        let float_balance = parse_openai(&json!({
+            "credits": { "has_credits": true, "unlimited": false, "balance": 12.5 }
+        }));
+        assert_eq!(
+            float_balance.credits.as_ref().and_then(|c| c.balance),
+            Some(12.5)
+        );
+
+        let unlimited = parse_openai(&json!({
+            "credits": { "has_credits": false, "unlimited": true, "balance": null }
+        }));
+        assert!(unlimited.credits.as_ref().is_some_and(|c| c.unlimited));
+
+        let empty = parse_openai(&json!({
+            "credits": { "has_credits": false, "unlimited": false, "balance": null }
+        }));
+        assert!(empty.credits.is_none());
+        assert!(parse_openai(&json!({})).credits.is_none());
+    }
+
+    #[test]
+    fn parses_anthropic_extra_usage_in_cents() {
+        let disabled = parse_anthropic(&json!({
+            "extra_usage": {
+                "is_enabled": false,
+                "monthly_limit": 20000,
+                "used_credits": 14375
+            }
+        }));
+        assert!(disabled.credits.is_none());
+
+        let enabled = parse_anthropic(&json!({
+            "extra_usage": {
+                "is_enabled": true,
+                "monthly_limit": 20000,
+                "used_credits": 14375
+            }
+        }));
+        assert_eq!(
+            enabled.credits,
+            Some(QuotaCredits {
+                has_credits: true,
+                unlimited: false,
+                balance: Some(56.25),
+                used: Some(143.75),
+                limit: Some(200.0),
+                unit: Some("usd".to_owned()),
+            })
+        );
+    }
+
+    #[test]
+    fn quota_client_initializes_and_matches_anthropic_user_agent() {
+        assert!(quota_client().is_ok());
+        assert_eq!(CLAUDE_CLI_USER_AGENT, "claude-cli/2.1.322");
+    }
 }

@@ -10,16 +10,16 @@ pub mod opener;
 pub mod purpose;
 pub mod query;
 pub mod redact;
+pub mod request_context;
 pub mod retention;
 pub mod rollup;
 pub mod scope;
 pub mod store;
 pub mod traced;
 pub mod types;
+pub mod usage;
 
-pub use context::{
-    excerpt_of_messages, Attribution, ModelIdentity, SpanStart, TraceContext, TrialIds,
-};
+pub use context::{excerpt_of_messages, Attribution, ModelIdentity, SpanStart, TraceContext};
 pub use cost::estimate_cost_micro_usd;
 pub use hooks::LlmCall;
 pub use opener::SpanOpener;

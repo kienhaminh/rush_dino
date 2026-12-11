@@ -79,6 +79,11 @@ impl Output {
         }
     }
 
+    /// Iterates kept lines in chronological order.
+    pub fn lines(&self) -> impl DoubleEndedIterator<Item = &Line> {
+        self.lines.iter()
+    }
+
     /// The cursor after the newest line.
     pub fn next_seq(&self) -> u64 {
         self.next_seq

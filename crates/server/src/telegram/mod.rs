@@ -1,633 +1,754 @@
+//! Per-bot Telegram Bot API connection, one-time DM pairing, and background long-polling.
+
+pub(crate) mod cards;
 mod client;
-mod delivery;
-mod dispatch;
-mod feedback;
-mod input_replies;
-pub(crate) mod metrics;
-pub(crate) mod pairing;
-mod pairing_storage;
-mod runs;
-mod storage;
+mod media;
+mod media_types;
+mod output;
+pub(crate) use media_types::{TelegramMedia, TelegramMediaKind, TelegramMediaSource};
+mod pairing;
+mod polling;
+mod reconcile;
+mod typing;
 
 use std::{
     collections::{HashMap, HashSet},
     path::PathBuf,
-    sync::{Arc, Mutex},
+    sync::{atomic::Ordering, Arc},
     time::Duration,
 };
 
-use axum::{extract::State, Json};
-use rushdino_common::{config::validate_telegram_bot_token, AppConfig, CredentialsConfig, Result};
-use rushdino_security::validation::check_body_size;
-use serde::Serialize;
-use sha2::{Digest, Sha256};
-use sqlx::SqlitePool;
+use async_trait::async_trait;
+use chrono::Utc;
+use serde::{Deserialize, Serialize};
+use sqlx::{Row, SqlitePool};
+use tokio::{
+    sync::{Mutex, RwLock},
+    task::JoinHandle,
+};
 
-use crate::{input_request_gate::InputRequestGate, runtime_state::RuntimeState, state::AppState};
+use rushdino_common::{AppError, CredentialsConfig, Result};
 
-use self::client::{ApiFailure, BotIdentity, TelegramClient, TelegramUpdate};
-use self::input_replies::{InputWait, WaitKey};
+use crate::{
+    channels::{ChannelPlatform, DeliveryError},
+    state::AppState,
+};
 
-const POLL_RETRY_DELAY: Duration = Duration::from_secs(1);
-const WORKER_IDLE_DELAY: Duration = Duration::from_millis(500);
+use client::TELEGRAM_API_DEFAULT_BASE;
+pub(crate) use client::TELEGRAM_MAX_MESSAGE_CHARS;
+use pairing::{generate_pairing_code, is_unexpired, validate_token_format, PAIRING_TTL_MINUTES};
 
-#[derive(Clone)]
-struct TelegramGateway {
-    pool: Arc<SqlitePool>,
-    runtime: Arc<RuntimeState>,
-    input_gate: Arc<InputRequestGate>,
-    config_path: PathBuf,
+#[cfg(test)]
+use client::chunk_telegram_text;
+#[cfg(test)]
+use pairing::{constant_time_eq_ci, parse_pairing_code};
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct BotTelegramStatus {
+    pub bot_id: String,
+    pub connected: bool,
+    pub state: String,
+    pub bot_username: Option<String>,
+    pub bot_display_name: Option<String>,
+    pub paired: bool,
+    pub allowed_chat_id: Option<i64>,
+    pub allowed_username: Option<String>,
+    pub pairing_code: Option<String>,
+    pub pairing_expires_at: Option<String>,
+    pub last_error: Option<String>,
+    pub last_connected_at: Option<String>,
+    pub token_configured: bool,
+}
+
+pub(super) struct StoredConnectionRow {
+    pub(super) enabled: bool,
+    pub(super) bot_username: Option<String>,
+    pub(super) bot_display_name: Option<String>,
+    pub(super) allowed_chat_id: Option<i64>,
+    pub(super) allowed_username: Option<String>,
+    pub(super) pairing_code: Option<String>,
+    pub(super) pairing_expires_at: Option<String>,
+    pub(super) last_update_id: i64,
+    pub(super) state: String,
+    pub(super) last_error: Option<String>,
+    pub(super) last_connected_at: Option<String>,
+}
+
+pub struct TelegramManager {
     credentials_path: PathBuf,
-    active_updates: Arc<Mutex<HashSet<(i64, i64)>>>,
-    active_group_topics: Arc<Mutex<HashSet<(i64, i64, i64)>>>,
-    input_waits: Arc<Mutex<HashMap<WaitKey, InputWait>>>,
-    feedback_retry_at: Arc<Mutex<Option<tokio::time::Instant>>>,
+    redactor: Arc<rushdino_security::SecretRedactor>,
+    tokens: std::sync::RwLock<Option<HashMap<String, String>>>,
+    pub(super) client: reqwest::Client,
+    pub(super) api_base: Arc<RwLock<String>>,
+    pub(super) workers: Mutex<HashMap<String, JoinHandle<()>>>,
+    pub(super) poll_locks: Mutex<HashMap<String, Arc<Mutex<()>>>>,
 }
 
-enum Admission {
-    Allowed,
-    Revoked,
-    Paused,
-}
-
-#[derive(Serialize)]
-pub struct TelegramStatusResponse {
-    enabled: bool,
-    state: String,
-    bot_username: Option<String>,
-    last_error: Option<String>,
-}
-
-pub fn spawn(
-    pool: Arc<SqlitePool>,
-    runtime: Arc<RuntimeState>,
-    input_gate: Arc<InputRequestGate>,
-    config_path: PathBuf,
-    credentials_path: PathBuf,
-) {
-    let gateway = Arc::new(TelegramGateway {
-        pool,
-        runtime,
-        input_gate,
-        config_path,
-        credentials_path,
-        active_updates: Arc::new(Mutex::new(HashSet::new())),
-        active_group_topics: Arc::new(Mutex::new(HashSet::new())),
-        input_waits: Arc::new(Mutex::new(HashMap::new())),
-        feedback_retry_at: Arc::new(Mutex::new(Some(tokio::time::Instant::now()))),
-    });
-    tokio::spawn(gateway.clone().poll_loop());
-    tokio::spawn(gateway.clone().outbox_loop());
-}
-
-pub async fn status(State(state): State<AppState>) -> Result<Json<TelegramStatusResponse>> {
-    let config = AppConfig::load_from_path(&state.config_path)?;
-    if !config.telegram.enabled {
-        return Ok(Json(TelegramStatusResponse {
-            enabled: false,
-            state: "disabled".to_owned(),
-            bot_username: None,
-            last_error: None,
-        }));
-    }
-    if let Err(error) = config.telegram.validate() {
-        return Ok(Json(TelegramStatusResponse {
-            enabled: true,
-            state: "error".to_owned(),
-            bot_username: None,
-            last_error: Some(error.to_string()),
-        }));
-    }
-    let credentials = match CredentialsConfig::load_from_path(&state.credentials_path) {
-        Ok(credentials) => credentials.with_env_fallbacks(),
-        Err(_) => {
-            return Ok(Json(TelegramStatusResponse {
-                enabled: true,
-                state: "error".to_owned(),
-                bot_username: None,
-                last_error: Some("Telegram credentials could not be loaded.".to_owned()),
-            }));
+impl TelegramManager {
+    pub(crate) fn new(
+        credentials_path: PathBuf,
+        redactor: Arc<rushdino_security::SecretRedactor>,
+    ) -> Self {
+        let client = reqwest::Client::builder()
+            .timeout(Duration::from_secs(35))
+            .build()
+            .unwrap_or_else(|_| reqwest::Client::new());
+        Self {
+            credentials_path,
+            redactor,
+            tokens: std::sync::RwLock::new(None),
+            client,
+            api_base: Arc::new(RwLock::new(TELEGRAM_API_DEFAULT_BASE.to_owned())),
+            workers: Mutex::new(HashMap::new()),
+            poll_locks: Mutex::new(HashMap::new()),
         }
-    };
-    let Some(token) = credentials
-        .telegram_bot_token
-        .as_deref()
-        .filter(|token| !token.trim().is_empty())
-    else {
-        return Ok(Json(TelegramStatusResponse {
-            enabled: true,
-            state: "error".to_owned(),
-            bot_username: None,
-            last_error: Some("Telegram bot token is not configured.".to_owned()),
-        }));
-    };
-    if validate_telegram_bot_token(token).is_err() {
-        return Ok(Json(TelegramStatusResponse {
-            enabled: true,
-            state: "error".to_owned(),
-            bot_username: None,
-            last_error: Some("Telegram bot token has an invalid format.".to_owned()),
-        }));
     }
 
-    let fingerprint = connection_fingerprint(token, &config.telegram.api_base_url);
-    let current = storage::get_runtime_status(state.pool().as_ref()).await?;
-    let fingerprint_matches = current.token_fingerprint.as_deref() == Some(fingerprint.as_str());
-    let state = if fingerprint_matches {
-        current.state
-    } else {
-        "connecting".to_owned()
-    };
-    Ok(Json(TelegramStatusResponse {
-        enabled: true,
-        state,
-        bot_username: fingerprint_matches
-            .then_some(current.bot_username)
-            .flatten(),
-        last_error: fingerprint_matches.then_some(current.last_error).flatten(),
+    pub(crate) fn reload_tokens(&self, credentials: &CredentialsConfig) {
+        *self.tokens.write().unwrap_or_else(|e| e.into_inner()) =
+            Some(credentials.telegram_bot_tokens.clone());
+    }
+
+    pub(crate) fn get_bot_token(&self, bot_id: &str) -> Result<Option<String>> {
+        if let Some(map) = self
+            .tokens
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+        {
+            return Ok(normalize_token(map.get(bot_id)));
+        }
+        let credentials = CredentialsConfig::load_from_path(&self.credentials_path)?;
+        let token = normalize_token(credentials.telegram_bot_tokens.get(bot_id));
+        let mut cache = self.tokens.write().unwrap_or_else(|e| e.into_inner());
+        if cache.is_none() {
+            *cache = Some(credentials.telegram_bot_tokens);
+        } else if let Some(map) = cache.as_ref() {
+            return Ok(normalize_token(map.get(bot_id)));
+        }
+        Ok(token)
+    }
+
+    fn set_cached_token(&self, bot_id: &str, token: String) {
+        let mut cache = self.tokens.write().unwrap_or_else(|e| e.into_inner());
+        if let Some(map) = cache.as_mut() {
+            map.insert(bot_id.to_owned(), token);
+        }
+    }
+
+    fn remove_cached_token(&self, bot_id: &str) {
+        let mut cache = self.tokens.write().unwrap_or_else(|e| e.into_inner());
+        if let Some(map) = cache.as_mut() {
+            map.remove(bot_id);
+        }
+    }
+
+    #[cfg(feature = "test-support")]
+    pub async fn set_api_base_for_tests(&self, base: &str) {
+        *self.api_base.write().await = base.trim_end_matches('/').to_owned();
+    }
+
+    pub async fn get_connection(
+        &self,
+        state: &AppState,
+        agent_id: &str,
+    ) -> Result<BotTelegramStatus> {
+        ensure_bot_exists(state.pool().as_ref(), agent_id).await?;
+        let token_configured = self.get_bot_token(agent_id)?.is_some();
+        let row = fetch_connection_row(state.pool().as_ref(), agent_id).await?;
+        Ok(build_status(agent_id, row.as_ref(), token_configured))
+    }
+
+    pub async fn connect(
+        &self,
+        state: &AppState,
+        agent_id: &str,
+        raw_token: Option<String>,
+    ) -> Result<BotTelegramStatus> {
+        ensure_bot_exists(state.pool().as_ref(), agent_id).await?;
+        let token = match raw_token {
+            Some(candidate) if !candidate.trim().is_empty() => validate_token_format(&candidate)?,
+            _ => self.get_bot_token(agent_id)?.ok_or_else(|| {
+                AppError::Validation("Enter a Telegram bot token from @BotFather.".into())
+            })?,
+        };
+
+        let identity = self.get_me(&token).await?;
+        let token_changed = save_bot_token(state, agent_id, &token).await?;
+        self.set_cached_token(agent_id, token.clone());
+
+        let now = Utc::now();
+        let now_str = now.to_rfc3339();
+        let new_code = generate_pairing_code();
+        let new_expiry = (now + chrono::Duration::minutes(PAIRING_TTL_MINUTES)).to_rfc3339();
+
+        let pool = state.pool();
+        let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+        let existing_paired: Option<(Option<i64>, Option<String>, i64)> = sqlx::query_as(
+            "SELECT allowed_chat_id, allowed_username, last_update_id FROM bot_telegram_connections WHERE agent_id = ?1",
+        )
+        .bind(agent_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+
+        let keep_pairing = !token_changed
+            && existing_paired
+                .as_ref()
+                .is_some_and(|(chat_id, _, _)| chat_id.is_some());
+        let (
+            allowed_chat_id,
+            allowed_username,
+            pairing_code,
+            pairing_expires_at,
+            conn_state,
+            last_update_id,
+        ) = if keep_pairing {
+            let (chat_id, username, cursor) = existing_paired.unwrap_or((None, None, 0));
+            (chat_id, username, None, None, "connected", cursor)
+        } else {
+            let cursor = if token_changed {
+                0
+            } else {
+                existing_paired.map_or(0, |(_, _, cursor)| cursor)
+            };
+            (
+                None,
+                None,
+                Some(new_code.as_str()),
+                Some(new_expiry.as_str()),
+                "pairing",
+                cursor,
+            )
+        };
+
+        sqlx::query(
+            "INSERT INTO bot_telegram_connections (
+                agent_id, enabled, bot_username, bot_display_name,
+                allowed_chat_id, allowed_username, pairing_code, pairing_expires_at,
+                last_update_id, state, last_error, last_connected_at, created_at, updated_at
+             ) VALUES (?1, 1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, NULL, ?10, ?11, ?11)
+             ON CONFLICT(agent_id) DO UPDATE SET
+                enabled = 1,
+                bot_username = excluded.bot_username,
+                bot_display_name = excluded.bot_display_name,
+                allowed_chat_id = excluded.allowed_chat_id,
+                allowed_username = excluded.allowed_username,
+                pairing_code = excluded.pairing_code,
+                pairing_expires_at = excluded.pairing_expires_at,
+                last_update_id = excluded.last_update_id,
+                state = excluded.state,
+                last_error = NULL,
+                last_connected_at = COALESCE(excluded.last_connected_at, bot_telegram_connections.last_connected_at),
+                updated_at = excluded.updated_at",
+        )
+        .bind(agent_id)
+        .bind(identity.username.as_deref())
+        .bind(identity.first_name.as_str())
+        .bind(allowed_chat_id)
+        .bind(allowed_username.as_deref())
+        .bind(pairing_code)
+        .bind(pairing_expires_at)
+        .bind(last_update_id)
+        .bind(conn_state)
+        .bind(keep_pairing.then_some(now_str.as_str()))
+        .bind(now_str.as_str())
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+
+        if state
+            .runtime
+            .engine_background_enabled
+            .load(Ordering::Acquire)
+        {
+            self.spawn_worker(state, agent_id.to_owned()).await;
+        }
+        self.get_connection(state, agent_id).await
+    }
+
+    pub async fn regenerate_pairing(
+        &self,
+        state: &AppState,
+        agent_id: &str,
+    ) -> Result<BotTelegramStatus> {
+        ensure_bot_exists(state.pool().as_ref(), agent_id).await?;
+        if self.get_bot_token(agent_id)?.is_none() {
+            return Err(AppError::Validation(
+                "Connect a Telegram bot token first.".into(),
+            ));
+        }
+
+        let now = Utc::now();
+        let now_str = now.to_rfc3339();
+        let code = generate_pairing_code();
+        let expires_at = (now + chrono::Duration::minutes(PAIRING_TTL_MINUTES)).to_rfc3339();
+
+        let affected = sqlx::query(
+            "UPDATE bot_telegram_connections
+             SET enabled = 1,
+                 allowed_chat_id = NULL,
+                 allowed_username = NULL,
+                 pairing_code = ?2,
+                 pairing_expires_at = ?3,
+                 state = 'pairing',
+                 last_error = NULL,
+                 updated_at = ?4
+             WHERE agent_id = ?1",
+        )
+        .bind(agent_id)
+        .bind(&code)
+        .bind(&expires_at)
+        .bind(&now_str)
+        .execute(state.pool().as_ref())
+        .await?
+        .rows_affected();
+
+        if affected == 0 {
+            return Err(AppError::Validation(
+                "Connect a Telegram bot token first.".into(),
+            ));
+        }
+
+        if state
+            .runtime
+            .engine_background_enabled
+            .load(Ordering::Acquire)
+        {
+            self.spawn_worker(state, agent_id.to_owned()).await;
+        }
+        self.get_connection(state, agent_id).await
+    }
+
+    pub async fn disconnect(&self, state: &AppState, agent_id: &str) -> Result<BotTelegramStatus> {
+        ensure_bot_exists(state.pool().as_ref(), agent_id).await?;
+        self.cleanup_deleted_bot(state, agent_id).await?;
+        Ok(build_status(agent_id, None, false))
+    }
+
+    pub async fn cleanup_deleted_bot(&self, state: &AppState, agent_id: &str) -> Result<()> {
+        if let Some(handle) = self.workers.lock().await.remove(agent_id) {
+            handle.abort();
+        }
+        self.poll_locks.lock().await.remove(agent_id);
+        remove_bot_token(state, agent_id).await?;
+        self.remove_cached_token(agent_id);
+        sqlx::query("DELETE FROM bot_telegram_connections WHERE agent_id = ?1")
+            .bind(agent_id)
+            .execute(state.pool().as_ref())
+            .await?;
+        Ok(())
+    }
+
+    pub async fn start_all_workers(&self, state: &AppState) -> Result<()> {
+        let credentials = state.config_store().load_credentials()?;
+        self.reload_tokens(&credentials);
+        let rows: Vec<String> =
+            sqlx::query_scalar("SELECT agent_id FROM bot_telegram_connections WHERE enabled = 1")
+                .fetch_all(state.pool().as_ref())
+                .await?;
+        for agent_id in rows {
+            if credentials
+                .telegram_bot_tokens
+                .get(&agent_id)
+                .is_some_and(|token| !token.trim().is_empty())
+            {
+                self.spawn_worker(state, agent_id).await;
+            }
+        }
+        Ok(())
+    }
+
+    pub async fn shutdown(&self) {
+        let handles: Vec<JoinHandle<()>> = self
+            .workers
+            .lock()
+            .await
+            .drain()
+            .map(|(_, handle)| handle)
+            .collect();
+        for handle in handles {
+            handle.abort();
+        }
+    }
+}
+
+#[async_trait]
+impl ChannelPlatform for TelegramManager {
+    fn id(&self) -> &'static str {
+        "telegram"
+    }
+
+    fn max_message_len(&self) -> usize {
+        TELEGRAM_MAX_MESSAGE_CHARS
+    }
+
+    fn format_hint(&self) -> String {
+        format!(
+            "Telegram. Text is plain and longer answers split at {} characters.",
+            self.max_message_len()
+        )
+    }
+
+    async fn deliver(
+        &self,
+        bot_id: &str,
+        chat_id: &str,
+        thread_id: &str,
+        reply_to: Option<&str>,
+        text: &str,
+    ) -> std::result::Result<Option<String>, DeliveryError> {
+        let token = self
+            .get_bot_token(bot_id)
+            .map_err(|err| DeliveryError::Permanent(err.to_string()))?
+            .ok_or_else(|| {
+                DeliveryError::Permanent(format!("bot '{bot_id}' has no Telegram account"))
+            })?;
+        let chat_id = chat_id
+            .parse::<i64>()
+            .map_err(|_| DeliveryError::Permanent("invalid Telegram chat id".to_owned()))?;
+        let target = client::TelegramTarget {
+            chat_id,
+            thread_id: thread_id.parse::<i64>().ok(),
+            reply_to: reply_to.and_then(|id| id.parse::<i64>().ok()),
+        };
+        self.send_to_classified(&token, target, text)
+            .await
+            .map(|id| id.map(|value| value.to_string()))
+    }
+
+    async fn deliver_media(
+        &self,
+        bot_id: &str,
+        chat_id: &str,
+        thread_id: &str,
+        reply_to: Option<&str>,
+        media: TelegramMedia,
+        caption: &str,
+    ) -> std::result::Result<Option<String>, DeliveryError> {
+        let token = self
+            .get_bot_token(bot_id)
+            .map_err(|_| {
+                DeliveryError::Permanent("could not load Telegram credentials".to_owned())
+            })?
+            .ok_or_else(|| {
+                DeliveryError::Permanent(format!("bot '{bot_id}' has no Telegram account"))
+            })?;
+        let chat_id = chat_id
+            .parse::<i64>()
+            .ok()
+            .filter(|id| *id != 0)
+            .ok_or_else(|| DeliveryError::Permanent("invalid Telegram chat id".to_owned()))?;
+        let target = client::TelegramTarget {
+            chat_id,
+            thread_id: thread_id.parse::<i64>().ok(),
+            reply_to: reply_to.and_then(|id| id.parse::<i64>().ok()),
+        };
+        self.send_media(&token, target, media, caption)
+            .await
+            .map(|id| Some(id.to_string()))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn deliver_card(
+        &self,
+        bot_id: &str,
+        expected_account: u64,
+        chat_id: &str,
+        thread_id: &str,
+        reply_to: Option<&str>,
+        text: &str,
+        media: Option<TelegramMedia>,
+        markup: &serde_json::Value,
+    ) -> std::result::Result<Option<String>, DeliveryError> {
+        self.check_outgoing_text(text)?;
+        self.check_outgoing_text(&markup.to_string())?;
+        if !markup.is_object() {
+            return Err(DeliveryError::Permanent(
+                "invalid Telegram reply markup".into(),
+            ));
+        }
+        let limit = if media.is_some() {
+            1024
+        } else {
+            TELEGRAM_MAX_MESSAGE_CHARS
+        };
+        if text.chars().count() > limit || (media.is_none() && text.trim().is_empty()) {
+            return Err(DeliveryError::Permanent(
+                "invalid Telegram card text length".into(),
+            ));
+        }
+        if media
+            .as_ref()
+            .is_some_and(|item| !item.kind.supports_caption() && !text.is_empty())
+        {
+            return Err(DeliveryError::Permanent(
+                "this Telegram media does not support a caption".into(),
+            ));
+        }
+        let token = self
+            .get_bot_token(bot_id)
+            .map_err(|_| DeliveryError::Permanent("could not load Telegram credentials".into()))?
+            .ok_or_else(|| {
+                DeliveryError::Permanent(format!("bot '{bot_id}' has no Telegram account"))
+            })?;
+        let token_account = token
+            .split_once(':')
+            .and_then(|(id, _)| id.parse::<u64>().ok());
+        if token_account != Some(expected_account) {
+            return Err(DeliveryError::Permanent(
+                "the Telegram account changed before card delivery".into(),
+            ));
+        }
+        let chat_id = chat_id
+            .parse::<i64>()
+            .ok()
+            .filter(|id| *id != 0)
+            .ok_or_else(|| DeliveryError::Permanent("invalid Telegram chat id".into()))?;
+        let target = client::TelegramTarget {
+            chat_id,
+            thread_id: thread_id.parse::<i64>().ok(),
+            reply_to: reply_to.and_then(|id| id.parse::<i64>().ok()),
+        };
+        let id = match media {
+            Some(media) => {
+                self.send_media_with_markup(&token, target, media, text, Some(markup))
+                    .await?
+            }
+            None => {
+                self.send_message(&token, target, target.reply_to, text, Some(markup))
+                    .await?
+            }
+        };
+        if id <= 0 {
+            return Err(DeliveryError::Permanent(
+                "Telegram card response had no valid message id.".into(),
+            ));
+        }
+        Ok(Some(id.to_string()))
+    }
+
+    fn telegram_account_id(&self, bot_id: &str) -> Option<u64> {
+        let token = self.get_bot_token(bot_id).ok()??;
+        token
+            .split_once(':')?
+            .0
+            .parse::<u64>()
+            .ok()
+            .filter(|id| *id > 0)
+    }
+
+    async fn set_message_reaction(
+        &self,
+        bot_id: &str,
+        chat_id: &str,
+        message_id: &str,
+        emoji: &str,
+    ) -> std::result::Result<(), DeliveryError> {
+        let chat_id = chat_id
+            .parse::<i64>()
+            .ok()
+            .filter(|id| *id != 0)
+            .ok_or_else(|| DeliveryError::Permanent("invalid Telegram chat id".to_owned()))?;
+        let message_id = message_id
+            .parse::<i64>()
+            .ok()
+            .filter(|id| *id > 0)
+            .ok_or_else(|| DeliveryError::Permanent("invalid Telegram message id".to_owned()))?;
+        let token = self
+            .get_bot_token(bot_id)
+            .map_err(|_| {
+                DeliveryError::Permanent("could not load Telegram credentials".to_owned())
+            })?
+            .ok_or_else(|| {
+                DeliveryError::Permanent(format!("bot '{bot_id}' has no Telegram account"))
+            })?;
+        self.set_reaction(&token, chat_id, message_id, emoji).await
+    }
+
+    async fn resolve_bot_usernames(
+        &self,
+        pool: &SqlitePool,
+        bot_ids: &[String],
+    ) -> Result<HashMap<String, String>> {
+        if bot_ids.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let wanted: HashSet<&str> = bot_ids.iter().map(String::as_str).collect();
+        let rows = sqlx::query(
+            "SELECT agent_id, bot_username FROM bot_telegram_connections WHERE bot_username IS NOT NULL",
+        )
+        .fetch_all(pool)
+        .await?;
+        let mut map = HashMap::new();
+        for row in rows {
+            let bot_id: String = row.try_get("agent_id")?;
+            if wanted.contains(bot_id.as_str()) {
+                if let Some(username) = row.try_get::<Option<String>, _>("bot_username")? {
+                    map.insert(bot_id, username);
+                }
+            }
+        }
+        Ok(map)
+    }
+
+    async fn is_operator(&self, pool: &SqlitePool, platform_user_id: &str) -> Result<bool> {
+        let Ok(user_id) = platform_user_id.parse::<i64>() else {
+            return Ok(false);
+        };
+        Ok(sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM bot_telegram_connections WHERE allowed_chat_id = ?1)",
+        )
+        .bind(user_id)
+        .fetch_one(pool)
+        .await?)
+    }
+
+    async fn operator_user_ids(&self, pool: &SqlitePool) -> Result<HashSet<String>> {
+        let rows: Vec<i64> = sqlx::query_scalar(
+            "SELECT DISTINCT allowed_chat_id FROM bot_telegram_connections WHERE allowed_chat_id IS NOT NULL",
+        )
+        .fetch_all(pool)
+        .await?;
+        Ok(rows.into_iter().map(|id| id.to_string()).collect())
+    }
+}
+
+async fn ensure_bot_exists(pool: &SqlitePool, agent_id: &str) -> Result<()> {
+    if agent_id.trim().is_empty()
+        || agent_id.starts_with('.')
+        || agent_id.contains('/')
+        || agent_id.contains('\\')
+    {
+        return Err(AppError::Validation("invalid agent id".into()));
+    }
+    let exists: Option<i64> = sqlx::query_scalar("SELECT 1 FROM bots WHERE id = ?1")
+        .bind(agent_id)
+        .fetch_optional(pool)
+        .await?;
+    if exists.is_none() {
+        return Err(AppError::NotFound(format!("bot '{agent_id}' not found")));
+    }
+    Ok(())
+}
+
+pub(super) async fn fetch_connection_row(
+    pool: &SqlitePool,
+    agent_id: &str,
+) -> Result<Option<StoredConnectionRow>> {
+    let row = sqlx::query(
+        "SELECT enabled, bot_username, bot_display_name, allowed_chat_id,
+                allowed_username, pairing_code, pairing_expires_at,
+                last_update_id, state, last_error, last_connected_at
+         FROM bot_telegram_connections
+         WHERE agent_id = ?1",
+    )
+    .bind(agent_id)
+    .fetch_optional(pool)
+    .await?;
+
+    Ok(row.map(|row| StoredConnectionRow {
+        enabled: row.get::<i64, _>("enabled") != 0,
+        bot_username: row.get("bot_username"),
+        bot_display_name: row.get("bot_display_name"),
+        allowed_chat_id: row.get("allowed_chat_id"),
+        allowed_username: row.get("allowed_username"),
+        pairing_code: row.get("pairing_code"),
+        pairing_expires_at: row.get("pairing_expires_at"),
+        last_update_id: row.get("last_update_id"),
+        state: row.get("state"),
+        last_error: row.get("last_error"),
+        last_connected_at: row.get("last_connected_at"),
     }))
 }
 
-impl TelegramGateway {
-    async fn poll_loop(self: Arc<Self>) {
-        let mut identity: Option<(String, String, BotIdentity)> = None;
-        loop {
-            let (config, credentials) = match self.load_settings() {
-                Ok(settings) => settings,
-                Err(category) => {
-                    identity = None;
-                    self.set_status_error(category, None, None).await;
-                    tokio::time::sleep(POLL_RETRY_DELAY).await;
-                    continue;
-                }
-            };
-            if !config.telegram.enabled {
-                identity = None;
-                if let Err(error) =
-                    storage::set_status(self.pool.as_ref(), "disabled", None, None, None, None)
-                        .await
-                {
-                    tracing::warn!(error = %error, "failed to update Telegram status");
-                }
-                tokio::time::sleep(POLL_RETRY_DELAY).await;
-                continue;
-            }
-
-            let token = credentials
-                .telegram_bot_token
-                .as_deref()
-                .unwrap_or_default();
-            let fingerprint = connection_fingerprint(token, &config.telegram.api_base_url);
-            if identity
-                .as_ref()
-                .is_none_or(|(seen_fingerprint, _, _)| seen_fingerprint != &fingerprint)
-            {
-                identity = None;
-                if let Err(error) = storage::set_status(
-                    self.pool.as_ref(),
-                    "connecting",
-                    None,
-                    None,
-                    Some(&fingerprint),
-                    None,
-                )
-                .await
-                {
-                    tracing::warn!(error = %error, "failed to update Telegram status");
-                }
-                let api = match TelegramClient::new(&config.telegram.api_base_url, token) {
-                    Ok(client) => client,
-                    Err(error) => {
-                        self.set_status_error(error.category, None, Some(&fingerprint))
-                            .await;
-                        sleep_after_api_failure(&error).await;
-                        continue;
-                    }
-                };
-                match api.get_me().await {
-                    Ok(bot) => {
-                        let username = bot.username.clone().unwrap_or_default();
-                        if let Err(error) =
-                            storage::upsert_bot_identity(self.pool.as_ref(), bot.id, &username)
-                                .await
-                        {
-                            tracing::warn!(error = %error, "failed to store Telegram bot identity");
-                            tokio::time::sleep(POLL_RETRY_DELAY).await;
-                            continue;
-                        }
-                        if let Err(error) = storage::set_status(
-                            self.pool.as_ref(),
-                            "connected",
-                            Some(bot.id),
-                            bot.username.as_deref(),
-                            Some(&fingerprint),
-                            None,
-                        )
-                        .await
-                        {
-                            tracing::warn!(error = %error, "failed to update Telegram status");
-                        }
-                        identity = Some((
-                            fingerprint.clone(),
-                            config.telegram.api_base_url.clone(),
-                            bot,
-                        ));
-                    }
-                    Err(error) => {
-                        self.set_status_error(error.category, None, Some(&fingerprint))
-                            .await;
-                        sleep_after_api_failure(&error).await;
-                        continue;
-                    }
-                }
-            }
-
-            let Some((_, base_url, bot)) = identity.as_ref() else {
-                tokio::time::sleep(POLL_RETRY_DELAY).await;
-                continue;
-            };
-            let api = match TelegramClient::new(base_url, token) {
-                Ok(client) => client,
-                Err(error) => {
-                    self.set_status_error(error.category, Some(bot.id), Some(&fingerprint))
-                        .await;
-                    sleep_after_api_failure(&error).await;
-                    continue;
-                }
-            };
-            let offset = match storage::next_update_offset(self.pool.as_ref(), bot.id).await {
-                Ok(offset) => offset,
-                Err(error) => {
-                    tracing::warn!(error = %error, "failed to load Telegram polling offset");
-                    tokio::time::sleep(POLL_RETRY_DELAY).await;
-                    continue;
-                }
-            };
-            match api.get_updates(offset).await {
-                Ok(updates) => {
-                    let (current_config, current_credentials) = match self.load_settings() {
-                        Ok(settings) => settings,
-                        Err(_) => continue,
-                    };
-                    if !current_config.telegram.enabled
-                        || connection_fingerprint(
-                            current_credentials
-                                .telegram_bot_token
-                                .as_deref()
-                                .unwrap_or_default(),
-                            &current_config.telegram.api_base_url,
-                        ) != fingerprint
-                    {
-                        continue;
-                    }
-                    let current_status = match storage::get_runtime_status(self.pool.as_ref()).await
-                    {
-                        Ok(status) => status,
-                        Err(error) => {
-                            tracing::warn!(error = %error, "failed to verify Telegram poll identity");
-                            continue;
-                        }
-                    };
-                    if current_status.bot_id != Some(bot.id)
-                        || current_status.token_fingerprint.as_deref() != Some(fingerprint.as_str())
-                    {
-                        continue;
-                    }
-                    let had_updates = !updates.is_empty();
-                    for update in updates {
-                        if let Err(error) = self
-                            .ingest(
-                                bot,
-                                update,
-                                &current_config.telegram.allowed_user_ids,
-                                &current_config.telegram.allowed_group_ids,
-                                &fingerprint,
-                            )
-                            .await
-                        {
-                            tracing::warn!(error = %error, "failed to persist Telegram update");
-                            break;
-                        }
-                    }
-                    if let Err(error) = storage::set_status(
-                        self.pool.as_ref(),
-                        "connected",
-                        Some(bot.id),
-                        bot.username.as_deref(),
-                        Some(&fingerprint),
-                        None,
-                    )
-                    .await
-                    {
-                        tracing::warn!(error = %error, "failed to update Telegram status");
-                    }
-                    if let Err(error) = self.process_inbox(bot.id).await {
-                        tracing::warn!(error = %error, "failed to process Telegram inbox");
-                    }
-                    if !had_updates {
-                        tokio::time::sleep(WORKER_IDLE_DELAY).await;
-                    }
-                }
-                Err(error) => {
-                    self.set_status_error(error.category, Some(bot.id), Some(&fingerprint))
-                        .await;
-                    sleep_after_api_failure(&error).await;
-                }
-            }
-        }
-    }
-
-    async fn outbox_loop(self: Arc<Self>) {
-        loop {
-            let result = self.deliver_pending().await;
-            if let Err(error) = result {
-                tracing::warn!(error = %error, "Telegram outbox delivery pass failed");
-            }
-            tokio::time::sleep(WORKER_IDLE_DELAY).await;
-        }
-    }
-
-    fn load_settings(&self) -> std::result::Result<(AppConfig, CredentialsConfig), &'static str> {
-        let config = AppConfig::load_from_path(&self.config_path)
-            .map_err(|_| "Telegram config could not be loaded.")?;
-        config
-            .telegram
-            .validate()
-            .map_err(|_| "Telegram configuration is invalid.")?;
-        if !config.telegram.enabled {
-            return Ok((config, CredentialsConfig::default()));
-        }
-        let credentials = CredentialsConfig::load_from_path(&self.credentials_path)
-            .map_err(|_| "Telegram credentials could not be loaded.")?
-            .with_env_fallbacks();
-        if config.telegram.enabled {
-            let token = credentials
-                .telegram_bot_token
-                .as_deref()
-                .filter(|token| !token.trim().is_empty())
-                .ok_or("Telegram bot token is not configured.")?;
-            validate_telegram_bot_token(token)
-                .map_err(|_| "Telegram bot token has an invalid format.")?;
-        }
-        Ok((config, credentials))
-    }
-
-    async fn set_status_error(
-        &self,
-        category: &str,
-        bot_id: Option<i64>,
-        fingerprint: Option<&str>,
-    ) {
-        let last_error = status_error(category);
-        if let Err(error) = storage::set_status(
-            self.pool.as_ref(),
-            "error",
-            bot_id,
-            None,
-            fingerprint,
-            Some(last_error),
-        )
-        .await
-        {
-            tracing::warn!(error = %error, "failed to update Telegram status");
-        }
-    }
-
-    async fn ingest(
-        &self,
-        bot: &BotIdentity,
-        update: TelegramUpdate,
-        allowed_user_ids: &[i64],
-        allowed_group_ids: &[i64],
-        fingerprint: &str,
-    ) -> Result<()> {
-        if let Some(message) = update.message.as_ref() {
-            if let Some(code) =
-                pairing::pairing_control(message.text.as_deref(), bot.username.as_deref())
-            {
-                let user = message.from.as_ref();
-                let eligible = user.is_some_and(|user| {
-                    message.chat.kind == "private"
-                        && message.sender_chat.is_none()
-                        && user.id == message.chat.id
-                        && !user.is_bot
-                        && user.id != bot.id
-                        && valid_telegram_user_id(user.id)
-                        && (1..=4_503_599_627_370_495).contains(&message.message_id)
-                });
-                let code_hash = code.as_deref().map(rushdino_common::digest::sha256_hex);
-                pairing_storage::ingest_pairing_control(
-                    self.pool.as_ref(),
-                    bot.id,
-                    update.update_id,
-                    message,
-                    fingerprint,
-                    code_hash.as_deref(),
-                    eligible,
-                )
-                .await?;
-                return Ok(());
-            }
-        }
-        let owner = match update.message.as_ref().filter(|message| {
-            message.chat.kind == "private"
-                && message.sender_chat.is_none()
-                && message.from.as_ref().is_some_and(|user| {
-                    user.id == message.chat.id
-                        && !user.is_bot
-                        && user.id != bot.id
-                        && valid_telegram_user_id(user.id)
-                })
-        }) {
-            Some(message) => {
-                let user_id = message
-                    .from
-                    .as_ref()
-                    .map(|user| user.id)
-                    .expect("filtered Telegram message has a sender");
-                pairing_storage::is_owner(
-                    self.pool.as_ref(),
-                    allowed_user_ids,
-                    fingerprint,
-                    bot.id,
-                    user_id,
-                )
-                .await?
-            }
-            None => false,
+fn build_status(
+    agent_id: &str,
+    row: Option<&StoredConnectionRow>,
+    token_configured: bool,
+) -> BotTelegramStatus {
+    let Some(row) = row else {
+        return BotTelegramStatus {
+            bot_id: agent_id.to_owned(),
+            connected: false,
+            state: "disconnected".to_owned(),
+            bot_username: None,
+            bot_display_name: None,
+            paired: false,
+            allowed_chat_id: None,
+            allowed_username: None,
+            pairing_code: None,
+            pairing_expires_at: None,
+            last_error: None,
+            last_connected_at: None,
+            token_configured,
         };
-        let accepted = update.message.as_ref().is_some_and(|message| {
-            if message
-                .text
-                .as_ref()
-                .is_none_or(|text| text.trim().is_empty())
-            {
-                return false;
-            }
-            let Some(user) = message.from.as_ref() else {
-                return false;
-            };
-            if user.is_bot || user.id == bot.id || !valid_telegram_user_id(user.id) {
-                return false;
-            }
-            match message.chat.kind.as_str() {
-                "private" => {
-                    message.sender_chat.is_none()
-                        && user.id == message.chat.id
-                        && (1..=4_503_599_627_370_495).contains(&message.message_id)
-                        && owner
-                }
-                "group" | "supergroup" => {
-                    message.sender_chat.is_none()
-                        && valid_telegram_group_id(message.chat.id)
-                        && allowed_group_ids.contains(&message.chat.id)
-                        && (1..=4_503_599_627_370_495).contains(&message.message_id)
-                        && message.message_thread_id.is_none_or(|thread_id| {
-                            (1..=4_503_599_627_370_495).contains(&thread_id)
-                        })
-                        && message
-                            .text
-                            .as_ref()
-                            .is_some_and(|text| check_body_size(text.len()).is_ok())
-                }
-                _ => false,
-            }
-        });
-        let direct_addressed = update
-            .message
-            .as_ref()
-            .is_some_and(|message| is_directly_addressed(message, bot.id, bot.username.as_deref()));
-        storage::ingest_update(
-            self.pool.as_ref(),
-            bot.id,
-            update.update_id,
-            update.message.as_ref(),
-            accepted,
-            direct_addressed,
-        )
-        .await
-    }
-}
-
-fn valid_telegram_user_id(user_id: i64) -> bool {
-    user_id > 0 && user_id <= 4_503_599_627_370_495
-}
-
-fn valid_telegram_group_id(chat_id: i64) -> bool {
-    (-4_503_599_627_370_495..0).contains(&chat_id)
-}
-
-fn is_directly_addressed(
-    message: &client::TelegramMessage,
-    bot_id: i64,
-    bot_username: Option<&str>,
-) -> bool {
-    let replied_to_bot = message
-        .reply_to_message
-        .as_ref()
-        .and_then(|reply| reply.from.as_ref())
-        .is_some_and(|author| author.id == bot_id);
-    if replied_to_bot {
-        return true;
-    }
-    let Some(bot_username) = bot_username
-        .map(str::trim)
-        .filter(|username| !username.is_empty())
-    else {
-        return false;
     };
-    let expected_mention = format!("@{bot_username}");
-    for entity in &message.entities {
-        match entity.kind.as_str() {
-            "mention" => {
-                if message
-                    .text
-                    .as_deref()
-                    .and_then(|text| entity_text(text, entity))
-                    .is_some_and(|mention| mention.eq_ignore_ascii_case(&expected_mention))
-                {
-                    return true;
-                }
-            }
-            "text_mention" => {
-                if entity.user.as_ref().is_some_and(|user| user.id == bot_id) {
-                    return true;
-                }
-            }
-            "bot_command"
-                if message
-                    .text
-                    .as_deref()
-                    .and_then(|text| entity_text(text, entity))
-                    .is_some_and(|command| command_mentions_bot(command, bot_username)) =>
-            {
-                return true;
-            }
-            _ => {}
-        }
-    }
-    message
-        .text
-        .as_deref()
-        .and_then(|text| text.split_whitespace().next())
-        .is_some_and(|command| command_mentions_bot(command, bot_username))
-}
 
-fn command_mentions_bot(command: &str, bot_username: &str) -> bool {
-    command
-        .strip_prefix('/')
-        .and_then(|command| command.split_once('@').map(|(_, username)| username))
-        .is_some_and(|username| username.eq_ignore_ascii_case(bot_username))
-}
+    let paired = row.allowed_chat_id.is_some();
+    let unexpired_pairing = if !paired {
+        row.pairing_code
+            .as_ref()
+            .zip(row.pairing_expires_at.as_ref())
+            .filter(|(_, expires_at)| is_unexpired(expires_at))
+            .map(|(code, expires)| (code.clone(), expires.clone()))
+    } else {
+        None
+    };
 
-fn entity_text<'a>(text: &'a str, entity: &client::TelegramMessageEntity) -> Option<&'a str> {
-    let end = entity.offset.checked_add(entity.length)?;
-    let start = utf16_byte_index(text, entity.offset)?;
-    let end = utf16_byte_index(text, end)?;
-    text.get(start..end)
-}
-
-fn utf16_byte_index(text: &str, target: u32) -> Option<usize> {
-    let mut units = 0_u32;
-    for (byte_index, character) in text.char_indices() {
-        if units == target {
-            return Some(byte_index);
-        }
-        units = units.checked_add(character.len_utf16() as u32)?;
-        if units > target {
-            return None;
-        }
-    }
-    (units == target).then_some(text.len())
-}
-
-fn connection_fingerprint(token: &str, api_base_url: &str) -> String {
-    let mut hasher = Sha256::new();
-    hasher.update(api_base_url.as_bytes());
-    hasher.update([0]);
-    hasher.update(token.as_bytes());
-    hex::encode(hasher.finalize())
-}
-
-fn status_error(category: &str) -> &'static str {
-    match category {
-        "telegram_authentication_failed" => "Telegram rejected the bot credentials.",
-        "polling_conflict" => {
-            "Telegram returned a polling conflict. Check for another poller or an active webhook."
-        }
-        "telegram_rate_limited" => "Telegram rate limited a request; delivery will retry.",
-        "invalid_telegram_bot_identity" => "Telegram returned an invalid bot identity.",
-        "invalid_telegram_response" => "Telegram returned an invalid API response.",
-        "telegram_client_unavailable" => "The Telegram HTTP client could not be initialized.",
-        "telegram_unreachable" | "telegram_unavailable" => "Telegram could not be reached.",
-        _ => "Telegram rejected the request.",
+    BotTelegramStatus {
+        bot_id: agent_id.to_owned(),
+        connected: token_configured && row.enabled,
+        state: if token_configured {
+            row.state.clone()
+        } else {
+            "disconnected".to_owned()
+        },
+        bot_username: row.bot_username.clone(),
+        bot_display_name: row.bot_display_name.clone(),
+        paired,
+        allowed_chat_id: row.allowed_chat_id,
+        allowed_username: row.allowed_username.clone(),
+        pairing_code: unexpired_pairing.as_ref().map(|(code, _)| code.clone()),
+        pairing_expires_at: unexpired_pairing.map(|(_, expires)| expires),
+        last_error: row.last_error.clone(),
+        last_connected_at: row.last_connected_at.clone(),
+        token_configured,
     }
 }
 
-async fn sleep_after_api_failure(error: &ApiFailure) {
-    let seconds = error
-        .retry_after_secs
-        .map(|seconds| seconds.clamp(1, 3600))
-        .unwrap_or(POLL_RETRY_DELAY.as_secs());
-    tokio::time::sleep(Duration::from_secs(seconds)).await;
+fn normalize_token(raw: Option<&String>) -> Option<String> {
+    raw.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty())
 }
+
+async fn save_bot_token(state: &AppState, agent_id: &str, token: &str) -> Result<bool> {
+    let guard = state.config_store().lock_write().await?;
+    let mut credentials = guard.load_credentials()?;
+    let changed = credentials
+        .telegram_bot_tokens
+        .get(agent_id)
+        .map(|existing| existing.trim() != token)
+        .unwrap_or(true);
+    credentials
+        .telegram_bot_tokens
+        .insert(agent_id.to_owned(), token.to_owned());
+    guard.save_credentials(&credentials)?;
+    state.runtime.update_redactor(&credentials);
+    drop(guard);
+    Ok(changed)
+}
+
+async fn remove_bot_token(state: &AppState, agent_id: &str) -> Result<()> {
+    let guard = state.config_store().lock_write().await?;
+    let mut credentials = guard.load_credentials()?;
+    if credentials.telegram_bot_tokens.remove(agent_id).is_some() {
+        guard.save_credentials(&credentials)?;
+        state.runtime.update_redactor(&credentials);
+    }
+    drop(guard);
+    Ok(())
+}
+
+#[cfg(test)]
+#[path = "telegram_tests.rs"]
+mod tests;

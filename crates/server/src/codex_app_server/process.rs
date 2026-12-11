@@ -1,22 +1,19 @@
 use std::{
-    fs,
-    os::unix::fs::OpenOptionsExt,
     path::{Path, PathBuf},
     process::Stdio,
     time::Duration,
 };
 
 use rushdino_common::{AppError, Result};
-use rushdino_security::confinement::{
-    compile_with, sandbox_command, Allowances, DomainGrant, Network, SANDBOX_EXEC,
-};
+use rushdino_security::confinement::{Allowances, DomainGrant, Network};
 use tokio::{
     io::AsyncReadExt,
-    process::{Child, ChildStdin, ChildStdout, Command},
+    process::{ChildStdin, ChildStdout},
     task::JoinHandle,
 };
 
-use super::config::{isolated_config, protected_homes, Features};
+use super::config::{isolated_config, Features};
+use crate::sidecar_process::{protected_homes, ConfinedProcess, ConfinedScratch};
 
 /// How one caller launches `codex app-server`: its scratch directory prefix, features and
 /// the error it reports when the worker cannot start.
@@ -24,6 +21,9 @@ pub(crate) struct Launch {
     pub scratch_prefix: &'static str,
     pub features: &'static Features,
     pub unavailable: fn() -> AppError,
+    /// Lets a fixture observe only its own worker's scratch tree.
+    #[cfg(feature = "test-support")]
+    pub scratch_in: Option<PathBuf>,
 }
 
 pub(crate) struct AppServer {
@@ -37,7 +37,7 @@ pub(crate) struct AppServer {
 /// Starts `binary app-server --stdio` under Seatbelt with an isolated home and config.
 pub(crate) async fn launch(binary: &Path, launch: &Launch) -> Result<AppServer> {
     let unavailable = launch.unavailable;
-    if !Path::new(SANDBOX_EXEC).is_file() {
+    if cfg!(windows) {
         return Err(unavailable());
     }
     let binary = binary.canonicalize().map_err(|_| unavailable())?;
@@ -45,34 +45,24 @@ pub(crate) async fn launch(binary: &Path, launch: &Launch) -> Result<AppServer> 
         return Err(unavailable());
     }
     let binary_dir = binary.parent().ok_or_else(unavailable)?.to_path_buf();
-    let scratch_guard = tempfile::Builder::new()
-        .prefix(launch.scratch_prefix)
-        .tempdir()
-        .map_err(|_| unavailable())?;
-    let scratch = scratch_guard
-        .path()
-        .canonicalize()
-        .map_err(|_| unavailable())?;
-    let home = scratch.join("home");
-    let codex_home = scratch.join("codex-home");
-    let tmp = scratch.join("tmp");
-    for path in [&home, &codex_home, &tmp] {
-        fs::create_dir(path).map_err(|_| unavailable())?;
-    }
-    fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(codex_home.join("config.toml"))
-        .and_then(|mut file| {
-            std::io::Write::write_all(&mut file, isolated_config(launch.features).as_bytes())
-        })
+    #[cfg(feature = "test-support")]
+    let scratch_in = launch.scratch_in.as_deref();
+    #[cfg(not(feature = "test-support"))]
+    let scratch_in: Option<&Path> = None;
+
+    let scratch =
+        ConfinedScratch::new(launch.scratch_prefix, scratch_in).map_err(|_| unavailable())?;
+    let home = scratch.mkdir("home").map_err(|_| unavailable())?;
+    let codex_home = scratch.mkdir("codex-home").map_err(|_| unavailable())?;
+    let tmp = scratch.mkdir("tmp").map_err(|_| unavailable())?;
+    scratch
+        .write_secret_file(
+            "codex-home/config.toml",
+            isolated_config(launch.features).as_bytes(),
+        )
         .map_err(|_| unavailable())?;
 
     let protected = protected_homes();
-    if protected.iter().any(|path| scratch.starts_with(path)) {
-        return Err(unavailable());
-    }
     let ca_bundle = Path::new("/private/etc/ssl/cert.pem")
         .canonicalize()
         .map_err(|_| unavailable())?;
@@ -86,9 +76,10 @@ pub(crate) async fn launch(binary: &Path, launch: &Launch) -> Result<AppServer> 
     {
         return Err(unavailable());
     }
+    let scratch_root = scratch.root().to_path_buf();
     let grant = DomainGrant {
-        workspace: scratch.clone(),
-        scratch: scratch.clone(),
+        workspace: scratch_root.clone(),
+        scratch: scratch_root.clone(),
         read_roots,
         protected,
         outputs: None,
@@ -98,37 +89,31 @@ pub(crate) async fn launch(binary: &Path, launch: &Launch) -> Result<AppServer> 
         preferences: Some(vec!["com.openai.codex".to_owned()]),
         ..Allowances::default()
     };
-    let profile = compile_with(&grant, &allow)
-        .map_err(|_| unavailable())?
-        .profile;
     let search_path = format!("{}:/usr/bin:/bin:/usr/sbin:/sbin", binary_dir.display());
-    let mut command = Command::from(sandbox_command(&profile, &binary));
-    command
-        .arg("app-server")
-        .arg("--stdio")
-        .current_dir(&scratch)
-        .env_clear()
-        .env("PATH", search_path)
-        .env("HOME", &home)
-        .env("CODEX_HOME", &codex_home)
-        .env("TMPDIR", &tmp)
-        .env("LANG", "en_US.UTF-8")
-        .env("LC_ALL", "en_US.UTF-8")
-        .env("NO_COLOR", "1")
-        .env("SSL_CERT_FILE", &ca_bundle)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true)
-        .process_group(0);
-    let mut child = command.spawn().map_err(|_| unavailable())?;
-    let group = ProcessGroup(child.id().map(|pid| pid as libc::pid_t));
-    let (Some(stdin), Some(stdout), Some(stderr)) =
-        (child.stdin.take(), child.stdout.take(), child.stderr.take())
-    else {
-        group.kill();
-        let _ = child.kill().await;
-        let _ = child.wait().await;
+    let mut process = ConfinedProcess::spawn(scratch, &grant, &allow, &binary, |command| {
+        command
+            .arg("app-server")
+            .arg("--stdio")
+            .current_dir(&scratch_root)
+            .env_clear()
+            .env("PATH", search_path)
+            .env("HOME", &home)
+            .env("CODEX_HOME", &codex_home)
+            .env("TMPDIR", &tmp)
+            .env("LANG", "en_US.UTF-8")
+            .env("LC_ALL", "en_US.UTF-8")
+            .env("NO_COLOR", "1")
+            .env("SSL_CERT_FILE", &ca_bundle)
+            .stdin(Stdio::piped());
+    })
+    .map_err(|_| unavailable())?;
+
+    let (Some(stdin), Some(stdout), Some(stderr)) = (
+        process.take_stdin(),
+        process.take_stdout(),
+        process.take_stderr(),
+    ) else {
+        process.stop().await;
         return Err(unavailable());
     };
     let stderr_drain = tokio::spawn(async move {
@@ -138,63 +123,29 @@ pub(crate) async fn launch(binary: &Path, launch: &Launch) -> Result<AppServer> 
     });
     Ok(AppServer {
         process: Process {
-            child,
-            group,
+            inner: process,
             stderr_drain,
-            _scratch: scratch_guard,
         },
         stdin,
         stdout,
-        scratch,
+        scratch: scratch_root,
     })
 }
 
 /// The running worker; dropping it kills its process group and removes its scratch tree.
 pub(crate) struct Process {
-    child: Child,
-    group: ProcessGroup,
+    inner: ConfinedProcess,
     stderr_drain: JoinHandle<()>,
-    _scratch: tempfile::TempDir,
-}
-
-impl Drop for Process {
-    fn drop(&mut self) {
-        self.group.kill();
-    }
 }
 
 impl Process {
     pub(crate) async fn stop(&mut self) {
-        self.group.kill();
-        match tokio::time::timeout(Duration::from_secs(5), self.child.wait()).await {
-            Ok(Ok(_)) => {}
-            _ => {
-                let _ = self.child.kill().await;
-                let _ = self.child.wait().await;
-            }
-        }
+        self.inner.stop().await;
         if tokio::time::timeout(Duration::from_secs(2), &mut self.stderr_drain)
             .await
             .is_err()
         {
             self.stderr_drain.abort();
         }
-    }
-}
-
-struct ProcessGroup(Option<libc::pid_t>);
-
-impl ProcessGroup {
-    fn kill(&self) {
-        if let Some(pid) = self.0 {
-            // SAFETY: the process was started as the leader of this group.
-            unsafe { libc::killpg(pid, libc::SIGKILL) };
-        }
-    }
-}
-
-impl Drop for ProcessGroup {
-    fn drop(&mut self) {
-        self.kill();
     }
 }

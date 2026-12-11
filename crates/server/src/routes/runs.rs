@@ -1,18 +1,53 @@
-use std::time::Duration;
-
 use axum::{
     extract::{Path, Query, State},
     Json,
 };
-use serde::Deserialize;
-use uuid::Uuid;
+use rushdino_providers::types::ThinkingLevel;
+use serde::{Deserialize, Serialize};
 
-use rushdino_agent::{InputRequestResult, RunKind, RunListFilter, RunSnapshot, RunStart, RunState};
-use rushdino_common::Result;
+use rushdino_agent::{
+    sessions::{SessionDetail, SessionSummary},
+    RunKind, RunListFilter, RunSnapshot, RunState,
+};
+use rushdino_common::{AppError, Result};
 
-use crate::state::AppState;
+use crate::{
+    run_operations::{
+        self, abort_http_run, list_background_runs as list_background, list_runs as list_run_items,
+        start_run, GetRunInput, RunOperationStatus, StartRunInput, WaitRunInput, WaitUntil,
+    },
+    state::AppState,
+};
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Copy, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum ApiThinkingLevel {
+    Off,
+    Minimal,
+    Low,
+    Medium,
+    High,
+    Xhigh,
+    Max,
+    Adaptive,
+}
+
+impl From<ApiThinkingLevel> for ThinkingLevel {
+    fn from(value: ApiThinkingLevel) -> Self {
+        match value {
+            ApiThinkingLevel::Off => Self::Off,
+            ApiThinkingLevel::Minimal => Self::Minimal,
+            ApiThinkingLevel::Low => Self::Low,
+            ApiThinkingLevel::Medium => Self::Medium,
+            ApiThinkingLevel::High => Self::High,
+            ApiThinkingLevel::Xhigh => Self::Xhigh,
+            ApiThinkingLevel::Max => Self::Max,
+            ApiThinkingLevel::Adaptive => Self::Adaptive,
+        }
+    }
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CreateRunRequest {
     pub message: String,
@@ -20,12 +55,13 @@ pub struct CreateRunRequest {
     pub skill_names: Vec<String>,
     pub session_id: Option<String>,
     pub conversation_id: Option<String>,
-    pub project_id: Option<String>,
     #[serde(alias = "profile_id")]
     pub profile_id: Option<String>,
     pub model: Option<String>,
     #[serde(alias = "thinking_mode")]
-    pub thinking_mode: Option<rushdino_providers::types::ThinkingLevel>,
+    pub thinking_mode: Option<ApiThinkingLevel>,
+    #[serde(alias = "request_id")]
+    pub request_id: Option<String>,
 }
 
 #[derive(Debug, Deserialize, Default)]
@@ -46,138 +82,119 @@ pub struct WaitQuery {
     pub require_terminal: Option<bool>,
 }
 
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SteerRunRequest {
+    pub message: String,
+    pub request_id: String,
+}
+
+pub async fn steer_run(
+    Path(run_id): Path<String>,
+    State(state): State<AppState>,
+    Json(payload): Json<SteerRunRequest>,
+) -> Result<Json<RunSnapshot>> {
+    crate::input_guard::validate_inbound_text(&payload.message)?;
+    Ok(Json(
+        state
+            .engine()?
+            .steer_run(&run_id, &payload.request_id, &payload.message)
+            .await?,
+    ))
+}
+
 pub async fn create_run(
     State(state): State<AppState>,
-    agent: crate::routes::RequestCaller,
     Json(payload): Json<CreateRunRequest>,
 ) -> Result<Json<RunSnapshot>> {
-    let engine = state.engine()?;
-    let selected_skills = engine.select_run_skills(payload.skill_names)?;
-    let session_id = payload
-        .session_id
-        .unwrap_or_else(|| format!("ui-run-{}", Uuid::new_v4()));
-    let conversation_id = payload.conversation_id.as_deref().unwrap_or("desktop");
-    let mut overrides = if payload.project_id.is_some() {
-        crate::run_overrides::resolve_project_run_overrides(
-            &state,
-            payload.profile_id,
-            payload.model,
-            payload.thinking_mode,
-        )
-        .await?
-    } else {
-        crate::run_overrides::resolve_run_overrides(
-            &state,
-            payload.profile_id,
-            payload.model,
-            payload.thinking_mode,
-        )
-        .await?
-    };
-    overrides.selected_skills = selected_skills;
-    let project_id = match payload.project_id.as_deref() {
-        Some(project) => {
-            Some(crate::project_store::resolve_project(state.pool().as_ref(), project).await?)
-        }
-        None => None,
-    };
-    let run = engine
-        .start_run(
-            agent.caller().as_ref(),
-            RunStart {
-                session_id: &session_id,
-                conversation_id,
-                message: &payload.message,
-                project: project_id.as_deref(),
-                overrides,
-            },
-        )
-        .await?;
+    let started = std::time::Instant::now();
+    // Legacy HTTP normalized selections before admission; command arguments remain strict.
+    let mut seen_skills = std::collections::HashSet::new();
+    let skill_names = payload
+        .skill_names
+        .into_iter()
+        .filter(|name| seen_skills.insert(name.clone()))
+        .collect();
+    let run = start_run(
+        &state,
+        payload.request_id,
+        StartRunInput {
+            message: payload.message,
+            conversation_id: payload.conversation_id,
+            session_id: payload.session_id,
+            profile_id: payload.profile_id,
+            model: payload.model,
+            thinking_mode: payload.thinking_mode.map(Into::into),
+            skill_names,
+        },
+        None,
+    )
+    .await?;
+    tracing::info!(target: "rushdino_latency", run_id = %run.id,
+        elapsed_us = started.elapsed().as_micros() as u64, "http_run_admission_latency");
     Ok(Json(run))
 }
 
 pub async fn list_runs(
     Query(query): Query<RunsQuery>,
     State(state): State<AppState>,
-    agent: crate::routes::RequestCaller,
 ) -> Result<Json<serde_json::Value>> {
-    let engine = state.engine()?;
-    let items = engine
-        .list_runs(
-            RunListFilter {
-                kind: query.kind,
-                state: query.state,
-                source: query.source,
-                session_id: query.session_id,
-                conversation_id: query.conversation_id,
-                reach: None,
-                limit: query.limit.unwrap_or(50),
-            },
-            agent.caller().as_ref(),
-        )
-        .await?;
+    let filter = RunListFilter {
+        kind: query.kind,
+        state: query.state,
+        source: query.source,
+        session_id: query.session_id,
+        conversation_id: query.conversation_id,
+        reach: Some(rushdino_agent::caller::SessionReach::of(None)),
+        limit: query.limit.unwrap_or(50),
+    };
+    let items = list_run_items(&state, filter).await?;
     Ok(Json(serde_json::json!({ "items": items })))
 }
 
 pub async fn get_run(
     Path(run_id): Path<String>,
     State(state): State<AppState>,
-    agent: crate::routes::RequestCaller,
 ) -> Result<Json<rushdino_agent::RunDetail>> {
+    let op = run_operations::get(&state.runtime, None, GetRunInput { id: run_id.clone() }).await?;
+    if op.status == RunOperationStatus::Unknown {
+        return Err(AppError::Agent("run observation outcome is unknown".into()));
+    }
     let engine = state.engine()?;
-    let detail = engine
-        .get_run_detail(&run_id, 100, agent.caller().as_ref())
-        .await?;
+    let detail = engine.get_run_detail(&run_id, 100, None).await?;
     Ok(Json(detail))
-}
-
-/// Titles a completed run in a few words, once, and returns the title.
-pub async fn summarize_run(
-    Path(run_id): Path<String>,
-    State(state): State<AppState>,
-) -> Result<Json<serde_json::Value>> {
-    let summary = state.engine()?.summarize_run(&run_id).await?;
-    Ok(Json(serde_json::json!({ "summary": summary })))
 }
 
 pub async fn abort_run(
     Path(run_id): Path<String>,
     State(state): State<AppState>,
-    agent: crate::routes::RequestCaller,
 ) -> Result<Json<RunSnapshot>> {
-    let engine = state.engine()?;
-    engine
-        .ensure_sees_run(&run_id, agent.caller().as_ref())
-        .await?;
-    let snapshot = engine.abort_run(&run_id).await?;
-    state.commands.abort_run(&run_id).await?;
-
-    if let Some(request) = state.input_gate.find_pending_for_run(&run_id).await {
-        let _ = state
-            .input_gate
-            .resolve(&request.request_id, InputRequestResult::cancelled())
-            .await;
-    }
-
-    let refreshed = engine.get_run(&run_id).await.unwrap_or(snapshot);
-    Ok(Json(refreshed))
+    Ok(Json(abort_http_run(&state.runtime, &run_id).await?))
 }
 
 pub async fn wait_for_run(
     Path(run_id): Path<String>,
     Query(query): Query<WaitQuery>,
     State(state): State<AppState>,
-    agent: crate::routes::RequestCaller,
 ) -> Result<Json<RunSnapshot>> {
-    let engine = state.engine()?;
-    let snapshot = engine
-        .wait_for_run(
-            &run_id,
-            Duration::from_millis(query.timeout_ms.unwrap_or(25_000)),
-            query.require_terminal.unwrap_or(false),
-            agent.caller().as_ref(),
-        )
-        .await?;
+    let until = if query.require_terminal.unwrap_or(false) {
+        WaitUntil::Terminal
+    } else {
+        WaitUntil::Actionable
+    };
+    let op = run_operations::wait(
+        &state.runtime,
+        None,
+        WaitRunInput {
+            id: run_id,
+            until,
+            timeout_ms: query.timeout_ms.unwrap_or(25_000),
+        },
+    )
+    .await?;
+    let snapshot = op
+        .snapshot
+        .ok_or_else(|| AppError::Agent("run wait outcome is unknown".into()))?;
     Ok(Json(snapshot))
 }
 
@@ -185,15 +202,48 @@ pub async fn list_session_runs(
     Path(session_id): Path<String>,
     Query(query): Query<RunsQuery>,
     State(state): State<AppState>,
-    agent: crate::routes::RequestCaller,
 ) -> Result<Json<serde_json::Value>> {
     let engine = state.engine()?;
     let items = engine
-        .session_runs(
-            &session_id,
-            agent.caller().as_ref(),
-            query.limit.unwrap_or(20),
-        )
+        .session_runs(&session_id, None, query.limit.unwrap_or(20))
         .await?;
     Ok(Json(serde_json::json!({ "items": items })))
+}
+
+// ---- Background Runs ------------------------------------------------------------------------
+
+pub async fn list_background_runs(
+    State(state): State<AppState>,
+) -> Result<Json<serde_json::Value>> {
+    let items = list_background(&state).await?;
+    Ok(Json(serde_json::json!({"items": items})))
+}
+
+// ---- Sessions -------------------------------------------------------------------------------
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionsResponse {
+    pub items: Vec<SessionSummary>,
+}
+
+pub async fn list_sessions(State(state): State<AppState>) -> Result<Json<SessionsResponse>> {
+    let items = state.engine()?.list_sessions(None).await?;
+    Ok(Json(SessionsResponse { items }))
+}
+
+pub async fn get_session(
+    Path(id): Path<String>,
+    State(state): State<AppState>,
+) -> Result<Json<SessionDetail>> {
+    Ok(Json(state.engine()?.session_detail(&id, None).await?))
+}
+
+pub async fn reset_session(
+    Path(id): Path<String>,
+    State(state): State<AppState>,
+) -> Result<Json<SessionSummary>> {
+    Ok(Json(
+        state.engine()?.reset_session_summary(&id, None).await?,
+    ))
 }

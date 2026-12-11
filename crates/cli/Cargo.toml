@@ -16,25 +16,33 @@ clap = { workspace = true, features = ["string"] }
 colored.workspace = true
 dirs.workspace = true
 hex.workspace = true
+libc = "0.2"
+serde = { workspace = true, features = ["derive"] }
+sqlx.workspace = true
 dialoguer.workspace = true
 rand.workspace = true
 reqwest.workspace = true
-self_update.workspace = true
+self-replace.workspace = true
 serde_json.workspace = true
+semver.workspace = true
 tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
 uuid.workspace = true
 rushdino-agent = { path = "../agent" }
 rushdino-common = { path = "../common" }
 rushdino-server = { path = "../server" }
 rushdino-security = { path = "../security" }
-rushdino-supervisor = { path = "../supervisor" }
 rushdino-workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
+
 [dev-dependencies]
 futures.workspace = true
-rushdino-supervisor = { path = "../supervisor" }
+rushdino-common = { path = "../common", features = ["test-support"] }
+rushdino-providers = { path = "../providers", features = ["test-support"] }
 sha2.workspace = true
-sqlx.workspace = true
 tempfile = "3"
 tokio-tungstenite = "0.23"

@@ -7,8 +7,6 @@ use uuid::Uuid;
 
 use rushdino_common::Result;
 
-use crate::chat_broadcast::ChatBroadcastHub;
-
 #[derive(Debug, Clone)]
 pub struct RuntimeLogRow {
     pub id: String,
@@ -21,12 +19,11 @@ pub struct RuntimeLogRow {
 
 pub struct RuntimeLogStore {
     pool: Arc<SqlitePool>,
-    broadcaster: Option<Arc<ChatBroadcastHub>>,
 }
 
 impl RuntimeLogStore {
-    pub fn new(pool: Arc<SqlitePool>, broadcaster: Option<Arc<ChatBroadcastHub>>) -> Self {
-        Self { pool, broadcaster }
+    pub fn new(pool: Arc<SqlitePool>) -> Self {
+        Self { pool }
     }
 
     pub async fn insert(
@@ -52,18 +49,6 @@ impl RuntimeLogStore {
         .execute(self.pool.as_ref())
         .await?;
 
-        if matches!(level, "error" | "fatal") {
-            if let Some(broadcaster) = &self.broadcaster {
-                broadcaster.broadcast_runtime_log_error(
-                    &id,
-                    level,
-                    target,
-                    message,
-                    fields.as_ref(),
-                    &now,
-                );
-            }
-        }
         Ok(())
     }
 
@@ -88,6 +73,31 @@ impl RuntimeLogStore {
         .bind(query)
         .bind(cursor_ts)
         .bind(cursor_id)
+        .bind(limit)
+        .fetch_all(self.pool.as_ref())
+        .await?;
+
+        Ok(rows
+            .into_iter()
+            .map(|row| RuntimeLogRow {
+                id: row.get("id"),
+                level: row.get("level"),
+                target: row.get("target"),
+                message: row.get("message"),
+                fields: row.get("fields"),
+                created_at: row.get("created_at"),
+            })
+            .collect())
+    }
+
+    pub async fn list_incidents(&self, limit: i64) -> Result<Vec<RuntimeLogRow>> {
+        let rows = sqlx::query(
+            "SELECT id, level, target, message, fields, created_at \
+             FROM runtime_logs \
+             WHERE level IN ('warn', 'error', 'fatal') \
+             ORDER BY created_at DESC, id DESC \
+             LIMIT ?1",
+        )
         .bind(limit)
         .fetch_all(self.pool.as_ref())
         .await?;

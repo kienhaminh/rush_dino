@@ -1,243 +1,181 @@
-use std::{future::Future, path::PathBuf, sync::Arc};
+use std::path::PathBuf;
 
 use async_trait::async_trait;
-use serde_json::{json, Value};
-use tokio::sync::mpsc;
+use schemars::JsonSchema;
+use serde::Deserialize;
 
 use rushdino_common::{AppError, Result};
 
 use crate::{
-    engine::WsStreamEvent,
-    library::Library,
-    system_broker::{SharedSystemBroker, ShellExecRequest},
-    tool_registry::Tool,
+    caller::Caller,
+    shell_runner::NESTED_SANDBOX_HINT,
+    system_broker::{
+        SharedShellExecutor, SharedUserInputBroker, ShellExecRequest, ShellExecResult,
+    },
+    tool_contract::{ToolCategory, ToolContext, ToolMetadata, TypedTool},
 };
 
-/// The chat of the top-level run a delegated context acts for; its questions are asked there.
-#[derive(Debug, Clone)]
-pub struct RootChat {
-    pub session_id: Option<String>,
-    pub conversation_id: String,
-}
-
-#[derive(Debug, Clone)]
-pub struct ToolExecutionContext {
-    pub actor_id: String,
-    pub session_id: Option<String>,
-    pub conversation_id: Option<String>,
-    pub run_id: Option<String>,
-    pub delegation_depth: u8,
-    /// Per-agent workspace directory override. When set, file tools resolve
-    /// relative paths against this directory instead of the engine's default.
-    pub workspace_override: Option<PathBuf>,
-    /// The top-level run a delegated context acts for; command-task limits
-    /// on that run apply to its delegates too.
-    pub root_run_id: Option<String>,
-    pub root_chat: Option<RootChat>,
-    /// Brief summary of the parent/delegating agent's context, passed down so
-    /// child agents understand the broader task chain they belong to.
-    pub parent_context: Option<String>,
-    /// WebSocket event sender from the parent run. When set, delegated agents
-    /// can forward their streaming events up to the frontend for live display.
-    pub ws_event_tx: Option<mpsc::Sender<WsStreamEvent>>,
-    /// The kind of turn, which decides whether actor `main` is Main (ADR 0064); a context built
-    /// for another agent from this one never copies it.
-    pub turn: crate::caller::Turn,
-}
-
-tokio::task_local! {
-    static TOOL_EXECUTION_CONTEXT: ToolExecutionContext;
-}
-
-pub fn with_tool_execution_context<F, T>(
-    context: ToolExecutionContext,
-    future: F,
-) -> impl Future<Output = T>
-where
-    F: Future<Output = T>,
-{
-    TOOL_EXECUTION_CONTEXT.scope(context, future)
-}
-
-pub fn current_tool_execution_context() -> Option<ToolExecutionContext> {
-    TOOL_EXECUTION_CONTEXT.try_with(Clone::clone).ok()
-}
-
-tokio::task_local! {
-    static WORKSPACE_ONLY: ();
-}
-
-/// Runs `future` with shell writes confined to the workspace: the Project's folders, which
-/// the workspace may sit inside, stay closed to writes.
-pub async fn workspace_only<F: Future>(future: F) -> F::Output {
-    WORKSPACE_ONLY.scope((), future).await
-}
-
-/// Whether the running turn's shell is confined to its workspace (see `workspace_only`).
-pub fn writes_workspace_only() -> bool {
-    WORKSPACE_ONLY.try_with(|()| ()).is_ok()
+#[derive(Deserialize, JsonSchema)]
+pub struct ShellExecArgs {
+    /// The bash command to execute
+    #[serde(alias = "cmd")]
+    pub command: String,
+    /// Optional working directory for the command, relative to the workspace
+    pub cwd: Option<String>,
+    /// Optional deadline for long builds or tests, up to one hour. Omit to use the default tool timeout.
+    #[serde(
+        default,
+        alias = "timeoutSeconds",
+        deserialize_with = "super::deserialize_present_u64"
+    )]
+    #[schemars(range(min = 1, max = 3600))]
+    pub timeout_seconds: Option<u64>,
 }
 
 pub struct ShellExecTool {
     timeout_secs: u64,
-    broker: SharedSystemBroker,
+    broker: SharedShellExecutor,
+    operator: Option<SharedUserInputBroker>,
     home: PathBuf,
-    library: Arc<Library>,
 }
 
 impl ShellExecTool {
-    /// `home` is the runtime home, the workspace of an agent that has none of its own.
-    pub fn new(
-        timeout_secs: u64,
-        broker: SharedSystemBroker,
-        home: PathBuf,
-        library: Arc<Library>,
-    ) -> Self {
+    /// `home` is the runtime home; an agent with no workspace of its own starts in its `work`
+    /// folder.
+    pub fn new(timeout_secs: u64, broker: SharedShellExecutor, home: PathBuf) -> Self {
         Self {
             timeout_secs,
             broker,
+            operator: None,
             home,
-            library,
         }
     }
 
-    /// The folders linked to the Project the running turn works for.
-    async fn project_folders(&self) -> Vec<PathBuf> {
-        if writes_workspace_only() {
-            return Vec::new();
-        }
-        let Some(project_id) =
-            crate::project_scope::current().and_then(|scope| scope.project_id().map(str::to_owned))
-        else {
-            return Vec::new();
-        };
-        match self.library.linked_folders(&project_id).await {
-            Ok(folders) => folders,
-            Err(error) => {
-                tracing::warn!(%error, project_id, "could not list the Project's folders");
-                Vec::new()
-            }
+    /// Where the operator is asked before a command runs once without the OS guard.
+    pub fn with_operator(mut self, operator: SharedUserInputBroker) -> Self {
+        self.operator = Some(operator);
+        self
+    }
+
+    async fn run(&self, request: ShellExecRequest) -> Result<ShellExecResult> {
+        match self.broker.execute_shell(request).await {
+            Ok(result) => Ok(result),
+            Err(err) if err.to_string().contains("timed out") => Err(AppError::Agent(format!(
+                "{err}. Long-running commands belong in `background_process` (`action: \"start\"`, `name`, `command`)."
+            ))),
+            Err(err) => Err(err),
         }
     }
 }
 
 #[async_trait]
-impl Tool for ShellExecTool {
+impl TypedTool for ShellExecTool {
+    type Args = ShellExecArgs;
+    type Output = String;
+
     fn name(&self) -> &str {
         "bash"
     }
 
+    fn prompt_guide(&self) -> Option<&str> {
+        Some("In a git repository, the first tool result there shows its status and its own instructions for coding agents; follow those instructions. Leave changes you did not make as they are: never run `git reset --hard`, `git clean`, `git checkout -- <path>` or `git stash` over them, never force-push a shared or default branch or rewrite pushed history, and commit or push only when the request calls for it.")
+    }
+
+    fn metadata(&self) -> ToolMetadata {
+        ToolMetadata::builtin("bash", ToolCategory::Runtime)
+    }
+
     fn description(&self) -> &str {
         "Execute a bash command and return its output (exit status, stdout, stderr). \
-         Use for shell operations, running tests, git commands, build tools, and system tasks. \
-         The command starts in the workspace and can write only there, in temp directories and in \
-         package caches; it can read anywhere and use the network. It runs to completion and its \
-         process group is killed when it ends: start servers and watchers with \
-         `rushdino process start`, never with `&` or `nohup`."
+         Run your own scripts with an installed interpreter (when no dedicated tool covers a step, write a small one in the workspace and pass URLs and other outside inputs to it as data), or use shell commands for tests, git, builds, and system tasks. \
+         The command starts in the workspace and runs under runtime guardrails. It runs to \
+         completion and its process group is killed when it ends: start servers and watchers \
+         with the `background_process` tool (`action: \"start\"`), never with `&` or `nohup`."
     }
 
-    fn parameters(&self) -> Value {
-        json!({
-            "type": "object",
-            "properties": {
-                "command": {
-                    "type": "string",
-                    "description": "The bash command to execute"
-                },
-                "cwd": {
-                    "type": "string",
-                    "description": "Optional working directory for the command, relative to the workspace"
-                },
-                "timeoutSeconds": {
-                    "type": "integer",
-                    "minimum": 1,
-                    "maximum": 3600,
-                    "description": "Optional deadline for long builds or tests, up to one hour. Omit to use the default tool timeout."
-                }
-            },
-            "required": ["command"]
-        })
-    }
-
-    async fn execute(&self, args: Value) -> Result<String> {
-        // Accept "command" (canonical) or "cmd" (common LLM alias).
-        let command = args
-            .get("command")
-            .or_else(|| args.get("cmd"))
-            .and_then(Value::as_str)
-            .ok_or_else(|| AppError::Validation("command is required".to_owned()))?;
-
-        if let Some(hint) = crate::background_processes::backgrounding_hint(command) {
+    async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Self::Output> {
+        if let Some(hint) = crate::background_processes::backgrounding_hint(&args.command) {
             return Err(AppError::Validation(hint));
         }
 
-        if references_sensitive_file(command) {
-            return Err(AppError::Validation(
-                "Access denied: bash commands may not reference credential files. \
-                 Enter keys in Settings → API Keys instead."
-                    .to_owned(),
-            ));
-        }
-
-        let timeout_secs = match args.get("timeoutSeconds") {
+        let timeout_secs = match args.timeout_seconds {
             None => self.timeout_secs,
-            Some(value) => value
-                .as_u64()
-                .filter(|seconds| (1..=3600).contains(seconds))
-                .ok_or_else(|| {
-                    AppError::Validation("timeoutSeconds must be an integer from 1 to 3600".into())
-                })?,
+            Some(seconds) if (1..=3600).contains(&seconds) => seconds,
+            Some(_) => {
+                return Err(AppError::Validation(
+                    "timeout_seconds must be an integer from 1 to 3600".into(),
+                ));
+            }
         };
-        let cwd = args.get("cwd").and_then(Value::as_str).map(PathBuf::from);
-        let context = current_tool_execution_context();
-        let caller = crate::caller::Caller::current();
-        let workspace = context
-            .as_ref()
-            .and_then(|ctx| ctx.workspace_override.clone())
-            .unwrap_or_else(|| self.home.clone());
+        let cwd = args.cwd.map(PathBuf::from);
+        let caller = Caller::from_context(ctx);
+        let workspace = ctx
+            .workspace_override
+            .clone()
+            .unwrap_or_else(|| rushdino_common::init::work_dir(&self.home));
 
-        let result = self
-            .broker
-            .execute_shell(ShellExecRequest {
-                command: command.to_owned(),
-                workspace,
-                runtime_home: self.home.clone(),
-                writable: self.project_folders().await,
-                host_cwd: cwd,
-                timeout_secs,
-                session_id: context.as_ref().and_then(|ctx| ctx.session_id.clone()),
-                conversation_id: context.as_ref().and_then(|ctx| ctx.conversation_id.clone()),
-                run_id: context.and_then(|ctx| ctx.run_id),
-                caller,
-            })
-            .await?;
-
+        guard_sensitive_file(&args.command)?;
+        let request = ShellExecRequest {
+            command: args.command.clone(),
+            workspace,
+            runtime_home: self.home.clone(),
+            workspace_fenced: ctx.workspace_fenced,
+            host_cwd: cwd,
+            timeout_secs,
+            session_id: ctx.session_id.clone(),
+            conversation_id: ctx.conversation_id.clone(),
+            run_id: ctx.run_id.clone(),
+            caller,
+            os_guard: true,
+        };
+        let mut result = self.run(request.clone()).await?;
+        let mut hint = if result.exit_status == "timed out" {
+            "\nhint: Command timed out. Start long-running commands with `background_process` (`action: \"start\"`, `name`, `command`).".to_owned()
+        } else {
+            String::new()
+        };
+        // A command whose own sandbox cannot start inside the guard runs again without it, once,
+        // only when the operator says so on a card the server holds: the bot cannot answer it.
+        if crate::shell_guard_lift::hit_nested_sandbox(&result) {
+            match crate::shell_guard_lift::ask_operator(self.operator.as_ref(), ctx, &args.command)
+                .await
+            {
+                Ok(()) => {
+                    result = self
+                        .run(ShellExecRequest {
+                            os_guard: false,
+                            ..request
+                        })
+                        .await?;
+                    hint = "\nnote: the operator allowed this one command to run without RushDino's shell guard; the next command runs under it again.".to_owned();
+                }
+                Err(why) => {
+                    hint =
+                        format!("\n{NESTED_SANDBOX_HINT}\nIt was not run without the guard: {why}.")
+                }
+            }
+        }
+        let timeout_hint = hint;
         Ok(format!(
-            "status: {}\ncwd: {}\nstdout:\n{}\nstderr:\n{}",
+            "status: {}\ncwd: {}\nstdout:\n{}\nstderr:\n{}{}",
             result.exit_status,
             result.cwd.display(),
             clip_output(&result.stdout, OUTPUT_MAX_CHARS),
-            clip_output(&result.stderr, OUTPUT_MAX_CHARS)
+            clip_output(&result.stderr, OUTPUT_MAX_CHARS),
+            timeout_hint,
         ))
     }
 }
 
-/// Returns `true` if the command appears to reference a credential file.
-/// This is best-effort — it blocks naive attempts but is not exhaustive.
-pub fn references_sensitive_file(command: &str) -> bool {
-    let cmd = command.to_lowercase();
-    cmd.contains("credentials.toml") || names_an_env_file(&cmd)
-}
-
-/// `.env`, `.env.local`, `.envrc` or `prod.env`, but not `os.environ`: the
-/// match must start a name or end one.
-fn names_an_env_file(cmd: &str) -> bool {
-    let word = |c: char| c.is_alphanumeric() || c == '_';
-    cmd.match_indices(".env").any(|(at, needle)| {
-        let starts_name = !cmd[..at].chars().next_back().is_some_and(word);
-        let ends_name = !cmd[at + needle.len()..].chars().next().is_some_and(word);
-        starts_name || ends_name
-    })
+fn guard_sensitive_file(command: &str) -> Result<()> {
+    if crate::shell_runner::references_sensitive_file(command) {
+        return Err(AppError::forbidden(
+            "credential_file_forbidden",
+            "bash commands may not reference credential files. \
+             Enter keys in Settings → API Keys instead.",
+        ));
+    }
+    Ok(())
 }
 
 /// Characters of each output stream the model receives.

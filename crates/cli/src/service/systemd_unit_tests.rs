@@ -10,7 +10,7 @@ fn unit_carries_an_explicit_home() {
         Path::new("/home/op"),
         Some(Path::new("/srv/rd")),
     );
-    assert!(unit.contains("ExecStart=/usr/local/bin/rushdino start --foreground\n"));
+    assert!(unit.contains("ExecStart=/usr/local/bin/rushdino start --managed\n"));
     assert!(unit.contains("Environment=\"RUSHDINO_HOME=/srv/rd\"\n"));
     assert!(unit.contains("WorkingDirectory=/home/op\n"));
     assert!(unit.contains("WantedBy=default.target\n"));

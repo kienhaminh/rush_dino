@@ -2,9 +2,7 @@
 //! single test executable instead of one per file.
 
 mod conversation_storage;
-mod danger_jev;
 mod image_backends;
 mod inbox_loop;
-mod jev_calibration;
-mod loop_stall_wrap_up;
+mod output_limit;
 mod tool_call_metrics;

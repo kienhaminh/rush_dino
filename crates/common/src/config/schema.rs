@@ -2,38 +2,28 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use super::{
-    CredentialsConfig, OllamaConfig, ProviderModelConfig, ProviderProfile, TelegramConfig,
-};
+use super::{AutoCompactionConfig, ProviderModelConfig, ProviderProfile};
 use crate::init;
 
-// ---------------------------------------------------------------------------
-// TLS / security configuration
-// ---------------------------------------------------------------------------
-
-/// TLS termination mode for the HTTP server.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum TlsMode {
-    /// No TLS — plain HTTP.  Use this when TLS is terminated upstream (Nginx/Caddy).
+    /// Plain HTTP; TLS terminated upstream.
     #[default]
     Proxy,
-    /// Native TLS — `axum-server` binds HTTPS directly using the cert/key paths below.
+    /// Direct HTTPS via `axum-server` using `tls_cert` and `tls_key`.
     Native,
 }
 
-/// Security-related settings for the HTTP server.
+/// Security settings for TLS, SSRF allowlist, and reverse-proxy rate limiting.
+/// Retired keys (`allowed_origins`, `permission_policy`, `sandbox`) in older configs are ignored on load.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SecurityConfig {
-    /// TLS mode: `"proxy"` (default) or `"native"`.
     pub tls_mode: TlsMode,
-    /// Path to the TLS certificate file (PEM).  Required when `tls_mode = "native"`.
+    /// Required when `tls_mode = "native"`.
     pub tls_cert: Option<PathBuf>,
-    /// Path to the TLS private key file (PEM).  Required when `tls_mode = "native"`.
+    /// Required when `tls_mode = "native"`.
     pub tls_key: Option<PathBuf>,
-    /// Allowed CORS origins.  If empty, falls back to `localhost`-only defaults.
-    /// Example: `["http://localhost:3000", "https://yourdomain.com"]`
-    pub allowed_origins: Vec<String>,
     /// SSRF: hosts explicitly allowed even if their IPs are in private ranges.
     pub allowed_external_hosts: Vec<String>,
     /// CIDR ranges of trusted reverse proxies whose X-Forwarded-For header is
@@ -49,73 +39,43 @@ impl Default for SecurityConfig {
             tls_mode: TlsMode::Proxy,
             tls_cert: None,
             tls_key: None,
-            allowed_origins: vec![
-                "http://localhost:3000".to_owned(),
-                "http://localhost:28847".to_owned(),
-            ],
             allowed_external_hosts: Vec::new(),
             trusted_proxies: Vec::new(),
         }
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct ShellExecSandboxConfig {
-    pub enabled: bool,
-    pub workspace_root: PathBuf,
-    pub allow_network: bool,
-    pub extra_write_roots: Vec<PathBuf>,
-}
-
-impl Default for ShellExecSandboxConfig {
-    fn default() -> Self {
-        Self {
-            enabled: true,
-            workspace_root: PathBuf::from("workspaces"),
-            allow_network: false,
-            extra_write_roots: Vec::new(),
-        }
-    }
-}
-
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
-pub struct ExecutionConfig {
-    pub shell_exec_sandbox: ShellExecSandboxConfig,
-}
-
-#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "lowercase")]
-pub enum ModelSelection {
-    #[default]
-    Manual,
-    Auto,
-}
-
 /// Agent runtime settings (e.g. context window size). Retired keys (`tool_scope`,
-/// `tool_selection`) in an older config are ignored.
+/// `tool_selection`, `model_selection`, `model_routing`) in an older config are ignored.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct AgentSection {
-    /// Use Jev (TypeSafe) for model routing, memory ranking, shell risk and tool evaluation. Off by default: the harness then makes none of those calls.
+    /// Enable Jev for tool-call metrics. Dreaming automatically uses connected evaluators.
     #[serde(default)]
     pub jev: bool,
     #[serde(default)]
     pub tool_evaluation: bool,
     #[serde(default)]
-    pub model_selection: ModelSelection,
-    #[serde(default)]
     pub thinking_level: Option<String>,
     /// Upper bound on the context budget. A model whose catalog window is smaller uses its window. Defaults to 272,000.
     pub max_context_tokens: Option<usize>,
-    /// Maximum number of react-loop iterations per run. Defaults to 10.
+    /// Maximum number of react-loop iterations per run. Defaults to 100.
     /// Increase this for long-running tasks that require many tool calls.
     pub max_iterations: Option<usize>,
     /// When Dino starts tool work without saying so, write a one-line reply
     /// first so the user hears back at once.
     #[serde(default = "default_acknowledge_tool_work")]
     pub acknowledge_tool_work: bool,
+    /// Server-owned recovery: wake Main in one bounded recovery turn when a run hits a
+    /// recoverable failure, and escalate teammate failures to Main. Defaults to true.
+    #[serde(default = "default_auto_recovery")]
+    pub auto_recovery: bool,
 }
 
 fn default_acknowledge_tool_work() -> bool {
+    true
+}
+
+fn default_auto_recovery() -> bool {
     true
 }
 
@@ -124,24 +84,42 @@ impl Default for AgentSection {
         Self {
             jev: false,
             tool_evaluation: false,
-            model_selection: Default::default(),
             thinking_level: None,
             max_context_tokens: None,
             max_iterations: None,
             acknowledge_tool_work: true,
+            auto_recovery: true,
         }
     }
 }
 
-/// Configuration for a single external MCP server (HTTP/SSE transport).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
 pub struct McpServerConfig {
-    /// Display name for this server (e.g. "filesystem").
     pub name: String,
-    /// SSE endpoint URL (e.g. "http://localhost:3100/sse").
     pub url: String,
-    /// Optional Authorization header value (e.g. "Bearer sk-...").
     pub auth_header: Option<String>,
+    /// The operator signs in to this server with OAuth; the grant lives in `credentials.toml`
+    /// under `mcp_oauth.<name>`, never here.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub oauth: bool,
+    /// Scopes asked for at sign-in; empty asks for what the server advertises.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub scopes: Vec<String>,
+}
+
+impl McpServerConfig {
+    /// Whether the connection settings are unchanged.
+    pub fn same_connection(&self, other: &Self) -> bool {
+        self.name == other.name
+            && self.url == other.url
+            && self.auth_header == other.auth_header
+            && self.oauth == other.oauth
+            && self.scopes == other.scopes
+    }
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 /// Local span store and trace API settings (P1-A1).
@@ -166,70 +144,8 @@ impl Default for TracingConfig {
     }
 }
 
-/// Bounds on command outputs and task artifacts (ADR 0006).
+/// Where to find the local CLIs RushDino drives as backends (Codex, Antigravity, Claude, OpenCode).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(default)]
-pub struct CommandsConfig {
-    pub artifact_max_bytes: u64,
-    /// Live artifact bytes one task may hold.
-    pub task_artifact_max_bytes: u64,
-    /// Larger result data is stored as a task artifact.
-    pub inline_result_max_bytes: usize,
-    pub process: ProcessConfig,
-    /// Home folder `machine.*` measures and cleans; defaults to the user's home.
-    pub machine_home: Option<PathBuf>,
-    /// Folder `machine.scan` walks; defaults to the data volume.
-    pub machine_scan_root: Option<PathBuf>,
-    /// Persistent snapshot file for `machine.scan`; defaults to `<data_dir>/machine-disk-snapshot.json`.
-    pub machine_snapshot_path: Option<PathBuf>,
-}
-
-impl Default for CommandsConfig {
-    fn default() -> Self {
-        Self {
-            artifact_max_bytes: 20 << 20,
-            task_artifact_max_bytes: 200 << 20,
-            inline_result_max_bytes: 32 << 10,
-            process: ProcessConfig::default(),
-            machine_home: None,
-            machine_scan_root: None,
-            machine_snapshot_path: None,
-        }
-    }
-}
-
-/// The confined `exec.process` backend. Off unless enabled on a qualified
-/// host with a verified Supervisor.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(default)]
-pub struct ProcessConfig {
-    pub enabled: bool,
-    /// Defaults to `rushdino-supervisor` next to the server executable.
-    pub supervisor_path: Option<PathBuf>,
-    /// Read-only roots (toolchains, SDKs) every domain may read and execute.
-    pub read_roots: Vec<PathBuf>,
-    /// stdout and stderr bytes kept per execution; more stops it.
-    pub output_max_bytes: u64,
-    pub supervisor_idle_exit_secs: u64,
-    /// Processes one task may hold at once, counting any not yet confirmed stopped.
-    pub max_active_per_task: u32,
-}
-
-impl Default for ProcessConfig {
-    fn default() -> Self {
-        Self {
-            enabled: false,
-            supervisor_path: None,
-            read_roots: Vec::new(),
-            output_max_bytes: 8 << 20,
-            supervisor_idle_exit_secs: 60,
-            max_active_per_task: 2,
-        }
-    }
-}
-
-/// Where to find the local CLIs RushDino drives as backends (Codex, Antigravity).
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct LocalClisConfig {
     /// Searched before `PATH` and the usual install directories.
     #[serde(default)]
@@ -238,21 +154,117 @@ pub struct LocalClisConfig {
     /// whose hidden folders a shell may not write. Default the user's home.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub home: Option<PathBuf>,
+    /// Also search `PATH` and standard system/home install directories (default `true`).
+    #[serde(default = "default_true")]
+    pub discover_system_paths: bool,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+impl Default for LocalClisConfig {
+    fn default() -> Self {
+        Self {
+            bin_dirs: Vec::new(),
+            home: None,
+            discover_system_paths: true,
+        }
+    }
+}
+
+/// Which browser the `browser` tool drives. The default is `chrome` on macOS and Windows and
+/// `headless` on Linux, where RushDino runs as a server with no desktop Chrome to attach to.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum BrowserMode {
+    /// The operator's own running Chrome (144 or newer, with remote debugging turned on at
+    /// `chrome://inspect/#remote-debugging`): no second browser, each bot works in its own tab.
+    Chrome,
+    /// A separate headless browser, for a server with no desktop Chrome to attach to.
+    Headless,
+}
+
+impl Default for BrowserMode {
+    fn default() -> Self {
+        if cfg!(target_os = "linux") {
+            Self::Headless
+        } else {
+            Self::Chrome
+        }
+    }
+}
+
+/// The `browser` tool: bots drive a browser through agent-browser, one tab per bot.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct BrowserConfig {
+    /// Bots may use the browser (default `true`).
+    pub enabled: bool,
+    pub mode: BrowserMode,
+    /// In `chrome` mode, attach to this DevTools endpoint (a port such as `9222`, or a URL)
+    /// instead of finding the running Chrome.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cdp: Option<String>,
+    /// A bot's tab closes after this many minutes unused (default 10).
+    pub idle_minutes: u32,
+    /// Run this agent-browser binary instead of the pinned copy RushDino downloads.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub binary: Option<PathBuf>,
+}
+
+impl Default for BrowserConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            mode: BrowserMode::default(),
+            cdp: None,
+            idle_minutes: 10,
+            binary: None,
+        }
+    }
 }
 
 /// Failure limits and loop guards for autonomous work.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct LimitsConfig {
-    /// Consecutive failed runs after which a cron job or Agent is paused.
+    /// Consecutive failed runs after which an Agent is paused.
     #[serde(default = "default_consecutive_failures_before_pause")]
     pub consecutive_failures_before_pause: u32,
     /// Identical tool calls in a row that stop a turn as `loop_stall`.
     pub repeated_tool_calls: usize,
+    /// Optional soft/hard daily spend cap in USD across LLM and metered service usage.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub daily_budget_usd: Option<f64>,
+    /// Optional soft/hard rolling 7-day spend cap in USD across LLM and metered service usage.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub weekly_budget_usd: Option<f64>,
+    /// When true, exceeding a configured budget logs an alert instead of blocking runs.
+    #[serde(default)]
+    pub allow_over_budget: bool,
 }
 
 fn default_consecutive_failures_before_pause() -> u32 {
-    3
+    6
+}
+
+impl LimitsConfig {
+    pub fn validate(&self) -> crate::Result<()> {
+        for (label, value) in [
+            ("limits.daily_budget_usd", self.daily_budget_usd),
+            ("limits.weekly_budget_usd", self.weekly_budget_usd),
+        ] {
+            if let Some(budget) = value {
+                if !budget.is_finite() || budget <= 0.0 {
+                    return Err(crate::AppError::Validation(format!(
+                        "{label} must be a positive finite USD amount"
+                    )));
+                }
+            }
+        }
+        Ok(())
+    }
 }
 
 impl Default for LimitsConfig {
@@ -260,33 +272,9 @@ impl Default for LimitsConfig {
         Self {
             consecutive_failures_before_pause: default_consecutive_failures_before_pause(),
             repeated_tool_calls: 3,
-        }
-    }
-}
-
-/// Trials of an Experiment (ADR 0007).
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(default)]
-pub struct ExperimentsConfig {
-    /// Trials per input and model.
-    pub repeats: u32,
-    /// Trials of one input running at the same time.
-    pub max_parallel: usize,
-    /// Largest manifested workspace a Trial copies.
-    pub max_workspace_bytes: u64,
-    pub max_workspace_files: u64,
-    /// Days a finished Trial's diff artifact is kept.
-    pub artifact_retention_days: u32,
-}
-
-impl Default for ExperimentsConfig {
-    fn default() -> Self {
-        Self {
-            repeats: 3,
-            max_parallel: 2,
-            max_workspace_bytes: 1 << 30,
-            max_workspace_files: 20_000,
-            artifact_retention_days: 7,
+            daily_budget_usd: None,
+            weekly_budget_usd: None,
+            allow_over_budget: false,
         }
     }
 }
@@ -311,7 +299,7 @@ pub struct CompactionConfig {
 impl Default for CompactionConfig {
     fn default() -> Self {
         Self {
-            threshold: 0.75,
+            threshold: 0.85,
             keep_recent: 0.40,
         }
     }
@@ -328,6 +316,13 @@ pub struct PromptConfig {
         deserialize_with = "deserialize_pinned_instructions_max_chars"
     )]
     pub pinned_instructions_max_chars: usize,
+    /// Minutes without operator conversation activity before idle maintenance may rebind pending
+    /// Epochs (ADR context: pending boundaries).
+    #[serde(
+        default = "default_pending_epoch_idle_minutes",
+        deserialize_with = "deserialize_pending_epoch_idle_minutes"
+    )]
+    pub pending_epoch_idle_minutes: u32,
 }
 
 impl Default for PromptConfig {
@@ -335,8 +330,25 @@ impl Default for PromptConfig {
         Self {
             epoch_retention_days: 0,
             pinned_instructions_max_chars: default_pinned_instructions_max_chars(),
+            pending_epoch_idle_minutes: default_pending_epoch_idle_minutes(),
         }
     }
+}
+
+fn default_pending_epoch_idle_minutes() -> u32 {
+    5
+}
+
+fn deserialize_pending_epoch_idle_minutes<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<u32, D::Error> {
+    let minutes = u32::deserialize(deserializer)?;
+    if !(0..=10_080).contains(&minutes) {
+        return Err(serde::de::Error::custom(
+            "pending_epoch_idle_minutes must be between 0 and 10080",
+        ));
+    }
+    Ok(minutes)
 }
 
 fn default_pinned_instructions_max_chars() -> usize {
@@ -384,8 +396,6 @@ pub struct DreamingConfig {
     pub max_operations: usize,
     /// Model tokens one dream may spend; what is left resumes from the checkpoint.
     pub token_budget: u64,
-    /// Hours a proposal waits for the operator before it expires as "not now".
-    pub approval_expiry_hours: u32,
     /// Opportunities below which a Guidance item's verdict is "insufficient data" and it stays.
     pub min_opportunities: u32,
     /// Compliance, in percent of opportunities, below which an item retires once it has the
@@ -399,8 +409,17 @@ pub struct DreamingConfig {
     /// Characters all active Guidance may use in a prompt; past it the items with the weakest
     /// evidence retire first.
     pub guidance_budget_chars: usize,
-    /// Hours after its last change during which a Library document receives only proposals.
-    pub recent_document_hours: u32,
+    /// Minutes a bot must stay idle before staged Dreaming changes commit silently
+    /// so hot prompt caches are not invalidated (0 commits immediately when not running).
+    pub idle_commit_cooldown_minutes: u32,
+    /// Enables bounded gap-driven quarantined web research during background dreams.
+    pub web_research_enabled: bool,
+    /// Maximum number of Learning Agenda items researched in a single dream.
+    pub max_research_per_dream: usize,
+    /// Minimum labeled turns before the calibration circuit breaker can trip.
+    pub calibration_min_labeled: i64,
+    /// Minimum opportunity/compliance agreement percentage (0-100) before pausing new Guidance.
+    pub calibration_min_agreement_percent: u32,
 }
 
 impl Default for DreamingConfig {
@@ -412,13 +431,16 @@ impl Default for DreamingConfig {
             idle_minutes: 30,
             max_operations: 10,
             token_budget: 50_000,
-            approval_expiry_hours: 336,
             min_opportunities: 5,
             low_compliance_percent: 30,
             harm_to_revert: 2,
             observation_window_days: 14,
             guidance_budget_chars: 2_000,
-            recent_document_hours: 24,
+            idle_commit_cooldown_minutes: 15,
+            web_research_enabled: false,
+            max_research_per_dream: 2,
+            calibration_min_labeled: 5,
+            calibration_min_agreement_percent: 80,
         }
     }
 }
@@ -431,36 +453,6 @@ fn deserialize_hour<'de, D: serde::Deserializer<'de>>(
         return Err(serde::de::Error::custom("an hour must be between 0 and 23"));
     }
     Ok(hour)
-}
-
-/// Bootstrap file injection limits for the system prompt.
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
-pub struct BootstrapConfig {
-    /// Max characters per bootstrap file (default: 20 000).
-    pub max_chars_per_file: Option<usize>,
-    /// Max total characters for all bootstrap files combined (default: 150 000).
-    pub max_total_chars: Option<usize>,
-}
-
-/// Local knowledge graph settings. Facts are extracted by the active provider
-/// and stored in the application database.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct KnowledgeGraphConfig {
-    pub enabled: bool,
-    pub auto_context: bool,
-    pub max_context_facts: u32,
-    pub max_extraction_chars: u32,
-}
-
-impl Default for KnowledgeGraphConfig {
-    fn default() -> Self {
-        Self {
-            enabled: false,
-            auto_context: true,
-            max_context_facts: 12,
-            max_extraction_chars: 4_000,
-        }
-    }
 }
 
 /// Main chat's saved picker choice: the only model a profile runs when a run names none.
@@ -506,18 +498,14 @@ pub struct AppConfig {
     pub fallback_profile_ids: Vec<String>,
     pub data_dir: PathBuf,
     pub db_path: PathBuf,
-    pub brave_search_endpoint: String,
+    #[serde(default = "default_tinyfish_search_endpoint")]
+    pub tinyfish_search_endpoint: String,
     /// models.dev catalog that says which wire API each OpenCode model speaks.
     #[serde(default = "default_opencode_metadata_url")]
     pub opencode_metadata_url: String,
-    pub ollama: OllamaConfig,
     pub openai: ProviderModelConfig,
     pub anthropic: ProviderModelConfig,
     pub security: SecurityConfig,
-    pub execution: ExecutionConfig,
-    pub knowledge_graph: KnowledgeGraphConfig,
-    #[serde(default)]
-    pub bootstrap: BootstrapConfig,
     #[serde(default)]
     pub agent: AgentSection,
     /// External MCP servers connected via HTTP/SSE.
@@ -528,6 +516,8 @@ pub struct AppConfig {
     #[serde(default)]
     pub local_clis: LocalClisConfig,
     #[serde(default)]
+    pub browser: BrowserConfig,
+    #[serde(default)]
     pub tracing: TracingConfig,
     #[serde(default)]
     pub limits: LimitsConfig,
@@ -536,19 +526,15 @@ pub struct AppConfig {
     #[serde(default)]
     pub dreaming: DreamingConfig,
     #[serde(default)]
-    pub experiments: ExperimentsConfig,
-    #[serde(default)]
     pub capabilities: CapabilitiesConfig,
     #[serde(default)]
     pub compaction: CompactionConfig,
     #[serde(default)]
-    pub commands: CommandsConfig,
-    #[serde(default)]
-    pub telegram: TelegramConfig,
-    #[serde(default)]
-    pub web: WebConfig,
-    #[serde(default)]
-    pub environments: EnvironmentsConfig,
+    pub auto_compaction: AutoCompactionConfig,
+}
+
+fn default_tinyfish_search_endpoint() -> String {
+    "https://api.search.tinyfish.ai".to_owned()
 }
 
 fn default_opencode_metadata_url() -> String {
@@ -567,52 +553,31 @@ impl Default for AppConfig {
             fallback_profile_ids: Vec::new(),
             db_path: home.join("data.db"),
             data_dir: home,
-            brave_search_endpoint: "https://api.search.brave.com/res/v1/web/search".to_owned(),
+            tinyfish_search_endpoint: default_tinyfish_search_endpoint(),
             opencode_metadata_url: default_opencode_metadata_url(),
-            ollama: OllamaConfig {
-                base_url: "http://localhost:11434/v1".to_owned(),
-                model: "llama3.2:latest".to_owned(),
-            },
             openai: ProviderModelConfig {
-                model: "gpt-5.6-terra".to_owned(),
+                model: "gpt-6.2-sol".to_owned(),
             },
             anthropic: ProviderModelConfig {
-                model: "claude-sonnet-5".to_owned(),
+                model: "claude-opus-5-5".to_owned(),
             },
             security: SecurityConfig::default(),
-            execution: ExecutionConfig::default(),
-            knowledge_graph: KnowledgeGraphConfig::default(),
-            bootstrap: BootstrapConfig::default(),
             agent: AgentSection::default(),
             mcp_servers: Vec::new(),
             local_clis: LocalClisConfig::default(),
+            browser: BrowserConfig::default(),
             tracing: TracingConfig::default(),
             limits: LimitsConfig::default(),
             prompt: PromptConfig::default(),
             dreaming: DreamingConfig::default(),
-            experiments: ExperimentsConfig::default(),
             capabilities: CapabilitiesConfig::default(),
             compaction: CompactionConfig::default(),
-            commands: CommandsConfig::default(),
-            web: WebConfig::default(),
-            environments: EnvironmentsConfig::default(),
-            telegram: TelegramConfig::default(),
+            auto_compaction: AutoCompactionConfig::default(),
         }
     }
 }
 
 impl AppConfig {
-    /// The selection runs actually use: `auto` needs Jev enabled and a TypeSafe key, and is
-    /// `manual` otherwise. Pass credentials with env fallbacks so `TYPESAFE_API_KEY` counts.
-    pub fn effective_model_selection(&self, credentials: &CredentialsConfig) -> ModelSelection {
-        match self.agent.model_selection {
-            ModelSelection::Auto if self.agent.jev && credentials.has_typesafe_key() => {
-                ModelSelection::Auto
-            }
-            _ => ModelSelection::Manual,
-        }
-    }
-
     /// The model Main chat's picker saved for `profile_id`, used when a run names no model.
     pub fn chat_model_for(&self, profile_id: &str) -> Option<&str> {
         self.chat_model_choice
@@ -620,49 +585,5 @@ impl AppConfig {
             .filter(|choice| choice.profile_id == profile_id)
             .map(|choice| choice.model.trim())
             .filter(|model| !model.is_empty())
-    }
-}
-
-/// The loopback proxy that serves runnable environments at `<id>.<project>.localhost`.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(default)]
-pub struct EnvironmentsConfig {
-    pub proxy_enabled: bool,
-    /// Port of the proxy on `127.0.0.1`; `0` picks a free port at start.
-    pub proxy_port: u16,
-}
-
-impl Default for EnvironmentsConfig {
-    fn default() -> Self {
-        Self {
-            proxy_enabled: true,
-            proxy_port: 28849,
-        }
-    }
-}
-
-/// The browser workspace served by the server on its own listener.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(default)]
-pub struct WebConfig {
-    pub enabled: bool,
-    pub host: String,
-    pub port: u16,
-    /// `Host` header values accepted besides `localhost:<port>` and `127.0.0.1:<port>`,
-    /// such as a Tailscale Serve name (`box.tailnet.ts.net`).
-    pub allowed_hosts: Vec<String>,
-    /// Serves the frontend from this directory instead of the build embedded in the binary.
-    pub assets_dir: Option<PathBuf>,
-}
-
-impl Default for WebConfig {
-    fn default() -> Self {
-        Self {
-            enabled: false,
-            host: "127.0.0.1".to_owned(),
-            port: 28848,
-            allowed_hosts: Vec::new(),
-            assets_dir: None,
-        }
     }
 }

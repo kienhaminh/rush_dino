@@ -40,15 +40,29 @@ impl IpRateLimiter {
         }
     }
 
+    /// Create a new limiter with the given sustained `requests_per_minute` and `burst` size.
+    pub fn per_minute(requests_per_minute: u32, burst: u32) -> Self {
+        let rpm = NonZeroU32::new(requests_per_minute).unwrap_or(NonZeroU32::new(1).unwrap());
+        let burst = NonZeroU32::new(burst).unwrap_or(rpm);
+        let quota = Quota::per_minute(rpm).allow_burst(burst);
+        Self {
+            quota,
+            limiters: Arc::new(DashMap::new()),
+        }
+    }
+
     /// Check whether the given IP is within the rate limit.
     ///
     /// Returns `Ok(())` if the request is allowed, or `Err(RateLimitError::Exceeded)` if not.
     pub fn check(&self, ip: IpAddr) -> Result<(), RateLimitError> {
-        let limiter = self
-            .limiters
-            .entry(ip)
-            .or_insert_with(|| Arc::new(RateLimiter::direct(self.quota)))
-            .clone();
+        let limiter = if let Some(limiter) = self.limiters.get(&ip) {
+            limiter.clone()
+        } else {
+            self.limiters
+                .entry(ip)
+                .or_insert_with(|| Arc::new(RateLimiter::direct(self.quota)))
+                .clone()
+        };
 
         limiter.check().map_err(|not_until| {
             // `wait_time_from` requires the clock's native instant type.
@@ -65,20 +79,26 @@ impl IpRateLimiter {
 
 /// Pre-configured limiters for the standard RushDino endpoints.
 pub struct EndpointLimiters {
-    /// POST /api/chat — 10 req/min burst, 2 req/s sustained
+    /// Chat and run admission — burst 10, 2 req/s sustained
     pub chat: IpRateLimiter,
-    /// GET /api/ws/chat — 5 connections/min
-    pub ws_chat: IpRateLimiter,
     /// GET /api/conversations/* — 60 req/min
     pub conversations: IpRateLimiter,
+    /// POST /api/pair/start — 5 req/min, burst 5
+    pub pair_start: IpRateLimiter,
+    /// POST /api/pair/complete — 60 req/min, burst 10
+    pub pair_complete: IpRateLimiter,
+    /// POST /api/devices/register — 5 req/min, burst 5
+    pub device_register: IpRateLimiter,
 }
 
 impl EndpointLimiters {
     pub fn new() -> Self {
         Self {
             chat: IpRateLimiter::new(2, 10),
-            ws_chat: IpRateLimiter::new(1, 5),
             conversations: IpRateLimiter::new(60, 60),
+            pair_start: IpRateLimiter::per_minute(5, 5),
+            pair_complete: IpRateLimiter::per_minute(60, 10),
+            device_register: IpRateLimiter::per_minute(5, 5),
         }
     }
 }
@@ -90,30 +110,5 @@ impl Default for EndpointLimiters {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn burst_allowed_then_blocked() {
-        let limiter = IpRateLimiter::new(1, 3);
-        let ip: IpAddr = "1.2.3.4".parse().unwrap();
-
-        // First 3 requests should be allowed (burst=3)
-        for _ in 0..3 {
-            assert!(limiter.check(ip).is_ok());
-        }
-        // 4th request exceeds burst
-        assert!(limiter.check(ip).is_err());
-    }
-
-    #[test]
-    fn different_ips_are_isolated() {
-        let limiter = IpRateLimiter::new(1, 1);
-        let ip1: IpAddr = "1.2.3.4".parse().unwrap();
-        let ip2: IpAddr = "5.6.7.8".parse().unwrap();
-
-        assert!(limiter.check(ip1).is_ok());
-        assert!(limiter.check(ip1).is_err()); // ip1 exhausted
-        assert!(limiter.check(ip2).is_ok()); // ip2 still fresh
-    }
-}
+#[path = "rate_limit_tests.rs"]
+mod tests;

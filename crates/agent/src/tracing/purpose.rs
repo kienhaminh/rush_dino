@@ -5,22 +5,13 @@ use std::future::Future;
 pub enum Purpose {
     Chat,
     ToolLoop,
-    WrapUp,
     Compaction,
-    KgExtraction,
     WebFetch,
-    WorkflowNode,
-    Verifier,
     Delegation,
-    AgentTurn,
-    Cron,
     Inbox,
-    Drift,
+    Heartbeat,
     Dreaming,
     RunTitle,
-    WorkflowReport,
-    TurnAck,
-    TaskPlanning,
 }
 
 impl Purpose {
@@ -28,22 +19,13 @@ impl Purpose {
         match self {
             Self::Chat => "chat",
             Self::ToolLoop => "tool_loop",
-            Self::WrapUp => "wrap_up",
             Self::Compaction => "compaction",
-            Self::KgExtraction => "kg_extraction",
             Self::WebFetch => "web_fetch",
-            Self::WorkflowNode => "workflow_node",
-            Self::Verifier => "verifier",
             Self::Delegation => "delegation",
-            Self::AgentTurn => "agent_turn",
-            Self::Cron => "cron",
             Self::Inbox => "inbox",
-            Self::Drift => "drift",
+            Self::Heartbeat => "heartbeat",
             Self::Dreaming => "dreaming",
             Self::RunTitle => "run_title",
-            Self::WorkflowReport => "workflow_report",
-            Self::TurnAck => "turn_ack",
-            Self::TaskPlanning => "task_planning",
         }
     }
 
@@ -51,15 +33,7 @@ impl Purpose {
     pub fn shares_prefix(self) -> bool {
         !matches!(
             self,
-            Self::WrapUp
-                | Self::Compaction
-                | Self::KgExtraction
-                | Self::WebFetch
-                | Self::Dreaming
-                | Self::RunTitle
-                | Self::WorkflowReport
-                | Self::TurnAck
-                | Self::TaskPlanning
+            Self::Compaction | Self::WebFetch | Self::Dreaming | Self::Heartbeat | Self::RunTitle
         )
     }
 }

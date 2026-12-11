@@ -2,18 +2,13 @@
 //!
 //! - A message delivered to an inbox-enabled Agent is one `request` root,
 //!   attributed to that Agent, with its `llm_call` children.
-//! - A delegation made inside that inbox turn is a `delegation` span under it.
-//! - A delegation chain at the maximum depth runs on a worker-sized stack.
+//! - A `message_agent` delegation made inside that inbox turn traces both actors.
 //!
 //! Failure modes this guards:
 //! - the dispatcher runs its loop untraced, so the Agent's work is invisible;
 //! - the inbox root lacks the Agent, so filtering by Agent misses it;
-//! - a delegate inside the inbox turn has no scope and records no span;
-//! - a nested span never closes, leaving the tree `running`;
-//! - nested ReAct loops outgrow a 2 MiB stack and abort the process.
 //!
-//! Writes `trace_inbox.json`, `trace_inbox_delegation.json` and
-//! `trace_inbox_max_depth_delegation.json` to `$CARGO_TARGET_TMPDIR`.
+//! Writes `trace_inbox.json` and `trace_inbox_message_agent.json` to `$CARGO_TARGET_TMPDIR`.
 use std::time::Duration;
 
 use axum::{response::Response, routing::post, Json, Router};
@@ -37,37 +32,16 @@ async fn mock_completions(Json(body): Json<Value>) -> Response {
     if system.contains("You scout facts for the team.") {
         return text("scouted: three facts");
     }
-    if let Some(level) = system
-        .split("You relay work at level ")
-        .nth(1)
-        .and_then(|rest| rest.chars().next())
-        .and_then(|digit| digit.to_digit(10))
-    {
-        if level == RELAY_LEVELS {
-            return text("bottom reached");
-        }
-        if last["role"] == "tool" {
-            return text(&format!("relay {level} done"));
-        }
-        return tool_call(
-            "delegate",
-            json!({"agent_name": format!("relay{}", level + 1), "task": "Go one level down"}),
-        );
-    }
     if system.contains("You carry mail for the team.") {
         if last["role"] == "tool" {
             return text("mail delivered with facts");
         }
-        if last_user.contains("ask the scout") {
+        // The scout's reply quotes this task in its "Recent Task Log", so match the
+        // operator's own message only, or every reply would re-delegate.
+        if last_user.ends_with("ask the scout for facts") {
             return tool_call(
-                "delegate",
-                json!({"agent_name": "scout", "task": "Find three facts"}),
-            );
-        }
-        if last_user.contains("relay down") {
-            return tool_call(
-                "delegate",
-                json!({"agent_name": "relay1", "task": "Go one level down"}),
+                "message_agent",
+                json!({"to": "scout", "content": "Find three facts"}),
             );
         }
         return text("mail delivered");
@@ -75,34 +49,23 @@ async fn mock_completions(Json(body): Json<Value>) -> Response {
     if last["role"] == "tool" {
         return text("nested work done");
     }
-    if last_user.contains("relay ping") {
-        return text("relay pong");
-    }
-    if last_user.contains("relay to side session") {
-        return tool_call(
-            "session_send",
-            json!({"sessionId": "side-session", "message": "relay ping"}),
-        );
-    }
-    if let Some(job_id) = last_user
-        .split("run cron ")
-        .nth(1)
-        .and_then(|rest| rest.split_whitespace().next())
-    {
-        return tool_call("cron_manage", json!({"action": "run_now", "jobId": job_id}));
-    }
-    text("cron done")
+    text("done")
 }
 
 async fn start_app(home: &std::path::Path) -> String {
     start_app_with(
         home,
-        Router::new().route("/v1/chat/completions", post(mock_completions)),
+        Router::new().merge(crate::support::responses_mock::routes(post(
+            mock_completions,
+        ))),
     )
     .await
 }
 
-async fn create_agent(client: &reqwest::Client, base: &str, body: Value) {
+/// Creates a bot that does not greet first (`rushdino_agent::bot_greeting`), so its only trace
+/// roots are the ones a test makes.
+async fn create_agent(client: &reqwest::Client, base: &str, mut body: Value) {
+    body["greet"] = json!(false);
     post_json(client, format!("{base}/api/agents"), body).await;
 }
 
@@ -184,7 +147,7 @@ async fn inbox_message_is_a_trace_root_attributed_to_the_receiving_agent() {
 }
 
 #[tokio::test]
-async fn delegation_inside_an_inbox_turn_is_a_child_span_of_it() {
+async fn message_agent_inside_an_inbox_turn_traces_both_actors() {
     let home = tempfile::tempdir().expect("temp home");
     let base = start_app(home.path()).await;
     let client = reqwest::Client::new();
@@ -194,7 +157,8 @@ async fn delegation_inside_an_inbox_turn_is_a_child_span_of_it() {
         json!({
             "name": "scout",
             "description": "Finds facts",
-            "systemPrompt": "You scout facts for the team."
+            "systemPrompt": "You scout facts for the team.",
+            "inboxEnabled": true
         }),
     )
     .await;
@@ -205,137 +169,64 @@ async fn delegation_inside_an_inbox_turn_is_a_child_span_of_it() {
             "name": "courier",
             "description": "Carries mail",
             "systemPrompt": "You carry mail for the team.",
-            "tools": "delegate",
+            "tools": "message_agent",
             "inboxEnabled": true
         }),
     )
     .await;
 
     assign(&client, &base, "courier", "ask the scout for facts").await;
-    let (list, tree) = settled_single_root(&client, &base, "agentId=courier&limit=10").await;
+    let courier_tree = tokio::time::timeout(Duration::from_secs(20), async {
+        loop {
+            let list = get(
+                &client,
+                format!("{base}/api/traces?agentId=courier&limit=10"),
+            )
+            .await;
+            for item in list["items"].as_array().into_iter().flatten() {
+                if item["status"] != "running" {
+                    let trace_id = item["traceId"].as_str().expect("traceId");
+                    let tree = get(&client, format!("{base}/api/traces/{trace_id}")).await;
+                    if children_of(&tree["root"]).iter().any(|child| {
+                        child["span"]["kind"] == "tool_call"
+                            && child["span"]["name"] == "message_agent"
+                    }) {
+                        return tree;
+                    }
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+    })
+    .await
+    .expect("courier trace settles");
 
-    let root = &tree["root"];
-    assert_eq!(root["span"]["name"], "inbox: courier", "{root}");
-    assert_eq!(root["span"]["status"], "ok", "{root}");
-    let children = children_of(root);
-    let llm_calls: Vec<_> = children
-        .iter()
-        .filter(|child| child["span"]["kind"] == "llm_call")
-        .collect();
-    assert_eq!(llm_calls.len(), 2, "{root}");
-    assert!(
-        children.iter().any(
-            |child| child["span"]["kind"] == "tool_call" && child["span"]["name"] == "delegate"
-        ),
-        "{root}"
-    );
-    let delegation = children
-        .iter()
-        .find(|child| child["span"]["kind"] == "delegation")
-        .unwrap_or_else(|| panic!("delegation span under the inbox turn: {root}"));
-    assert_eq!(delegation["span"]["name"], "scout", "{delegation}");
-    assert_eq!(delegation["span"]["agentId"], "scout", "{delegation}");
-    assert_eq!(delegation["span"]["status"], "ok", "{delegation}");
+    let courier_root = &courier_tree["root"];
     assert_eq!(
-        delegation["span"]["traceId"], root["span"]["traceId"],
-        "{delegation}"
+        courier_root["span"]["name"], "inbox: courier",
+        "{courier_root}"
     );
-    let delegate_calls = children_of(delegation);
-    assert_eq!(delegate_calls.len(), 1, "{delegation}");
+    assert_eq!(courier_root["span"]["status"], "ok", "{courier_root}");
+
+    let (scout_list, scout_tree) =
+        settled_single_root(&client, &base, "agentId=scout&limit=10").await;
+    let scout_root = &scout_tree["root"];
+    assert_eq!(scout_root["span"]["name"], "inbox: scout", "{scout_root}");
+    assert_eq!(scout_root["span"]["agentId"], "scout", "{scout_root}");
+    assert_eq!(scout_root["span"]["status"], "ok", "{scout_root}");
+    let scout_calls = children_of(scout_root);
+    assert_eq!(scout_calls.len(), 1, "{scout_root}");
     assert_eq!(
-        delegate_calls[0]["span"]["outputExcerpt"],
+        scout_calls[0]["span"]["outputExcerpt"],
         "scouted: three facts"
     );
 
-    let scout_roots = get(&client, format!("{base}/api/traces?agentId=scout")).await;
-    assert_eq!(scout_roots["total"], 0, "no second root: {scout_roots}");
-
     write_artifact(
-        "trace_inbox_delegation.json",
-        &json!({"roots": list, "trace": tree}),
-    );
-}
-
-/// Delegation depth the relay chain reaches: the server's maximum.
-const RELAY_LEVELS: u32 = rushdino_agent::tools::delegate_to_agent::MAX_DELEGATION_DEPTH as u32;
-
-/// The deepest delegation chain an inbox turn can start, on a thread with tokio's default
-/// 2 MiB worker stack: every nested ReAct loop is polled on that one stack.
-#[test]
-fn delegation_at_the_max_depth_inside_an_inbox_turn_fits_a_worker_stack() {
-    std::thread::Builder::new()
-        .name("worker-sized".to_owned())
-        .stack_size(2 * 1024 * 1024)
-        .spawn(|| {
-            tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-                .expect("runtime")
-                .block_on(delegation_at_the_max_depth())
-        })
-        .expect("spawn thread")
-        .join()
-        .expect("delegation chain completes without overflowing the stack");
-}
-
-async fn delegation_at_the_max_depth() {
-    let home = tempfile::tempdir().expect("temp home");
-    let base = start_app(home.path()).await;
-    let client = reqwest::Client::new();
-    for level in 1..=RELAY_LEVELS {
-        create_agent(
-            &client,
-            &base,
-            json!({
-                "name": format!("relay{level}"),
-                "description": "Relays work",
-                "systemPrompt": format!("You relay work at level {level}."),
-                "tools": "delegate"
-            }),
-        )
-        .await;
-    }
-    create_agent(
-        &client,
-        &base,
-        json!({
-            "name": "courier",
-            "description": "Carries mail",
-            "systemPrompt": "You carry mail for the team.",
-            "tools": "delegate",
-            "inboxEnabled": true
+        "trace_inbox_message_agent.json",
+        &json!({
+            "courierTree": courier_tree,
+            "scoutRoots": scout_list,
+            "scoutTree": scout_tree,
         }),
-    )
-    .await;
-
-    assign(&client, &base, "courier", "relay down the chain").await;
-    let (list, tree) = settled_single_root(&client, &base, "agentId=courier&limit=10").await;
-
-    let root = &tree["root"];
-    assert_eq!(root["span"]["status"], "ok", "{root}");
-    assert_eq!(
-        root["span"]["outputExcerpt"], "mail delivered with facts",
-        "{root}"
-    );
-    let mut parent = root;
-    for level in 1..=RELAY_LEVELS {
-        let delegation = children_of(parent)
-            .into_iter()
-            .find(|child| child["span"]["kind"] == "delegation")
-            .unwrap_or_else(|| panic!("delegation at level {level}: {parent}"));
-        assert_eq!(delegation["span"]["name"], format!("relay{level}"));
-        assert_eq!(delegation["span"]["status"], "ok", "{delegation}");
-        let output = if level == RELAY_LEVELS {
-            "bottom reached".to_owned()
-        } else {
-            format!("relay {level} done")
-        };
-        assert_eq!(delegation["span"]["outputExcerpt"], output, "{delegation}");
-        parent = delegation;
-    }
-
-    write_artifact(
-        "trace_inbox_max_depth_delegation.json",
-        &json!({"roots": list, "trace": tree}),
     );
 }

@@ -8,12 +8,11 @@ use axum::{
 };
 use rushdino_agent::{
     images::{ImageGenerator, ImageRequest},
+    jev::JevClient,
     tool_registry::Tool,
     tools::web_search::WebSearchTool,
 };
-use rushdino_common::{
-    jev::JevClient, service_usage::ServiceUsageStore, AppConfig, CredentialsConfig,
-};
+use rushdino_common::{service_usage::ServiceUsageStore, AppConfig, CredentialsConfig};
 use serde_json::{json, Value};
 
 #[tokio::test]
@@ -28,7 +27,7 @@ async fn paid_tool_requests_reach_metrics_without_counting_validation_or_rejecti
     let pool = state.pool();
     let usage = Arc::new(ServiceUsageStore::new(pool.clone()));
     let mock = support::signed::serve(Router::new()
-        .route("/search", get(|| async { Json(json!({"web":{"results":[]}})) }))
+        .route("/search", get(|| async { Json(json!({"results":[]})) }))
         .route("/reject", get(|| async { axum::http::StatusCode::TOO_MANY_REQUESTS }))
         .route("/image", post(|| async { Json(json!({
             "usageMetadata": {"promptTokenCount":100,"candidatesTokenCount":1130,
@@ -45,7 +44,7 @@ async fn paid_tool_requests_reach_metrics_without_counting_validation_or_rejecti
             let answers = body["questions"].as_object().unwrap().keys()
                 .map(|key| (key.clone(), json!({"type":"noul","noul":0.9})))
                 .collect::<serde_json::Map<_,_>>();
-            if body["state"]["text"] == "priced" {
+            if body["state"]["query"] == "priced" {
                 Json(json!({"answers":answers,"model":"jev-1.13.0","usage":{"input_tokens":1000}}))
             } else {
                 Json(json!({"answers":answers}))
@@ -86,10 +85,12 @@ async fn paid_tool_requests_reach_metrics_without_counting_validation_or_rejecti
     let jev = JevClient::with_endpoint("fixture-secret", format!("{mock}/jev"))
         .unwrap()
         .with_usage_store(usage.clone());
-    assert!(jev.has_durable_fact("I live in Seoul").await.unwrap());
-    assert!(jev.has_durable_fact("priced").await.unwrap());
-    usage.record("brave", "web_search", Some(0.005)).await;
-    sqlx::query("INSERT INTO service_usage(service, operation, estimated_cost_usd, created_at) VALUES ('brave','web_search',10,'2000-01-01T00:00:00Z')")
+    let candidates = vec!["I live in Seoul".to_owned()];
+    for query in ["Where do I live?", "priced"] {
+        assert_eq!(jev.rank(query, &candidates).await.unwrap(), vec![0.9]);
+    }
+    usage.record("tinyfish", "web_search", Some(0.005)).await;
+    sqlx::query("INSERT INTO service_usage(service, operation, estimated_cost_usd, created_at) VALUES ('tinyfish','web_search',10,'2000-01-01T00:00:00Z')")
         .execute(pool.as_ref()).await.unwrap();
 
     let base = support::signed::serve(app).await;

@@ -4,88 +4,71 @@
   <img src="./assets/mascot/full-body.png" alt="Pocket Rex, the RushDino mascot" width="280" />
 </p>
 
-RushDino is a local AI workspace. A persistent agent team with one outward identity carries out your work across projects on your own machine, backed by full tracing, quality control and self-improvement from measured results.
+RushDino is a private, single-operator AI agent workspace. You run one `rushdino` server (SQLite state in `~/.rushdino` or `RUSHDINO_HOME`) and connect from **RushDino Desktop** (`crates/desktop/`), locally or remotely over Tailscale.
 
-## How it runs
+## Self-host privately (VPS or Railway over Tailscale)
 
-- **Web app** (`web/`): the primary development interface, served by the local Rust backend.
-- **macOS app** (`macos/`): the optional native SwiftUI client. It launches its own local Rust server and manages Telegram connections.
-- **Local server** (`rushdino-server`): serves the API and chat WebSocket. The app starts it on a free loopback port with a secret made for that launch; `rushdino start` runs it headless on port `28847`.
-- **Telegram**: an optional chat with your main assistant, in a private chat or in allowed groups. Connect it under Channels in the macOS app.
-- **CLI** (`rushdino`): bootstrap, service control and recovery, with Workflow, agent and cron commands for when the app is unavailable.
+- **Linux VPS:** Install the CLI, publish the API privately on Tailscale HTTPS 443 (`tailscale-funnel-request` refused), and start the systemd user service:
 
-Runtime data lives in `~/.rushdino` (`config.toml`, `credentials.toml` and the SQLite database). `credentials.toml` holds the operator's API secret, which every request to the server is signed with; `rushdino init` or the first server start writes it. Set `RUSHDINO_HOME` to use another directory.
+  ```bash
+  curl -fsSL https://raw.githubusercontent.com/kienhaminh/rush_dino/main/scripts/install.sh | bash
+  rushdino init --remote --tailnet
+  rushdino start
+  ```
 
-## Run web and backend locally
+- **Railway / Docker:** Deploy from this repo (`deploy/railway/Dockerfile`) or the prebuilt multi-arch image (`ghcr.io/kienhaminh/rushdino-server:latest`) with a persistent `/data` volume, `TS_AUTHKEY`, and optional `LITESTREAM_REPLICA_URL`. See [deploy/railway/README.md](deploy/railway/README.md).
+- **Local Docker test (no Tailscale):**
 
-Requires Rust stable, Python 3 and Bun. Install web dependencies once, then run:
+  ```bash
+  docker build -f deploy/railway/Dockerfile -t rushdino-server:dev .
+  docker run -d --name rushdino-dev -p 127.0.0.1:28847:28847 \
+    -e TAILSCALE_ENABLED=false -e RUSHDINO_HOST=0.0.0.0 \
+    -v rushdino-dev-data:/data rushdino-server:dev
+  ```
 
-```bash
-(cd web && bun install --frozen-lockfile)
-./scripts/build-and-run.sh         # Bun/Vite HMR + backend with Rust-only rebuilds
-./scripts/dev-watch.sh             # alias for the same development session
-./scripts/build-and-run.sh build   # build only
-```
+## Connect RushDino Desktop (one code)
 
-Open the one-time launch link it prints (it starts your browser session and lands on
-Vite at `http://127.0.0.1:5173`); `rushdino open --url <gateway>` with the same
-`RUSHDINO_HOME` makes another. Development defaults to `~/.rushdino`, reusing your
-config, provider credentials and database. Stop an existing RushDino service with
-`rushdino stop` before starting dev. Set `RUSHDINO_HOME` to use another directory.
-Ports and watcher behavior are in [docs/agents/development.md](docs/agents/development.md).
+Download the `rushdino-desktop-*` archive (+ `.sha256`) from GitHub Releases (on macOS, the `.dmg` installs by dragging RushDino to Applications), or run from source (`cd crates/desktop && cargo run`). The macOS and Linux archives carry the `rushdino` server, so the app can also run a local server on a computer with nothing else installed (**This computer › Use local server**).
 
-## Optional macOS client
+Install v0.1.4 or newer once to enable desktop updates. In **Settings › General**, the desktop app checks GitHub Releases for a newer stable version for this computer. Choose **Update desktop app** to download it. The check works before you connect to a server.
 
-Requires Xcode in addition to Rust and Bun:
+1. Get a one-time connect code (`rdc1-…`, valid 15 minutes):
+   - **VPS:** `install.sh --server` prints one at the end; later, `rushdino connect-code`
+   - **Railway:** the `RUSHDINO_SETUP_CODE` variable, or `railway ssh -- rushdino connect-code`
+   - **Local Docker:** `docker exec rushdino-dev rushdino connect-code --url http://127.0.0.1:28847`
+   - **Another computer:** Settings › Devices › Make code on a desktop that is already connected
+2. Paste it into Desktop's connect screen and press **Connect**. Desktop makes its own Ed25519 key, registers it with the code, and keeps it in your OS keychain (macOS Keychain, Windows Credential Manager, Linux Secret Service); the server's API secret never leaves the server.
+3. No code at hand? Enter the server URL (or press **Find on tailnet**) and **Pair server**, then approve the 6-character code with `rushdino pair approve <CODE>` or in Settings › Devices on a connected desktop.
 
-```bash
-./scripts/build-and-run.sh --macos
-./scripts/dev-watch.sh --macos
-```
+Settings › Devices lists every connected desktop; revoke one to stop its key at once. Use saved server profiles in Desktop to switch between local and remote servers.
 
-Native modes remain available through `--macos`, for example
-`./scripts/build-and-run.sh --macos smoke`. The native implementation lives in
-`scripts/build-macos.sh`. Or open `macos/RushDino.xcodeproj` in Xcode.
+## Local development (Backend + Desktop)
 
-## Run the server headless
-
-Pre-built CLI: Linux x86_64 with glibc 2.39+ (for example, Ubuntu 24.04+). Linux ARM64, including Raspberry Pi, is not yet validated. Native supervised process/script execution currently requires the macOS confinement backend; Linux does not have full execution parity.
-
-Install:
+Run backend (`crates/*`) and GPUI Desktop (`crates/desktop/`, toolchain `1.100.1`) together with dual `cargo-watch` hot-reload:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/kienhaminh/rush_dino/main/scripts/install.sh | bash
+./scripts/dev-server-desktop.sh                # backend + desktop hot-reload
+./scripts/dev-server-desktop.sh --desktop-only # watch Desktop UI only
+./scripts/dev-server-desktop.sh --pair --reset # isolated local pairing test
+RUSHDINO_DEV_SERVER_LOGS=1 ./scripts/dev-server-desktop.sh
 ```
 
-From a source checkout, `./scripts/install.sh` builds and installs the CLI instead (with Bun installed it also builds the web UI into the binary). Then:
+See `scripts/` for local dev watcher/bundle tooling and [docs/windows.md](docs/windows.md) for Windows setup.
 
-```bash
-rushdino init --web               # needs Tailscale; or --no-web; on a terminal, init asks
-rushdino configure --provider anthropic --api-key-stdin < key.txt
-rushdino configure --typesafe-key <key> --model-selection auto   # optional: Jev picks each message's model
-rushdino start              # add --foreground to stay attached
-rushdino open               # open the web workspace with a one-time launch link
-```
+## Providers, CLI & updates
 
-`rushdino configure` with no arguments asks for a provider and the model selection on a terminal; `--provider ollama --model <name>` needs no key. Runs that name no model use the model picked in Main chat; `auto` lets Jev pick instead and needs a TypeSafe key ([ADR 0032](docs/adr/models.md)). `--web` serves the browser workspace on `127.0.0.1:28848` and publishes it to your tailnet as `https://<machine>.<tailnet>.ts.net/` through `tailscale serve`. It requires [Tailscale](https://tailscale.com/download) installed and connected (`tailscale up`), with MagicDNS and HTTPS certificates enabled for the tailnet; without Tailscale, init refuses to turn the web UI on. A browser gets in only through a one-time launch link: `rushdino open` opens one on this machine, and `rushdino open --tailnet --print` prints one to open on another device. The session lasts 30 days. Restrict who reaches the machine with Tailscale ACLs; Funnel requests are refused ([ADR 0031](docs/adr/surfaces.md), [ADR 0063](docs/adr/runtime-and-safety.md)). On Linux, `rushdino start` installs a systemd user service and enables lingering so it keeps running after you log out.
+- **Providers:** Chat needs a subscription sign-in (OpenAI or Anthropic, in Desktop `Settings › Providers`) or a signed-in coding CLI (Claude Code, Codex, Antigravity, OpenCode). OpenRouter / OpenCode / Vercel AI Gateway add models via API key (`rushdino configure --provider <id> --api-key-stdin`); a running server picks the change up at once.
+- **CLI:** Run `rushdino --help` for service and pairing commands (`init`, `start`, `stop`, `restart`, `status`, `pair`, `updates`, `doctor`, `configure`) alongside resource commands (`session`, `agent`, `task`, `memory`, `skill`, `space`, `run`, `process`, `config`).
+- **Updates:** Managed CLI installs verify SHA-256 checksums and auto-update when idle (`rushdino updates status|mode|check|apply|retry`).
 
-## CLI
+## Docs & release
 
-Run `rushdino --help` for commands. Service control (`init`, `start`, `stop`, `status`, `open`, `health`, `doctor`, `upgrade`) sits beside one command per object: `session`, `project`, `workflow`, `task`, `agent`, `memory`, `knowledge`, `skill`, `run`, `cron`, `env`, `config` and `kill-switch`, each with actions such as `list`, `get`, `create` and `search`.
+Follow [AGENTS.md](AGENTS.md). Preview docs locally with `cd docs && MINTLIFY_TELEMETRY_DISABLED=1 bunx mint@4.3.11 dev --port 3333`.
 
-## Development
-
-Follow [AGENTS.md](./AGENTS.md) and [CODING_STANDARDS.md](./CODING_STANDARDS.md). Release with `./scripts/release.sh patch --latest` (stable) or `./scripts/release.sh patch --beta`.
-
-## Docs
-
-Docs keep only what code cannot show: decisions, vision, vocabulary and procedures.
-
-- [Architecture](./ARCHITECTURE.md): boundaries, rules and an index of decisions
-- [Architecture decisions](./docs/adr/)
-- [Domain terms](./GLOSSARY.md)
-- [Design system](./DESIGN.md)
-- [Known gaps](./docs/tech-debt.md)
+- [Overview & features](docs/index.md) · [Architecture](docs/architecture.md) · [Operations](docs/features/operations.md)
+- [Railway deployment](deploy/railway/README.md) · [Design rules](DESIGN_RULES.md) · [Known gaps](docs/tech-debt.md)
+- To publish the next stable CLI and desktop patch, run `./scripts/release.sh patch --publish` on a clean, synchronized `dev`. The command opens a release PR into `main`, waits for checks and merges the tested commit. GitHub builds the platform packages and publishes them under Releases. `--latest` and `--beta` leave the PR open for manual review. Railway has its own [numbered Docker Hub release command](deploy/railway/README.md#7-publish-and-deploy-the-official-docker-hub-image).
+- macOS installer from this checkout: `./scripts/build-mac-installer.sh` writes `dist/RushDino-<version>-<arch>.dmg`; set `APPLE_SIGNING_IDENTITY` and `APPLE_NOTARY_PROFILE` to sign and notarize it (otherwise ad-hoc: other Macs open it through Privacy & Security › Open Anyway)
 
 ## License
 

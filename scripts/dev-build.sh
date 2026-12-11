@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Debug-build the workspace, then ad-hoc re-sign the supervisor so macOS lets it run.
+# Debug-build the workspace.
 #
 #   scripts/dev-build.sh
 #
@@ -9,6 +9,11 @@
 set -euo pipefail
 
 PRUNE="$(cd "$(dirname "$0")" && pwd)/prune-target.sh"
+if [[ "${RUSHDINO_ARTIFACT_LEASE:-}" != "$PPID" ]]; then
+  exec "$PRUNE" run /bin/bash "$(cd "$(dirname "$0")" && pwd)/dev-build.sh"
+fi
+# The coordinator owns the lease; build tools inherit neither it nor this marker.
+unset RUSHDINO_ARTIFACT_LEASE
 cd "$(git rev-parse --show-toplevel)"
 
 if [[ -z "${RUSTC_WRAPPER+set}" ]] && ! command -v sccache >/dev/null; then
@@ -27,9 +32,3 @@ else
     cargo build --workspace
   fi
 fi
-
-if [[ "$(uname -s)" == Darwin ]]; then
-  codesign --force --sign - target/debug/rushdino-supervisor
-fi
-
-"$PRUNE" stale || true

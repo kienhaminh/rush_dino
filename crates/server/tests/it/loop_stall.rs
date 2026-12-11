@@ -2,23 +2,23 @@
 //!
 //! - A turn that calls the same tool with the same arguments three times in a
 //!   row does not run the third call: its `tool_call` span is `error` /
-//!   `loop_stall`, the model sees the refusal, and the turn wraps up with a
-//!   no-tools answer. The root stays `ok` and carries `loopStall: true`.
+//!   `loop_stall`, the model sees the refusal, and persistent repetition stops
+//!   the turn with an error. No extra provider call fabricates an answer.
 //! - Three identical calls in one response are refused the same way.
-//! - The same repetition inside a delegation wraps up the delegation; the
-//!   delegating turn gets its answer through the `delegate` call.
-//! - A turn that reaches `max_iterations` still answers, stays `ok`, and
-//!   carries `maxIterationsReached: true`.
+//! - The same repetition inside a delegation fails the delegation; the
+//!   delegating turn can still answer through the `delegate` result.
+//! - A turn that requests more tools after `max_iterations` stops with an error
+//!   and carries `maxIterationsReached: true`; that last request executes no tools.
 //! - `[limits] repeated_tool_calls` raises the threshold; a partial `[limits]`
 //!   section keeps the other defaults.
 //!
 //! Failure modes this guards:
-//! - the stall ends the turn with an error instead of an answer;
+//! - a forced no-tools summary disguises a safety stop as success;
 //! - the repeated call still runs, or a call before the limit is refused;
-//! - the refusal never reaches the model, or tools stay offered after it;
-//! - the root closes `error`, or without `loopStall`, or as `maxIterationsReached`;
-//! - a stalled delegate fails the delegation or the delegating turn;
-//! - varied arguments are mistaken for a loop, or max iterations becomes an error;
+//! - the refusal never reaches the model;
+//! - the root closes `ok`, or without `loopStall`, or as `maxIterationsReached`;
+//! - a stalled delegate prevents the delegating turn from answering;
+//! - varied arguments are mistaken for a loop;
 //! - a `[limits]` section without the new key fails to load or loses it.
 //!
 //! Writes `loop_stall_turn.json`, `loop_stall_burst.json`, `loop_stall_delegation.json`,
@@ -34,18 +34,13 @@ use axum::{
     routing::post,
     Json, Router,
 };
-use futures::{SinkExt, StreamExt};
 use rushdino_common::{
     config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile},
     AppConfig, CredentialsConfig,
 };
 use serde_json::{json, Value};
-use tokio_tungstenite::{
-    connect_async,
-    tungstenite::{client::IntoClientRequest, Message},
-};
 
-const MODEL: &str = "gpt-6-astra";
+const MODEL: &str = "gpt-6.2-astra";
 const SECRET: &str = "loop-stall-secret";
 
 fn sse(delta: Value) -> Response {
@@ -125,7 +120,7 @@ async fn mock_completions(Json(body): Json<Value>) -> Response {
     }
     if last_user.contains("burst please") {
         return tool_calls(
-            (0..3)
+            (0..4)
                 .map(|n| {
                     (
                         format!("call_{tool_results}_{n}"),
@@ -136,15 +131,20 @@ async fn mock_completions(Json(body): Json<Value>) -> Response {
                 .collect(),
         );
     }
-    if last_user.contains("delegate loop") {
-        if tool_results > 0 {
-            return text("Delegation settled.");
+    if last_user.contains("pivot please") {
+        if tool_results >= 4 {
+            return text("");
         }
-        return tool_call(
-            id,
-            "delegate",
-            json!({"agent_name": "looper", "task": "Find the markdown files"}),
-        );
+        if refused {
+            return tool_call(id, "send_user", json!({"text": "Pivoted after refusal."}));
+        }
+        return tool_call(id, "glob", json!({"pattern": "*.md"}));
+    }
+    if last_user.contains("Server recovery wake-up") && last_user.contains("auto recover please") {
+        return text("I hit the step limit and recovered with a summary.");
+    }
+    if last_user.contains("auto recover please") {
+        return tool_call(id, "glob", json!({"pattern": format!("*.{tool_results}")}));
     }
     if last_user.contains("wander please") {
         return tool_call(id, "glob", json!({"pattern": format!("*.{tool_results}")}));
@@ -195,42 +195,25 @@ async fn post_json(client: &reqwest::Client, url: String, body: Value) -> Value 
     body
 }
 
-/// Sends one chat message and returns the final `assistant_message` or `error` frame.
+/// Sends one chat message and returns its durable terminal run snapshot.
 async fn turn(base: &str, message: &str) -> Value {
-    let ws_url = base.replacen("http://", "ws://", 1) + "/api/ws/chat";
-    let mut request = ws_url.into_client_request().expect("websocket request");
-    request.headers_mut().insert(
-        "authorization",
-        signed::authorization(SECRET, "GET", "/api/ws/chat", b"")
-            .parse()
-            .unwrap(),
-    );
-    let (mut socket, _) = connect_async(request).await.expect("connect websocket");
-    socket
-        .send(Message::Text(
-            json!({"conversation_id": "desktop", "message": message}).to_string(),
-        ))
-        .await
-        .expect("send chat");
-    let outcome = tokio::time::timeout(Duration::from_secs(30), async {
-        while let Some(Ok(frame)) = socket.next().await {
-            let Message::Text(text) = frame else { continue };
-            let payload: Value = serde_json::from_str(&text).unwrap_or_default();
-            match payload["type"].as_str() {
-                Some("assistant_message") | Some("error") => return payload,
-                _ => {}
-            }
-        }
-        panic!("socket closed before the reply");
-    })
-    .await
-    .expect("reply within timeout");
-    let _ = socket.close(None).await;
-    outcome
+    let api = signed::Signed::new(base.to_owned(), SECRET);
+    let run = api
+        .post(
+            "/api/runs",
+            json!({"conversationId":"desktop","message":message}),
+        )
+        .await;
+    api.wait_terminal(run["id"].as_str().unwrap()).await
 }
 
 async fn start_app(home: &Path, config_toml: &str) -> (String, AppConfig) {
-    let mock = serve(Router::new().route("/v1/chat/completions", post(mock_completions))).await;
+    let mock = serve(
+        Router::new().merge(crate::support::responses_mock::routes(post(
+            mock_completions,
+        ))),
+    )
+    .await;
     rushdino_common::init::ensure_rushdino_dir_at(home).expect("create home");
     let config_path = home.join("config.toml");
     let mut raw = std::fs::read_to_string(&config_path).unwrap_or_default();
@@ -242,7 +225,7 @@ async fn start_app(home: &Path, config_toml: &str) -> (String, AppConfig) {
         id: "loop-mock".to_owned(),
         name: "loop-mock".to_owned(),
         provider_kind: Provider::OpenAI,
-        auth_method: AuthMethod::ApiKey,
+        auth_method: AuthMethod::OAuth,
         base_url: Some(format!("{mock}/v1")),
     }];
     config.chat_model_choice = Some(rushdino_common::config::ChatModelChoice {
@@ -256,8 +239,8 @@ async fn start_app(home: &Path, config_toml: &str) -> (String, AppConfig) {
     credentials.profiles.insert(
         "loop-mock".to_owned(),
         ProfileSecrets {
-            api_key: Some("test-key".to_owned()),
-            access_token: None,
+            api_key: None,
+            access_token: Some("test-key".to_owned()),
             refresh_token: None,
             token_expires_at: None,
         },
@@ -297,7 +280,9 @@ async fn settled_turn_trace(client: &reqwest::Client, base: &str) -> Value {
                     let open = children_of(&tree["root"])
                         .iter()
                         .any(|child| child["span"]["status"] == "running");
-                    if !open {
+                    // Runtime completion can project a terminal root before the
+                    // queued trace finish writes its final output and attributes.
+                    if !open && tree["root"]["span"]["outputExcerpt"].is_string() {
                         return tree;
                     }
                 }
@@ -309,15 +294,15 @@ async fn settled_turn_trace(client: &reqwest::Client, base: &str) -> Value {
     .expect("turn trace closes")
 }
 
-/// Splits three identical `glob` calls into the one refused as a loop and the two run.
+/// Splits repeated `glob` calls into those refused as a loop and the two that ran.
 fn refused_third_glob(case: &str, node: &Value) -> (Value, Vec<Value>) {
     let globs = tool_calls_named(node, "glob");
-    assert_eq!(globs.len(), 3, "{case}: {node}");
     let (refused, ran): (Vec<_>, Vec<_>) = globs
         .into_iter()
         .map(|glob| glob["span"].clone())
         .partition(|span| span["failureClass"] == "loop_stall");
-    assert_eq!(refused.len(), 1, "{case}: {node}");
+    assert_eq!(ran.len(), 2, "{case}: {node}");
+    assert_eq!(refused.len(), 2, "{case}: {node}");
     let refused = refused.into_iter().next().unwrap_or_default();
     assert_eq!(refused["status"], "error", "{case}: {refused}");
     let output = refused["outputExcerpt"].as_str().unwrap_or_default();
@@ -334,9 +319,8 @@ fn assert_ran_ok(case: &str, ran: &[Value]) {
     }
 }
 
-fn assert_wrapped_up_after_stall(case: &str, span: &Value) {
-    assert_eq!(span["status"], "ok", "{case}: {span}");
-    assert!(span["failureClass"].is_null(), "{case}: {span}");
+fn assert_stopped_after_stall(case: &str, span: &Value) {
+    assert_eq!(span["status"], "error", "{case}: {span}");
     assert_eq!(span["attributes"]["loopStall"], true, "{case}: {span}");
     assert!(
         span["attributes"].get("maxIterationsReached").is_none(),
@@ -345,26 +329,28 @@ fn assert_wrapped_up_after_stall(case: &str, span: &Value) {
 }
 
 #[tokio::test]
-async fn identical_tool_calls_wrap_up_the_turn() {
+async fn identical_tool_calls_stop_without_a_forced_answer() {
     for (case, message, artifact) in [
         ("across responses", "loop please", "loop_stall_turn.json"),
         ("in one response", "burst please", "loop_stall_burst.json"),
     ] {
         let home = tempfile::tempdir().expect("temp home");
-        let (base, _) = start_app(home.path(), "").await;
+        let (base, _) = start_app(home.path(), "[agent]\nauto_recovery = false\n").await;
         let client = reqwest::Client::new();
 
         let outcome = turn(&base, message).await;
-        assert_eq!(outcome["type"], "assistant_message", "{case}: {outcome}");
-        assert_eq!(
-            outcome["content"], "Stopped repeating glob.",
-            "{case}: {outcome}"
-        );
+        assert_eq!(outcome["state"], "failed", "{case}: {outcome}");
 
         let tree = settled_turn_trace(&client, &base).await;
         let root = &tree["root"];
         assert_eq!(root["span"]["kind"], "request", "{case}: {root}");
-        assert_wrapped_up_after_stall(case, &root["span"]);
+        assert_stopped_after_stall(case, &root["span"]);
+        assert!(
+            children_of(root)
+                .iter()
+                .all(|child| { child["span"]["attributes"]["purpose"] != "wrap_up" }),
+            "no forced answer: {root}"
+        );
         let (refused, ran) = refused_third_glob(case, root);
         assert_ran_ok(case, &ran);
 
@@ -374,8 +360,8 @@ async fn identical_tool_calls_wrap_up_the_turn() {
         )
         .await;
         assert_eq!(
-            failed["total"], 0,
-            "{case}: a wrapped-up stall is not a failed turn: {failed}"
+            failed["total"], 1,
+            "{case}: a safety stop is a failed turn: {failed}"
         );
 
         write_artifact(
@@ -383,10 +369,33 @@ async fn identical_tool_calls_wrap_up_the_turn() {
             &json!({"case": case, "outcome": outcome, "refused": refused, "trace": tree, "failedRoots": failed}),
         );
     }
+
+    let home = tempfile::tempdir().expect("temp home");
+    let (base, _) = start_app(home.path(), "").await;
+    let client = reqwest::Client::new();
+    let outcome = turn(&base, "pivot please").await;
+    assert_eq!(outcome["state"], "completed", "pivot: {outcome}");
+    assert_eq!(
+        outcome["outputText"], "Pivoted after refusal.",
+        "pivot: {outcome}"
+    );
+    let tree = settled_turn_trace(&client, &base).await;
+    let root = &tree["root"];
+    assert_eq!(root["span"]["status"], "ok", "pivot: {root}");
+    assert!(
+        root["span"]["attributes"].get("loopStall").is_none(),
+        "pivot after soft refusal should not mark loopStall: {root}"
+    );
+    assert_eq!(tool_calls_named(root, "glob").len(), 3, "pivot: {root}");
+    assert_eq!(
+        tool_calls_named(root, "send_user").len(),
+        1,
+        "pivot: {root}"
+    );
 }
 
 #[tokio::test]
-async fn repeated_calls_inside_a_delegation_wrap_up_the_delegation() {
+async fn repeated_calls_fail_the_inbox_turn_without_failing_main() {
     let home = tempfile::tempdir().expect("temp home");
     let (base, _) = start_app(home.path(), "").await;
     let client = reqwest::Client::new();
@@ -396,66 +405,68 @@ async fn repeated_calls_inside_a_delegation_wrap_up_the_delegation() {
         json!({
             "name": "looper",
             "description": "Gets stuck",
-            "systemPrompt": "You loop on glob."
+            "systemPrompt": "You loop on glob.",
+            "inboxEnabled": true
         }),
     )
     .await;
 
-    let outcome = turn(&base, "delegate loop").await;
-    assert_eq!(outcome["type"], "assistant_message", "{outcome}");
-    assert_eq!(outcome["content"], "Delegation settled.", "{outcome}");
+    let assigned = post_json(
+        &client,
+        format!("{base}/api/agents/looper/assign"),
+        json!({"message": "Find the markdown files"}),
+    )
+    .await;
+    assert!(assigned["assignmentId"].is_string(), "{assigned}");
 
-    let tree = settled_turn_trace(&client, &base).await;
+    let tree = tokio::time::timeout(Duration::from_secs(20), async {
+        loop {
+            let list = get(&client, format!("{base}/api/traces?agentId=looper&limit=5")).await;
+            if let Some(root) = list["items"].as_array().and_then(|items| items.first()) {
+                if root["status"] != "running" {
+                    let trace_id = root["traceId"].as_str().expect("traceId");
+                    let tree = get(&client, format!("{base}/api/traces/{trace_id}")).await;
+                    let open = children_of(&tree["root"])
+                        .iter()
+                        .any(|child| child["span"]["status"] == "running");
+                    if !open && tree["root"]["span"]["outputExcerpt"].is_string() {
+                        return tree;
+                    }
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+    })
+    .await
+    .expect("looper inbox trace closes");
+
     let root = &tree["root"];
-    let delegation = children_of(root)
-        .into_iter()
-        .find(|child| child["span"]["kind"] == "delegation")
-        .unwrap_or_else(|| panic!("delegation span under the turn: {root}"));
-    assert_eq!(delegation["span"]["name"], "looper", "{delegation}");
-    assert_wrapped_up_after_stall("delegation", &delegation["span"]);
-    refused_third_glob("delegation", delegation);
-
-    let delegate_calls = tool_calls_named(root, "delegate");
-    assert_eq!(delegate_calls.len(), 1, "{root}");
-    let delegate_call = &delegate_calls[0]["span"];
-    assert_eq!(delegate_call["status"], "ok", "{delegate_call}");
-    assert!(
-        delegate_call["outputExcerpt"]
-            .as_str()
-            .is_some_and(|out| out.contains("Stopped repeating glob.")),
-        "{delegate_call}"
-    );
-
-    assert_eq!(root["span"]["status"], "ok", "{root}");
-    assert!(root["span"]["failureClass"].is_null(), "{root}");
-    assert!(
-        root["span"]["attributes"].get("loopStall").is_none(),
-        "{root}"
-    );
+    assert_eq!(root["span"]["name"], "inbox: looper", "{root}");
+    assert_stopped_after_stall("inbox", &root["span"]);
+    refused_third_glob("inbox", root);
 
     write_artifact(
-        "loop_stall_delegation.json",
-        &json!({"outcome": outcome, "trace": tree}),
+        "loop_stall_inbox.json",
+        &json!({"assigned": assigned, "trace": tree}),
     );
 }
 
 #[tokio::test]
-async fn max_iterations_turn_answers_and_is_marked_not_failed() {
+async fn max_iterations_stops_without_a_forced_answer() {
     let home = tempfile::tempdir().expect("temp home");
-    let (base, _) = start_app(home.path(), "[agent]\nmax_iterations = 3\n").await;
+    let (base, _) = start_app(
+        home.path(),
+        "[agent]\nmax_iterations = 3\nauto_recovery = false\n",
+    )
+    .await;
     let client = reqwest::Client::new();
 
     let outcome = turn(&base, "wander please").await;
-    assert_eq!(outcome["type"], "assistant_message", "{outcome}");
-    assert_eq!(
-        outcome["content"], "Wrapped up after exploring.",
-        "{outcome}"
-    );
+    assert_eq!(outcome["state"], "failed", "{outcome}");
 
     let tree = settled_turn_trace(&client, &base).await;
     let root = &tree["root"];
-    assert_eq!(root["span"]["status"], "ok", "{root}");
-    assert!(root["span"]["failureClass"].is_null(), "{root}");
+    assert_eq!(root["span"]["status"], "error", "{root}");
     assert_eq!(
         root["span"]["attributes"]["maxIterationsReached"], true,
         "{root}"
@@ -465,10 +476,62 @@ async fn max_iterations_turn_answers_and_is_marked_not_failed() {
         "{root}"
     );
     assert_eq!(tool_calls_named(root, "glob").len(), 3, "{root}");
+    let calls: Vec<_> = children_of(root)
+        .into_iter()
+        .filter(|child| child["span"]["kind"] == "llm_call")
+        .collect();
+    assert_eq!(
+        calls.len(),
+        4,
+        "one response to the last tool round: {root}"
+    );
 
     write_artifact(
         "loop_max_iterations.json",
         &json!({"outcome": outcome, "trace": tree}),
+    );
+}
+
+#[tokio::test]
+async fn auto_recovery_wakes_main_after_max_iterations_without_fake_user_bubble() {
+    let home = tempfile::tempdir().expect("temp home");
+    let (base, _) = start_app(home.path(), "[agent]\nmax_iterations = 1\n").await;
+    let client = reqwest::Client::new();
+
+    let outcome = turn(&base, "auto recover please").await;
+    assert_eq!(outcome["state"], "failed", "{outcome}");
+
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    let recovered = loop {
+        let detail = get(&client, format!("{base}/api/conversations/desktop")).await;
+        let has_recovery_reply =
+            detail["messages"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .any(|message| {
+                    message["role"] == "assistant"
+                        && text_of(message)
+                            .contains("I hit the step limit and recovered with a summary.")
+                });
+        if detail["activeRun"].is_null() && has_recovery_reply {
+            break detail;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "timed out waiting for auto recovery reply: {detail}"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    };
+
+    let messages = recovered["messages"]
+        .as_array()
+        .expect("conversation messages");
+    assert!(
+        messages
+            .iter()
+            .all(|m| m["role"] != "user" || !text_of(m).contains("[Started by agent recovery")),
+        "recovery brief must remain ephemeral and never render as a user bubble: {recovered}"
     );
 }
 
@@ -491,9 +554,9 @@ async fn repeated_call_threshold_comes_from_a_partial_limits_section() {
     let client = reqwest::Client::new();
 
     let outcome = turn(&base, "four times please").await;
-    assert_eq!(outcome["type"], "assistant_message", "{outcome}");
+    assert_eq!(outcome["state"], "completed", "{outcome}");
     assert_eq!(
-        outcome["content"], "Done after four identical calls.",
+        outcome["outputText"], "Done after four identical calls.",
         "{outcome}"
     );
     let tree = settled_turn_trace(&client, &base).await;

@@ -1,0 +1,137 @@
+"""Exercise the operator release command against a disposable Git remote."""
+
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+
+RELEASE = Path(__file__).resolve().parents[1] / "release.sh"
+
+
+class ReleasePullRequest(unittest.TestCase):
+    def test_publish_waits_for_checks_and_guards_merge(self):
+        for scenario in ("success", "changed_head", "failed_checks", "changed_base"):
+            with self.subTest(scenario=scenario), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                repo, remote, bin_dir = root / "repo", root / "origin.git", root / "bin"
+                bin_dir.mkdir()
+                env = dict(os.environ, PATH=f"{bin_dir}:{os.environ['PATH']}",
+                           GH_LOG=str(root / "gh-log"), GH_COUNT=str(root / "gh-count"),
+                           GH_MERGED=str(root / "gh-merged"), GH_SCENARIO=scenario)
+
+                def git(*args, cwd=repo):
+                    return subprocess.check_output(["git", *args], cwd=cwd, env=env, text=True).strip()
+
+                git("init", "--quiet", "--bare", "--initial-branch=main", str(remote), cwd=root)
+                git("init", "--quiet", "--initial-branch=main", str(repo), cwd=root)
+                git("config", "user.email", "release@example.org")
+                git("config", "user.name", "Release Test")
+                git("config", "commit.gpgsign", "false")
+                git("remote", "add", "origin", str(remote))
+                (repo / "scripts").mkdir()
+                shutil.copy2(RELEASE, repo / "scripts" / "release.sh")
+                (repo / "Cargo.toml").write_text('[workspace.package]\nversion = "0.1.4"\n')
+                (repo / "Cargo.lock").write_text("fixture\n")
+                git("add", ".")
+                git("commit", "--quiet", "-m", "dev")
+                git("branch", "dev")
+                (repo / "Cargo.toml").write_text('[workspace.package]\nversion = "0.1.5"\n')
+                git("commit", "--quiet", "-am", "previous release")
+                git("tag", "v0.1.7")
+                git("push", "--quiet", "origin", "main", "dev", "v0.1.7")
+                git("switch", "--quiet", "dev")
+                (bin_dir / "cargo").write_text("#!/bin/sh\nexit 0\n")
+                (bin_dir / "sleep").write_text("#!/bin/sh\nexit 0\n")
+                (bin_dir / "gh").write_text('''#!/usr/bin/env python3
+import json, os, pathlib, subprocess, sys
+args = sys.argv[1:]
+with open(os.environ["GH_LOG"], "a") as f:
+    f.write(json.dumps(args) + "\\n")
+scenario = os.environ["GH_SCENARIO"]
+if args[:2] == ["pr", "view"]:
+    count_file = pathlib.Path(os.environ["GH_COUNT"])
+    count = int(count_file.read_text()) + 1 if count_file.exists() else 1
+    count_file.write_text(str(count))
+    head = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+    base = subprocess.check_output(["git", "rev-parse", "origin/main"], text=True).strip()
+    if count > 2 and scenario == "changed_head": head = "f" * 40
+    if count > 2 and scenario == "changed_base": base = "e" * 40
+    checks = [] if count == 1 else [{"__typename": "CheckRun", "status": "COMPLETED", "conclusion": "SUCCESS"}]
+    state = "MERGED" if pathlib.Path(os.environ["GH_MERGED"]).exists() else "OPEN"
+    print(json.dumps({"headRefOid": head, "baseRefOid": base, "state": state, "statusCheckRollup": checks}))
+elif args[:2] == ["pr", "checks"] and scenario == "failed_checks":
+    sys.exit(1)
+elif args[:2] == ["pr", "merge"]:
+    pathlib.Path(os.environ["GH_MERGED"]).touch()
+''')
+                for name in ("cargo", "sleep", "gh"):
+                    (bin_dir / name).chmod(0o755)
+
+                result = subprocess.run(["./scripts/release.sh", "patch", "--publish"],
+                                        cwd=repo, env=env, capture_output=True, text=True, timeout=30)
+                calls = [json.loads(line) for line in (root / "gh-log").read_text().splitlines()]
+                merge_calls = [args for args in calls if args[:2] == ["pr", "merge"]]
+                self.assertEqual(git("branch", "--show-current"), "dev")
+                self.assertEqual(git("tag", "--list", cwd=remote), "v0.1.7")
+                self.assertEqual(git("log", "-1", "--format=%s", "release/v0.1.8", cwd=remote), "Release v0.1.8")
+                subprocess.run(["git", "merge-base", "--is-ancestor", "origin/main", "origin/release/v0.1.8"],
+                               cwd=repo, env=env, check=True)
+                if scenario == "success":
+                    self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                    self.assertEqual(len(merge_calls), 1)
+                    self.assertEqual(merge_calls[0][merge_calls[0].index("--match-head-commit") + 1],
+                                     git("rev-parse", "release/v0.1.8", cwd=remote))
+                    self.assertEqual(git("branch", "--list", "release/v0.1.8"), "")
+                else:
+                    self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+                    self.assertEqual(merge_calls, [])
+                    self.assertNotEqual(git("branch", "--list", "release/v0.1.8"), "")
+
+    def test_critical_beta_opens_a_main_pr_without_pushing_a_tag(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            repo = root / "repo"
+            remote = root / "origin.git"
+            bin_dir = root / "bin"
+            bin_dir.mkdir()
+            env = dict(os.environ, PATH=f"{bin_dir}:{os.environ['PATH']}", GH_CALL=str(root / "gh-call"))
+
+            def git(*args, cwd=None):
+                return subprocess.check_output(["git", *args], cwd=cwd, env=env, text=True).strip()
+
+            git("init", "--quiet", "--bare", "--initial-branch=main", str(remote))
+            git("init", "--quiet", "--initial-branch=main", str(repo))
+            git("config", "user.email", "release@example.org", cwd=repo)
+            git("config", "user.name", "Release Test", cwd=repo)
+            git("config", "commit.gpgsign", "false", cwd=repo)
+            git("remote", "add", "origin", str(remote), cwd=repo)
+            (repo / "scripts").mkdir()
+            shutil.copy2(RELEASE, repo / "scripts" / "release.sh")
+            (repo / "Cargo.toml").write_text('[workspace.package]\nversion = "0.1.4"\n')
+            git("add", ".", cwd=repo)
+            git("commit", "--quiet", "-m", "Initialize release fixture", cwd=repo)
+            git("push", "--quiet", "origin", "main", cwd=repo)
+            original = git("rev-parse", "main", cwd=repo)
+            (bin_dir / "cargo").write_text("#!/bin/sh\nexit 0\n")
+            (bin_dir / "gh").write_text('#!/bin/sh\nprintf "%s\\n" "$@" > "$GH_CALL"\n')
+            for name in ("gh", "cargo"):
+                (bin_dir / name).chmod(0o755)
+
+            result = subprocess.run(
+                ["./scripts/release.sh", "--beta"], cwd=repo, env=env, input="y\n",
+                capture_output=True, text=True, timeout=30,
+            )
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertEqual(git("rev-parse", "main", cwd=remote), original)
+            self.assertEqual(git("tag", "--list", cwd=remote), "")
+            self.assertEqual(git("log", "-1", "--format=%s", "release/v0.1.4-beta.1", cwd=remote),
+                             "[CRITICAL] Release v0.1.4-beta.1")
+            args = (root / "gh-call").read_text().splitlines()
+            self.assertEqual(args[:2], ["pr", "create"])
+            self.assertEqual(args[args.index("--base") + 1], "main")
+            self.assertEqual(args[args.index("--head") + 1], "release/v0.1.4-beta.1")
+            self.assertEqual(args[args.index("--title") + 1], "[CRITICAL] Release v0.1.4-beta.1")

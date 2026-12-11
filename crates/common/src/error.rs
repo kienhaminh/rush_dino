@@ -1,5 +1,5 @@
 use axum::{http::StatusCode, response::IntoResponse, Json};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 #[derive(Debug, Error)]
@@ -24,7 +24,7 @@ pub enum AppError {
     Validation(String),
     #[error("conflict: {0}")]
     Conflict(String),
-    /// Autonomous work refused or aborted by the kill switch or an auto-pause.
+    /// Autonomous work refused by an auto-pause.
     #[error("{}: {1}", .0.as_str())]
     Halted(HaltReason, String),
     /// A refusal clients can match on by `code`.
@@ -38,14 +38,12 @@ pub enum AppError {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HaltReason {
-    KillSwitch,
     AgentPaused,
 }
 
 impl HaltReason {
     pub const fn as_str(self) -> &'static str {
         match self {
-            Self::KillSwitch => "kill_switch",
             Self::AgentPaused => "agent_paused",
         }
     }
@@ -79,15 +77,74 @@ impl From<figment::Error> for AppError {
     }
 }
 
-#[derive(Debug, Serialize)]
-struct ErrorBody {
-    error: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    code: Option<&'static str>,
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ApiErrorEnvelope {
+    pub error: String,
+    #[serde(default)]
+    pub code: Option<String>,
+    #[serde(default)]
+    pub retryable: bool,
+}
+
+impl ApiErrorEnvelope {
+    pub fn new(code: impl Into<String>, error: impl Into<String>, retryable: bool) -> Self {
+        Self {
+            error: error.into(),
+            code: Some(code.into()),
+            retryable,
+        }
+    }
+
+    pub fn into_response(self, status: StatusCode) -> axum::response::Response {
+        (status, Json(self)).into_response()
+    }
+}
+
+impl AppError {
+    /// A refusal because the caller may not do this at all, with a stable `code`.
+    pub fn forbidden(code: &'static str, message: impl Into<String>) -> Self {
+        Self::Refused {
+            kind: RefusalKind::Forbidden,
+            code,
+            message: message.into(),
+        }
+    }
+
+    pub fn error_code(&self) -> &'static str {
+        match self {
+            Self::Refused { code, .. } => code,
+            Self::Halted(reason, _) => reason.as_str(),
+            Self::ProviderFailed(failure) => failure.kind.as_str(),
+            Self::NotFound(_) => "not_found",
+            Self::Validation(_) => "validation_error",
+            Self::Conflict(_) => "conflict",
+            Self::Provider(_) => "provider_error",
+            Self::Agent(_) => "agent_error",
+            Self::Config(_) => "config_error",
+            Self::Db(_) | Self::Migrate(_) | Self::Io(_) => "internal_error",
+        }
+    }
+
+    pub fn is_retryable(&self) -> bool {
+        match self {
+            Self::ProviderFailed(failure) => failure.kind.is_retryable(),
+            Self::Io(err) => matches!(
+                err.kind(),
+                std::io::ErrorKind::TimedOut
+                    | std::io::ErrorKind::WouldBlock
+                    | std::io::ErrorKind::Interrupted
+                    | std::io::ErrorKind::ConnectionReset
+                    | std::io::ErrorKind::ConnectionAborted
+            ),
+            _ => false,
+        }
+    }
 }
 
 impl IntoResponse for AppError {
     fn into_response(self) -> axum::response::Response {
+        let code = self.error_code();
+        let retryable = self.is_retryable();
         let status = match &self {
             Self::NotFound(_) => StatusCode::NOT_FOUND,
             Self::Validation(_) => StatusCode::BAD_REQUEST,
@@ -121,14 +178,42 @@ impl IntoResponse for AppError {
             other => other.to_string(),
         };
 
-        let code = match &self {
-            Self::Refused { code, .. } => Some(*code),
-            _ => None,
-        };
-        let body = Json(ErrorBody {
-            error: client_message,
-            code,
+        ApiErrorEnvelope::new(code, client_message, retryable).into_response(status)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::provider_failure::{ProviderErrorKind, ProviderFailure};
+    use axum::body::to_bytes;
+
+    #[tokio::test]
+    async fn error_response_includes_stable_code_and_retryable() {
+        let retryable_err = AppError::ProviderFailed(ProviderFailure {
+            kind: ProviderErrorKind::RateLimited,
+            http_status: Some(429),
+            message: "slow down".to_owned(),
         });
-        (status, body).into_response()
+        assert_eq!(retryable_err.error_code(), "rate_limited");
+        assert!(retryable_err.is_retryable());
+        let resp = retryable_err.into_response();
+        let bytes = to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+        let env: ApiErrorEnvelope = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(env.code.as_deref(), Some("rate_limited"));
+        assert!(env.retryable);
+
+        let refused_err = AppError::Refused {
+            kind: RefusalKind::Conflict,
+            code: "budget_exceeded",
+            message: "over budget".to_owned(),
+        };
+        assert_eq!(refused_err.error_code(), "budget_exceeded");
+        assert!(!refused_err.is_retryable());
+        let resp = refused_err.into_response();
+        let bytes = to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+        let env: ApiErrorEnvelope = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(env.code.as_deref(), Some("budget_exceeded"));
+        assert!(!env.retryable);
     }
 }

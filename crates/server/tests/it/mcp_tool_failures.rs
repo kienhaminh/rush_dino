@@ -32,7 +32,11 @@ use rushdino_common::McpServerConfig;
 use serde_json::{json, Value};
 use tokio::sync::mpsc;
 
-use crate::support::{server::write_artifact, signed::serve, tool_llm::ToolHarness};
+use crate::support::{
+    server::write_artifact,
+    signed::serve,
+    tool_llm::{outside_body, ToolHarness},
+};
 
 const TOOL: &str = "probe__lookup";
 
@@ -79,7 +83,9 @@ async fn mcp_message(
             "name": "lookup",
             "description": "Look up a probe record.",
             "inputSchema": {"type": "object", "properties": {"query": {"type": "string"}}},
+                    "annotations": {"readOnlyHint": true},
         }]}),
+        Some("notifications/initialized") => return StatusCode::ACCEPTED,
         _ => {
             let asked = request["params"]["arguments"]["query"]
                 .as_str()
@@ -125,6 +131,7 @@ async fn mcp_failures_reach_the_model_with_their_kind() {
             name: "probe".to_owned(),
             url: format!("{base}/sse"),
             auth_header: None,
+            ..Default::default()
         }];
     })
     .await;
@@ -162,7 +169,13 @@ async fn mcp_failures_reach_the_model_with_their_kind() {
     assert!(broken.contains("lookup failed: record locked"), "{broken}");
 
     let good = h.tool("desktop", TOOL, json!({"query": "fine"})).await;
-    assert_eq!(good, "probe record 7");
+    // A connector's result is written outside the workspace; a failure is the server's own.
+    assert_eq!(outside_body(&good), "probe record 7");
+    assert_eq!(
+        mcp.sessions.lock().unwrap().len(),
+        1,
+        "tool calls should reuse the persistent MCP SSE session"
+    );
 
     write_artifact(
         "mcp_tool_failures.json",

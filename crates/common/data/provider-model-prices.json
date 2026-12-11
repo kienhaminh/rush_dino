@@ -17,7 +17,7 @@
   },
   "providers": {
     "openai": {
-      "gpt-6-astra": {
+      "gpt-6.2-astra": {
         "input": 10,
         "output": 50,
         "cacheRead": 1,
@@ -211,7 +211,7 @@
       }
     },
     "openai_codex": {
-      "gpt-6-astra": {
+      "gpt-6.2-astra": {
         "input": 10,
         "output": 50,
         "cacheRead": 1,

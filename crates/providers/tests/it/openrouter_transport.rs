@@ -71,6 +71,8 @@ async fn openrouter_uses_chat_completions_and_openrouter_compatible_fields() {
         thinking_level: Some(ThinkingLevel::High),
         prompt_cache_key: None,
         system_layers: Some(vec!["Use the lookup tool when helpful.".to_owned()]),
+        mcp_bridge: None,
+        cli_sandbox: Default::default(),
     };
 
     let mut stream = provider
@@ -131,7 +133,7 @@ async fn openrouter_uses_chat_completions_and_openrouter_compatible_fields() {
         .is_none());
 }
 
-async fn spawn_sse_server(
+pub(super) async fn spawn_sse_server(
     response_body: &str,
 ) -> (String, JoinHandle<()>, oneshot::Receiver<String>) {
     let listener = TcpListener::bind("127.0.0.1:0")

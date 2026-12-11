@@ -10,6 +10,7 @@ node_modules/
 
 # Rust
 /target
+/crates/desktop/target
 # Machine-specific cargo config (sccache wrapper, dev profile)
 /.cargo/
 

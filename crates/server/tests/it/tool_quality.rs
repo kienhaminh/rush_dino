@@ -1,4 +1,4 @@
-//! Failure cases: streaming calls evade metrics, legacy rows double count,
+//! Failure cases: HTTP-admitted async calls evade metrics, legacy rows double count,
 //! invalid input is reported as a success, or the HTTP route omits quality.
 //! Writes the observed `/api/metrics` response to `$CARGO_TARGET_TMPDIR`.
 
@@ -12,10 +12,8 @@ use std::{
 };
 
 use axum::{extract::State, http::header, response::IntoResponse, routing::post, Json, Router};
-use futures::{SinkExt, StreamExt};
-use rushdino_common::config::{AuthMethod, Provider, ProviderProfile};
+use rushdino_common::config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile};
 use serde_json::{json, Value};
-use tokio_tungstenite::{connect_async, tungstenite::Message};
 
 type Captured = Arc<Mutex<Vec<Value>>>;
 
@@ -47,37 +45,16 @@ fn profile(base_url: &str) -> ProviderProfile {
     ProviderProfile {
         id: "tool-quality-mock".to_owned(),
         name: "tool-quality-mock".to_owned(),
-        provider_kind: Provider::Ollama,
-        auth_method: AuthMethod::None,
-        base_url: Some(base_url.to_owned()),
+        provider_kind: Provider::OpenAI,
+        auth_method: AuthMethod::OAuth,
+        base_url: Some(format!("{base_url}/v1")),
     }
 }
 
-async fn websocket_turn(base: &str, prompt: &str) -> Value {
-    let url = base.replacen("http://", "ws://", 1) + "/api/ws/chat";
-    let (mut socket, _) = connect_async(&url).await.expect("connect WebSocket");
-    socket
-        .send(Message::Text(
-            json!({"conversation_id":"desktop", "message":prompt}).to_string(),
-        ))
+async fn admitted_turn(base: &str, prompt: &str) -> Value {
+    support::signed::Signed::new(base.to_owned(), "fixture")
+        .turn("desktop", prompt)
         .await
-        .expect("send WebSocket turn");
-    let result = tokio::time::timeout(Duration::from_secs(20), async {
-        while let Some(Ok(frame)) = socket.next().await {
-            let Message::Text(text) = frame else { continue };
-            let event: Value = serde_json::from_str(&text).unwrap_or_default();
-            match event["type"].as_str() {
-                Some("assistant_message") => return event,
-                Some("error") => panic!("WebSocket chat failed: {event}"),
-                _ => {}
-            }
-        }
-        panic!("WebSocket closed before assistant response");
-    })
-    .await
-    .expect("WebSocket response within timeout");
-    let _ = socket.close(None).await;
-    result
 }
 
 async fn wait_for_quality(base: &str) -> Value {
@@ -101,17 +78,31 @@ async fn wait_for_quality(base: &str) -> Value {
 }
 
 #[tokio::test]
-async fn tool_quality_metrics_cover_nonstream_and_websocket_calls_once() {
+async fn tool_quality_metrics_cover_blocking_and_admitted_calls_once() {
     let captured: Captured = Arc::default();
     let provider = serve(
         Router::new()
-            .route("/v1/chat/completions", post(mock_completions))
+            .merge(crate::support::responses_mock::routes(post(
+                mock_completions,
+            )))
             .with_state(captured.clone()),
     )
     .await;
     let home = tempfile::tempdir().expect("temp home");
-    let app =
-        support::create_test_app(home.path(), vec![profile(&provider)], "tool-quality-model").await;
+    rushdino_common::init::ensure_rushdino_dir_at(home.path()).expect("home");
+    let mut config = rushdino_common::AppConfig::load_from_path(&home.path().join("config.toml"))
+        .expect("config");
+    config.profiles = vec![profile(&provider)];
+    config.chat_model_choice = Some(support::chat_on("tool-quality-mock", "tool-quality-model"));
+    let mut credentials = rushdino_common::CredentialsConfig::default();
+    credentials.profiles.insert(
+        "tool-quality-mock".to_owned(),
+        ProfileSecrets {
+            access_token: Some("test-key".into()),
+            ..Default::default()
+        },
+    );
+    let app = support::build_test_app(home.path(), config, credentials).await;
     let base = serve(app).await;
 
     let http = reqwest::Client::new()
@@ -125,12 +116,12 @@ async fn tool_quality_metrics_cover_nonstream_and_websocket_calls_once() {
     assert!(status.is_success(), "HTTP chat failed: {status} {body}");
     assert_eq!(body["status"], "completed", "{body}");
 
-    let ws = websocket_turn(
+    let admitted = admitted_turn(
         &base,
-        "Exercise the same invalid tool arguments over WebSocket.",
+        "Exercise the same invalid tool arguments through run admission.",
     )
     .await;
-    assert_eq!(ws["type"], "assistant_message", "{ws}");
+    assert_eq!(admitted["content"], "Finished.", "{admitted}");
 
     let metrics = wait_for_quality(&base).await;
     let quality = &metrics["toolQuality"];
@@ -207,7 +198,7 @@ async fn tool_quality_metrics_cover_nonstream_and_websocket_calls_once() {
         artifact,
         serde_json::to_vec_pretty(&json!({
             "httpTurn": body["status"],
-            "websocketTurn": ws["type"],
+            "admittedReply": admitted,
             "toolQuality": quality,
             "legacyToolAggregate": search,
         }))

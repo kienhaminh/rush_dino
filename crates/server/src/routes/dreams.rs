@@ -1,125 +1,69 @@
-//! Dreams (ADR 0035): the operator triggers one for a scope and reads their outcomes. Only the
-//! signed operator reaches these routes.
+//! Dreams (ADR 0035) and pinned instructions: the operator reads what the Dreamer did, undoes
+//! a change, reviews skill proposals, and reads pinned instructions. Only the signed operator
+//! reaches these routes.
+
+use std::collections::HashSet;
+
 use axum::{
     extract::{Path, Query, State},
-    http::StatusCode,
-    Extension, Json,
+    Json,
 };
 use rushdino_agent::{
-    dreaming::{self, DreamRun, DreamScope, DreamTrigger},
-    observations::ObservationStore,
+    dreaming::{self, DreamRun},
+    pinned_instructions::{PinnedInstruction, PinnedInstructions},
 };
-use serde::Deserialize;
+use rushdino_common::Result;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use crate::{
-    orchestration::{AuthenticatedOperator, PilotApiError},
-    state::AppState,
-};
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct StartRequest {
-    scope: String,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ListQuery {
-    scope: Option<String>,
-    limit: Option<i64>,
-}
-
-pub async fn start(
-    State(state): State<AppState>,
-    principal: Option<Extension<AuthenticatedOperator>>,
-    Json(request): Json<StartRequest>,
-) -> std::result::Result<(StatusCode, Json<Value>), PilotApiError> {
-    state.orchestration.owner(principal)?;
-    let scope = DreamScope::parse(&request.scope)?;
-    let run = state
-        .engine()?
-        .dreamer(&scope)
-        .await
-        .start(scope, DreamTrigger::Manual, state.config().dreaming.clone())
-        .await?;
-    Ok((StatusCode::ACCEPTED, Json(json!({"run": run}))))
-}
+use crate::{routes::common::LimitQuery, state::AppState};
 
 pub async fn list(
     State(state): State<AppState>,
-    principal: Option<Extension<AuthenticatedOperator>>,
-    Query(query): Query<ListQuery>,
-) -> std::result::Result<Json<Value>, PilotApiError> {
-    state.orchestration.owner(principal)?;
-    let scope = DreamScope::parse(query.scope.as_deref().unwrap_or("global"))?;
+    Query(query): Query<LimitQuery>,
+) -> Result<Json<Value>> {
     let limit = query.limit.unwrap_or(20).clamp(1, 200);
-    let runs = dreaming::runs::list(state.pool().as_ref(), &scope, limit).await?;
+    let runs = dreaming::runs::list(state.pool().as_ref(), limit).await?;
     Ok(Json(json!({"runs": runs})))
 }
 
-pub async fn get(
-    State(state): State<AppState>,
-    principal: Option<Extension<AuthenticatedOperator>>,
-    Path(id): Path<String>,
-) -> std::result::Result<Json<DreamRun>, PilotApiError> {
-    state.orchestration.owner(principal)?;
+pub async fn get(State(state): State<AppState>, Path(id): Path<String>) -> Result<Json<DreamRun>> {
     Ok(Json(dreaming::runs::get(state.pool().as_ref(), &id).await?))
 }
 
-/// The Observations a dream extracted, oldest first.
-pub async fn observations(
-    State(state): State<AppState>,
-    principal: Option<Extension<AuthenticatedOperator>>,
-    Path(id): Path<String>,
-) -> std::result::Result<Json<Value>, PilotApiError> {
-    state.orchestration.owner(principal)?;
-    dreaming::runs::get(state.pool().as_ref(), &id).await?;
-    let observations = ObservationStore::new(state.pool().clone())
-        .by_dream(&id)
-        .await?;
-    Ok(Json(json!({"observations": observations})))
-}
-
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct ApproveRequest {
-    /// The record version the operator saw; approval refuses when it moved on.
-    expected_version: Option<i64>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct RejectRequest {
+pub struct UndoRequest {
     reason: String,
 }
 
-/// A scope's journal of dream changes, newest first.
+/// Journal of dream changes, newest first.
 pub async fn journal(
     State(state): State<AppState>,
-    principal: Option<Extension<AuthenticatedOperator>>,
-    Query(query): Query<ListQuery>,
-) -> std::result::Result<Json<Value>, PilotApiError> {
-    state.orchestration.owner(principal)?;
-    let scope = DreamScope::parse(query.scope.as_deref().unwrap_or("global"))?;
+    Query(query): Query<LimitQuery>,
+) -> Result<Json<Value>> {
     let limit = query.limit.unwrap_or(100).clamp(1, 500);
-    let changes = dreaming::records::journal(state.pool().as_ref(), &scope, limit).await?;
+    let changes = dreaming::records::journal(state.pool().as_ref(), limit).await?;
     let effects =
-        dreaming::measure::effects(state.pool().as_ref(), &scope, &state.config().dreaming).await?;
+        dreaming::measure::effects(state.pool().as_ref(), &state.config().dreaming).await?;
     Ok(Json(json!({"changes": changes, "effects": effects})))
 }
 
-/// A scope's derived Memory records and Guidance items, oldest first.
-pub async fn records(
+/// Brain's changelog, newest first: what the Dreamer applied and the pins Main created.
+pub async fn changes(
     State(state): State<AppState>,
-    principal: Option<Extension<AuthenticatedOperator>>,
-    Query(query): Query<ListQuery>,
-) -> std::result::Result<Json<Value>, PilotApiError> {
-    state.orchestration.owner(principal)?;
-    let scope = DreamScope::parse(query.scope.as_deref().unwrap_or("global"))?;
-    let records = dreaming::records::list(state.pool().as_ref(), &scope).await?;
+    Query(query): Query<LimitQuery>,
+) -> Result<Json<Value>> {
+    let limit = query.limit.unwrap_or(100).clamp(1, 500);
+    let changes = dreaming::records::changelog(state.pool().as_ref(), limit).await?;
+    Ok(Json(json!({"changes": changes})))
+}
+
+/// Derived Memory records and Guidance items, oldest first.
+pub async fn records(State(state): State<AppState>) -> Result<Json<Value>> {
+    let records = dreaming::records::list(state.pool().as_ref()).await?;
     let effects =
-        dreaming::measure::effects(state.pool().as_ref(), &scope, &state.config().dreaming).await?;
+        dreaming::measure::effects(state.pool().as_ref(), &state.config().dreaming).await?;
     let records: Vec<Value> = records
         .into_iter()
         .map(|record| {
@@ -134,105 +78,172 @@ pub async fn records(
     Ok(Json(json!({"records": records})))
 }
 
-pub async fn cases(
-    State(state): State<AppState>,
-    principal: Option<Extension<AuthenticatedOperator>>,
-    Path(id): Path<String>,
-) -> std::result::Result<Json<Value>, PilotApiError> {
-    state.orchestration.owner(principal)?;
-    let cases = dreaming::records::cases(state.pool().as_ref(), &id).await?;
-    Ok(Json(json!({"cases": cases})))
-}
-
-pub async fn approve(
-    State(state): State<AppState>,
-    principal: Option<Extension<AuthenticatedOperator>>,
-    Path(id): Path<String>,
-    Json(request): Json<ApproveRequest>,
-) -> std::result::Result<Json<dreaming::records::DreamChange>, PilotApiError> {
-    state.orchestration.owner(principal)?;
-    Ok(Json(
-        dreaming::records::approve(
-            state.pool().as_ref(),
-            &state.config().data_dir,
-            &id,
-            request.expected_version,
-        )
-        .await?,
-    ))
-}
-
-pub async fn reject(
-    State(state): State<AppState>,
-    principal: Option<Extension<AuthenticatedOperator>>,
-    Path(id): Path<String>,
-    Json(request): Json<RejectRequest>,
-) -> std::result::Result<Json<dreaming::records::DreamChange>, PilotApiError> {
-    state.orchestration.owner(principal)?;
-    Ok(Json(
-        dreaming::records::reject(state.pool().as_ref(), &id, &request.reason).await?,
-    ))
-}
-
 /// Undoes an applied change for a reason; its records return to what they were before it.
 pub async fn undo(
     State(state): State<AppState>,
-    principal: Option<Extension<AuthenticatedOperator>>,
     Path(id): Path<String>,
-    Json(request): Json<RejectRequest>,
-) -> std::result::Result<Json<dreaming::records::DreamChange>, PilotApiError> {
-    state.orchestration.owner(principal)?;
+    Json(request): Json<UndoRequest>,
+) -> Result<Json<dreaming::records::DreamChange>> {
+    let change = dreaming::records::undo(state.pool().as_ref(), &id, &request.reason).await?;
+    Ok(Json(change))
+}
+
+// ---- Pinned Instructions --------------------------------------------------------------------
+
+/// A pin as the client shows it: whether the budget lets it reach its context.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PinView {
+    #[serde(flatten)]
+    pin: PinnedInstruction,
+    /// Whether it fits the delivery budget.
+    delivered: bool,
+}
+
+fn pin_store(state: &AppState) -> PinnedInstructions {
+    PinnedInstructions::new(
+        state.pool(),
+        state.config().prompt.pinned_instructions_max_chars,
+    )
+}
+
+pub async fn list_pinned_instructions(State(state): State<AppState>) -> Result<Json<Value>> {
+    let store = pin_store(&state);
+    let pins = store.active().await?;
+    // Team rows report delivery to Main; personal rows report delivery to their owner.
+    let owners: HashSet<&str> = pins
+        .iter()
+        .map(|pin| {
+            if pin.scope_owner.is_empty() {
+                "main"
+            } else {
+                pin.scope_owner.as_str()
+            }
+        })
+        .collect();
+    let mut delivered = HashSet::new();
+    for owner in owners {
+        for pin in store.delivered_for(owner).await? {
+            if (pin.scope_owner.is_empty() && owner == "main") || pin.scope_owner == owner {
+                delivered.insert(pin.id);
+            }
+        }
+    }
+    let pins: Vec<PinView> = pins
+        .into_iter()
+        .map(|pin| PinView {
+            delivered: delivered.contains(&pin.id),
+            pin,
+        })
+        .collect();
     Ok(Json(
-        dreaming::records::undo(state.pool().as_ref(), &id, &request.reason).await?,
+        json!({"pins": pins, "budgetChars": store.budget_chars()}),
     ))
 }
 
-/// The Main turns measured for a Guidance item, oldest first.
-pub async fn measurements(
-    State(state): State<AppState>,
-    principal: Option<Extension<AuthenticatedOperator>>,
-    Path(id): Path<String>,
-) -> std::result::Result<Json<Value>, PilotApiError> {
-    state.orchestration.owner(principal)?;
-    let measurements = dreaming::measure::list(state.pool().as_ref(), &id).await?;
-    Ok(Json(json!({"measurements": measurements})))
+// ---- Self-Improvement Memory (SIM) & Skill Proposals -----------------------------------------
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SimQuery {
+    target_scope: Option<String>,
+    limit: Option<i64>,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct LabelRequest {
-    opportunity: bool,
-    complied: bool,
+pub struct DecideSkillProposalRequest {
+    decision: String,
 }
 
-/// Records the operator's hand label of a measured turn, to calibrate Jev against.
-pub async fn label(
+pub async fn list_sim(
     State(state): State<AppState>,
-    principal: Option<Extension<AuthenticatedOperator>>,
+    Query(query): Query<SimQuery>,
+) -> Result<Json<Value>> {
+    let limit = query.limit.unwrap_or(100).clamp(1, 500);
+    let entries =
+        dreaming::sim::list(state.pool().as_ref(), query.target_scope.as_deref(), limit).await?;
+    Ok(Json(json!({"entries": entries})))
+}
+
+pub async fn list_skill_proposals(
+    State(state): State<AppState>,
+) -> Result<Json<dreaming::skill_proposals::SkillProposalList>> {
+    Ok(Json(
+        dreaming::skill_proposals::list(state.pool().as_ref()).await?,
+    ))
+}
+
+pub async fn decide_skill_proposal(
+    State(state): State<AppState>,
     Path(id): Path<String>,
-    Json(request): Json<LabelRequest>,
-) -> std::result::Result<Json<dreaming::measure::Measurement>, PilotApiError> {
-    state.orchestration.owner(principal)?;
-    Ok(Json(
-        dreaming::measure::label(
-            state.pool().as_ref(),
-            &id,
-            request.opportunity,
-            request.complied,
-        )
-        .await?,
-    ))
+    Json(request): Json<DecideSkillProposalRequest>,
+) -> Result<Json<dreaming::skill_proposals::SkillProposal>> {
+    let home = state.config().data_dir.clone();
+    let decided =
+        dreaming::skill_proposals::decide(state.pool().as_ref(), &home, &id, &request.decision)
+            .await?;
+    Ok(Json(decided))
 }
 
-/// How Jev's Guidance judgments of a scope agree with the hand-labeled sample.
-pub async fn calibration(
+pub async fn apply_skill_proposal(
     State(state): State<AppState>,
-    principal: Option<Extension<AuthenticatedOperator>>,
-    Query(query): Query<ListQuery>,
-) -> std::result::Result<Json<dreaming::measure::Calibration>, PilotApiError> {
-    state.orchestration.owner(principal)?;
-    let scope = DreamScope::parse(query.scope.as_deref().unwrap_or("global"))?;
-    Ok(Json(
-        dreaming::measure::calibration(state.pool().as_ref(), &scope).await?,
-    ))
+    Path(id): Path<String>,
+) -> Result<Json<dreaming::skill_proposals::SkillProposal>> {
+    let home = state.config().data_dir.clone();
+    let applied = dreaming::skill_proposals::apply(state.pool().as_ref(), &home, &id).await?;
+    Ok(Json(applied))
+}
+
+// ---- Health Digest, Learning Agenda & Quarantined Research Briefs ----------------------------
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgendaQuery {
+    status: Option<String>,
+    limit: Option<i64>,
+}
+
+pub async fn health_digest(
+    State(state): State<AppState>,
+) -> Result<Json<dreaming::measure::DreamHealthDigest>> {
+    let settings = state.config().dreaming.clone();
+    let digest = dreaming::measure::health_digest(state.pool().as_ref(), &settings).await?;
+    Ok(Json(digest))
+}
+
+pub async fn list_learning_agenda(
+    State(state): State<AppState>,
+    Query(query): Query<AgendaQuery>,
+) -> Result<Json<Value>> {
+    let limit = query.limit.unwrap_or(50).clamp(1, 200);
+    let items =
+        dreaming::research::list_agenda(state.pool().as_ref(), query.status.as_deref(), limit)
+            .await?;
+    Ok(Json(json!({"items": items})))
+}
+
+pub async fn enqueue_learning_agenda(
+    State(state): State<AppState>,
+    Json(input): Json<dreaming::research::NewAgendaItemInput>,
+) -> Result<Json<dreaming::research::LearningAgendaItem>> {
+    let item = dreaming::research::enqueue_agenda(state.pool().as_ref(), input).await?;
+    Ok(Json(item))
+}
+
+pub async fn dismiss_learning_agenda(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<dreaming::research::LearningAgendaItem>> {
+    let item = dreaming::research::dismiss_agenda(state.pool().as_ref(), &id).await?;
+    Ok(Json(item))
+}
+
+pub async fn list_research_briefs(
+    State(state): State<AppState>,
+    Query(query): Query<LimitQuery>,
+) -> Result<Json<Value>> {
+    let limit = query.limit.unwrap_or(50).clamp(1, 200);
+    let briefs = dreaming::research::list_briefs(state.pool().as_ref(), limit).await?;
+    Ok(Json(json!({"briefs": briefs})))
 }

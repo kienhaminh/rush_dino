@@ -1,0 +1,3 @@
+PASS child_runs_reach_terminal_state_after_parent_abort_or_restart
+PASS delegate_processes_stop_when_delegation_ends
+PASS h3

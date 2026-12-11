@@ -41,7 +41,8 @@ async fn codex(State(mock): State<Mock>, headers: HeaderMap) -> (StatusCode, Jso
         Json(json!({"plan_type":"plus", "rate_limit":{
             "primary_window":{"used_percent":25.5,"limit_window_seconds":18000,"reset_at":4102444800_i64},
             "secondary_window":{"used_percent":100,"limit_window_seconds":604800,"reset_at":4102444800_i64}
-        }, "additional_rate_limits":[{"limit_name":"Fast", "metered_feature":"fast", "rate_limit":{
+        }, "credits":{"has_credits":true, "unlimited":false, "balance":"125.5"},
+        "additional_rate_limits":[{"limit_name":"Fast", "metered_feature":"fast", "rate_limit":{
             "primary_window":{"used_percent":10,"limit_window_seconds":18000,"reset_at":4102444800_i64}
         }}]})),
     )
@@ -64,7 +65,8 @@ async fn claude(State(mock): State<Mock>, headers: HeaderMap) -> (StatusCode, Js
             "seven_day":{"utilization":0,"resets_at":"2100-01-01T00:00:00Z"},
             "seven_day_opus":{"utilization":80,"resets_at":"2100-01-01T00:00:00Z"},
             "seven_day_sonnet":null,
-            "seven_day_bad":{"utilization":150,"resets_at":null}
+            "seven_day_bad":{"utilization":150,"resets_at":null},
+            "extra_usage":{"is_enabled":true,"used_credits":1500,"monthly_limit":5000}
         })),
     )
 }
@@ -114,7 +116,7 @@ async fn subscriptions_report_remote_quota_cache_failures_and_account_changes() 
         auth_method,
         base_url: Some(remote.clone()),
     };
-    let config = AppConfig {
+    let mut config = AppConfig {
         profiles: vec![
             profile("codex-plan", Provider::OpenAI, AuthMethod::OAuth),
             profile("claude-plan", Provider::Anthropic, AuthMethod::OAuth),
@@ -123,6 +125,7 @@ async fn subscriptions_report_remote_quota_cache_failures_and_account_changes() 
         ],
         ..Default::default()
     };
+    config.local_clis.discover_system_paths = false;
     let mut credentials = CredentialsConfig::default();
     credentials.profiles.insert(
         "codex-plan".into(),
@@ -148,10 +151,8 @@ async fn subscriptions_report_remote_quota_cache_failures_and_account_changes() 
     let (app, state) =
         support::build_test_app_with_state(home.path(), config, credentials.clone()).await;
     let base = support::signed::serve(app).await;
-    rushdino_server::routes::metrics_subscriptions::spawn_refresh(
-        state.clone(),
-        std::time::Duration::from_millis(250),
-    );
+    let _refresh =
+        state.spawn_subscription_refresh_for_tests(std::time::Duration::from_millis(250));
     wait_for_background_snapshot(&state, &mock, 1).await;
     let initial = report(&base).await;
     let usage = provider_usage(&base).await;
@@ -173,6 +174,8 @@ async fn subscriptions_report_remote_quota_cache_failures_and_account_changes() 
     assert_eq!(openai["windows"][0]["usedPercent"], 25.5);
     assert_eq!(openai["windows"][1]["usedPercent"], 100.0);
     assert!(openai["windows"].as_array().unwrap().len() >= 3);
+    assert_eq!(openai["credits"]["balance"], 125.5);
+    assert_eq!(openai["credits"]["unit"], "credits");
     let anthropic = plans
         .iter()
         .find(|p| p["profileId"] == "claude-plan")
@@ -182,6 +185,9 @@ async fn subscriptions_report_remote_quota_cache_failures_and_account_changes() 
         3,
         "{anthropic}"
     );
+    assert_eq!(anthropic["credits"]["used"], 15.0);
+    assert_eq!(anthropic["credits"]["limit"], 50.0);
+    assert_eq!(anthropic["credits"]["unit"], "usd");
     assert!(plans
         .iter()
         .any(|p| p["profileId"] == "not-connected" && p["status"] == "disconnected"));
@@ -243,6 +249,90 @@ async fn subscriptions_report_remote_quota_cache_failures_and_account_changes() 
         output,
     )
     .unwrap();
+}
+
+#[tokio::test]
+async fn an_expired_sign_in_turns_the_last_reading_stale_with_the_reason() {
+    let mock = Mock::default();
+    let remote = support::signed::serve(
+        Router::new()
+            .route("/api/oauth/usage", get(claude))
+            .with_state(mock.clone()),
+    )
+    .await;
+    let home = tempfile::tempdir().unwrap();
+    let mut config = AppConfig {
+        profiles: vec![ProviderProfile {
+            id: "claude-plan".into(),
+            name: "Claude Code".into(),
+            provider_kind: Provider::Anthropic,
+            auth_method: AuthMethod::OAuth,
+            base_url: Some(remote.clone()),
+        }],
+        ..Default::default()
+    };
+    config.local_clis.discover_system_paths = false;
+    let mut credentials = CredentialsConfig::default();
+    credentials.profiles.insert(
+        "claude-plan".into(),
+        ProfileSecrets {
+            access_token: Some("fixture-secret".into()),
+            ..Default::default()
+        },
+    );
+    let (app, state) =
+        support::build_test_app_with_state(home.path(), config, credentials.clone()).await;
+    let base = support::signed::serve(app).await;
+    let _refresh =
+        state.spawn_subscription_refresh_for_tests(std::time::Duration::from_millis(250));
+    wait_for_cache_row(&state, "observed_at IS NOT NULL").await;
+    let fresh = provider_usage(&base).await;
+    assert_eq!(fresh[0]["status"], "available", "{fresh}");
+
+    // The stored token expires and cannot be refreshed; the token itself is unchanged, so
+    // the cached reading still matches it.
+    let secrets = credentials.profiles.get_mut("claude-plan").unwrap();
+    secrets.token_expires_at = Some(1);
+    secrets.refresh_token = None;
+    credentials
+        .save_to_path(&home.path().join("credentials.toml"))
+        .unwrap();
+    wait_for_cache_row(&state, "last_error IS NOT NULL").await;
+
+    let expired = provider_usage(&base).await;
+    let plan = &expired[0];
+    assert_eq!(plan["status"], "stale", "{expired}");
+    let error = plan["error"].as_str().unwrap_or_default();
+    assert!(error.contains("Sign in again"), "{expired}");
+    assert_eq!(
+        plan["windows"].as_array().unwrap().len(),
+        3,
+        "the last reading stays, marked out of date"
+    );
+    assert_eq!(
+        mock.claude.load(Ordering::SeqCst),
+        1,
+        "an expired token is never sent"
+    );
+    assert!(!expired.to_string().contains("fixture-secret"));
+}
+
+async fn wait_for_cache_row(state: &rushdino_server::AppState, condition: &str) {
+    let sql = format!("SELECT COUNT(*) FROM subscription_quota_cache WHERE {condition}");
+    tokio::time::timeout(std::time::Duration::from_secs(15), async {
+        loop {
+            let rows: i64 = sqlx::query_scalar(&sql)
+                .fetch_one(state.pool().as_ref())
+                .await
+                .unwrap();
+            if rows > 0 {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("no quota cache row where {condition}"));
 }
 
 #[tokio::test]

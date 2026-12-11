@@ -20,6 +20,7 @@ use axum::{
     Json, Router,
 };
 use rushdino_agent::{
+    jev::JevClient,
     react_loop::run_react_loop,
     tool_call_metrics::ToolCallMetricsStore,
     tool_registry::{SessionToolContext, Tool, ToolRegistry},
@@ -27,7 +28,6 @@ use rushdino_agent::{
 };
 use rushdino_common::{
     db,
-    jev::JevClient,
     models::{Message, Role},
     AppError, Result,
 };
@@ -58,7 +58,11 @@ impl Tool for FixtureTool {
         json!({"type":"object", "properties":{"note":{"type":"string"}}})
     }
 
-    async fn execute(&self, arguments: Value) -> Result<String> {
+    async fn execute_with_context(
+        &self,
+        _ctx: &rushdino_agent::ToolContext,
+        arguments: Value,
+    ) -> Result<String> {
         if self.fail {
             return Err(AppError::Provider(
                 "controlled execution failure".to_owned(),
@@ -169,10 +173,10 @@ async fn serve_provider(
         .await
         .unwrap();
     });
-    let provider = ProviderService::from_config(&ProviderConfig::Ollama {
-        base_url: format!("http://{address}/v1"),
+    let provider = ProviderService::from_config(&ProviderConfig::OpenRouter {
         model: "metrics-test-model".to_owned(),
-        api_key: None,
+        api_key: "fixture-key".to_owned(),
+        base_url: Some(format!("http://{address}/v1")),
     })
     .unwrap();
     (Arc::new(provider), task)
@@ -192,10 +196,12 @@ async fn run_turn(
         turn_delay_ms: 0,
         ..AgentConfig::default()
     };
+    let exec_ctx = rushdino_agent::ToolExecutionContext::default();
     run_react_loop(
         provider,
         registry,
         Arc::new(session),
+        &exec_ctx,
         vec![Message::new("user", Role::User, task)],
         &config,
         None,
@@ -310,15 +316,17 @@ async fn tool_call_metrics_keep_technical_outcomes_separate_from_jev_estimates()
     .await
     .expect("a slow purpose judge never delays the user-facing turn");
 
+    store.flush().await;
     let first = invocation_rows(&pool).await;
     assert_eq!(first.len(), 1, "one provider call produces one metric row");
-    assert_eq!(
-        first[0].try_get::<String, _>("status").unwrap(),
-        "succeeded"
-    );
+    assert_eq!(first[0].try_get::<String, _>("status").unwrap(), "blocked");
     assert_eq!(
         first[0].try_get::<String, _>("judge_status").unwrap(),
         "pending"
+    );
+    assert_eq!(
+        first[0].try_get::<String, _>("failure_kind").unwrap(),
+        "security_block"
     );
     for field in ["task_excerpt", "arguments_excerpt", "result_excerpt"] {
         let excerpt: String = first[0].try_get(field).unwrap_or_default();
@@ -357,7 +365,7 @@ async fn tool_call_metrics_keep_technical_outcomes_separate_from_jev_estimates()
     );
     assert_eq!(
         after_first[0].try_get::<String, _>("status").unwrap(),
-        "succeeded"
+        "blocked"
     );
 
     run_turn(
@@ -547,10 +555,12 @@ async fn missing_jev_key_marks_estimates_unavailable_without_fabricating_scores(
         turn_delay_ms: 0,
         ..AgentConfig::default()
     };
+    let exec_ctx = rushdino_agent::ToolExecutionContext::default();
     run_react_loop(
         provider,
         registry.clone(),
         Arc::new(session(&registry, store)),
+        &exec_ctx,
         vec![
             Message::new(
                 "previous-user",

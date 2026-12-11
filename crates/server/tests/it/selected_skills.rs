@@ -3,7 +3,10 @@ use std::time::Duration;
 use reqwest::{Method, StatusCode};
 use serde_json::{json, Value};
 
-use crate::support::{server::write_artifact, tool_llm::ToolHarness};
+use crate::support::{
+    server::write_artifact,
+    tool_llm::{strip_sent_header, ToolHarness},
+};
 
 const SKILL_NAME: &str = "selected-skill-contract";
 
@@ -35,9 +38,12 @@ fn provider_request_for(h: &ToolHarness, user_text: &str) -> Value {
         .rev()
         .find(|request| {
             request["messages"].as_array().is_some_and(|messages| {
-                messages
-                    .iter()
-                    .any(|message| message["role"] == "user" && message["content"] == user_text)
+                messages.iter().any(|message| {
+                    message["role"] == "user"
+                        && message["content"]
+                            .as_str()
+                            .is_some_and(|c| strip_sent_header(c) == user_text)
+                })
             })
         })
         .cloned()
@@ -150,86 +156,6 @@ async fn main_run_uses_admission_snapshot_and_does_not_retain_it_for_next_turn()
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn project_queue_executes_the_persisted_skill_version() {
-    let home = tempfile::tempdir().expect("disposable home");
-    let original = write_skill(home.path(), "PROJECT_SKILL_VERSION_ONE");
-    let h = ToolHarness::start(home.path(), |_| {}).await;
-    let (project_id, _) = h.create_project("Selected skill queue").await;
-    let blocker_text = "hold project lane for skill snapshot";
-    let barrier = h.llm.pause_request_containing(blocker_text);
-
-    let blocker = h
-        .api
-        .post(
-            "/api/runs",
-            json!({
-                "conversationId":"desktop",
-                "projectId":project_id,
-                "message":blocker_text
-            }),
-        )
-        .await;
-    let blocker_id = blocker["id"].as_str().expect("Project blocker run id");
-    tokio::time::timeout(Duration::from_secs(10), barrier.wait_for_request())
-        .await
-        .expect("Project Main reaches the provider barrier");
-
-    let selected_text = "run the queued Project task with its captured skill";
-    let (status, selected) = h
-        .api
-        .call(
-            Method::POST,
-            "/api/runs",
-            Some(json!({
-                "conversationId":"desktop",
-                "projectId":project_id,
-                "message":selected_text,
-                "skillNames":[SKILL_NAME]
-            })),
-        )
-        .await;
-    assert_eq!(status, StatusCode::OK, "{selected}");
-    let selected_id = selected["id"].as_str().expect("selected Project run id");
-    let original_hash = rushdino_common::digest::sha256_hex(&original);
-    assert_eq!(selected["selectedSkills"][0]["hash"], original_hash);
-
-    write_skill(home.path(), "PROJECT_SKILL_VERSION_TWO");
-    let stored: String =
-        sqlx::query_scalar("SELECT selected_skills_json FROM runtime_runs WHERE id=?")
-            .bind(selected_id)
-            .fetch_one(h.state.pool().as_ref())
-            .await
-            .expect("Project run snapshot persisted before dispatch");
-    assert!(stored.contains("PROJECT_SKILL_VERSION_ONE"));
-    assert!(!stored.contains("PROJECT_SKILL_VERSION_TWO"));
-
-    barrier.release();
-    let blocker_done = wait_for_run(&h, blocker_id).await;
-    let selected_done = wait_for_run(&h, selected_id).await;
-    assert_eq!(blocker_done["state"], "completed", "{blocker_done}");
-    assert_eq!(selected_done["state"], "completed", "{selected_done}");
-    let selected_prompt = system_context(&provider_request_for(&h, selected_text));
-    assert!(selected_prompt.contains("PROJECT_SKILL_VERSION_ONE"));
-    assert!(!selected_prompt.contains("PROJECT_SKILL_VERSION_TWO"));
-    assert!(selected_prompt.contains(&original_hash));
-    assert_eq!(
-        selected_done["selectedSkills"][0]["hash"], original_hash,
-        "run provenance remains visible after completion"
-    );
-
-    write_artifact(
-        "selected_skills_project_queue.json",
-        &json!({
-            "blocker": blocker_done,
-            "selectedRun": selected_done,
-            "selectedPrompt": selected_prompt,
-            "persistedSnapshot": stored
-        }),
-    );
-    h.stop().await;
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn selected_skill_admission_rejects_missing_disabled_and_too_many_skills() {
     let home = tempfile::tempdir().expect("disposable home");
     let h = ToolHarness::start(home.path(), |config| {
@@ -257,10 +183,47 @@ async fn selected_skill_admission_rejects_missing_disabled_and_too_many_skills()
         .iter()
         .all(|item| { item.get("instructions").is_none() && item.get("evals").is_none() }));
 
-    // Discovery must not reserve a formerly valid skill name.
-    h.api.post("/api/skills", json!({
-        "name": "catalog", "description": "A valid user skill", "instructions": "Keep the skill namespace open."
-    })).await;
+    // Discovery must not reserve a formerly valid skill name, and updating a skill
+    // preserves its attached bot references in `usedBy`.
+    let created = h
+        .api
+        .post(
+            "/api/skills",
+            json!({
+                "name": "catalog",
+                "description": "A valid user skill",
+                "instructions": "Keep the skill namespace open."
+            }),
+        )
+        .await;
+    assert_eq!(created["usedBy"], json!([]), "{created}");
+    let (status, _) = h
+        .api
+        .call(
+            Method::POST,
+            "/api/agents",
+            Some(json!({
+                "name": "catalog-user",
+                "greet": false,
+                "description": "Uses the catalog skill",
+                "skills": "catalog",
+                "create": true
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let saved = h
+        .api
+        .post(
+            "/api/skills",
+            json!({
+                "name": "catalog",
+                "description": "A valid user skill",
+                "instructions": "Keep the skill namespace open and updated."
+            }),
+        )
+        .await;
+    assert_eq!(saved["usedBy"][0]["id"], "catalog-user", "{saved}");
     let (status, _) = h
         .api
         .call(Method::DELETE, "/api/skills/catalog", None)

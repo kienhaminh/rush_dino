@@ -1,0 +1,2301 @@
+use std::collections::{HashMap, HashSet};
+use std::future::Future;
+use std::sync::Arc;
+
+use gpui::{Context, Window};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::client::keychain::SECRET_STORE_LABEL;
+use crate::client::profiles::{is_loopback_url, load_saved_servers, save_saved_servers};
+use crate::client::{
+    ApiClient, BackendProcess, ConversationFeed, Credential, FeedSnapshot, LiveStreamDraft,
+    SavedServers, SecretStore, ServerKind, default_secret_store, pairing,
+};
+use crate::dev_state;
+use crate::models::{
+    AgentSetupPatch, AgentSummary, AttentionItem, AvailableModel, BotTask, BotTelegramStatus,
+    ChatMessage, ChatSteering, ConversationRun, ConversationSelection, ConversationState,
+    ConversationSummary, HealthResponse, ProviderProfileSummary, SubscriptionMetrics,
+    SystemCapabilitiesResponse, TeamMessage, board_open_task,
+};
+use crate::theme::{AppearancePreference, apply_appearance};
+use crate::views::composer::ComposerMessage;
+
+#[path = "state_moves.rs"]
+mod moves;
+pub use moves::{OpenedServer, TransferEndpoint, TransferServer};
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SettingsSectionKind {
+    #[default]
+    #[serde(alias = "security")]
+    General,
+    Providers,
+    /// MCP servers the bots can use, and signing in to them.
+    Connectors,
+    Metrics,
+    /// Desktops with keys of their own on a remote server.
+    Devices,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NavSection {
+    #[default]
+    #[serde(alias = "team")]
+    Chat,
+    Brain,
+    Board,
+    Channels,
+    Spaces,
+    Settings,
+}
+
+impl NavSection {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Chat => "Home",
+            Self::Brain => "Brain",
+            Self::Board => "Board",
+            Self::Channels => "Channels",
+            Self::Spaces => "Spaces",
+            Self::Settings => "Settings",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ServerStatus {
+    Unconfigured,
+    Starting,
+    Ready(HealthResponse),
+    Error(String),
+    Stopped,
+}
+
+impl ServerStatus {
+    pub fn is_ready(&self) -> bool {
+        matches!(self, Self::Ready(_))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ActiveServerInfo {
+    pub profile_id: Option<String>,
+    pub name: String,
+    pub kind: ServerKind,
+    pub api_url: Option<String>,
+    pub from_env: bool,
+}
+
+/// Non-secret identity of the selected server, stable across client reconnects.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct ServerIdentity {
+    profile_id: Option<String>,
+    kind: ServerKind,
+    endpoint: Option<String>,
+}
+
+impl ServerIdentity {
+    fn chat_draft_scope(&self, conversation: &str, peer: Option<&str>) -> String {
+        let (kind, id) = peer.map_or(("conversation", conversation), |id| ("peer", id));
+        serde_json::to_string(&(self, kind, id)).expect("chat identity serializes")
+    }
+
+    pub(crate) fn file_draft_scope(&self, space: &str, path: &str) -> String {
+        serde_json::to_string(&(self, "space-file", space, path)).expect("file identity serializes")
+    }
+    pub(crate) fn draft_scope_for_target(
+        &self,
+        target: &crate::client::source_drafts::DraftTarget,
+    ) -> String {
+        use crate::client::source_drafts::DraftTarget;
+        match target {
+            DraftTarget::Chat {
+                conversation, peer, ..
+            } => self.chat_draft_scope(conversation, peer.as_deref()),
+            DraftTarget::Space { space_id, path, .. } => self.file_draft_scope(space_id, path),
+        }
+    }
+}
+
+impl ActiveServerInfo {
+    fn identity(&self) -> ServerIdentity {
+        ServerIdentity {
+            profile_id: self.profile_id.clone(),
+            kind: self.kind,
+            endpoint: if self.kind == ServerKind::Local && !self.from_env {
+                None
+            } else {
+                self.api_url.clone()
+            },
+        }
+    }
+}
+
+#[cfg(test)]
+mod source_identity_tests {
+    use super::*;
+
+    #[test]
+    fn saved_server_identity_survives_reconnect_but_rejects_another_server() {
+        let mut server = ActiveServerInfo {
+            profile_id: Some("server-a".into()),
+            name: "Server".into(),
+            kind: ServerKind::Remote,
+            api_url: Some("https://one.example".into()),
+            from_env: false,
+        };
+        let original = server.identity();
+        server.name = "Renamed".into();
+        assert_eq!(original, server.identity());
+        server.profile_id = Some("server-b".into());
+        assert_ne!(original, server.identity());
+        server.profile_id = Some("server-a".into());
+        server.api_url = Some("https://two.example".into());
+        assert_ne!(original, server.identity());
+        server.kind = ServerKind::Local;
+        server.api_url = None;
+        let local = server.identity();
+        server.api_url = Some("http://127.0.0.1:1234".into());
+        assert_eq!(local, server.identity());
+    }
+}
+
+/// Shared GPUI application state entity bridging a Tokio runtime to GPUI views.
+pub struct AppState {
+    runtime: Arc<tokio::runtime::Runtime>,
+    backend: Option<BackendProcess>,
+    composer_session: Option<crate::client::composer_drafts::ComposerDraftSession>,
+    feed: Option<Arc<ConversationFeed>>,
+
+    pub active_section: NavSection,
+    pub active_settings_section: SettingsSectionKind,
+    pub appearance: AppearancePreference,
+    /// Developer mode: shows debugging and tuning tools; off by default, kept like the theme.
+    pub developer_mode: bool,
+    pub saved_servers: SavedServers,
+    pub active_server: Option<ActiveServerInfo>,
+    /// Chat messages whose attachments are still going up to a server elsewhere.
+    pub sending_files: usize,
+    pub attachments_queued: bool,
+    attachments_revision: u64,
+    staging_drafts: HashSet<String>,
+    delivery_running: bool,
+    delivery_timer_pending: bool,
+    delivery_requested: bool,
+    pub local_binary_available: bool,
+    pub show_server_connect: bool,
+    /// The operator picked a saved server in this run (pairing, Switch server), so a
+    /// `RUSHDINO_URL` the app was started with no longer decides where it connects.
+    env_server_released: bool,
+    secret_store: Arc<dyn SecretStore>,
+    pub server_status: ServerStatus,
+    pub health: Option<HealthResponse>,
+    pub api: Option<Arc<ApiClient>>,
+
+    pub conversations: Vec<ConversationSummary>,
+    pub active_conversation_id: String,
+    pub active_bot_id: Option<String>,
+    pub agents: Vec<AgentSummary>,
+    /// Folder Spaces: the list, the open one, and each read Space's tree, results and
+    /// presence (`views::spaces` loads it).
+    pub spaces: crate::models::spaces::SpacesData,
+    pub subscriptions: Vec<SubscriptionMetrics>,
+    pub capabilities: Option<SystemCapabilitiesResponse>,
+
+    pub messages: Arc<Vec<ChatMessage>>,
+    pub has_older_messages: bool,
+    pub loading_older_messages: bool,
+    pub team_activity: Vec<TeamMessage>,
+    /// Team rooms opened from the open chat (`models::rooms`).
+    pub team_rooms: Vec<crate::models::TeamRoom>,
+    pub rooms_version: u64,
+    pub direct_bot_messages: Vec<TeamMessage>,
+    pub conversation_state: Option<ConversationState>,
+    pub live_draft: Option<LiveStreamDraft>,
+    pub messages_version: u64,
+    pub agents_version: u64,
+    pub activity_version: u64,
+    pub direct_messages_version: u64,
+    pub conv_state_version: u64,
+    pub live_draft_version: u64,
+    pub feed_connected: bool,
+    pub feed_error: Option<String>,
+    pub last_error: Option<String>,
+    /// Board tasks and attention items behind the inspector's Work list.
+    pub bot_tasks: Vec<BotTask>,
+    pub attention_items: Vec<AttentionItem>,
+    /// Whether the first Work load finished (success or error).
+    pub work_loaded: bool,
+    pub work_error: Option<String>,
+    /// Task whose Board drawer is open; the drawer reads it from `bot_tasks` each render.
+    pub board_task_id: Option<String>,
+    /// Pages whose sidebar is hidden (⌘\), for this session only.
+    pub page_sidebars: crate::shell::page_sidebar::PageSidebars,
+    /// The Brain page's data (`views::brain` loads it).
+    pub brain: crate::models::brain::BrainData,
+    /// The file windows open now, by (Space id, path), so opening a file again focuses it.
+    pub file_windows: HashMap<(String, String), gpui::AnyWindowHandle>,
+    /// Telegram status per bot id, for the inspector's Communication row.
+    pub telegram_status: HashMap<String, BotTelegramStatus>,
+    /// Outside work (Telegram, routines, Dreaming) this server stopped for a move to another one.
+    pub hand_over: Option<crate::client::state_transfer::HandOver>,
+    pub resuming_hand_over: bool,
+    /// Provider profiles and their model catalogs for the inspector's Setup selects.
+    pub provider_profiles: Vec<ProviderProfileSummary>,
+    pub provider_models: HashMap<String, Vec<AvailableModel>>,
+    pub failed_provider_models: HashSet<String>,
+    /// Incremented on every server connection change so views never rely on pointer addresses.
+    pub connection_generation: u64,
+    /// Bot whose Setup change is in flight (its selects are locked meanwhile).
+    pub setup_saving: Option<String>,
+    /// Bot whose avatar save is in flight; picker controls stay locked until it completes.
+    pub avatar_saving: Option<String>,
+    pub avatar_error: Option<(String, String)>,
+    roster_edit_generation: u64,
+    setup_catalog_loading: bool,
+    setup_catalog_loaded_at: Option<std::time::Instant>,
+    last_feed_metadata_refresh: Option<std::time::Instant>,
+    pending_metadata_debounce: bool,
+    feed_generation: u64,
+    inspector_refresh_started: bool,
+    board_refresh_started: bool,
+}
+
+/// How often the inspector's Work and Telegram data refresh while the server is ready.
+const INSPECTOR_REFRESH: std::time::Duration = std::time::Duration::from_secs(10);
+/// How often board tasks refresh while the Board is open (web `refetchInterval`).
+const BOARD_REFRESH: std::time::Duration = std::time::Duration::from_secs(5);
+/// How long the provider model catalog stays fresh before re-fetching on navigation.
+const SETUP_CATALOG_TTL: std::time::Duration = std::time::Duration::from_secs(300);
+/// Minimum interval between mid-turn metadata refreshes triggered by SSE snapshots.
+const FEED_METADATA_COOLDOWN: std::time::Duration = std::time::Duration::from_secs(2);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SnapshotMetadataRefresh {
+    None,
+    Immediate,
+    Debounced,
+}
+
+pub fn classify_snapshot_metadata_refresh(
+    prev_run_active: bool,
+    next_run_active: bool,
+    messages_changed: bool,
+    run_changed: bool,
+) -> SnapshotMetadataRefresh {
+    if prev_run_active && !next_run_active {
+        SnapshotMetadataRefresh::Immediate
+    } else if messages_changed || run_changed {
+        SnapshotMetadataRefresh::Debounced
+    } else {
+        SnapshotMetadataRefresh::None
+    }
+}
+
+pub fn sort_agents_list(agents: &mut [AgentSummary]) {
+    agents.sort_by(|a, b| {
+        (a.id != "main")
+            .cmp(&(b.id != "main"))
+            .then_with(|| {
+                a.name
+                    .to_ascii_lowercase()
+                    .cmp(&b.name.to_ascii_lowercase())
+            })
+            .then_with(|| a.id.cmp(&b.id))
+    });
+}
+
+impl Drop for AppState {
+    fn drop(&mut self) {
+        self.shutdown();
+    }
+}
+
+impl AppState {
+    /// Whether the server runs on another machine, where this computer's file paths mean
+    /// nothing: files go up and come back instead.
+    pub fn server_is_remote(&self) -> bool {
+        self.active_server
+            .as_ref()
+            .is_some_and(|server| server.kind == ServerKind::Remote)
+    }
+
+    pub(crate) fn server_identity(&self) -> Option<ServerIdentity> {
+        self.active_server.as_ref().map(ActiveServerInfo::identity)
+    }
+
+    pub(crate) fn chat_draft_scope(&self) -> Option<String> {
+        self.composer_session.as_ref()?;
+        Some(self.server_identity()?.chat_draft_scope(
+            &self.active_conversation_id,
+            self.active_peer_bot_id().as_deref(),
+        ))
+    }
+
+    /// Drive the real chat attachment path from an isolated native fixture.
+    #[cfg(feature = "visual-snapshot")]
+    pub fn fixture_chat_draft_scope(&self) -> Option<String> {
+        self.chat_draft_scope()
+    }
+
+    #[cfg(feature = "visual-snapshot")]
+    pub fn fixture_send_with_files(
+        &mut self,
+        message: ComposerMessage,
+        done: impl FnOnce(&mut Self, bool, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        self.send_message_with_files(message, done, cx);
+    }
+
+    pub(crate) fn file_draft_scope(&self, space: &str, path: &str) -> Option<String> {
+        self.composer_session.as_ref()?;
+        Some(self.server_identity()?.file_draft_scope(space, path))
+    }
+
+    /// Stage a draft before any network request. The composer may clear only after staging.
+    pub(crate) fn send_message_with_files(
+        &mut self,
+        message: ComposerMessage,
+        done: impl FnOnce(&mut Self, bool, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        let steering = self
+            .conversation_state
+            .as_ref()
+            .and_then(|s| s.active_run.as_ref())
+            .filter(|r| r.is_active())
+            .map(|r| ChatSteering::new(&r.id));
+        let target = crate::client::source_drafts::DraftTarget::Chat {
+            conversation: self.active_conversation_id.clone(),
+            peer: self.active_peer_bot_id(),
+            run_id: steering.as_ref().map(|s| s.run_id.clone()),
+            steering_request_id: steering.map(|s| s.request_id),
+        };
+        self.stage_attachment_draft(message, target, done, cx);
+    }
+
+    pub(crate) fn stage_attachment_draft(
+        &mut self,
+        message: ComposerMessage,
+        target: crate::client::source_drafts::DraftTarget,
+        done: impl FnOnce(&mut Self, bool, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(server) = self.server_identity() else {
+            self.last_error = Some("Choose a server before sending attachments.".into());
+            done(self, false, cx);
+            return;
+        };
+        if let Some((scope, _)) = &message.draft
+            && scope != &server.draft_scope_for_target(&target)
+        {
+            self.last_error = Some("Open the original chat to send this draft.".into());
+            done(self, false, cx);
+            return;
+        }
+        let files = message.attachment_paths();
+        let draft_id = message.request_id;
+        if !self.staging_drafts.insert(draft_id.clone()) {
+            done(self, false, cx);
+            return;
+        }
+        let server = serde_json::to_string(&server).expect("server identity serializes");
+        let staged_id = draft_id.clone();
+        let staging = crate::client::staging::begin();
+        self.spawn_tokio(
+            cx,
+            async move {
+                tokio::task::spawn_blocking(move || {
+                    let _staging = staging;
+                    crate::client::source_drafts::DraftStore::default().create_or_load(
+                        &staged_id,
+                        &server,
+                        target,
+                        &message.text,
+                        &files,
+                    )?;
+                    // Quit can tear down the composer before its foreground callback runs.
+                    // Retire only the submitted edit, after the outbox owns its own files.
+                    if let Some((scope, draft)) = &message.draft
+                        && let Err(err) =
+                            crate::client::composer_drafts::ComposerDraftStore::default()
+                                .clear_if_matches(scope, draft)
+                    {
+                        log::warn!("Could not retire submitted composer draft: {err}");
+                    }
+                    Ok::<(), anyhow::Error>(())
+                })
+                .await
+                .map_err(|e| e.to_string())?
+                .map_err(|e| e.to_string())
+            },
+            move |state, result, cx| {
+                state.staging_drafts.remove(&draft_id);
+                match result {
+                    Ok(_) => {
+                        state.attachments_queued = true;
+                        state.attachments_revision = state.attachments_revision.wrapping_add(1);
+                        done(state, true, cx);
+                        state.deliver_attachment_drafts(cx);
+                    }
+                    Err(err) => {
+                        state.last_error = Some(format!("Could not save attachments: {err}"));
+                        done(state, false, cx);
+                    }
+                }
+            },
+        );
+    }
+
+    fn deliver_attachment_drafts(&mut self, cx: &mut Context<Self>) {
+        if self.delivery_running {
+            self.delivery_requested = true;
+            return;
+        }
+        let (Some(api), Some(server)) = (self.api.clone(), self.server_identity()) else {
+            return;
+        };
+        let server_identity = server.clone();
+        let server = serde_json::to_string(&server).expect("server identity serializes");
+        let remote = self.server_is_remote();
+        self.delivery_running = true;
+        self.spawn_tokio(
+            cx,
+            async move {
+                crate::client::context_sources::deliver_pending(
+                    api,
+                    server,
+                    remote,
+                    crate::client::source_drafts::DraftStore::default(),
+                )
+                .await
+            },
+            move |state, result, cx| {
+                state.delivery_running = false;
+                if state.server_identity().as_ref() != Some(&server_identity) {
+                    state.delivery_requested = false;
+                    state.deliver_attachment_drafts(cx);
+                    return;
+                }
+                let retry = result.is_err();
+                match result {
+                    Ok(sent) => {
+                        state.attachments_queued = state.delivery_requested;
+                        state.attachments_revision = state.attachments_revision.wrapping_add(1);
+                        if sent > 0 {
+                            state.last_error = None;
+                            state.refresh_all(cx);
+                            if let Some(feed) = state.feed.clone() {
+                                state.runtime.spawn(async move {
+                                    feed.refresh().await;
+                                });
+                            }
+                        }
+                    }
+                    Err(err) => {
+                        state.last_error =
+                            Some(format!("Attachments saved; retrying delivery: {err}"))
+                    }
+                }
+                if state.delivery_requested {
+                    state.delivery_requested = false;
+                    state.deliver_attachment_drafts(cx);
+                } else if retry && !state.delivery_timer_pending {
+                    state.delivery_timer_pending = true;
+                    cx.spawn(async move |this, cx| {
+                        cx.background_executor()
+                            .timer(std::time::Duration::from_secs(5))
+                            .await;
+                        let _ = this.update(cx, |state, cx| {
+                            state.delivery_timer_pending = false;
+                            state.deliver_attachment_drafts(cx);
+                        });
+                    })
+                    .detach();
+                }
+            },
+        );
+    }
+
+    pub fn new(cx: &mut Context<Self>) -> Self {
+        let mut state = Self::new_idle();
+        if let Some(saved) = dev_state::load() {
+            state.active_section = saved.active_section;
+            state.active_settings_section = saved.active_settings_section;
+            state.appearance = saved.appearance;
+            state.developer_mode = saved.developer_mode;
+            if let Some(bot_id) = saved.active_bot_id.filter(|id| !id.trim().is_empty()) {
+                state.active_bot_id = Some(bot_id);
+            }
+            if let Some(conv_id) = saved
+                .active_conversation_id
+                .filter(|id| !id.trim().is_empty())
+            {
+                state.active_conversation_id = conv_id;
+            }
+        }
+        state.saved_servers = load_saved_servers();
+        state.local_binary_available = BackendProcess::resolve_server_binary().is_ok();
+        state.boot(cx);
+        match crate::client::composer_drafts::ComposerDraftStore::default().open_session() {
+            Ok(session) => state.composer_session = Some(session),
+            Err(err) => {
+                log::error!("Could not open editable drafts: {err:#}");
+                state.last_error = Some(format!("Can't save unsent drafts on this device: {err}"));
+            }
+        }
+        state
+    }
+
+    fn persist_dev_state(&self) {
+        let active_section = self.active_section;
+        let active_settings_section = self.active_settings_section;
+        let appearance = self.appearance;
+        let developer_mode = self.developer_mode;
+        let active_bot_id = self.active_bot_id.clone();
+        let active_conversation_id = Some(self.active_conversation_id.clone());
+
+        dev_state::update(|saved| {
+            saved.active_section = active_section;
+            saved.active_settings_section = active_settings_section;
+            saved.appearance = appearance;
+            saved.developer_mode = developer_mode;
+            saved.active_bot_id = active_bot_id;
+            saved.active_conversation_id = active_conversation_id;
+        });
+    }
+
+    pub fn new_idle() -> Self {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .thread_name("rushdino-tokio")
+            .build()
+            .expect("failed to construct Tokio runtime");
+
+        Self {
+            runtime: Arc::new(runtime),
+            backend: None,
+            composer_session: None,
+            feed: None,
+            active_section: NavSection::Chat,
+            active_settings_section: SettingsSectionKind::General,
+            appearance: AppearancePreference::System,
+            developer_mode: false,
+            saved_servers: SavedServers::default(),
+            active_server: None,
+            sending_files: 0,
+            attachments_queued: false,
+            attachments_revision: 0,
+            staging_drafts: HashSet::new(),
+            delivery_running: false,
+            delivery_timer_pending: false,
+            delivery_requested: false,
+            local_binary_available: false,
+            show_server_connect: false,
+            env_server_released: false,
+            secret_store: default_secret_store(),
+            server_status: ServerStatus::Starting,
+            health: None,
+            api: None,
+            conversations: Vec::new(),
+            active_conversation_id: ConversationSelection::DESKTOP_DEFAULT_ID.to_owned(),
+            active_bot_id: Some("main".to_owned()),
+            agents: Vec::new(),
+            spaces: Default::default(),
+            subscriptions: Vec::new(),
+            capabilities: None,
+            messages: Arc::new(Vec::new()),
+            has_older_messages: false,
+            loading_older_messages: false,
+            team_activity: Vec::new(),
+            team_rooms: Vec::new(),
+            rooms_version: 0,
+            direct_bot_messages: Vec::new(),
+            conversation_state: None,
+            live_draft: None,
+            messages_version: 0,
+            agents_version: 0,
+            activity_version: 0,
+            direct_messages_version: 0,
+            conv_state_version: 0,
+            live_draft_version: 0,
+            feed_connected: false,
+            feed_error: None,
+            last_error: None,
+            bot_tasks: Vec::new(),
+            attention_items: Vec::new(),
+            work_loaded: false,
+            work_error: None,
+            board_task_id: None,
+            page_sidebars: Default::default(),
+            brain: Default::default(),
+            file_windows: HashMap::new(),
+            telegram_status: HashMap::new(),
+            hand_over: None,
+            resuming_hand_over: false,
+            provider_profiles: Vec::new(),
+            provider_models: HashMap::new(),
+            failed_provider_models: HashSet::new(),
+            connection_generation: 0,
+            setup_saving: None,
+            avatar_saving: None,
+            avatar_error: None,
+            roster_edit_generation: 0,
+            setup_catalog_loading: false,
+            setup_catalog_loaded_at: None,
+            last_feed_metadata_refresh: None,
+            pending_metadata_debounce: false,
+            feed_generation: 0,
+            inspector_refresh_started: false,
+            board_refresh_started: false,
+        }
+    }
+
+    pub fn runtime(&self) -> &Arc<tokio::runtime::Runtime> {
+        &self.runtime
+    }
+
+    /// Runs an async future on the shared Tokio runtime and applies its result on the GPUI foreground thread.
+    pub fn spawn_tokio<F, T, C>(&self, cx: &mut Context<Self>, fut: F, on_complete: C)
+    where
+        F: Future<Output = T> + Send + 'static,
+        T: Send + 'static,
+        C: FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
+    {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        self.runtime.spawn(async move {
+            let result = fut.await;
+            let _ = tx.send(result);
+        });
+        cx.spawn(async move |this, cx| {
+            if let Ok(result) = rx.await {
+                let _ = this.update(cx, |state, cx| {
+                    on_complete(state, result, cx);
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    pub fn boot(&mut self, cx: &mut Context<Self>) {
+        let previous_server = self.server_identity();
+        enum BootTarget {
+            Remote {
+                base_url: String,
+                credential: Credential,
+                /// The saved profile, which may still hold the operator secret to move off.
+                profile_id: Option<String>,
+            },
+            Local,
+        }
+
+        let env_server = BackendProcess::env_override().filter(|_| !self.env_server_released);
+        let target = if let Some((base_url, secret_hex)) = env_server {
+            let is_local = is_loopback_url(&base_url);
+            self.active_server = Some(ActiveServerInfo {
+                profile_id: None,
+                name: if is_local {
+                    "Local server".to_owned()
+                } else {
+                    base_url.clone()
+                },
+                kind: if is_local {
+                    ServerKind::Local
+                } else {
+                    ServerKind::Remote
+                },
+                api_url: Some(base_url.clone()),
+                from_env: true,
+            });
+            match Credential::operator_hex(&secret_hex) {
+                Ok(credential) => BootTarget::Remote {
+                    base_url,
+                    credential,
+                    profile_id: None,
+                },
+                Err(err) => {
+                    let msg = format!("RUSH_DINO_API_SECRET is not usable: {err}");
+                    self.server_status = ServerStatus::Error(msg.clone());
+                    self.last_error = Some(msg);
+                    return;
+                }
+            }
+        } else if let Some(profile) = self.saved_servers.active_profile().cloned() {
+            self.active_server = Some(ActiveServerInfo {
+                profile_id: Some(profile.id.clone()),
+                name: profile.name.clone(),
+                kind: profile.kind,
+                api_url: profile.api_url.clone(),
+                from_env: false,
+            });
+            match profile.kind {
+                ServerKind::Local => BootTarget::Local,
+                ServerKind::Remote => {
+                    let Some(api_url) = profile.api_url.clone() else {
+                        let msg = "Saved server profile has no address. Pair this server again."
+                            .to_owned();
+                        self.server_status = ServerStatus::Error(msg.clone());
+                        self.last_error = Some(msg);
+                        return;
+                    };
+                    let stored = self
+                        .secret_store
+                        .load_secret(&profile.id)
+                        .map(|text| text.map(|text| Credential::from_stored(&text)));
+                    match stored {
+                        Ok(Some(Ok(credential))) => BootTarget::Remote {
+                            base_url: api_url,
+                            credential,
+                            profile_id: Some(profile.id.clone()),
+                        },
+                        Ok(Some(Err(msg))) => {
+                            self.server_status = ServerStatus::Error(msg.clone());
+                            self.last_error = Some(msg);
+                            return;
+                        }
+                        Ok(_) => {
+                            let msg = format!(
+                                "Saved credential is missing from {SECRET_STORE_LABEL}. Switch server or pair again."
+                            );
+                            self.server_status = ServerStatus::Error(msg.clone());
+                            self.last_error = Some(msg);
+                            return;
+                        }
+                        Err(err) => {
+                            let msg = format!(
+                                "Could not read credential from {SECRET_STORE_LABEL}: {err}"
+                            );
+                            self.server_status = ServerStatus::Error(msg.clone());
+                            self.last_error = Some(msg);
+                            return;
+                        }
+                    }
+                }
+            }
+        } else {
+            self.active_server = None;
+            self.api = None;
+            self.health = None;
+            self.server_status = ServerStatus::Unconfigured;
+            self.last_error = None;
+            return;
+        };
+
+        if self.server_identity() != previous_server {
+            self.attachments_queued = false;
+            self.attachments_revision = self.attachments_revision.wrapping_add(1);
+        }
+        self.server_status = ServerStatus::Starting;
+        self.last_error = None;
+        if let Some(identity) = self.server_identity() {
+            let revision = self.attachments_revision;
+            let server = serde_json::to_string(&identity).expect("server identity serializes");
+            self.spawn_tokio(
+                cx,
+                async move {
+                    tokio::task::spawn_blocking(move || {
+                        crate::client::source_drafts::DraftStore::default()
+                            .scan()
+                            .map(|(records, _)| {
+                                records.iter().any(|record| record.server == server)
+                            })
+                            .unwrap_or(false)
+                    })
+                    .await
+                    .unwrap_or(false)
+                },
+                move |state, queued, _| {
+                    if queued
+                        && state.attachments_revision == revision
+                        && state.server_identity().as_ref() == Some(&identity)
+                    {
+                        state.attachments_queued = true;
+                    }
+                },
+            );
+        }
+        let generation = self.connection_generation;
+        let secret_store = Arc::clone(&self.secret_store);
+
+        self.spawn_tokio(
+            cx,
+            async move {
+                let (process, health) = match target {
+                    BootTarget::Remote {
+                        base_url,
+                        credential,
+                        profile_id,
+                    } => {
+                        let (mut process, health) =
+                            BackendProcess::connect_remote(&base_url, credential).await?;
+                        if let Some(profile_id) = profile_id
+                            && !process.credential.is_device()
+                            && health.api_version.unwrap_or(1) >= 2
+                        {
+                            match move_to_device_key(
+                                &process.base_url,
+                                &process.credential,
+                                profile_id,
+                                secret_store,
+                            )
+                            .await
+                            {
+                                Ok(device) => process.credential = device,
+                                Err(err) => log::warn!(
+                                    "this desktop keeps signing with the operator secret for {base_url}: {err}"
+                                ),
+                            }
+                        }
+                        (process, health)
+                    }
+                    BootTarget::Local => BackendProcess::start().await?,
+                };
+                let api = Arc::new(ApiClient::with_credential(
+                    process.base_url.clone(),
+                    process.credential.clone(),
+                ));
+                Ok::<_, anyhow::Error>((process, api, health))
+            },
+            move |state, result, cx| match result {
+                // A late connection must never deliver the current profile's drafts.
+                stale if state.connection_generation != generation => {
+                    state.runtime.spawn_blocking(move || drop(stale));
+                }
+                Ok((process, api, health)) => {
+                    if let Some(old) = state.backend.replace(process) {
+                        state.runtime.spawn_blocking(move || drop(old));
+                    }
+                    state.connection_generation = state.connection_generation.wrapping_add(1);
+                    state.api = Some(api);
+                    state.health = Some(health.clone());
+                    state.server_status = ServerStatus::Ready(health);
+                    state.last_error = None;
+                    state.refresh_all(cx);
+                    state.start_feed(cx);
+                    state.deliver_attachment_drafts(cx);
+                    state.start_inspector_refresh(cx);
+                    state.start_board_refresh(cx);
+                }
+                Err(err) => {
+                    let msg = err.to_string();
+                    state.server_status = ServerStatus::Error(msg.clone());
+                    state.last_error = Some(msg);
+                    let server = state.server_identity();
+                    cx.spawn(async move |this, cx| {
+                        cx.background_executor().timer(std::time::Duration::from_secs(5)).await;
+                        let _ = this.update(cx, |state, cx| {
+                            if state.server_identity() == server && matches!(state.server_status, ServerStatus::Error(_)) {
+                                state.boot(cx);
+                            }
+                        });
+                    }).detach();
+                }
+            },
+        );
+    }
+
+    pub fn retry_connect(&mut self, cx: &mut Context<Self>) {
+        self.stop_feed();
+        self.boot(cx);
+        cx.notify();
+    }
+
+    pub fn open_server_connect(&mut self, cx: &mut Context<Self>) {
+        self.local_binary_available = BackendProcess::resolve_server_binary().is_ok();
+        self.show_server_connect = true;
+        cx.notify();
+    }
+
+    pub fn close_server_connect(&mut self, cx: &mut Context<Self>) {
+        if !matches!(self.server_status, ServerStatus::Unconfigured) && self.show_server_connect {
+            self.show_server_connect = false;
+            cx.notify();
+        }
+    }
+
+    pub fn use_local_server(&mut self, cx: &mut Context<Self>) {
+        self.reset_server_session_state();
+        // A desktop started against a dev server goes back to it.
+        self.env_server_released = false;
+        self.saved_servers.ensure_local();
+        if let Err(err) = save_saved_servers(&self.saved_servers) {
+            self.last_error = Some(format!("Failed to save server profile: {err}"));
+        }
+        self.show_server_connect = false;
+        self.boot(cx);
+        cx.notify();
+    }
+
+    pub fn select_server_profile(&mut self, profile_id: String, cx: &mut Context<Self>) {
+        let Some(kind) = self
+            .saved_servers
+            .profiles
+            .iter()
+            .find(|p| p.id == profile_id)
+            .map(|p| p.kind)
+        else {
+            return;
+        };
+        self.reset_server_session_state();
+        // Picking a remote server leaves a dev `RUSHDINO_URL` behind; picking Local goes back to
+        // it rather than starting a second server on the same home.
+        self.env_server_released = kind == ServerKind::Remote;
+        self.saved_servers.active_profile_id = Some(profile_id);
+        if let Err(err) = save_saved_servers(&self.saved_servers) {
+            self.last_error = Some(format!("Failed to save server profile: {err}"));
+        }
+        self.show_server_connect = false;
+        self.boot(cx);
+        cx.notify();
+    }
+
+    /// Saves a server that just accepted this desktop (connect code or pairing) and connects.
+    pub fn complete_remote_pairing(
+        &mut self,
+        server_name: String,
+        api_url: String,
+        credential: &Credential,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let mut next = self.saved_servers.clone();
+        let profile = next.upsert_remote(server_name, api_url);
+        self.secret_store
+            .save_secret(&profile.id, &credential.to_stored())
+            .map_err(|err| format!("Failed to store credential in {SECRET_STORE_LABEL}: {err}"))?;
+        save_saved_servers(&next).map_err(|err| format!("Failed to save server profile: {err}"))?;
+
+        self.reset_server_session_state();
+        self.env_server_released = true;
+        self.saved_servers = next;
+        self.show_server_connect = false;
+        self.boot(cx);
+        cx.notify();
+        Ok(())
+    }
+
+    pub fn remove_server_profile(&mut self, profile_id: &str, cx: &mut Context<Self>) {
+        let was_active = self.saved_servers.active_profile_id.as_deref() == Some(profile_id);
+        if !self.saved_servers.remove(profile_id) {
+            return;
+        }
+        let _ = self.secret_store.delete_secret(profile_id);
+        if let Err(err) = save_saved_servers(&self.saved_servers) {
+            self.last_error = Some(format!("Failed to update saved servers: {err}"));
+        }
+        if was_active {
+            self.reset_server_session_state();
+            self.boot(cx);
+        }
+        cx.notify();
+    }
+
+    fn reset_server_session_state(&mut self) {
+        self.stop_feed();
+        if let Some(old) = self.backend.take() {
+            self.runtime.spawn_blocking(move || drop(old));
+        }
+        self.connection_generation = self.connection_generation.wrapping_add(1);
+        self.api = None;
+        self.health = None;
+        self.conversations.clear();
+        self.active_conversation_id = ConversationSelection::DESKTOP_DEFAULT_ID.to_owned();
+        self.active_bot_id = Some("main".to_owned());
+        self.agents.clear();
+        self.spaces = Default::default();
+        self.subscriptions.clear();
+        self.capabilities = None;
+        self.messages = Arc::new(Vec::new());
+        self.has_older_messages = false;
+        self.loading_older_messages = false;
+        self.team_activity.clear();
+        self.team_rooms.clear();
+        self.rooms_version = self.rooms_version.wrapping_add(1);
+        self.direct_bot_messages.clear();
+        self.conversation_state = None;
+        self.live_draft = None;
+        self.messages_version = self.messages_version.wrapping_add(1);
+        self.agents_version = self.agents_version.wrapping_add(1);
+        self.activity_version = self.activity_version.wrapping_add(1);
+        self.direct_messages_version = self.direct_messages_version.wrapping_add(1);
+        self.conv_state_version = self.conv_state_version.wrapping_add(1);
+        self.live_draft_version = self.live_draft_version.wrapping_add(1);
+        self.feed_connected = false;
+        self.feed_error = None;
+        self.last_error = None;
+        self.bot_tasks.clear();
+        self.attention_items.clear();
+        self.work_loaded = false;
+        self.work_error = None;
+        self.board_task_id = None;
+        self.brain = Default::default();
+        self.telegram_status.clear();
+        self.hand_over = None;
+        self.resuming_hand_over = false;
+        self.provider_profiles.clear();
+        self.provider_models.clear();
+        self.failed_provider_models.clear();
+        self.setup_saving = None;
+        self.avatar_saving = None;
+        self.avatar_error = None;
+        self.roster_edit_generation = self.roster_edit_generation.wrapping_add(1);
+        self.setup_catalog_loading = false;
+        self.setup_catalog_loaded_at = None;
+        self.last_feed_metadata_refresh = None;
+        self.pending_metadata_debounce = false;
+    }
+
+    pub fn clear_last_error(&mut self, cx: &mut Context<Self>) {
+        if self.last_error.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    /// The connected server can't chat yet: no subscription or signed-in coding CLI. A fresh
+    /// install starts here, so the chat box gives way to a link to Settings › Providers.
+    pub fn needs_model_provider(&self) -> bool {
+        self.server_status.is_ready()
+            && self
+                .health
+                .as_ref()
+                .is_some_and(|health| health.connection_required == Some(true))
+    }
+
+    /// Reads `/healthz` again, so a sign-in made since connecting shows without a reconnect.
+    pub fn refresh_health(&mut self, cx: &mut Context<Self>) {
+        let Some(api) = self.api.clone() else {
+            return;
+        };
+        let conn_gen = self.connection_generation;
+        self.spawn_tokio(
+            cx,
+            async move { api.health().await },
+            move |state, result, cx| {
+                let Ok(health) = result else {
+                    return;
+                };
+                if state.connection_generation != conn_gen || !state.server_status.is_ready() {
+                    return;
+                }
+                if state.health.as_ref() != Some(&health) {
+                    state.health = Some(health.clone());
+                    state.server_status = ServerStatus::Ready(health);
+                    cx.notify();
+                }
+            },
+        );
+    }
+
+    pub fn navigate(&mut self, section: NavSection, cx: &mut Context<Self>) {
+        if self.active_section != section {
+            // The drawer belongs to the visit: leaving the Board closes it.
+            if self.active_section == NavSection::Board {
+                self.board_task_id = None;
+            }
+            if section == NavSection::Spaces {
+                self.spaces.selected = None;
+                self.spaces.action_error = None;
+            }
+            self.active_section = section;
+            self.persist_dev_state();
+            self.refresh_for_section(section, cx);
+            cx.notify();
+        }
+    }
+
+    fn refresh_for_section(&mut self, section: NavSection, cx: &mut Context<Self>) {
+        match section {
+            NavSection::Chat => {
+                self.refresh_agents(cx);
+                self.refresh_conversations(cx);
+                self.refresh_work(cx);
+                self.refresh_setup_catalog(cx);
+            }
+            NavSection::Board => {
+                self.refresh_work(cx);
+            }
+            NavSection::Spaces => {
+                self.refresh_spaces(cx);
+            }
+            NavSection::Settings => {
+                self.refresh_usage(cx);
+                self.refresh_setup_catalog(cx);
+            }
+            NavSection::Brain | NavSection::Channels => {}
+        }
+    }
+
+    /// Hides or shows the open page's sidebar (⌘\, View › Toggle Sidebar).
+    pub fn toggle_page_sidebar(&mut self, cx: &mut Context<Self>) {
+        if self.page_sidebars.toggle(self.active_section) {
+            cx.notify();
+        }
+    }
+
+    /// Shows the Board with `task_id`'s drawer open (`None` closes it).
+    pub fn open_board_task(&mut self, task_id: Option<String>, cx: &mut Context<Self>) {
+        self.navigate(NavSection::Board, cx);
+        self.board_task_id = task_id;
+        cx.notify();
+    }
+
+    pub fn navigate_settings(&mut self, section: SettingsSectionKind, cx: &mut Context<Self>) {
+        let section_changed = self.active_settings_section != section;
+        self.active_settings_section = section;
+        if self.active_section != NavSection::Settings {
+            self.navigate(NavSection::Settings, cx);
+        } else if section_changed {
+            self.persist_dev_state();
+            cx.notify();
+        }
+    }
+
+    pub fn set_appearance(
+        &mut self,
+        preference: AppearancePreference,
+        window: Option<&mut Window>,
+        cx: &mut Context<Self>,
+    ) {
+        self.appearance = preference;
+        apply_appearance(preference, window, cx);
+        self.persist_dev_state();
+        cx.notify();
+    }
+
+    pub fn set_developer_mode(&mut self, on: bool, cx: &mut Context<Self>) {
+        if self.developer_mode != on {
+            self.developer_mode = on;
+            self.persist_dev_state();
+            cx.notify();
+        }
+    }
+
+    pub fn select_conversation(&mut self, id: impl Into<String>, cx: &mut Context<Self>) {
+        let next = id.into();
+        if self.active_conversation_id == next {
+            return;
+        }
+        self.active_conversation_id = next;
+        self.team_rooms.clear();
+        self.rooms_version = self.rooms_version.wrapping_add(1);
+        self.refresh_team_rooms(cx);
+        self.messages = Arc::new(Vec::new());
+        self.has_older_messages = false;
+        self.loading_older_messages = false;
+        self.conversation_state = None;
+        self.live_draft = None;
+        self.messages_version = self.messages_version.wrapping_add(1);
+        self.conv_state_version = self.conv_state_version.wrapping_add(1);
+        self.live_draft_version = self.live_draft_version.wrapping_add(1);
+        self.last_feed_metadata_refresh = None;
+        self.pending_metadata_debounce = false;
+        self.feed_error = None;
+        self.persist_dev_state();
+        self.start_feed(cx);
+        cx.notify();
+    }
+
+    pub fn load_older_messages(&mut self, cx: &mut Context<Self>) {
+        if self.loading_older_messages || !self.has_older_messages {
+            return;
+        }
+        let Some(feed) = self.feed.clone() else {
+            return;
+        };
+        self.loading_older_messages = true;
+        cx.notify();
+        self.spawn_tokio(
+            cx,
+            async move { feed.load_older().await },
+            |state, result, _| {
+                state.loading_older_messages = false;
+                if let Err(err) = result {
+                    state.last_error = Some(err.message);
+                }
+            },
+        );
+    }
+
+    pub fn select_bot(&mut self, id: Option<String>, cx: &mut Context<Self>) {
+        if self.active_bot_id != id {
+            self.active_bot_id = id.clone();
+            self.persist_dev_state();
+            if let Some(bot_id) = id.filter(|id| id != "main") {
+                self.direct_bot_messages.clear();
+                self.direct_messages_version = self.direct_messages_version.wrapping_add(1);
+                self.refresh_direct_bot_messages(bot_id, cx);
+            } else {
+                self.refresh_team_activity(cx);
+            }
+            self.refresh_telegram(cx);
+            cx.notify();
+        }
+    }
+
+    fn active_peer_bot_id(&self) -> Option<String> {
+        self.active_bot_id
+            .as_deref()
+            .filter(|id| *id != "main")
+            .map(str::to_owned)
+    }
+
+    pub fn refresh_all(&mut self, cx: &mut Context<Self>) {
+        self.refresh_conversations(cx);
+        self.refresh_agents(cx);
+        self.refresh_team_activity(cx);
+        if let Some(bot_id) = self.active_peer_bot_id() {
+            self.refresh_direct_bot_messages(bot_id, cx);
+        }
+        self.refresh_spaces(cx);
+        self.refresh_usage(cx);
+        self.refresh_capabilities(cx);
+        self.refresh_work(cx);
+        self.refresh_telegram(cx);
+        self.refresh_setup_catalog(cx);
+        self.refresh_hand_over(cx);
+    }
+
+    /// Forces a fresh reload of provider profiles and model catalogs (e.g. after saving keys).
+    pub fn force_refresh_setup_catalog(&mut self, cx: &mut Context<Self>) {
+        self.setup_catalog_loaded_at = None;
+        self.refresh_setup_catalog(cx);
+    }
+
+    /// Loads provider profiles and each one's model catalog; failed catalog fetches are
+    /// recorded so the picker shows an error state rather than spinning on "Loading models…".
+    pub fn refresh_setup_catalog(&mut self, cx: &mut Context<Self>) {
+        if self.setup_catalog_loading {
+            return;
+        }
+        if let Some(loaded_at) = self.setup_catalog_loaded_at
+            && loaded_at.elapsed() < SETUP_CATALOG_TTL
+            && !self.provider_profiles.is_empty()
+        {
+            return;
+        }
+        let Some(api) = self.api.clone() else {
+            return;
+        };
+        let conn_gen = self.connection_generation;
+        self.setup_catalog_loading = true;
+        self.spawn_tokio(
+            cx,
+            async move {
+                let profiles = api.list_profiles().await?;
+                let results = futures::future::join_all(profiles.iter().map(|profile| {
+                    let api = Arc::clone(&api);
+                    let id = profile.id.clone();
+                    async move {
+                        let res = api.list_provider_models(&id).await;
+                        (id, res)
+                    }
+                }))
+                .await;
+                let mut models = HashMap::new();
+                let mut failed = HashSet::new();
+                for (id, res) in results {
+                    match res {
+                        Ok(list) => {
+                            models.insert(id, list);
+                        }
+                        Err(_) => {
+                            failed.insert(id);
+                        }
+                    }
+                }
+                Ok::<_, crate::client::ApiError>((profiles, models, failed))
+            },
+            move |state, result, _| {
+                if state.connection_generation != conn_gen {
+                    return;
+                }
+                state.setup_catalog_loading = false;
+                if let Ok((profiles, models, failed)) = result {
+                    state.provider_profiles = profiles;
+                    state.provider_models = models;
+                    state.failed_provider_models = failed;
+                    state.setup_catalog_loaded_at = Some(std::time::Instant::now());
+                }
+            },
+        );
+    }
+
+    /// Saves a bot's model or effort (inspector Setup), then reloads the bots.
+    pub fn update_bot_setup(&mut self, patch: AgentSetupPatch, cx: &mut Context<Self>) {
+        let Some(api) = self.api.clone() else {
+            return;
+        };
+        if self.setup_saving.is_some() {
+            return;
+        }
+        self.setup_saving = Some(patch.name.clone());
+        if let Some(agent) = self.agents.iter_mut().find(|a| a.id == patch.name) {
+            patch.apply_to(agent);
+            self.agents_version = self.agents_version.wrapping_add(1);
+        }
+        cx.notify();
+        self.spawn_tokio(
+            cx,
+            async move { api.update_agent_setup(&patch).await },
+            |state, result, cx| {
+                state.setup_saving = None;
+                if let Err(err) = result {
+                    state.last_error = Some(err.message);
+                }
+                state.refresh_agents(cx);
+            },
+        );
+    }
+
+    /// Apply the confirmed name immediately and discard roster reads issued before the rename.
+    pub(crate) fn apply_main_name(&mut self, updated: AgentSummary, cx: &mut Context<Self>) {
+        self.roster_edit_generation = self.roster_edit_generation.wrapping_add(1);
+        if let Some(main) = self.agents.iter_mut().find(|a| a.id == "main") {
+            main.name = updated.name;
+        } else {
+            self.agents.insert(0, updated);
+        }
+        self.agents_version = self.agents_version.wrapping_add(1);
+        self.refresh_agents(cx);
+        cx.notify();
+    }
+
+    /// Persists one full avatar specification, keeping the target stable across selection changes.
+    pub fn update_bot_avatar(
+        &mut self,
+        bot_id: String,
+        avatar: serde_json::Value,
+        cx: &mut Context<Self>,
+    ) {
+        if self.avatar_saving.is_some() {
+            return;
+        }
+        let Some(api) = self.api.clone() else {
+            self.avatar_error = Some((bot_id, "Not connected to a server".to_owned()));
+            cx.notify();
+            return;
+        };
+        self.avatar_saving = Some(bot_id.clone());
+        self.avatar_error = None;
+        self.roster_edit_generation = self.roster_edit_generation.wrapping_add(1);
+        let conn_gen = self.connection_generation;
+        cx.notify();
+        let target = bot_id.clone();
+        self.spawn_tokio(
+            cx,
+            async move { api.update_agent_avatar(&bot_id, &avatar).await },
+            move |state, result, cx| {
+                if state.connection_generation != conn_gen {
+                    return;
+                }
+                state.avatar_saving = None;
+                state.roster_edit_generation = state.roster_edit_generation.wrapping_add(1);
+                match result {
+                    Ok(updated) if updated.id == target => {
+                        if let Some(agent) =
+                            state.agents.iter_mut().find(|agent| agent.id == target)
+                        {
+                            agent.avatar = updated.avatar;
+                            state.agents_version = state.agents_version.wrapping_add(1);
+                        }
+                    }
+                    Ok(_) => {
+                        state.avatar_error =
+                            Some((target, "Server returned a different bot".to_owned()));
+                    }
+                    Err(err) => state.avatar_error = Some((target, err.message)),
+                }
+                state.refresh_agents(cx);
+            },
+        );
+    }
+
+    /// Loads board tasks and attention items for the inspector's Work list.
+    pub fn refresh_work(&mut self, cx: &mut Context<Self>) {
+        let Some(api) = self.api.clone() else {
+            return;
+        };
+        self.spawn_tokio(
+            cx,
+            async move {
+                let (tasks_res, attention_res) =
+                    tokio::join!(api.list_tasks(), api.get_attention());
+                let tasks = tasks_res?;
+                // Attention only feeds Dino's list; a missing route leaves it empty.
+                let attention = attention_res.map(|a| a.items).unwrap_or_default();
+                Ok::<_, crate::client::ApiError>((tasks.items, attention))
+            },
+            |state, result, _| {
+                state.work_loaded = true;
+                match result {
+                    Ok((tasks, attention)) => {
+                        state.bot_tasks = tasks;
+                        state.attention_items = attention;
+                        state.work_error = None;
+                        // The drawer closes once its task is gone from the board.
+                        if board_open_task(&state.bot_tasks, state.board_task_id.as_deref())
+                            .is_none()
+                        {
+                            state.board_task_id = None;
+                        }
+                    }
+                    Err(err) => state.work_error = Some(err.message),
+                }
+            },
+        );
+    }
+
+    /// Loads the active bot's Telegram status; a failure keeps the last known one.
+    pub fn refresh_telegram(&mut self, cx: &mut Context<Self>) {
+        let Some(api) = self.api.clone() else {
+            return;
+        };
+        let bot_id = self
+            .active_bot_id
+            .clone()
+            .unwrap_or_else(|| "main".to_owned());
+        self.spawn_tokio(
+            cx,
+            {
+                let bot_id = bot_id.clone();
+                async move { api.get_agent_telegram(&bot_id).await }
+            },
+            // One failed read keeps the last known status instead of falling back to "Connect".
+            move |state, result, _| {
+                if let Ok(status) = result {
+                    state.telegram_status.insert(bot_id, status);
+                }
+            },
+        );
+    }
+
+    /// Re-polls the inspector data every [`INSPECTOR_REFRESH`] while the server is ready.
+    fn start_inspector_refresh(&mut self, cx: &mut Context<Self>) {
+        if std::mem::replace(&mut self.inspector_refresh_started, true) {
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(INSPECTOR_REFRESH).await;
+                let alive = this.update(cx, |state, cx| {
+                    if state.server_status.is_ready() && state.active_section == NavSection::Chat {
+                        state.refresh_agents(cx);
+                        state.refresh_work(cx);
+                        state.refresh_telegram(cx);
+                        state.refresh_team_activity(cx);
+                        if let Some(bot_id) = state.active_peer_bot_id() {
+                            state.refresh_direct_bot_messages(bot_id, cx);
+                        }
+                    }
+                });
+                if alive.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// Re-polls board tasks every [`BOARD_REFRESH`] while the Board is the open page, the open
+    /// Space's tree, results and presence while Spaces is, presence for open file windows, and
+    /// the server's health while it still needs a model provider.
+    fn start_board_refresh(&mut self, cx: &mut Context<Self>) {
+        if std::mem::replace(&mut self.board_refresh_started, true) {
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(BOARD_REFRESH).await;
+                let alive = this.update(cx, |state, cx| {
+                    if state.server_status.is_ready() && state.active_section == NavSection::Board {
+                        state.refresh_work(cx);
+                    }
+                    if state.server_status.is_ready() && state.active_section == NavSection::Spaces
+                    {
+                        state.refresh_space_activity(cx);
+                        // Files bots made or renamed show without leaving the page.
+                        if let Some(id) = state.spaces.selected_space().map(|s| s.id.clone()) {
+                            state.load_space_tree(&id, cx);
+                        }
+                    }
+                    if state.server_status.is_ready() {
+                        // Open file windows show who is in their file from any page.
+                        state.refresh_window_presence(cx);
+                    }
+                    if state.needs_model_provider() {
+                        // The chat box comes back once a sign-in lets the server chat.
+                        state.refresh_health(cx);
+                    }
+                });
+                if alive.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// Reloads the team rooms of the open chat; the chat shows each as a card.
+    pub fn refresh_team_rooms(&mut self, cx: &mut Context<Self>) {
+        let Some(api) = self.api.clone() else {
+            return;
+        };
+        let conversation_id = self.active_conversation_id.clone();
+        let target = conversation_id.clone();
+        self.spawn_tokio(
+            cx,
+            async move { api.list_team_rooms(&conversation_id).await },
+            move |state, result, _| {
+                if state.active_conversation_id != target {
+                    return;
+                }
+                if let Ok(page) = result
+                    && state.team_rooms != page.items
+                {
+                    state.team_rooms = page.items;
+                    state.rooms_version = state.rooms_version.wrapping_add(1);
+                }
+            },
+        );
+    }
+
+    pub fn refresh_team_activity(&mut self, cx: &mut Context<Self>) {
+        self.refresh_team_rooms(cx);
+        let Some(api) = self.api.clone() else {
+            return;
+        };
+        self.spawn_tokio(
+            cx,
+            async move { api.list_team_activity(None, None, 100).await },
+            |state, result, _| {
+                if let Ok(page) = result
+                    && state.team_activity != page.items
+                {
+                    state.team_activity = page.items;
+                    state.activity_version = state.activity_version.wrapping_add(1);
+                }
+            },
+        );
+    }
+
+    pub fn refresh_direct_bot_messages(&mut self, agent_id: String, cx: &mut Context<Self>) {
+        let Some(api) = self.api.clone() else {
+            return;
+        };
+        let target_id = agent_id.clone();
+        self.spawn_tokio(
+            cx,
+            async move { api.list_team_activity(Some(&agent_id), None, 50).await },
+            move |state, result, _| {
+                if state.active_bot_id.as_deref() != Some(target_id.as_str()) {
+                    return;
+                }
+                if let Ok(mut page) = result {
+                    page.items.sort_by(|a, b| a.created_at.cmp(&b.created_at));
+                    if state.direct_bot_messages != page.items {
+                        state.direct_bot_messages = page.items;
+                        state.direct_messages_version =
+                            state.direct_messages_version.wrapping_add(1);
+                    }
+                }
+            },
+        );
+    }
+
+    pub fn refresh_capabilities(&mut self, cx: &mut Context<Self>) {
+        let Some(api) = self.api.clone() else {
+            return;
+        };
+        self.spawn_tokio(
+            cx,
+            async move { api.get_capabilities().await },
+            |state, result, _| {
+                if let Ok(caps) = result {
+                    state.capabilities = Some(caps);
+                }
+            },
+        );
+    }
+
+    pub fn refresh_conversations(&mut self, cx: &mut Context<Self>) {
+        let Some(api) = self.api.clone() else {
+            return;
+        };
+        self.spawn_tokio(
+            cx,
+            async move { api.list_conversations().await },
+            |state, result, cx| match result {
+                Ok(mut resp) => {
+                    // Paired DMs are answered on Telegram. Home owns its own composer and feed.
+                    resp.items
+                        .retain(|c| !matches!(c.source.as_str(), "telegram_dm" | "desktop_peer"));
+                    let resolved = ConversationSelection::resolve(
+                        Some(&state.active_conversation_id),
+                        &resp.items,
+                    );
+                    let changed = resolved != state.active_conversation_id;
+                    state.conversations = resp.items;
+                    if changed {
+                        state.active_conversation_id = resolved;
+                        state.start_feed(cx);
+                    }
+                }
+                Err(err) => {
+                    if state.conversations.is_empty() {
+                        state.last_error = Some(err.message);
+                    }
+                }
+            },
+        );
+    }
+
+    pub fn refresh_agents(&mut self, cx: &mut Context<Self>) {
+        let Some(api) = self.api.clone() else {
+            return;
+        };
+        let conn_gen = self.connection_generation;
+        let edit_generation = self.roster_edit_generation;
+        self.spawn_tokio(
+            cx,
+            async move {
+                let (agents_res, main_res) = tokio::join!(api.list_agents(), api.get_main_agent());
+                let mut agents = agents_res?.items;
+                // `/api/agents` lists the peer bots; Dino comes from `/api/agents/main`
+                // (web `agentsApi.getMain`), and views find it by id `main` here.
+                if !agents.iter().any(|a| a.id == "main")
+                    && let Ok(main) = main_res
+                {
+                    agents.insert(0, main);
+                }
+                sort_agents_list(&mut agents);
+                Ok::<_, crate::client::ApiError>(agents)
+            },
+            move |state, result, _| {
+                if state.connection_generation != conn_gen
+                    || state.roster_edit_generation != edit_generation
+                {
+                    return;
+                }
+                match result {
+                    Ok(agents) => {
+                        if state.agents != agents {
+                            state.agents = agents;
+                            state.agents_version = state.agents_version.wrapping_add(1);
+                        }
+                    }
+                    Err(err) => {
+                        if state.agents.is_empty() {
+                            state.last_error = Some(err.message);
+                        }
+                    }
+                }
+            },
+        );
+    }
+
+    pub fn refresh_usage(&mut self, cx: &mut Context<Self>) {
+        let Some(api) = self.api.clone() else {
+            return;
+        };
+        self.spawn_tokio(
+            cx,
+            async move { api.get_provider_usage().await },
+            |state, result, _| match result {
+                Ok(usage) => state.subscriptions = usage,
+                Err(err) => {
+                    eprintln!("warning: failed to refresh subscription usage: {err}");
+                    if err.status_code != Some(404) && state.last_error.is_none() {
+                        state.last_error = Some(err.message);
+                    }
+                }
+            },
+        );
+    }
+
+    pub fn send_message(&mut self, text: impl Into<String>, cx: &mut Context<Self>) {
+        let Some(api) = self.api.clone() else {
+            return;
+        };
+        let message = text.into();
+        if message.trim().is_empty() {
+            return;
+        }
+        if let Some(bot_id) = self.active_peer_bot_id() {
+            let target_bot = bot_id.clone();
+            self.spawn_tokio(
+                cx,
+                async move { api.assign_agent_work(&bot_id, &message).await },
+                move |state, result, cx| match result {
+                    Ok(_) => {
+                        state.refresh_direct_bot_messages(target_bot, cx);
+                        state.refresh_team_activity(cx);
+                        state.refresh_agents(cx);
+                    }
+                    Err(err) => {
+                        state.last_error = Some(err.message);
+                    }
+                },
+            );
+            return;
+        }
+        let conversation_id = self.active_conversation_id.clone();
+        let steering = self
+            .conversation_state
+            .as_ref()
+            .and_then(|s| s.active_run.as_ref())
+            .filter(|r| r.is_active())
+            .map(|r| ChatSteering::new(&r.id));
+        let feed = self.feed.clone();
+
+        self.spawn_tokio(
+            cx,
+            async move {
+                let run = api
+                    .submit_chat(&message, &conversation_id, steering.as_ref())
+                    .await?;
+                if let Some(feed) = feed {
+                    feed.observe_admission(&run).await;
+                    feed.refresh().await;
+                }
+                Ok::<_, crate::client::ApiError>(run)
+            },
+            |state, result, cx| {
+                if let Err(err) = result {
+                    // No model to run on: the connect panel in place of the chat box says so,
+                    // not an error card.
+                    if err.code.as_deref() == Some("provider_error") {
+                        state.refresh_health(cx);
+                        if state.needs_model_provider() {
+                            return;
+                        }
+                    }
+                    state.last_error = Some(err.message);
+                }
+            },
+        );
+    }
+
+    pub fn resolve_input_request(
+        &mut self,
+        request_id: String,
+        values: Option<Value>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(api) = self.api.clone() else {
+            return;
+        };
+        let feed = self.feed.clone();
+        self.spawn_tokio(
+            cx,
+            async move {
+                let res = api.answer_chat_input(&request_id, values).await?;
+                if let Some(feed) = feed {
+                    feed.refresh().await;
+                }
+                Ok::<_, crate::client::ApiError>(res)
+            },
+            |state, result, _| {
+                if let Err(err) = result {
+                    state.last_error = Some(err.message);
+                }
+            },
+        );
+    }
+
+    pub fn open_external_url(&mut self, url: &str) {
+        if let Err(err) = open::that(url) {
+            self.last_error = Some(format!("Failed to open URL: {err}"));
+        }
+    }
+
+    pub fn shutdown(&mut self) {
+        if let Some(session) = self.composer_session.take() {
+            crate::client::staging::finish_before_quit();
+            if let Err(err) = session.end_session() {
+                log::warn!("Could not clean up unused draft files: {err}");
+            }
+        }
+        self.stop_feed();
+        dev_state::flush();
+        if let Some(mut child) = self.backend.take() {
+            child.stop();
+        }
+        if self.server_status.is_ready() {
+            self.server_status = ServerStatus::Stopped;
+        }
+    }
+
+    fn stop_feed(&mut self) {
+        if let Some(feed) = self.feed.take() {
+            let rt = Arc::clone(&self.runtime);
+            rt.spawn(async move {
+                feed.stop().await;
+            });
+        }
+    }
+
+    fn refresh_feed_metadata(&mut self, cx: &mut Context<Self>) {
+        self.refresh_agents(cx);
+        self.refresh_work(cx);
+        self.refresh_conversations(cx);
+        self.refresh_team_activity(cx);
+        if let Some(bot_id) = self.active_peer_bot_id() {
+            self.refresh_direct_bot_messages(bot_id, cx);
+        }
+    }
+
+    fn start_feed(&mut self, cx: &mut Context<Self>) {
+        self.stop_feed();
+        let Some(api) = self.api.clone() else {
+            return;
+        };
+        self.feed_generation = self.feed_generation.wrapping_add(1);
+        let feed_gen = self.feed_generation;
+        self.pending_metadata_debounce = false;
+
+        let (feed, mut rx) =
+            ConversationFeed::start(&self.runtime, api, self.active_conversation_id.clone());
+        let feed_for_refresh = Arc::clone(&feed);
+        self.runtime.spawn(async move {
+            feed_for_refresh.refresh().await;
+        });
+        self.feed = Some(feed);
+
+        cx.spawn(async move |this, cx| {
+            while let Some(snapshot) = rx.recv().await {
+                let updated = this.update(cx, |state, cx| {
+                    let outcome = state.apply_feed_snapshot_outcome(snapshot);
+                    match outcome.refresh {
+                        SnapshotMetadataRefresh::Immediate => {
+                            state.pending_metadata_debounce = false;
+                            state.last_feed_metadata_refresh = Some(std::time::Instant::now());
+                            state.refresh_feed_metadata(cx);
+                        }
+                        SnapshotMetadataRefresh::Debounced => {
+                            let elapsed_ready = state
+                                .last_feed_metadata_refresh
+                                .is_none_or(|t| t.elapsed() >= FEED_METADATA_COOLDOWN);
+                            if elapsed_ready {
+                                state.pending_metadata_debounce = false;
+                                state.last_feed_metadata_refresh = Some(std::time::Instant::now());
+                                state.refresh_feed_metadata(cx);
+                            } else if !state.pending_metadata_debounce {
+                                state.pending_metadata_debounce = true;
+                                let wait_for = state
+                                    .last_feed_metadata_refresh
+                                    .map(|t| FEED_METADATA_COOLDOWN.saturating_sub(t.elapsed()))
+                                    .unwrap_or(FEED_METADATA_COOLDOWN);
+                                cx.spawn(async move |this, cx| {
+                                    cx.background_executor().timer(wait_for).await;
+                                    let _ = this.update(cx, |state, cx| {
+                                        if state.feed_generation == feed_gen
+                                            && state.pending_metadata_debounce
+                                        {
+                                            state.pending_metadata_debounce = false;
+                                            state.last_feed_metadata_refresh =
+                                                Some(std::time::Instant::now());
+                                            state.refresh_feed_metadata(cx);
+                                        }
+                                    });
+                                })
+                                .detach();
+                            }
+                        }
+                        SnapshotMetadataRefresh::None => {}
+                    }
+                    if outcome.notify {
+                        cx.notify();
+                    }
+                });
+                if updated.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn apply_feed_snapshot_outcome(&mut self, snapshot: FeedSnapshot) -> FeedApplyOutcome {
+        if snapshot.conversation_id != self.active_conversation_id {
+            return FeedApplyOutcome {
+                refresh: SnapshotMetadataRefresh::None,
+                notify: false,
+            };
+        }
+        let prev_len = self.messages.len();
+        let messages_changed = !Arc::ptr_eq(&self.messages, &snapshot.messages)
+            && !(self.messages.is_empty() && snapshot.messages.is_empty());
+        let prev_run_active = self
+            .conversation_state
+            .as_ref()
+            .and_then(|s| s.active_run.as_ref())
+            .is_some_and(ConversationRun::is_active);
+        let prev_run = self
+            .conversation_state
+            .as_ref()
+            .and_then(|s| s.active_run.as_ref())
+            .map(|r| (r.id.clone(), r.state.clone()));
+
+        if messages_changed {
+            self.messages = snapshot.messages;
+            self.messages_version = self.messages_version.wrapping_add(1);
+        }
+
+        let older_changed = self.has_older_messages != snapshot.has_older
+            || self.loading_older_messages != snapshot.loading_older;
+        self.has_older_messages = snapshot.has_older;
+        self.loading_older_messages = snapshot.loading_older;
+
+        let state_changed = if snapshot.state.is_some() && self.conversation_state != snapshot.state
+        {
+            self.conversation_state = snapshot.state;
+            self.conv_state_version = self.conv_state_version.wrapping_add(1);
+            true
+        } else {
+            false
+        };
+
+        let live_draft_changed = self.live_draft != snapshot.live_draft;
+        if live_draft_changed {
+            self.live_draft = snapshot.live_draft;
+            self.live_draft_version = self.live_draft_version.wrapping_add(1);
+        }
+
+        let connected_changed = self.feed_connected != snapshot.connected;
+        self.feed_connected = snapshot.connected;
+        let error_changed = self.feed_error != snapshot.error;
+        self.feed_error = snapshot.error;
+        let failed_changed = if let Some(failed) = snapshot.failed_runs.into_iter().last() {
+            self.last_error = failed
+                .error
+                .or_else(|| Some(format!("Run {} failed", failed.id)));
+            true
+        } else {
+            false
+        };
+
+        let next_run_active = self
+            .conversation_state
+            .as_ref()
+            .and_then(|s| s.active_run.as_ref())
+            .is_some_and(ConversationRun::is_active);
+        let next_run = self
+            .conversation_state
+            .as_ref()
+            .and_then(|s| s.active_run.as_ref())
+            .map(|r| (r.id.clone(), r.state.clone()));
+        let len_or_ptr_changed = messages_changed || self.messages.len() != prev_len;
+        let run_changed = prev_run != next_run;
+
+        FeedApplyOutcome {
+            refresh: classify_snapshot_metadata_refresh(
+                prev_run_active,
+                next_run_active,
+                len_or_ptr_changed,
+                run_changed,
+            ),
+            notify: len_or_ptr_changed
+                || state_changed
+                || live_draft_changed
+                || connected_changed
+                || error_changed
+                || failed_changed
+                || older_changed,
+        }
+    }
+
+    #[cfg_attr(not(test), allow(dead_code))]
+    fn apply_feed_snapshot(&mut self, snapshot: FeedSnapshot) -> bool {
+        self.apply_feed_snapshot_outcome(snapshot).refresh != SnapshotMetadataRefresh::None
+    }
+}
+
+struct FeedApplyOutcome {
+    refresh: SnapshotMetadataRefresh,
+    notify: bool,
+}
+
+/// A remote profile saved before device keys still holds the operator secret. One request signed
+/// with it registers a key of this desktop's own, and the secret store then keeps only that key.
+/// If the store refuses it, the new key is revoked again so no unused device stays listed.
+async fn move_to_device_key(
+    base_url: &str,
+    operator: &Credential,
+    profile_id: String,
+    store: Arc<dyn SecretStore>,
+) -> Result<Credential, String> {
+    let device_name = tokio::task::spawn_blocking(pairing::default_device_name)
+        .await
+        .map_err(|err| err.to_string())?;
+    let device = pairing::register_device_key(base_url, operator, &device_name).await?;
+    let stored = device.to_stored();
+    let saved = tokio::task::spawn_blocking(move || store.save_secret(&profile_id, &stored))
+        .await
+        .map_err(|err| err.to_string())?;
+    if let Err(err) = saved {
+        if let Credential::Device { device_id, .. } = &device {
+            let api = ApiClient::with_credential(base_url, operator.clone());
+            let path = format!("/api/devices/{}/revoke", ApiClient::path_segment(device_id));
+            let _ = api
+                .post_json::<serde_json::Value>(&path, Some(&serde_json::json!({})))
+                .await;
+        }
+        return Err(format!(
+            "{SECRET_STORE_LABEL} did not take the new key: {err:#}"
+        ));
+    }
+    Ok(device)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::models::{ChatRole, ConversationRun};
+
+    fn test_message(id: &str, role: ChatRole, content: &str) -> ChatMessage {
+        ChatMessage {
+            id: id.to_owned(),
+            role,
+            content: content.to_owned(),
+            tool_calls: None,
+            rich_content: None,
+            thinking: None,
+            created_at: None,
+            trace_id: None,
+        }
+    }
+
+    fn test_run(id: &str, state: &str) -> ConversationRun {
+        ConversationRun {
+            id: id.to_owned(),
+            state: state.to_owned(),
+            error: None,
+            title: None,
+            active_tool: None,
+            provider: None,
+            model: None,
+            conversation_id: None,
+            abort_requested: None,
+            trace_id: None,
+            plan: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn feed_snapshot_marks_refresh_on_new_message_or_run_transition_only() {
+        let mut state = AppState::new_idle();
+        let conv_id = state.active_conversation_id.clone();
+
+        let initial = FeedSnapshot {
+            conversation_id: conv_id.clone(),
+            messages: Arc::new(vec![test_message("m1", ChatRole::User, "rename bots")]),
+            state: Some(ConversationState {
+                active_run: Some(test_run("r1", "running")),
+                pending_input_requests: Vec::new(),
+                latest_metrics: None,
+                epoch_id: None,
+            }),
+            live_draft: None,
+            has_older: false,
+            loading_older: false,
+            connected: true,
+            error: None,
+            failed_runs: Vec::new(),
+        };
+        assert!(state.apply_feed_snapshot(initial.clone()));
+        assert!(!state.apply_feed_snapshot(initial));
+
+        let completed = FeedSnapshot {
+            conversation_id: conv_id,
+            messages: Arc::new(vec![
+                test_message("m1", ChatRole::User, "rename bots"),
+                test_message("m2", ChatRole::Assistant, "done"),
+            ]),
+            state: Some(ConversationState {
+                active_run: Some(test_run("r1", "completed")),
+                pending_input_requests: Vec::new(),
+                latest_metrics: None,
+                epoch_id: None,
+            }),
+            live_draft: None,
+            has_older: false,
+            loading_older: false,
+            connected: true,
+            error: None,
+            failed_runs: Vec::new(),
+        };
+        assert!(state.apply_feed_snapshot(completed.clone()));
+        assert!(!state.apply_feed_snapshot(completed.clone()));
+
+        // Run-only transition with the same message count triggers refresh.
+        let next_run = FeedSnapshot {
+            conversation_id: completed.conversation_id.clone(),
+            messages: completed.messages.clone(),
+            state: Some(ConversationState {
+                active_run: Some(test_run("r2", "running")),
+                pending_input_requests: Vec::new(),
+                latest_metrics: None,
+                epoch_id: None,
+            }),
+            live_draft: None,
+            has_older: false,
+            loading_older: false,
+            connected: true,
+            error: None,
+            failed_runs: Vec::new(),
+        };
+        assert!(state.apply_feed_snapshot(next_run));
+
+        // Snapshot for a different conversation is ignored without overwriting messages.
+        let other_conv = FeedSnapshot {
+            conversation_id: "other-conv".to_owned(),
+            messages: Arc::new(Vec::new()),
+            state: None,
+            live_draft: None,
+            has_older: false,
+            loading_older: false,
+            connected: true,
+            error: None,
+            failed_runs: Vec::new(),
+        };
+        assert!(!state.apply_feed_snapshot(other_conv));
+        assert_eq!(state.messages.len(), 2);
+    }
+
+    #[test]
+    fn classify_snapshot_metadata_refresh_distinguishes_terminal_and_mid_turn() {
+        // Mid-turn message delta -> debounced.
+        assert_eq!(
+            classify_snapshot_metadata_refresh(true, true, true, false),
+            SnapshotMetadataRefresh::Debounced
+        );
+        // Active run transitioned to terminal/None -> immediate!
+        assert_eq!(
+            classify_snapshot_metadata_refresh(true, false, false, true),
+            SnapshotMetadataRefresh::Immediate
+        );
+        assert_eq!(
+            classify_snapshot_metadata_refresh(true, false, true, true),
+            SnapshotMetadataRefresh::Immediate
+        );
+        // No change -> none.
+        assert_eq!(
+            classify_snapshot_metadata_refresh(false, false, false, false),
+            SnapshotMetadataRefresh::None
+        );
+    }
+
+    #[test]
+    fn sort_agents_list_places_main_first_and_sorts_peers_case_insensitively() {
+        let agent = |id: &str, name: &str| AgentSummary {
+            id: id.to_owned(),
+            name: name.to_owned(),
+            emoji: String::new(),
+            workspace: String::new(),
+            description: String::new(),
+            system_prompt: String::new(),
+            rules: None,
+            inbox_enabled: false,
+            data_capable: false,
+            claim_tags: None,
+            temperament: None,
+            color: None,
+            avatar: None,
+            team_role: None,
+            reports_to: None,
+            autopull_paused: false,
+            model_tier: None,
+            profile_id: None,
+            model: None,
+            effort: None,
+            resolved_model: None,
+            model_source: None,
+            mood: Default::default(),
+            active_task: None,
+            current_step: None,
+            pending_inbox_count: 0,
+            pending_approval_count: 0,
+            last_completed_at: None,
+            last_outcome_at: None,
+        };
+        let mut list = vec![
+            agent("z", "zeta"),
+            agent("b", "Alpha"),
+            agent("main", "Dino"),
+            agent("a", "alpha"),
+        ];
+        sort_agents_list(&mut list);
+        let ids: Vec<&str> = list.iter().map(|a| a.id.as_str()).collect();
+        assert_eq!(ids, vec!["main", "a", "b", "z"]);
+    }
+
+    #[test]
+    fn active_peer_bot_id_skips_main_and_none() {
+        let mut state = AppState::new_idle();
+        assert_eq!(state.active_peer_bot_id(), None);
+
+        state.active_bot_id = None;
+        assert_eq!(state.active_peer_bot_id(), None);
+
+        state.active_bot_id = Some("main".to_owned());
+        assert_eq!(state.active_peer_bot_id(), None);
+
+        state.active_bot_id = Some("researcher".to_owned());
+        assert_eq!(state.active_peer_bot_id().as_deref(), Some("researcher"));
+    }
+
+    #[test]
+    fn live_draft_updates_version_without_triggering_metadata_refresh() {
+        let mut state = AppState::new_idle();
+        let conv_id = state.active_conversation_id.clone();
+
+        let stream_snap = FeedSnapshot {
+            conversation_id: conv_id.clone(),
+            messages: state.messages.clone(),
+            state: None,
+            live_draft: Some(LiveStreamDraft {
+                run_id: "r1".to_owned(),
+                text: "streaming...".to_owned(),
+                thinking: String::new(),
+            }),
+            has_older: false,
+            loading_older: false,
+            connected: true,
+            error: None,
+            failed_runs: Vec::new(),
+        };
+        let outcome = state.apply_feed_snapshot_outcome(stream_snap);
+        assert!(outcome.notify);
+        assert_eq!(outcome.refresh, SnapshotMetadataRefresh::None);
+        assert_eq!(state.live_draft_version, 1);
+        assert_eq!(
+            state.live_draft.as_ref().map(|d| d.text.as_str()),
+            Some("streaming...")
+        );
+
+        let cleared_snap = FeedSnapshot {
+            conversation_id: conv_id,
+            messages: Arc::new(vec![test_message(
+                "m1",
+                ChatRole::Assistant,
+                "streaming... done",
+            )]),
+            state: None,
+            live_draft: None,
+            has_older: false,
+            loading_older: false,
+            connected: true,
+            error: None,
+            failed_runs: Vec::new(),
+        };
+        let outcome2 = state.apply_feed_snapshot_outcome(cleared_snap);
+        assert!(outcome2.notify);
+        assert_eq!(state.live_draft_version, 2);
+        assert!(state.live_draft.is_none());
+    }
+}

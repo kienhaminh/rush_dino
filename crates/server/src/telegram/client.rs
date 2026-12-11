@@ -1,327 +1,601 @@
 use std::time::Duration;
 
-use serde::{de::DeserializeOwned, Deserialize, Serialize};
+use serde::Deserialize;
 
-#[derive(Clone)]
-pub(super) struct TelegramClient {
-    client: reqwest::Client,
-    base_url: String,
-    token: String,
-}
+use rushdino_common::{AppError, Result};
 
-#[derive(Debug, Clone)]
-pub(super) struct BotIdentity {
-    pub id: i64,
-    pub username: Option<String>,
-}
+use crate::channels::DeliveryError;
 
-#[derive(Debug, Clone)]
-pub(super) struct ApiFailure {
-    pub category: &'static str,
-    pub retry_after_secs: Option<u64>,
-}
+use super::TelegramManager;
+
+pub(super) const TELEGRAM_API_DEFAULT_BASE: &str = "https://api.telegram.org";
+pub(crate) const TELEGRAM_MAX_MESSAGE_CHARS: usize = 4000;
 
 #[derive(Debug, Deserialize)]
-pub(super) struct TelegramUpdate {
-    pub update_id: i64,
-    pub message: Option<TelegramMessage>,
-}
-
-#[derive(Debug, Deserialize)]
-pub(super) struct TelegramMessage {
-    pub message_id: i64,
-    pub date: Option<i64>,
-    pub from: Option<TelegramUser>,
-    pub sender_chat: Option<TelegramChat>,
-    pub chat: TelegramChat,
-    pub text: Option<String>,
-    pub message_thread_id: Option<i64>,
+struct TelegramResponseParameters {
     #[serde(default)]
-    pub entities: Vec<TelegramMessageEntity>,
-    pub reply_to_message: Option<Box<TelegramMessage>>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub(super) struct TelegramUser {
-    pub id: i64,
-    #[serde(default)]
-    pub is_bot: bool,
-    pub first_name: Option<String>,
-    pub last_name: Option<String>,
-    pub username: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub(super) struct TelegramChat {
-    pub id: i64,
-    #[serde(rename = "type")]
-    pub kind: String,
-    pub title: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub(super) struct TelegramMessageEntity {
-    #[serde(rename = "type")]
-    pub kind: String,
-    pub offset: u32,
-    pub length: u32,
-    pub user: Option<TelegramUser>,
-}
-
-#[derive(Serialize)]
-struct ReplyParameters {
-    message_id: i64,
-    allow_sending_without_reply: bool,
-}
-
-#[derive(Debug, Deserialize)]
-struct ApiEnvelope<T> {
-    ok: bool,
-    result: Option<T>,
-    error_code: Option<u16>,
-    parameters: Option<ApiParameters>,
-}
-
-#[derive(Debug, Deserialize)]
-struct ApiParameters {
     retry_after: Option<u64>,
 }
 
-#[derive(Serialize)]
-struct GetUpdatesRequest<'a> {
-    offset: i64,
-    timeout: u8,
-    allowed_updates: [&'a str; 1],
+#[derive(Debug, Deserialize)]
+struct TelegramApiResponse<T> {
+    ok: bool,
+    result: Option<T>,
+    error_code: Option<i64>,
+    #[serde(default)]
+    parameters: Option<TelegramResponseParameters>,
+    #[serde(default)]
+    description: Option<String>,
 }
 
-#[derive(Serialize)]
-struct SendMessageRequest<'a> {
-    chat_id: i64,
-    text: &'a str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    message_thread_id: Option<i64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    reply_parameters: Option<ReplyParameters>,
+#[derive(Debug, Clone, Deserialize)]
+pub(crate) struct TelegramBotIdentity {
+    #[serde(default)]
+    pub id: Option<i64>,
+    pub username: Option<String>,
+    pub first_name: String,
 }
 
-#[derive(Serialize)]
-struct ChatActionRequest {
-    chat_id: i64,
-    action: &'static str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    message_thread_id: Option<i64>,
+#[derive(Debug, Clone, Deserialize)]
+pub struct TelegramUpdate {
+    pub update_id: i64,
+    pub message: Option<TelegramMessage>,
+    #[serde(default)]
+    pub callback_query: Option<TelegramCallbackQuery>,
+    #[serde(default)]
+    pub my_chat_member: Option<TelegramChatMemberUpdated>,
 }
 
-impl TelegramClient {
-    pub fn new(base_url: &str, token: &str) -> std::result::Result<Self, ApiFailure> {
-        let client = reqwest::Client::builder()
-            .redirect(reqwest::redirect::Policy::none())
-            .build()
-            .map_err(|_| ApiFailure {
-                category: "telegram_client_unavailable",
-                retry_after_secs: None,
-            })?;
-        Ok(Self {
-            client,
-            base_url: base_url.trim_end_matches('/').to_owned(),
-            token: token.to_owned(),
-        })
-    }
+#[derive(Debug, Clone, Deserialize)]
+pub struct TelegramCallbackQuery {
+    pub id: String,
+    pub from: TelegramUser,
+    #[serde(default)]
+    pub message: Option<TelegramMessage>,
+    #[serde(default)]
+    pub data: Option<String>,
+}
 
-    fn method_url(&self, method: &str) -> String {
-        format!("{}/bot{}/{method}", self.base_url, self.token)
-    }
+#[derive(Debug, Clone, Deserialize)]
+pub struct TelegramChatMemberUpdated {
+    pub chat: TelegramChat,
+    pub from: Option<TelegramUser>,
+    pub old_chat_member: Option<TelegramChatMember>,
+    pub new_chat_member: TelegramChatMember,
+}
 
-    async fn read_response<T: DeserializeOwned>(
-        &self,
-        response: reqwest::Response,
-    ) -> std::result::Result<T, ApiFailure> {
-        let status = response.status();
-        let envelope = response
-            .json::<ApiEnvelope<T>>()
-            .await
-            .map_err(|_| ApiFailure {
-                category: if status == reqwest::StatusCode::CONFLICT {
-                    "polling_conflict"
-                } else {
-                    "invalid_telegram_response"
-                },
-                retry_after_secs: None,
-            })?;
-        if !status.is_success() || !envelope.ok {
-            return Err(api_failure(
-                status,
-                envelope.error_code,
-                envelope.parameters,
-            ));
+#[derive(Debug, Clone, Deserialize)]
+pub struct TelegramChatMember {
+    pub status: String,
+    #[serde(default)]
+    pub is_member: Option<bool>,
+}
+
+impl TelegramChatMember {
+    pub fn is_present(&self) -> Option<bool> {
+        match self.status.as_str() {
+            "creator" | "administrator" | "member" => Some(true),
+            "restricted" => self.is_member,
+            "left" | "kicked" => Some(false),
+            _ => None,
         }
-        envelope.result.ok_or(ApiFailure {
-            category: "invalid_telegram_response",
-            retry_after_secs: None,
-        })
     }
+}
 
-    pub async fn get_me(&self) -> std::result::Result<BotIdentity, ApiFailure> {
-        let response = self
+#[derive(Debug, Clone, Deserialize)]
+pub struct TelegramMessage {
+    #[serde(default)]
+    pub message_id: i64,
+    #[serde(default)]
+    pub message_thread_id: Option<i64>,
+    #[serde(default)]
+    pub is_topic_message: bool,
+    pub chat: TelegramChat,
+    pub from: Option<TelegramUser>,
+    #[serde(default)]
+    pub sender_chat: Option<serde_json::Value>,
+    pub text: Option<String>,
+    #[serde(default)]
+    pub reply_to_message: Option<Box<TelegramMessage>>,
+}
+
+impl TelegramMessage {
+    pub(super) fn human_text(&self) -> Option<&str> {
+        if self.sender_chat.is_some() || self.from.as_ref().is_some_and(|sender| sender.is_bot) {
+            return None;
+        }
+        self.text
+            .as_deref()
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct TelegramChat {
+    pub id: i64,
+    #[serde(rename = "type")]
+    pub chat_type: String,
+    pub username: Option<String>,
+    #[serde(default)]
+    pub title: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct TelegramUser {
+    #[serde(default)]
+    pub id: i64,
+    #[serde(default)]
+    pub is_bot: bool,
+    pub username: Option<String>,
+    #[serde(default)]
+    pub first_name: Option<String>,
+    #[serde(default)]
+    pub last_name: Option<String>,
+}
+
+impl TelegramUser {
+    /// The name people see: first and last name, else the username.
+    pub fn display_name(&self) -> String {
+        let name = [self.first_name.as_deref(), self.last_name.as_deref()]
+            .into_iter()
+            .flatten()
+            .map(str::trim)
+            .filter(|part| !part.is_empty())
+            .collect::<Vec<_>>()
+            .join(" ");
+        if name.is_empty() {
+            self.username.clone().unwrap_or_else(|| self.id.to_string())
+        } else {
+            name
+        }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct SentMessage {
+    message_id: i64,
+}
+
+/// Where an outgoing Telegram message goes.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct TelegramTarget {
+    pub chat_id: i64,
+    pub thread_id: Option<i64>,
+    pub reply_to: Option<i64>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum MembershipCheck {
+    Present,
+    Absent,
+    DeletedGroup,
+    SkipChat,
+    Backoff,
+}
+
+impl TelegramManager {
+    pub(super) async fn own_membership(
+        &self,
+        token: &str,
+        chat_id: i64,
+        user_id: i64,
+    ) -> MembershipCheck {
+        let base = self.api_base.read().await.clone();
+        let member_request = self
             .client
-            .get(self.method_url("getMe"))
-            .timeout(Duration::from_secs(20))
-            .send()
-            .await
-            .map_err(|_| ApiFailure {
-                category: "telegram_unreachable",
-                retry_after_secs: None,
-            })?;
-        let result: TelegramUserResult = self.read_response(response).await?;
-        if !result.is_bot || result.id <= 0 || result.id > 4_503_599_627_370_495 {
-            return Err(ApiFailure {
-                category: "invalid_telegram_bot_identity",
-                retry_after_secs: None,
-            });
-        }
-        Ok(BotIdentity {
-            id: result.id,
-            username: result.username,
-        })
-    }
-
-    pub async fn get_updates(
-        &self,
-        offset: i64,
-    ) -> std::result::Result<Vec<TelegramUpdate>, ApiFailure> {
-        let request = GetUpdatesRequest {
-            offset,
-            timeout: 10,
-            allowed_updates: ["message"],
+            .post(format!("{base}/bot{token}/getChatMember"))
+            .json(&serde_json::json!({"chat_id": chat_id, "user_id": user_id}));
+        let membership = match Self::check_group_access::<TelegramChatMember>(member_request).await
+        {
+            Ok(member) => match member.is_present() {
+                Some(true) => MembershipCheck::Present,
+                Some(false) => MembershipCheck::Absent,
+                None => MembershipCheck::SkipChat,
+            },
+            Err(outcome @ (MembershipCheck::SkipChat | MembershipCheck::Absent)) => outcome,
+            Err(outcome) => return outcome,
         };
-        let response = self
+        // Telegram can still expose the bot's old member record for a deleted basic group.
+        // Reading its member count checks whether the group is still active.
+        let count_request = self
             .client
-            .post(self.method_url("getUpdates"))
-            .json(&request)
-            .timeout(Duration::from_secs(20))
-            .send()
-            .await
-            .map_err(|_| ApiFailure {
-                category: "telegram_unreachable",
-                retry_after_secs: None,
-            })?;
-        self.read_response(response).await
+            .post(format!("{base}/bot{token}/getChatMemberCount"))
+            .json(&serde_json::json!({"chat_id": chat_id}));
+        match Self::check_group_access::<u64>(count_request).await {
+            Ok(_) | Err(MembershipCheck::SkipChat) => membership,
+            Err(outcome) => outcome,
+        }
     }
 
-    pub async fn send_message(
+    async fn check_group_access<T: serde::de::DeserializeOwned>(
+        request: reqwest::RequestBuilder,
+    ) -> std::result::Result<T, MembershipCheck> {
+        let response = request.send().await.map_err(|_| MembershipCheck::Backoff)?;
+        let status = response.status();
+        if status.as_u16() == 401 || status.as_u16() == 429 || status.is_server_error() {
+            return Err(MembershipCheck::Backoff);
+        }
+        let body = response
+            .json::<TelegramApiResponse<T>>()
+            .await
+            .map_err(|error| {
+                if error.is_decode() {
+                    MembershipCheck::SkipChat
+                } else {
+                    MembershipCheck::Backoff
+                }
+            })?;
+        if status.is_success() && body.ok {
+            return body.result.ok_or(MembershipCheck::SkipChat);
+        }
+        if matches!(body.error_code, Some(401 | 429 | 500..=599)) {
+            return Err(MembershipCheck::Backoff);
+        }
+        // Only specific chat-scoped errors are evidence of removal.
+        if matches!(status.as_u16(), 400 | 403) && matches!(body.error_code, Some(400 | 403)) {
+            let description = body
+                .description
+                .as_deref()
+                .unwrap_or_default()
+                .to_ascii_lowercase();
+            if status == reqwest::StatusCode::FORBIDDEN
+                && body.error_code == Some(403)
+                && description == "forbidden: the group chat was deleted"
+            {
+                return Err(MembershipCheck::DeletedGroup);
+            }
+            if matches!(
+                description.as_str(),
+                "bad request: chat not found"
+                    | "forbidden: bot was kicked from the supergroup chat"
+                    | "forbidden: bot was kicked from the group chat"
+                    | "forbidden: bot is not a member of the supergroup chat"
+                    | "forbidden: bot is not a member of the group chat"
+            ) {
+                return Err(MembershipCheck::Absent);
+            }
+        }
+        Err(MembershipCheck::SkipChat)
+    }
+
+    pub(super) async fn get_me(&self, token: &str) -> Result<TelegramBotIdentity> {
+        let base = self.api_base.read().await.clone();
+        let url = format!("{base}/bot{token}/getMe");
+        let response = self.client.get(url).send().await.map_err(|_| {
+            AppError::Provider(
+                "Telegram API request failed. Check network access and try again.".into(),
+            )
+        })?;
+        parse_telegram_response(response).await
+    }
+
+    pub(super) async fn get_updates(
         &self,
+        token: &str,
+        offset: i64,
+        timeout_secs: u64,
+    ) -> Result<Vec<TelegramUpdate>> {
+        let base = self.api_base.read().await.clone();
+        let url = format!("{base}/bot{token}/getUpdates");
+        let mut body = serde_json::json!({
+            "timeout": timeout_secs,
+            "allowed_updates": ["message", "my_chat_member", "callback_query"],
+        });
+        if offset > 0 {
+            body["offset"] = serde_json::json!(offset);
+        }
+        let response = self
+            .client
+            .post(url)
+            .json(&body)
+            .send()
+            .await
+            .map_err(|_| {
+                AppError::Provider(
+                    "Telegram API request failed. Check network access and try again.".into(),
+                )
+            })?;
+        parse_telegram_response(response).await
+    }
+
+    pub(super) async fn send_text_chunks(
+        &self,
+        token: &str,
         chat_id: i64,
         text: &str,
-        message_thread_id: Option<i64>,
-        reply_to_message_id: Option<i64>,
-    ) -> std::result::Result<(), ApiFailure> {
-        let reply_parameters = reply_to_message_id.map(|message_id| ReplyParameters {
-            message_id,
-            allow_sending_without_reply: true,
-        });
-        let response = self
-            .client
-            .post(self.method_url("sendMessage"))
-            .json(&SendMessageRequest {
+    ) -> Result<()> {
+        self.send_to(
+            token,
+            TelegramTarget {
                 chat_id,
-                text,
-                message_thread_id,
-                reply_parameters,
-            })
-            .timeout(Duration::from_secs(20))
-            .send()
-            .await
-            .map_err(|_| ApiFailure {
-                category: "telegram_unreachable",
-                retry_after_secs: None,
-            })?;
-        self.read_response::<serde_json::Value>(response)
-            .await
-            .map(|_| ())
-    }
-
-    pub async fn send_typing(
-        &self,
-        chat_id: i64,
-        message_thread_id: Option<i64>,
-    ) -> std::result::Result<(), ApiFailure> {
-        self.send_effect(
-            "sendChatAction",
-            &ChatActionRequest {
-                chat_id,
-                action: "typing",
-                message_thread_id,
+                ..Default::default()
             },
+            text,
         )
         .await
+        .map(|_| ())
     }
 
-    pub async fn acknowledge_message(
+    /// Sends `text` in chunks to `target` and returns the first chunk's message id.
+    pub(crate) async fn send_to(
         &self,
+        token: &str,
+        target: TelegramTarget,
+        text: &str,
+    ) -> Result<Option<i64>> {
+        self.send_to_classified(token, target, text)
+            .await
+            .map_err(|err| AppError::Provider(err.message().to_owned()))
+    }
+
+    /// Sends `text` in chunks, preserving whether an error is safe to retry (at-most-once).
+    pub(crate) async fn send_to_classified(
+        &self,
+        token: &str,
+        target: TelegramTarget,
+        text: &str,
+    ) -> std::result::Result<Option<i64>, DeliveryError> {
+        self.check_outgoing_text(text)?;
+        let mut first = None;
+        for (index, chunk) in chunk_telegram_text(text, TELEGRAM_MAX_MESSAGE_CHARS)
+            .into_iter()
+            .enumerate()
+        {
+            let reply_to = if index == 0 { target.reply_to } else { None };
+            match self
+                .send_message(token, target, reply_to, &chunk, None)
+                .await
+            {
+                Ok(id) => {
+                    first.get_or_insert(id);
+                }
+                Err(err) => {
+                    // Once chunk #0 is sent, retrying the whole message would duplicate it.
+                    if index > 0 {
+                        return Err(DeliveryError::Permanent(err.message().to_owned()));
+                    }
+                    return Err(err);
+                }
+            }
+        }
+        Ok(first)
+    }
+
+    pub(super) async fn answer_callback_query(
+        &self,
+        token: &str,
+        callback_query_id: &str,
+    ) -> Result<()> {
+        let base = self.api_base.read().await.clone();
+        let response = self
+            .client
+            .post(format!("{base}/bot{token}/answerCallbackQuery"))
+            .json(&serde_json::json!({"callback_query_id": callback_query_id}))
+            .send()
+            .await
+            .map_err(|_| {
+                AppError::Provider(
+                    "Telegram API request failed. Check network access and try again.".into(),
+                )
+            })?;
+        let success: bool = parse_telegram_response(response).await?;
+        if !success {
+            return Err(AppError::Provider(
+                "Telegram could not answer the callback query.".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    pub(super) async fn set_reaction(
+        &self,
+        token: &str,
         chat_id: i64,
         message_id: i64,
-    ) -> std::result::Result<(), ApiFailure> {
-        self.send_effect(
-            "setMessageReaction",
-            &serde_json::json!({
-                "chat_id": chat_id,
-                "message_id": message_id,
-                "reaction": [{"type": "emoji", "emoji": "👍"}],
-                "is_big": false,
-            }),
-        )
-        .await
-    }
-
-    async fn send_effect(
-        &self,
-        method: &str,
-        body: &impl Serialize,
-    ) -> std::result::Result<(), ApiFailure> {
+        emoji: &str,
+    ) -> std::result::Result<(), DeliveryError> {
+        let base = self.api_base.read().await.clone();
         let response = self
             .client
-            .post(self.method_url(method))
-            .json(body)
-            .timeout(Duration::from_secs(2))
+            .post(format!("{base}/bot{token}/setMessageReaction"))
+            .json(&serde_json::json!({
+                "chat_id": chat_id,
+                "message_id": message_id,
+                "reaction": [{ "type": "emoji", "emoji": emoji }],
+                "is_big": false,
+            }))
             .send()
             .await
-            .map_err(|_| ApiFailure {
-                category: "telegram_unreachable",
-                retry_after_secs: None,
-            })?;
-        if self.read_response::<bool>(response).await? {
-            Ok(())
-        } else {
-            Err(ApiFailure {
-                category: "invalid_telegram_response",
-                retry_after_secs: None,
-            })
+            .map_err(delivery_request_error)?;
+        let result: bool = parse_delivery_response(response).await?;
+        if !result {
+            return Err(DeliveryError::Permanent(
+                "Telegram could not set the message reaction.".to_owned(),
+            ));
         }
+        Ok(())
+    }
+
+    pub(super) async fn send_message(
+        &self,
+        token: &str,
+        target: TelegramTarget,
+        reply_to: Option<i64>,
+        text: &str,
+        markup: Option<&serde_json::Value>,
+    ) -> std::result::Result<i64, DeliveryError> {
+        let base = self.api_base.read().await.clone();
+        let url = format!("{base}/bot{token}/sendMessage");
+        let mut body = serde_json::json!({
+            "chat_id": target.chat_id,
+            "text": text,
+        });
+        if let Some(thread_id) = target.thread_id {
+            body["message_thread_id"] = serde_json::json!(thread_id);
+        }
+        if let Some(reply_to) = reply_to {
+            body["reply_parameters"] =
+                serde_json::json!({ "message_id": reply_to, "allow_sending_without_reply": true });
+        }
+        if let Some(markup) = markup {
+            body["reply_markup"] = markup.clone();
+        }
+        let response = self
+            .client
+            .post(url)
+            .json(&body)
+            .send()
+            .await
+            .map_err(delivery_request_error)?;
+        let sent: serde_json::Value = parse_delivery_response(response).await?;
+        Ok(serde_json::from_value::<SentMessage>(sent)
+            .map(|sent| sent.message_id)
+            .unwrap_or_default())
     }
 }
 
-#[derive(Debug, Deserialize)]
-struct TelegramUserResult {
-    id: i64,
-    is_bot: bool,
-    username: Option<String>,
+// A connect failure guarantees the request never reached Telegram. Other transport failures
+// can happen after delivery. Keep token-bearing request URLs out of both errors.
+pub(super) fn delivery_request_error(err: reqwest::Error) -> DeliveryError {
+    if err.is_connect() {
+        DeliveryError::Transient {
+            message: "Telegram API connection failed. Check network access and try again."
+                .to_owned(),
+            retry_after: None,
+        }
+    } else {
+        DeliveryError::Permanent(
+            "Telegram API request failed. Check network access and try again.".to_owned(),
+        )
+    }
 }
 
-fn api_failure(
-    status: reqwest::StatusCode,
-    error_code: Option<u16>,
-    parameters: Option<ApiParameters>,
-) -> ApiFailure {
-    let status = error_code.unwrap_or(status.as_u16());
-    let category = match status {
-        401 => "telegram_authentication_failed",
-        409 => "polling_conflict",
-        429 => "telegram_rate_limited",
-        500..=599 => "telegram_unavailable",
-        _ => "telegram_api_rejected_request",
-    };
-    ApiFailure {
-        category,
-        retry_after_secs: parameters.and_then(|value| value.retry_after),
+enum ParsedTelegramError {
+    App(AppError),
+    Delivery(DeliveryError),
+}
+
+async fn parse_telegram_api_body<T: serde::de::DeserializeOwned>(
+    response: reqwest::Response,
+) -> std::result::Result<T, ParsedTelegramError> {
+    let status = response.status();
+    if status == reqwest::StatusCode::UNAUTHORIZED {
+        let msg = "Telegram rejected the bot token. Check or replace the token.".to_owned();
+        return Err(ParsedTelegramError::App(AppError::Validation(msg)));
     }
+    if status == reqwest::StatusCode::CONFLICT {
+        let msg = "Another client is already polling this Telegram bot.".to_owned();
+        return Err(ParsedTelegramError::App(AppError::Conflict(msg)));
+    }
+    let body = response
+        .json::<TelegramApiResponse<T>>()
+        .await
+        .map_err(|_| {
+            if matches!(status.as_u16(), 429 | 502 | 503 | 504) {
+                ParsedTelegramError::Delivery(DeliveryError::Transient {
+                    message: format!("Telegram API returned HTTP {}.", status.as_u16()),
+                    retry_after: None,
+                })
+            } else {
+                ParsedTelegramError::Delivery(DeliveryError::Permanent(
+                    "Telegram returned an invalid response.".to_owned(),
+                ))
+            }
+        })?;
+    if !body.ok {
+        let retry_after = body
+            .parameters
+            .and_then(|params| params.retry_after)
+            .map(Duration::from_secs);
+        return Err(match body.error_code {
+            Some(401) => ParsedTelegramError::App(AppError::Validation(
+                "Telegram rejected the bot token. Check or replace the token.".into(),
+            )),
+            Some(409) => ParsedTelegramError::App(AppError::Conflict(
+                "Another client is already polling this Telegram bot.".into(),
+            )),
+            Some(429) => ParsedTelegramError::Delivery(DeliveryError::Transient {
+                message: "Telegram API rate limit exceeded (429).".to_owned(),
+                retry_after,
+            }),
+            Some(code @ 502..=504) => ParsedTelegramError::Delivery(DeliveryError::Transient {
+                message: format!("Telegram API returned transient error {code}."),
+                retry_after: None,
+            }),
+            Some(code) => ParsedTelegramError::Delivery(DeliveryError::Permanent(format!(
+                "Telegram API returned error {code}."
+            ))),
+            None if matches!(status.as_u16(), 429 | 502 | 503 | 504) => {
+                ParsedTelegramError::Delivery(DeliveryError::Transient {
+                    message: format!("Telegram API returned HTTP {}.", status.as_u16()),
+                    retry_after,
+                })
+            }
+            None => ParsedTelegramError::Delivery(DeliveryError::Permanent(format!(
+                "Telegram API returned HTTP {}.",
+                status.as_u16()
+            ))),
+        });
+    }
+    body.result.ok_or_else(|| {
+        ParsedTelegramError::Delivery(DeliveryError::Permanent(
+            "Telegram API response had no result.".to_owned(),
+        ))
+    })
+}
+
+async fn parse_telegram_response<T: serde::de::DeserializeOwned>(
+    response: reqwest::Response,
+) -> Result<T> {
+    parse_telegram_api_body(response)
+        .await
+        .map_err(|err| match err {
+            ParsedTelegramError::App(app_err) => app_err,
+            ParsedTelegramError::Delivery(delivery) => {
+                AppError::Provider(delivery.message().to_owned())
+            }
+        })
+}
+
+pub(super) async fn parse_delivery_response<T: serde::de::DeserializeOwned>(
+    response: reqwest::Response,
+) -> std::result::Result<T, DeliveryError> {
+    parse_telegram_api_body(response)
+        .await
+        .map_err(|err| match err {
+            ParsedTelegramError::App(app_err) => DeliveryError::Permanent(app_err.to_string()),
+            ParsedTelegramError::Delivery(delivery) => delivery,
+        })
+}
+
+pub(crate) fn chunk_telegram_text(text: &str, max_chars: usize) -> Vec<String> {
+    if text.is_empty() || max_chars == 0 {
+        return vec![text.to_owned()];
+    }
+    let mut chunks = Vec::new();
+    let mut rest = text;
+    while !rest.is_empty() {
+        if rest.chars().count() <= max_chars {
+            chunks.push(rest.to_owned());
+            break;
+        }
+        let hard_split = rest
+            .char_indices()
+            .nth(max_chars)
+            .map(|(idx, _)| idx)
+            .unwrap_or(rest.len());
+        let window = &rest[..hard_split];
+        let split_at = window
+            .rfind('\n')
+            .filter(|pos| *pos > 0)
+            .or_else(|| window.rfind(' ').filter(|pos| *pos > 0))
+            .unwrap_or(hard_split);
+        let piece = rest[..split_at].trim_end();
+        if !piece.is_empty() {
+            chunks.push(piece.to_owned());
+        }
+        rest = rest[split_at..].trim_start();
+    }
+    chunks
 }

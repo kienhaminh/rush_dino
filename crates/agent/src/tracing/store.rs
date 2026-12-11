@@ -12,6 +12,7 @@ use tokio::sync::mpsc;
 use uuid::Uuid;
 
 use rushdino_common::Result;
+use rushdino_security::SecretRedactor;
 
 use super::{
     redact::ExcerptRedactor,
@@ -19,9 +20,8 @@ use super::{
 };
 
 enum QueuedOp {
-    Insert(Box<SpanRecord>),
+    Insert(Box<SpanRecord>, Option<String>),
     Finish(Box<SpanFinish>, String),
-    Reopen(String),
 }
 
 pub struct SpanFinish {
@@ -39,17 +39,34 @@ pub struct TraceStore {
     pool: Arc<SqlitePool>,
     tx: mpsc::Sender<QueuedOp>,
     redactor: Arc<ExcerptRedactor>,
+    last_prefix: Mutex<HashMap<String, String>>,
+    commit_notifier: Mutex<Option<Arc<crate::conversation_updates::ConversationCommitNotifier>>>,
     pub dropped_excerpts: Arc<AtomicU64>,
     pub dropped_spans: Arc<AtomicU64>,
-    prefixes: Mutex<HashMap<(String, String), String>>,
 }
 
-const MAX_TRACKED_PREFIXES: usize = 4096;
-
 impl TraceStore {
+    pub(crate) fn pool(&self) -> &SqlitePool {
+        &self.pool
+    }
+
     pub fn new(
         pool: Arc<SqlitePool>,
         secrets: Vec<String>,
+        max_excerpt_bytes: usize,
+        capacity: usize,
+    ) -> Arc<Self> {
+        Self::with_redactor(
+            pool,
+            Arc::new(SecretRedactor::new(secrets)),
+            max_excerpt_bytes,
+            capacity,
+        )
+    }
+
+    pub fn with_redactor(
+        pool: Arc<SqlitePool>,
+        redactor: Arc<SecretRedactor>,
         max_excerpt_bytes: usize,
         capacity: usize,
     ) -> Arc<Self> {
@@ -58,16 +75,45 @@ impl TraceStore {
         let store = Arc::new(Self {
             pool,
             tx,
-            redactor: Arc::new(ExcerptRedactor::new(secrets, max_excerpt_bytes)),
+            redactor: Arc::new(ExcerptRedactor::from_shared(redactor, max_excerpt_bytes)),
+            last_prefix: Mutex::new(HashMap::new()),
+            commit_notifier: Mutex::new(None),
             dropped_excerpts: Arc::new(AtomicU64::new(0)),
             dropped_spans: Arc::new(AtomicU64::new(0)),
-            prefixes: Mutex::default(),
         });
         let worker = store.clone();
         tokio::spawn(async move {
             worker.drain(rx).await;
         });
         store
+    }
+
+    pub fn set_commit_notifier(
+        &self,
+        notifier: Arc<crate::conversation_updates::ConversationCommitNotifier>,
+    ) {
+        *self
+            .commit_notifier
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some(notifier);
+    }
+
+    /// Compare `digest` against the previous prompt-prefix digest for `key` (`conversation_id`).
+    /// Returns `Some(previous_digest)` if the prefix changed since the previous call.
+    pub fn swap_prefix(&self, key: &str, digest: &str) -> Option<String> {
+        let mut map = self.last_prefix.lock().unwrap_or_else(|e| e.into_inner());
+        match map.get(key) {
+            Some(prev) if prev == digest => None,
+            Some(prev) => {
+                let old = prev.clone();
+                map.insert(key.to_owned(), digest.to_owned());
+                Some(old)
+            }
+            None => {
+                map.insert(key.to_owned(), digest.to_owned());
+                None
+            }
+        }
     }
 
     pub fn disabled(pool: Arc<SqlitePool>) -> Arc<Self> {
@@ -82,31 +128,33 @@ impl TraceStore {
         self.redactor.redact_with_limit(text, max_bytes)
     }
 
-    /// Remembers `digest` as the latest prompt prefix of the conversation in
-    /// `epoch`; returns the previous one when it differs.
-    pub fn swap_prefix(
-        &self,
-        conversation_id: &str,
-        epoch_id: &str,
-        digest: &str,
-    ) -> Option<String> {
-        let mut prefixes = self.prefixes.lock().ok()?;
-        let key = (conversation_id.to_owned(), epoch_id.to_owned());
-        if prefixes.len() >= MAX_TRACKED_PREFIXES && !prefixes.contains_key(&key) {
-            prefixes.clear();
-        }
-        prefixes
-            .insert(key, digest.to_owned())
-            .filter(|previous| previous != digest)
+    pub(crate) fn secret_redactor(&self) -> Arc<SecretRedactor> {
+        self.redactor.secret_redactor()
     }
 
-    pub fn record(&self, mut span: SpanRecord) {
+    pub fn record_context(
+        &self,
+        span: SpanRecord,
+        context: super::request_context::RequestContext,
+    ) {
+        self.record_inner(
+            span,
+            Some(serde_json::to_string(&context).expect("context serializes")),
+        );
+    }
+
+    pub fn record(&self, span: SpanRecord) {
+        self.record_inner(span, None);
+    }
+
+    fn record_inner(&self, mut span: SpanRecord, context: Option<String>) {
         span.input_excerpt = span.input_excerpt.as_deref().map(|t| self.redact(t));
         span.output_excerpt = span.output_excerpt.as_deref().map(|t| self.redact(t));
-        match self.tx.try_send(QueuedOp::Insert(Box::new(span))) {
+        match self.tx.try_send(QueuedOp::Insert(Box::new(span), context)) {
             Ok(()) => {}
             Err(tokio::sync::mpsc::error::TrySendError::Full(mut op)) => {
-                if let QueuedOp::Insert(ref mut span) = op {
+                if let QueuedOp::Insert(ref mut span, ref mut context) = op {
+                    *context = None;
                     span.strip_excerpts();
                 }
                 self.dropped_excerpts.fetch_add(1, Ordering::Relaxed);
@@ -134,17 +182,6 @@ impl TraceStore {
         }
     }
 
-    /// Marks a closed span running again, e.g. a Workflow run resumed by a retry.
-    pub fn reopen(&self, span_id: &str) {
-        if self
-            .tx
-            .try_send(QueuedOp::Reopen(span_id.to_owned()))
-            .is_err()
-        {
-            self.dropped_spans.fetch_add(1, Ordering::Relaxed);
-        }
-    }
-
     fn log_drop(&self, message: &str) -> Result<()> {
         tracing::warn!(message);
         let pool = self.pool.clone();
@@ -166,30 +203,61 @@ impl TraceStore {
     }
 
     async fn drain(self: Arc<Self>, mut rx: mpsc::Receiver<QueuedOp>) {
-        while let Some(op) = rx.recv().await {
-            match op {
-                QueuedOp::Insert(span) => {
-                    if let Err(err) = insert_span(self.pool.as_ref(), &span).await {
-                        tracing::warn!("trace span write failed: {err}");
+        const MAX_BATCH: usize = 64;
+        while let Some(first) = rx.recv().await {
+            let mut batch = Vec::with_capacity(MAX_BATCH);
+            batch.push(first);
+            while batch.len() < MAX_BATCH {
+                match rx.try_recv() {
+                    Ok(op) => batch.push(op),
+                    Err(_) => break,
+                }
+            }
+            let result: Result<()> = async {
+                let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+                for op in &batch {
+                    match op {
+                        QueuedOp::Insert(span, context) => {
+                            insert_span(&mut *tx, span).await?;
+                            if let Some(context) = context {
+                                sqlx::query(
+                                    "INSERT INTO trace_request_contexts (span_id, content_json) VALUES (?, ?)",
+                                )
+                                .bind(&span.span_id)
+                                .bind(context)
+                                .execute(&mut *tx)
+                                .await?;
+                            }
+                        }
+                        QueuedOp::Finish(finish, ended_at) => {
+                            finish_span(&mut *tx, finish, ended_at).await?;
+                        }
                     }
                 }
-                QueuedOp::Finish(finish, ended_at) => {
-                    if let Err(err) = finish_span(self.pool.as_ref(), &finish, &ended_at).await {
-                        tracing::warn!("trace span finish failed: {err}");
-                    }
-                }
-                QueuedOp::Reopen(span_id) => {
-                    if let Err(err) = reopen_span(self.pool.as_ref(), &span_id).await {
-                        tracing::warn!("trace span reopen failed: {err}");
-                    }
-                }
+                tx.commit().await?;
+                Ok(())
+            }
+            .await;
+            if let Err(err) = result {
+                tracing::warn!("trace span batch write failed: {err}");
             }
         }
     }
 
     pub async fn link_message(&self, trace_id: &str, message_id: &str, conversation_id: &str) {
+        let mut connection =
+            match rushdino_common::timing::measure("trace_link", "acquire", self.pool.acquire())
+                .await
+            {
+                Ok(connection) => connection,
+                Err(err) => {
+                    tracing::warn!("trace message link failed: {err}");
+                    return;
+                }
+            };
+        let execute = rushdino_common::timing::Stage::new("trace_link", "execute");
         let now = Utc::now().to_rfc3339();
-        if let Err(err) = sqlx::query(
+        let inserted = match sqlx::query(
             "INSERT OR IGNORE INTO trace_message_links (message_id, trace_id, conversation_id, created_at) \
              VALUES (?1, ?2, ?3, ?4)",
         )
@@ -197,10 +265,25 @@ impl TraceStore {
         .bind(trace_id)
         .bind(conversation_id)
         .bind(now)
-        .execute(self.pool.as_ref())
+        .execute(&mut *connection)
         .await
         {
-            tracing::warn!("trace message link failed: {err}");
+            Ok(res) => res.rows_affected() > 0,
+            Err(err) => {
+                tracing::warn!("trace message link failed: {err}");
+                false
+            }
+        };
+        execute.finish();
+        if inserted {
+            if let Some(notifier) = self
+                .commit_notifier
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .as_ref()
+            {
+                notifier.notify_conversation(conversation_id);
+            }
         }
     }
 
@@ -239,12 +322,12 @@ where
     let now = Utc::now().to_rfc3339();
     sqlx::query(
         "INSERT OR IGNORE INTO trace_spans \
-         (span_id, trace_id, parent_span_id, kind, name, status, conversation_id, workflow_id, node_attempt_id, \
-          cron_job_id, project_id, agent_id, epoch_id, failure_class, attributes_json, retention_pin, \
+         (span_id, trace_id, parent_span_id, kind, name, status, conversation_id, \
+          agent_id, epoch_id, failure_class, attributes_json, retention_pin, \
           provider, model, auth_method, prompt_tokens, completion_tokens, cache_read_tokens, cache_write_tokens, \
           cost_micro_usd, duration_ms, input_excerpt, output_excerpt, started_at, ended_at, created_at) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, \
-                 ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30)",
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, \
+                 ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26)",
     )
     .bind(&span.span_id)
     .bind(&span.trace_id)
@@ -253,10 +336,6 @@ where
     .bind(&span.name)
     .bind(span.status.as_str())
     .bind(&span.conversation_id)
-    .bind(&span.workflow_id)
-    .bind(&span.node_attempt_id)
-    .bind(&span.cron_job_id)
-    .bind(&span.project_id)
     .bind(&span.agent_id)
     .bind(&span.epoch_id)
     .bind(&span.failure_class)
@@ -281,7 +360,10 @@ where
     Ok(())
 }
 
-async fn finish_span(pool: &SqlitePool, finish: &SpanFinish, ended_at: &str) -> Result<()> {
+async fn finish_span<'e, E>(executor: E, finish: &SpanFinish, ended_at: &str) -> Result<()>
+where
+    E: sqlx::Executor<'e, Database = sqlx::Sqlite>,
+{
     sqlx::query(
         "UPDATE trace_spans SET status = ?1, output_excerpt = COALESCE(?2, output_excerpt), \
          ended_at = ?3, duration_ms = COALESCE(NULLIF(?4, 0), duration_ms), \
@@ -300,19 +382,7 @@ async fn finish_span(pool: &SqlitePool, finish: &SpanFinish, ended_at: &str) -> 
     .bind(&finish.span_id)
     .bind(finish.attributes.as_ref().map(|a| a.to_string()))
     .bind(&finish.epoch_id)
-    .execute(pool)
-    .await?;
-    Ok(())
-}
-
-async fn reopen_span(pool: &SqlitePool, span_id: &str) -> Result<()> {
-    sqlx::query(
-        "UPDATE trace_spans SET status = 'running', ended_at = NULL, failure_class = NULL, \
-         attributes_json = json_remove(attributes_json, '$.causedBySpanId') \
-         WHERE span_id = ?1 AND status <> 'running'",
-    )
-    .bind(span_id)
-    .execute(pool)
+    .execute(executor)
     .await?;
     Ok(())
 }

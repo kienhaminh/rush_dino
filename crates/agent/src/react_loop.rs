@@ -1,4 +1,4 @@
-use std::{collections::HashSet, future::Future, path::PathBuf, pin::Pin, sync::Arc};
+use std::{collections::HashSet, future::Future, pin::Pin, sync::Arc};
 
 use uuid::Uuid;
 
@@ -7,22 +7,25 @@ use rushdino_common::{
     AppError, Result, RichContent,
 };
 use rushdino_providers::{
-    types::{ChatChunk, ChatRequest, ChatResponse},
+    types::{ChatRequest, ChatResponse, CliSandbox},
     Provider,
 };
 use tokio::sync::mpsc;
 
 mod model_turn;
 
-use model_turn::{Delivery, ModelTurns};
+use model_turn::forget_sent_reply;
+use model_turn::ModelTurns;
+pub(crate) use model_turn::{is_final_send, note_send_user, SentReply};
 
-pub use crate::tool_dispatch::ToolTimingRecord;
+pub use crate::tool_router::ToolTimingRecord;
 use crate::{
-    compaction::{compact_messages, needs_compaction},
+    compaction::{compact_messages, needs_compaction_with_tools},
     engine::AgentConfig,
     react_loop_guard::TurnGuard,
-    tool_dispatch::{compute_base_taint, dispatch_tool_calls, DispatchContext, DispatchOutcome},
+    runtime_context::ToolExecutionContext,
     tool_registry::{SessionToolContext, ToolRegistry},
+    tool_router::{compute_base_taint, dispatch_tool_calls, DispatchContext, DispatchOutcome},
 };
 
 fn tool_task_index(messages: &[Message]) -> Option<usize> {
@@ -35,10 +38,6 @@ fn tool_task_index(messages: &[Message]) -> Option<usize> {
                     && !message.content.starts_with("[runtime context — ephemeral]")
             })
         })
-}
-
-fn turn_request(messages: &[Message]) -> Option<&str> {
-    tool_task_index(messages).map(|index| messages[index].content.as_str())
 }
 
 fn tool_assessment_task(messages: &[Message]) -> String {
@@ -74,8 +73,13 @@ fn tool_assessment_task(messages: &[Message]) -> String {
 
 #[derive(Debug, Clone)]
 pub enum StreamingEvent {
-    ChatChunk(ChatChunk),
-    AssistantReset,
+    TextDelta {
+        text: String,
+    },
+    ThinkingDelta {
+        thinking: String,
+    },
+    DraftReset,
     ToolStart {
         tool_call_id: String,
         tool_name: String,
@@ -94,24 +98,49 @@ pub async fn run_react_loop(
     provider: Arc<Provider>,
     registry: Arc<ToolRegistry>,
     session_ctx: Arc<SessionToolContext>,
+    exec_ctx: &ToolExecutionContext,
     messages: Vec<Message>,
     config: &AgentConfig,
     event_tx: Option<mpsc::Sender<StreamingEvent>>,
     trace_id: Option<&str>,
     trace: Option<&std::sync::Arc<crate::tracing::TraceContext>>,
 ) -> Result<(ChatResponse, Vec<Message>, Vec<ToolTimingRecord>)> {
+    let mut context = exec_ctx.clone();
+    if let Some(channel) = crate::channel_turn::channel_of_context(&context) {
+        context.action_request = crate::action_origin::operator_channel_request(&context, &channel)
+            .await
+            .map(Arc::from);
+        context.generated_channel_images = Some(Arc::default());
+    }
+    if let Some(request) = &context.action_request {
+        let redactor = trace
+            .map(|trace| trace.store.secret_redactor())
+            .or_else(|| session_ctx.secret_redactor());
+        if rushdino_security::validation::screen_agent_output(
+            request.as_bytes(),
+            redactor.as_deref(),
+        )
+        .is_err()
+        {
+            context.action_request = None;
+        }
+    }
+    let exec_ctx = &context;
+    let tool_events = event_tx.as_ref();
     let turns = ModelTurns {
         provider: &provider,
-        delivery: Delivery::Blocking,
+        exec_ctx,
         trace_id,
         trace,
         total_usage: None,
+        event_tx: tool_events,
+        sent_reply: SentReply::default(),
     };
-    let tool_events = event_tx.as_ref();
     let (response, messages, timing) = drive(
         &provider,
         registry,
         session_ctx,
+        exec_ctx,
         messages,
         config,
         tool_events,
@@ -122,41 +151,11 @@ pub async fn run_react_loop(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub async fn run_react_loop_streaming(
-    provider: Arc<Provider>,
-    registry: Arc<ToolRegistry>,
-    session_ctx: Arc<SessionToolContext>,
-    messages: Vec<Message>,
-    config: &AgentConfig,
-    event_tx: mpsc::Sender<StreamingEvent>,
-    trace_id: Option<&str>,
-    trace: Option<&std::sync::Arc<crate::tracing::TraceContext>>,
-) -> Result<(ChatResponse, Vec<Message>, Vec<ToolTimingRecord>)> {
-    let turns = ModelTurns {
-        provider: &provider,
-        delivery: Delivery::Streaming(&event_tx),
-        trace_id,
-        trace,
-        total_usage: None,
-    };
-    let tool_events = Some(&event_tx);
-    let (response, messages, timing) = drive(
-        &provider,
-        registry,
-        session_ctx,
-        messages,
-        config,
-        tool_events,
-        turns,
-    )
-    .await?;
-    Ok((response, messages, timing))
-}
-
 async fn drive(
     provider: &Arc<Provider>,
     registry: Arc<ToolRegistry>,
     session_ctx: Arc<SessionToolContext>,
+    exec_ctx: &ToolExecutionContext,
     mut messages: Vec<Message>,
     config: &AgentConfig,
     tool_events: Option<&mpsc::Sender<StreamingEvent>>,
@@ -166,24 +165,60 @@ async fn drive(
     let (registry, session_ctx) = session_ctx.for_turn(&registry);
     let registry = Arc::new(registry);
     let session_ctx = Arc::new(session_ctx);
-    let mut tool_observer =
-        session_ctx.tool_observer(&tool_assessment_task(&messages), provider, config, trace);
-    let mut last_presented_content: Option<RichContent> = None;
+    let mut tool_observer = session_ctx.tool_observer(
+        &tool_assessment_task(&messages),
+        provider,
+        config,
+        trace,
+        Some(exec_ctx),
+    );
+    let mut last_sent_user_content: Option<RichContent> = None;
     let mut all_timing: Vec<ToolTimingRecord> = Vec::new();
     let mut archived = Vec::new();
     let mut guard = TurnGuard::new(config.repeated_tool_calls);
-    let mut reminders = crate::code_checks::VerifyReminders::default();
-    let mut verify_note: Option<String> = None;
 
-    let context_budget = rushdino_providers::catalog::context_budget(
+    let context_budget = rushdino_providers::catalog::context_budget_with(
         config.model_override.as_deref().unwrap_or(provider.model()),
         config.max_context_tokens,
+        config.context_window_lookup.as_ref(),
     );
+
+    if provider.is_cli_headless() {
+        return drive_cli_headless(
+            provider,
+            registry,
+            session_ctx,
+            exec_ctx,
+            messages,
+            config,
+            tool_events,
+            tool_observer.as_ref(),
+            &mut turns,
+        )
+        .await;
+    }
 
     // A compaction whose summary call failed is not retried this turn.
     let mut compaction_stuck = false;
-    for iteration in 0..config.max_iterations {
-        if !compaction_stuck && needs_compaction(&messages, context_budget, &config.compaction) {
+    let mut output_continuations = 0;
+    let mut iteration = 0;
+    while iteration <= config.max_iterations && !guard.stalled() {
+        if inject_steering(exec_ctx, &mut messages, &archived, false).await? {
+            last_sent_user_content = None;
+            forget_sent_reply(&turns.sent_reply);
+        }
+        if let Some(observer) = tool_observer.as_mut() {
+            observer.task = tool_assessment_task(&messages);
+        }
+        let active_tools = session_ctx.offered_definitions(exec_ctx);
+        if !compaction_stuck
+            && needs_compaction_with_tools(
+                &messages,
+                &active_tools,
+                context_budget,
+                &config.compaction,
+            )
+        {
             let (compacted, failed) =
                 compaction(trace, provider, messages.clone(), context_budget, config).await;
             compaction_stuck = failed;
@@ -211,19 +246,122 @@ async fn drive(
             );
             messages = compacted;
         }
-        let mut request = build_chat_request(messages.clone(), &session_ctx, config, &guard);
-        if let Some(note) = verify_note.take() {
-            request.messages.push(ephemeral_note(note));
-        }
-        let call = crate::tracing::LlmCall::start(
-            &request,
-            crate::tracing::purpose::of_iteration(iteration),
-        );
-        let response = turns.call(request, &call, &messages).await?;
+        let mut continuation_messages = Vec::new();
+        let mut content = String::new();
+        let mut thinking: Option<String> = None;
+        let response = loop {
+            if !continuation_messages.is_empty()
+                && inject_steering(exec_ctx, &mut messages, &archived, false).await?
+            {
+                continuation_messages.clear();
+                content.clear();
+                thinking = None;
+                last_sent_user_content = None;
+                forget_sent_reply(&turns.sent_reply);
+                if let Some(tx) = tool_events {
+                    let _ = tx.send(StreamingEvent::DraftReset).await;
+                }
+                if let Some(observer) = tool_observer.as_mut() {
+                    observer.task = tool_assessment_task(&messages);
+                }
+            }
+            let prepare = rushdino_common::timing::Stage::new("provider", "prepare");
+            let mut request =
+                build_chat_request(messages.clone(), &session_ctx, config, &guard, exec_ctx);
+            if !continuation_messages.is_empty() {
+                request.messages.extend(continuation_messages.clone());
+                mark_rolling_cache_breakpoint(&mut request.messages);
+            }
+            let call = crate::tracing::LlmCall::start(
+                &request,
+                crate::tracing::purpose::of_iteration(iteration),
+            )
+            .with_context(&request, trace);
+            prepare.finish();
+            let mut response = turns.call(request, &call).await?;
+            crate::runtime::check_active_execution(Some(exec_ctx)).await?;
+            let limited = matches!(response.finish_reason.as_str(), "length" | "max_tokens");
+            if !limited && continuation_messages.is_empty() {
+                break response;
+            }
+            let prior_content = content.clone();
+            content.push_str(&response.content);
+            if let Some(delta) = response.thinking.take() {
+                thinking.get_or_insert_default().push_str(&delta);
+            }
+            if !limited {
+                if response.tool_calls.iter().any(|call| {
+                    all_timing.iter().any(|done| {
+                        done.tool_name == call.name
+                            && (done.arguments == call.arguments
+                                || (call.name == "send_user"
+                                    && done.arguments["text"].as_str().map(str::trim)
+                                        == call.arguments["text"].as_str().map(str::trim)))
+                    })
+                }) {
+                    return Err(AppError::Agent(
+                        "Answer incomplete: output-limit continuation attempted to repeat an earlier tool call".into(),
+                    ));
+                }
+                if !prior_content.is_empty() {
+                    if let Some(blocks) = response.anthropic_content.as_mut() {
+                        let at = blocks
+                            .iter()
+                            .position(|block| {
+                                !matches!(
+                                    block["type"].as_str(),
+                                    Some("thinking" | "redacted_thinking")
+                                )
+                            })
+                            .unwrap_or(blocks.len());
+                        blocks.insert(at, serde_json::json!({"type":"text", "text":prior_content}));
+                    }
+                }
+                response.content = content;
+                response.thinking = thinking;
+                break response;
+            }
+            if output_continuations >= 2 {
+                return Err(AppError::Agent(
+                    "Answer incomplete: provider output limit reached after 2 continuations".into(),
+                ));
+            }
+            output_continuations += 1;
+            if let Some(trace) = trace {
+                trace.set_attribute("outputLimitContinuations", output_continuations.into());
+            }
+            // Never dispatch or splice arguments from an interrupted tool batch.
+            if !response.content.is_empty() {
+                continuation_messages.push(Message::new(
+                    Uuid::new_v4().to_string(),
+                    Role::Assistant,
+                    response.content,
+                ));
+            }
+            let mut instruction = Message::new(
+                Uuid::new_v4().to_string(),
+                Role::User,
+                "[runtime context — ephemeral] The previous response reached its output limit. \
+                 Continue from the exact text boundary without repeating earlier text or messages \
+                 already sent through send_user. No tools from the interrupted response executed; \
+                 regenerate any needed calls in full. Earlier completed tools and their results \
+                 remain valid; do not repeat those calls.",
+            );
+            instruction.is_ephemeral = Some(true);
+            continuation_messages.push(instruction);
+        };
 
         if response.tool_calls.is_empty() {
+            if inject_steering(exec_ctx, &mut messages, &archived, true).await? {
+                last_sent_user_content = None;
+                forget_sent_reply(&turns.sent_reply);
+                if let Some(tx) = tool_events {
+                    let _ = tx.send(StreamingEvent::DraftReset).await;
+                }
+                continue;
+            }
             let response = turns
-                .conclude(response, last_presented_content.take(), &mut messages)
+                .conclude(response, last_sent_user_content.take(), &mut messages)
                 .await?;
             return Ok((
                 response,
@@ -232,27 +370,26 @@ async fn drive(
             ));
         }
 
+        // The last tool round still needs a response, but cannot authorize more tools.
+        if iteration == config.max_iterations {
+            break;
+        }
+
         messages.push(Message {
             tool_calls: Some(response.tool_calls.clone()),
             thinking: response.thinking.clone(),
+            anthropic_content: response.anthropic_content.clone(),
             ..Message::new(
                 Uuid::new_v4().to_string(),
                 Role::Assistant,
                 response.content.clone(),
             )
         });
-        crate::project_checkpoint::flush(&messages).await?;
-        crate::engine_workflow_sessions::flush_session_checkpoint(&messages).await?;
-        crate::turn_ack::acknowledge(
-            &messages[messages.len() - 1],
-            turn_request(&messages).unwrap_or_default(),
-        )
-        .await;
 
         if let Some(observer) = tool_observer.as_mut() {
             session_ctx.refresh_tool_observer(observer);
         }
-        let (outcome, changed) = dispatch_recording_changes(
+        let outcome = dispatch(
             response.tool_calls,
             DispatchContext {
                 registry: registry.clone(),
@@ -262,18 +399,47 @@ async fn drive(
                 trace,
                 observer: tool_observer.as_ref(),
                 provider: Some(provider.clone()),
+                exec_ctx,
             },
         )
         .await;
-        verify_note = reminders.note_for(&changed);
         messages.extend(outcome.messages);
-        crate::project_checkpoint::flush(&messages).await?;
-        crate::engine_workflow_sessions::flush_session_checkpoint(&messages).await?;
-        all_timing.extend(outcome.timing);
         if let Some(rc) = outcome.presented {
-            last_presented_content = Some(rc);
+            last_sent_user_content = Some(rc);
+        }
+        let mut final_sent = false;
+        for record in &outcome.timing {
+            if record.tool_name == "send_user" && !record.is_error {
+                note_send_user(&turns.sent_reply, &record.arguments);
+                final_sent |= is_final_send(&record.arguments);
+            }
+        }
+        all_timing.extend(outcome.timing);
+
+        // The bot sent its final answer: the run ends here, without another model call.
+        if final_sent {
+            let closing = ChatResponse {
+                content: String::new(),
+                tool_calls: Vec::new(),
+                rich_content: None,
+                usage: None,
+                finish_reason: "stop".to_owned(),
+                total_ms: response.total_ms,
+                ttft_ms: response.ttft_ms,
+                thinking: None,
+                anthropic_content: None,
+            };
+            let response = turns
+                .conclude(closing, last_sent_user_content.take(), &mut messages)
+                .await?;
+            return Ok((
+                response,
+                completion_transcript(messages, archived),
+                all_timing,
+            ));
         }
 
+        iteration += 1;
         if guard.stalled() {
             break;
         }
@@ -283,41 +449,154 @@ async fn drive(
         }
     }
 
-    // Max iterations or a loop stall — make one final no-tools call so the model can
-    // summarise what it has done and give the user a coherent response.
-    // The persisted conversation history means the user can continue with a follow-up.
-    if config.max_iterations == 0 {
-        return Err(AppError::Agent("empty ReAct execution".to_owned()));
+    let (attribute, reason) = if guard.stalled() {
+        ("loopStall", "Agent stopped after repeated tool calls")
+    } else {
+        ("maxIterationsReached", "Agent reached its tool-call limit")
+    };
+    if let Some(trace) = trace {
+        trace.set_attribute(attribute, serde_json::Value::Bool(true));
     }
-    note_wrap_up_reason(trace, &guard);
+    Err(AppError::Agent(reason.to_owned()))
+}
 
-    let mut wrap_up_request = build_chat_request(messages.clone(), &session_ctx, config, &guard);
-    wrap_up_request.tools = None;
-    wrap_up_request
-        .messages
-        .push(wrap_up_notice(guard.stalled(), &all_timing));
-    let wrap_up_call = crate::tracing::LlmCall::wrap_up(&wrap_up_request);
-    let response = turns
-        .call(wrap_up_request, &wrap_up_call, &messages)
-        .await?;
-    let response = turns
-        .conclude(response, last_presented_content.take(), &mut messages)
-        .await?;
-    Ok((
-        response,
-        completion_transcript(messages, archived),
-        all_timing,
-    ))
+#[allow(clippy::too_many_arguments)]
+async fn drive_cli_headless(
+    provider: &Arc<Provider>,
+    registry: Arc<ToolRegistry>,
+    session_ctx: Arc<SessionToolContext>,
+    exec_ctx: &ToolExecutionContext,
+    mut messages: Vec<Message>,
+    config: &AgentConfig,
+    tool_events: Option<&mpsc::Sender<StreamingEvent>>,
+    tool_observer: Option<&crate::tool_call_metrics::ToolCallObserver>,
+    turns: &mut ModelTurns<'_>,
+) -> Result<(ChatResponse, Vec<Message>, Vec<ToolTimingRecord>)> {
+    let prepare = rushdino_common::timing::Stage::new("provider", "prepare");
+    let guard = TurnGuard::new(config.repeated_tool_calls);
+    let mut request = build_chat_request(messages.clone(), &session_ctx, config, &guard, exec_ctx);
+    if crate::channel_turn::channel_of_context(exec_ctx).is_some() {
+        request.cli_sandbox = CliSandbox::ChannelRestricted;
+    }
+    let allowed_tools = request.tools.take().unwrap_or_default();
+    let bridge = if allowed_tools.is_empty() {
+        None
+    } else {
+        Some(
+            crate::mcp_bridge::McpToolBridge::start(
+                registry,
+                exec_ctx.clone(),
+                compute_base_taint(&messages),
+                tool_events.cloned(),
+                turns.trace.cloned(),
+                tool_observer.cloned(),
+                provider.clone(),
+                allowed_tools,
+                Arc::clone(&turns.sent_reply),
+            )
+            .await?,
+        )
+    };
+    if let Some(bridge) = &bridge {
+        request.mcp_bridge = Some(bridge.endpoint());
+        request.cli_sandbox = cli_sandbox(exec_ctx);
+    }
+    let call = crate::tracing::LlmCall::start(&request, crate::tracing::purpose::of_iteration(0))
+        .with_context(&request, turns.trace);
+    prepare.finish();
+
+    let call_result = turns.call(request, &call).await;
+    let (timing, presented) = match bridge {
+        Some(bridge) => bridge.close().await,
+        None => (Vec::new(), None),
+    };
+    let response = call_result?;
+    crate::runtime::check_active_execution(Some(exec_ctx)).await?;
+    let response = turns.conclude(response, presented, &mut messages).await?;
+    Ok((response, messages, timing))
+}
+
+/// Select the CLI restrictions for a turn with tools (one without tools
+/// keeps the read-only default): its workspace, which is the Space folder on a Space file's
+/// mission or a teammate's own folder. Main outside a Space works in the runtime home, next to
+/// config, credentials and `data.db`, and a background session only reads, so their CLI tools
+/// only read; RushDino's own tools on the bridge stay available for the rest. Outside-channel
+/// turns use the adapter's extra restrictions, including when they have no bridge.
+fn cli_sandbox(exec_ctx: &ToolExecutionContext) -> CliSandbox {
+    if crate::channel_turn::channel_of_context(exec_ctx).is_some() {
+        return CliSandbox::ChannelRestricted;
+    }
+    match &exec_ctx.workspace_override {
+        Some(root) if exec_ctx.turn != crate::caller::Turn::Background => {
+            CliSandbox::WorkspaceWrite { root: root.clone() }
+        }
+        _ => CliSandbox::ReadOnly,
+    }
+}
+
+async fn inject_steering(
+    context: &ToolExecutionContext,
+    messages: &mut Vec<Message>,
+    archived: &[Message],
+    close: bool,
+) -> Result<bool> {
+    if context.actor_id != "main" || context.delegation_depth != 0 {
+        return Ok(false);
+    }
+    let (Some(run), Some(pool)) = (context.run_id.as_deref(), context.run_pool.as_ref()) else {
+        return Ok(false);
+    };
+    let seen = messages
+        .iter()
+        .chain(archived)
+        .map(|message| message.id.as_str())
+        .collect();
+    let pending = crate::steering::boundary(pool, run, &seen, close).await?;
+    let changed = !pending.is_empty();
+    if context.turn == crate::caller::Turn::Main {
+        if let Some(conversation_id) = &context.conversation_id {
+            let mut admitted = Vec::new();
+            for message in &pending {
+                let text = if context.workspace_fenced {
+                    sqlx::query_scalar::<_, String>(
+                        "SELECT content FROM operator_message_sources WHERE message_id=?",
+                    )
+                    .bind(&message.id)
+                    .fetch_optional(pool.as_ref())
+                    .await?
+                } else {
+                    Some(message.content.clone())
+                };
+                if let Some(text) = text {
+                    admitted.push(crate::runtime_context::OperatorMessage {
+                        id: message.id.clone(),
+                        text,
+                        conversation_id: conversation_id.clone(),
+                        said_at: message.created_at,
+                    });
+                }
+            }
+            context
+                .operator_messages
+                .write()
+                .map_err(|_| {
+                    rushdino_common::AppError::Agent("operator message context unavailable".into())
+                })?
+                .extend(admitted);
+        }
+    }
+    messages.extend(pending);
+    Ok(changed)
 }
 
 // The helpers below build their futures boxed and outside `drive`, whose poll frame
 // every delegation level repeats on one stack.
 
-fn dispatch_recording_changes<'a>(
+fn dispatch<'a>(
     calls: Vec<ToolCall>,
     ctx: DispatchContext<'a>,
-) -> impl Future<Output = (DispatchOutcome, Vec<PathBuf>)> + 'a {
-    crate::code_checks::recording_changes(Box::pin(dispatch_tool_calls(calls, ctx)))
+) -> Pin<Box<impl Future<Output = DispatchOutcome> + 'a>> {
+    Box::pin(dispatch_tool_calls(calls, ctx))
 }
 
 fn compaction<'a>(
@@ -333,47 +612,6 @@ fn compaction<'a>(
     ))
 }
 
-/// Tells the tool-free wrap-up call which file changes this turn actually made,
-/// so a turn stopped mid-task cannot report an edit it never ran.
-fn wrap_up_notice(stalled: bool, timing: &[ToolTimingRecord]) -> Message {
-    let reason = if stalled {
-        "A repeated tool call was refused, so tool use stopped, possibly before the task was done."
-    } else {
-        "The turn reached its tool-call limit, so tool use stopped, possibly before the task was done."
-    };
-    let changes: Vec<_> = ["write", "edit"]
-        .into_iter()
-        .filter_map(|tool| {
-            let count = timing
-                .iter()
-                .filter(|record| record.tool_name == tool && !record.is_error)
-                .count();
-            (count > 0).then(|| {
-                let times = if count == 1 { "time" } else { "times" };
-                format!("`{tool}` succeeded {count} {times} this turn.")
-            })
-        })
-        .collect();
-    let changes = if changes.is_empty() {
-        "No `write` or `edit` call succeeded this turn.".to_owned()
-    } else {
-        changes.join(" ")
-    };
-    ephemeral_note(format!(
-        "[runtime context — ephemeral]\n## Tools stopped\n{reason} {changes} \
-         Report only what the tool results above show. Do not say you created, added, \
-         changed or saved anything that no successful tool result shows; say plainly \
-         what is still undone."
-    ))
-}
-
-/// Runtime context for one model request: never saved, never sent again.
-fn ephemeral_note(content: String) -> Message {
-    let mut message = Message::new(Uuid::new_v4().to_string(), Role::User, content);
-    message.is_ephemeral = Some(true);
-    message
-}
-
 // Compacted originals belong in persistence, never in subsequent model requests.
 fn completion_transcript(mut messages: Vec<Message>, archived: Vec<Message>) -> Vec<Message> {
     let prefix = messages
@@ -384,44 +622,52 @@ fn completion_transcript(mut messages: Vec<Message>, archived: Vec<Message>) -> 
     messages
 }
 
-fn note_wrap_up_reason(trace: Option<&Arc<crate::tracing::TraceContext>>, guard: &TurnGuard) {
-    if let Some(trace) = trace {
-        let reason = if guard.stalled() {
-            "loopStall"
-        } else {
-            "maxIterationsReached"
-        };
-        trace.set_attribute(reason, serde_json::Value::Bool(true));
+fn mark_rolling_cache_breakpoint(messages: &mut [Message]) {
+    if let Some(last) = messages
+        .iter_mut()
+        .rev()
+        .find(|m| m.role != Role::System && m.is_ephemeral != Some(true))
+    {
+        last.cache_breakpoint = Some(true);
     }
 }
 
 fn build_chat_request(
-    messages: Vec<Message>,
+    mut messages: Vec<Message>,
     session_ctx: &SessionToolContext,
     config: &AgentConfig,
-    guard: &TurnGuard,
+    _guard: &TurnGuard,
+    exec_ctx: &ToolExecutionContext,
 ) -> ChatRequest {
-    let tools = {
-        let mut defs = session_ctx.active_definitions();
-        defs.retain(|def| guard.offers(&def.name));
-        if defs.is_empty() {
-            None
-        } else {
-            Some(defs)
-        }
-    };
+    // Keep the advertised tool schema list stable across every iteration in a turn so
+    // provider prompt caches on `tools` are never invalidated mid-turn; per-turn caps and
+    // service shutouts are enforced at dispatch time by `TurnGuard::refusal`.
+    let defs = session_ctx.offered_definitions(exec_ctx);
+    let tools = if defs.is_empty() { None } else { Some(defs) };
+    mark_rolling_cache_breakpoint(&mut messages);
+    let model = config
+        .model_override
+        .as_deref()
+        .or_else(|| {
+            exec_ctx
+                .turn_provider
+                .as_deref()
+                .map(|provider| provider.model())
+        })
+        .unwrap_or_default();
     let mut req = ChatRequest {
         messages,
         tools,
         temperature: Some(0.2),
-        max_tokens: Some(8192),
+        max_tokens: Some(rushdino_providers::catalog::turn_output_tokens(model)),
         model: config.model_override.clone(),
         thinking_level: Some(config.thinking_level.clone()),
         prompt_cache_key: None,
         system_layers: None,
+        mcp_bridge: None,
+        cli_sandbox: Default::default(),
     };
-    crate::prompt_cache::prepare_chat_request(&mut req);
-    crate::runtime_context::add_current_time(&mut req);
+    crate::prompt_cache::prepare_chat_request(&mut req, Some(exec_ctx));
     req
 }
 

@@ -9,13 +9,11 @@ use axum::{
     routing::post,
     Json, Router,
 };
-use futures::{SinkExt, StreamExt};
 use rushdino_common::{
     config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile},
     AppConfig, CredentialsConfig,
 };
 use serde_json::{json, Value};
-use tokio_tungstenite::{connect_async, tungstenite::Message};
 
 use crate::support::{self, signed::serve};
 
@@ -34,25 +32,56 @@ async fn openai(State(captured): State<Captured>, Json(body): Json<Value>) -> Re
     Json(json!({"choices": [{"message": {"role": "assistant", "content": "openai reply"}, "finish_reason": "stop"}], "usage": {"prompt_tokens": 10, "completion_tokens": 2}})).into_response()
 }
 
-async fn anthropic(State(captured): State<Captured>, Json(body): Json<Value>) -> Json<Value> {
+/// Anthropic sign-in always streams, so a streamed request gets `message` as stream events.
+fn anthropic_reply(stream: bool, message: Value) -> Response {
+    if !stream {
+        return Json(message).into_response();
+    }
+    let mut events = vec![json!({"type": "message_start", "message": {"usage": message["usage"]}})];
+    for (index, block) in message["content"].as_array().unwrap().iter().enumerate() {
+        if block["type"] == "text" {
+            events.push(json!({"type": "content_block_start", "index": index, "content_block": {"type": "text", "text": ""}}));
+            events.push(json!({"type": "content_block_delta", "index": index, "delta": {"type": "text_delta", "text": block["text"]}}));
+        } else {
+            events.push(json!({"type": "content_block_start", "index": index, "content_block": {"type": "tool_use", "id": block["id"], "name": block["name"], "input": {}}}));
+            events.push(json!({"type": "content_block_delta", "index": index, "delta": {"type": "input_json_delta", "partial_json": block["input"].to_string()}}));
+        }
+        events.push(json!({"type": "content_block_stop", "index": index}));
+    }
+    events.push(json!({"type": "message_delta", "delta": {"stop_reason": message["stop_reason"]}, "usage": {"output_tokens": 2}}));
+    events.push(json!({"type": "message_stop"}));
+    let body: String = events
+        .iter()
+        .map(|event| format!("data: {event}\n\n"))
+        .collect();
+    ([("content-type", "text/event-stream")], body).into_response()
+}
+
+async fn anthropic(State(captured): State<Captured>, Json(body): Json<Value>) -> Response {
     captured.lock().unwrap().push(body.clone());
+    let stream = body["stream"] == true;
     if body["messages"]
         .as_array()
         .and_then(|messages| messages.last())
         .is_some_and(|message| {
-            message["content"] == "delegate with this provider"
-                || message["content"].as_array().is_some_and(|blocks| {
-                    blocks
-                        .iter()
-                        .any(|block| block["text"] == "delegate with this provider")
+            let asked = |text: &Value| {
+                text.as_str().is_some_and(|text| {
+                    support::tool_llm::strip_sent_header(text) == "message with this provider"
                 })
+            };
+            asked(&message["content"])
+                || message["content"]
+                    .as_array()
+                    .is_some_and(|blocks| blocks.iter().any(|block| asked(&block["text"])))
         })
     {
-        return Json(
-            json!({"content": [{"type": "tool_use", "id": "delegate-selected", "name": "delegate", "input": {"agent_name": "software-engineer", "task": "reply from the selected provider"}}], "stop_reason": "tool_use", "usage": {"input_tokens": 10, "output_tokens": 2}}),
+        return anthropic_reply(
+            stream,
+            json!({"content": [{"type": "tool_use", "id": "message-selected", "name": "message_agent", "input": {"to": "software-engineer", "content": "reply from the selected provider"}}], "stop_reason": "tool_use", "usage": {"input_tokens": 10, "output_tokens": 2}}),
         );
     }
-    Json(
+    anthropic_reply(
+        stream,
         json!({"content": [{"type": "text", "text": "anthropic reply"}], "stop_reason": "end_turn", "usage": {"input_tokens": 10, "output_tokens": 2}}),
     )
 }
@@ -61,8 +90,13 @@ fn profile(id: &str, kind: Provider, base: String) -> ProviderProfile {
     ProviderProfile {
         id: id.into(),
         name: id.into(),
+        // OpenAI and Anthropic stand-ins are loopback sign-in profiles; the rest use keys.
+        auth_method: if kind.signs_in_only() {
+            AuthMethod::OAuth
+        } else {
+            AuthMethod::ApiKey
+        },
         provider_kind: kind,
-        auth_method: AuthMethod::ApiKey,
         base_url: Some(base),
     }
 }
@@ -144,6 +178,7 @@ async fn selected_models_route_each_run_without_global_or_background_mutation() 
             id.into(),
             ProfileSecrets {
                 api_key: Some("fixture-only-key".into()),
+                access_token: Some("fixture-only-key".into()),
                 ..Default::default()
             },
         );
@@ -183,32 +218,13 @@ async fn selected_models_route_each_run_without_global_or_background_mutation() 
         captured_anthropic.lock().unwrap().last().unwrap()["model"],
         "claude-sonnet-5"
     );
-    let (mut socket, _) = connect_async(base.replacen("http://", "ws://", 1) + "/api/ws/chat")
-        .await
-        .unwrap();
-    socket
-        .send(Message::Text(
-            json!({"message": "switch back", "profile_id": "openai-chat", "model": "gpt-4.1-mini"})
-                .to_string(),
-        ))
-        .await
-        .unwrap();
-    tokio::time::timeout(std::time::Duration::from_secs(15), async {
-        while let Some(frame) = socket.next().await {
-            let frame = frame.unwrap();
-            if let Message::Text(text) = frame {
-                let event: Value = serde_json::from_str(&text).unwrap();
-                assert_ne!(event["type"], "error", "{event}");
-                if event["type"] == "assistant_message" {
-                    return;
-                }
-            }
-        }
-        panic!("socket closed before completion");
-    })
-    .await
-    .unwrap();
-    socket.close(None).await.unwrap();
+    support::signed::Signed::new(base.clone(), "fixture")
+        .turn_with(
+            "desktop",
+            "switch back",
+            json!({"profileId":"openai-chat","model":"gpt-4.1-mini"}),
+        )
+        .await;
     assert_eq!(
         captured_openai.lock().unwrap().last().unwrap()["model"],
         "gpt-4.1-mini"
@@ -231,25 +247,30 @@ async fn selected_models_route_each_run_without_global_or_background_mutation() 
         .await
         .unwrap();
     assert_eq!(health["chat_ready"], true);
-    let before_delegate = captured_anthropic.lock().unwrap().len();
+    let before_message = captured_anthropic.lock().unwrap().len();
     let before_other = captured_openai.lock().unwrap().len();
     let delegated = client.post(format!("{base}/api/chat"))
-        .json(&json!({"message": "delegate with this provider", "profile_id": "anthropic-chat", "model": "claude-sonnet-5"}))
+        .json(&json!({"message": "message with this provider", "profile_id": "anthropic-chat", "model": "claude-sonnet-5"}))
         .send().await.unwrap();
     assert!(
         delegated.status().is_success(),
         "{}",
         delegated.text().await.unwrap()
     );
+    let reached = support::eventually(
+        || async { captured_anthropic.lock().unwrap().len() - before_message },
+        |count| *count >= 4,
+    )
+    .await;
     assert_eq!(
-        captured_anthropic.lock().unwrap().len() - before_delegate,
-        3,
-        "root, delegate and root completion must all reach the selected provider"
+        reached,
+        4,
+        "root call, enqueue reply, inbox teammate, and Main wake synthesis must all reach the selected provider"
     );
     assert_eq!(
         captured_openai.lock().unwrap().len(),
         before_other,
-        "delegate leaked to engine provider"
+        "teammate message or wake-up leaked to engine provider"
     );
     let independent = client
         .post(format!("{base}/api/chat"))
@@ -276,15 +297,24 @@ async fn chat_model_choice_is_durable_shared_and_always_names_a_model() {
     let config = AppConfig {
         profiles: vec![profile(
             "local",
-            Provider::Ollama,
+            Provider::OpenAI,
             "http://127.0.0.1:9/v1".into(),
         )],
         ..AppConfig::default()
     };
+    let mut credentials = CredentialsConfig::default();
+    credentials.profiles.insert(
+        "local".into(),
+        ProfileSecrets {
+            api_key: Some("fixture-key".into()),
+            access_token: Some("fixture-key".into()),
+            ..Default::default()
+        },
+    );
     let app = Box::pin(support::build_test_app(
         home.path(),
         config,
-        CredentialsConfig::default(),
+        credentials.clone(),
     ))
     .await;
     let mut server = OwnedServer::start(app).await;
@@ -326,12 +356,7 @@ async fn chat_model_choice_is_durable_shared_and_always_names_a_model() {
     }
     server.stop().await;
     let restored = AppConfig::load_from_path(&home.path().join("config.toml")).unwrap();
-    let app = Box::pin(support::build_test_app(
-        home.path(),
-        restored,
-        CredentialsConfig::default(),
-    ))
-    .await;
+    let app = Box::pin(support::build_test_app(home.path(), restored, credentials)).await;
     let mut reopened = OwnedServer::start(app).await;
     let fresh_client = reqwest::Client::new();
     let shared: Value = fresh_client
@@ -381,19 +406,19 @@ async fn chat_model_choice_is_durable_shared_and_always_names_a_model() {
     reopened.stop().await;
 }
 
-/// Without a TypeSafe key, `auto` runs as `manual`, and a run that names no model uses the
-/// model picked in Main chat; a new pick applies to the next run without a restart.
+/// Without a TypeSafe key, Main uses its harness default model unless a request
+/// supplies an explicit override, which does not change later requests.
 #[tokio::test]
-async fn runs_without_a_model_use_the_main_chat_pick_and_auto_needs_a_key() {
+async fn runs_without_a_model_use_harness_default_without_a_typesafe_key() {
     let home = tempfile::tempdir().unwrap();
     let captured: Captured = Arc::default();
     let openai_base = serve(
         Router::new()
-            .route("/v1/chat/completions", post(openai))
+            .merge(support::responses_mock::routes(post(openai)))
             .with_state(captured.clone()),
     )
     .await;
-    let mut config = AppConfig {
+    let config = AppConfig {
         profiles: vec![profile(
             "openai-chat",
             Provider::OpenAI,
@@ -401,16 +426,16 @@ async fn runs_without_a_model_use_the_main_chat_pick_and_auto_needs_a_key() {
         )],
         chat_model_choice: Some(rushdino_common::config::ChatModelChoice {
             profile_id: "openai-chat".into(),
-            model: "gpt-4.1".into(),
+            model: "gpt-6.2-sol".into(),
         }),
         ..Default::default()
     };
-    config.agent.model_selection = rushdino_common::config::ModelSelection::Auto;
     let mut credentials = CredentialsConfig::default();
     credentials.profiles.insert(
         "openai-chat".into(),
         ProfileSecrets {
             api_key: Some("fixture-only-key".into()),
+            access_token: Some("fixture-only-key".into()),
             ..Default::default()
         },
     );
@@ -426,25 +451,18 @@ async fn runs_without_a_model_use_the_main_chat_pick_and_auto_needs_a_key() {
         .json()
         .await
         .unwrap();
-    assert_eq!(shown["agent"]["model_selection"], "auto");
-    assert_eq!(shown["agent"]["effective_model_selection"], "manual");
     assert_eq!(shown["agent"]["typesafe_key_set"], false);
 
-    let refused = client
-        .patch(format!("{base}/api/config"))
-        .json(&json!({"agent": {"model_selection": "auto"}}))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(refused.status(), reqwest::StatusCode::BAD_REQUEST);
-    assert!(refused.text().await.unwrap().contains("TypeSafe"));
-
     for (case, body, expected) in [
-        ("no profile, no model", json!({"message": "hi"}), "gpt-4.1"),
+        (
+            "no profile, no model",
+            json!({"message": "hi"}),
+            "gpt-6.2-sol",
+        ),
         (
             "profile only",
             json!({"message": "hi", "profile_id": "openai-chat"}),
-            "gpt-4.1",
+            "gpt-6.2-sol",
         ),
         (
             "explicit model",
@@ -465,14 +483,6 @@ async fn runs_without_a_model_use_the_main_chat_pick_and_auto_needs_a_key() {
     }
 
     client
-        .patch(format!("{base}/api/config"))
-        .json(&json!({"chat_model_choice": {"profile_id": "openai-chat", "model": "gpt-4.1-mini"}}))
-        .send()
-        .await
-        .unwrap()
-        .error_for_status()
-        .unwrap();
-    client
         .post(format!("{base}/api/chat"))
         .json(&json!({"message": "hi"}))
         .send()
@@ -481,39 +491,48 @@ async fn runs_without_a_model_use_the_main_chat_pick_and_auto_needs_a_key() {
         .error_for_status()
         .unwrap();
     let model = captured.lock().unwrap().last().unwrap()["model"].clone();
-    evidence.push(json!({"case": "after a new pick", "model": model}));
-    assert_eq!(model, "gpt-4.1-mini");
+    evidence.push(json!({"case": "after explicit request override", "model": model}));
+    assert_eq!(model, "gpt-6.2-sol");
 
-    let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join("main_chat_model_pick.json");
+    let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join("main_model_resolution.json");
     std::fs::write(path, serde_json::to_vec_pretty(&evidence).unwrap()).unwrap();
 }
 
-/// A profile has no model of its own: a run on one Main chat never picked a model for names
-/// none, so it is refused with what to do, while the picked profile still runs.
+/// OpenAI and Anthropic connections can use their flagship harness defaults (`gpt-6.2-sol` and
+/// `claude-opus-5-5`); other unpicked providers still need an explicit model. Neither connection
+/// may inherit the picked profile's model.
 #[tokio::test]
-async fn a_run_on_a_profile_with_no_chat_model_asks_to_choose_one() {
+async fn unpicked_profiles_use_only_their_provider_default_or_an_explicit_model() {
     let home = tempfile::tempdir().unwrap();
     let captured: Captured = Arc::default();
     let openai_base = serve(
         Router::new()
-            .route("/v1/chat/completions", post(openai))
+            .route("/v1/messages", post(anthropic))
+            .merge(support::responses_mock::routes(post(openai)))
             .with_state(captured.clone()),
     )
     .await;
     let config = AppConfig {
         profiles: vec![
             profile("picked", Provider::OpenAI, format!("{openai_base}/v1")),
-            profile("unpicked", Provider::OpenAI, format!("{openai_base}/v1")),
+            profile(
+                "unpicked",
+                Provider::OpenRouter,
+                format!("{openai_base}/v1"),
+            ),
+            profile("new-anthropic", Provider::Anthropic, openai_base.clone()),
+            profile("new-openai", Provider::OpenAI, format!("{openai_base}/v1")),
         ],
         chat_model_choice: Some(support::chat_on("picked", "gpt-4.1")),
         ..Default::default()
     };
     let mut credentials = CredentialsConfig::default();
-    for id in ["picked", "unpicked"] {
+    for id in ["picked", "unpicked", "new-anthropic", "new-openai"] {
         credentials.profiles.insert(
             id.into(),
             ProfileSecrets {
                 api_key: Some("fixture-only-key".into()),
+                access_token: Some("fixture-only-key".into()),
                 ..Default::default()
             },
         );
@@ -531,7 +550,7 @@ async fn a_run_on_a_profile_with_no_chat_model_asks_to_choose_one() {
     let body = refused.text().await.unwrap();
     assert!(!status.is_success(), "{status}: {body}");
     assert!(
-        body.contains("Choose a model for unpicked in chat first"),
+        body.contains("Set a model for unpicked with `rushdino configure --model` first"),
         "{body}"
     );
     assert!(
@@ -539,19 +558,38 @@ async fn a_run_on_a_profile_with_no_chat_model_asks_to_choose_one() {
         "nothing reached the provider"
     );
 
-    let named = client
-        .post(format!("{base}/api/chat"))
-        .json(&json!({"message": "hi", "profile_id": "unpicked", "model": "gpt-4.1-mini"}))
-        .send()
-        .await
-        .unwrap();
-    assert!(
-        named.status().is_success(),
-        "{}",
-        named.text().await.unwrap()
-    );
-    assert_eq!(
-        captured.lock().unwrap().last().unwrap()["model"],
-        "gpt-4.1-mini"
-    );
+    for (request, expected_model) in [
+        (
+            json!({"message": "hi", "profile_id": "new-openai"}),
+            "gpt-6.2-sol",
+        ),
+        (
+            json!({"message": "hi", "profile_id": "new-openai", "model": "gpt-4.1-mini"}),
+            "gpt-4.1-mini",
+        ),
+        (
+            json!({"message": "hi", "profile_id": "new-anthropic"}),
+            "claude-opus-5-5",
+        ),
+        (
+            json!({"message": "hi", "profile_id": "new-anthropic", "model": "claude-sonnet-4-5"}),
+            "claude-sonnet-4-5",
+        ),
+    ] {
+        let response = client
+            .post(format!("{base}/api/chat"))
+            .json(&request)
+            .send()
+            .await
+            .unwrap();
+        assert!(
+            response.status().is_success(),
+            "{request}: {}",
+            response.text().await.unwrap()
+        );
+        assert_eq!(
+            captured.lock().unwrap().last().unwrap()["model"],
+            expected_model
+        );
+    }
 }

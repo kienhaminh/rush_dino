@@ -2,15 +2,15 @@
 
 import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useState } from "react";
-import { crewLabel, Mark, type CrewName } from "./crew";
+import { Mark, teamLabel, type TeamName } from "./team";
 import { EASE, Slide, SlideHeader } from "./slide";
 
 type Verdict = "ran" | "held";
 
-const REQUESTS: { agent: CrewName; action: string; detail: string; project: string; verdict: Verdict }[] = [
-  { agent: "anky", action: "Run the parser tests", detail: "cargo test -p parser", project: "launch-site", verdict: "ran" },
-  { agent: "bronto", action: "Delete files outside the project", detail: "rm -rf ~/Documents/old-builds", project: "launch-site", verdict: "held" },
-  { agent: "ptera", action: "Run a script from the internet", detail: "curl example.com/install.sh | sh", project: "research", verdict: "held" },
+const REQUESTS: { agent: TeamName; action: string; detail: string; workspace: string; verdict: Verdict }[] = [
+  { agent: "anky", action: "Run the parser tests", detail: "cargo test -p parser", workspace: "launch-site", verdict: "ran" },
+  { agent: "bronto", action: "Delete files outside the workspace", detail: "rm -rf ~/Documents/old-builds", workspace: "launch-site", verdict: "held" },
+  { agent: "ptera", action: "Run a script from the internet", detail: "curl example.com/install.sh | sh", workspace: "research", verdict: "held" },
 ];
 
 type Outcome = Verdict | null;
@@ -33,8 +33,8 @@ export function Safety() {
   return (
     <Slide id="safety" label="Safety">
       <SlideHeader title="Risky commands wait for your OK.">
-        Every command is checked before it runs, and risky ones wait for you. Commands write only inside their
-        project, experiments run in a sandbox, and one switch pauses every Workflow and automation.
+        Every command is checked before it runs, and risky ones wait for you. Commands can write only inside their
+        agent&apos;s workspace, and one switch stops all autonomous work.
       </SlideHeader>
 
       <div className="mt-7 max-w-[720px] short:mt-5">
@@ -58,8 +58,8 @@ export function Safety() {
                 exit={{ opacity: 0 }}
                 className="flex h-[164px] flex-col items-start justify-center rounded-2xl border border-dashed border-line-strong px-6"
               >
-                <p className="text-[17px] font-semibold text-fg">Workflows and automations are on hold.</p>
-                <p className="mt-1 text-[14px] text-fg-muted">Workflows and automations wait until you switch back on. You can still chat.</p>
+                <p className="text-[17px] font-semibold text-fg">Autonomous work is on hold.</p>
+                <p className="mt-1 text-[14px] text-fg-muted">Background processes stop and agents wait until you switch back on. You can still chat.</p>
               </motion.div>
             )}
           </AnimatePresence>
@@ -69,7 +69,7 @@ export function Safety() {
           <div className="flex items-center justify-between gap-4 rounded-2xl border border-line bg-surface px-5 py-4 shadow-lift">
             <div>
               <p className="text-[15px] font-semibold text-fg">Master Switch</p>
-              <p className="mt-0.5 text-[13px] text-fg-muted">{on ? "On. Agents can work." : "Off. Workflows and automations paused."}</p>
+              <p className="mt-0.5 text-[13px] text-fg-muted">{on ? "On. Agents can work." : "Off. Autonomous work is stopped."}</p>
             </div>
             <button
               type="button"
@@ -102,18 +102,18 @@ export function Safety() {
               style={{ background: "radial-gradient(closest-side, var(--glow), transparent)" }}
             />
             <p className="relative flex items-center justify-between text-[15px] font-semibold text-fg">
-              Sandbox
+              Shell sandbox
               <span className="flex items-center gap-1.5 text-[12px] font-medium text-accent-text">
-                <span className="size-3 animate-spin rounded-full border-2 border-accent/25 border-t-accent motion-reduce:animate-none" />
-                experiment running
+                <span className="size-2 rounded-full bg-success" />
+                on
               </span>
             </p>
             <ul className="relative mt-2 flex flex-col gap-1 text-[13px] text-fg-muted">
               <li className="flex items-center gap-2">
-                <Icon d="M2 6.5a9 9 0 0 1 12 0M4.5 9a5.5 5.5 0 0 1 7 0M7 11.5a2 2 0 0 1 2 0M2.5 2.5l11 11" /> No network access
+                <Icon d="M2.5 4.5h4l1.5 1.5h5.5v6.5h-11z" /> Writes only inside its workspace
               </li>
               <li className="flex items-center gap-2">
-                <Icon d="M5 2.5h6.5v9H5zM3 5v8.5h6.5" /> Writes only to its own copy
+                <Icon d="M4 7V5a4 4 0 0 1 8 0v2M3.5 7h9v6.5h-9z" /> Credentials and database stay closed
               </li>
             </ul>
           </div>
@@ -147,10 +147,10 @@ function Ticket({
         <div className="mt-3 flex items-center gap-4 border-t border-dashed border-accent/30 pt-2.5 text-[12.5px] text-fg-muted">
           <span className="flex items-center gap-1.5">
             <Mark name={request.agent} size={18} />
-            {crewLabel(request.agent)}
+            {teamLabel(request.agent)}
           </span>
           <span>
-            Project <span className="font-medium text-fg">{request.project}</span>
+            Workspace <span className="font-medium text-fg">{request.workspace}</span>
           </span>
         </div>
       </div>
@@ -161,7 +161,7 @@ function Ticket({
           type="button"
           disabled={outcome !== null}
           onClick={() => onRun(request.verdict)}
-          className="h-10 rounded-xl bg-accent text-sm font-semibold text-on-accent transition-colors hover:bg-accent-hover disabled:opacity-40"
+          className="h-10 rounded-xl bg-primary text-sm font-semibold text-on-primary transition-colors hover:bg-primary-hover disabled:opacity-40"
         >
           Run it
         </button>

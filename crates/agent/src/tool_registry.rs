@@ -1,66 +1,155 @@
 use std::{
-    collections::{BTreeMap, HashMap},
-    sync::{Arc, RwLock},
-    time::Duration,
+    collections::{BTreeMap, HashMap, HashSet},
+    sync::{Arc, OnceLock, RwLock},
 };
 
-use async_trait::async_trait;
-use serde_json::Value;
-
-use rushdino_common::Result;
+pub use crate::tool_contract::{
+    IntoToolOutput, JsonOutput, Tool, ToolCategory, ToolContext, ToolInvocation, ToolMetadata,
+    ToolSource, TypedTool,
+};
 use rushdino_providers::types::ToolDefinition;
 
-#[async_trait]
-pub trait Tool: Send + Sync {
-    fn name(&self) -> &str;
-    fn description(&self) -> &str;
-    fn parameters(&self) -> Value;
-    /// Maximum number of times this tool may be called within a single react
-    /// loop (one user turn). `None` means unlimited. When the limit is reached
-    /// the react loop returns a guidance message instead of executing the tool.
-    fn max_calls_per_turn(&self) -> Option<usize> {
-        None
-    }
-    /// Only reads, so it may run alongside other such calls from the same
-    /// response; any other call runs alone, in the order the model made it.
-    fn concurrency_safe(&self) -> bool {
-        false
-    }
-    /// Longest one call may run before it fails as `timeout`; `None` lets it
-    /// run until it returns.
-    fn timeout(&self) -> Option<Duration> {
-        None
-    }
-    async fn execute(&self, args: Value) -> Result<String>;
+/// Registers a cohesive set of tools belonging to one [`ToolSource`] (built-ins, server core,
+/// or an external MCP server).
+pub trait ToolContributor: Send + Sync {
+    fn source(&self) -> ToolSource;
+    fn contribute(&self) -> Vec<Arc<dyn Tool>>;
 }
 
 pub struct ToolRegistry {
-    tools: RwLock<HashMap<String, Arc<dyn Tool>>>,
-    /// Tools discovered at runtime (MCP servers), keyed by source.
-    external: RwLock<BTreeMap<String, Vec<Arc<dyn Tool>>>>,
+    /// Registered tools grouped by [`ToolSource`]. `BTreeMap` iteration guarantees deterministic
+    /// precedence: `BuiltIn` < `ServerCore` < `Mcp(_)`.
+    entries: RwLock<BTreeMap<ToolSource, Vec<Arc<dyn Tool>>>>,
     /// Installed tools the live configuration leaves out.
     disabled: Arc<RwLock<Vec<String>>>,
+    /// Cached full definitions, invalidated whenever entries or disabled tools change.
+    cached_defs: RwLock<Option<Vec<ToolDefinition>>>,
+    /// Cached enabled external definitions, invalidated whenever entries or disabled tools change.
+    cached_external_defs: RwLock<Option<Vec<ToolDefinition>>>,
+    /// Recent calls of turns working in a Space folder, shared by every turn's registry.
+    activity: Arc<crate::tool_activity::ToolActivityLog>,
+    /// The repository notes bots were given, shared by every turn's registry.
+    repo_context: Arc<crate::repo_context::RepoContextNotes>,
 }
 
 impl ToolRegistry {
     pub fn new() -> Self {
         Self {
-            tools: RwLock::new(HashMap::new()),
-            external: RwLock::new(BTreeMap::new()),
+            entries: RwLock::new(BTreeMap::new()),
             disabled: Arc::new(RwLock::new(Vec::new())),
+            cached_defs: RwLock::new(None),
+            cached_external_defs: RwLock::new(None),
+            activity: Arc::new(crate::tool_activity::ToolActivityLog::new()),
+            repo_context: Arc::new(crate::repo_context::RepoContextNotes::new()),
         }
     }
 
+    /// The repository context a tool result carries the first time a bot reaches into a git
+    /// repository in a conversation.
+    pub fn repo_context(&self) -> &Arc<crate::repo_context::RepoContextNotes> {
+        &self.repo_context
+    }
+
+    /// Recent calls of turns working in a Space folder (a file window's bot cursors).
+    pub fn activity(&self) -> &Arc<crate::tool_activity::ToolActivityLog> {
+        &self.activity
+    }
+
+    fn invalidate_caches(&self) {
+        *self.cached_defs.write().unwrap_or_else(|e| e.into_inner()) = None;
+        *self
+            .cached_external_defs
+            .write()
+            .unwrap_or_else(|e| e.into_inner()) = None;
+    }
+
     pub fn set_disabled(&self, names: Vec<String>) {
-        *self.disabled.write().expect("tool registry lock poisoned") = names;
+        *self.disabled.write().unwrap_or_else(|e| e.into_inner()) = names;
+        self.invalidate_caches();
     }
 
     pub fn is_disabled(&self, name: &str) -> bool {
         self.disabled
             .read()
-            .expect("tool registry lock poisoned")
+            .unwrap_or_else(|e| e.into_inner())
             .iter()
             .any(|disabled| disabled == name)
+    }
+
+    /// Registers all tools from `contributor`, replacing any previous entries for its source.
+    pub fn register_contributor(&self, contributor: &dyn ToolContributor) {
+        self.replace_source(contributor.source(), contributor.contribute());
+    }
+
+    /// Replaces the tools provided by `source`. Passing an empty vector clears `source`.
+    pub fn replace_source(&self, source: ToolSource, tools: Vec<Arc<dyn Tool>>) {
+        let mut entries = self.entries.write().unwrap_or_else(|e| e.into_inner());
+        if tools.is_empty() {
+            entries.remove(&source);
+        } else {
+            entries.insert(source, tools);
+        }
+        drop(entries);
+        self.invalidate_caches();
+    }
+
+    /// Drops tools of every MCP source not in `servers`; core sources stay.
+    pub fn retain_mcp_sources(&self, servers: &[&str]) {
+        self.entries
+            .write()
+            .unwrap_or_else(|e| e.into_inner())
+            .retain(|source, _| match source {
+                ToolSource::Mcp(name) => servers.contains(&name.as_str()),
+                _ => true,
+            });
+        self.invalidate_caches();
+    }
+
+    pub fn register<T: Tool + 'static>(&self, tool: T) {
+        self.insert(Arc::new(tool));
+    }
+
+    pub fn insert(&self, tool: Arc<dyn Tool>) {
+        let source = tool.metadata().source;
+        let name = tool.name().to_owned();
+        let mut entries = self.entries.write().unwrap_or_else(|e| e.into_inner());
+        let bucket = entries.entry(source).or_default();
+        if let Some(existing) = bucket.iter_mut().find(|existing| existing.name() == name) {
+            *existing = tool;
+        } else {
+            bucket.push(tool);
+        }
+        drop(entries);
+        self.invalidate_caches();
+    }
+
+    /// Core tools (`BuiltIn` and `ServerCore`), deduplicated by name.
+    pub fn all_tools(&self) -> Vec<Arc<dyn Tool>> {
+        let entries = self.entries.read().unwrap_or_else(|e| e.into_inner());
+        dedup_tools(
+            entries
+                .iter()
+                .filter(|(source, _)| source.is_core())
+                .flat_map(|(_, tools)| tools.iter().cloned()),
+        )
+    }
+
+    pub fn enabled_tools(&self) -> Vec<Arc<dyn Tool>> {
+        self.all_tools()
+            .into_iter()
+            .filter(|tool| !self.is_disabled(tool.name()))
+            .collect()
+    }
+
+    /// External tools (`Mcp`), deduplicated by name.
+    pub fn external_tools(&self) -> Vec<Arc<dyn Tool>> {
+        let entries = self.entries.read().unwrap_or_else(|e| e.into_inner());
+        dedup_tools(
+            entries
+                .iter()
+                .filter(|(source, _)| source.is_external())
+                .flat_map(|(_, tools)| tools.iter().cloned()),
+        )
     }
 
     /// External tools the live configuration offers.
@@ -71,41 +160,10 @@ impl ToolRegistry {
             .collect()
     }
 
-    /// Replaces the tools `source` provides.
-    pub fn set_external(&self, source: &str, tools: Vec<Arc<dyn Tool>>) {
-        self.external
-            .write()
-            .expect("tool registry lock poisoned")
-            .insert(source.to_owned(), tools);
-    }
-
-    /// Drops the tools of every source not in `sources`.
-    pub fn retain_external(&self, sources: &[&str]) {
-        self.external
-            .write()
-            .expect("tool registry lock poisoned")
-            .retain(|source, _| sources.contains(&source.as_str()));
-    }
-
-    pub fn external_tools(&self) -> Vec<Arc<dyn Tool>> {
-        self.external
-            .read()
-            .expect("tool registry lock poisoned")
-            .values()
-            .flatten()
-            .cloned()
-            .collect()
-    }
-
-    pub fn register<T: Tool + 'static>(&self, tool: T) {
-        self.insert(Arc::new(tool));
-    }
-
-    pub fn insert(&self, tool: Arc<dyn Tool>) {
-        self.tools
-            .write()
-            .expect("tool registry lock poisoned")
-            .insert(tool.name().to_owned(), tool);
+    /// Every registered tool across all sources (core and MCP), deduplicated.
+    pub fn all_registered_tools(&self) -> Vec<Arc<dyn Tool>> {
+        let entries = self.entries.read().unwrap_or_else(|e| e.into_inner());
+        dedup_tools(entries.values().flat_map(|tools| tools.iter().cloned()))
     }
 
     /// A tool the live configuration offers.
@@ -113,62 +171,59 @@ impl ToolRegistry {
         if self.is_disabled(name) {
             return None;
         }
-        let builtin = self
-            .tools
-            .read()
-            .expect("tool registry lock poisoned")
-            .get(name)
-            .cloned();
-        builtin.or_else(|| {
-            self.external_tools()
-                .into_iter()
-                .find(|tool| tool.name() == name)
-        })
+        let entries = self.entries.read().unwrap_or_else(|e| e.into_inner());
+        entries
+            .values()
+            .flat_map(|tools| tools.iter())
+            .find(|tool| tool.name() == name)
+            .cloned()
     }
 
-    /// Every installed built-in and external tool.
+    /// Every installed built-in, server-core, and external tool definition.
     pub fn definitions(&self) -> Vec<ToolDefinition> {
-        let builtin: Vec<Arc<dyn Tool>> = self
-            .tools
+        if let Some(cached) = self
+            .cached_defs
             .read()
-            .expect("tool registry lock poisoned")
-            .values()
-            .cloned()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+        {
+            return cached.clone();
+        }
+        let defs: Vec<ToolDefinition> = self
+            .all_registered_tools()
+            .into_iter()
+            .map(tool_to_definition)
             .collect();
-        builtin
-            .iter()
-            .chain(&self.external_tools())
-            .map(|tool| ToolDefinition {
-                name: tool.name().to_owned(),
-                description: tool.description().to_owned(),
-                parameters: tool.parameters(),
-            })
-            .collect()
+        *self.cached_defs.write().unwrap_or_else(|e| e.into_inner()) = Some(defs.clone());
+        defs
+    }
+
+    /// Enabled external tool definitions, cached until tools or disabled list change.
+    pub fn enabled_external_definitions(&self) -> Vec<ToolDefinition> {
+        if let Some(cached) = self
+            .cached_external_defs
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+        {
+            return cached.clone();
+        }
+        let defs: Vec<ToolDefinition> = self
+            .enabled_external_tools()
+            .into_iter()
+            .map(tool_to_definition)
+            .collect();
+        *self
+            .cached_external_defs
+            .write()
+            .unwrap_or_else(|e| e.into_inner()) = Some(defs.clone());
+        defs
     }
 
     pub fn names(&self) -> Vec<String> {
-        self.tools
-            .read()
-            .expect("tool registry lock poisoned")
-            .keys()
-            .cloned()
-            .collect()
-    }
-
-    /// Every installed built-in tool.
-    pub fn all_tools(&self) -> Vec<Arc<dyn Tool>> {
-        self.tools
-            .read()
-            .expect("tool registry lock poisoned")
-            .values()
-            .cloned()
-            .collect()
-    }
-
-    pub fn enabled_tools(&self) -> Vec<Arc<dyn Tool>> {
         self.all_tools()
             .into_iter()
-            .filter(|tool| !self.is_disabled(tool.name()))
+            .map(|tool| tool.name().to_owned())
             .collect()
     }
 }
@@ -179,42 +234,27 @@ impl Default for ToolRegistry {
     }
 }
 
-/// The built-in tools Main runs with.
-pub const MAIN_TOOLS: [&str; 13] = [
-    "bash",
-    "read",
-    "write",
-    "edit",
-    "glob",
-    "grep",
-    "web_search",
-    "web_fetch",
-    "request_user_input",
-    "skill_search",
-    "skill_load",
-    "delegate",
-    "message",
-];
+/// Deduplicates tools by name while preserving first-wins priority order.
+fn dedup_tools<I: IntoIterator<Item = Arc<dyn Tool>>>(iter: I) -> Vec<Arc<dyn Tool>> {
+    let mut seen = HashSet::new();
+    iter.into_iter()
+        .filter(|tool| seen.insert(tool.name().to_owned()))
+        .collect()
+}
 
-/// The built-in tools a teammate, Project coordinator or specialist may hold; everything else
-/// goes through the `rushdino` CLI from `bash`.
-pub const TEAM_TOOLS: [&str; 10] = [
-    "bash",
-    "read",
-    "write",
-    "edit",
-    "glob",
-    "grep",
-    "web_search",
-    "web_fetch",
-    "skill_search",
-    "skill_load",
-];
+fn tool_to_definition(tool: Arc<dyn Tool>) -> ToolDefinition {
+    ToolDefinition {
+        name: tool.name().to_owned(),
+        description: tool.description().to_owned(),
+        parameters: tool.parameters(),
+    }
+}
 
 pub struct SessionToolContext {
     tools: Vec<Arc<dyn Tool>>,
     external: Option<Arc<ToolRegistry>>,
     tool_metrics: Option<Arc<crate::tool_call_metrics::ToolCallMetricsStore>>,
+    cached_base_defs: OnceLock<Vec<ToolDefinition>>,
 }
 
 impl SessionToolContext {
@@ -223,6 +263,7 @@ impl SessionToolContext {
             tools,
             external: None,
             tool_metrics: None,
+            cached_base_defs: OnceLock::new(),
         }
     }
 
@@ -232,21 +273,21 @@ impl SessionToolContext {
             tools,
             external: Some(registry),
             tool_metrics: None,
+            cached_base_defs: OnceLock::new(),
         }
     }
 
-    /// Main's simple harness: these built-in tools plus the operator's MCP tools, all sent every
-    /// request. RushDino itself is driven through the `rushdino` CLI from `bash` (ADR 0045).
-    pub fn for_main(&self) -> Self {
+    /// The shared workspace catalog: registered core tools and live external sources.
+    pub fn workspace(&self) -> Self {
+        let tools = self
+            .external
+            .as_ref()
+            .map_or_else(|| self.tools.clone(), |registry| registry.enabled_tools());
         Self {
-            tools: self
-                .tools
-                .iter()
-                .filter(|tool| MAIN_TOOLS.contains(&tool.name()))
-                .cloned()
-                .collect(),
+            tools: dedup_tools(tools),
             external: self.external.clone(),
             tool_metrics: self.tool_metrics.clone(),
+            cached_base_defs: OnceLock::new(),
         }
     }
 
@@ -262,6 +303,7 @@ impl SessionToolContext {
                 .collect(),
             external: None,
             tool_metrics: None,
+            cached_base_defs: OnceLock::new(),
         }
     }
 
@@ -278,19 +320,24 @@ impl SessionToolContext {
         self
     }
 
+    pub(crate) fn secret_redactor(&self) -> Option<Arc<rushdino_security::SecretRedactor>> {
+        self.tool_metrics
+            .as_ref()
+            .map(|store| store.secret_redactor())
+    }
+
     pub(crate) fn tool_observer(
         &self,
         task: &str,
         provider: &rushdino_providers::Provider,
         config: &crate::engine::AgentConfig,
         trace: Option<&Arc<crate::tracing::TraceContext>>,
+        execution: Option<&crate::runtime_context::ToolExecutionContext>,
     ) -> Option<crate::tool_call_metrics::ToolCallObserver> {
-        let execution = crate::tools::bash::current_tool_execution_context();
         let agent_id = trace
             .and_then(|trace| trace.attribution.agent_id.clone())
             .or_else(|| {
                 execution
-                    .as_ref()
                     .map(|context| context.actor_id.clone())
                     .filter(|id| !id.is_empty())
             })
@@ -302,7 +349,7 @@ impl SessionToolContext {
             trace_id: trace.map(|trace| trace.trace_id.clone()),
             conversation_id: trace
                 .and_then(|trace| trace.attribution.conversation_id.clone())
-                .or_else(|| execution.and_then(|context| context.conversation_id)),
+                .or_else(|| execution.and_then(|context| context.conversation_id.clone())),
             agent_id,
             provider: provider.label().to_owned(),
             model: config
@@ -322,81 +369,29 @@ impl SessionToolContext {
     }
 
     fn tool_sources(&self) -> HashMap<String, (String, String)> {
-        self.tools
-            .iter()
+        let external = self
+            .external
+            .as_ref()
+            .map(|registry| registry.enabled_external_tools())
+            .unwrap_or_default();
+        dedup_tools(self.tools.iter().cloned().chain(external))
+            .into_iter()
             .map(|tool| {
+                let source = tool.metadata().source.source_label().to_owned();
                 (
                     tool.name().to_owned(),
-                    (tool.description().to_owned(), "unadvertised".to_owned()),
+                    (tool.description().to_owned(), source),
                 )
             })
             .collect()
-    }
-
-    pub fn for_teammate(&self, allowed: &[&str]) -> Self {
-        self.for_agent(allowed, false, false)
-    }
-
-    pub fn for_project_pm(&self, allowed: &[&str]) -> Self {
-        self.for_agent(allowed, true, true)
-    }
-
-    /// Main's Project coordinator uses the team tools plus delegation.
-    pub fn for_project_main(&self) -> Self {
-        self.for_agent(&[], true, true)
-    }
-
-    pub fn for_project_specialist(&self, allowed: &[&str]) -> Self {
-        let mut allowed = allowed
-            .iter()
-            .copied()
-            .filter(|name| *name != "delegate")
-            .collect::<Vec<_>>();
-        if allowed.is_empty() {
-            // An empty allowlist means unrestricted for ordinary teammates.
-            allowed.push("__project_specialist_no_tools__");
-        }
-        self.for_agent(&allowed, false, true)
-    }
-
-    /// A team agent's harness: the [`TEAM_TOOLS`] it was given, always with `bash` for the CLI,
-    /// `read` and the skill tools. A coordinator, or a teammate outside a Project that was given
-    /// it, also delegates. An operator's MCP tool stays only when named. Every schema is sent
-    /// each request. A placeholder-only allowlist still means no tools.
-    fn for_agent(&self, allowed: &[&str], pm: bool, project: bool) -> Self {
-        let no_tools = !allowed.is_empty() && allowed.iter().all(|name| name.starts_with("__"));
-        let unrestricted = allowed.is_empty();
-        let keep = |name: &str| {
-            !no_tools
-                && (matches!(name, "bash" | "read" | "skill_search" | "skill_load")
-                    || (TEAM_TOOLS.contains(&name) && (unrestricted || allowed.contains(&name)))
-                    || (name == "delegate" && (pm || (!project && allowed.contains(&name)))))
-        };
-        let mut tools: Vec<Arc<dyn Tool>> = self
-            .tools
-            .iter()
-            .filter(|tool| keep(tool.name()))
-            .cloned()
-            .collect();
-        if let Some(external) = &self.external {
-            tools.extend(
-                external
-                    .enabled_external_tools()
-                    .into_iter()
-                    .filter(|tool| !no_tools && allowed.contains(&tool.name())),
-            );
-        }
-        Self {
-            tools,
-            external: None,
-            tool_metrics: self.tool_metrics.clone(),
-        }
     }
 
     /// The turn's registry: this context's tools the live configuration still offers.
     pub fn for_turn(&self, registry: &ToolRegistry) -> (ToolRegistry, Self) {
         let mut scoped = ToolRegistry::new();
         scoped.disabled = registry.disabled.clone();
+        scoped.activity = registry.activity.clone();
+        scoped.repo_context = registry.repo_context.clone();
         let external = self
             .external
             .as_ref()
@@ -407,13 +402,14 @@ impl SessionToolContext {
                 scoped.insert(tool.clone());
             }
         }
-        let tools = scoped.all_tools();
+        let tools = scoped.all_registered_tools();
         (
             scoped,
             Self {
                 tools,
                 external: None,
                 tool_metrics: self.tool_metrics.clone(),
+                cached_base_defs: OnceLock::new(),
             },
         )
     }
@@ -423,86 +419,64 @@ impl SessionToolContext {
         &self.tools
     }
 
-    /// Definitions exposed to the model, sorted by name.
-    pub fn active_definitions(&self) -> Vec<ToolDefinition> {
-        let external = self
-            .external
-            .as_ref()
-            .map(|registry| registry.enabled_external_tools())
-            .unwrap_or_default();
-        let mut defs: Vec<ToolDefinition> = self
-            .tools
+    /// The prompt guides of this context's own tools, in tool-name order
+    /// ([`Tool::prompt_guide`]).
+    pub fn active_prompt_guides(&self) -> Vec<String> {
+        let mut tools = dedup_tools(self.tools.iter().cloned());
+        tools.sort_by(|a, b| a.name().cmp(b.name()));
+        tools
             .iter()
-            .chain(&external)
-            .map(|t| ToolDefinition {
-                name: t.name().to_owned(),
-                description: t.description().to_owned(),
-                parameters: t.parameters(),
-            })
-            .collect();
+            .filter_map(|tool| tool.prompt_guide().map(str::to_owned))
+            .collect()
+    }
+
+    /// Definitions of this context's tools and the enabled external ones, sorted by name.
+    pub fn active_definitions(&self) -> Vec<ToolDefinition> {
+        let base_defs = self.cached_base_defs.get_or_init(|| {
+            let mut defs: Vec<ToolDefinition> = dedup_tools(self.tools.iter().cloned())
+                .into_iter()
+                .map(tool_to_definition)
+                .collect();
+            defs.sort_by(|a, b| a.name.cmp(&b.name));
+            defs
+        });
+        let Some(external) = self.external.as_ref() else {
+            return base_defs.clone();
+        };
+        let ext_defs = external.enabled_external_definitions();
+        if ext_defs.is_empty() {
+            return base_defs.clone();
+        }
+        let mut seen: HashSet<String> = base_defs.iter().map(|d| d.name.clone()).collect();
+        let mut defs = base_defs.clone();
+        for def in ext_defs {
+            if seen.insert(def.name.clone()) {
+                defs.push(def);
+            }
+        }
         defs.sort_by(|a, b| a.name.cmp(&b.name));
+        defs
+    }
+
+    /// The definitions a turn with `ctx` offers the model: [`Self::active_definitions`] without
+    /// the tools that leave themselves out of such a turn ([`Tool::offered`]).
+    pub fn offered_definitions(&self, ctx: &ToolContext) -> Vec<ToolDefinition> {
+        let withheld: HashSet<String> = dedup_tools(self.tools.iter().cloned())
+            .into_iter()
+            .filter(|tool| !tool.offered(ctx))
+            .map(|tool| tool.name().to_owned())
+            .collect();
+        let mut defs = self.active_definitions();
+        if !withheld.is_empty() {
+            defs.retain(|def| !withheld.contains(def.name.as_str()));
+        }
         defs
     }
 }
 
 #[cfg(test)]
-mod session_ctx_tests {
-    use super::*;
-    use async_trait::async_trait;
-    use serde_json::{json, Value};
-
-    struct FakeTool {
-        n: &'static str,
-    }
-    #[async_trait]
-    impl Tool for FakeTool {
-        fn name(&self) -> &str {
-            self.n
-        }
-        fn description(&self) -> &str {
-            "fake"
-        }
-        fn parameters(&self) -> Value {
-            json!({})
-        }
-        async fn execute(&self, _: Value) -> rushdino_common::Result<String> {
-            Ok(String::new())
-        }
-    }
-
-    #[test]
-    fn main_gets_only_the_basic_tools() {
-        let pool: Vec<Arc<dyn Tool>> = ["bash", "read", "task", "workflow", "project", "delegate"]
-            .into_iter()
-            .map(|n| Arc::new(FakeTool { n }) as Arc<dyn Tool>)
-            .collect();
-        let main = SessionToolContext::new(pool).for_main();
-        let names: Vec<String> = main
-            .active_definitions()
-            .into_iter()
-            .map(|d| d.name)
-            .collect();
-        assert_eq!(names, ["bash", "delegate", "read"]);
-    }
-
-    fn make_pool() -> Vec<Arc<dyn Tool>> {
-        vec![
-            Arc::new(FakeTool { n: "read" }),
-            Arc::new(FakeTool { n: "cron_create" }),
-            Arc::new(FakeTool { n: "web_search" }),
-        ]
-    }
-
-    #[test]
-    fn active_definitions_sorted_by_name() {
-        let ctx = SessionToolContext::new(make_pool());
-        let defs = ctx.active_definitions();
-        let names: Vec<&str> = defs.iter().map(|d| d.name.as_str()).collect();
-        let mut sorted = names.clone();
-        sorted.sort();
-        assert_eq!(names, sorted);
-    }
-}
+#[path = "tool_registry_session_ctx_tests.rs"]
+mod session_ctx_tests;
 
 #[cfg(test)]
 #[path = "tool_registry_skill_tests.rs"]

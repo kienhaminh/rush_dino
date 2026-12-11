@@ -17,7 +17,7 @@ async fn history_payloads_store_text_once_and_round_trip_after_upgrade() {
     let pool = Arc::new(db::init_pool(&path).await.unwrap());
     let previous = tempfile::tempdir().unwrap();
     for entry in
-        std::fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../common/migrations"))
+        std::fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../common/migrations_legacy"))
             .unwrap()
     {
         let path = entry.unwrap().path();

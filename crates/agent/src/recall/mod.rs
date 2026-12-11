@@ -1,6 +1,3 @@
-//! Recall the CLI and the harness run without a tool: conversation history, Memory and
-//! Knowledge.
-pub mod group;
+//! Recall the CLI and the harness run without a tool: conversation history and Memory.
 pub mod history;
-pub mod knowledge;
 pub mod memory;

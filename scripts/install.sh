@@ -1,4 +1,12 @@
 #!/usr/bin/env bash
+# Started with `sh install.sh` (dash on Debian and Ubuntu): run again under bash.
+if [ -z "${BASH_VERSION:-}" ]; then
+  if [ -f "$0" ] && command -v bash >/dev/null 2>&1; then
+    exec bash "$0" "$@"
+  fi
+  echo "The RushDino installer needs bash: curl -fsSL <installer URL> | bash" >&2
+  exit 1
+fi
 set -euo pipefail
 
 # ---------------------------------------------------------------------------
@@ -14,6 +22,16 @@ set -euo pipefail
 #   RUSHDINO_BUILD_FROM_SOURCE=1   Force source mode (requires tools + source)
 #   RUSHDINO_BINARY_INSTALL=1      Force binary download mode
 #   RUSHDINO_INSTALL_DIR=/path     Override the installation directory
+#   RUSHDINO_BINARY=/path          Install a binary you already have (a CI build, an offline copy)
+#
+# Server install (Linux): `install.sh --server` (or `curl … | bash -s -- --server`)
+# also sets the machine up as a RushDino server: a system user `rushdino` when run
+# as root, the systemd service with linger, Tailscale with HTTPS Serve, and a
+# health check. Options and variables for it:
+#   --no-tailscale                 Keep the API on 127.0.0.1 only (bring your own HTTPS proxy)
+#   TS_AUTHKEY=tskey-…             Join the tailnet without opening a login link
+#   TS_HOSTNAME=name               The machine's tailnet name (default: rushdino)
+#   RUSHDINO_SERVICE_USER=name     The user that runs the server when installing as root
 # ---------------------------------------------------------------------------
 
 # --- Colors & Styling -------------------------------------------------------
@@ -36,6 +54,26 @@ warn()    { echo -e "${YELLOW}⚠ ${1}${NC}"; }
 error()   { echo -e "${RED}✖ ${1}${NC}" >&2; exit 1; }
 step()    { echo -e "\n${BLUE}${BOLD}${1}${NC}"; }
 
+SERVER_MODE=false
+SERVER_TAILSCALE=true
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --server) SERVER_MODE=true ;;
+    --no-tailscale) SERVER_TAILSCALE=false ;;
+    --tailscale) SERVER_TAILSCALE=true ;;
+    -h|--help)
+      sed -n '/^# RushDino Installer/,/^# ----/p' "$0" 2>/dev/null | sed 's/^# \{0,1\}//' \
+        || echo "Usage: install.sh [--server [--no-tailscale]]"
+      exit 0
+      ;;
+    *) error "Unknown option: $1 (expected --server, --no-tailscale)" ;;
+  esac
+  shift
+done
+if [[ "$SERVER_TAILSCALE" == "false" && "$SERVER_MODE" == "false" ]]; then
+  error "--no-tailscale only applies to --server installs."
+fi
+
 echo -e "${BLUE}${BOLD}🦕 Installing RushDino${NC}"
 echo -e "${DIM}========================================${NC}"
 
@@ -48,24 +86,19 @@ REPO_OWNER="kienhaminh"
 REPO_NAME="rush_dino"
 API_BASE="https://api.github.com/repos/${REPO_OWNER}/${REPO_NAME}"
 
-# Resolve the latest release tag (includes prereleases; stable takes priority if present)
-RELEASE_TAG=""
-if command -v curl >/dev/null 2>&1; then
-  # Try stable latest first; fall back to the most recent release of any kind
-  RELEASE_TAG="$(curl -fsSL "${API_BASE}/releases/latest" 2>/dev/null | grep '"tag_name"' | head -1 | cut -d'"' -f4 || true)"
-  if [[ -z "$RELEASE_TAG" ]]; then
-    RELEASE_TAG="$(curl -fsSL "${API_BASE}/releases" 2>/dev/null | grep '"tag_name"' | head -1 | cut -d'"' -f4 || true)"
-  fi
-elif command -v wget >/dev/null 2>&1; then
-  RELEASE_TAG="$(wget -qO- "${API_BASE}/releases/latest" 2>/dev/null | grep '"tag_name"' | head -1 | cut -d'"' -f4 || true)"
-  if [[ -z "$RELEASE_TAG" ]]; then
-    RELEASE_TAG="$(wget -qO- "${API_BASE}/releases" 2>/dev/null | grep '"tag_name"' | head -1 | cut -d'"' -f4 || true)"
-  fi
-fi
-[[ -n "$RELEASE_TAG" ]] || error "Could not determine the latest release tag from GitHub. Check your internet connection."
-info "  Resolved release: ${RELEASE_TAG}"
 
-BASE_URL="https://github.com/${REPO_OWNER}/${REPO_NAME}/releases/download/${RELEASE_TAG}"
+# Resolves the latest stable, published release tag and its download URL.
+resolve_release() {
+  RELEASE_TAG=""
+  if command -v curl >/dev/null 2>&1; then
+    RELEASE_TAG="$(curl -fsSL "${API_BASE}/releases/latest" 2>/dev/null | grep '"tag_name"' | head -1 | cut -d'"' -f4 || true)"
+  elif command -v wget >/dev/null 2>&1; then
+    RELEASE_TAG="$(wget -qO- "${API_BASE}/releases/latest" 2>/dev/null | grep '"tag_name"' | head -1 | cut -d'"' -f4 || true)"
+  fi
+  [[ -n "$RELEASE_TAG" ]] || error "Could not determine the latest release tag from GitHub. Check your internet connection."
+  info "  Resolved release: ${RELEASE_TAG}"
+  BASE_URL="https://github.com/${REPO_OWNER}/${REPO_NAME}/releases/download/${RELEASE_TAG}"
+}
 
 os="$(uname -s 2>/dev/null || echo "unknown")"
 arch="$(uname -m 2>/dev/null || echo "unknown")"
@@ -82,12 +115,10 @@ case "$arch" in
   *) error "Unsupported architecture: $arch. Only x86_64 and aarch64 are supported." ;;
 esac
 
-# Releases publish only rushdino-linux-x86_64; elsewhere build from a source checkout.
-if [[ "${os_name}-${arch_name}" != "linux-x86_64" ]] && [[ ! -f "$(dirname "${BASH_SOURCE[0]:-.}")/../Cargo.toml" ]]; then
-  error "No pre-built binary for ${os_name}-${arch_name}. Clone the repository and run ./scripts/install.sh to build from source."
-fi
-
 success "Detected OS: ${os} (${arch})"
+if [[ "$SERVER_MODE" == "true" && "$os_name" != "linux" ]]; then
+  error "--server sets up a Linux machine. On a Mac, install RushDino Desktop and connect it to your server."
+fi
 
 # ---------------------------------------------------------------------------
 # Step 2: Determine install mode
@@ -104,7 +135,10 @@ if [[ -f "${REPO_ROOT}/Cargo.toml" ]]; then
 fi
 
 build_from_source=false
-if [[ "${RUSHDINO_BUILD_FROM_SOURCE:-0}" == "1" ]]; then
+local_binary="${RUSHDINO_BINARY:-}"
+if [[ -n "$local_binary" ]]; then
+  [[ -f "$local_binary" ]] || error "RUSHDINO_BINARY=${local_binary} is not a file."
+elif [[ "${RUSHDINO_BUILD_FROM_SOURCE:-0}" == "1" ]]; then
   [[ "$source_available" == "true" ]] \
     || error "RUSHDINO_BUILD_FROM_SOURCE=1 set but source tree not found at ${REPO_ROOT}"
   build_from_source=true
@@ -112,7 +146,9 @@ elif [[ "${RUSHDINO_BINARY_INSTALL:-0}" != "1" ]] && [[ "$source_available" == "
   build_from_source=true
 fi
 
-if [[ "$build_from_source" == "true" ]]; then
+if [[ -n "$local_binary" ]]; then
+  success "Mode: install the binary at ${local_binary}"
+elif [[ "$build_from_source" == "true" ]]; then
   success "Mode: build from source  (repo: ${REPO_ROOT})"
 else
   success "Mode: download pre-built binary"
@@ -140,12 +176,35 @@ download() {
   fi
 }
 
+verify_checksum() {
+  local binary="$1" checksum_file="$2" expected_name="$3"
+  local expected filename extra actual
+  IFS=' ' read -r expected filename extra < "$checksum_file" \
+    || error "Checksum file is empty or malformed: ${checksum_file}"
+  filename="${filename#\*}"
+  [[ "$expected" =~ ^[[:xdigit:]]{64}$ ]] \
+    || error "Checksum file does not contain a SHA-256 digest."
+  [[ "$filename" == "$expected_name" && -z "${extra:-}" ]] \
+    || error "Checksum filename does not match the exact release asset ${expected_name}."
+
+  if command -v sha256sum >/dev/null 2>&1; then
+    actual="$(sha256sum "$binary" | awk '{print $1}')"
+  elif command -v shasum >/dev/null 2>&1; then
+    actual="$(shasum -a 256 "$binary" | awk '{print $1}')"
+  else
+    error "No SHA-256 tool found (sha256sum / shasum); refusing to install an unverified binary."
+  fi
+  expected="$(printf '%s' "$expected" | awk '{print tolower($1)}')"
+  actual="$(printf '%s' "$actual" | awk '{print tolower($1)}')"
+  [[ "$actual" == "$expected" ]] \
+    || error "Checksum mismatch! The downloaded binary may be corrupted."
+  success "Checksum verified successfully!"
+}
+
 # ---------------------------------------------------------------------------
 # System dependency installer for source builds
 #
-# Installs pkg-config, OpenSSL dev headers, and a C compiler (needed by
-# openssl-sys and other -sys crates) using the detected package manager.
-# Also sets OPENSSL_DIR for Homebrew on macOS where OpenSSL is keg-only.
+# Installs pkg-config and a C compiler using the detected package manager.
 # ---------------------------------------------------------------------------
 ensure_system_deps() {
   local missing=()
@@ -184,41 +243,9 @@ ensure_system_deps() {
     esac
   fi
 
-  # --- Check: OpenSSL dev headers ---
-  local openssl_ok=false
-  if command -v pkg-config >/dev/null 2>&1 && pkg-config --exists openssl 2>/dev/null; then
-    openssl_ok=true
-  elif [[ -f "/usr/include/openssl/ssl.h" ]] \
-    || [[ -f "/usr/local/include/openssl/ssl.h" ]] \
-    || [[ -f "/opt/homebrew/opt/openssl/include/openssl/ssl.h" ]]; then
-    openssl_ok=true
-  fi
-
-  if [[ "$openssl_ok" == "false" ]]; then
-    case "$pm" in
-      apt)     missing+=("libssl-dev") ;;
-      dnf)     missing+=("openssl-devel") ;;
-      yum)     missing+=("openssl-devel") ;;
-      apk)     missing+=("openssl-dev") ;;
-      pkg)     missing+=("openssl") ;;
-      brew)    missing+=("openssl") ;;
-      *)       error "OpenSSL dev headers not found and no package manager detected.\n  Install them manually and retry." ;;
-    esac
-  fi
-
   # Nothing to do
   if [[ ${#missing[@]} -eq 0 ]]; then
-    success "System dependencies satisfied (pkg-config, OpenSSL, C compiler)."
-
-    # Homebrew: even if already installed, OpenSSL may be keg-only — set env vars
-    if [[ "$pm" == "brew" ]] && command -v brew >/dev/null 2>&1; then
-      local ossl_prefix
-      ossl_prefix="$(brew --prefix openssl 2>/dev/null || true)"
-      if [[ -n "$ossl_prefix" ]]; then
-        export OPENSSL_DIR="$ossl_prefix"
-        export PKG_CONFIG_PATH="${ossl_prefix}/lib/pkgconfig${PKG_CONFIG_PATH:+:${PKG_CONFIG_PATH}}"
-      fi
-    fi
+    success "System dependencies satisfied (pkg-config, C compiler)."
     return
   fi
 
@@ -240,17 +267,9 @@ ensure_system_deps() {
     yum)  $sudo_cmd yum  install -y "${missing[@]}" ;;
     apk)  $sudo_cmd apk  add --no-cache "${missing[@]}" ;;
     pkg)  $sudo_cmd pkg  install -y "${missing[@]}" ;;
-    brew)
-      brew install "${missing[@]}"
-      local ossl_prefix
-      ossl_prefix="$(brew --prefix openssl 2>/dev/null || true)"
-      if [[ -n "$ossl_prefix" ]]; then
-        export OPENSSL_DIR="$ossl_prefix"
-        export PKG_CONFIG_PATH="${ossl_prefix}/lib/pkgconfig${PKG_CONFIG_PATH:+:${PKG_CONFIG_PATH}}"
-      fi
-      ;;
+    brew) brew install "${missing[@]}" ;;
     *)
-      error "Cannot install dependencies: no supported package manager found.\n  Install manually: pkg-config + OpenSSL dev headers, then retry."
+      error "Cannot install dependencies: no supported package manager found.\n  Install manually: pkg-config + C compiler, then retry."
       ;;
   esac
 
@@ -263,7 +282,7 @@ ensure_system_deps() {
 step "Step 3: Checking Required Tools..."
 
 if [[ "$build_from_source" == "true" ]]; then
-  # --- System dependencies (pkg-config, OpenSSL headers, C compiler) ---
+  # --- System dependencies (pkg-config, C compiler) ---
   ensure_system_deps
 
   # --- Rust toolchain check (auto-install via rustup if missing) ---
@@ -350,25 +369,21 @@ cargo_build_flags() {
 workdir="$(mktemp -d)"
 trap 'rm -rf "$workdir"' EXIT
 
-if [[ "$build_from_source" == "true" ]]; then
-  # --- 4a: Build the browser workspace the server embeds ---
-  step "Step 4a: Building Browser Workspace..."
-  if command -v bun >/dev/null 2>&1; then
-    ( cd "${REPO_ROOT}/web" && bun install --frozen-lockfile && bun run build )
-    success "Browser workspace built."
-  else
-    warn "Bun not found; the binary will not include the web UI (rushdino init --web needs it)."
-  fi
+if [[ -n "$local_binary" ]]; then
+  step "Step 4: Using Local Binary..."
+  cp "$local_binary" "$workdir/rushdino"
 
-  # --- 4b: Build Rust binary ---
-  step "Step 4b: Building Rust Binary..."
+elif [[ "$build_from_source" == "true" ]]; then
+  # --- 4: Build Rust binary ---
+  step "Step 4: Building Rust Binary..."
   # Evaluate memory-aware flags before invoking cargo
   # shellcheck disable=SC2046
   extra_flags="$(cargo_build_flags)"
-  info "  Running cargo build --release -p rushdino-cli ${extra_flags}..."
+  build_packages=(-p rushdino-cli)
+  info "  Running cargo build --release ${build_packages[*]} ${extra_flags}..."
   # Word-split extra_flags intentionally so each --config flag is a separate arg
   # shellcheck disable=SC2086
-  ( cd "${REPO_ROOT}" && cargo build --release -p rushdino-cli $extra_flags )
+  ( cd "${REPO_ROOT}" && cargo build --release "${build_packages[@]}" $extra_flags )
   success "Rust binary built successfully."
 
   binary_src="${REPO_ROOT}/target/release/rushdino"
@@ -379,6 +394,7 @@ if [[ "$build_from_source" == "true" ]]; then
 else
   # --- 4: Download pre-built binary ---
   step "Step 4: Downloading Binary..."
+  resolve_release
 
   artifact="rushdino-${os_name}-${arch_name}"
   url="${BASE_URL}/${artifact}"
@@ -389,27 +405,167 @@ else
   download "$sha_url" "$workdir/${artifact}.sha256" "true"
 
   # --- Verify checksum ---
-  # The .sha256 file from the release workflow may contain a path prefix (e.g.
-  # "dist/rushdino-linux-x86_64") because sha256sum was run from the repo root.
-  # Normalise it to just the bare filename so sha256sum -c works from $workdir.
   step "Step 4b: Verifying Checksum..."
-  sed -i "s|.*/||" "$workdir/${artifact}.sha256" 2>/dev/null \
-    || sed -i '' "s|.*/||" "$workdir/${artifact}.sha256" 2>/dev/null || true
-  if command -v sha256sum >/dev/null 2>&1; then
-    ( cd "$workdir" && sha256sum -c "${artifact}.sha256" > /dev/null 2>&1 ) \
-      || error "Checksum mismatch! The downloaded binary may be corrupted."
-  elif command -v shasum >/dev/null 2>&1; then
-    expected="$(awk '{print $1}' "$workdir/${artifact}.sha256")"
-    actual="$(shasum -a 256 "$workdir/${artifact}" | awk '{print $1}')"
-    [[ "$expected" == "$actual" ]] \
-      || error "Checksum mismatch! The downloaded binary may be corrupted."
-  else
-    warn "No checksum tool found (sha256sum / shasum). Skipping verification."
-  fi
-  success "Checksum verified successfully!"
+  verify_checksum "$workdir/${artifact}" "$workdir/${artifact}.sha256" "$artifact"
 
   cp "$workdir/${artifact}" "$workdir/rushdino"
 fi
+
+# ---------------------------------------------------------------------------
+# Server setup helpers (--server, Linux)
+#
+# Installed as root, the server runs as the system user `rushdino`:
+#   /var/lib/rushdino/home      its HOME (bots' CLI sign-ins, git config, SSH keys)
+#   /var/lib/rushdino/runtime   RUSHDINO_HOME (database, credentials, configuration)
+#   ~/.local/bin/rushdino       the binary, where automatic updates replace it
+#   /usr/local/bin/rushdino     a root-owned wrapper that runs commands as that user
+# The runtime home sits outside HOME so the Linux shell guard (Landlock), which cannot
+# let a command add entries to a folder that holds private files, never stands in the
+# way of tools that write to HOME.
+# ---------------------------------------------------------------------------
+RUSHDINO_PORT="${RUSHDINO_PORT:-28847}"
+SERVER_ROOT="/var/lib/rushdino"
+service_runtime=""
+
+# Runs a command as the service user, inside that user's systemd manager.
+as_service_user() {
+  local runtime_env=()
+  [[ -n "$service_runtime" ]] && runtime_env=("RUSHDINO_HOME=${service_runtime}")
+  if [[ "$service_user" == "$(id -un)" ]]; then
+    env XDG_RUNTIME_DIR="/run/user/${service_uid}" "${runtime_env[@]}" "$@"
+  else
+    (cd / && runuser -u "$service_user" -- env \
+      HOME="$service_home" USER="$service_user" LOGNAME="$service_user" \
+      XDG_RUNTIME_DIR="/run/user/${service_uid}" \
+      DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/${service_uid}/bus" \
+      PATH="${install_dir}:/usr/local/bin:/usr/bin:/bin" \
+      "${runtime_env[@]}" \
+      "$@")
+  fi
+}
+
+setup_service_user() {
+  if [[ "$(id -u)" == "0" ]]; then
+    root_cmd=()
+    service_user="${RUSHDINO_SERVICE_USER:-rushdino}"
+    if ! id "$service_user" >/dev/null 2>&1; then
+      mkdir -p "$SERVER_ROOT"
+      chmod 755 "$SERVER_ROOT"
+      useradd --system --create-home --home-dir "${SERVER_ROOT}/home" \
+        --shell /bin/bash "$service_user" \
+        || error "Could not create the system user ${service_user}."
+      success "Created system user ${service_user}: bots never run shells as root"
+    else
+      success "Service user: ${service_user}"
+    fi
+    service_home="$(getent passwd "$service_user" | cut -d: -f6)"
+    if [[ "$service_home" == "${SERVER_ROOT}/home" ]]; then
+      service_runtime="${SERVER_ROOT}/runtime"
+      install -d -m 700 -o "$service_user" -g "$service_user" "$service_runtime"
+    fi
+  else
+    command -v sudo >/dev/null 2>&1 \
+      || error "--server needs root or sudo (for linger and Tailscale)."
+    root_cmd=(sudo)
+    service_user="$(id -un)"
+    service_home="$HOME"
+    success "Service user: ${service_user} (you)"
+  fi
+  service_uid="$(id -u "$service_user")"
+  [[ -n "$service_home" ]] || error "User ${service_user} has no home folder."
+}
+
+# The service user's login shell finds the binary and the runtime home; root gets a wrapper.
+write_service_shims() {
+  [[ "$(id -u)" == "0" && "$service_user" != "root" ]] || return 0
+  local profile="${service_home}/.profile" line
+  for line in "export PATH=\"\$HOME/.local/bin:\$PATH\"" \
+              ${service_runtime:+"export RUSHDINO_HOME=\"${service_runtime}\""}; do
+    grep -qxF "$line" "$profile" 2>/dev/null || echo "$line" >> "$profile"
+  done
+  chown "$service_user:$service_user" "$profile"
+  local wrapper="/usr/local/bin/rushdino"
+  if [[ -e "$wrapper" ]] && ! grep -q "Installed by install.sh --server" "$wrapper" 2>/dev/null; then
+    warn "${wrapper} exists and is not the server wrapper; leaving it. Run commands with: sudo -u ${service_user} -i rushdino …"
+    return 0
+  fi
+  cat > "${wrapper}.tmp.$$" <<WRAPPER
+#!/bin/sh
+# Installed by install.sh --server: runs RushDino commands as the ${service_user} user.
+if [ "\$(id -un)" = "${service_user}" ]; then
+  exec "${install_dir}/rushdino" "\$@"
+fi
+if [ "\$(id -u)" != "0" ]; then
+  exec sudo "\$0" "\$@"
+fi
+exec runuser -u ${service_user} -- env \\
+  HOME="${service_home}" USER="${service_user}" LOGNAME="${service_user}" \\
+  XDG_RUNTIME_DIR="/run/user/${service_uid}" \\
+  DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/${service_uid}/bus" \\
+  ${service_runtime:+RUSHDINO_HOME="${service_runtime}"} \\
+  "${install_dir}/rushdino" "\$@"
+WRAPPER
+  chmod 755 "${wrapper}.tmp.$$"
+  mv -f "${wrapper}.tmp.$$" "$wrapper"
+  success "rushdino on root's PATH runs as ${service_user}"
+}
+
+start_user_manager() {
+  command -v systemctl >/dev/null 2>&1 || error "--server needs systemd."
+  command -v loginctl >/dev/null 2>&1 || error "--server needs systemd-logind (loginctl)."
+  # Linger keeps the user's systemd manager, and so the server, running at boot and after logout.
+  "${root_cmd[@]}" loginctl enable-linger "$service_user" \
+    || error "Could not enable linger for ${service_user}."
+  for _ in $(seq 1 40); do
+    [[ -S "/run/user/${service_uid}/bus" ]] && break
+    sleep 0.25
+  done
+  [[ -S "/run/user/${service_uid}/bus" ]] \
+    || error "The systemd user manager of ${service_user} did not start (no /run/user/${service_uid}/bus)."
+  success "Linger on: the server starts at boot"
+}
+
+ensure_tailscale() {
+  if ! command -v tailscale >/dev/null 2>&1; then
+    info "  Installing Tailscale with its official script (https://tailscale.com/install.sh)..."
+    curl -fsSL https://tailscale.com/install.sh | "${root_cmd[@]}" sh \
+      || error "Tailscale did not install. Install it from https://tailscale.com/download and rerun."
+  fi
+  local state
+  state="$(tailscale status --json 2>/dev/null \
+    | sed -n 's/.*"BackendState"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)"
+  if [[ "$state" != "Running" ]]; then
+    local up_args=(up "--hostname=${TS_HOSTNAME:-rushdino}")
+    if [[ -n "${TS_AUTHKEY:-}" ]]; then
+      up_args+=("--auth-key=${TS_AUTHKEY}" --timeout=120s)
+    else
+      info "  Log this machine into your tailnet: open the link Tailscale prints below."
+    fi
+    "${root_cmd[@]}" tailscale "${up_args[@]}" \
+      || error "tailscale up failed. Check the auth key or the login, then rerun."
+  fi
+  # The service user runs `tailscale serve` itself (rushdino init --remote --tailnet).
+  "${root_cmd[@]}" tailscale set --operator="$service_user" \
+    || error "Could not let ${service_user} manage Tailscale Serve."
+  success "Tailscale is up"
+  info "  If Tailscale prints a link to enable Serve or HTTPS for your tailnet, open it once."
+}
+
+wait_healthy() {
+  for _ in $(seq 1 60); do
+    if curl -fsS "http://127.0.0.1:${RUSHDINO_PORT}/healthz" >/dev/null 2>&1; then
+      success "Server is healthy"
+      return
+    fi
+    sleep 0.5
+  done
+  error "The server did not answer on 127.0.0.1:${RUSHDINO_PORT}. See ${service_runtime:-${service_home}/.rushdino}/logs/rushdino.log"
+}
+
+tailnet_name() {
+  tailscale status --json --peers=false 2>/dev/null \
+    | sed -n 's/.*"DNSName"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1 | sed 's/\.$//'
+}
 
 # ---------------------------------------------------------------------------
 # Step 5: Install
@@ -421,12 +577,16 @@ chmod +x "$workdir/rushdino"
 install_dir="${RUSHDINO_INSTALL_DIR:-}"
 use_sudo=false
 
+if [[ "$SERVER_MODE" == "true" && "$(id -u)" == "0" ]]; then
+  # The service user owns its binary, so automatic updates can replace it.
+  setup_service_user
+  install_dir="${service_home}/.local/bin"
+  install -d -o "$service_user" -g "$service_user" "${service_home}/.local" "$install_dir"
+fi
+
 if [[ -z "$install_dir" ]]; then
   if [[ -w "/usr/local/bin" ]]; then
     install_dir="/usr/local/bin"
-  elif command -v sudo >/dev/null 2>&1 && sudo -n true 2>/dev/null; then
-    install_dir="/usr/local/bin"
-    use_sudo=true
   else
     install_dir="${HOME}/.local/bin"
   fi
@@ -437,16 +597,35 @@ if [[ ! -d "$install_dir" ]]; then
     || { use_sudo=true; sudo mkdir -p "$install_dir"; }
 fi
 
-if [[ "$use_sudo" == "true" ]]; then
-  sudo cp "$workdir/rushdino" "$install_dir/rushdino"
-else
-  cp "$workdir/rushdino" "$install_dir/rushdino"
+if [[ "${RUSHDINO_INSTALL_DIR:-}" != "" ]] && [[ ! -w "$install_dir" ]] && command -v sudo >/dev/null 2>&1; then
+  use_sudo=true
+fi
+
+install_file_atomic() {
+  local source="$1" destination="$2" temporary
+  temporary="${destination}.tmp.$$"
+  if [[ "$use_sudo" == "true" ]]; then
+    sudo cp "$source" "$temporary"
+    sudo chmod +x "$temporary"
+    sudo mv -f "$temporary" "$destination"
+  else
+    cp "$source" "$temporary"
+    chmod +x "$temporary"
+    mv -f "$temporary" "$destination"
+  fi
+}
+
+install_file_atomic "$workdir/rushdino" "$install_dir/rushdino"
+if [[ "$SERVER_MODE" == "true" && "$(id -u)" == "0" ]]; then
+  chown "$service_user:$service_user" "$install_dir/rushdino"
 fi
 
 # ---------------------------------------------------------------------------
 # Step 6: PATH check
 # ---------------------------------------------------------------------------
-if [[ ":${PATH}:" != *":${install_dir}:"* ]]; then
+if [[ "$SERVER_MODE" == "true" && "$(id -u)" == "0" ]]; then
+  : # root runs the wrapper in /usr/local/bin (written below)
+elif [[ ":${PATH}:" != *":${install_dir}:"* ]]; then
   warn "${install_dir} is not in your PATH."
 
   shell_profile=""
@@ -471,6 +650,48 @@ if [[ ":${PATH}:" != *":${install_dir}:"* ]]; then
   fi
 fi
 
+if [[ "$SERVER_MODE" == "true" ]]; then
+  step "Step 6: Setting Up the Server..."
+  [[ -n "${service_user:-}" ]] || setup_service_user
+  write_service_shims
+  start_user_manager
+  init_args=()
+  if [[ "$SERVER_TAILSCALE" == "true" ]]; then
+    ensure_tailscale
+    init_args=(--remote --tailnet)
+  fi
+  as_service_user "${install_dir}/rushdino" init "${init_args[@]}" \
+    || error "rushdino init failed (see above)."
+  as_service_user "${install_dir}/rushdino" start || error "rushdino start failed (see above)."
+  wait_healthy
+
+  echo -e "\n${DIM}========================================${NC}"
+  echo -e "🚀 ${GREEN}${BOLD}RushDino server is running!${NC}"
+  if [[ "$SERVER_TAILSCALE" == "true" ]]; then
+    name="$(tailnet_name)"
+    url_args=()
+    [[ -n "$name" ]] && url_args=(--url "https://${name}")
+    # A one-time code the desktop pastes; the terminal never shows the operator secret.
+    connect_code="$(as_service_user "${install_dir}/rushdino" connect-code "${url_args[@]}" --json 2>/dev/null \
+      | sed -n 's/.*"code":"\([^"]*\)".*/\1/p')"
+    echo -e "🌐 Address: ${BLUE}https://${name:-<this machine>.<tailnet>.ts.net}${NC}"
+    echo -e "\n${BOLD}Connect RushDino Desktop${NC} (on a computer in the same tailnet):"
+    if [[ -n "$connect_code" ]]; then
+      echo -e "  Add server, then paste this one-time code (valid 15 minutes):"
+      echo -e "\n    ${YELLOW}${BOLD}${connect_code}${NC}\n"
+      echo -e "  Another desktop later: ${YELLOW}rushdino connect-code${NC}"
+    else
+      echo -e "  Add this address in the app; it shows a code to approve here:"
+      echo -e "  ${YELLOW}rushdino pair approve <CODE>${NC}"
+    fi
+  else
+    echo -e "🔒 The API listens on 127.0.0.1:${RUSHDINO_PORT} only."
+    echo -e "  Put an HTTPS reverse proxy in front of it, or rerun with Tailscale."
+  fi
+  echo -e "\n${BOLD}Next:${NC} connect a model provider from the desktop app (or ${YELLOW}rushdino configure${NC})."
+  exit 0
+fi
+
 # ---------------------------------------------------------------------------
 # Done
 # ---------------------------------------------------------------------------
@@ -478,4 +699,4 @@ echo -e "\n${DIM}========================================${NC}"
 echo -e "🚀 ${GREEN}${BOLD}RushDino successfully installed!${NC}"
 echo -e "📂 Location: ${BLUE}${install_dir}/rushdino${NC}"
 echo -e "\n${BOLD}Next steps:${NC}"
-echo -e "  Run ${YELLOW}rushdino init${NC} to configure your setup (add ${YELLOW}--web${NC} to reach the web UI over your tailnet; needs Tailscale)."
+echo -e "  Run ${YELLOW}rushdino init${NC} to configure your setup."

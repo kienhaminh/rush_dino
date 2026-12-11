@@ -1,0 +1,824 @@
+use std::collections::{HashMap, HashSet};
+
+use serde_json::json;
+
+use crate::models::{
+    AgentSummary, ChatMessage, ChatRole, ConversationSummary, InputFieldCondition,
+    InputFieldOption, InputFieldSpec, InputFieldType, InputRequestSpec, RichContent,
+    RichContentBlock, TeamMessage, TextFormat, ToolCall,
+};
+
+use super::helpers::*;
+
+fn make_msg(id: &str, role: ChatRole, content: &str) -> ChatMessage {
+    ChatMessage {
+        id: id.to_owned(),
+        role,
+        content: content.to_owned(),
+        tool_calls: None,
+        rich_content: None,
+        thinking: None,
+        created_at: Some("2026-11-29T10:15:00Z".to_owned()),
+        trace_id: None,
+    }
+}
+
+fn make_conv(id: &str, title: Option<&str>, source: &str) -> ConversationSummary {
+    ConversationSummary {
+        id: id.to_owned(),
+        title: title.map(str::to_owned),
+        owner_id: None,
+        source: source.to_owned(),
+        kind: "chat".to_owned(),
+        created_at: None,
+        updated_at: Some("2026-11-29T10:15:00Z".to_owned()),
+        parent_id: None,
+    }
+}
+
+fn make_agent(id: &str, name: &str) -> AgentSummary {
+    AgentSummary {
+        id: id.to_owned(),
+        name: name.to_owned(),
+        emoji: String::new(),
+        workspace: String::new(),
+        description: format!("{name} description"),
+        system_prompt: String::new(),
+        rules: None,
+        inbox_enabled: false,
+        data_capable: false,
+        claim_tags: None,
+        temperament: None,
+        color: None,
+        avatar: None,
+        team_role: None,
+        reports_to: None,
+        autopull_paused: false,
+        model_tier: None,
+        profile_id: None,
+        model: None,
+        effort: None,
+        resolved_model: None,
+        model_source: None,
+        mood: Default::default(),
+        active_task: None,
+        current_step: None,
+        pending_inbox_count: 0,
+        pending_approval_count: 0,
+        last_completed_at: None,
+        last_outcome_at: None,
+    }
+}
+
+#[test]
+fn groups_consecutive_assistant_and_tool_messages_between_user_turns() {
+    let mut assistant_call = make_msg("a1", ChatRole::Assistant, "");
+    assistant_call.tool_calls = Some(vec![ToolCall {
+        id: "tc1".to_owned(),
+        name: "shell".to_owned(),
+        arguments: json!({"command": "ls"}),
+    }]);
+    let tool_res = make_msg("t1", ChatRole::Tool, "Cargo.toml");
+    let mut assistant_reply = make_msg("a2", ChatRole::Assistant, "Found `Cargo.toml`.");
+    assistant_reply.thinking = Some("Checking workspace files".to_owned());
+    assistant_reply.trace_id = Some("trace-42".to_owned());
+
+    let turns = group_messages_into_turns(&[
+        make_msg("u1", ChatRole::User, "List files"),
+        assistant_call,
+        tool_res,
+        assistant_reply,
+        make_msg("u2", ChatRole::User, "Thanks"),
+    ]);
+
+    assert_eq!(turns.len(), 3);
+    assert!(matches!(turns[0], TranscriptTurn::User(_)));
+    let TranscriptTurn::Agent(agent) = &turns[1] else {
+        panic!("expected agent turn");
+    };
+    assert_eq!(agent.step_count, 1);
+    assert_eq!(agent.replies.len(), 1);
+    assert_eq!(agent.thinking, vec!["Checking workspace files"]);
+    assert_eq!(agent.tool_activities.len(), 2);
+    assert_eq!(agent.trace_id.as_deref(), Some("trace-42"));
+    assert_eq!(agent.combined_text(), "Found `Cargo.toml`.");
+    assert!(matches!(turns[2], TranscriptTurn::User(_)));
+}
+
+#[test]
+fn filters_conversations_case_insensitively_across_title_id_and_source() {
+    let list = vec![
+        make_conv("desktop", Some("Daily Standup"), "desktop"),
+        make_conv("session-abc", None, "telegram"),
+        make_conv("inbox-reviewer", Some("Code Review"), "agent"),
+    ];
+
+    assert_eq!(filter_conversations(&list, "").len(), 3);
+    let standup = filter_conversations(&list, "STANDUP");
+    assert_eq!(standup.len(), 1);
+    assert_eq!(standup[0].id, "desktop");
+
+    let tg = filter_conversations(&list, "tele");
+    assert_eq!(tg.len(), 1);
+    assert_eq!(tg[0].id, "session-abc");
+
+    let by_id = filter_conversations(&list, "inbox-rev");
+    assert_eq!(by_id.len(), 1);
+    assert_eq!(by_id[0].id, "inbox-reviewer");
+}
+
+#[test]
+fn builds_bot_options_with_main_first() {
+    let agents = vec![
+        make_agent("researcher", "Zeta Researcher"),
+        make_agent("lead", "Alpha Lead"),
+        make_agent("helper", "Beta Helper"),
+        make_agent("main", "RushDino"),
+    ];
+
+    let opts = build_bot_options(&agents);
+    assert_eq!(opts.len(), 4);
+    assert_eq!(opts[0].id, "main");
+    assert!(opts[0].is_main);
+    assert_eq!(opts[1].id, "lead");
+    assert_eq!(opts[2].id, "helper");
+    assert_eq!(opts[3].id, "researcher");
+}
+
+#[test]
+fn offline_transcript_keeps_the_peer_selected_for_the_restored_draft() {
+    let bot = active_bot_option(&build_bot_options(&[]), Some("draft-peer"));
+    assert_eq!(bot.id, "draft-peer");
+    assert_eq!(bot.name, "draft-peer");
+    assert!(!bot.is_main);
+}
+
+#[test]
+fn markdown_fallback_uses_rich_content_then_fallback_text_then_content() {
+    let mut msg = make_msg("m1", ChatRole::Assistant, "plain content");
+    msg.rich_content = Some(RichContent {
+        fallback_text: "fallback text".to_owned(),
+        blocks: vec![RichContentBlock::FormattedText {
+            text: "**formatted**".to_owned(),
+            format: TextFormat::Markdown,
+        }],
+    });
+    assert_eq!(renderable_message_markdown(&msg), "**formatted**");
+
+    msg.rich_content = Some(RichContent {
+        fallback_text: "only fallback".to_owned(),
+        blocks: Vec::new(),
+    });
+    assert_eq!(renderable_message_markdown(&msg), "only fallback");
+
+    msg.rich_content = None;
+    assert_eq!(renderable_message_markdown(&msg), "plain content");
+}
+
+#[test]
+fn question_answer_value_supports_single_multi_and_other() {
+    let single = InputFieldSpec {
+        name: "choice".to_owned(),
+        label: "Choice".to_owned(),
+        description: None,
+        field_type: InputFieldType::Select,
+        required: true,
+        placeholder: None,
+        default_value: None,
+        options: vec![
+            InputFieldOption {
+                label: "A".to_owned(),
+                value: "a".to_owned(),
+            },
+            InputFieldOption {
+                label: "B".to_owned(),
+                value: "b".to_owned(),
+            },
+        ],
+        section: None,
+        visible_when: None,
+        min: None,
+        max: None,
+        min_length: None,
+        max_length: None,
+    };
+    let mut picked = HashSet::new();
+    picked.insert("b".to_owned());
+    assert_eq!(question_answer_value(&single, &picked, None), json!("b"));
+    assert_eq!(
+        question_answer_value(&single, &HashSet::new(), Some("custom")),
+        json!("custom")
+    );
+
+    let mut multi = single;
+    multi.field_type = InputFieldType::Multiselect;
+    assert_eq!(
+        question_answer_value(&multi, &picked, Some("custom")),
+        json!(["b", "custom"])
+    );
+}
+
+#[test]
+fn form_validation_respects_visible_when_and_required_fields() {
+    let spec = InputRequestSpec {
+        kind: "form".to_owned(),
+        version: 1,
+        columns: 1,
+        sections: Vec::new(),
+        title: "Setup".to_owned(),
+        description: None,
+        submit_label: None,
+        cancel_label: None,
+        fields: vec![
+            InputFieldSpec {
+                name: "mode".to_owned(),
+                label: "Mode".to_owned(),
+                description: None,
+                field_type: InputFieldType::Select,
+                required: true,
+                placeholder: None,
+                default_value: None,
+                options: vec![
+                    InputFieldOption {
+                        label: "Basic".to_owned(),
+                        value: "basic".to_owned(),
+                    },
+                    InputFieldOption {
+                        label: "Custom".to_owned(),
+                        value: "custom".to_owned(),
+                    },
+                ],
+                section: None,
+                visible_when: None,
+                min: None,
+                max: None,
+                min_length: None,
+                max_length: None,
+            },
+            InputFieldSpec {
+                name: "endpoint".to_owned(),
+                label: "Endpoint".to_owned(),
+                description: None,
+                field_type: InputFieldType::Text,
+                required: true,
+                placeholder: None,
+                default_value: None,
+                options: Vec::new(),
+                section: None,
+                visible_when: Some(InputFieldCondition {
+                    field: "mode".to_owned(),
+                    equals: json!("custom"),
+                }),
+                min: None,
+                max: None,
+                min_length: Some(3),
+                max_length: None,
+            },
+        ],
+    };
+
+    let mut values = HashMap::new();
+    values.insert("mode".to_owned(), json!("basic"));
+    assert!(validate_form_values(&spec, &values));
+
+    values.insert("mode".to_owned(), json!("custom"));
+    assert!(!validate_form_values(&spec, &values));
+
+    values.insert("endpoint".to_owned(), json!("https://example.com"));
+    assert!(validate_form_values(&spec, &values));
+}
+
+#[test]
+fn paginate_turns_keeps_tail_and_reports_hidden_count() {
+    let turns: Vec<TranscriptTurn> = (0..5)
+        .map(|i| TranscriptTurn::User(make_msg(&format!("u{i}"), ChatRole::User, "hi")))
+        .collect();
+    let (hidden, visible) = paginate_turns(&turns, 3);
+    assert_eq!(hidden, 2);
+    assert_eq!(visible.len(), 3);
+    assert_eq!(visible[0].id(), "u2");
+}
+
+fn make_team_msg(id: &str, from: &str, to: &str, created_at: &str) -> TeamMessage {
+    TeamMessage {
+        id: id.to_owned(),
+        from_agent: from.to_owned(),
+        to_agent: to.to_owned(),
+        content: format!("msg {id}"),
+        read: false,
+        created_at: created_at.to_owned(),
+        state: "processed".to_owned(),
+        reply_to_message_id: None,
+        failure_reason: None,
+        kind: None,
+        mission_id: None,
+        loop_id: None,
+    }
+}
+
+#[test]
+fn filters_and_groups_agent_dispatches_by_turn_index() {
+    let mut u1 = make_msg("u1", ChatRole::User, "Ask team");
+    u1.created_at = Some("2026-11-29T10:00:00Z".to_owned());
+    let mut a1 = make_msg("a1", ChatRole::Assistant, "Working on it");
+    a1.created_at = Some("2026-11-29T10:00:05Z".to_owned());
+    let mut u2 = make_msg("u2", ChatRole::User, "Follow up");
+    u2.created_at = Some("2026-11-29T10:01:00Z".to_owned());
+
+    let turns = group_messages_into_turns(&[u1, a1, u2]);
+
+    let team_msgs = vec![
+        make_team_msg("m-old", "main", "architect", "2026-11-29T09:59:00Z"),
+        make_team_msg("m-op", "operator", "architect", "2026-11-29T10:00:10Z"),
+        make_team_msg("m-loop", "loop", "architect", "2026-11-29T10:00:11Z"),
+        make_team_msg("m-back", "architect", "main", "2026-11-29T10:00:12Z"),
+        make_team_msg("m-b", "main", "builder", "2026-11-29T10:00:20Z"),
+        make_team_msg("m-a", "main", "architect", "2026-11-29T10:00:10Z"),
+        make_team_msg("m-a2", "builder", "architect", "2026-11-29T10:00:30Z"),
+        make_team_msg("m-r", "main", "reviewer", "2026-11-29T10:02:00Z"),
+    ];
+
+    assert!(!is_agent_to_agent_dispatch(&team_msgs[1]));
+    assert!(!is_agent_to_agent_dispatch(&team_msgs[2]));
+    assert!(!is_agent_to_agent_dispatch(&team_msgs[3]));
+    assert!(is_agent_to_agent_dispatch(&team_msgs[4]));
+    let greeting = make_team_msg(
+        "m-hi",
+        "system:greeting",
+        "architect",
+        "2026-11-29T10:00:13Z",
+    );
+    assert!(is_system_wake(&greeting));
+    assert!(!is_agent_to_agent_dispatch(&greeting));
+    assert!(!is_system_wake(&team_msgs[4]));
+
+    let grouped = group_agent_notes_by_turn_index(&turns, &team_msgs);
+    assert_eq!(grouped.len(), 2);
+
+    let turn1_notes = grouped.get(&1).expect("expected notes after turn 1");
+    assert_eq!(turn1_notes.len(), 1);
+    assert_eq!(
+        turn1_notes[0].target_agent_ids,
+        vec!["architect", "builder"]
+    );
+
+    let turn2_notes = grouped.get(&2).expect("expected notes after turn 2");
+    assert_eq!(turn2_notes.len(), 1);
+    assert_eq!(turn2_notes[0].target_agent_ids, vec!["reviewer"]);
+}
+
+#[test]
+fn active_run_bubble_hides_while_pending_request_card_is_visible() {
+    use crate::models::ConversationRun;
+    use crate::views::chat::transcript::should_show_active_run_bubble;
+
+    let run = |state: &str| ConversationRun {
+        id: "run-1".to_owned(),
+        state: state.to_owned(),
+        error: None,
+        title: None,
+        active_tool: None,
+        provider: None,
+        model: None,
+        conversation_id: None,
+        abort_requested: None,
+        trace_id: None,
+        plan: Vec::new(),
+    };
+
+    let running = run("running");
+    let approval = run("awaiting_approval");
+    let completed = run("completed");
+
+    assert!(should_show_active_run_bubble(true, Some(&running), false));
+    assert!(!should_show_active_run_bubble(true, Some(&approval), true));
+    assert!(!should_show_active_run_bubble(
+        true,
+        Some(&completed),
+        false
+    ));
+    assert!(!should_show_active_run_bubble(false, Some(&running), false));
+}
+
+#[test]
+fn transcript_plan_sync_preserves_viewport_anchor_on_prepend_and_remeasures_streaming_tail() {
+    use crate::models::ChatRole;
+    use crate::views::chat::transcript::{
+        ListSyncPlan, TranscriptRow, build_transcript_plan, plan_list_sync,
+    };
+
+    let options = build_bot_options(&[]);
+    let main_bot = &active_bot_option(&options, None);
+    let history = vec![
+        make_msg("u1", ChatRole::User, "first"),
+        make_msg("a1", ChatRole::Assistant, "reply 1"),
+        make_msg("u2", ChatRole::User, "second"),
+        make_msg("a2", ChatRole::Assistant, "reply 2"),
+    ];
+
+    let initial = build_transcript_plan(
+        main_bot,
+        &history,
+        &[],
+        &[],
+        &[],
+        None,
+        &[],
+        2,
+        false,
+        false,
+    );
+    assert!(matches!(
+        initial.rows[0],
+        TranscriptRow::LoadOlder { hidden_turns: 2 }
+    ));
+
+    // Streaming delta updates last assistant message without changing keys -> Remeasure tail.
+    let mut streamed = history.clone();
+    streamed[3].content.push_str(" more streamed tokens");
+    let after_stream = build_transcript_plan(
+        main_bot,
+        &streamed,
+        &[],
+        &[],
+        &[],
+        None,
+        &[],
+        2,
+        false,
+        false,
+    );
+    assert_eq!(initial.keys, after_stream.keys);
+    assert!(matches!(
+        plan_list_sync(
+            &initial.keys,
+            initial.tail_fp,
+            &after_stream.keys,
+            after_stream.tail_fp
+        ),
+        ListSyncPlan::Remeasure(_)
+    ));
+
+    // Expanding visible_turn_limit prepends earlier turns -> PrependAndTail keeps anchor aligned.
+    let expanded = build_transcript_plan(
+        main_bot,
+        &streamed,
+        &[],
+        &[],
+        &[],
+        None,
+        &[],
+        10,
+        false,
+        false,
+    );
+    assert_eq!(
+        plan_list_sync(
+            &after_stream.keys,
+            after_stream.tail_fp,
+            &expanded.keys,
+            expanded.tail_fp
+        ),
+        ListSyncPlan::PrependAndTail {
+            old_prefix: 2,
+            new_prefix: 3,
+            tail_range: None,
+            remeasure: None,
+        }
+    );
+}
+
+#[test]
+fn transcript_plan_precomputes_shared_string_markdown_and_surfaces_server_older_cursor() {
+    use crate::views::chat::transcript::{TranscriptRow, build_transcript_plan_with_older};
+
+    let options = build_bot_options(&[]);
+    let main_bot = &active_bot_option(&options, None);
+    let long_markdown = "**world** with enough length to allocate a heap-backed SharedString";
+    let history = vec![
+        make_msg("u1", ChatRole::User, "hello"),
+        make_msg("a1", ChatRole::Assistant, long_markdown),
+    ];
+
+    let plan = build_transcript_plan_with_older(
+        main_bot,
+        &history,
+        &[],
+        &[],
+        &[],
+        None,
+        None,
+        &[],
+        60,
+        false,
+        false,
+        true,
+        &[],
+        &HashSet::new(),
+    );
+    assert!(matches!(
+        plan.rows[0],
+        TranscriptRow::LoadOlder { hidden_turns: 0 }
+    ));
+
+    let agent_row = plan
+        .rows
+        .iter()
+        .find_map(|row| match row {
+            TranscriptRow::MainAgentTurn { replies, .. } => Some(replies),
+            _ => None,
+        })
+        .expect("agent row");
+    assert_eq!(agent_row.len(), 1);
+    assert_eq!(agent_row[0].markdown.as_ref(), long_markdown);
+    // Cloning heap-backed SharedString preserves exact underlying pointer for gpui-base fast-path.
+    assert_eq!(
+        agent_row[0].markdown.clone().as_ptr(),
+        agent_row[0].markdown.as_ptr()
+    );
+}
+
+#[test]
+fn a_reply_shows_once_and_hides_the_status_row_until_the_next_tool() {
+    use crate::client::LiveStreamDraft;
+    use crate::models::{ChatRole, ConversationRun};
+    use crate::views::chat::transcript::{TranscriptRow, build_transcript_plan_with_older};
+
+    let options = build_bot_options(&[]);
+    let main_bot = &active_bot_option(&options, None);
+    let mut run = ConversationRun {
+        id: "r1".to_owned(),
+        state: "running".to_owned(),
+        error: None,
+        title: None,
+        active_tool: None,
+        provider: None,
+        model: None,
+        conversation_id: None,
+        abort_requested: None,
+        trace_id: Some("t1".to_owned()),
+        plan: Vec::new(),
+    };
+    let draft = LiveStreamDraft {
+        run_id: "r1".to_owned(),
+        text: "Hello wor".to_owned(),
+        thinking: String::new(),
+    };
+    let plan = |history: &[ChatMessage], run: &ConversationRun| {
+        build_transcript_plan_with_older(
+            main_bot,
+            history,
+            &[],
+            &[],
+            &[],
+            Some(run),
+            Some(&draft),
+            &[],
+            60,
+            false,
+            false,
+            false,
+            &[],
+            &HashSet::new(),
+        )
+    };
+
+    // While the bot writes, only its status row shows: no streamed text.
+    let asked = vec![make_msg("u1", ChatRole::User, "hello")];
+    let writing = plan(&asked, &run);
+    assert!(matches!(
+        writing.rows.last(),
+        Some(TranscriptRow::ActiveRun {
+            live_text: None,
+            ..
+        })
+    ));
+
+    // Its message arrived: the status row goes away under it.
+    let mut sent = make_msg("notification:1", ChatRole::Assistant, "Hello world");
+    sent.trace_id = Some("t1".to_owned());
+    let answered = vec![asked[0].clone(), sent];
+    let after = plan(&answered, &run);
+    assert!(
+        !after
+            .rows
+            .iter()
+            .any(|row| matches!(row, TranscriptRow::ActiveRun { .. })),
+        "status must hide once the message shows"
+    );
+
+    // The bot starts more work: the status row is back.
+    run.active_tool = Some("read".to_owned());
+    let working = plan(&answered, &run);
+    assert!(matches!(
+        working.rows.last(),
+        Some(TranscriptRow::ActiveRun { .. })
+    ));
+}
+
+// Failure case: a turn another bot started (its message waking Dino) was drawn as the
+// operator's own bubble, showing the raw wake-up envelope.
+#[test]
+fn a_turn_a_bot_started_names_its_senders_not_the_operator() {
+    use crate::models::turn_senders;
+    assert_eq!(turn_senders("fix the build"), None);
+    assert_eq!(
+        turn_senders("quote: [Started by agent x, not the user]\n\nhi"),
+        None,
+        "only a leading mark counts"
+    );
+    assert_eq!(
+        turn_senders(
+            "[Started by agent build-architect, not the user]\n\nIncoming team message from `build-architect`."
+        ),
+        Some(vec!["build-architect".to_owned()])
+    );
+    let batch = "[Started by agent team, not the user]\n\nIncoming team updates (3 deliverables).\n\n\
+                 ### Message from `reviewer`\nFrom: reviewer\n\nok\n\n\
+                 ### Message from `builder`\nFrom: builder\n\nok\n\n\
+                 ### Message from `reviewer`\nFrom: reviewer\n\nmore";
+    assert_eq!(
+        turn_senders(batch),
+        Some(vec!["reviewer".to_owned(), "builder".to_owned()])
+    );
+    for actor in ["recovery", "loop", "channel:c1", "trigger:t1"] {
+        assert_eq!(
+            turn_senders(&format!("[Started by agent {actor}, not the user]\n\nbody")),
+            Some(Vec::new()),
+            "{actor} is the app, not a bot"
+        );
+    }
+}
+
+#[test]
+fn transcript_shows_a_bot_started_turn_as_a_message_from_note() {
+    use crate::views::chat::transcript::{TranscriptRow, build_transcript_plan};
+
+    let options = build_bot_options(&[]);
+    let main_bot = &active_bot_option(&options, None);
+    let history = vec![
+        make_msg("u1", ChatRole::User, "check the diff"),
+        make_msg("a1", ChatRole::Assistant, "Asked Architect."),
+        make_msg(
+            "u2",
+            ChatRole::User,
+            "[Started by agent build-architect, not the user]\n\nIncoming team message from `build-architect`.",
+        ),
+        make_msg("a2", ChatRole::Assistant, "Architect found two issues."),
+        make_msg(
+            "u3",
+            ChatRole::User,
+            "[Started by agent recovery, not the user]\n\nretry",
+        ),
+        make_msg("a3", ChatRole::Assistant, "Done."),
+    ];
+    let plan = build_transcript_plan(
+        main_bot,
+        &history,
+        &[],
+        &[],
+        &[],
+        None,
+        &[],
+        60,
+        false,
+        false,
+    );
+
+    let operator_bubbles: Vec<&str> = plan
+        .rows
+        .iter()
+        .filter_map(|row| match row {
+            TranscriptRow::MainUserTurn { id, .. } => Some(id.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(operator_bubbles, ["u1"]);
+    let notes: Vec<(&[String], &str)> = plan
+        .rows
+        .iter()
+        .filter_map(|row| match row {
+            TranscriptRow::AgentNote {
+                target_agent_ids,
+                prefix,
+                ..
+            } => Some((target_agent_ids.as_slice(), *prefix)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        notes,
+        [(&["build-architect".to_owned()][..], "Message from")]
+    );
+    // The note sits tight above the reply it introduces, not a full sender change apart.
+    let note_at = plan
+        .rows
+        .iter()
+        .position(|row| matches!(row, TranscriptRow::AgentNote { .. }))
+        .expect("note row");
+    assert_eq!(plan.rows[note_at].extra_top(), gpui::px(8.0));
+    assert_eq!(plan.rows[note_at + 1].extra_top(), gpui::px(4.0));
+    let retry_prompts: Vec<Option<&str>> = plan
+        .rows
+        .iter()
+        .filter_map(|row| match row {
+            TranscriptRow::MainAgentTurn {
+                last_user_prompt, ..
+            } => Some(last_user_prompt.as_ref().map(|p| p.as_ref())),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        retry_prompts.iter().all(|p| *p == Some("check the diff")),
+        "retry resends the operator's words, never a bot's: {retry_prompts:?}"
+    );
+}
+
+#[test]
+fn a_team_room_card_follows_the_answer_that_opened_it_and_its_steps_stay_quiet() {
+    use crate::models::TeamRoom;
+    use crate::views::chat::transcript::{TranscriptRow, build_transcript_plan_with_older};
+
+    let options = build_bot_options(&[]);
+    let main_bot = &active_bot_option(&options, None);
+    let at = |msg: ChatMessage, time: &str| ChatMessage {
+        created_at: Some(time.to_owned()),
+        ..msg
+    };
+    let history = vec![
+        at(
+            make_msg("u1", ChatRole::User, "Build the price page"),
+            "2026-12-07T10:00:00Z",
+        ),
+        at(
+            make_msg("a1", ChatRole::Assistant, "The team is on it."),
+            "2026-12-07T10:00:05Z",
+        ),
+        // A room step that woke Dino: the card shows it, so the chat shows no note for it.
+        at(
+            make_msg(
+                "u2",
+                ChatRole::User,
+                "[Started by agent system:room, not the user]\n\n[Team room: Price page]",
+            ),
+            "2026-12-07T10:05:00Z",
+        ),
+        at(
+            make_msg("a2", ChatRole::Assistant, "The page is live."),
+            "2026-12-07T10:06:00Z",
+        ),
+    ];
+    let room: TeamRoom = serde_json::from_value(json!({
+        "id": "room-1",
+        "title": "Price page",
+        "lead": "main",
+        "phase": "work",
+        "createdAt": "2026-12-07T10:00:02.000Z",
+        "updatedAt": "2026-12-07T10:04:00.000Z",
+        "members": [{ "botId": "main", "role": "lead" }, { "botId": "dev", "role": "member" }]
+    }))
+    .unwrap();
+    let rooms = vec![room];
+    let plan = |expanded: &HashSet<String>| {
+        build_transcript_plan_with_older(
+            main_bot,
+            &history,
+            &[],
+            &[],
+            &[],
+            None,
+            None,
+            &[],
+            60,
+            false,
+            false,
+            false,
+            &rooms,
+            expanded,
+        )
+    };
+    let folded = plan(&HashSet::new());
+    let kinds: Vec<&str> = folded
+        .rows
+        .iter()
+        .filter_map(|row| match row {
+            TranscriptRow::MainUserTurn { .. } => Some("user"),
+            TranscriptRow::MainAgentTurn { .. } => Some("dino"),
+            TranscriptRow::TeamRoom { .. } => Some("room"),
+            TranscriptRow::AgentNote { .. } => Some("note"),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(kinds, ["user", "dino", "room", "dino"]);
+
+    // Opening the card changes its key, so the list measures it again.
+    let opened = plan(&HashSet::from(["room-1".to_owned()]));
+    let room_key = |p: &crate::views::chat::transcript::TranscriptPlan| {
+        p.keys
+            .iter()
+            .find(|k| k.starts_with("room:"))
+            .cloned()
+            .unwrap()
+    };
+    assert_ne!(room_key(&folded), room_key(&opened));
+}

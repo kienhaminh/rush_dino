@@ -1,34 +1,58 @@
-use std::{
-    fs::{self, OpenOptions},
-    io::Write,
-    path::PathBuf,
-};
+//! A peer bot's seat notes and task log, both rows in SQLite (docs/features/memory.md, One store).
+//!
+//! Seat notes keep one row per save; the newest is the live text, and undo saves the one before
+//! it again. The task log keeps one row per finished inbox task. Both reach only that bot's turns.
+
+use std::sync::Arc;
 
 use chrono::Utc;
 use rushdino_common::text::truncate_chars;
 use rushdino_common::{AppError, Result};
+use serde::Serialize;
+use sqlx::{Row, SqlitePool};
 
-/// Manages per-agent task logs stored as Markdown files on disk.
-///
-/// Log files live at `{memory_root}/memory/agents/{agent_name}/tasks.md`.
-/// Each entry records the task input and the agent's response, formatted in
-/// Markdown so they can be read back as plain context by future invocations.
+/// Characters of seat notes a turn carries.
+pub const SEAT_NOTES_MAX_CHARS: usize = 4000;
+/// Characters kept of a task and of its outcome.
+pub const TASK_ENTRY_MAX_CHARS: usize = 200;
+
+/// One saved version of a bot's seat notes.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SeatNoteVersion {
+    pub version: i64,
+    pub text: String,
+    /// Who saved it: `operator`, `dreamer`, `import`, `undo` or `self`.
+    pub source: String,
+    pub created_at: String,
+}
+
+/// One finished task in a bot's log.
+pub struct TaskEntry<'a> {
+    pub mission_id: Option<&'a str>,
+    /// The Space the mission works in, if any.
+    pub space_id: Option<&'a str>,
+    pub task: &'a str,
+    pub outcome: &'a str,
+}
+
 pub struct AgentTaskMemory {
-    memory_root: PathBuf,
+    pool: Arc<SqlitePool>,
 }
 
 impl AgentTaskMemory {
-    pub fn new(memory_root: PathBuf) -> Self {
-        Self { memory_root }
+    pub fn new(pool: Arc<SqlitePool>) -> Self {
+        Self { pool }
     }
 
-    /// Rejects agent names that could escape the memory directory.
-    fn validate_name(name: &str) -> Result<()> {
+    /// Rejects an empty bot id or one with a path or control character.
+    pub fn validate_name(name: &str) -> Result<()> {
         if name.is_empty()
             || name.contains('/')
             || name.contains('\\')
             || name.contains("..")
             || name.starts_with('.')
+            || name.chars().any(char::is_control)
         {
             return Err(AppError::Validation(format!(
                 "invalid agent name for task memory: {name:?}"
@@ -37,76 +61,142 @@ impl AgentTaskMemory {
         Ok(())
     }
 
-    /// Returns the path to the task log file for a given agent name.
-    ///
-    /// Path: `{memory_root}/memory/agents/{agent_name}/tasks.md`
-    pub fn task_log_path(&self, agent_name: &str) -> PathBuf {
-        self.memory_root
-            .join("memory")
-            .join("agents")
-            .join(agent_name)
-            .join("tasks.md")
-    }
-
-    /// Appends one task entry to the agent's task log.
-    ///
-    /// Creates parent directories if they do not exist. Truncates task and
-    /// outcome to 200 chars each to keep the log manageable. Best-effort:
-    /// callers should log warnings on failure rather than propagating errors.
-    pub fn append_task(&self, agent_name: &str, task: &str, outcome: &str) -> Result<()> {
-        Self::validate_name(agent_name)?;
-
-        let path = self.task_log_path(agent_name);
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent)?;
-        }
-
-        let timestamp = Utc::now().to_rfc3339();
-        let task_preview = truncate_chars(task, 200);
-        let outcome_preview = truncate_chars(outcome, 200);
-
-        let entry = format!(
-            "## {timestamp}\n\n**Task**: {task_preview}\n**Outcome**: {outcome_preview}\n\n---\n\n"
-        );
-
-        let mut file = OpenOptions::new().create(true).append(true).open(&path)?;
-        file.write_all(entry.as_bytes())?;
-
+    /// Appends one finished task to the bot's log, each text cut to 200 characters.
+    pub async fn append_task(&self, bot_id: &str, entry: TaskEntry<'_>) -> Result<()> {
+        Self::validate_name(bot_id)?;
+        sqlx::query(
+            "INSERT INTO bot_task_log (bot_id, mission_id, space_id, task, outcome, created_at) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        )
+        .bind(bot_id)
+        .bind(entry.mission_id)
+        .bind(entry.space_id)
+        .bind(truncate_chars(entry.task, TASK_ENTRY_MAX_CHARS))
+        .bind(truncate_chars(entry.outcome, TASK_ENTRY_MAX_CHARS))
+        .bind(Utc::now().to_rfc3339())
+        .execute(self.pool.as_ref())
+        .await?;
         Ok(())
     }
 
-    /// Returns the last 100 lines of the task log, or `None` if the file does not exist.
-    pub fn load_task_log(&self, agent_name: &str) -> Option<String> {
-        Self::validate_name(agent_name).ok()?;
-        let path = self.task_log_path(agent_name);
-        let content = fs::read_to_string(&path).ok()?;
-        if content.is_empty() {
-            return None;
+    /// The bot's task log, newest first, as whole entries within `max_chars`.
+    pub async fn load_recent_task_log(&self, bot_id: &str, max_chars: usize) -> Option<String> {
+        Self::validate_name(bot_id).ok()?;
+        let rows = sqlx::query(
+            "SELECT task, outcome, created_at FROM bot_task_log WHERE bot_id = ?1 \
+             ORDER BY id DESC LIMIT 100",
+        )
+        .bind(bot_id)
+        .fetch_all(self.pool.as_ref())
+        .await
+        .inspect_err(|error| tracing::warn!(%error, bot_id, "could not read the task log"))
+        .ok()?;
+        let mut out = String::new();
+        for row in rows {
+            let entry = format!(
+                "- {} · Task: {} → Outcome: {}",
+                row.get::<String, _>("created_at"),
+                row.get::<String, _>("task"),
+                row.get::<String, _>("outcome"),
+            );
+            let separator = usize::from(!out.is_empty());
+            if out.chars().count() + separator + entry.chars().count() > max_chars {
+                if out.is_empty() {
+                    out = truncate_chars(&entry, max_chars).to_owned();
+                }
+                break;
+            }
+            if separator == 1 {
+                out.push('\n');
+            }
+            out.push_str(&entry);
         }
+        (!out.is_empty()).then_some(out)
+    }
 
-        // Return only the last 100 lines to avoid overwhelming context.
-        let lines: Vec<&str> = content.lines().collect();
-        let start = lines.len().saturating_sub(100);
-        Some(lines[start..].join("\n"))
+    /// Every version of the bot's seat notes, newest first.
+    pub async fn seat_notes(&self, bot_id: &str) -> Result<Vec<SeatNoteVersion>> {
+        Self::validate_name(bot_id)?;
+        let rows = sqlx::query(
+            "SELECT version, text, source, created_at FROM bot_seat_notes WHERE bot_id = ?1 \
+             ORDER BY version DESC",
+        )
+        .bind(bot_id)
+        .fetch_all(self.pool.as_ref())
+        .await?;
+        Ok(rows
+            .into_iter()
+            .map(|row| SeatNoteVersion {
+                version: row.get("version"),
+                text: row.get("text"),
+                source: row.get("source"),
+                created_at: row.get("created_at"),
+            })
+            .collect())
+    }
+
+    /// The bot's live seat notes for its turns, cut to 4 000 characters; none when empty.
+    pub async fn load_bot_memory(&self, bot_id: &str) -> Option<String> {
+        Self::validate_name(bot_id).ok()?;
+        let row = sqlx::query(
+            "SELECT text FROM bot_seat_notes WHERE bot_id = ?1 \
+             ORDER BY version DESC LIMIT 1",
+        )
+        .bind(bot_id)
+        .fetch_optional(self.pool.as_ref())
+        .await
+        .inspect_err(|error| tracing::warn!(%error, bot_id, "could not read seat notes"))
+        .ok()??;
+        let text: String = row.get("text");
+        let trimmed = text.trim();
+        (!trimmed.is_empty()).then(|| truncate_chars(trimmed, SEAT_NOTES_MAX_CHARS).to_owned())
+    }
+
+    /// Saves `text` as the bot's newest seat notes version.
+    pub async fn save_bot_memory(
+        &self,
+        bot_id: &str,
+        text: &str,
+        source: &str,
+    ) -> Result<SeatNoteVersion> {
+        Self::validate_name(bot_id)?;
+        let created_at = Utc::now().to_rfc3339();
+        let version: i64 = sqlx::query_scalar(
+            "INSERT INTO bot_seat_notes (bot_id, version, text, source, created_at) \
+             SELECT ?1, COALESCE(MAX(version), 0) + 1, ?2, ?3, ?4 FROM bot_seat_notes \
+             WHERE bot_id = ?1 RETURNING version",
+        )
+        .bind(bot_id)
+        .bind(text)
+        .bind(source)
+        .bind(&created_at)
+        .fetch_one(self.pool.as_ref())
+        .await?;
+        Ok(SeatNoteVersion {
+            version,
+            text: text.to_owned(),
+            source: source.to_owned(),
+            created_at,
+        })
+    }
+
+    /// Saves the version before the newest again as the newest; undoing the first save leaves the
+    /// notes empty. Refused when there is nothing to undo.
+    pub async fn undo_bot_memory(&self, bot_id: &str) -> Result<SeatNoteVersion> {
+        let versions = self.seat_notes(bot_id).await?;
+        let previous = match versions.as_slice() {
+            [_, previous, ..] => previous.text.clone(),
+            [_] => String::new(),
+            [] => {
+                return Err(AppError::Validation(format!(
+                    "{bot_id} has no seat notes to undo"
+                )))
+            }
+        };
+        self.save_bot_memory(bot_id, &previous, "undo").await
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use uuid::Uuid;
-
-    fn temp_dir() -> PathBuf {
-        std::env::temp_dir().join(Uuid::new_v4().to_string())
-    }
-
-    #[test]
-    fn rejects_invalid_agent_name() {
-        let dir = temp_dir();
-        let memory = AgentTaskMemory::new(dir.clone());
-
-        assert!(memory.append_task("../escape", "task", "outcome").is_err());
-        assert!(memory.append_task("a/b", "task", "outcome").is_err());
-        assert!(memory.append_task("", "task", "outcome").is_err());
-    }
-}
+#[path = "agent_task_memory_tests.rs"]
+mod tests;

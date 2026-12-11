@@ -1,4 +1,7 @@
-use std::collections::HashSet;
+use std::{
+    collections::{HashMap, HashSet},
+    sync::{OnceLock, RwLock},
+};
 
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
@@ -8,11 +11,11 @@ use tokio::sync::mpsc;
 
 use rushdino_common::{AppError, Result};
 
-use crate::types::{ChatChunk, ChatRequest, ChatResponse};
+use crate::types::{ChatChunk, ChatRequest, ChatResponse, OpenAIAuth};
 
 use super::responses_shared::{
-    convert_responses_messages, convert_responses_tools, process_responses_stream,
-    ConvertResponsesMessagesOptions,
+    convert_responses_messages, convert_responses_tools, extract_system_prompt,
+    process_responses_stream, ConvertResponsesMessagesOptions,
 };
 
 const CODEX_URL: &str = "https://chatgpt.com/backend-api/codex/responses";
@@ -25,7 +28,19 @@ fn codex_tool_call_providers() -> HashSet<String> {
         .collect()
 }
 
+fn account_id_cache() -> &'static RwLock<HashMap<String, String>> {
+    static CACHE: OnceLock<RwLock<HashMap<String, String>>> = OnceLock::new();
+    CACHE.get_or_init(|| RwLock::new(HashMap::new()))
+}
+
 pub(crate) fn extract_account_id(token: &str) -> Result<String> {
+    let token_hash = rushdino_common::digest::sha256_hex(token.as_bytes());
+    if let Ok(cache) = account_id_cache().read() {
+        if let Some(account_id) = cache.get(&token_hash) {
+            return Ok(account_id.clone());
+        }
+    }
+
     let parts: Vec<&str> = token.split('.').collect();
     if parts.len() != 3 {
         return Err(AppError::Provider(
@@ -40,12 +55,21 @@ pub(crate) fn extract_account_id(token: &str) -> Result<String> {
     let payload: Value = serde_json::from_slice(&decoded)
         .map_err(|_| AppError::Provider("Failed to extract accountId from token".to_owned()))?;
 
-    payload
+    let account_id = payload
         .get(JWT_AUTH_CLAIM)
         .and_then(|v| v.get("chatgpt_account_id"))
         .and_then(Value::as_str)
         .map(str::to_owned)
-        .ok_or_else(|| AppError::Provider("Failed to extract accountId from token".to_owned()))
+        .ok_or_else(|| AppError::Provider("Failed to extract accountId from token".to_owned()))?;
+
+    if let Ok(mut cache) = account_id_cache().write() {
+        if cache.len() >= 64 {
+            cache.clear();
+        }
+        cache.insert(token_hash, account_id.clone());
+    }
+
+    Ok(account_id)
 }
 
 #[derive(Clone)]
@@ -53,16 +77,32 @@ pub struct CodexResponsesProvider {
     client: Client,
     url: String,
     pub model: String,
-    pub access_token: String,
+    auth: OpenAIAuth,
 }
 
 impl CodexResponsesProvider {
+    #[cfg(test)]
     pub fn new(model: String, access_token: String) -> Self {
+        Self::with_auth(
+            model,
+            OpenAIAuth::Codex {
+                access_token: access_token.trim().to_owned(),
+            },
+        )
+    }
+
+    pub fn with_auth(model: String, auth: OpenAIAuth) -> Self {
+        let auth = match auth {
+            OpenAIAuth::Codex { access_token } => OpenAIAuth::Codex {
+                access_token: access_token.trim().to_owned(),
+            },
+            profile @ OpenAIAuth::CodexProfile { .. } => profile,
+        };
         Self {
             client: crate::http::client(),
             url: CODEX_URL.to_owned(),
             model: model.trim().to_owned(),
-            access_token: access_token.trim().to_owned(),
+            auth,
         }
     }
 
@@ -78,11 +118,7 @@ impl CodexResponsesProvider {
         let allowed_providers = codex_tool_call_providers();
         let model_id = request.model.clone().unwrap_or_else(|| self.model.clone());
 
-        let system_prompt: Option<String> = request
-            .messages
-            .iter()
-            .find(|m| m.role == rushdino_common::models::Role::System)
-            .map(|m| m.content.clone());
+        let system_prompt = extract_system_prompt(&request);
 
         let conversation: Vec<rushdino_common::models::Message> = request
             .messages
@@ -96,7 +132,6 @@ impl CodexResponsesProvider {
         let messages = convert_responses_messages(
             &conversation,
             system_prompt.as_deref(),
-            false,
             false,
             &allowed_providers,
             "openai-codex",
@@ -154,15 +189,16 @@ impl CodexResponsesProvider {
     }
 
     pub async fn stream_chat(&self, request: ChatRequest) -> Result<mpsc::Receiver<ChatChunk>> {
-        let account_id = extract_account_id(&self.access_token)?;
+        let access_token = self.auth.oauth_token().await?;
+        let account_id = extract_account_id(&access_token)?;
         let (tx, rx) = mpsc::channel(128);
 
         let cache_key = request.prompt_cache_key.clone();
         let body = self.request_body(request);
         let client = self.client.clone();
         let url = self.url.clone();
-        let access_token = self.access_token.clone();
 
+        let call_start = tokio::time::Instant::now();
         crate::spawn_stream(tx.clone(), async move {
             let request = client
                 .post(url)
@@ -176,33 +212,15 @@ impl CodexResponsesProvider {
                 Some(key) => request.header("session_id", key),
                 None => request,
             };
-            let response = match crate::http::send(request.json(&body)).await {
+            let response = match crate::http::send_stream(request.json(&body), call_start).await {
                 Ok(r) => r,
                 Err(e) => {
-                    let _ = tx
-                        .send(ChatChunk::failed(
-                            rushdino_common::ProviderFailure::request(
-                                &e,
-                                crate::http::READ_TIMEOUT,
-                            ),
-                        ))
-                        .await;
+                    let _ = tx.send(ChatChunk::failed(e)).await;
                     return;
                 }
             };
 
-            if !response.status().is_success() {
-                let status = response.status();
-                let body_text = response.text().await.unwrap_or_default();
-                let _ = tx
-                    .send(ChatChunk::failed(rushdino_common::ProviderFailure::http(
-                        status, &body_text,
-                    )))
-                    .await;
-                return;
-            }
-
-            process_responses_stream(response, tx).await;
+            process_responses_stream(response, tx, call_start).await;
         });
 
         Ok(rx)
@@ -210,79 +228,5 @@ impl CodexResponsesProvider {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use rushdino_common::models::{Message, Role};
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
-
-    /// A token whose payload names the ChatGPT account, as the sign-in token does.
-    fn token() -> String {
-        let payload = URL_SAFE_NO_PAD
-            .encode(json!({JWT_AUTH_CLAIM: {"chatgpt_account_id": "acct"}}).to_string());
-        format!("e30.{payload}.sig")
-    }
-
-    /// The raw HTTP request one Codex call sends, read by a server that then fails it.
-    async fn sent(prompt_cache_key: Option<&str>) -> String {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let mut provider = CodexResponsesProvider::new("gpt-6-luna".into(), token());
-        provider.url = format!("http://{}/responses", listener.local_addr().unwrap());
-        let server = tokio::spawn(async move {
-            let (mut socket, _) = listener.accept().await.unwrap();
-            let mut raw = Vec::new();
-            let mut buffer = [0u8; 4096];
-            loop {
-                let read = socket.read(&mut buffer).await.unwrap();
-                raw.extend_from_slice(&buffer[..read]);
-                let text = String::from_utf8_lossy(&raw).to_string();
-                if let Some(end) = text.find("\r\n\r\n") {
-                    let length: usize = text[..end]
-                        .lines()
-                        .find_map(|line| {
-                            line.to_ascii_lowercase()
-                                .strip_prefix("content-length:")
-                                .map(|n| n.trim().parse().unwrap())
-                        })
-                        .unwrap_or(0);
-                    if raw.len() >= end + 4 + length {
-                        break;
-                    }
-                }
-                if read == 0 {
-                    break;
-                }
-            }
-            socket
-                .write_all(b"HTTP/1.1 500 Internal Server Error\r\ncontent-length: 0\r\n\r\n")
-                .await
-                .unwrap();
-            String::from_utf8_lossy(&raw).to_string()
-        });
-        let request = ChatRequest {
-            messages: vec![
-                Message::new("s", Role::System, "You are Dino."),
-                Message::new("u", Role::User, "hi"),
-            ],
-            tools: None,
-            temperature: None,
-            max_tokens: None,
-            model: None,
-            thinking_level: None,
-            prompt_cache_key: prompt_cache_key.map(str::to_owned),
-            system_layers: None,
-        };
-        let _ = provider.chat(request).await;
-        server.await.unwrap()
-    }
-
-    #[tokio::test]
-    async fn a_conversation_keeps_its_calls_on_one_prompt_cache() {
-        let keyed = sent(Some("conv-1")).await.to_ascii_lowercase();
-        assert!(keyed.contains("\r\nsession_id: conv-1\r\n"), "{keyed}");
-        assert!(keyed.contains("\"prompt_cache_key\":\"conv-1\""), "{keyed}");
-
-        let unkeyed = sent(None).await.to_ascii_lowercase();
-        assert!(!unkeyed.contains("session_id:"), "{unkeyed}");
-        assert!(!unkeyed.contains("prompt_cache_key"), "{unkeyed}");
-    }
-}
+#[path = "codex_responses_tests.rs"]
+mod tests;

@@ -1,19 +1,15 @@
-use std::io::IsTerminal;
-
 use colored::Colorize;
-use dialoguer::{theme::ColorfulTheme, Confirm};
 use rushdino_common::{asset_sync, init, AppConfig, AppError, Result};
 
 #[derive(clap::Args, Debug)]
 pub struct InitArgs {
-    /// Host the browser workspace and publish it to your tailnet with `tailscale serve`
-    /// (needs Tailscale installed and `tailscale up`)
-    #[arg(long, conflicts_with = "no_web")]
-    pub web: bool,
-
-    /// Turn the browser workspace off
+    /// Configure as a private remote RushDino server
     #[arg(long)]
-    pub no_web: bool,
+    pub remote: bool,
+
+    /// Publish the remote API listener on HTTPS 443 with `tailscale serve`
+    #[arg(long, requires = "remote")]
+    pub tailnet: bool,
 }
 
 pub async fn run(args: InitArgs) -> Result<()> {
@@ -30,19 +26,14 @@ pub async fn run(args: InitArgs) -> Result<()> {
     rushdino_common::CredentialsConfig::ensure_api_secret_at(&home.join("credentials.toml"))?;
     println!("{} Operator API secret in credentials.toml", "✔".green());
 
-    // Sync remote bundled skills.
-    // Uses version + hash manifest to detect updates and preserve user modifications.
-    println!("{}", "Syncing bundled assets...".blue().bold());
-    match asset_sync::sync_bundled_assets(&home).await {
-        Ok(()) => println!("{} Bundled agents and skills synced", "✔".green()),
-        Err(e) => println!(
-            "{} Asset sync failed (you can retry by running `rushdino init` again): {e}",
-            "⚠".yellow()
-        ),
-    }
+    asset_sync::ensure_bundled_core_skills(&home)?;
+    println!("{} Bundled skills installed", "✔".green());
 
-    let config_path = home.join("config.toml");
-    let web_url = configure_web(&args, &config_path)?;
+    let remote_url = if args.remote {
+        configure_remote(&args, &home.join("config.toml"))?
+    } else {
+        None
+    };
 
     println!("\n{}", "========================================".dimmed());
     println!(
@@ -60,89 +51,45 @@ pub async fn run(args: InitArgs) -> Result<()> {
         "  Run {} to add a model provider.",
         "rushdino configure".yellow()
     );
-    println!(
-        "  Runs use the model picked in Main chat; run {} to let Jev pick per message.",
-        "rushdino configure --typesafe-key <key> --model-selection auto".yellow()
-    );
     println!("  Run {} to start the daemon.", "rushdino start".yellow());
-    if let Some(url) = web_url {
+    if let Some(url) = remote_url {
         println!(
-            "  Then run {} to open {} (or {} for a link to use on another device).",
-            "rushdino open".yellow(),
+            "  In RushDino Desktop, connect to {}, then approve the code with {}.",
             url.blue(),
-            "rushdino open --tailnet --print".yellow()
+            "rushdino pair approve <CODE>".yellow()
         );
     }
     Ok(())
 }
 
-/// Applies the web choice to `config.toml`; returns the workspace URL when it is on.
-///
-/// The workspace is only reachable through Tailscale, and a browser needs a launch link from
-/// `rushdino open` (ADR 0063):
-/// turning it on needs this machine on a tailnet and publishes it with `tailscale serve`.
-fn configure_web(args: &InitArgs, config_path: &std::path::Path) -> Result<Option<String>> {
-    let terminal = std::io::stdin().is_terminal();
-    let mut config = AppConfig::load_from_path(config_path)?;
-    let enable = if args.web {
-        true
-    } else if args.no_web {
-        false
-    } else if terminal {
-        Confirm::with_theme(&ColorfulTheme::default())
-            .with_prompt("Host the browser workspace on your tailnet (needs Tailscale)?")
-            .default(config.web.enabled)
-            .interact()
-            .map_err(|e| AppError::Validation(format!("could not read the answer: {e}")))?
-    } else {
-        return Ok(web_url(&config));
-    };
-
-    if !enable {
-        let was_enabled = config.web.enabled;
-        config.web.enabled = false;
-        config.save_to_path(config_path)?;
-        if was_enabled {
-            println!("{} Browser workspace turned off", "✔".green());
-            if !config.web.allowed_hosts.is_empty() {
-                println!(
-                    "{} Stop publishing it with {}",
-                    "i".yellow(),
-                    "sudo tailscale serve --https=443 off".yellow()
-                );
-            }
-        }
-        return Ok(None);
+fn configure_remote(args: &InitArgs, config_path: &std::path::Path) -> Result<Option<String>> {
+    if !args.tailnet {
+        return Err(AppError::Validation(
+            "`init --remote` requires `--tailnet` to publish the API over Tailscale HTTPS \
+             (for a custom reverse proxy, configure `host` and `[security] tls_mode = \"proxy\"` in config.toml)"
+                .into(),
+        ));
     }
 
-    // Fails before anything is saved when Tailscale is missing or not connected.
+    // Network checks must not hold the config lock.
     let name = crate::tailscale::dns_name()?;
-    config.web.enabled = true;
-    if !config.web.allowed_hosts.contains(&name) {
-        config.web.allowed_hosts.push(name.clone());
-    }
-    config.save_to_path(config_path)?;
-    match crate::tailscale::serve(config.web.port) {
+
+    let lock = rushdino_common::config::lock_config(config_path)?;
+    let config = AppConfig::load_from_path(config_path)?;
+    let api_port = config.port;
+    drop(lock);
+
+    match crate::tailscale::serve(api_port) {
         Ok(()) => println!(
-            "{} Browser workspace published to your tailnet as https://{name}/",
+            "{} Private API published to your tailnet as https://{name}",
             "✔".green()
         ),
         Err(manual) => println!(
-            "{} Browser workspace on, but `tailscale serve` did not finish. Make sure HTTPS \
+            "{} Remote server configured, but `tailscale serve` did not finish. Make sure HTTPS \
              certificates are enabled for your tailnet, then run:\n    {}",
             "⚠".yellow(),
             manual.yellow()
         ),
     }
-    Ok(web_url(&config))
-}
-
-fn web_url(config: &AppConfig) -> Option<String> {
-    if !config.web.enabled {
-        return None;
-    }
-    Some(match config.web.allowed_hosts.first() {
-        Some(host) => format!("https://{host}/"),
-        None => format!("http://127.0.0.1:{}/", config.web.port),
-    })
+    Ok(Some(format!("https://{name}")))
 }

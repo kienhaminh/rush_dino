@@ -198,6 +198,11 @@ fn create_copies_included_files_runs_the_setup_hook_and_reopens_by_branch() {
     assert!(!refused.status.success());
     assert!(String::from_utf8_lossy(&refused.stderr).contains("not a valid branch name"));
 
+    let full = repo.run(&repo.root.clone(), "create.sh", &["feat/third"]);
+    assert!(!full.status.success(), "a third linked worktree is refused");
+    assert!(String::from_utf8_lossy(&full.stderr).contains("two linked worktrees already exist"));
+    repo.ok("remove.sh", &["feat/nested", "--confirm-disposable"]);
+
     let first = repo.git(&repo.root, &["rev-parse", "HEAD"]);
     repo.git(
         &repo.root,
@@ -315,8 +320,23 @@ fn start_runs_a_launch_configuration_in_the_worktree_on_a_free_port() {
 }
 
 #[test]
-fn remove_and_gc_only_touch_clean_script_worktrees_and_keep_branches() {
+fn gc_previews_and_remove_takes_only_confirmed_clean_script_worktrees() {
     let mut repo = Repo::new();
+    let root = repo.root.clone();
+    let branches = |repo: &Repo, names: &[&str]| {
+        let mut args = vec!["branch", "--format=%(refname:short)", "--list"];
+        args.extend(names);
+        repo.git(&repo.root, &args)
+    };
+    let line = |status: &str, name: &str| {
+        status
+            .lines()
+            .find(|l| l.starts_with(&format!("{name}\t")))
+            .unwrap_or_else(|| panic!("{name} in status:\n{status}"))
+            .to_owned()
+    };
+
+    // Two linked worktrees at a time: a merged one and an unmerged one.
     let merged = repo.create("feat/merged");
     repo.commit_in(&merged, "merged.txt");
     repo.git(
@@ -325,10 +345,65 @@ fn remove_and_gc_only_touch_clean_script_worktrees_and_keep_branches() {
     );
     let open = repo.create("feat/open");
     repo.commit_in(&open, "open.txt");
+
+    let status = repo.ok("status.sh", &[]);
+    assert!(line(&status, "feat-merged").contains("clean\tmerged\tscripts"));
+    assert!(line(&status, "feat-open").contains("clean\tunmerged\tscripts"));
+    let against_head = repo.ok("status.sh", &["--into", "HEAD"]);
+    assert!(
+        against_head.contains("feat-open\tfeat/open\tclean\tunmerged"),
+        "HEAD means the caller's checkout, not each worktree's own:\n{against_head}"
+    );
+
+    let preview = repo.ok("gc.sh", &[]);
+    assert_eq!(preview.trim(), "feat-merged");
+    assert!(merged.exists(), "gc only previews");
+
+    let unconfirmed = repo.run(&root, "remove.sh", &["feat/merged"]);
+    assert!(!unconfirmed.status.success());
+    assert!(String::from_utf8_lossy(&unconfirmed.stderr).contains("--confirm-disposable"));
+    assert!(merged.exists());
+    repo.ok("remove.sh", &["feat/merged", "--confirm-disposable"]);
+    assert!(!merged.exists());
+    assert_eq!(branches(&repo, &["feat/merged"]), "feat/merged");
+
+    let unmerged = repo.run(
+        &root,
+        "remove.sh",
+        &["feat/open", "--confirm-disposable", "--delete-branch"],
+    );
+    assert!(
+        !unmerged.status.success(),
+        "unmerged branches are not deleted"
+    );
+    assert!(open.exists());
+    repo.ok("remove.sh", &["feat/open", "--confirm-disposable"]);
+    assert!(!open.exists());
+    assert_eq!(branches(&repo, &["feat/open"]), "feat/open");
+
+    // A dirty worktree and one nobody committed in yet.
     let dirty = repo.create("feat/dirty");
     std::fs::write(dirty.join("scratch.txt"), "unsaved").expect("dirty");
     let fresh = repo.create("feat/fresh");
-    let server = repo.root.join(".rushdino/worktrees/abc123");
+    let status = repo.ok("status.sh", &[]);
+    assert!(line(&status, "feat-dirty").contains("dirty"));
+    assert!(
+        line(&status, "feat-fresh").contains("clean\tnew\tscripts"),
+        "a branch without commits of its own is new, not merged"
+    );
+    assert_eq!(repo.ok("gc.sh", &[]).trim(), "", "neither is offered");
+
+    let refused = repo.run(&root, "remove.sh", &["feat-dirty", "--confirm-disposable"]);
+    assert!(!refused.status.success(), "dirty worktrees are kept");
+    assert!(dirty.join("scratch.txt").is_file());
+    repo.ok(
+        "remove.sh",
+        &["feat-dirty", "--confirm-disposable", "--force"],
+    );
+    assert!(!dirty.exists());
+
+    // A worktree these scripts did not create is listed but never removed.
+    let foreign = repo.root.join(".rushdino/worktrees/abc123");
     repo.git(
         &repo.root,
         &[
@@ -336,88 +411,17 @@ fn remove_and_gc_only_touch_clean_script_worktrees_and_keep_branches() {
             "add",
             "--quiet",
             "-b",
-            "rushdino/demo-abc123",
-            &server.to_string_lossy(),
+            "other/abc123",
+            &foreign.to_string_lossy(),
         ],
     );
-
-    let status = repo.ok("status.sh", &[]);
-    let line = |name: &str| {
-        status
-            .lines()
-            .find(|l| l.starts_with(&format!("{name}\t")))
-            .unwrap_or_else(|| panic!("{name} in status:\n{status}"))
-            .to_owned()
-    };
-    assert!(line("feat-merged").contains("clean\tmerged\tscripts"));
-    assert!(line("feat-open").contains("clean\tunmerged\tscripts"));
-    assert!(line("feat-dirty").contains("dirty"));
-    assert!(
-        line("feat-fresh").contains("clean\tnew\tscripts"),
-        "a branch without commits of its own is new, not merged"
-    );
-    assert!(line("abc123").ends_with("server"));
-    let against_head = repo.ok("status.sh", &["--into", "HEAD"]);
-    assert!(
-        against_head.contains("feat-open\tfeat/open\tclean\tunmerged"),
-        "HEAD means the caller's checkout, not each worktree's own:\n{against_head}"
-    );
-
-    let dry = repo.ok("gc.sh", &["--dry-run"]);
-    assert!(dry.contains("feat-merged") && !dry.contains("feat-open"));
-    assert!(merged.exists(), "dry run removes nothing");
-
-    repo.ok("gc.sh", &[]);
-    assert!(!merged.exists());
-    assert!(open.exists() && dirty.exists() && server.exists());
-    assert!(
-        fresh.join(".env").is_file(),
-        "gc keeps a worktree nobody committed in yet"
-    );
-    assert_eq!(
-        repo.git(
-            &repo.root,
-            &[
-                "branch",
-                "--format=%(refname:short)",
-                "--list",
-                "feat/merged"
-            ]
-        ),
-        "feat/merged"
-    );
-
-    let root = repo.root.clone();
-    let refused = repo.run(&root, "remove.sh", &["feat-dirty"]);
-    assert!(!refused.status.success(), "dirty worktrees are kept");
-    assert!(dirty.join("scratch.txt").is_file());
-    let refused = repo.run(&root, "remove.sh", &["abc123"]);
-    assert!(
-        !refused.status.success(),
-        "server environments are not ours"
-    );
-    assert!(server.exists());
-
-    let unmerged = repo.run(&root, "remove.sh", &["feat/open", "--delete-branch"]);
-    assert!(
-        !unmerged.status.success(),
-        "unmerged branches are not deleted"
-    );
-    assert_eq!(
-        repo.git(
-            &repo.root,
-            &["branch", "--format=%(refname:short)", "--list", "feat/open"]
-        ),
-        "feat/open"
-    );
-    repo.ok("remove.sh", &["feat/open"]);
-    assert!(!open.exists());
-    assert_eq!(
-        repo.git(
-            &repo.root,
-            &["branch", "--format=%(refname:short)", "--list", "feat/open"]
-        ),
-        "feat/open"
+    assert!(line(&repo.ok("status.sh", &[]), "abc123").ends_with("server"));
+    let refused = repo.run(&root, "remove.sh", &["abc123", "--confirm-disposable"]);
+    assert!(!refused.status.success(), "not created by these scripts");
+    assert!(foreign.exists() && fresh.exists());
+    repo.git(
+        &repo.root,
+        &["worktree", "remove", &foreign.to_string_lossy()],
     );
 
     let side = repo.create("feat/side");
@@ -425,45 +429,21 @@ fn remove_and_gc_only_touch_clean_script_worktrees_and_keep_branches() {
     repo.git(&repo.root, &["branch", "integration", "feat/side"]);
     repo.ok(
         "remove.sh",
-        &["feat/side", "--delete-branch", "--into", "integration"],
+        &[
+            "feat/side",
+            "--confirm-disposable",
+            "--delete-branch",
+            "--into",
+            "integration",
+        ],
     );
     assert!(!side.exists());
     assert_eq!(
-        repo.git(
-            &repo.root,
-            &["branch", "--format=%(refname:short)", "--list", "feat/side"]
-        ),
+        branches(&repo, &["feat/side"]),
         "",
         "merged into --into, even though the main checkout's HEAD lacks it"
     );
-
-    repo.ok("remove.sh", &["feat-dirty", "--force"]);
-    assert!(!dirty.exists());
-
-    let done = repo.create("feat/done");
-    repo.commit_in(&done, "done.txt");
-    repo.git(
-        &repo.root,
-        &["merge", "--quiet", "--no-ff", "-m", "merge", "feat/done"],
-    );
-    let removed = repo.ok("gc.sh", &["--delete-branches"]);
-    assert_eq!(removed.trim(), "feat-done");
-    assert!(!done.exists() && fresh.exists());
-    assert_eq!(
-        repo.git(
-            &repo.root,
-            &[
-                "branch",
-                "--format=%(refname:short)",
-                "--list",
-                "feat/done",
-                "feat/fresh"
-            ]
-        ),
-        "feat/fresh",
-        "--delete-branches deletes merged branches only"
-    );
-    repo.save_evidence("remove_and_gc_only_touch_clean_script_worktrees_and_keep_branches");
+    repo.save_evidence("gc_previews_and_remove_takes_only_confirmed_clean_script_worktrees");
 }
 
 #[test]
@@ -476,7 +456,11 @@ fn branches_sharing_a_directory_name_are_not_confused() {
     assert!(!create.status.success());
     assert!(String::from_utf8_lossy(&create.stderr).contains("already holds feat-a/b"));
 
-    let remove = repo.run(&root, "remove.sh", &["feat/a-b", "--force"]);
+    let remove = repo.run(
+        &root,
+        "remove.sh",
+        &["feat/a-b", "--confirm-disposable", "--force"],
+    );
     assert!(
         !remove.status.success(),
         "the directory holds another branch"
@@ -484,7 +468,7 @@ fn branches_sharing_a_directory_name_are_not_confused() {
     assert!(String::from_utf8_lossy(&remove.stderr).contains("holds feat-a/b"));
     assert!(path.exists());
 
-    repo.ok("remove.sh", &["feat-a/b"]);
+    repo.ok("remove.sh", &["feat-a/b", "--confirm-disposable"]);
     assert!(!path.exists());
     repo.save_evidence("branches_sharing_a_directory_name_are_not_confused");
 }

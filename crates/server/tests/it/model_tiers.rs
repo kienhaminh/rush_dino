@@ -1,15 +1,5 @@
-//! An agent's model tier decides which model its delegated and inbox turns run on. A mock
-//! OpenAI-compatible provider records the `model` of every request, on a profile whose default
-//! model is `gpt-6-sol`. Evidence goes to `$CARGO_TARGET_TMPDIR/model_tiers.json`.
-//!
-//! Failure modes this guards:
-//! - a tier is stored but the turn still runs on the chat model;
-//! - the pinned model loses to the tier, or the tier loses to the default;
-//! - only one of the two paths (delegation, inbox) honours it;
-//! - an agent with no tier stops inheriting the profile's default;
-//! - the API reports a model other than the one a turn used;
-//! - a tier or a pinned name runs a costlier model than the caller's (`deep` or `gpt-6-astra` under
-//!   a `gpt-6-sol` default).
+//! Custom endpoints run Main's delegated and assigned work on its originating model.
+//! Ordinary inbox turns continue to honor a teammate's configured tier. Evidence goes to model_tiers.json.
 use crate::support;
 use crate::support::text_of;
 
@@ -29,7 +19,9 @@ use support::signed::{serve, Signed};
 
 const SECRET: &str = "model-tiers-secret";
 const INBOX_INTRO: &str = "You received an inter-agent inbox message.";
-const DEFAULT_MODEL: &str = "gpt-6-sol";
+const DEFAULT_MODEL: &str = "gpt-6.2-sol";
+/// Operator-assigned work reaches the bot as the plain message, without the inbox intro.
+const ASSIGNED_WORK: &str = "assigned work: hello";
 
 #[derive(Clone, Default)]
 struct Mock {
@@ -77,15 +69,14 @@ async fn completions(State(mock): State<Mock>, Json(body): Json<Value>) -> Strin
     let messages = body["messages"].as_array().cloned().unwrap_or_default();
     let last = messages.last().cloned().unwrap_or_default();
     let last_text = text_of(&last);
+    let last_text = support::tool_llm::strip_sent_header(&last_text);
     let (label, reply_body) = if last["role"] == "tool" {
         ("operator", reply("Done.", None))
-    } else if last_text.starts_with(INBOX_INTRO) {
+    } else if last_text.starts_with(INBOX_INTRO) || last_text == ASSIGNED_WORK {
         ("inbox", reply("ack", None))
-    } else if last_text.starts_with("task:") {
-        ("delegate", reply("result", None))
     } else if last_text.starts_with("call ") {
         let (tool, args) =
-            crate::support::mock_provider::parse_call(&last_text).expect("call <tool> <args>");
+            crate::support::mock_provider::parse_call(last_text).expect("call <tool> <args>");
         ("operator", reply("", Some((tool, args))))
     } else {
         ("operator", reply("Noted.", None))
@@ -94,12 +85,19 @@ async fn completions(State(mock): State<Mock>, Json(body): Json<Value>) -> Strin
     reply_body
 }
 
-fn write_agent(home: &Path, name: &str, extra: &str, inbox: bool) {
-    std::fs::write(
-        home.join("agents").join(format!("{name}.md")),
-        format!("---\nname: {name}\ndescription: probe agent\ntools: read\ninbox_enabled: {inbox}\n{extra}---\n\nYou are {name}.\n"),
-    )
-    .expect("write agent");
+async fn seed_tier_agent(
+    home: &Path,
+    name: &str,
+    model_tier: Option<&str>,
+    model: Option<&str>,
+    inbox: bool,
+) {
+    let mut tpl = crate::support::bot_template(name, "probe agent", &format!("You are {name}."));
+    tpl.tools = Some("read".to_owned());
+    tpl.inbox_enabled = inbox;
+    tpl.model_tier = model_tier.map(str::to_owned);
+    tpl.model = model.map(str::to_owned);
+    crate::support::seed_bot_at_home(home, tpl).await;
 }
 
 #[tokio::test]
@@ -109,27 +107,25 @@ async fn an_agents_tier_decides_the_model_of_its_turns() {
     let mock = Mock::default();
     let mock_base = serve(
         Router::new()
-            .route("/v1/chat/completions", post(completions))
+            .merge(crate::support::responses_mock::routes(post(completions)))
             .with_state(mock.clone()),
     )
     .await;
     rushdino_common::init::ensure_rushdino_dir_at(home).expect("create home");
-    std::fs::write(home.join("IDENTITY.md"), "Name: Probe").expect("finish onboarding");
-    std::fs::remove_file(home.join("BOOTSTRAP.md")).expect("finish onboarding");
-    write_agent(home, "scout", "model_tier: fast\n", false);
-    write_agent(home, "thinker", "model_tier: deep\n", false);
-    write_agent(home, "plain", "", false);
-    write_agent(home, "pinned", "model: gpt-4.1\nmodel_tier: fast\n", false);
-    write_agent(home, "greedy", "model: gpt-6-astra\n", false);
-    write_agent(home, "typo", "model_tier: medium\n", false);
-    write_agent(home, "mailer", "model_tier: fast\n", true);
+    seed_tier_agent(home, "scout", Some("fast"), None, true).await;
+    seed_tier_agent(home, "thinker", Some("deep"), None, true).await;
+    seed_tier_agent(home, "plain", None, None, true).await;
+    seed_tier_agent(home, "pinned", Some("fast"), Some("gpt-4.1"), true).await;
+    seed_tier_agent(home, "greedy", None, Some("gpt-6.2-astra"), true).await;
+    seed_tier_agent(home, "typo", Some("medium"), None, true).await;
+    seed_tier_agent(home, "mailer", Some("fast"), None, true).await;
 
     let mut config = AppConfig::load_from_path(&home.join("config.toml")).expect("load config");
     config.profiles = vec![ProviderProfile {
         id: "tiers-mock".to_owned(),
         name: "tiers-mock".to_owned(),
         provider_kind: Provider::OpenAI,
-        auth_method: AuthMethod::ApiKey,
+        auth_method: AuthMethod::OAuth,
         base_url: Some(format!("{mock_base}/v1")),
     }];
     config.chat_model_choice = Some(rushdino_common::config::ChatModelChoice {
@@ -143,7 +139,7 @@ async fn an_agents_tier_decides_the_model_of_its_turns() {
     credentials.profiles.insert(
         "tiers-mock".to_owned(),
         ProfileSecrets {
-            api_key: Some("test-key".to_owned()),
+            access_token: Some("test-key".to_owned()),
             ..Default::default()
         },
     );
@@ -152,52 +148,36 @@ async fn an_agents_tier_decides_the_model_of_its_turns() {
 
     let mut evidence = serde_json::Map::new();
     for (agent, expected) in [
-        ("scout", "gpt-6-luna"),
+        ("scout", DEFAULT_MODEL),
         ("thinker", DEFAULT_MODEL),
         ("plain", DEFAULT_MODEL),
-        ("pinned", "gpt-4.1"),
+        ("pinned", DEFAULT_MODEL),
         ("greedy", DEFAULT_MODEL),
         ("typo", DEFAULT_MODEL),
     ] {
-        let before = mock.bodies("delegate").len();
+        let before = mock.bodies("inbox").len();
         api.turn(
             "desktop",
             &format!(
-                "call delegate {}",
-                json!({"agent_name": agent, "task": "task:1"})
+                "call message_agent {}",
+                json!({"to": agent, "content": "task:1"})
             ),
         )
         .await;
-        let body = mock
-            .bodies("delegate")
-            .get(before)
-            .cloned()
-            .unwrap_or_else(|| {
-                let last = mock.bodies("operator").last().cloned().unwrap_or_default();
-                panic!(
-                    "no delegated request for {agent}; the operator saw {}",
-                    text_of(
-                        &last["messages"]
-                            .as_array()
-                            .and_then(|m| m.last())
-                            .cloned()
-                            .unwrap_or_default()
-                    )
-                )
-            });
-        assert_eq!(body["model"], expected, "delegation to {agent}");
-        evidence.insert(format!("delegate:{agent}"), body["model"].clone());
+        let body = mock.wait_for("inbox", before + 1).await[before].clone();
+        assert_eq!(body["model"], expected, "inbox turn for {agent}");
+        evidence.insert(format!("message_agent:{agent}"), body["model"].clone());
     }
 
     let before = mock.bodies("inbox").len();
     api.post(
-        "/api/agent-tools/inbox",
-        json!({"args": {"action": "send", "to": "mailer", "content": "hello"}}),
+        "/api/agents/mailer/assign",
+        json!({"message": ASSIGNED_WORK}),
     )
     .await;
     let inbox = mock.wait_for("inbox", before + 1).await[before].clone();
     assert_eq!(
-        inbox["model"], "gpt-6-luna",
+        inbox["model"], DEFAULT_MODEL,
         "the inbox path honours the tier as well"
     );
     evidence.insert("inbox:mailer".into(), inbox["model"].clone());
@@ -213,9 +193,9 @@ async fn an_agents_tier_decides_the_model_of_its_turns() {
             .unwrap_or_else(|| panic!("{id} listed"))
     };
     for (agent, tier, resolved, source) in [
-        ("scout", json!("fast"), "gpt-6-luna", "tier"),
+        ("scout", json!("fast"), DEFAULT_MODEL, "tier"),
         ("thinker", json!("deep"), DEFAULT_MODEL, "tier"),
-        ("greedy", Value::Null, DEFAULT_MODEL, "tier"),
+        ("greedy", Value::Null, "gpt-6.2-astra", "pinned"),
         ("plain", Value::Null, DEFAULT_MODEL, "default"),
         ("pinned", json!("fast"), "gpt-4.1", "pinned"),
     ] {
@@ -230,4 +210,126 @@ async fn an_agents_tier_decides_the_model_of_its_turns() {
         serde_json::to_string_pretty(&Value::Object(evidence)).unwrap(),
     )
     .unwrap();
+}
+
+#[tokio::test]
+async fn queued_assignment_uses_the_originating_main_profile() {
+    let home = tempfile::tempdir().expect("disposable home");
+    rushdino_common::init::ensure_rushdino_dir_at(home.path()).expect("create home");
+    seed_tier_agent(home.path(), "profile-worker", None, None, true).await;
+
+    let (origin, origin_server) = support::tool_llm::serve_llm().await;
+    let barrier = origin.pause_request_containing("originating Main turn");
+    let origin_base = origin_server.base.clone();
+    let default = Mock::default();
+    let default_base = serve(
+        Router::new()
+            .merge(crate::support::responses_mock::routes(post(completions)))
+            .with_state(default.clone()),
+    )
+    .await;
+    let mut config = AppConfig::load_from_path(&home.path().join("config.toml")).unwrap();
+    config.profiles = [("default", &default_base), ("origin", &origin_base)]
+        .into_iter()
+        .map(|(id, base)| ProviderProfile {
+            id: id.into(),
+            name: id.into(),
+            provider_kind: Provider::OpenAI,
+            auth_method: AuthMethod::OAuth,
+            base_url: Some(format!("{base}/v1")),
+        })
+        .collect();
+    config.profiles.insert(
+        0,
+        ProviderProfile {
+            id: "official".into(),
+            name: "official".into(),
+            provider_kind: Provider::OpenAI,
+            auth_method: AuthMethod::ApiKey,
+            base_url: None,
+        },
+    );
+    config.chat_model_choice = None;
+    config.dreaming.scheduled = false;
+    let mut credentials = CredentialsConfig {
+        api_secret: Some(SECRET.into()),
+        ..Default::default()
+    };
+    for id in ["official", "default", "origin"] {
+        credentials.profiles.insert(
+            id.into(),
+            ProfileSecrets {
+                access_token: Some("test-key".into()),
+                ..Default::default()
+            },
+        );
+    }
+    let (app, state) = support::build_test_app_with_state(home.path(), config, credentials).await;
+    let api = Signed::new(serve(app).await, SECRET);
+    let (status, run) = api.call(reqwest::Method::POST, "/api/runs", Some(json!({
+        "message": "originating Main turn", "conversationId": "desktop", "profileId": "origin", "model": "gpt-6.2-astra"
+    }))).await;
+    assert!(status.is_success(), "{run}");
+    let run_id = run["id"].as_str().expect("Main run id").to_owned();
+    tokio::time::timeout(Duration::from_secs(30), barrier.wait_for_request())
+        .await
+        .expect("Main reaches provider");
+    let marker = "origin profile assignment";
+    let engine = state.engine().expect("engine");
+    let ctx = rushdino_agent::runtime_context::ToolExecutionContext {
+        actor_id: "main".into(),
+        conversation_id: Some("desktop".into()),
+        run_id: Some(run_id),
+        ..Default::default()
+    };
+    let assigned = engine
+        .assign_work_to_agent(
+            rushdino_agent::AssignWorkInput {
+                agent_id: "profile-worker".into(),
+                message: marker.into(),
+            },
+            Some(&ctx),
+        )
+        .await
+        .expect("assign work");
+    barrier.release();
+    let inbox = support::eventually(
+        || async {
+            origin
+                .requests
+                .lock()
+                .unwrap()
+                .iter()
+                .find(|request| {
+                    request["messages"].as_array().is_some_and(|messages| {
+                        messages.iter().any(|item| text_of(item).contains(marker))
+                    })
+                })
+                .cloned()
+        },
+        Option::is_some,
+    )
+    .await
+    .expect("origin provider receives assignment");
+    assert_eq!(inbox["model"], "gpt-6.2-astra");
+    assert!(
+        default.bodies("inbox").is_empty(),
+        "assignment used default profile"
+    );
+    let trace = support::eventually(|| async {
+        sqlx::query_as::<_, (Option<String>, Option<String>)>("SELECT provider, model FROM trace_spans WHERE name='inbox: profile-worker' AND input_excerpt=? AND status='ok'")
+            .bind(marker).fetch_optional(state.pool().as_ref()).await.unwrap()
+    }, Option::is_some).await.expect("completed assignment trace");
+    assert_eq!(trace.1.as_deref(), Some("gpt-6.2-astra"));
+    let profile: Option<String> =
+        sqlx::query_scalar("SELECT assignment_profile_id FROM agent_messages WHERE id=?")
+            .bind(&assigned.assignment_id)
+            .fetch_one(state.pool().as_ref())
+            .await
+            .unwrap();
+    assert_eq!(profile.as_deref(), Some("origin"));
+    support::server::write_artifact(
+        "assignment_profile_routing.json",
+        &json!({"model": inbox["model"], "trace": trace, "profile": profile}),
+    );
 }

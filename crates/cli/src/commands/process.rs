@@ -1,11 +1,13 @@
 //! `rushdino process`: background processes kept by the server (ADR 0060).
+use std::time::Duration;
+
 use clap::Subcommand;
 use colored::Colorize;
 use serde_json::{json, Value};
 
 use rushdino_common::Result;
 
-use super::{client, print_json};
+use super::{client, print_json, segment, with_query};
 
 #[derive(clap::Args, Debug)]
 pub struct ProcessArgs {
@@ -28,6 +30,9 @@ pub enum ProcessAction {
         /// Stop it after this many seconds (default 4 hours, at most 24)
         #[arg(long, value_name = "SECS")]
         max_lifetime: Option<u64>,
+        /// Stop it if stdout/stderr stay silent for this many seconds
+        #[arg(long, value_name = "SECS")]
+        idle_timeout: Option<u64>,
         #[arg(long)]
         json: bool,
         /// The command, after `--`; one word runs as a shell command line
@@ -96,6 +101,7 @@ pub async fn run(args: ProcessArgs) -> Result<()> {
             dir,
             name,
             max_lifetime,
+            idle_timeout,
             json,
             command,
         } => {
@@ -104,10 +110,12 @@ pub async fn run(args: ProcessArgs) -> Result<()> {
                 None => std::env::current_dir()?,
             };
             let body = json!({
+                "operationId": uuid::Uuid::new_v4().to_string(),
                 "command": rushdino_agent::background_processes::command_from_words(&command),
                 "cwd": dir,
                 "name": name,
                 "maxLifetimeSecs": max_lifetime,
+                "idleTimeoutSecs": idle_timeout,
             });
             let started = client.post(ROUTE, body).await?;
             if json {
@@ -180,7 +188,17 @@ pub async fn run(args: ProcessArgs) -> Result<()> {
                 query.push(("stream", stream));
             }
             let path = with_query(&format!("{ROUTE}/{}/logs", segment(&id)), &query);
-            let page = client.get(&path).await?;
+            let page = match follow_for {
+                Some(secs) => {
+                    client
+                        .get_with_timeout(
+                            &path,
+                            Duration::from_secs(secs.saturating_add(15).max(30)),
+                        )
+                        .await?
+                }
+                None => client.get(&path).await?,
+            };
             if json {
                 return print_json(&page);
             }
@@ -208,7 +226,11 @@ pub async fn run(args: ProcessArgs) -> Result<()> {
                 "since": since,
             });
             let outcome = client
-                .post(&format!("{ROUTE}/{}/wait", segment(&id)), body)
+                .post_with_timeout(
+                    &format!("{ROUTE}/{}/wait", segment(&id)),
+                    body,
+                    Duration::from_secs(timeout.saturating_add(15).max(30)),
+                )
                 .await?;
             let process = &outcome["process"];
             let succeeded = match outcome["outcome"].as_str() {
@@ -271,7 +293,7 @@ fn label(process: &Value) -> String {
     }
 }
 
-/// "dev (proc_…) is running", "… exited with code 3", "… was stopped (kill_switch)".
+/// "dev (proc_…) is running", "… exited with code 3", "… was stopped (lifetime)".
 fn state_text(process: &Value) -> String {
     let label = label(process);
     match process["state"].as_str() {
@@ -302,23 +324,4 @@ fn print_lines(lines: &Value) {
     for line in lines.as_array().into_iter().flatten() {
         println!("{}", line["text"].as_str().unwrap_or_default());
     }
-}
-
-fn with_query(path: &str, query: &[(&str, String)]) -> String {
-    if query.is_empty() {
-        return path.to_owned();
-    }
-    let mut url = reqwest::Url::parse("http://localhost").expect("static URL");
-    url.query_pairs_mut()
-        .extend_pairs(query.iter().map(|(k, v)| (*k, v.as_str())));
-    format!("{path}?{}", url.query().unwrap_or_default())
-}
-
-/// `id` as one path segment.
-fn segment(id: &str) -> String {
-    let mut url = reqwest::Url::parse("http://localhost/").expect("static URL");
-    url.path_segments_mut()
-        .expect("base URL has segments")
-        .push(id);
-    url.path().trim_start_matches('/').to_owned()
 }

@@ -9,8 +9,8 @@ use super::PendingOAuthLogin;
 
 const CLIENT_ID: &str = "9d1c250a-e61b-44d9-88ed-5944d1962f5e";
 const AUTHORIZE_URL: &str = "https://claude.ai/oauth/authorize";
-const TOKEN_URL: &str = "https://console.anthropic.com/v1/oauth/token";
-const REDIRECT_URI: &str = "https://console.anthropic.com/oauth/code/callback";
+const TOKEN_URL: &str = "https://platform.claude.com/v1/oauth/token";
+const REDIRECT_URI: &str = "https://platform.claude.com/oauth/code/callback";
 const SCOPE: &str = "org:create_api_key user:profile user:inference";
 
 #[derive(Deserialize)]
@@ -55,10 +55,20 @@ pub fn extract_anthropic_code(input: &str, verifier: &str) -> Result<String> {
         }
         return Ok(code.to_owned());
     }
-    if trimmed.is_empty() {
-        return Err(AppError::Provider("No authorization code provided.".into()));
+    let parsed = super::parse_redirect_input(trimmed);
+    if parsed
+        .state
+        .as_deref()
+        .is_some_and(|state| state != verifier)
+    {
+        return Err(AppError::Provider(
+            "OAuth state mismatch. Please restart the login.".into(),
+        ));
     }
-    Ok(trimmed.to_owned())
+    parsed
+        .code
+        .filter(|code| !code.is_empty())
+        .ok_or_else(|| AppError::Provider("No authorization code provided.".into()))
 }
 
 async fn post_token_request(client: &Client, body: serde_json::Value) -> Result<OAuthTokens> {
@@ -124,36 +134,5 @@ pub async fn refresh_anthropic_token(client: &Client, refresh_token: &str) -> Re
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{extract_anthropic_code, start_anthropic_login};
-
-    #[test]
-    fn start_anthropic_login_sets_state_to_verifier() {
-        let login = start_anthropic_login();
-        assert_eq!(login.state, login.verifier);
-        assert!(login.auth_url.contains("https://claude.ai/oauth/authorize"));
-        assert!(login.auth_url.contains("code_challenge="));
-        assert!(login
-            .auth_url
-            .contains(&format!("state={}", login.verifier)));
-    }
-
-    #[test]
-    fn extract_anthropic_code_accepts_bare_or_state_checked_codes() {
-        for input in ["abc123#my-verifier", "abc123"] {
-            let code = extract_anthropic_code(input, "my-verifier").expect(input);
-            assert_eq!(code, "abc123");
-        }
-    }
-
-    #[test]
-    fn extract_anthropic_code_rejects_bad_input() {
-        for (input, message) in [
-            ("abc123#wrong-state", "state mismatch"),
-            ("   ", "No authorization code"),
-        ] {
-            let error = extract_anthropic_code(input, "my-verifier").expect_err(input);
-            assert!(error.to_string().contains(message), "{input}: {error}");
-        }
-    }
-}
+#[path = "anthropic_tests.rs"]
+mod tests;
