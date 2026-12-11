@@ -36,4 +36,8 @@ ENV RUSHDINO_HOME=/data/rushdino \
     RUSHDINO_HOST=127.0.0.1 \
     RUSHDINO_PORT=28847
 
+# The remote port desktops connect to (HTTPS with the server's own certificate). Behind
+# Railway's edge the server listens on $PORT instead.
+EXPOSE 28843
+
 ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/entrypoint.sh"]

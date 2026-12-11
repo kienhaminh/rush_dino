@@ -1,5 +1,6 @@
 //! Notices changes to what steers the bots (sandbox plan GĐ0): `config.toml`,
-//! `credentials.toml`, the skills folder, the bots' definitions and the chat roles. Each pass
+//! `credentials.toml`, the skills folder, the bots' definitions and the chat roles; and to the
+//! remote port's certificate, which desktops pin. Each pass
 //! fingerprints every entry of a source, compares with what the last pass stored in
 //! `security_watch_state`, and appends one security log event per changed source naming the
 //! entries that were added, removed or changed. Values never reach the log, and the stored
@@ -22,8 +23,8 @@ pub(crate) const EVERY: std::time::Duration = std::time::Duration::from_secs(60)
 
 /// Entry names a change event lists per kind; the rest are counted.
 const LISTED: usize = 50;
-/// Files of the skills folder fingerprinted; a folder larger than this is cut at it.
-const MAX_SKILL_FILES: usize = 5_000;
+/// Files of a watched folder fingerprinted; a folder larger than this is cut at it.
+const MAX_FOLDER_FILES: usize = 5_000;
 
 /// The bot columns that change what a bot does or may reach. Name, look and counters are left
 /// out.
@@ -50,28 +51,32 @@ pub(crate) struct Watched {
     pub config: PathBuf,
     pub credentials: PathBuf,
     pub skills: PathBuf,
+    /// The remote port's certificate folder (`<home>/tls`).
+    pub tls: PathBuf,
 }
 
 /// One pass over every source.
 pub(crate) async fn run_once(pool: &SqlitePool, watched: &Watched) {
     let paths = watched.clone();
-    let Ok((config, credentials, skills)) = tokio::task::spawn_blocking(move || {
+    let Ok((config, credentials, skills, tls)) = tokio::task::spawn_blocking(move || {
         (
             toml_file(&paths.config),
             toml_file(&paths.credentials),
-            skill_files(&paths.skills),
+            folder_files(&paths.skills),
+            folder_files(&paths.tls),
         )
     })
     .await
     else {
         return;
     };
-    let sources: [(&str, &str, Result<Fingerprint>); 5] = [
+    let sources: [(&str, &str, Result<Fingerprint>); 6] = [
         ("config", "config.toml", config),
         ("credentials", "credentials.toml", credentials),
         ("skills", "skills", skills),
         ("bots", "bots", bots(pool).await),
         ("channel_roles", "chat roles", channel_roles(pool).await),
+        ("tls", "remote certificate", tls),
     ];
     for (source, subject, fingerprint) in sources {
         match fingerprint {
@@ -204,8 +209,8 @@ fn flatten(prefix: &str, value: &toml::Value, into: &mut Fingerprint) {
     }
 }
 
-/// Every file under the skills folder by its relative path.
-fn skill_files(root: &Path) -> Result<Fingerprint> {
+/// Every file under a folder by its relative path.
+fn folder_files(root: &Path) -> Result<Fingerprint> {
     let mut fingerprint = Fingerprint::new();
     if !root.is_dir() {
         return Ok(fingerprint);
@@ -232,7 +237,7 @@ fn skill_files(root: &Path) -> Result<Fingerprint> {
                 short_hash(&sha256_hex(std::fs::read(&path)?))
             };
             fingerprint.insert(relative, hash);
-            if fingerprint.len() >= MAX_SKILL_FILES {
+            if fingerprint.len() >= MAX_FOLDER_FILES {
                 return Ok(fingerprint);
             }
         }

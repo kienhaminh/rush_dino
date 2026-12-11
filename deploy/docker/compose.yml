@@ -1,24 +1,29 @@
 # RushDino server on any Docker host (a VPS, a home server, a NAS).
 #
-#   TS_AUTHKEY=tskey-auth-… docker compose -f deploy/docker/compose.yml up -d
+#   RUSHDINO_PUBLIC_URL=https://<this host's address>:28843 docker compose -f deploy/docker/compose.yml up -d
 #
-# The server joins your tailnet as https://<TS_HOSTNAME>.<tailnet>.ts.net through
-# Tailscale Serve, so no port is published on the host. The auth key is only
-# needed on the first boot: the node's state stays on the volume.
+# Desktops reach the server on its remote port, 28843: HTTPS with a certificate the server makes
+# on its first start. Connect codes carry that certificate's pin, so RushDino Desktop checks it
+# before it sends anything; no domain or CA is needed. Open TCP 28843 in the host's firewall.
 #
 # Connect RushDino Desktop with a one-time code (paste it into the connect screen):
 #   docker compose -f deploy/docker/compose.yml exec rushdino rushdino connect-code
-# or approve the 6-character code Desktop shows when it pairs without one:
-#   docker compose -f deploy/docker/compose.yml exec rushdino rushdino pair approve <CODE>
+#
+# Tailscale instead (optional): set TAILSCALE_ENABLED=true and TS_AUTHKEY=tskey-auth-…; the
+# server then also joins your tailnet as https://<TS_HOSTNAME>.<tailnet>.ts.net through
+# Tailscale Serve, and you may remove the published port.
 
 services:
   rushdino:
     image: ghcr.io/kienhaminh/rushdino-server:${RUSHDINO_IMAGE_TAG:-dev}
     restart: unless-stopped
+    ports:
+      - "28843:28843"
     environment:
+      RUSHDINO_REMOTE__PUBLIC_URL: ${RUSHDINO_PUBLIC_URL:-}
+      TAILSCALE_ENABLED: ${TAILSCALE_ENABLED:-false}
       TS_AUTHKEY: ${TS_AUTHKEY:-}
       TS_HOSTNAME: ${TS_HOSTNAME:-rushdino}
-      TAILSCALE_ENABLED: ${TAILSCALE_ENABLED:-true}
     volumes:
       - rushdino-data:/data
 

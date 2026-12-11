@@ -5,25 +5,12 @@ use serde::{Deserialize, Serialize};
 use super::{AutoCompactionConfig, ProviderModelConfig, ProviderProfile};
 use crate::init;
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
-#[serde(rename_all = "lowercase")]
-pub enum TlsMode {
-    /// Plain HTTP; TLS terminated upstream.
-    #[default]
-    Proxy,
-    /// Direct HTTPS via `axum-server` using `tls_cert` and `tls_key`.
-    Native,
-}
-
-/// Security settings for TLS, SSRF allowlist, and reverse-proxy rate limiting.
-/// Retired keys (`allowed_origins`, `permission_policy`, `sandbox`) in older configs are ignored on load.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// Security settings for the SSRF allowlist and reverse-proxy rate limiting.
+/// Retired keys (`allowed_origins`, `permission_policy`, `sandbox`, `tls_mode`, `tls_cert`,
+/// `tls_key`) in older configs are ignored on load; a certificate of your own now goes in
+/// `[remote]`.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct SecurityConfig {
-    pub tls_mode: TlsMode,
-    /// Required when `tls_mode = "native"`.
-    pub tls_cert: Option<PathBuf>,
-    /// Required when `tls_mode = "native"`.
-    pub tls_key: Option<PathBuf>,
     /// SSRF: hosts explicitly allowed even if their IPs are in private ranges.
     pub allowed_external_hosts: Vec<String>,
     /// CIDR ranges of trusted reverse proxies whose X-Forwarded-For header is
@@ -33,14 +20,67 @@ pub struct SecurityConfig {
     pub trusted_proxies: Vec<String>,
 }
 
-impl Default for SecurityConfig {
+/// How other computers reach the server (docs/features/operations.md, *Remote port*). The API
+/// port (`host`:`port`) stays on this computer; the remote port takes only requests signed by a
+/// registered desktop's own key, and connect codes that register one.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum RemoteMode {
+    /// No remote port: desktops reach the server on its own computer or over Tailscale Serve.
+    #[default]
+    Off,
+    /// Plain HTTP behind an HTTPS proxy that is the only way in (a platform's edge such as
+    /// Railway's, Caddy, a Cloudflare Tunnel); the client address comes from the proxy's
+    /// `X-Real-IP` or `X-Forwarded-For`.
+    Edge,
+    /// The server serves HTTPS itself, with `tls_cert`/`tls_key` or with a certificate it makes
+    /// once and desktops pin through their connect code.
+    Tls,
+}
+
+impl RemoteMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Edge => "edge",
+            Self::Tls => "tls",
+        }
+    }
+}
+
+/// The remote port. Containers set it through the environment
+/// (`RUSHDINO_REMOTE__MODE`, `RUSHDINO_REMOTE__PORT`, `RUSHDINO_REMOTE__PUBLIC_URL`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct RemoteConfig {
+    pub mode: RemoteMode,
+    pub host: String,
+    pub port: u16,
+    /// The address desktops connect to, written into connect codes. Unset, `tls` guesses this
+    /// computer's address and `edge` leaves it out.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub public_url: Option<String>,
+    /// A certificate chain of your own for `tls` (PEM), such as one from Let's Encrypt. Without
+    /// it the server makes its own under `<home>/tls/`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tls_cert: Option<PathBuf>,
+    /// The private key of `tls_cert` (PEM).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tls_key: Option<PathBuf>,
+}
+
+/// The remote port's default: next to the API's 28847.
+pub const DEFAULT_REMOTE_PORT: u16 = 28843;
+
+impl Default for RemoteConfig {
     fn default() -> Self {
         Self {
-            tls_mode: TlsMode::Proxy,
+            mode: RemoteMode::Off,
+            host: "0.0.0.0".to_owned(),
+            port: DEFAULT_REMOTE_PORT,
+            public_url: None,
             tls_cert: None,
             tls_key: None,
-            allowed_external_hosts: Vec::new(),
-            trusted_proxies: Vec::new(),
         }
     }
 }
@@ -507,6 +547,8 @@ pub struct AppConfig {
     pub anthropic: ProviderModelConfig,
     pub security: SecurityConfig,
     #[serde(default)]
+    pub remote: RemoteConfig,
+    #[serde(default)]
     pub agent: AgentSection,
     /// External MCP servers connected via HTTP/SSE.
     /// Tools discovered from these servers are available to all agents automatically.
@@ -562,6 +604,7 @@ impl Default for AppConfig {
                 model: "claude-opus-5-5".to_owned(),
             },
             security: SecurityConfig::default(),
+            remote: RemoteConfig::default(),
             agent: AgentSection::default(),
             mcp_servers: Vec::new(),
             local_clis: LocalClisConfig::default(),

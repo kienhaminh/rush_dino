@@ -476,22 +476,26 @@ fn settings_observe_reloads_on_entry_and_generation_change_without_spam() {
 #[test]
 fn a_remote_server_says_how_it_is_reached_and_where_it_runs() {
     assert_eq!(
-        network_label(Some("https://rushdino.tail1234.ts.net")),
+        network_label(Some("https://rushdino.tail1234.ts.net"), false),
         "Tailscale"
     );
     assert_eq!(
-        network_label(Some("https://rushdino.tail1234.ts.net:8443/")),
+        network_label(Some("https://rushdino.tail1234.ts.net:8443/"), false),
         "Tailscale"
     );
     assert_eq!(
-        network_label(Some("https://192.168.1.20:7878")),
-        "Private network"
+        network_label(Some("https://203.0.113.7:28843"), true),
+        "HTTPS, pinned certificate"
     );
     assert_eq!(
-        network_label(Some("https://evil.ts.net.example.com")),
-        "Private network"
+        network_label(Some("https://rushdino.up.railway.app"), false),
+        "HTTPS"
     );
-    assert_eq!(network_label(None), "Private network");
+    assert_eq!(
+        network_label(Some("https://evil.ts.net.example.com"), false),
+        "HTTPS"
+    );
+    assert_eq!(network_label(None, false), "HTTPS");
 
     let host: crate::models::chat::ServerHost = serde_json::from_value(json!({
         "name": "rushdino-test",
@@ -502,4 +506,29 @@ fn a_remote_server_says_how_it_is_reached_and_where_it_runs() {
     }))
     .unwrap();
     assert_eq!(host.describe(), "rushdino-test · Linux x86_64 · Railway");
+}
+
+#[test]
+fn a_code_made_here_carries_an_address_another_computer_can_use() {
+    use super::devices::code_address;
+    let pin = "WNKUWbITCi4VElLUCLlebaxCTFZAYuuRHMdkQMuSbKA";
+    let made = json!({ "token": "t", "url": "https://203.0.113.7:28843", "certSha256": pin });
+    // Connected on the server's own computer: the server's remote port, with its pin.
+    assert_eq!(
+        code_address("http://127.0.0.1:28847", &made),
+        (
+            Some("https://203.0.113.7:28843".to_owned()),
+            Some(pin.to_owned())
+        )
+    );
+    // Connected from elsewhere: the address this desktop uses.
+    assert_eq!(
+        code_address("https://rushdino.tail1234.ts.net", &made),
+        (Some("https://rushdino.tail1234.ts.net".to_owned()), None)
+    );
+    // No remote port: the other desktop asks for the address.
+    assert_eq!(
+        code_address("http://127.0.0.1:28847", &json!({ "token": "t" })),
+        (None, None)
+    );
 }

@@ -70,6 +70,36 @@ pub(crate) async fn read_body_with_limit(body: Body, limit: usize) -> Result<Byt
     Ok(Bytes::from(buffered))
 }
 
+/// Reads a body from someone not yet authenticated: up to `limit` bytes, and refuses a larger
+/// one as soon as it shows, without reading the rest (the connection then closes).
+pub(crate) async fn read_small_body(body: Body, limit: usize) -> Result<Bytes, Box<Response>> {
+    let too_large = || {
+        Box::new(
+            ApiErrorEnvelope::new(
+                "payload_too_large",
+                format!("request body exceeds {limit} bytes"),
+                false,
+            )
+            .into_response(StatusCode::PAYLOAD_TOO_LARGE),
+        )
+    };
+    let mut stream = body.into_data_stream();
+    let mut buffered = Vec::new();
+    while let Some(chunk) = stream.next().await {
+        let Ok(chunk) = chunk else {
+            return Err(Box::new(
+                ApiErrorEnvelope::new("bad_request", "failed to read request body", false)
+                    .into_response(StatusCode::BAD_REQUEST),
+            ));
+        };
+        if buffered.len() + chunk.len() > limit {
+            return Err(too_large());
+        }
+        buffered.extend_from_slice(&chunk);
+    }
+    Ok(Bytes::from(buffered))
+}
+
 pub async fn rate_limit_middleware(
     axum::extract::State(state): axum::extract::State<AppState>,
     request: Request,
@@ -124,8 +154,13 @@ pub async fn rate_limit_middleware(
     }
 }
 
-/// Uses `X-Forwarded-For` only when the TCP peer matches `trusted_proxies`; otherwise returns the raw peer IP to block spoofing.
-fn extract_ip(request: &Request, trusted_proxies: &[IpNet]) -> IpAddr {
+/// The address a request counts against. The remote port has already decided it
+/// ([`crate::remote::ClientIp`]); on the API port it is the TCP peer, or `X-Forwarded-For` when
+/// that peer matches `trusted_proxies` (never otherwise, so a client cannot pick its own).
+pub(crate) fn extract_ip(request: &Request, trusted_proxies: &[IpNet]) -> IpAddr {
+    if let Some(crate::remote::ClientIp(ip)) = request.extensions().get() {
+        return *ip;
+    }
     let peer_ip = request
         .extensions()
         .get::<ConnectInfo<std::net::SocketAddr>>()
@@ -168,6 +203,16 @@ mod tests {
         let err = read_bounded_body(Body::from(oversized))
             .await
             .expect_err("oversized body should fail");
+        assert_eq!(err.status(), StatusCode::PAYLOAD_TOO_LARGE);
+    }
+
+    #[tokio::test]
+    async fn a_small_body_is_read_and_a_larger_one_refused() {
+        let body = read_small_body(Body::from("hello"), 5).await.expect("fits");
+        assert_eq!(body.as_ref(), b"hello");
+        let err = read_small_body(Body::from("hello!"), 5)
+            .await
+            .expect_err("one byte over");
         assert_eq!(err.status(), StatusCode::PAYLOAD_TOO_LARGE);
     }
 }

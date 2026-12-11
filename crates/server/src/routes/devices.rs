@@ -11,7 +11,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::{
-    devices::{CodeSource, Device},
+    devices::{record_device, CodeSource, Device},
     request_auth::AuthenticatedDevice,
     routes::common::EmptyBody,
     state::AppState,
@@ -75,6 +75,7 @@ pub async fn register_with_code(
         .redeem(&token, &request.device_name, &key)
         .await?;
     tracing::info!(device_id = %device.id, device_name = %device.name, "device registered with a connect code");
+    record_device(&state.pool(), "device_registered", &device, "connect_code").await;
     Ok((StatusCode::CREATED, Json(registered(&device))))
 }
 
@@ -87,10 +88,18 @@ pub async fn register(
     let key = decode_public_key(&request.public_key).ok_or_else(invalid_key)?;
     let device = state.devices.register(&request.name, &key).await?;
     tracing::info!(device_id = %device.id, device_name = %device.name, "device registered by a signed request");
+    record_device(
+        &state.pool(),
+        "device_registered",
+        &device,
+        "signed_request",
+    )
+    .await;
     Ok((StatusCode::CREATED, Json(registered(&device))))
 }
 
-/// `GET /api/devices`: every registered device, revoked ones too; `current` marks the caller.
+/// `GET /api/devices`: every registered device, revoked ones too (`current` marks the caller),
+/// and the addresses the remote port has shut out for now.
 pub async fn list(
     State(state): State<AppState>,
     caller: Option<Extension<AuthenticatedDevice>>,
@@ -108,7 +117,19 @@ pub async fn list(
             value
         })
         .collect();
-    Ok(Json(json!({ "devices": devices })))
+    // Addresses the remote port shut out after too many failed signatures.
+    let blocked: Vec<Value> = state
+        .remote
+        .lockout
+        .blocked(std::time::Instant::now())
+        .into_iter()
+        .map(|(address, left)| {
+            json!({ "address": address.to_string(), "retryAfterSecs": left.as_secs().max(1) })
+        })
+        .collect();
+    Ok(Json(
+        json!({ "devices": devices, "blockedAddresses": blocked }),
+    ))
 }
 
 /// `PATCH /api/devices/:id`
@@ -128,6 +149,7 @@ pub async fn revoke(
 ) -> Result<Json<Device>> {
     let device = state.devices.revoke(&id).await?;
     tracing::info!(device_id = %device.id, device_name = %device.name, "device revoked");
+    record_device(&state.pool(), "device_revoked", &device, "operator").await;
     Ok(Json(device))
 }
 
@@ -144,8 +166,17 @@ pub async fn create_connect_code(
         CodeSource::Cli
     };
     let (token, expires_in_secs) = state.devices.create_code(source).await?;
-    Ok(Json(json!({
+    let mut answer = json!({
         "token": token,
         "expiresInSecs": expires_in_secs,
-    })))
+    });
+    // The remote port's address and the pin of the certificate the server made itself, for
+    // the caller to put in the code; a server without a remote port has neither.
+    if let Some(url) = &state.remote.public_url {
+        answer["url"] = Value::String(url.clone());
+    }
+    if let Some(pin) = &state.remote.pin {
+        answer["certSha256"] = Value::String(pin.clone());
+    }
+    Ok(Json(answer))
 }

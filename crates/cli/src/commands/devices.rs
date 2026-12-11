@@ -53,13 +53,23 @@ pub async fn connect_code(args: ConnectCodeArgs) -> Result<()> {
     let made = client.post("/api/devices/connect-codes", json!({})).await?;
     let token = made["token"].as_str().unwrap_or_default().to_owned();
     let minutes = made["expiresInSecs"].as_u64().unwrap_or(900) / 60;
+    // The server's remote port: its address and the pin of the certificate it made itself.
+    let remote_url = made["url"].as_str().map(str::to_owned);
+    let remote_pin = made["certSha256"].as_str().map(str::to_owned);
     let url = args
         .url
         .map(|url| url.trim().trim_end_matches('/').to_owned())
+        .or_else(|| remote_url.clone())
         .or_else(tailnet_url);
+    let cert_sha256 = remote_pin.filter(|_| {
+        url.as_deref()
+            .zip(remote_url.as_deref())
+            .is_some_and(|(url, remote)| same_port(url, remote))
+    });
     let code = ConnectCode {
         url: url.clone(),
         token,
+        cert_sha256: cert_sha256.clone(),
     };
     let encoded = code.encode();
     if args.json {
@@ -67,6 +77,7 @@ pub async fn connect_code(args: ConnectCodeArgs) -> Result<()> {
             "code": encoded,
             "url": url,
             "token": code.token,
+            "certSha256": cert_sha256,
             "expiresInSecs": made["expiresInSecs"],
         }));
     }
@@ -78,13 +89,25 @@ pub async fn connect_code(args: ConnectCodeArgs) -> Result<()> {
     println!("In RushDino Desktop: Add server, then paste this code.");
     if url.is_none() {
         println!(
-            "{} This machine has no tailnet name, so the desktop will also ask for the server's \
-             address (or pass --url https://… here).",
+            "{} This server has no remote port and this machine no tailnet name, so the desktop \
+             will also ask for the server's address (pass --url https://… here, or open the \
+             remote port with `rushdino init --remote`).",
             "!".yellow()
         );
     }
     println!("A newer code replaces this one if it is still unused.");
     Ok(())
+}
+
+/// Whether `url` reaches the same HTTPS port as the remote port's `remote` address, so the
+/// certificate pin applies: the pin covers the certificate, whatever name reaches it.
+fn same_port(url: &str, remote: &str) -> bool {
+    let (Ok(url), Ok(remote)) = (reqwest::Url::parse(url), reqwest::Url::parse(remote)) else {
+        return false;
+    };
+    url.scheme() == "https"
+        && remote.scheme() == "https"
+        && url.port_or_known_default() == remote.port_or_known_default()
 }
 
 /// `https://<this machine's MagicDNS name>` when Tailscale is up here.
@@ -165,4 +188,20 @@ fn when(unix_secs: i64) -> String {
                 .to_string()
         })
         .unwrap_or_else(|| unix_secs.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::same_port;
+
+    #[test]
+    fn the_pin_goes_with_any_name_of_the_remote_port_only() {
+        let remote = "https://203.0.113.7:28843";
+        assert!(same_port(remote, remote));
+        assert!(same_port("https://rushdino.example.com:28843", remote));
+        // A tailnet name or a proxy on 443 serves another certificate.
+        assert!(!same_port("https://rushdino.tail1234.ts.net", remote));
+        assert!(!same_port("http://203.0.113.7:28843", remote));
+        assert!(same_port("https://a.example", "https://b.example"));
+    }
 }

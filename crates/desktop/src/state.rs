@@ -540,6 +540,7 @@ impl AppState {
             }
         }
         state.saved_servers = load_saved_servers();
+        state.saved_servers.remember_pins();
         state.local_binary_available = BackendProcess::resolve_server_binary().is_ok();
         state.boot(cx);
         match crate::client::composer_drafts::ComposerDraftStore::default().open_session() {
@@ -961,10 +962,11 @@ impl AppState {
         server_name: String,
         api_url: String,
         credential: &Credential,
+        cert_sha256: Option<String>,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
         let mut next = self.saved_servers.clone();
-        let profile = next.upsert_remote(server_name, api_url);
+        let profile = next.upsert_remote(server_name, api_url, cert_sha256);
         self.secret_store
             .save_secret(&profile.id, &credential.to_stored())
             .map_err(|err| format!("Failed to store credential in {SECRET_STORE_LABEL}: {err}"))?;

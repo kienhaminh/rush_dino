@@ -52,3 +52,17 @@ fn anything_else_is_new() {
         Verdict::New
     );
 }
+
+#[test]
+fn the_servers_own_public_host_is_private() {
+    assert!(is_own_host(
+        "rushdino.example.com",
+        Some("rushdino.example.com")
+    ));
+    assert!(!is_own_host(
+        "api.rushdino.example.com",
+        Some("rushdino.example.com")
+    ));
+    assert!(!is_own_host("rushdino.example.com", None));
+    assert!(!is_own_host("", Some("")));
+}

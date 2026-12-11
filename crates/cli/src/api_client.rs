@@ -3,8 +3,8 @@ use std::time::Duration;
 
 use rand::Rng;
 use reqwest::{Client, Method};
-use rushdino_common::{config::TlsMode, AppConfig, AppError, CredentialsConfig, Result};
-use rushdino_security::auth_hmac::{canonical_message, compute_hmac};
+use rushdino_common::{AppConfig, AppError, CredentialsConfig, Result};
+use rushdino_security::auth_hmac::{canonical_message, compute_hmac, request_target};
 use serde_json::Value;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
@@ -27,10 +27,7 @@ impl ApiClient {
     }
 
     pub(crate) fn base_url_for(config: &AppConfig) -> String {
-        let scheme = match config.security.tls_mode {
-            TlsMode::Native => "https",
-            TlsMode::Proxy => "http",
-        };
+        // The API port is plain HTTP on this computer; other computers use the remote port.
         let host = match config.host.as_str() {
             "0.0.0.0" => "127.0.0.1",
             "::" => "::1",
@@ -40,7 +37,7 @@ impl ApiClient {
             Ok(std::net::IpAddr::V6(ip)) => format!("[{ip}]"),
             _ => host.to_owned(),
         };
-        format!("{scheme}://{host}:{}", config.port)
+        format!("http://{host}:{}", config.port)
     }
 
     pub(crate) fn unsigned(config: &AppConfig) -> Result<Self> {
@@ -180,16 +177,13 @@ impl ApiClient {
         if let Some(secret) = &self.signing_secret {
             let now = rushdino_common::time::unix_secs();
             let nonce = format!("{:032x}", rand::rng().random::<u128>());
-            // Match the server's existing path-only canonical contract.
+            // The path and query string as sent (API version 3).
+            let target = reqwest::Url::parse(&url)
+                .map(|url| request_target(&url))
+                .unwrap_or_else(|_| path.to_owned());
             let signature = compute_hmac(
                 secret,
-                &canonical_message(
-                    now,
-                    &nonce,
-                    method.as_str(),
-                    path.split('?').next().unwrap_or(path),
-                    bytes,
-                ),
+                &canonical_message(now, &nonce, method.as_str(), &target, bytes),
             );
             request = request.header(
                 reqwest::header::AUTHORIZATION,
@@ -237,7 +231,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn base_url_for_normalizes_wildcard_hosts_ipv6_and_tls_scheme() {
+    fn base_url_for_normalizes_wildcard_hosts_and_ipv6() {
         let mut config = AppConfig {
             host: "0.0.0.0".into(),
             port: 28847,
@@ -252,7 +246,6 @@ mod tests {
         assert_eq!(ApiClient::base_url_for(&config), "http://[::1]:28847");
 
         config.host = "localhost".into();
-        config.security.tls_mode = TlsMode::Native;
-        assert_eq!(ApiClient::base_url_for(&config), "https://localhost:28847");
+        assert_eq!(ApiClient::base_url_for(&config), "http://localhost:28847");
     }
 }

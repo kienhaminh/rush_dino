@@ -278,9 +278,11 @@ async fn run_ws_session(
         };
 
     let remaining = CONNECT_TIMEOUT.saturating_sub(connect_started.elapsed());
+    // A server reached at a pinned address is held to its certificate here too.
+    let connector = crate::client::tls::websocket_connector(&request.uri().to_string());
     let stream = match tokio::time::timeout(
         remaining.max(Duration::from_millis(100)),
-        tokio_tungstenite::connect_async(request),
+        tokio_tungstenite::connect_async_tls_with_config(request, None, false, connector),
     )
     .await
     {

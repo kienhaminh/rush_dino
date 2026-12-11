@@ -12,7 +12,7 @@ use crate::confinement::sbpl_string;
 
 /// Runtime-home entries that hold credentials or runtime state. No bot tool reads or writes
 /// them; the in-process file tools refuse the same names.
-pub const RUNTIME_PRIVATE: [&str; 8] = [
+pub const RUNTIME_PRIVATE: [&str; 9] = [
     "credentials.toml",
     "data.db",
     "data.db-wal",
@@ -25,6 +25,9 @@ pub const RUNTIME_PRIVATE: [&str; 8] = [
     // State bundles: exports, staged imports and the state an import replaced, secrets and
     // database included.
     "state-transfer",
+    // The remote port's TLS certificate and private key: a bot holding the key could pose as
+    // the server to a desktop that pinned it.
+    "tls",
 ];
 
 /// Runtime-home entries a bot's shell must not reach at all beyond [`RUNTIME_PRIVATE`]: the

@@ -1,15 +1,22 @@
 use colored::Colorize;
-use rushdino_common::{asset_sync, init, AppConfig, AppError, Result};
+use rushdino_common::{asset_sync, config::RemoteMode, init, AppConfig, AppError, Result};
 
 #[derive(clap::Args, Debug)]
 pub struct InitArgs {
-    /// Configure as a private remote RushDino server
+    /// Configure as a remote RushDino server that desktops on other computers reach: its remote
+    /// port serves HTTPS on 28843 with a certificate it makes, pinned by connect codes
     #[arg(long)]
     pub remote: bool,
 
-    /// Publish the remote API listener on HTTPS 443 with `tailscale serve`
+    /// Reach the server through Tailscale instead: publish the API on HTTPS 443 of this machine's
+    /// tailnet name with `tailscale serve`
     #[arg(long, requires = "remote")]
     pub tailnet: bool,
+
+    /// The address desktops reach the remote port at, such as https://rushdino.example.com:28843
+    /// (default: this machine's address)
+    #[arg(long, requires = "remote", conflicts_with = "tailnet")]
+    pub url: Option<String>,
 }
 
 pub async fn run(args: InitArgs) -> Result<()> {
@@ -29,8 +36,8 @@ pub async fn run(args: InitArgs) -> Result<()> {
     asset_sync::ensure_bundled_core_skills(&home)?;
     println!("{} Bundled skills installed", "✔".green());
 
-    let remote_url = if args.remote {
-        configure_remote(&args, &home.join("config.toml"))?
+    let connect_hint = if args.remote {
+        Some(configure_remote(&args, &home.join("config.toml"))?)
     } else {
         None
     };
@@ -52,22 +59,39 @@ pub async fn run(args: InitArgs) -> Result<()> {
         "rushdino configure".yellow()
     );
     println!("  Run {} to start the daemon.", "rushdino start".yellow());
-    if let Some(url) = remote_url {
-        println!(
-            "  In RushDino Desktop, connect to {}, then approve the code with {}.",
-            url.blue(),
-            "rushdino pair approve <CODE>".yellow()
-        );
+    if let Some(hint) = connect_hint {
+        println!("  {hint}");
     }
     Ok(())
 }
 
-fn configure_remote(args: &InitArgs, config_path: &std::path::Path) -> Result<Option<String>> {
+/// Configures how desktops on other computers reach this server; returns the next step that
+/// connects one.
+fn configure_remote(args: &InitArgs, config_path: &std::path::Path) -> Result<String> {
     if !args.tailnet {
-        return Err(AppError::Validation(
-            "`init --remote` requires `--tailnet` to publish the API over Tailscale HTTPS \
-             (for a custom reverse proxy, configure `host` and `[security] tls_mode = \"proxy\"` in config.toml)"
-                .into(),
+        let lock = rushdino_common::config::lock_config(config_path)?;
+        let mut config = AppConfig::load_from_path(config_path)?;
+        config.remote.mode = RemoteMode::Tls;
+        if let Some(url) = &args.url {
+            let url = url.trim().trim_end_matches('/');
+            if !url.starts_with("https://") {
+                return Err(AppError::Validation(
+                    "--url must be the https:// address desktops reach the remote port at".into(),
+                ));
+            }
+            config.remote.public_url = Some(url.to_owned());
+        }
+        config.save_to_path(config_path)?;
+        let port = config.remote.port;
+        drop(lock);
+        println!(
+            "{} Remote port: HTTPS on port {port}, with a certificate the server makes on its \
+             first start. Open TCP {port} in this machine's firewall.",
+            "✔".green()
+        );
+        return Ok(format!(
+            "Then run {} and paste the code into RushDino Desktop.",
+            "rushdino connect-code".yellow()
         ));
     }
 
@@ -91,5 +115,9 @@ fn configure_remote(args: &InitArgs, config_path: &std::path::Path) -> Result<Op
             manual.yellow()
         ),
     }
-    Ok(Some(format!("https://{name}")))
+    Ok(format!(
+        "In RushDino Desktop, connect to {}, then approve the code with {}.",
+        format!("https://{name}").blue(),
+        "rushdino pair approve <CODE>".yellow()
+    ))
 }
