@@ -17,7 +17,7 @@ use crate::client::signer::Signer;
 const DEVICE_AUTH_SCHEME: &str = "RD-ED25519";
 const SIGNATURE_DOMAIN: &str = "rushdino-device-v1";
 const REGISTRATION_DOMAIN: &str = "rushdino-device-register-v1";
-/// Keychain text of a device credential: `ed25519:<device id>:<key seed hex>`. Anything else
+/// Stored text of a device credential: `ed25519:<device id>:<key seed hex>`. Anything else
 /// is an operator secret in hex (what desktops saved before device keys).
 const STORED_DEVICE_PREFIX: &str = "ed25519:";
 
@@ -74,7 +74,7 @@ impl Credential {
         })
     }
 
-    /// The text kept in the OS keychain; [`Self::from_stored`] reads it back.
+    /// The text kept in the credential store; [`Self::from_stored`] reads it back.
     pub fn to_stored(&self) -> String {
         match self {
             Self::Operator(secret) => hex::encode(secret),

@@ -135,9 +135,48 @@ impl ActiveServerInfo {
     }
 }
 
+/// Pairing and automatic retries already have the credential for this profile.
+fn profile_credential(
+    profile_id: &str,
+    known: Option<(String, Credential)>,
+    store: &dyn SecretStore,
+) -> Result<Credential, String> {
+    if let Some((id, credential)) = known
+        && id == profile_id
+    {
+        return Ok(credential);
+    }
+    let stored = store.load_secret(profile_id)
+        .map_err(|err| format!("Could not read credential from {SECRET_STORE_LABEL}: {err}"))?
+        .ok_or_else(|| format!("No saved key for this server in {SECRET_STORE_LABEL}. Open Switch server and paste a new connect code to pair this device again."))?;
+    Credential::from_stored(&stored)
+}
+
 #[cfg(test)]
 mod source_identity_tests {
     use super::*;
+
+    #[test]
+    fn retry_reuses_only_the_selected_profiles_credential() {
+        use crate::client::keychain::FileSecretStore;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("keys.json");
+        let store = FileSecretStore::new(path.clone(), None);
+        store.save_secret("b", "bb").unwrap();
+        let a = Credential::operator_hex("aa").unwrap();
+        let for_a = || Some(("a".to_owned(), a.clone()));
+        assert_eq!(
+            profile_credential("b", for_a(), &store)
+                .unwrap()
+                .to_stored(),
+            "bb"
+        );
+        std::fs::write(path, "unreadable as JSON").unwrap();
+        for _ in 0..3 {
+            assert_eq!(profile_credential("a", for_a(), &store).unwrap(), a);
+        }
+        assert!(profile_credential("a", None, &store).is_err());
+    }
 
     #[test]
     fn saved_server_identity_survives_reconnect_but_rejects_another_server() {
@@ -704,6 +743,14 @@ impl AppState {
     }
 
     pub fn boot(&mut self, cx: &mut Context<Self>) {
+        self.boot_with_credential(None, cx);
+    }
+
+    fn boot_with_credential(
+        &mut self,
+        known: Option<(String, Credential)>,
+        cx: &mut Context<Self>,
+    ) {
         let previous_server = self.server_identity();
         enum BootTarget {
             Remote {
@@ -781,33 +828,13 @@ impl AppState {
                         self.last_error = Some(msg);
                         return;
                     };
-                    let stored = self
-                        .secret_store
-                        .load_secret(&profile.id)
-                        .map(|text| text.map(|text| Credential::from_stored(&text)));
-                    match stored {
-                        Ok(Some(Ok(credential))) => BootTarget::Remote {
+                    match profile_credential(&profile.id, known, self.secret_store.as_ref()) {
+                        Ok(credential) => BootTarget::Remote {
                             base_url: api_url,
                             credential,
-                            profile_id: Some(profile.id.clone()),
+                            profile_id: Some(profile.id),
                         },
-                        Ok(Some(Err(msg))) => {
-                            self.server_status = ServerStatus::Error(msg.clone());
-                            self.last_error = Some(msg);
-                            return;
-                        }
-                        Ok(_) => {
-                            let msg = format!(
-                                "Saved credential is missing from {SECRET_STORE_LABEL}. Switch server or pair again."
-                            );
-                            self.server_status = ServerStatus::Error(msg.clone());
-                            self.last_error = Some(msg);
-                            return;
-                        }
-                        Err(err) => {
-                            let msg = format!(
-                                "Could not read credential from {SECRET_STORE_LABEL}: {err}"
-                            );
+                        Err(msg) => {
                             self.server_status = ServerStatus::Error(msg.clone());
                             self.last_error = Some(msg);
                             return;
@@ -833,6 +860,15 @@ impl AppState {
         let secret_store = Arc::clone(&self.secret_store);
         #[cfg(target_os = "macos")]
         let restoring_local = matches!(&target, BootTarget::Local(..));
+
+        let retry_credential = match &target {
+            BootTarget::Remote {
+                profile_id: Some(id),
+                credential,
+                ..
+            } => Some((id.clone(), credential.clone())),
+            _ => None,
+        };
 
         self.spawn_tokio(
             cx,
@@ -902,8 +938,8 @@ impl AppState {
                     cx.spawn(async move |this, cx| {
                         cx.background_executor().timer(std::time::Duration::from_secs(5)).await;
                         let _ = this.update(cx, |state, cx| {
-                            if state.server_identity() == server && matches!(state.server_status, ServerStatus::Error(_)) {
-                                state.boot(cx);
+                            if state.connection_generation == generation && state.server_identity() == server && matches!(state.server_status, ServerStatus::Error(_)) {
+                                state.boot_with_credential(retry_credential, cx);
                             }
                         });
                     }).detach();
@@ -1196,11 +1232,12 @@ impl AppState {
             .map_err(|err| format!("Failed to store credential in {SECRET_STORE_LABEL}: {err}"))?;
         save_saved_servers(&next).map_err(|err| format!("Failed to save server profile: {err}"))?;
 
+        let paired = (profile.id.clone(), credential.clone());
         self.reset_server_session_state();
         self.env_server_released = true;
         self.saved_servers = next;
         self.show_server_connect = false;
-        self.boot(cx);
+        self.boot_with_credential(Some(paired), cx);
         cx.notify();
         Ok(())
     }

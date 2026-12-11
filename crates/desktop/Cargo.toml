@@ -48,7 +48,6 @@ chrono = { version = "0.4", features = ["serde"] }
 log = "0.4"
 open = "5"
 dirs = "5"
-keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service"] }
 image = { version = "0.25", optional = true }
 
 [features]
@@ -86,8 +85,10 @@ name = "frame_sandbox_check"
 path = "examples/frame_sandbox_check.rs"
 required-features = ["visual-snapshot"]
 
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+keyring = { version = "3", features = ["windows-native", "sync-secret-service"] }
+
 [target.'cfg(target_os = "macos")'.dependencies]
-security-framework = "3.7"
 libc = "0.2"
 objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSAccessibility", "NSWorkspace", "NSImage", "NSImageRep", "NSBitmapImageRep", "NSGraphics", "NSResponder", "NSView", "NSWindow", "NSAppearance", "NSApplication"] }
 # Design frames: HTML drawn by a hidden WebKit view with scripts and network off, shown as an image.

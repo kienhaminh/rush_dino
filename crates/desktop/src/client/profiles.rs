@@ -13,7 +13,7 @@ pub enum ServerKind {
 }
 
 /// Non-secret connection metadata for a RushDino server.
-/// Operator credentials (`api_secret`) are stored separately in the OS keychain.
+/// Operator credentials (`api_secret`) are stored separately in the desktop credential store.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ServerProfile {

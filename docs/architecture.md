@@ -178,7 +178,7 @@ The ideas below come from static inspection of the Reason and Grok Bot desktop b
 
 Not built; [tech-debt.md](tech-debt.md) lists each gap. A built item is decided in its owning section, not here.
 
-1. **The operator secret moves to the OS keychain on macOS,** so reading a file is no longer enough to sign as the operator. *Observed*: a non-extractable device key held in the keychain. Owner: [Operator-only HTTP](features/safety.md#operator-only-http).
+1. **macOS desktop credentials.** RushDino uses an owner-only local credential file. *Observed*: a non-extractable device key held in the keychain. Owner: [Operator-only HTTP](features/safety.md#operator-only-http).
 2. **The chat message list renders only what is near the viewport.** *Observed*: a hand-built windowed list. Owner: [Workspace](features/desktop-app.md#workspace).
 3. **The system prompt uses the longer Anthropic cache lifetime** if a benchmark shows fewer cache misses across idle gaps. *Described*. Owner: [Cross-turn prompt caching](features/context.md#cross-turn-prompt-caching).
 

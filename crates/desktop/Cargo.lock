@@ -4045,8 +4045,6 @@ dependencies = [
  "byteorder",
  "dbus-secret-service",
  "log",
- "security-framework 2.11.1",
- "security-framework 3.7.0",
  "windows-sys 0.60.2",
  "zeroize",
 ]
@@ -6272,7 +6270,6 @@ dependencies = [
  "reqwest",
  "rustls",
  "rustls-webpki",
- "security-framework 3.7.0",
  "semver",
  "serde",
  "serde_json",
