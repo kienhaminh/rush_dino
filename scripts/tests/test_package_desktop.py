@@ -206,10 +206,8 @@ class ReleaseVersionSyncTests(unittest.TestCase):
         (self.repo / "crates" / "desktop" / "src" / "main.rs").write_text(
             "fn main() {}\n", encoding="utf-8"
         )
-        shutil.copy(
-            ROOT / "crates" / "desktop" / "assets" / "macos" / "Info.plist",
-            self.repo / "crates" / "desktop" / "assets" / "macos" / "Info.plist",
-        )
+        plist = self.repo / "crates" / "desktop" / "assets" / "macos" / "Info.plist"
+        plist.write_bytes(plistlib.dumps({"CFBundleShortVersionString": "0.1.3"}))
         gen = subprocess.run(
             ["cargo", "generate-lockfile", "--offline"],
             cwd=self.repo / "crates" / "desktop",
@@ -293,11 +291,12 @@ class WorkflowSecurityAndStructureTests(unittest.TestCase):
 
             # PyYAML 1.1 can parse the key "on" as True.
             trigger = release.get("on", release.get(True))
-            self.assertEqual(trigger, {"pull_request_target": {"types": ["closed"], "branches": ["main"]}})
+            self.assertEqual(trigger, {"pull_request": {"types": ["closed"], "branches": ["main"]}})
             self.assertNotIn("github.ref_name", release_text)
             self.assertNotIn("refs/tags/", release_text)
             jobs = release["jobs"]
             self.assertIn("github.event.pull_request.merged == true", jobs["prepare"]["if"])
+            self.assertIn("github.event.pull_request.head.repo.full_name == github.repository", jobs["prepare"]["if"])
             for name in ("verify", "verify-desktop", "build", "build-desktop"):
                 self.assertIn("needs.prepare.outputs.publish", jobs[name]["if"])
             for job in jobs.values():
