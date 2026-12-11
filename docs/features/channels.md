@@ -49,7 +49,7 @@ Telegram identifies who added the bot in its membership update. RushDino checks 
 
 - **One archive entry per human message.** When Telegram delivers a group message to several accounts, RushDino records the text once and can start one turn per speaking bot. Repeated deliveries to an account share its original turn.
 - **Direct and open conversation.** A mention of a speaking bot goes to that bot. Otherwise a reply to a speaking bot goes to the bot being replied to. For an open group or topic message, each lead or member whose account received it can participate. Observers listen.
-- **Social participation.** The lead normally greets someone who says hello to the group. Members can greet them in their own voice, pick up on a public reply, or stay quiet. Bots follow the conversation's language and tone and use plain wording by default. In a discussion they can offer a reasoned view, challenge an assumption or reconsider their position. A bot that has nothing to add returns `[NO_REPLY]` and makes no public post.
+- **Social participation.** The lead normally greets someone who says hello to the group. Members can greet them in their own voice, pick up on a public reply, or stay quiet. Bots adapt to the group’s language and tone. The public thread establishes what participants saw. A shared discussion usually starts with the named opener or lead. In a discussion they can offer a reasoned view, challenge an assumption or reconsider their position. A bot that has nothing to add returns `[NO_REPLY]` and makes no public post.
 - **Reactions to group members.** Each speaking bot can use `channel_react` to put one standard Telegram reaction on the person's message that woke it. The bot chooses an emoji for the occasion, subject to the group's reaction settings. It can finish with the reaction alone, add a written answer when useful, or stay silent. A reaction by itself leaves the discussion at its current turn.
 - **Bots on the same team already know one another.** The channel card identifies their teammates present in this group, even on its first message. If asked to meet, they can acknowledge their existing relationship. If asked to introduce themselves to the group, they address the people there. Specific claims about shared work need supporting context.
 - **Bots can take turns without another human message.** A bot can invite a seated peer to answer its final post with `channel_delivery`. An unambiguous question addressed by name or handle can also pass the turn. The peer sees the author and published text and can answer, ask a question back, or finish. The original human message anchors the exchange, with at most eight additional peer turns across all its participants.
@@ -112,7 +112,7 @@ The lead writes the review summary during an existing turn. Dreaming learns from
   <Card title="Team" icon="users" href="/features/team">Inbox turns, lanes and peer messaging that channel turns reuse.</Card>
   <Card title="Safety" icon="shield-halved" href="/features/safety#external-channels">Why channel text never carries the operator's authority.</Card>
   <Card title="Desktop app" icon="window" href="/features/desktop-app#telegram">Connecting a bot's Telegram account and reviewing channels.</Card>
-  <Card title="Memory" icon="brain" href="/features/memory">Channel conversations stay out of Dreaming.</Card>
+  <Card title="Memory" icon="brain" href="/features/memory">How bots learn from conversations they answered.</Card>
 </CardGroup>
 
 ## Code

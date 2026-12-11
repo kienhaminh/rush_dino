@@ -151,11 +151,9 @@ pub fn set_env(command: &mut Command, env: &[(String, String)], for_bot: bool) {
 pub const NESTED_SANDBOX: &str = "sandbox_apply: Operation not permitted";
 
 /// What a bot is told when a command's own macOS sandbox could not start inside the guard.
-pub const NESTED_SANDBOX_HINT: &str = "hint: this command tried to start its own macOS sandbox, \
-     which cannot start inside RushDino's shell guard. Run it with its option to skip its own \
-     sandbox, for example `swift build --disable-sandbox`, Chrome or Chromium with \
-     `--no-sandbox`, or `codex exec --sandbox danger-full-access`; the guard still keeps \
-     RushDino's private state out of reach.";
+pub const NESTED_SANDBOX_HINT: &str =
+    "hint: this command's macOS sandbox cannot start inside RushDino's shell guard. \
+     Keep the guard in place. Use an authorized alternative or report the blocked step.";
 
 /// Runs `sh -c command` in `cwd` with the operator API secret stripped, the managed toolchain
 /// `PATH`, and a dedicated Unix process group killed on timeout or future cancellation; with

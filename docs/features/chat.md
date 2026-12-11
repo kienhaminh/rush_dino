@@ -28,13 +28,15 @@ Why: the operator needs one place that is always there to start from. A correcti
 
 ### When agents ask
 
-- **Tools run without approval.** Tools and shell commands run autonomously inside the runtime guardrails without per-command approval prompts.
+- **Routine tools run autonomously.** Browser consent and a one-time request to run outside the macOS shell guard follow the [safety rules](safety.md#runtime-guardrails).
 - **A question only when the answer changes the work.** An agent asks through a question or form card while the run waits. Progress messages never ask and never capture an answer. A teammate working for the operator's chat asks in that chat, and its request names the asking bot (`agentId`). If a request fails before an answer arrives, the run records it as cancelled.
 - **A secret is never typed into chat,** because the value would reach the model. Credentials are entered in Settings.
 
 Why: approving every tool call makes the operator an inbox. Runtime guardrails protect credentials, mission folders, and runtime state instead, and agents stay bounded by tool scope, cancellation, and execution limits.
 
 ### Display feed
+
+- **The request determines the reply format.** Desktop supports Markdown. A simple answer can stand alone. Longer work can use `update_plan` to show a meaningful current milestone without posting the full plan.
 
 - **A bounded display feed, not the transcript.** Main chat reads a bounded snapshot of the newest messages and then deltas. Older messages load as pages, and a failed page keeps the transcript and can be retried. The feed synchronizes current display state, not every intermediate transition.
 - **Notices over a stream, state over HTTP.** A server-sent stream only says that a conversation changed; it carries no transcript and no recovery cursor. HTTP owns chat admission, steering, question answers, and the snapshot and delta reads. A client reconciles from its last applied delta, so a dropped or reconnected stream loses nothing, and it falls back to polling when the stream fails.

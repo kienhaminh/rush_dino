@@ -123,13 +123,9 @@ impl TypedTool for TeamRoomTool {
     }
 
     fn description(&self) -> &str {
-        "Use it when a request needs several bots to think it through together (unclear scope, real \
-         trade-offs, or work that splits across areas) instead of messaging them one by one; a clear, \
-         small request needs no room. Work it as a team: `open` a room (you lead) with the bots to invite; each writes its \
-         own analysis, they critique each other, you `decide` the plan and split it into tasks that \
-         wait for each other, the server starts and reviews them, and you give one final answer. Bots \
-         in a room `post` updates or questions, reviewers `review`, the lead may `continue_debate`, \
-         `drop_task`, `finish` or `close`; anyone in it reads `status`; `list` shows your rooms."
+        "Coordinate a shared decision or dependent tasks. The opener leads and delivers one answer. \
+         By default members analyze independently and critique before the lead decides. \
+         With a ready plan, open with `discuss: false`, `decision` and `tasks` to start work directly."
     }
 
     async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Self::Output> {

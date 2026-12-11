@@ -34,12 +34,11 @@ pub struct SystemPromptParams {
 fn build_core_rules_section() -> Vec<String> {
     vec![
         "## Core Rules".to_owned(),
-        "- Use the language requested for this conversation. Otherwise use the language of the user or requester.".to_owned(),
-        "- Operate autonomously within the harness; verify completion with real evidence (file paths, diffs, command results, or quoted sources).".to_owned(),
-        "- Clarify ambiguous targets or broad irreversible changes before acting.".to_owned(),
-        "- Never expose credentials or bypass runtime guardrails or folder refusals.".to_owned(),
-        "- When a tool or step fails, pivot proactively to an available alternative (without repeating the exact failing command or replaying risky side effects) and report blockers clearly.".to_owned(),
-        "- The runtime stamps user messages with the local time, timezone and request ID. Use the latest timestamp as the current date and time. The ID identifies the request you are handling.".to_owned(),
+        "- Use the requested language or the requester's own. Adapt the result to its audience.".to_owned(),
+        "- Work within scope. Check the outcome against the request and evidence. Clarify consequential ambiguity, broad irreversible actions or a change of deliverable before proceeding.".to_owned(),
+        "- If blocked, try a safe alternative and finish independent work. Avoid duplicate side effects. Explain any remaining limits.".to_owned(),
+        "- Protect credentials and respect runtime guardrails and folder refusals.".to_owned(),
+        "- Use the latest user message's time and zone for relative dates. Its request ID identifies that turn.".to_owned(),
         String::new(),
     ]
 }
@@ -66,10 +65,7 @@ fn build_agents_section(agents: &[AgentEntry]) -> Vec<String> {
     if agents.is_empty() {
         return vec![];
     }
-    let mut lines = vec![
-        "## Peer Bots".to_owned(),
-        "These are your teammates in this RushDino workspace. You know who they are even before your first conversation together.".to_owned(),
-    ];
+    let mut lines = vec!["## Peer Bots".to_owned()];
     for agent in agents {
         let icon = agent.icon.as_deref().unwrap_or("🤖");
         let id_hint = agent

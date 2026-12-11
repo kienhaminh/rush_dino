@@ -2171,7 +2171,8 @@ async fn group_discussion_context_crosses_bot_seats_and_quiet_turns_stay_silent(
         assert!(
             turn["messages"].as_array().unwrap().iter().any(|message| {
                 matches!(message["role"].as_str(), Some("system" | "developer"))
-                    && support::text_of(message).contains("Acknowledge uncertainty")
+                    && support::text_of(message).contains("reconsider when evidence changes")
+                    && support::text_of(message).contains("return exactly [NO_REPLY]")
             }),
             "group participation instructions missing for {bot}"
         );
@@ -2649,7 +2650,9 @@ async fn operator_group_greeting_reaches_each_speaking_seat_once() {
     for turn in &turns {
         assert!(turn["messages"].as_array().unwrap().iter().any(|message| {
             matches!(message["role"].as_str(), Some("system" | "developer"))
-                && support::text_of(message).contains("Skip decorative emoji")
+                && support::text_of(message).contains("group's language and tone")
+                && support::text_of(message)
+                    .contains("Members may join in their own voice or listen")
         }));
     }
     for (seat, account) in [

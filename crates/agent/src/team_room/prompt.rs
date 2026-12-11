@@ -59,11 +59,9 @@ pub(super) async fn turn_input(pool: &Arc<SqlitePool>, message_id: &str) -> Resu
     match wake.purpose {
         Purpose::Analyze => out.push_str(
             "\n## Your step: your own analysis\n\n\
-             Write your own analysis of the brief before reading anyone else's. Cover what is really \
-             being asked, how you would approach it, the risks and unknowns, and which part you could \
-             take on. You may read files and look things up, but change nothing and do not message \
-             other bots. Keep it under 300 words. Your final answer is your analysis; the others see \
-             it once everyone has posted.\n",
+             Assess the brief independently. Lead with your recommendation, key uncertainties and \
+             any work you can take on. You may research, but make no changes and do not contact peers. \
+             Your answer becomes visible after everyone posts.\n",
         ),
         Purpose::Critique => {
             section(&mut out, "Analyses", posts.iter().filter(|p| p.kind == PostKind::Analysis), me);
@@ -88,10 +86,8 @@ pub(super) async fn turn_input(pool: &Arc<SqlitePool>, message_id: &str) -> Resu
                 let _ = write!(out, "The lead asks: {}\n\n", question.body.trim());
             }
             out.push_str(
-                "Read the others' analyses. Say where you agree, where you object and why, backed by \
-                 evidence (a file, a fact, a test result), and what you would change. Change your view \
-                 only for evidence, not because others agree with each other. Do not restate your own \
-                 analysis. Keep it under 250 words. Your final answer is your critique.\n",
+                "Focus on what could change the decision. Check the other analyses against evidence, \
+                 flag unsupported assumptions and revise your view when warranted. Your answer is your critique.\n",
             );
         }
         Purpose::Decide => {
@@ -222,8 +218,7 @@ pub(super) async fn turn_input(pool: &Arc<SqlitePool>, message_id: &str) -> Resu
                     "\n## Your step: review\n\n\
                      Check the result against the task and its expected proof with evidence: read the \
                      files, run the checks. Then call `team_room` with action `review`, task_id `{}`, \
-                     `pass` true or false, and `notes` (on a fail, exactly what must change). Do not fix \
-                     the work yourself. Your final answer is one line.\n",
+                     `pass` true or false, and `notes` (on a fail, exactly what must change). Leave fixes to the assignee.\n",
                     task.task.id
                 );
             }
@@ -306,9 +301,8 @@ pub(super) async fn turn_input(pool: &Arc<SqlitePool>, message_id: &str) -> Resu
             let _ = write!(
                 out,
                 "\n## Your step: the final answer\n\n\
-                 Check the work against the brief and its done criteria. Then write the one answer for \
-                 {who}: what was done, the proof, and anything left open. Your final answer is that \
-                 answer and closes the room; do not message the members.\n"
+                 Check the brief and done criteria. Deliver the requested result to {who} in the requested format. \
+                 Include relevant evidence and unresolved limits. Your answer closes the room. Do not message members.\n"
             );
             if room.lead == MAIN_BOT_ID {
                 out.push_str("This answer is shown to the operator in this chat.\n");

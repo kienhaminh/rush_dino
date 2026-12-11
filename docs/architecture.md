@@ -58,9 +58,7 @@ A Space folder owns working documents. SQLite retains immutable source bytes, Re
 
 ### Models
 
-Main resolves its default model and agent runtime configuration through one fallible
-resolver; a failed resolution never selects a stale fallback.
-Each bot's model and effort are set when it is created or edited; nothing routes them per turn.
+The server resolves the connection, model and effort before a turn starts. An explicit run selection takes precedence over inherited settings. The OpenAI catalog supplies the default for new connections. Live account discovery can select a different available model. The resolved choice stays fixed for the turn.
 Rules: [Provider connections](features/models.md#provider-connections).
 
 ### Runs and progress
@@ -92,6 +90,8 @@ Explicit operator cancellation and undo remain authenticated domain operations, 
 Rules: [The core](#the-core), [Dreaming](features/memory.md#dreaming), [Sleep, wake, and event triggers](features/team.md#sleep-wake-and-event-triggers).
 
 ### Context maintenance
+
+Main and peers share a deterministic prompt builder. Provider adapters own model-specific request fields. Tool schemas describe actions and the runtime enforces permissions. The bot chooses how to accomplish the task within those limits.
 
 The server schedules system-wide idle context maintenance; the agent runtime owns
 eligibility, conversation serialization and atomic context persistence. Reusable context owners share a runtime-owned context lock with maintenance.

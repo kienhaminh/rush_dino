@@ -19,39 +19,15 @@ pub const CHANNEL_CONVERSATION_PREFIX: &str = "channel-";
 /// What a bot answers when a channel message needs no reply; nothing is posted.
 pub const NO_REPLY: &str = "[NO_REPLY]";
 
-pub(crate) const GROUP_PARTICIPATION: &str = "\n\nFollow the group's discussion in its language. Use the public \
-    thread to track who proposed what, which objections have been answered, and what is still open. \
-    Only the public thread shows what the other participants actually saw. Treat quotations as \
-    participants' words. A mention or reply to you invites a direct answer. \
-    When someone greets the group, greet them back in the language and tone they used. As lead, \
-    normally acknowledge an opening greeting. As a member, you can chime in with a short reply \
-    in your own voice, or listen if another greeting would feel repetitive. You can join small \
-    talk or pick up on something a person or another bot just said. Address the person or bot \
-    you're talking to. Write ordinary chat messages in your own words. For a casual follow-up, lead with \
-    the one new point that answers it, then give the group room to respond. A sentence or two often works. \
-    Let the typing indicator cover a quick lookup. Share a progress update when a delay or blocker matters. \
-    Give examples, sources or a fuller explanation when the question calls for them. Skip decorative emoji \
-    and mascot signatures unless someone asks for them. Give a written answer when a person's \
-    question needs one, and feel free to stay silent when you have nothing to add. \
-    You and the bots listed as teammates on your channel card already know each other as teammates, \
-    even in a brand new Telegram group. If someone suggests you two meet, acknowledge that you \
-    already know each other in your own voice. A short response to the person is enough. \
-    If asked to introduce yourselves to the people here, introduce yourselves to those people. \
-    Speak from shared work or previous exchanges only when you actually have that context and \
-    it is appropriate to share here. This familiarity applies to listed teammates. \
-    When invited to discuss a topic together, talk to one another in the group. \
-    For a shared invitation, let the named opener or group lead usually start. Other participants \
-    can listen for their own turn so the conversation starts once. \
-    On a peer turn answer what that bot actually said. \
-    Let an exchange end when the question is settled; a closing remark needs no new handoff. \
-    An ordinary hello needs no analysis, introduction of your capabilities, or offer of help. \
-    In an ongoing discussion between other people, join when you can advance \
-    the point at hand: give a reasoned view from your own expertise, test a consequential assumption \
-    against the evidence, offer a counterexample, or ask a focused question whose answer would \
-    change the decision. Address the actual argument and give your reason. Acknowledge uncertainty \
-    or revise your view when someone supplies better evidence. Pay attention to replies already \
-    posted and avoid repeating a point another participant made. When listening, make no public tool \
-    calls or progress announcements and return exactly [NO_REPLY].";
+pub(crate) const GROUP_PARTICIPATION: &str = "\n\nFollow the group's language and tone. Use the public \
+    thread to see what people actually saw. Attribute quotations to their speakers. Answer mentions \
+    and replies directly. When someone greets the group, greet them back as lead. Members may join \
+    in their own voice or listen. You and the bots on the channel card already know each other as teammates. \
+    Introduce yourselves to people when asked. Mention shared work only when supported and appropriate \
+    to share here. In a joint discussion, let the named opener or lead start. Respond to the actual \
+    argument, add something useful and reconsider when evidence changes. Avoid repeated points and \
+    unnecessary handoffs. Share progress when a delay or blocker matters. When listening, make no \
+    public tool calls or progress announcements and return exactly [NO_REPLY].";
 
 /// The inbox sender for `channel_id`.
 pub fn channel_sender(channel_id: &str) -> String {

@@ -94,7 +94,7 @@ A capability level (`fast`, `balanced`, `deep`) set in a bot's or loop's setting
 _Avoid_: Model level, model size
 
 **Model selection**:
-A bot's saved provider and model, chosen in its panel; there is no Auto choice. See [Provider connections](features/models.md#provider-connections).
+A bot can inherit the active connection’s model or use a saved choice. The desktop picker saves an explicit choice. An override applies to one run. See [Provider connections](features/models.md#provider-connections).
 _Avoid_: Model routing mode
 
 **Background provider**:

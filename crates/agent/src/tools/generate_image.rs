@@ -143,7 +143,7 @@ impl TypedTool for GenerateImageTool {
         "Generate one PNG image in the current Space, in your workspace for an outside channel, or under documents/images otherwise, from a visual prompt. Omit `provider` \
          (auto) to try Codex, then Antigravity, then Gemini, stopping at the first image; a \
          named backend never falls back. Keep the user's subject, style and any exact text. \
-         One call per image; on failure report it instead of retrying. Show the returned \
+         Correct rejected inputs before retrying. Avoid duplicate generations and respect provider limits. Show the returned \
          image to the user: on Telegram, pass its `path` to channel_send as a photo; in RushDino show the returned `path`."
     }
 

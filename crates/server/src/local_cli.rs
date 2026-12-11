@@ -31,13 +31,13 @@ const KNOWN_CLIS: &[CliSpec] = &[
         id: "codex",
         binary: "codex",
         capabilities: &["coding", "images", "dictation"],
-        usage_hint: "From the repo: `codex exec --cd <repo> --sandbox workspace-write -c approval_policy=\"never\" \"<prompt>\"` (`--sandbox danger-full-access` on macOS); long runs via `background_process`; see the cli-delegation skill",
+        usage_hint: "From the repo: `codex exec --cd <repo> --sandbox workspace-write -c approval_policy=\"never\" \"<prompt>\"`; long runs via `background_process`; see the cli-delegation skill",
     },
     CliSpec {
         id: "claude",
         binary: "claude",
         capabilities: &["coding"],
-        usage_hint: "From the repo: `claude -p \"<prompt>\" --permission-mode acceptEdits --allowedTools \"Bash,Read,Edit,Write,Glob,Grep\" --output-format json`; long runs via `background_process`; see the cli-delegation skill",
+        usage_hint: "From the repo: `claude -p \"<prompt>\" --output-format json`; long runs via `background_process`; see the cli-delegation skill",
     },
     CliSpec {
         id: "agy",
@@ -49,7 +49,7 @@ const KNOWN_CLIS: &[CliSpec] = &[
         id: "opencode",
         binary: "opencode",
         capabilities: &["coding"],
-        usage_hint: "From the repo: `opencode run --auto \"<prompt>\"`; long runs via `background_process`; see the cli-delegation skill",
+        usage_hint: "From the repo: `opencode run \"<prompt>\"`; long runs via `background_process`; see the cli-delegation skill",
     },
 ];
 

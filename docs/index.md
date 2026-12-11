@@ -7,7 +7,7 @@ RushDino runs on the operator's machine or on a self-hosted remote host reached 
 
 ## Guiding principle
 
-RushDino provides the local environment, tools, and safety boundary—not micromanaged workflows. Inside that boundary, Main and peer bots operate with full autonomy to plan, coordinate, use tools, and manage their own working rules and seat notes. The host control boundary—runtime guardrails (protected credentials/runtime state, mission-folder pinning, retrieved-data hygiene, and spend/run limits)—is enforced by the runtime so bots cannot make destructive or unintended changes to the operator's machine or system.
+Bots choose how to complete the requested work within the tools, permissions and budget of each run. The [model settings](features/models.md) determine which model runs. The [context rules](features/context.md) explain how RushDino combines the bot’s instructions, skills and conversation history.
 
 <CardGroup cols={2}>
   <Card title="Architecture" icon="sitemap" href="/architecture">
@@ -25,7 +25,7 @@ The operator works in the desktop app, which launches its own local server or co
 
 ## Reading these docs
 
-These docs are the specification. A feature page states the business behaviour, its rules and the reason for each, and work is checked against it. The code is the memory of how that behaviour is implemented. When the two disagree, the page is right and the code has a bug, unless the operator changes the page.
+The feature pages define shipped behavior. Check the matching tests and code when investigating a discrepancy. Research notes and examples describe specific experiments or proposals. Contributor instructions live in the repository’s `AGENTS.md`.
 
 <Note>
 The root `README.md` of the repository has the install and setup commands.

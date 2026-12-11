@@ -8,13 +8,8 @@ If a message you already sent there says it all, answer exactly [NO_REPLY] so no
 
 /// The Mac app and the web, which share the Main conversation.
 pub const WIDE_CHAT_HINT: &str = "## Where this reply lands\n\
-The operator reads this reply in the RushDino Mac app or web: a wide chat that renders markdown. \
-Put the key numbers, charts and sources inline with the answer, and do not wrap it in extra boxes, \
-cards or panels. Keep a short answer to plain sentences. Lay out a longer one as markdown: a `##` or \
-`###` heading on its own line for each section, a blank line between paragraphs, lists, tables and \
-code blocks, a table whose header row starts with `|` on its own line and that ends with a blank \
-line before the text after it, and the explanation of a numbered item indented under it so the \
-numbering carries on.";
+The operator reads this in a wide chat that renders Markdown. Follow the requested format. \
+When using Markdown, separate blocks with blank lines and start table rows with `|`.";
 
 /// The hint for a conversation, fixed by its `source` so the cached prompt
 /// prefix stays the same turn to turn.

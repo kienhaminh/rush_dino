@@ -8,7 +8,7 @@ Order of work: the core first, following the adopted list in [Fast local chat](a
 
 ## Agent runs
 
-- **The static prompt layers use the default Anthropic cache lifetime**; the one-hour lifetime is unmeasured.
+- **The system prompt uses the default Anthropic cache lifetime**; the one-hour lifetime is unmeasured.
 
 ## Memory read on every chat turn
 

@@ -433,7 +433,8 @@ mod lifting_the_guard {
             assert_eq!(guards(&shell), [true], "{answer:?}");
             assert_eq!(operator.asked.lock().unwrap().len(), 1);
             assert!(output.contains(NESTED_SANDBOX), "{output}");
-            assert!(output.contains("--disable-sandbox"), "{output}");
+            assert!(!output.contains("--disable-sandbox"), "{output}");
+            assert!(!output.contains("danger-full-access"), "{output}");
             assert!(output.contains("did not allow"), "{output}");
         }
     }
