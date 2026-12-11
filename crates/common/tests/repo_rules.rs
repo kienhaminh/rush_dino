@@ -195,6 +195,23 @@ fn check_adapter_boundaries(root: &Path, errors: &mut Vec<String>) {
         }
     }
 
+    for dir in ["crates/agent/src/tools", "crates/server/src/agent_tools"] {
+        let mut tool_files = Vec::new();
+        collect_files(&root.join(dir), ".rs", &mut tool_files);
+        for path in tool_files {
+            let rel = rel_posix(root, &path);
+            if rel.ends_with("_tests.rs") || rel.ends_with("/tests.rs") {
+                continue;
+            }
+            let text = fs::read_to_string(&path).unwrap_or_default();
+            if text.contains("sqlx::query") {
+                errors.push(format!(
+                    "{rel}: bot tool adapter must not contain sqlx::query"
+                ));
+            }
+        }
+    }
+
     let mut cli_files = Vec::new();
     collect_files(&root.join("crates/cli/src/commands"), ".rs", &mut cli_files);
     for path in cli_files {
@@ -598,6 +615,32 @@ fn rejects_route_with_sqlx_or_cross_route() {
         errors.iter().any(|e| e.contains("crate::routes::bar")),
         "{errors:?}"
     );
+}
+
+#[test]
+fn rejects_bot_tool_with_sqlx() {
+    let (dir, hash) = setup_clean_fixture();
+    for tool in [
+        "crates/agent/src/tools/foo.rs",
+        "crates/server/src/agent_tools/bar.rs",
+    ] {
+        let path = dir.path().join(tool);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(
+            &path,
+            "pub fn bad() { let _ = sqlx::query(\"SELECT 1\"); }\n",
+        )
+        .unwrap();
+    }
+    let errors = check_repo(dir.path(), &hash);
+    for tool in ["tools/foo.rs", "agent_tools/bar.rs"] {
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.contains(tool) && e.contains("bot tool adapter")),
+            "{errors:?}"
+        );
+    }
 }
 
 #[test]

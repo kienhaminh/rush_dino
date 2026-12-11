@@ -15,7 +15,6 @@ pub mod channels;
 mod context_source;
 mod knowledge;
 pub mod spaces;
-mod telegram_attachment;
 
 /// Server-owned core tools exposed to Main and teammates.
 pub struct ServerCoreToolContributor {

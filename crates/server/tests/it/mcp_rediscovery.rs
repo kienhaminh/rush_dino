@@ -312,7 +312,11 @@ async fn mcp_tool_set_changes_are_picked_up_live() {
     h.wait_for_status("connected", 2).await;
     let added = h.turn("after add").await;
     assert!(tool_names(&added).contains(&"probe__search".to_owned()));
-    assert!(system_of(&added).contains("probe__search"));
+    assert_eq!(
+        system_of(&added),
+        system_of(&first),
+        "the prompt does not list tools; their schemas do"
+    );
 
     let lists = mcp.lists.load(Ordering::SeqCst);
     mcp.notify_list_changed();

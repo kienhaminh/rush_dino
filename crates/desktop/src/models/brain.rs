@@ -401,6 +401,16 @@ pub enum BrainTab {
 impl BrainTab {
     pub const ALL: [Self; 4] = [Self::Memory, Self::Knowledge, Self::Skills, Self::Learning];
 
+    /// The tabs in the sidebar: Learning shows Dreaming's own workings (judge scores, edit
+    /// deltas, raw gap scopes), so it is a Developer mode tab.
+    pub fn shown(developer_mode: bool) -> &'static [Self] {
+        if developer_mode {
+            &Self::ALL
+        } else {
+            &Self::ALL[..3]
+        }
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             Self::Memory => "Memory",

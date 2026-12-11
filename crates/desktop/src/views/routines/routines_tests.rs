@@ -1,7 +1,8 @@
 use serde_json::json;
 
 use super::model::{
-    Cadence, RoutineDraft, RoutineLoop, Timezone, detect_cadence, schedule_label, status_label,
+    Cadence, IntervalUnit, RoutineDraft, RoutineLoop, Timezone, detect_cadence, schedule_label,
+    status_label,
 };
 
 fn routine(value: serde_json::Value) -> RoutineLoop {
@@ -15,7 +16,8 @@ fn draft() -> RoutineDraft {
         model_tier: String::new(),
         cadence: Cadence::DailyMorning,
         timezone: Timezone::Local,
-        interval_secs: "300".to_owned(),
+        interval: "5".to_owned(),
+        interval_unit: IntervalUnit::Minutes,
         cron_expr: String::new(),
         quiet_if_empty: false,
     }
@@ -43,7 +45,7 @@ fn cadence_is_detected_from_the_saved_schedule() {
 }
 
 #[test]
-fn schedule_labels_match_the_web() {
+fn schedule_labels_name_utc_but_not_local_time() {
     let cron = |c: &str, tz: Option<&str>| {
         routine(
             json!({ "id": "l", "agentId": "main", "name": "n", "prompt": "p", "cronExpr": c, "timezone": tz, "enabled": true }),
@@ -52,7 +54,7 @@ fn schedule_labels_match_the_web() {
     assert_eq!(schedule_label(&cron("0 * * * *", None)), "Hourly");
     assert_eq!(
         schedule_label(&cron("0 7 * * *", Some("local"))),
-        "Daily 07:00 (local)"
+        "Daily 07:00"
     );
     assert_eq!(
         schedule_label(&cron("*/5 * * * *", Some("UTC"))),
@@ -88,7 +90,8 @@ fn a_preset_draft_creates_a_cron_routine() {
 fn an_interval_update_clears_cron_and_tier_explicitly() {
     let mut d = draft();
     d.cadence = Cadence::Interval;
-    d.interval_secs = "1,200".to_owned();
+    d.interval = "1,200".to_owned();
+    d.interval_unit = IntervalUnit::Seconds;
     d.timezone = Timezone::Utc;
     let body = d.update_body().expect("valid");
     assert_eq!(body["intervalSecs"], json!(1200));
@@ -110,13 +113,19 @@ fn invalid_drafts_are_refused_before_sending() {
     );
     let mut d = draft();
     d.cadence = Cadence::Interval;
-    d.interval_secs = "0".to_owned();
+    d.interval = "0".to_owned();
     assert_eq!(
         d.create_body("main").unwrap_err(),
-        "Enter an interval of at least 1 second."
+        "Enter an interval of at least 1."
     );
-    d.interval_secs = "abc".to_owned();
+    d.interval = "abc".to_owned();
     assert!(d.create_body("main").is_err());
+    d.interval = i64::MAX.to_string();
+    d.interval_unit = IntervalUnit::Hours;
+    assert_eq!(
+        d.create_body("main").unwrap_err(),
+        "That interval is too long."
+    );
     let mut d = draft();
     d.cadence = Cadence::Cron;
     d.cron_expr = "  ".to_owned();
@@ -135,10 +144,37 @@ fn a_draft_round_trips_from_a_saved_routine() {
     }));
     let d = RoutineDraft::from_routine(&r);
     assert_eq!(d.cadence, Cadence::Interval);
-    assert_eq!(d.interval_secs, "900");
+    assert_eq!(
+        (d.interval.as_str(), d.interval_unit),
+        ("15", IntervalUnit::Minutes)
+    );
     assert_eq!(d.timezone, Timezone::Utc);
     assert!(d.quiet_if_empty);
     assert_eq!(d.model_tier, "fast");
+}
+
+#[test]
+fn an_interval_is_typed_in_the_largest_unit_that_holds_it_whole() {
+    assert_eq!(
+        IntervalUnit::split(21_600),
+        ("6".to_owned(), IntervalUnit::Hours)
+    );
+    assert_eq!(
+        IntervalUnit::split(5_400),
+        ("90".to_owned(), IntervalUnit::Minutes)
+    );
+    assert_eq!(
+        IntervalUnit::split(90),
+        ("90".to_owned(), IntervalUnit::Seconds)
+    );
+    let mut d = draft();
+    d.cadence = Cadence::Interval;
+    d.interval = "6".to_owned();
+    d.interval_unit = IntervalUnit::Hours;
+    assert_eq!(
+        d.create_body("main").expect("valid")["intervalSecs"],
+        json!(21_600)
+    );
 }
 
 #[test]

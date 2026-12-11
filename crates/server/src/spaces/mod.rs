@@ -1,12 +1,14 @@
 //! A Space holds files, file chats and published Results. New Spaces have their own storage.
 //! Operators can also link an existing folder. Each file chat works within its Space.
 
+mod bot_access;
 pub(crate) mod cursors;
 pub(crate) mod delivery_recovery;
 mod files;
 mod folders;
 mod git;
 
+pub(crate) use bot_access::ResultRequest;
 pub(crate) use git::{clone as git_clone, clone_name, git};
 
 /// Runs a hardened `git` command; its output when it succeeded.

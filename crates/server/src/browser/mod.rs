@@ -23,7 +23,7 @@ use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 
 use rushdino_agent::{
-    tools::request_user_input::input_request_for, InputFieldOption, InputFieldSpec, InputFieldType,
+    user_input::input_request_for, InputFieldOption, InputFieldSpec, InputFieldType,
     InputRequestKind, InputRequestSpec, InputRequestStatus, SharedUserInputBroker, ToolContext,
 };
 use rushdino_common::{
@@ -261,13 +261,15 @@ impl BrowserService {
     /// Runs `action` in the calling bot's tab.
     pub async fn run(&self, ctx: &ToolContext, action: BrowserAction) -> Result<Value> {
         if ctx.turn == rushdino_agent::caller::Turn::Background {
-            return Err(AppError::Validation(
-                "a background session cannot use the browser".into(),
+            return Err(AppError::forbidden(
+                "background_turn_read_only",
+                "a background session cannot use the browser",
             ));
         }
         if rushdino_agent::channel_turn::channel_of_context(ctx).is_some() {
-            return Err(AppError::Validation(
-                "a turn from an outside channel cannot use the operator's browser".into(),
+            return Err(AppError::forbidden(
+                "channel_turn_forbidden",
+                "a turn from an outside channel cannot use the operator's browser",
             ));
         }
         let session = self.session_for(ctx.actor_or_main());

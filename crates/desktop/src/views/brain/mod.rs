@@ -127,7 +127,11 @@ impl BrainView {
             }
             _ => {}
         });
-        let state_sub = cx.observe_in(&app_state, window, |this, state, _, cx| {
+        let state_sub = cx.observe_in(&app_state, window, |this, state, window, cx| {
+            // Turning Developer mode off while on Learning moves to Memory.
+            if !BrainTab::shown(state.read(cx).developer_mode).contains(&this.tab) {
+                this.set_tab(BrainTab::Memory, window, cx);
+            }
             let open = state.read(cx).active_section == NavSection::Brain;
             if open && !this.was_open {
                 this.needs_focus = true;
@@ -375,9 +379,10 @@ impl BrainView {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let tabs: Vec<AnyElement> = BrainTab::ALL
-            .into_iter()
-            .map(|tab| {
+        let developer_mode = self.app_state.read(cx).developer_mode;
+        let tabs: Vec<AnyElement> = BrainTab::shown(developer_mode)
+            .iter()
+            .map(|&tab| {
                 let count = tab_count(data, tab).map(|n| n.to_string());
                 let row = side_row(
                     ("brain-tab", tab as usize),

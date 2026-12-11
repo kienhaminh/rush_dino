@@ -8,7 +8,7 @@ use serde_json::json;
 
 use rushdino_common::Result;
 
-use super::references_sensitive_file;
+use crate::shell_runner::references_sensitive_file;
 use crate::{
     runtime_context::ToolExecutionContext,
     system_broker::{ShellExecRequest, ShellExecResult, ShellExecutor, ShellLaunch},
@@ -97,10 +97,11 @@ async fn shell_exec_forwards_request_to_broker() {
     assert_eq!(request.run_id.as_deref(), Some("run-1"));
     assert!(output.contains("cwd: /tmp/host"));
 
-    assert!(tool
+    let refused = tool
         .execute_with_context(&context, json!({"command":"cat credentials.toml"}))
         .await
-        .is_err());
+        .unwrap_err();
+    assert_eq!(refused.error_code(), "credential_file_forbidden");
     assert!(tool
         .execute(json!({"command":"cat credentials.toml"}))
         .await
@@ -111,7 +112,7 @@ async fn shell_exec_forwards_request_to_broker() {
 async fn shell_exec_accepts_bounded_long_checks_and_rejects_invalid_deadlines_before_launch() {
     let broker = Arc::new(MockBroker::default());
     let tool = super::ShellExecTool::new(30, broker.clone(), PathBuf::from("/tmp/home"));
-    tool.execute(json!({"command":"cargo test --workspace", "timeoutSeconds":900}))
+    tool.execute(json!({"command":"cargo test --workspace", "timeout_seconds":900}))
         .await
         .expect("long check admitted");
     assert_eq!(

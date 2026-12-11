@@ -1,13 +1,17 @@
 //! The channel gateway: outside chats, the bots seated in them, routing, the channel card and
 //! the outbox (docs/features/channels.md).
 
+pub(crate) mod attachment;
 mod card;
+pub(crate) mod history;
 mod managed;
 pub(crate) mod media;
 mod membership;
 mod outbox;
 mod peer_discussion;
 pub(crate) mod platform;
+pub(crate) mod posting;
+pub(crate) mod reaction;
 mod records;
 mod review;
 mod routing;

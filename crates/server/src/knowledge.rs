@@ -278,6 +278,21 @@ pub(crate) async fn share(
     Ok(page)
 }
 
+/// The revision of `path` that Space `space_id` shares with the team, if it shares the page.
+pub(crate) async fn shared_revision(
+    pool: &SqlitePool,
+    space_id: &str,
+    path: &str,
+) -> Result<Option<String>> {
+    Ok(
+        sqlx::query_scalar("SELECT revision FROM knowledge_shares WHERE space_id=? AND path=?")
+            .bind(space_id)
+            .bind(path)
+            .fetch_optional(pool)
+            .await?,
+    )
+}
+
 pub(crate) async fn unshare(pool: &SqlitePool, space_id: &str, path: &str) -> Result<()> {
     let path = clean_path(path)?;
     sqlx::query("DELETE FROM knowledge_shares WHERE space_id=? AND path=?")

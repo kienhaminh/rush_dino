@@ -92,8 +92,7 @@ pub struct PlanTask {
     pub expected_proof: Option<String>,
     /// The bot that checks the result; omit to let the room pick one, `none` for no review.
     pub reviewer: Option<String>,
-    /// `low`, `medium`, `high` or `urgent`.
-    pub priority: Option<String>,
+    pub priority: Option<BotTaskPriority>,
 }
 
 /// Opens, moves and reads team rooms.
@@ -1266,9 +1265,6 @@ impl Rooms {
                     "task title \"{key}\" is over 200 characters"
                 )));
             }
-            if let Some(priority) = task.priority.as_deref() {
-                BotTaskPriority::parse(priority)?;
-            }
             let assignee = normalize_agent_name(&task.assignee);
             if assignee.is_empty() {
                 return Err(invalid(format!("task {key} needs an assignee")));
@@ -1402,7 +1398,7 @@ impl Rooms {
                     title: plan_task.title.trim().to_owned(),
                     description: plan_task.description.clone().unwrap_or_default(),
                     status: Some(BotTaskStatus::Backlog.as_str().to_owned()),
-                    priority: plan_task.priority.clone(),
+                    priority: plan_task.priority.map(|p| p.as_str().to_owned()),
                     assigned_agent: Some(task.assignee.clone()),
                     expected_proof: plan_task.expected_proof.clone(),
                     labels: vec![format!("room:{}", room.id)],

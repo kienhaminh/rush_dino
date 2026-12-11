@@ -26,9 +26,9 @@ async fn capabilities_tool_reports_layers_and_clis() {
 
     let out = tool.execute(json!({})).await.unwrap();
     let parsed: Value = serde_json::from_str(&out).unwrap();
-    assert_eq!(parsed["effectiveProfileId"], "openai-sub");
-    assert_eq!(parsed["activeProvider"], "openai");
-    assert!(parsed["localClis"].is_array(), "{parsed}");
-    assert_eq!(parsed["layers"]["layerA"]["id"], "layer_a_llm_provider");
-    assert_eq!(parsed["layers"]["layerB"]["id"], "layer_b_cli_tool");
+    assert_eq!(parsed["effective_profile_id"], "openai-sub");
+    assert_eq!(parsed["active_provider"], "openai");
+    assert!(parsed["local_clis"].is_array(), "{parsed}");
+    assert_eq!(parsed["layers"]["layer_a"]["id"], "layer_a_llm_provider");
+    assert_eq!(parsed["layers"]["layer_b"]["id"], "layer_b_cli_tool");
 }

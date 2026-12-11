@@ -299,8 +299,8 @@ impl AgentMessageStore {
         Ok(())
     }
 
-    /// Fails inbox messages a server restart cut off (never replayed), and asks Main to finish
-    /// each interrupted teammate task so the operator still gets a final result.
+    /// Fails inbox messages a server restart cut off (never replayed), and asks whoever gave out
+    /// each interrupted teammate task, or Main, to finish it ([`Self::blocker_recipient`]).
     pub async fn reconcile_interrupted_processing(&self, reason: &str) -> Result<usize> {
         Ok(self.reconcile_interrupted_queues(reason, None).await?.len())
     }
@@ -453,34 +453,22 @@ impl AgentMessageStore {
         }
         let mut queued = false;
         for (_, mut group) in by_mission {
+            // The task closest to the chat that started the work carries the route back to it.
             group.sort_by_key(|m| m.hop_count);
             let anchor = group[0];
-            if crate::team_room::is_room_sender(&anchor.from_agent)
-                || anchor.hop_count >= MAX_MISSION_HOPS
-                || (anchor.from_agent != MAIN_BOT_ID && anchor.root_chat_conversation_id.is_none())
-            {
+            let Some(to) = Self::blocker_recipient_in(&mut tx, &anchor.to_agent, anchor).await?
+            else {
                 continue;
-            }
+            };
             let tasks: Vec<(&str, &str)> = group
                 .iter()
                 .map(|m| (m.to_agent.as_str(), m.content.as_str()))
                 .collect();
+            let body =
+                crate::run_recovery::build_teammate_interrupted_message(&tasks, to == MAIN_BOT_ID);
             super::insert_structured(
                 &mut tx,
-                SendMessageOptions {
-                    from: anchor.to_agent.clone(),
-                    to: MAIN_BOT_ID.to_owned(),
-                    content: crate::run_recovery::build_teammate_interrupted_message(&tasks),
-                    state: AgentMessageState::Pending,
-                    kind: Some("blocker".to_owned()),
-                    root_chat_conversation_id: anchor.root_chat_conversation_id.clone().or_else(
-                        || Some(rushdino_common::models::DESKTOP_CONVERSATION_ID.to_owned()),
-                    ),
-                    root_run_id: anchor.root_run_id.clone(),
-                    mission_id: anchor.mission_id.clone(),
-                    hop_count: Some(anchor.hop_count.saturating_add(1)),
-                    ..Default::default()
-                },
+                blocker_options(&to, &anchor.to_agent, anchor, body),
             )
             .await?;
             queued = true;
@@ -492,40 +480,60 @@ impl AgentMessageStore {
         Ok(interrupted)
     }
 
-    /// Queues a `blocker` from teammate `agent_id` to Main about `message`, on the chat the work
-    /// came from, so Main can recover or reassign it. Returns whether one was queued: not for
-    /// Main's own messages, past the mission hop bound, or for peer work no chat started.
-    pub(crate) async fn queue_blocker_to_main(
+    /// Who hears that teammate `agent_id` could not finish `message`: the bot that gave it the
+    /// work, when that bot is waiting on the answer and takes inbox messages now (it exists, its
+    /// inbox is on and it is not auto-paused); otherwise Main, for work Main gave or a chat
+    /// started. None for Main's own messages, a team room's steps (the room reports its own,
+    /// docs/features/team.md#team-rooms), and past the mission hop bound.
+    pub(crate) async fn blocker_recipient(
         &self,
         agent_id: &str,
         message: &AgentMessage,
-        body: String,
-    ) -> Result<bool> {
-        // A team room reports its own failed steps (docs/features/team.md#team-rooms).
+    ) -> Result<Option<String>> {
+        let mut conn = self.pool.acquire().await?;
+        Self::blocker_recipient_in(&mut conn, agent_id, message).await
+    }
+
+    async fn blocker_recipient_in(
+        conn: &mut sqlx::SqliteConnection,
+        agent_id: &str,
+        message: &AgentMessage,
+    ) -> Result<Option<String>> {
         if agent_id == MAIN_BOT_ID
             || crate::team_room::is_room_sender(&message.from_agent)
             || message.hop_count >= MAX_MISSION_HOPS
-            || (message.from_agent != MAIN_BOT_ID && message.root_chat_conversation_id.is_none())
         {
-            return Ok(false);
+            return Ok(None);
         }
-        self.send_structured(SendMessageOptions {
-            from: agent_id.to_owned(),
-            to: MAIN_BOT_ID.to_owned(),
-            content: body,
-            state: AgentMessageState::Pending,
-            kind: Some("blocker".to_owned()),
-            root_chat_conversation_id: message
-                .root_chat_conversation_id
-                .clone()
-                .or_else(|| Some(rushdino_common::models::DESKTOP_CONVERSATION_ID.to_owned())),
-            root_run_id: message.root_run_id.clone(),
-            mission_id: message.mission_id.clone(),
-            hop_count: Some(message.hop_count.saturating_add(1)),
-            ..Default::default()
-        })
-        .await?;
-        Ok(true)
+        let sender = message.from_agent.as_str();
+        // A reply, a deliverable or a blocker is an answer: nobody gave work with it.
+        let sender_waits = message.reply_to_message_id.is_none()
+            && !matches!(message.kind.as_str(), "deliverable" | "blocker");
+        if sender_waits
+            && sender != MAIN_BOT_ID
+            && sender != agent_id
+            && takes_inbox_now(conn, sender).await?
+        {
+            return Ok(Some(sender.to_owned()));
+        }
+        if sender != MAIN_BOT_ID && message.root_chat_conversation_id.is_none() {
+            return Ok(None);
+        }
+        Ok(Some(MAIN_BOT_ID.to_owned()))
+    }
+
+    /// Queues a `blocker` from teammate `agent_id` to `to` about `message`, from
+    /// [`Self::blocker_recipient`] ([`blocker_options`]).
+    pub(crate) async fn queue_blocker(
+        &self,
+        to: &str,
+        agent_id: &str,
+        message: &AgentMessage,
+        body: String,
+    ) -> Result<()> {
+        self.send_structured(blocker_options(to, agent_id, message, body))
+            .await?;
+        Ok(())
     }
 
     pub async fn fail_undelivered_for_agent(
@@ -609,5 +617,50 @@ impl AgentMessageStore {
                 "failed to sync bot task during inbox reconciliation"
             );
         }
+    }
+}
+
+async fn takes_inbox_now(conn: &mut sqlx::SqliteConnection, bot: &str) -> Result<bool> {
+    let takes = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM bots b WHERE b.id = ?1 AND b.inbox_enabled = 1 \
+           AND NOT EXISTS(SELECT 1 FROM auto_pause a WHERE a.item_kind = 'agent' \
+             AND a.item_id = b.id AND a.paused_reason IS NOT NULL))",
+    )
+    .bind(bot)
+    .fetch_one(conn)
+    .await?;
+    Ok(takes)
+}
+
+/// A `blocker` from teammate `agent_id` to `to` about `message`. To the bot that gave the work it
+/// is the answer to that message, so that bot's answer to the blocker does not wake `agent_id`
+/// again. To Main it rides the chat the work came from, so Main can recover or reassign it.
+fn blocker_options(
+    to: &str,
+    agent_id: &str,
+    message: &AgentMessage,
+    body: String,
+) -> SendMessageOptions {
+    let to_main = to == MAIN_BOT_ID;
+    let root_chat_conversation_id = if to_main {
+        message
+            .root_chat_conversation_id
+            .clone()
+            .or_else(|| Some(rushdino_common::models::DESKTOP_CONVERSATION_ID.to_owned()))
+    } else {
+        message.root_chat_conversation_id.clone()
+    };
+    SendMessageOptions {
+        from: agent_id.to_owned(),
+        to: to.to_owned(),
+        content: body,
+        state: AgentMessageState::Pending,
+        kind: Some("blocker".to_owned()),
+        reply_to_message_id: (!to_main).then(|| message.id.clone()),
+        root_chat_conversation_id,
+        root_run_id: message.root_run_id.clone(),
+        mission_id: message.mission_id.clone(),
+        hop_count: Some(message.hop_count.saturating_add(1)),
+        ..Default::default()
     }
 }
