@@ -64,6 +64,9 @@ jobs:
     needs: [prepare]
     if: needs.prepare.outputs.publish == 'true'
     runs-on: macos-15
+    # Acquire one Apple Silicon runner at a time. A second simultaneous request
+    # can expire in GitHub's hosted queue while the first job is still running.
+    concurrency: release-runner-macos-15
     defaults:
       run:
         working-directory: crates/desktop
@@ -91,6 +94,7 @@ jobs:
     needs: [prepare]
     if: needs.prepare.outputs.publish == 'true'
     runs-on: ${{ matrix.runner }}
+    concurrency: release-runner-${{ matrix.runner }}
     defaults:
       run:
         shell: bash
@@ -157,6 +161,7 @@ jobs:
     # local server on a computer with nothing else installed.
     needs: [prepare, build]
     runs-on: ${{ matrix.runner }}
+    concurrency: release-runner-${{ matrix.runner }}
     defaults:
       run:
         shell: bash
