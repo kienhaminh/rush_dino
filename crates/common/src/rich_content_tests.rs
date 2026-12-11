@@ -28,3 +28,14 @@ fn fallback_text_keeps_json_verbatim_and_renders_markdown_as_plain_text() {
         );
     }
 }
+
+#[test]
+fn inline_web_sources_survive_plain_text_delivery() {
+    let reply = RichContent::from_markdown(
+        "Chi tiết trong [bản **cập nhật**](https://example.org/news).\n\nXem thêm <https://example.org/demo>.",
+    );
+    assert_eq!(
+        reply.fallback_text,
+        "Chi tiết trong bản cập nhật (https://example.org/news).\nXem thêm https://example.org/demo."
+    );
+}

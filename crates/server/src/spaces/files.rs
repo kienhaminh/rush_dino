@@ -660,6 +660,121 @@ pub async fn open_raw(root: &Path, raw: &str) -> Result<(std::fs::File, u64)> {
     .await
 }
 
+/// Create a Markdown sibling containing the exact bytes of a UTF-8 text file.
+pub async fn markdown_copy(root: &Path, raw: &str) -> Result<TreeEntry> {
+    if !cfg!(any(target_os = "macos", target_os = "linux")) {
+        return Err(AppError::Validation(
+            "Creating a Markdown copy requires a macOS or Linux Space server".into(),
+        ));
+    }
+    let root = canonical_root(root)?;
+    let rel = clean_path(raw)?;
+    let path = Path::new(&rel);
+    if !path
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("txt"))
+        || kinds::canvas_root(&rel).is_some()
+    {
+        return Err(AppError::Validation(
+            "only text files outside canvases can be copied as Markdown".into(),
+        ));
+    }
+    let stem = path
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .ok_or_else(|| invalid(&rel))?
+        .to_owned();
+    blocking(move || {
+        let _guard = FILE_IO.write().unwrap_or_else(|err| err.into_inner());
+        let (dir, _) = resolve_parent(&root, &rel)?;
+        let source = resolve_inside(&root, &rel)?;
+        let source_rel = source
+            .strip_prefix(&root)
+            .map_err(|_| outside(&rel))?
+            .to_string_lossy();
+        if kinds::canvas_root(&source_rel).is_some() {
+            return Err(AppError::Validation(
+                "text inside a canvas cannot be copied as Markdown".into(),
+            ));
+        }
+        let (file, size) = super::safe_fs::open_verified_file_inside(&root, &source, &rel, true)?;
+        let original = file.metadata()?;
+        if size > MAX_WRITE_BYTES as u64 {
+            return Err(AppError::Validation("the text is over 8 MB".into()));
+        }
+        let mut bytes = Vec::with_capacity(size as usize);
+        (&file)
+            .take(MAX_WRITE_BYTES as u64 + 1)
+            .read_to_end(&mut bytes)?;
+        if bytes.len() > MAX_WRITE_BYTES {
+            return Err(AppError::Validation("the text is over 8 MB".into()));
+        }
+        if bytes.len() as u64 != size || !same_file_revision(&original, &file.metadata()?) {
+            return Err(AppError::Conflict(format!(
+                "`{rel}` changed while copying; try again"
+            )));
+        }
+        if bytes.contains(&0) || std::str::from_utf8(&bytes).is_err() {
+            return Err(AppError::Validation("the file is not UTF-8 text".into()));
+        }
+        let directory = std::fs::File::open(&dir)?;
+        if !super::safe_fs::opened_inside(&directory, &root, true) {
+            return Err(outside(&rel));
+        }
+        let parent = rel.rsplit_once('/').map(|(parent, _)| parent);
+        for attempt in 1u64.. {
+            let name = if attempt == 1 {
+                format!("{stem}.md")
+            } else {
+                format!("{stem} {attempt}.md")
+            };
+            let name = clean_name(&name)?;
+            match std::fs::symlink_metadata(dir.join(&name)) {
+                Ok(_) => continue,
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+                Err(err) => return Err(err.into()),
+            }
+            let mut staged = tempfile::NamedTempFile::new_in(&dir)?;
+            if !super::safe_fs::opened_inside(staged.as_file(), &root, true) {
+                return Err(outside(&rel));
+            }
+            staged.write_all(&bytes)?;
+            staged.as_file().sync_all()?;
+            match publish_staged(staged, &directory, &name, false) {
+                Ok(file) => {
+                    let meta = file.metadata()?;
+                    return Ok(TreeEntry {
+                        path: join_rel(parent, &name),
+                        kind: FileKind::Doc,
+                        size: Some(meta.len()),
+                        modified_at: modified_at(&meta),
+                        child_count: None,
+                        last_editor: None,
+                    });
+                }
+                Err(err @ AppError::Conflict(_)) => {
+                    #[cfg(unix)]
+                    {
+                        use std::os::unix::fs::MetadataExt;
+                        let expected = directory.metadata()?;
+                        let same_directory = std::fs::metadata(&dir).is_ok_and(|actual| {
+                            expected.dev() == actual.dev() && expected.ino() == actual.ino()
+                        });
+                        if same_directory && std::fs::symlink_metadata(dir.join(&name)).is_ok() {
+                            continue;
+                        }
+                    }
+                    return Err(err);
+                }
+                Err(err) => return Err(err),
+            }
+        }
+        unreachable!("the copy name space is exhausted")
+    })
+    .await
+}
+
 /// Text when the bytes are UTF-8 without NUL bytes; a cut file may end inside a character.
 fn decode_text(bytes: &[u8], truncated: bool) -> Option<String> {
     if bytes[..bytes.len().min(8192)].contains(&0) {
@@ -860,11 +975,7 @@ pub async fn write_file(
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => None,
             Err(err) => return Err(err.into()),
         };
-        if existing.is_none()
-            && expected_modified_at.is_some()
-            && kinds::canvas_root(&rel_for_write).is_some()
-            && name.to_ascii_lowercase().ends_with(".svg")
-        {
+        if existing.is_none() && expected_modified_at.is_some() {
             return Err(AppError::Conflict(format!(
                 "`{rel_for_write}` was removed since it was read; read it again before writing"
             )));
@@ -897,11 +1008,12 @@ pub async fn write_file(
                 }
             }
         }
-        let canvas_svg = cfg!(any(target_os = "macos", target_os = "linux"))
-            && kinds::canvas_root(&rel_for_write).is_some()
-            && name.to_ascii_lowercase().ends_with(".svg");
-        let file = if canvas_svg {
-            // Stage canvas frames alongside the target, then publish the complete file in one rename.
+        let kind = kinds::kind_of_file(&rel_for_write);
+        let canvas_svg = kind == FileKind::Canvas && name.to_ascii_lowercase().ends_with(".svg");
+        let atomic_save = cfg!(any(target_os = "macos", target_os = "linux"))
+            && (kind == FileKind::Song || kind == FileKind::Doc || canvas_svg);
+        let file = if atomic_save {
+            // Stage editable files alongside the target, then publish the complete file in one rename.
             // Verify existing targets with the same write permission, symlink and hard-link checks.
             if existing.is_some() {
                 open_for_write(&root_canonical, &dir, &name, false)?;
@@ -944,7 +1056,7 @@ pub async fn write_file(
         };
         let meta = file.metadata()?;
         Ok(TreeEntry {
-            kind: kinds::kind_of_file(&rel_for_write),
+            kind,
             path: rel_for_write,
             size: Some(meta.len()),
             modified_at: modified_at(&meta),

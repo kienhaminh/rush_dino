@@ -18,7 +18,7 @@ use crate::theme::{
     ActiveRushTheme as _, RADIUS_MD, RushTheme, TYPE_MICRO, primary_button, secondary_button,
 };
 
-use super::parts::{self, LIST_PAD_X};
+use super::parts;
 use super::{BrainContext, BrainView, Selected};
 
 pub(super) fn render(
@@ -30,6 +30,7 @@ pub(super) fn render(
     window: &Window,
     cx: &mut Context<BrainView>,
 ) -> AnyElement {
+    let padding = crate::theme::page_content_padding(window);
     let main_name = context.main_name.as_str();
     let with_header = |body: AnyElement| {
         v_flex()
@@ -57,9 +58,10 @@ pub(super) fn render(
                 detail.clone(),
                 move |_, _, cx| app_state.update(cx, |s, cx| s.load_brain(cx)),
                 rush,
+                padding,
             ));
         }
-        _ => return with_header(parts::loading("Loading skills…", rush)),
+        _ => return with_header(parts::loading("Loading skills…", rush, padding)),
     };
 
     let pending: Vec<&SkillProposal> = data
@@ -85,9 +87,16 @@ pub(super) fn render(
                 format!("Skills {main_name} installs show here."),
                 None,
                 rush,
+                padding,
             )
         } else {
-            parts::notice("Nothing matches", "Try another search.", None, rush)
+            parts::notice(
+                "Nothing matches",
+                "Try another search.",
+                None,
+                rush,
+                padding,
+            )
         }
     } else {
         let mut sections: Vec<AnyElement> = Vec::new();
@@ -124,9 +133,8 @@ pub(super) fn render(
                 v_flex()
                     .w_full()
                     .gap_4()
-                    .px(px(LIST_PAD_X))
-                    .pt_1()
-                    .pb_5()
+                    .px(padding)
+                    .py(padding)
                     .children(sections),
             )
             .into_any_element()
@@ -174,11 +182,7 @@ fn proposal_row(
     )
     .child(parts::row_title(proposal.skill.clone(), rush))
     .child(parts::row_meta(
-        format!(
-            "{} · {}",
-            proposal_status_label(&proposal.status),
-            proposal.rationale.trim()
-        ),
+        proposal_status_label(&proposal.status),
         rush.accent_text,
     ))
     .into_any_element()

@@ -225,6 +225,18 @@ pub async fn write_file(
     ))
 }
 
+pub async fn markdown_copy(
+    AxumPath(id): AxumPath<String>,
+    State(state): State<AppState>,
+    Json(payload): Json<PathRequest>,
+) -> Result<Json<TreeEntry>> {
+    Ok(Json(
+        store(&state)
+            .markdown_copy(&id, &payload.path, OPERATOR_EDITOR)
+            .await?,
+    ))
+}
+
 pub async fn create_folder(
     AxumPath(id): AxumPath<String>,
     State(state): State<AppState>,

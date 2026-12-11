@@ -446,6 +446,7 @@ impl Render for ServerConnectView {
         let rush = *cx.rush_theme();
         let state = self.app_state.read(cx);
         let can_close = !matches!(state.server_status, ServerStatus::Unconfigured);
+        let padding = crate::theme::page_content_padding(window);
         let saved_profiles = state.saved_servers.profiles.clone();
         let active_id = state.saved_servers.active_profile_id.clone();
         let local_available = state.local_binary_available;
@@ -475,7 +476,6 @@ impl Render for ServerConnectView {
             .id("server-connect-scroll")
             .track_focus(&self.focus_handle)
             .size_full()
-            .bg(rush.canvas)
             .overflow_y_scroll()
             .track_scroll(&self.page_scroll)
             .vertical_scrollbar(&self.page_scroll)
@@ -487,14 +487,14 @@ impl Render for ServerConnectView {
             }))
             // The page's blank top drags the window (the first-run screen has no rail); it
             // scrolls away with the page.
-            .child(crate::shell::window_drag(div().id("server-connect-top")).w_full().h(px(32.0)))
+            .child(crate::shell::window_drag(div().id("server-connect-top")).w_full().h(padding))
             .child(
                 v_flex()
                     .w_full()
                     .max_w(px(540.0))
                     .mx_auto()
-                    .px_6()
-                    .pb_8()
+                    .px(padding)
+                    .pb(padding)
                     .gap_6()
                     .child(
                         v_flex()
@@ -506,10 +506,7 @@ impl Render for ServerConnectView {
                                     .items_center()
                                     .justify_between()
                                     .child(
-                                        div()
-                                            .text_size(TYPE_TITLE)
-                                            .line_height(px(26.0))
-                                            .font_weight(gpui::FontWeight::MEDIUM)
+                                        crate::theme::page_title(div())
                                             .text_color(rush.text)
                                             .child("Connect to RushDino"),
                                     )

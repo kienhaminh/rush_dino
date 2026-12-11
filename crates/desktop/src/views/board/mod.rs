@@ -39,7 +39,6 @@ use crate::views::chat::avatar::render_bot_avatar;
 /// scrolls sideways only when the window is narrower than five columns at this width.
 const COLUMN_MIN_WIDTH: f32 = 248.0;
 const COLUMN_GAP: f32 = 12.0;
-const PAGE_PAD_X: f32 = 20.0;
 const SEARCH_WIDTH: f32 = 220.0;
 const DRAWER_WIDTH: f32 = 440.0;
 const DRAWER_LABEL_WIDTH: f32 = 108.0;
@@ -307,12 +306,13 @@ impl BoardView {
         tasks: &[BotTask],
         agents: &[AgentSummary],
         open_id: Option<&str>,
+        padding: gpui::Pixels,
         rush: RushTheme,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let columns = board_columns(tasks, &self.filter);
         let now = chrono::Local::now();
-        let min_width = COLUMN_MIN_WIDTH * 5.0 + COLUMN_GAP * 4.0 + PAGE_PAD_X * 2.0;
+        let min_width = px(COLUMN_MIN_WIDTH * 5.0 + COLUMN_GAP * 4.0) + padding * 2.0;
 
         let column_els =
             BOARD_COLUMNS
@@ -360,10 +360,7 @@ impl BoardView {
                                 .items_center()
                                 .child(status_dot(board_status_tone(column.status), rush))
                                 .child(
-                                    div()
-                                        .text_size(TYPE_BODY)
-                                        .line_height(px(20.0))
-                                        .font_weight(FontWeight::MEDIUM)
+                                    crate::theme::section_heading(div())
                                         .text_color(rush.text)
                                         .child(column.label),
                                 )
@@ -413,12 +410,12 @@ impl BoardView {
                 h_flex()
                     .h_full()
                     .w_full()
-                    .min_w(px(min_width))
+                    .min_w(min_width)
                     .items_start()
                     .gap(px(COLUMN_GAP))
-                    .px(px(PAGE_PAD_X))
+                    .px(padding)
                     .pt_4()
-                    .pb_5()
+                    .pb(padding)
                     .children(column_els),
             )
             .into_any_element()
@@ -679,6 +676,7 @@ impl BoardView {
 impl Render for BoardView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let rush = *cx.rush_theme();
+        let padding = crate::theme::page_content_padding(window);
         let state = self.app_state.read(cx);
         let tasks = state.bot_tasks.clone();
         let agents = state.agents.clone();
@@ -716,8 +714,9 @@ impl Render for BoardView {
 
         let body = match &load {
             BoardLoad::Loading => h_flex()
-                .px(px(PAGE_PAD_X))
+                .px(padding)
                 .pt_4()
+                .pb(padding)
                 .gap_2()
                 .items_center()
                 .text_size(TYPE_SECONDARY)
@@ -730,7 +729,7 @@ impl Render for BoardView {
                 .items_center()
                 .justify_center()
                 .gap_2()
-                .px(px(PAGE_PAD_X))
+                .p(padding)
                 .child(
                     div()
                         .text_size(TYPE_HEADLINE)
@@ -756,13 +755,15 @@ impl Render for BoardView {
                         )),
                 )
                 .into_any_element(),
-            BoardLoad::Ready => self.render_columns(&tasks, &agents, open_id.as_deref(), rush, cx),
+            BoardLoad::Ready => {
+                self.render_columns(&tasks, &agents, open_id.as_deref(), padding, rush, cx)
+            }
         };
 
         let header_inset = if collapsed {
             notch_width_for(NOTCH_BUTTONS, window.is_fullscreen()) + px(NOTCH_TITLE_GAP)
         } else {
-            px(PAGE_PAD_X)
+            padding
         };
         let content = v_flex()
             .relative()
@@ -772,15 +773,12 @@ impl Render for BoardView {
                     .h(WINDOW_HEADER_HEIGHT)
                     .flex_shrink_0()
                     .pl(header_inset)
-                    .pr(px(PAGE_PAD_X))
+                    .pr(padding)
                     .items_center()
                     .child(
-                        div()
+                        crate::theme::toolbar_title(div())
                             .min_w_0()
                             .truncate()
-                            .text_size(TYPE_BODY)
-                            .line_height(px(20.0))
-                            .font_weight(FontWeight::MEDIUM)
                             .text_color(rush.text)
                             .child(title),
                     ),
@@ -789,8 +787,8 @@ impl Render for BoardView {
                 h_flex()
                     .flex_shrink_0()
                     .items_center()
-                    .px(px(PAGE_PAD_X))
-                    .pt_3()
+                    .px(padding)
+                    .pt(padding)
                     .child(
                         div()
                             .w(px(SEARCH_WIDTH))

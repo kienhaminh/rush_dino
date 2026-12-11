@@ -33,9 +33,7 @@ use serde_json::{Value, json};
 use crate::client::openrouter_oauth::OpenRouterCallbackListener;
 use crate::models::{CliProviderStatus, ProviderProfileSummary, UpdateMode, UpdateStatusSnapshot};
 use crate::state::{AppState, NavSection, SettingsSectionKind};
-use crate::theme::{
-    ActiveRushTheme, NOTE_HIDE_AFTER, RADIUS_SM, TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY,
-};
+use crate::theme::{ActiveRushTheme, NOTE_HIDE_AFTER, RADIUS_SM, TYPE_MICRO, TYPE_SECONDARY};
 
 /// Height of a Settings sidebar row. With [`NAV_ROW_GAP`] rows keep the rail's 36px pitch, and
 /// [`NAV_LIST_TOP`] puts each row's centre on a rail button's centre line.
@@ -954,17 +952,16 @@ impl Render for SettingsView {
             .h_full()
             .flex_shrink_0()
             .child(
-                crate::shell::window_drag(h_flex().id("settings-subnav-header"))
-                    .h(crate::shell::WINDOW_HEADER_HEIGHT)
-                    .flex_shrink_0()
-                    .pl(crate::shell::clear_lights_beside_rail(px(16.0), window))
-                    .pr_4()
-                    .items_center()
-                    .text_size(TYPE_BODY)
-                    .line_height(px(20.0))
-                    .font_weight(gpui::FontWeight::MEDIUM)
-                    .text_color(rush.text)
-                    .child("Settings"),
+                crate::theme::toolbar_title(crate::shell::window_drag(
+                    h_flex().id("settings-subnav-header"),
+                ))
+                .h(crate::shell::WINDOW_HEADER_HEIGHT)
+                .flex_shrink_0()
+                .pl(crate::shell::clear_lights_beside_rail(px(16.0), window))
+                .pr_4()
+                .items_center()
+                .text_color(rush.text)
+                .child("Settings"),
             )
             .child(nav_list);
 
@@ -983,6 +980,7 @@ impl Render for SettingsView {
             self.page_scroll.scroll_to_bottom();
         }
 
+        let padding = crate::theme::page_content_padding(window);
         let page = rush
             .work_panel(div())
             .id("settings-page-scroll")
@@ -997,13 +995,13 @@ impl Render for SettingsView {
                     .w_full()
                     .max_w(px(688.0))
                     .mx_auto()
-                    .px_6()
-                    .pb_6()
+                    .px(padding)
+                    .pb(padding)
                     // The page's blank top drags the window; it scrolls away with the page.
                     .child(
                         crate::shell::window_drag(div().id("settings-page-top"))
                             .w_full()
-                            .h(px(24.0))
+                            .h(padding)
                             .flex_shrink_0(),
                     )
                     .child(page_content)

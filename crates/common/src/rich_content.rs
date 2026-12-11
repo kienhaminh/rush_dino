@@ -409,26 +409,33 @@ pub fn has_markdown_link(markdown: &str, url: &str) -> bool {
 fn markdown_to_plain_text(markdown: &str) -> String {
     let parser = Parser::new(markdown);
     let mut out = String::new();
-    let mut source = None;
+    let mut link = None;
 
     for event in parser {
         match event {
-            Event::Start(Tag::Link { dest_url, .. })
-                if dest_url
-                    .strip_prefix("rushdino://source/")
-                    .is_some_and(|id| {
+            Event::Start(Tag::Link { dest_url, .. }) => {
+                link = Some((out.len(), dest_url));
+            }
+            Event::End(TagEnd::Link) => {
+                if let Some((start, url)) = link.take() {
+                    if url.strip_prefix("rushdino://source/").is_some_and(|id| {
                         id.len() == 64
                             && id
                                 .bytes()
                                 .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
-                    }) =>
-            {
-                source = Some((out.len(), dest_url))
-            }
-            Event::End(TagEnd::Link) => {
-                if let Some((start, url)) = source.take() {
-                    let label = out.split_off(start);
-                    out.push_str(&source_link(&label, &url));
+                    }) {
+                        let label = out.split_off(start);
+                        out.push_str(&source_link(&label, &url));
+                    } else if url.starts_with("https://") || url.starts_with("http://") {
+                        let label = &out[start..];
+                        if label.is_empty() {
+                            out.push_str(&url);
+                        } else if label != url.as_ref() {
+                            out.push_str(" (");
+                            out.push_str(&url);
+                            out.push(')');
+                        }
+                    }
                 }
             }
             Event::Text(text) | Event::Code(text) => out.push_str(&text),

@@ -105,23 +105,44 @@ fn sandbox_args(sandbox: &CliSandbox, scratch: &Path) -> Vec<OsString> {
 
 #[derive(Default)]
 struct CodexState {
-    emitted_text: bool,
-    current_item_id: Option<String>,
-    item_text: String,
-    item_thinking: String,
-    usage: Option<Usage>,
+    item: CodexItem,
     finished: bool,
 }
 
+#[derive(Default)]
+struct CodexItem {
+    id: Option<String>,
+    text: String,
+    thinking: String,
+    pending: Vec<String>,
+    first_token: Option<i64>,
+    phase: Option<String>,
+    completed: bool,
+}
+
 impl CodexState {
-    fn sync_item_id(&mut self, item_id: Option<&str>) {
-        if let Some(id) = item_id {
-            if self.current_item_id.as_deref() != Some(id) {
-                self.current_item_id = Some(id.to_owned());
-                self.item_text.clear();
-                self.item_thinking.clear();
-            }
+    fn select_item(&mut self, event: &Value, kind: &str) {
+        let item = &event["item"];
+        let id = item["id"].as_str().or_else(|| event["item_id"].as_str());
+        if kind == "item.started"
+            || self.item.completed && (id.is_none() || id != self.item.id.as_deref())
+            || id.zip(self.item.id.as_deref()).is_some_and(|(a, b)| a != b)
+        {
+            self.item = CodexItem::default();
         }
+        if self.item.id.is_none() {
+            self.item.id = id.map(str::to_owned);
+        }
+        if let Some(phase) = item["phase"].as_str() {
+            self.item.phase = Some(phase.to_owned());
+        }
+    }
+
+    fn finish(&mut self, usage: Option<Usage>, started: Instant) -> Vec<ChatChunk> {
+        self.finished = true;
+        let mut chunks: Vec<_> = self.item.pending.drain(..).map(ChatChunk::text).collect();
+        chunks.push(done_chunk(usage, "stop", started, self.item.first_token));
+        chunks
     }
 
     fn emit_cumulative(buffer: &mut String, incoming: &str) -> Option<String> {
@@ -157,63 +178,66 @@ impl NdjsonCliHandler for CodexState {
         }
 
         let mut chunks = Vec::new();
-        match value.get("type").and_then(Value::as_str) {
-            Some("item.started") => {
-                let item_id = value.pointer("/item/id").and_then(Value::as_str);
-                self.sync_item_id(item_id);
-            }
-            Some("item.agent_message.delta") | Some("response.output_text.delta") => {
-                self.sync_item_id(value.get("item_id").and_then(Value::as_str));
-                if let Some(delta) = value.get("delta").and_then(Value::as_str) {
-                    if !delta.is_empty() {
-                        record_ttft(first_token, started);
-                        self.emitted_text = true;
-                        self.item_text.push_str(delta);
-                        chunks.push(ChatChunk::text(delta));
-                    }
-                }
-            }
-            Some("item.reasoning.delta") => {
-                self.sync_item_id(value.get("item_id").and_then(Value::as_str));
-                if let Some(delta) = value.get("delta").and_then(Value::as_str) {
-                    if !delta.is_empty() {
-                        self.item_thinking.push_str(delta);
-                        chunks.push(ChatChunk::thinking(delta));
-                    }
-                }
-            }
-            Some("item.updated") | Some("item.completed") => {
-                let item = &value["item"];
-                self.sync_item_id(item.get("id").and_then(Value::as_str));
-                let item_type = item.get("type").and_then(Value::as_str);
-                let text = item.get("text").and_then(Value::as_str).unwrap_or("");
-                match item_type {
-                    Some("agent_message") => {
-                        if let Some(delta) = Self::emit_cumulative(&mut self.item_text, text) {
-                            record_ttft(first_token, started);
-                            self.emitted_text = true;
-                            chunks.push(ChatChunk::text(delta));
+        let kind = value["type"].as_str().unwrap_or_default();
+        match kind {
+            "item.started"
+            | "item.updated"
+            | "item.completed"
+            | "item.reasoning.delta"
+            | "item.agent_message.delta"
+            | "response.output_text.delta" => {
+                self.select_item(&value, kind);
+                let item = &mut self.item;
+                let item_type = value["item"]["type"].as_str();
+                let snapshot = value["item"]["text"].as_str().unwrap_or_default();
+                let delta = value["delta"].as_str().filter(|text| !text.is_empty());
+                item.completed = kind == "item.completed";
+                match kind {
+                    "item.agent_message.delta" | "response.output_text.delta" => {
+                        if let Some(delta) = delta {
+                            item.text.push_str(delta);
+                            item.pending.push(delta.to_owned());
                         }
                     }
-                    Some("reasoning") => {
-                        if let Some(delta) = Self::emit_cumulative(&mut self.item_thinking, text) {
+                    "item.reasoning.delta" => {
+                        if let Some(delta) = delta {
+                            item.thinking.push_str(delta);
+                            chunks.push(ChatChunk::thinking(delta));
+                        }
+                    }
+                    _ if item_type == Some("agent_message") => {
+                        if let Some(delta) = Self::emit_cumulative(&mut item.text, snapshot) {
+                            item.pending.push(delta);
+                        }
+                    }
+                    _ if item_type == Some("reasoning") => {
+                        if let Some(delta) = Self::emit_cumulative(&mut item.thinking, snapshot) {
                             chunks.push(ChatChunk::thinking(delta));
                         }
                     }
                     _ => {}
                 }
+                // Older CLIs omit phase. Until a successful terminal event, their
+                // answer is indistinguishable from progress that a later item supersedes.
+                match item.phase.as_deref() {
+                    Some("commentary") => {
+                        item.pending.clear();
+                        item.first_token = None;
+                    }
+                    phase if !item.pending.is_empty() => {
+                        record_ttft(&mut item.first_token, started);
+                        if phase == Some("final_answer") {
+                            chunks.extend(item.pending.drain(..).map(ChatChunk::text));
+                        }
+                    }
+                    _ => {}
+                }
             }
-            Some("turn.completed") => {
-                self.usage = parse_codex_usage(value.get("usage"));
-                self.finished = true;
-                chunks.push(done_chunk(
-                    self.usage.clone(),
-                    "stop",
-                    started,
-                    *first_token,
-                ));
+            "turn.completed" => {
+                *first_token = self.item.first_token;
+                return Ok(self.finish(parse_codex_usage(value.get("usage")), started));
             }
-            Some("turn.failed") | Some("error") => {
+            "turn.failed" | "error" => {
                 let message = value
                     .pointer("/error/message")
                     .and_then(Value::as_str)
@@ -235,13 +259,13 @@ impl NdjsonCliHandler for CodexState {
         status: std::process::ExitStatus,
         stderr: &str,
         started: Instant,
-        first_token: Option<i64>,
+        _first_token: Option<i64>,
     ) -> Vec<ChatChunk> {
         if self.finished {
             return Vec::new();
         }
-        if status.success() && self.emitted_text {
-            return vec![done_chunk(self.usage.clone(), "stop", started, first_token)];
+        if status.success() && self.item.first_token.is_some() {
+            return self.finish(None, started);
         }
         let message = first_non_empty_stderr(stderr).unwrap_or_else(|| {
             format!(
@@ -285,51 +309,163 @@ mod tests {
     use super::*;
 
     #[test]
-    fn codex_state_streams_incremental_updates_without_duplicating_completed_item() {
+    fn codex_selects_final_message_and_retains_delta_boundaries() {
         let mut state = CodexState::default();
         let started = Instant::now();
         let mut first_token = None;
-
-        let c1 = state
+        let lines = [
+            r#"{"type":"item.completed","item":{"id":"m1","type":"agent_message","phase":"commentary","text":"Searching"}}"#,
+            r#"{"type":"item.agent_message.delta","item_id":"m2","delta":"Hello "}"#,
+            r#"{"type":"item.agent_message.delta","item_id":"m2","delta":"world"}"#,
+        ];
+        for line in lines {
+            assert!(state
+                .on_line(line, started, &mut first_token)
+                .unwrap()
+                .is_empty());
+        }
+        let answer = state
             .on_line(
-                r#"{"type":"item.updated","item":{"id":"m1","type":"agent_message","text":"Hello"}}"#,
+                r#"{"type":"item.completed","item":{"id":"m2","type":"agent_message","phase":"final_answer","text":"Hello world"}}"#,
                 started,
                 &mut first_token,
             )
             .unwrap();
-        assert_eq!(c1.len(), 1);
-        assert_eq!(c1[0].delta, "Hello");
-
-        let c2 = state
-            .on_line(
-                r#"{"type":"item.updated","item":{"id":"m1","type":"agent_message","text":"Hello world"}}"#,
-                started,
-                &mut first_token,
-            )
+        let end = state
+            .on_line(r#"{"type":"turn.completed"}"#, started, &mut first_token)
             .unwrap();
-        assert_eq!(c2.len(), 1);
-        assert_eq!(c2[0].delta, " world");
-
-        let c3 = state
-            .on_line(
-                r#"{"type":"item.completed","item":{"id":"m1","type":"agent_message","text":"Hello world"}}"#,
-                started,
-                &mut first_token,
-            )
-            .unwrap();
-        assert!(
-            c3.is_empty(),
-            "completed item must not duplicate already-streamed text"
+        assert_eq!(
+            answer.iter().map(|c| c.delta.as_str()).collect::<Vec<_>>(),
+            ["Hello ", "world"]
         );
+        assert!(end[0].done);
+    }
 
-        let c4 = state
+    #[test]
+    fn codex_remembers_the_declared_phase_and_accepts_legacy_delta_only_answers() {
+        let mut state = CodexState::default();
+        let started = Instant::now();
+        let mut first_token = None;
+        for line in [
+            r#"{"type":"item.started","item":{"type":"agent_message","id":"a","phase":"commentary"}}"#,
+            r#"{"type":"item.completed","item":{"type":"agent_message","id":"a","text":"Looking it up."}}"#,
+            r#"{"type":"response.output_text.delta","item_id":"b","delta":"Answer."}"#,
+        ] {
+            assert!(state
+                .on_line(line, started, &mut first_token)
+                .unwrap()
+                .is_empty());
+        }
+        let chunks = state
+            .on_line(r#"{"type":"turn.completed"}"#, started, &mut first_token)
+            .unwrap();
+        assert_eq!(chunks[0].delta, "Answer.");
+        assert!(chunks[1].done);
+    }
+
+    #[test]
+    fn codex_never_publishes_commentary_as_final_or_on_failure() {
+        for terminal in [
+            r#"{"type":"turn.completed"}"#,
+            r#"{"type":"turn.failed","error":{"message":"failed"}}"#,
+        ] {
+            let mut state = CodexState::default();
+            let started = Instant::now();
+            let mut first_token = None;
+            assert!(state.on_line(r#"{"type":"item.completed","item":{"type":"agent_message","phase":"commentary","text":"Working"}}"#, started, &mut first_token).unwrap().is_empty());
+            match state.on_line(terminal, started, &mut first_token) {
+                Ok(chunks) => assert!(chunks.iter().all(|c| c.delta.is_empty())),
+                Err(error) => assert_eq!(error.message, "failed"),
+            }
+        }
+    }
+    #[cfg(unix)]
+    #[test]
+    fn codex_incomplete_turn_never_publishes_legacy_progress() {
+        use std::os::unix::process::ExitStatusExt;
+
+        let mut state = CodexState::default();
+        let started = Instant::now();
+        let mut first_token = None;
+        for line in [
+            r#"{"type":"item.completed","item":{"id":"m1","type":"agent_message","text":"Searching"}}"#,
+            r#"{"type":"item.started","item":{"id":"cmd","type":"command_execution"}}"#,
+        ] {
+            assert!(state
+                .on_line(line, started, &mut first_token)
+                .unwrap()
+                .is_empty());
+        }
+        let mut completed = CodexState::default();
+        for line in [
+            r#"{"type":"item.completed","item":{"id":"m1","type":"agent_message","text":"Searching"}}"#,
+            r#"{"type":"item.completed","item":{"id":"s1","type":"web_search"}}"#,
+        ] {
+            completed.on_line(line, started, &mut first_token).unwrap();
+        }
+        let end = completed
+            .on_line(r#"{"type":"turn.completed"}"#, started, &mut first_token)
+            .unwrap();
+        assert!(end.iter().all(|chunk| chunk.delta.is_empty()));
+        let chunks = state.on_eof(
+            std::process::ExitStatus::from_raw(0),
+            "",
+            started,
+            first_token,
+        );
+        assert_eq!(chunks.len(), 1);
+        assert!(chunks[0].delta.is_empty());
+        assert!(chunks[0].error.is_some());
+    }
+    #[cfg(unix)]
+    #[test]
+    fn codex_clean_eof_accepts_legacy_completed_answer() {
+        use std::os::unix::process::ExitStatusExt;
+
+        let mut state = CodexState::default();
+        let started = Instant::now();
+        let mut first_token = None;
+        state
             .on_line(
-                r#"{"type":"item.agent_message.delta","item_id":"m2","delta":"!"}"#,
+                r#"{"type":"item.completed","item":{"type":"agent_message","text":"Done"}}"#,
                 started,
                 &mut first_token,
             )
             .unwrap();
-        assert_eq!(c4.len(), 1);
-        assert_eq!(c4[0].delta, "!");
+        let chunks = state.on_eof(
+            std::process::ExitStatus::from_raw(0),
+            "",
+            started,
+            first_token,
+        );
+        assert_eq!(chunks[0].delta, "Done");
+        assert!(chunks[1].done);
+        assert!(chunks[1].error.is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn codex_clean_eof_accepts_legacy_delta_only_answer() {
+        use std::os::unix::process::ExitStatusExt;
+
+        let mut state = CodexState::default();
+        let started = Instant::now();
+        let mut first_token = None;
+        assert!(state
+            .on_line(
+                r#"{"type":"response.output_text.delta","item_id":"m1","delta":"Answer"}"#,
+                started,
+                &mut first_token
+            )
+            .unwrap()
+            .is_empty());
+        let chunks = state.on_eof(
+            std::process::ExitStatus::from_raw(0),
+            "",
+            started,
+            first_token,
+        );
+        assert_eq!(chunks[0].delta, "Answer");
+        assert!(chunks[1].done && chunks[1].error.is_none());
     }
 }

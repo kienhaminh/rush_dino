@@ -556,6 +556,18 @@ impl SpaceStore {
         Ok((self.with_editor(id, entry).await?, digest))
     }
 
+    pub(crate) async fn markdown_copy(
+        &self,
+        id: &str,
+        path: &str,
+        editor: &str,
+    ) -> Result<TreeEntry> {
+        let (_, folder) = self.space_and_folder(id).await?;
+        let entry = files::markdown_copy(&folder, path).await?;
+        self.record_edit(id, &entry.path, editor).await?;
+        self.with_editor(id, entry).await
+    }
+
     pub(crate) async fn create_folder(
         &self,
         id: &str,

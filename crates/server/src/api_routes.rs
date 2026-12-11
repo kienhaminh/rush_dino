@@ -586,6 +586,9 @@ api_routes! {
     "/api/spaces/:id/files" {
         POST routes::spaces::create_file [body crate::routes::spaces::CreateFileRequest] => "Make a new canvas, song or doc in a Space",
     }
+    "/api/spaces/:id/files/markdown-copy" {
+        POST routes::spaces::markdown_copy [body crate::routes::spaces::PathRequest] => "Copy a text file as Markdown",
+    }
     "/api/spaces/:id/import" {
         POST routes::spaces::import_files [body crate::routes::spaces::ImportRequest] => "Copy local files or folders into a Space",
     }

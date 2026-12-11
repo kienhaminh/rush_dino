@@ -27,7 +27,7 @@ use crate::theme::{
 };
 use crate::views::chat::avatar::render_bot_avatar;
 
-use super::parts::{self, LIST_PAD_X, TrailStep};
+use super::parts::{self, TrailStep};
 use super::{BrainContext, BrainView, Selected};
 
 pub(super) fn render(
@@ -39,15 +39,16 @@ pub(super) fn render(
     window: &Window,
     cx: &mut Context<BrainView>,
 ) -> AnyElement {
+    let padding = crate::theme::page_content_padding(window);
     let now = chrono::Local::now();
     let mut filter = view.filter.clone();
     filter.query = view.query.clone();
 
     let header = render_header(view, data, context, rush, window, cx);
     let body = if view.history {
-        render_history(view, data, &filter, &now, rush, cx)
+        render_history(view, data, &filter, &now, rush, padding, cx)
     } else {
-        render_list(view, data, context, &filter, &now, rush, cx)
+        render_list(view, data, context, &filter, &now, rush, padding, cx)
     };
     let main = v_flex()
         .flex_1()
@@ -234,6 +235,7 @@ fn render_header(
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_list(
     view: &BrainView,
     data: &BrainData,
@@ -241,6 +243,7 @@ fn render_list(
     filter: &MemoryFilter,
     now: &chrono::DateTime<chrono::Local>,
     rush: RushTheme,
+    padding: gpui::Pixels,
     cx: &mut Context<BrainView>,
 ) -> AnyElement {
     let records = match &data.records {
@@ -252,9 +255,10 @@ fn render_list(
                 detail.clone(),
                 reload(view),
                 rush,
+                padding,
             );
         }
-        _ => return parts::loading("Loading Memory…", rush),
+        _ => return parts::loading("Loading Memory…", rush, padding),
     };
     let pins = data.pins.ready().map_or(&[][..], Vec::as_slice);
     let changes = data.changes_or_empty();
@@ -266,15 +270,18 @@ fn render_list(
         notes.push(parts::inline_note(
             format!("Couldn't load pinned instructions: {error}"),
             rush,
+            padding,
         ));
     }
     if let Some(error) = data.changes.error() {
         notes.push(parts::inline_note(
             format!("Couldn't load the changelog: {error}"),
             rush,
+            padding,
         ));
     }
 
+    let has_notes = !notes.is_empty();
     let body = if shown.is_empty() {
         let (title, detail) = if entries.is_empty() {
             (
@@ -284,7 +291,7 @@ fn render_list(
         } else {
             ("Nothing matches", "Try another search, scope or filter.")
         };
-        parts::notice(title, detail, None, rush)
+        parts::notice(title, detail, None, rush, padding)
     } else {
         let selected = match &view.selected {
             Some(Selected::Entry(id)) => Some(id.clone()),
@@ -312,9 +319,9 @@ fn render_list(
                 v_flex()
                     .w_full()
                     .gap_4()
-                    .px(px(LIST_PAD_X))
-                    .pt_1()
-                    .pb_5()
+                    .px(padding)
+                    .pt(if has_notes { px(0.0) } else { padding })
+                    .pb(padding)
                     .children(groups),
             )
             .into_any_element()
@@ -322,6 +329,7 @@ fn render_list(
     v_flex()
         .size_full()
         .gap_2()
+        .when(has_notes, |this| this.pt(padding))
         .children(notes)
         .child(div().flex_1().min_h_0().child(body))
         .into_any_element()
@@ -408,6 +416,7 @@ fn render_history(
     filter: &MemoryFilter,
     now: &chrono::DateTime<chrono::Local>,
     rush: RushTheme,
+    padding: gpui::Pixels,
     cx: &mut Context<BrainView>,
 ) -> AnyElement {
     let changes = match &data.changes {
@@ -419,9 +428,10 @@ fn render_history(
                 detail.clone(),
                 reload(view),
                 rush,
+                padding,
             );
         }
-        _ => return parts::loading("Loading the changelog…", rush),
+        _ => return parts::loading("Loading the changelog…", rush, padding),
     };
     let shown = filter_changes(changes, filter.kind, filter.actor.as_deref(), &filter.query);
     if shown.is_empty() {
@@ -433,7 +443,7 @@ fn render_history(
         } else {
             ("Nothing matches", "Try another search or filter.")
         };
-        return parts::notice(title, detail, None, rush);
+        return parts::notice(title, detail, None, rush, padding);
     }
     let count = shown.len();
     let rows: Vec<AnyElement> = shown
@@ -447,9 +457,8 @@ fn render_history(
         .child(
             v_flex()
                 .w_full()
-                .px(px(LIST_PAD_X))
-                .pt_1()
-                .pb_5()
+                .px(padding)
+                .py(padding)
                 .child(parts::group("History", Some(count), rows, rush)),
         )
         .into_any_element()

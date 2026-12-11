@@ -1233,10 +1233,15 @@ async fn a_teammate_answers_a_channel_on_its_own_lane() {
         Some(json!({ "state": "active" })),
     )
     .await;
+    const QUESTION: &str = "Sales, where can I read the update?";
+    *tg.responder.lock().unwrap() = Some(Arc::new(|body| {
+        let message = current_channel_message(body["messages"].as_array()?.last()?)?;
+        (message == QUESTION).then(|| "See the [release notes](https://example.org/notes).".into())
+    }));
     tg.updates
         .lock()
         .unwrap()
-        .push(group_update(2, 21, customer, "hello from telegram, sales?"));
+        .push(group_update(2, 21, customer, QUESTION));
     let replies = support::eventually(
         || {
             let tg = tg.clone();
@@ -1253,8 +1258,11 @@ async fn a_teammate_answers_a_channel_on_its_own_lane() {
         |sent| !sent.is_empty(),
     )
     .await;
-    assert_eq!(replies, ["Hello back from Dino"]);
-    let offered = tools_offered(&tg, "hello from telegram, sales?");
+    assert_eq!(
+        replies,
+        ["See the release notes (https://example.org/notes)."]
+    );
+    let offered = tools_offered(&tg, QUESTION);
     assert!(
         !offered.is_empty(),
         "the teammate's channel turn reached the model"
@@ -1284,6 +1292,80 @@ fn group_membership_update(update_id: i64, old: Value, new: Value) -> Value {
             "new_chat_member": new
         }
     })
+}
+
+#[tokio::test]
+async fn main_channel_final_send_user_preserves_link_without_duplicate_reply() {
+    const QUESTION: &str = "Where are the release notes?";
+    const MARKDOWN: &str = "See the [release notes](https://example.org/notes).";
+    let home = tempfile::tempdir().expect("home");
+    let (api, state, tg, _server, _llm, _tg_server) = start_env(home.path()).await;
+    pair_dm(&api, &tg, "main", 1, 777).await;
+    wait_for_telegram_cursor(&state, "main", 1).await;
+    tg.updates.lock().unwrap().push(group_membership_update(
+        2,
+        json!({"status": "left"}),
+        json!({"status": "member"}),
+    ));
+    wait_for_telegram_cursor(&state, "main", 2).await;
+    let (_, channels) = api.call(Method::GET, "/api/channels", None).await;
+    assert_eq!(channels[0]["state"], "active", "{channels}");
+    let channel = channels[0]["id"].as_str().unwrap().to_owned();
+
+    *tg.tool_responder.lock().unwrap() = Some(Arc::new(|body| {
+        let last = body["messages"].as_array()?.last()?;
+        (last["role"] == "user" && current_channel_message(last)? == QUESTION)
+            .then(|| json!({"tool": "send_user", "args": {"text": MARKDOWN, "final": true}}))
+    }));
+    let human = json!({"id": 55, "is_bot": false, "first_name": "Anna"});
+    tg.updates
+        .lock()
+        .unwrap()
+        .push(group_update(3, 100, human, QUESTION));
+
+    // Wait for both the notification and the run's final reply to settle before
+    // counting platform posts, so a late duplicate cannot escape the assertion.
+    let outgoing = support::eventually(
+        || async {
+            sqlx::query_as::<_, (String, String)>(
+                "SELECT source_ref, state FROM channel_messages WHERE channel_id=?1 AND direction='out' ORDER BY source_ref",
+            )
+            .bind(&channel)
+            .fetch_all(state.pool().as_ref())
+            .await
+            .unwrap()
+        },
+        |rows| rows.len() == 2 && rows.iter().all(|(_, state)| state == "sent" || state == "skipped"),
+    )
+    .await;
+    assert_eq!(outgoing.len(), 2, "{outgoing:?}");
+    assert!(
+        outgoing
+            .iter()
+            .any(|(source, state)| source.starts_with("notification:") && state == "sent"),
+        "{outgoing:?}"
+    );
+    assert!(
+        outgoing
+            .iter()
+            .any(|(source, state)| source.starts_with("agent_message:") && state == "skipped"),
+        "{outgoing:?}"
+    );
+    let posts: Vec<_> = tg
+        .sent_messages
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(chat, _)| *chat == -500)
+        .cloned()
+        .collect();
+    assert_eq!(
+        posts,
+        [(
+            -500,
+            "See the release notes (https://example.org/notes).".to_owned()
+        )]
+    );
 }
 
 async fn wait_for_telegram_cursor(state: &rushdino_server::AppState, bot: &str, update_id: i64) {

@@ -22,8 +22,6 @@ use crate::views::chat::avatar::{STACK_OVERLAP_SHARE, render_stacked_bot_avatar}
 
 use super::{BrainView, INSPECTOR_WIDTH, Selected};
 
-/// Horizontal padding of the list column: its header row, groups and rows start here.
-pub(super) const LIST_PAD_X: f32 = 24.0;
 /// A row's inner padding, so its text sits 10px in (mock `.br-m`); rows keep a 1px clear border
 /// for the focus ring, which takes the other pixel.
 const ROW_PAD_X: f32 = 9.0;
@@ -35,12 +33,10 @@ const STACK_MAX: usize = 6;
 
 /// A group or section heading: Secondary weight 500 in `textSubtle`, with an optional count.
 fn heading(title: impl Into<SharedString>, count: Option<usize>, rush: RushTheme) -> gpui::Div {
-    h_flex()
+    crate::theme::section_heading(h_flex())
         .h(px(20.0))
         .gap_2()
         .items_center()
-        .text_size(TYPE_SECONDARY)
-        .font_weight(FontWeight::MEDIUM)
         .text_color(rush.text_subtle)
         .child(title.into())
         .when_some(count, |this, count| {
@@ -198,10 +194,9 @@ pub(super) fn section(title: &'static str, rows: Vec<AnyElement>, rush: RushThem
 }
 
 /// The list column's loading line.
-pub(super) fn loading(label: &'static str, rush: RushTheme) -> AnyElement {
+pub(super) fn loading(label: &'static str, rush: RushTheme, padding: gpui::Pixels) -> AnyElement {
     h_flex()
-        .px(px(LIST_PAD_X))
-        .pt_2()
+        .p(padding)
         .gap_2()
         .items_center()
         .text_size(TYPE_SECONDARY)
@@ -217,13 +212,14 @@ pub(super) fn notice(
     detail: impl Into<SharedString>,
     action: Option<AnyElement>,
     rush: RushTheme,
+    padding: gpui::Pixels,
 ) -> AnyElement {
     v_flex()
         .size_full()
         .items_center()
         .justify_center()
         .gap_2()
-        .px(px(LIST_PAD_X))
+        .p(padding)
         .child(
             div()
                 .text_size(TYPE_HEADLINE)
@@ -252,6 +248,7 @@ pub(super) fn load_error(
     detail: String,
     on_retry: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     rush: RushTheme,
+    padding: gpui::Pixels,
 ) -> AnyElement {
     notice(
         title,
@@ -263,13 +260,18 @@ pub(super) fn load_error(
                 .into_any_element(),
         ),
         rush,
+        padding,
     )
 }
 
 /// A one-line note in the list column, such as a secondary source that failed.
-pub(super) fn inline_note(text: impl Into<SharedString>, rush: RushTheme) -> AnyElement {
+pub(super) fn inline_note(
+    text: impl Into<SharedString>,
+    rush: RushTheme,
+    padding: gpui::Pixels,
+) -> AnyElement {
     div()
-        .px(px(LIST_PAD_X))
+        .px(padding)
         .text_size(TYPE_MICRO)
         .line_height(px(16.0))
         .text_color(rush.danger)
