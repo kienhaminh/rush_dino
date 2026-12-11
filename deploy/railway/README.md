@@ -73,3 +73,15 @@ docker run --rm --name rushdino-dev \
   ghcr.io/kienhaminh/rushdino-server:dev
 docker exec rushdino-dev rushdino connect-code --url http://127.0.0.1:28847
 ```
+
+## 7. Publish the official Docker Hub image
+
+Run this from the repository root with Git, Python 3, and Docker Buildx installed. Start Docker and sign in to Docker Hub with write access to `haminhkien98/dinobot`.
+
+```bash
+./scripts/publish-server.sh
+```
+
+The script fetches `origin/dev` and builds its committed source locally for `linux/amd64`. It boots the image with a disposable volume, checks `/healthz`, restarts the container, and checks that the server reopened the same SQLite file. After those checks pass, it pushes a `git-<commit>` tag, promotes that image digest to `latest`, and verifies the published tag. Use `./scripts/publish-server.sh --no-push` to run the build and smoke test locally.
+
+The production Railway service tracks `haminhkien98/dinobot:latest` with **Auto Updates → As soon as ready**. Railway pulls the image when it detects the new digest.
