@@ -9,10 +9,12 @@ use sha2::{Digest, Sha256};
 use tempfile::{Builder, TempPath};
 use tokio::io::AsyncWriteExt;
 
-const API: &str = "https://api.github.com/repos/kienhaminh/rush_dino/releases/latest";
+const API: &str = "https://api.github.com/repos/kienhaminh/rush_dino/releases";
 const RELEASE_BASE: &str = "https://github.com/kienhaminh/rush_dino/releases/download";
 const MAX_METADATA: usize = 2 * 1024 * 1024;
 const MAX_ASSET: u64 = 1024 * 1024 * 1024;
+const PAGE_SIZE: usize = 50;
+const MAX_PAGES: usize = 10;
 
 #[derive(Clone, Debug)]
 pub struct DesktopRelease {
@@ -79,35 +81,40 @@ fn client(timeout: Duration) -> anyhow::Result<reqwest::Client> {
 }
 
 fn select_release(
-    release: Release,
+    releases: Vec<Release>,
     current: &str,
     asset_name: &str,
     suffix: &'static str,
 ) -> anyhow::Result<Option<DesktopRelease>> {
-    if release.draft || release.prerelease {
+    let current = Version::parse(current).context("Invalid installed desktop version")?;
+    let selected = releases
+        .into_iter()
+        .filter_map(|release| {
+            if release.draft
+                || release.prerelease
+                || !release.assets.iter().any(|a| a.name == asset_name)
+            {
+                return None;
+            }
+            let version = Version::parse(release.tag_name.strip_prefix("desktop-v")?).ok()?;
+            if !version.pre.is_empty()
+                || version.cmp_precedence(&current) != std::cmp::Ordering::Greater
+            {
+                return None;
+            }
+            Some((version, release))
+        })
+        .max_by(|a, b| a.0.cmp_precedence(&b.0));
+    let Some((version, release)) = selected else {
         return Ok(None);
-    }
-    let version = Version::parse(
-        release
-            .tag_name
-            .strip_prefix('v')
-            .unwrap_or(&release.tag_name),
-    )
-    .context("Invalid desktop release version")?;
-    if !version.pre.is_empty()
-        || version
-            .cmp_precedence(&Version::parse(current).context("Invalid installed desktop version")?)
-            != std::cmp::Ordering::Greater
-    {
-        return Ok(None);
-    }
+    };
     let mut matches = release.assets.into_iter().filter(|a| a.name == asset_name);
     let asset = matches
         .next()
-        .context("Latest release has no desktop asset for this platform")?;
+        .context("Desktop release has no asset for this platform")?;
     ensure!(
         matches.next().is_none(),
-        "Latest release has duplicate desktop assets"
+        "Desktop release has duplicate assets for this platform"
     );
     let expected_url = format!("{RELEASE_BASE}/{}/{asset_name}", release.tag_name);
     ensure!(
@@ -136,38 +143,45 @@ fn select_release(
     }))
 }
 
-/// Check the official latest stable release without contacting the local server.
+/// Find the newest stable desktop release with an asset for this platform.
 pub async fn check() -> anyhow::Result<Option<DesktopRelease>> {
     let (name, suffix) = platform_asset()?;
-    let response = client(Duration::from_secs(30))?
-        .get(API)
-        .send()
-        .await
-        .context("Could not check desktop releases")?
-        .error_for_status()
-        .context("Desktop release check failed")?;
-    if let Some(size) = response.content_length() {
-        ensure!(
-            size <= MAX_METADATA as u64,
-            "Desktop release metadata exceeds the size limit"
-        );
+    let client = client(Duration::from_secs(30))?;
+    let mut releases = Vec::new();
+    for page in 1..=MAX_PAGES {
+        let response = client
+            .get(API)
+            .query(&[("per_page", PAGE_SIZE), ("page", page)])
+            .send()
+            .await
+            .context("Could not check desktop releases")?
+            .error_for_status()
+            .context("Desktop release check failed")?;
+        if let Some(size) = response.content_length() {
+            ensure!(
+                size <= MAX_METADATA as u64,
+                "Desktop release metadata exceeds the size limit"
+            );
+        }
+        let mut stream = response.bytes_stream();
+        let mut data = Vec::new();
+        while let Some(chunk) = stream.next().await {
+            let chunk = chunk.context("Could not read desktop release metadata")?;
+            ensure!(
+                data.len().saturating_add(chunk.len()) <= MAX_METADATA,
+                "Desktop release metadata exceeds the size limit"
+            );
+            data.extend_from_slice(&chunk);
+        }
+        let page_releases: Vec<Release> =
+            serde_json::from_slice(&data).context("Invalid desktop release metadata")?;
+        let complete = page_releases.len() < PAGE_SIZE;
+        releases.extend(page_releases);
+        if complete {
+            return select_release(releases, env!("CARGO_PKG_VERSION"), name, suffix);
+        }
     }
-    let mut stream = response.bytes_stream();
-    let mut data = Vec::new();
-    while let Some(chunk) = stream.next().await {
-        let chunk = chunk.context("Could not read desktop release metadata")?;
-        ensure!(
-            data.len().saturating_add(chunk.len()) <= MAX_METADATA,
-            "Desktop release metadata exceeds the size limit"
-        );
-        data.extend_from_slice(&chunk);
-    }
-    select_release(
-        serde_json::from_slice(&data).context("Invalid desktop release metadata")?,
-        env!("CARGO_PKG_VERSION"),
-        name,
-        suffix,
-    )
+    bail!("Desktop release history exceeds the page limit")
 }
 
 async fn write_verified<S, B, E>(release: &DesktopRelease, stream: S) -> anyhow::Result<TempPath>
