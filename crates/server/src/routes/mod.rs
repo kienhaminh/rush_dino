@@ -23,6 +23,7 @@ pub mod metrics;
 pub mod pair;
 pub mod providers;
 pub mod runs;
+pub mod security;
 pub mod skills;
 pub mod spaces;
 pub mod state;

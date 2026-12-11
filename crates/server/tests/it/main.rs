@@ -78,6 +78,7 @@ mod reply_surface;
 mod roster_and_loops;
 mod run_overrides;
 mod runtime_clock;
+mod security_log;
 mod selected_skills;
 mod service_metrics;
 mod session_reset;

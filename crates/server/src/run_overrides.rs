@@ -160,6 +160,7 @@ fn build_run_overrides(
         mission_id: None,
         operator_source: None,
         recovery_attempt: 0,
+        outside_sources: Vec::new(),
     })
 }
 

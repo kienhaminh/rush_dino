@@ -473,8 +473,8 @@ pub(crate) async fn insert_structured(
               failure_reason, queue_key, assignment_tier, \
               assignment_profile_id, assignment_model, mission_id, root_chat_conversation_id, \
               root_run_id, loop_id, kind, expected_proof, boundaries, artifact_refs_json, \
-              hop_count, channel_card) \
-             VALUES (?1, ?2, ?3, ?4, 0, ?5, ?6, ?7, NULL, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21)",
+              hop_count, channel_card, outside_sources_json) \
+             VALUES (?1, ?2, ?3, ?4, 0, ?5, ?6, ?7, NULL, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22)",
         )
         .bind(&id)
         .bind(&opts.from)
@@ -497,6 +497,11 @@ pub(crate) async fn insert_structured(
         .bind(&artifact_refs_json)
         .bind(i64::from(hop_count))
         .bind(&opts.channel_card)
+        .bind(
+            (!opts.outside_sources.is_empty())
+                .then(|| serde_json::to_string(&opts.outside_sources).ok())
+                .flatten(),
+        )
         .execute(conn)
         .await?;
 
@@ -523,5 +528,6 @@ pub(crate) async fn insert_structured(
         artifact_refs: opts.artifact_refs,
         hop_count,
         channel_card: opts.channel_card,
+        outside_sources: opts.outside_sources,
     })
 }

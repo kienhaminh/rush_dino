@@ -79,6 +79,12 @@ fn blocked_nets() -> &'static [IpNet] {
     })
 }
 
+/// Whether `ip` is loopback, private, link-local, CGNAT or unspecified: an address the SSRF
+/// guard refuses and the egress log marks as private.
+pub fn is_private_ip(ip: IpAddr) -> bool {
+    is_blocked_ip(ip)
+}
+
 fn is_blocked_ip(ip: IpAddr) -> bool {
     // Canonicalize IPv4-mapped IPv6 addresses (e.g. ::ffff:127.0.0.1) before range checks.
     let ip = ip.to_canonical();

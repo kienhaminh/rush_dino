@@ -1,10 +1,12 @@
 //! The OS guard on the shells bots start, on Linux: the promise of the macOS profile in
-//! [`crate::shell_guard`] (everything is allowed except the runtime home's private state, and
-//! the configuration stays read-only) built from Landlock rules.
+//! [`crate::shell_guard`] (everything is allowed except the runtime home's private state and the
+//! operator's credential stores, and the configuration stays read-only) built from Landlock
+//! rules.
 //!
 //! Landlock only grants, so "everything but the private paths" is granted piecewise: a folder
 //! that holds a private path (the runtime home and every folder above it) gets no rule of its
-//! own; each of its entries gets one, except the private ones. What follows from that:
+//! own; each of its entries gets one, except the private ones. The same goes for the folders
+//! that hold a credential store (`~/.aws`, a browser profile). What follows from that:
 //! - an entry created later right inside such a folder has no rights for the command that runs
 //!   then: bots cannot add files at the top of the runtime home or of the folders above it, and
 //!   nothing can move or replace the runtime home;
@@ -44,21 +46,74 @@ pub enum Grant {
 }
 
 /// The rules for a bot's shell under `runtime_home`, outermost first: each path that gets a rule
-/// and what it gets. Paths are real (symlinks resolved), since Landlock checks real paths.
-pub fn plan(runtime_home: &Path) -> Result<Vec<(PathBuf, Grant)>, String> {
+/// and what it gets. `user_home` is the operator's home, whose credential stores
+/// ([`crate::shell_guard::credential_stores`]) get no rule either. Paths are real (symlinks
+/// resolved), since Landlock checks real paths.
+pub fn plan(
+    runtime_home: &Path,
+    user_home: Option<&Path>,
+) -> Result<Vec<(PathBuf, Grant)>, String> {
     let home = runtime_home
         .canonicalize()
         .map_err(|error| format!("{}: {error}", runtime_home.display()))?;
     if home.parent().is_none() {
         return Err("the runtime home cannot be the root folder".to_owned());
     }
+    // A store that does not exist holds nothing, and a bot cannot create it: the folder it
+    // would go in is split, and new entries in a split folder get no rights.
+    let closed = user_home
+        .map(crate::shell_guard::credential_stores)
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|store| store.canonicalize().ok())
+        .filter(|store| store.parent().is_some())
+        .collect();
+    let targets = Targets { home, closed };
     let mut rules = Vec::new();
-    split(Path::new("/"), &home, &mut rules);
+    split(Path::new("/"), &targets, &mut rules);
     Ok(rules)
 }
 
-/// Grants each entry of `folder` (a folder on the way to `home`, or `home` itself).
-fn split(folder: &Path, home: &Path, rules: &mut Vec<(PathBuf, Grant)>) {
+/// The paths a plan keeps from bot shells.
+struct Targets {
+    /// The runtime home, whose private entries get no rule and whose configuration is read-only.
+    home: PathBuf,
+    /// Credential stores outside it, which get no rule.
+    closed: Vec<PathBuf>,
+}
+
+impl Targets {
+    /// What `path` gets when it is one of the targets themselves.
+    fn grant(&self, path: &Path) -> Option<Option<Grant>> {
+        if self.closed.iter().any(|store| store == path) {
+            return Some(None);
+        }
+        if path.parent() != Some(self.home.as_path()) {
+            return None;
+        }
+        let name = path.file_name()?.to_string_lossy();
+        // The database by any of its names: the WAL, shared memory, journal and backups.
+        if name.starts_with("data.db")
+            || RUNTIME_PRIVATE
+                .iter()
+                .chain(&SHELL_PRIVATE)
+                .any(|private| *private == name)
+        {
+            return Some(None);
+        }
+        SHELL_READ_ONLY
+            .contains(&name.as_ref())
+            .then_some(Some(Grant::ReadOnly))
+    }
+
+    /// Whether a target lies inside `path` (or is the runtime home itself), so `path` is split.
+    fn below(&self, path: &Path) -> bool {
+        self.home.starts_with(path) || self.closed.iter().any(|store| store.starts_with(path))
+    }
+}
+
+/// Grants each entry of `folder`, a folder that holds a target.
+fn split(folder: &Path, targets: &Targets, rules: &mut Vec<(PathBuf, Grant)>) {
     let Ok(entries) = std::fs::read_dir(folder) else {
         return;
     };
@@ -70,31 +125,12 @@ fn split(folder: &Path, home: &Path, rules: &mut Vec<(PathBuf, Grant)>) {
             continue;
         }
         let path = entry.path();
-        if home.starts_with(&path) {
-            split(&path, home, rules);
-            continue;
+        match targets.grant(&path) {
+            Some(Some(grant)) => rules.push((path, grant)),
+            Some(None) => {}
+            None if targets.below(&path) => split(&path, targets, rules),
+            None => rules.push((path, Grant::Full)),
         }
-        if folder != home {
-            rules.push((path, Grant::Full));
-            continue;
-        }
-        let name = entry.file_name();
-        let name = name.to_string_lossy();
-        // The database by any of its names: the WAL, shared memory, journal and backups.
-        if name.starts_with("data.db")
-            || RUNTIME_PRIVATE
-                .iter()
-                .chain(&SHELL_PRIVATE)
-                .any(|private| *private == name)
-        {
-            continue;
-        }
-        let grant = if SHELL_READ_ONLY.contains(&name.as_ref()) {
-            Grant::ReadOnly
-        } else {
-            Grant::Full
-        };
-        rules.push((path, grant));
     }
 }
 
@@ -133,6 +169,13 @@ pub fn available() -> bool {
             })
             .unwrap_or(false);
         let abi = kernel_abi();
+        // SAFETY: `geteuid` has no preconditions and always succeeds.
+        if unsafe { libc::geteuid() } == 0 {
+            tracing::warn!(
+                "RushDino runs as root, so bots' commands run as root too; run it as an ordinary \
+                 user (the server image does)"
+            );
+        }
         if !applies {
             tracing::warn!(
                 landlock_abi = abi,
@@ -150,9 +193,10 @@ pub fn available() -> bool {
     })
 }
 
-/// The Landlock ruleset for a bot's shell under `runtime_home`, ready for [`restrict_self`].
-pub fn ruleset(runtime_home: &Path) -> Result<OwnedFd, String> {
-    ruleset_for(&plan(runtime_home)?)
+/// The Landlock ruleset for a bot's shell under `runtime_home`, with the operator's home
+/// `user_home` (see [`plan`]), ready for [`restrict_self`].
+pub fn ruleset(runtime_home: &Path, user_home: Option<&Path>) -> Result<OwnedFd, String> {
+    ruleset_for(&plan(runtime_home, user_home)?)
 }
 
 fn handled() -> Result<RulesetCreated, String> {

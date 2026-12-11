@@ -146,6 +146,9 @@ pub struct AssistantRunOverrides {
     pub thinking_level: Option<ThinkingLevel>,
     pub selected_skills: Vec<crate::skill_manager::LoadedSkill>,
     pub recovery_attempt: u8,
+    /// Where content written outside the workspace reached what wakes this run (see
+    /// `crate::source_reads::SourceReads::outside`).
+    pub outside_sources: Vec<String>,
 }
 
 pub(crate) async fn persist_usage_metric_from_execution(

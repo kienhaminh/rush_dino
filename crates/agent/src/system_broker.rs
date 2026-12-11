@@ -28,11 +28,13 @@ pub struct ShellExecRequest {
     pub os_guard: bool,
 }
 
-/// Resolved working directory for a `ShellExecRequest`.
+/// Resolved working directory for a `ShellExecRequest`, and what the server adds to its
+/// environment (for a bot's command: the network proxy that logs where it connects).
 #[derive(Debug)]
 pub struct ShellLaunch {
     pub workspace: PathBuf,
     pub cwd: PathBuf,
+    pub env: Vec<(String, String)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

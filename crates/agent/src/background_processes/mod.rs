@@ -257,11 +257,10 @@ impl BackgroundProcesses {
 
         let mut command =
             crate::shell_runner::guarded_shell(&launch.command, launch.guard_home.as_deref())?;
+        // A bot's process (one with an owner) gets the bot's environment, as its `bash` does.
+        crate::shell_runner::set_env(&mut command, &launch.env, launch.owner.is_some());
         command
-            .env_remove(rushdino_common::config::API_SECRET_ENV)
             .current_dir(&launch.cwd)
-            .env("PATH", crate::shell_runner::shell_path())
-            .envs(launch.env.iter().map(|(k, v)| (k.as_str(), v.as_str())))
             .env(MARKER_ENV, &id)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())

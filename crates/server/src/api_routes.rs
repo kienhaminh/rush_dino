@@ -101,6 +101,15 @@ api_routes! {
     "/api/logs" {
         GET routes::logs::get_logs => "Read runtime logs",
     }
+    "/api/security/log" {
+        GET routes::security::log => "Read the security log, newest first",
+    }
+    "/api/security/egress" {
+        GET routes::security::egress => "List the network hosts bots' commands reached",
+    }
+    "/api/security/verify" {
+        GET routes::security::verify => "Check that no row of the security log was changed or removed",
+    }
     "/api/metrics" {
         GET routes::metrics::get_metrics => "Usage and cost metrics",
     }
@@ -443,6 +452,9 @@ api_routes! {
     }
     "/api/mcp/servers/:name/sign-out" {
         POST routes::connectors::sign_out [body crate::routes::common::EmptyBody] => "Sign out of a connector and revoke its sign-in",
+    }
+    "/api/mcp/servers/:name/tools-reviewed" {
+        POST routes::connectors::tools_reviewed [body crate::routes::common::EmptyBody] => "Mark a connector's changed tools reviewed",
     }
     "/api/context-handoffs" {
         GET routes::context_handoffs::list => "List handoffs visible in a Space",

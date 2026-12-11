@@ -38,7 +38,11 @@ use axum::{
 };
 use serde_json::{json, Value};
 
-use crate::support::{server::write_artifact, signed::serve, tool_llm::ToolHarness};
+use crate::support::{
+    server::write_artifact,
+    signed::serve,
+    tool_llm::{outside_body, ToolHarness},
+};
 
 const KEY: &str = "tinyfish-fixture-key";
 
@@ -192,7 +196,8 @@ async fn web_search_calls_the_configured_endpoint() {
         refused.contains("web_search has been called 1 time(s) this turn (max 1)"),
         "one call per turn, so the second is refused: {refused}"
     );
-    let parsed: Value = serde_json::from_str(&result).unwrap_or_default();
+    // Search results are written outside the workspace.
+    let parsed: Value = serde_json::from_str(outside_body(&result)).unwrap_or_default();
     assert_eq!(
         parsed["results"][0]["title"], "VN-Index closes at 1769",
         "{result}"
@@ -317,7 +322,7 @@ async fn each_failure_reaches_the_model_with_its_kind() {
             json!({"queries": ["vn-index", "busy", "never sent"]}),
         )
         .await;
-    let parsed: Value = serde_json::from_str(&batch).unwrap_or_default();
+    let parsed: Value = serde_json::from_str(outside_body(&batch)).unwrap_or_default();
     let searches = parsed["searches"].as_array().cloned().unwrap_or_default();
     assert_eq!(searches.len(), 2, "{batch}");
     assert_eq!(
