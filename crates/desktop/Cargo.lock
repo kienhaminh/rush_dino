@@ -6281,6 +6281,7 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "tokio-tungstenite",
+ "toml 0.8.23",
  "usvg 0.46.0",
  "uuid",
 ]

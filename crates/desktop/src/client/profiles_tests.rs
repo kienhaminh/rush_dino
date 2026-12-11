@@ -59,9 +59,9 @@ fn saved_servers_round_trip_deduplicates_remote_and_reuses_local() {
     assert_eq!(updated.cert_sha256.as_deref(), Some(pin.as_str()));
     assert_eq!(servers.profiles.len(), 1);
 
-    let local = servers.ensure_local();
+    let local = servers.ensure_local_at(None);
     assert_eq!(local.kind, ServerKind::Local);
-    assert_eq!(servers.ensure_local().id, local.id);
+    assert_eq!(servers.ensure_local_at(None).id, local.id);
     assert_eq!(servers.profiles.len(), 2);
 
     save_saved_servers_to(&path, &servers).expect("save servers");
@@ -76,4 +76,20 @@ fn saved_servers_round_trip_deduplicates_remote_and_reuses_local() {
     assert!(loaded.remove(&local.id));
     assert_eq!(loaded.active_profile_id.as_deref(), Some(first.id.as_str()));
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn local_approval_requires_recorded_endpoint_and_same_home() {
+    let legacy = r#"{ "activeProfileId": "local", "profiles": [
+        { "id": "local", "name": "This computer", "kind": "local" }
+    ] }"#;
+    let mut servers: SavedServers = serde_json::from_str(legacy).unwrap();
+    let mut local = servers.active_profile().unwrap().clone();
+    assert!(!servers.local_is_confirmed(&local, Some("home-a")));
+    local.api_url = Some("http://127.0.0.1:28847".into());
+    assert!(!servers.local_is_confirmed(&local, Some("home-a")));
+    servers.local_home_id = Some("home-a".into());
+    assert!(servers.local_is_confirmed(&local, Some("home-a")));
+    assert!(!servers.local_is_confirmed(&local, Some("home-b")));
+    assert!(!servers.local_is_confirmed(&local, None));
 }

@@ -208,6 +208,9 @@ impl ServerConnectView {
         if matches!(self.phase, PairPhase::Starting | PairPhase::Waiting { .. }) {
             return;
         }
+        #[cfg(target_os = "macos")]
+        self.app_state
+            .update(cx, |state, _| state.cancel_local_attempt());
         let raw_code = self.code_input.read(cx).value().to_string();
         let code = if raw_code.trim().is_empty() {
             None
@@ -457,10 +460,25 @@ impl Render for ServerConnectView {
         let state = self.app_state.read(cx);
         let can_close = !matches!(state.server_status, ServerStatus::Unconfigured);
         let padding = crate::theme::page_content_padding(window);
-        let saved_profiles = state.saved_servers.profiles.clone();
+        let saved_profiles: Vec<_> = state
+            .saved_servers
+            .profiles
+            .iter()
+            .filter(|p| !cfg!(target_os = "macos") || p.kind != ServerKind::Local)
+            .cloned()
+            .collect();
         let active_id = state.saved_servers.active_profile_id.clone();
+        #[cfg(target_os = "macos")]
+        let local_available = state.local_discovered.is_some();
+        #[cfg(target_os = "macos")]
+        let local_busy = state.local_connecting
+            || matches!(self.phase, PairPhase::Starting | PairPhase::Waiting { .. });
+        #[cfg(not(target_os = "macos"))]
         let local_available = state.local_binary_available;
+        #[cfg(not(target_os = "macos"))]
+        let local_busy = false;
         let active_from_env = state.active_server.as_ref().is_some_and(|s| s.from_env);
+        let local_error = state.last_error.clone();
 
         #[cfg(feature = "visual-snapshot")]
         let snapshot_waiting = snapshot::current_waiting();
@@ -477,7 +495,13 @@ impl Render for ServerConnectView {
                 &rush,
             )
         });
-        let local_group = render_local_group(self.app_state.clone(), local_available, &rush);
+        let local_group = render_local_group(
+            self.app_state.clone(),
+            local_available,
+            local_busy,
+            local_error.as_deref(),
+            &rush,
+        );
 
         let app_for_esc = self.app_state.clone();
         let app_for_close = self.app_state.clone();
@@ -551,7 +575,7 @@ impl Render for ServerConnectView {
                                     .line_height(px(18.0))
                                     .text_color(rush.text_subtle)
                                     .child(
-                                        "Paste a connect code from your server, or run RushDino locally on this computer.",
+                                        "Paste a connect code from your server, or connect to one running on this computer.",
                                     ),
                             ),
                     )
@@ -1015,8 +1039,17 @@ fn render_saved_group(
 fn render_local_group(
     app_state: Entity<AppState>,
     local_available: bool,
+    local_busy: bool,
+    error: Option<&str>,
     rush: &RushTheme,
 ) -> gpui::Div {
+    #[cfg(target_os = "macos")]
+    let subtitle = if local_available {
+        "A server is running on this computer. Connect to it?"
+    } else {
+        "Install the RushDino CLI and run rushdino start, or use rushdino start --foreground to see logs."
+    };
+    #[cfg(not(target_os = "macos"))]
     let subtitle = if local_available {
         "Run a managed RushDino server directly on this computer."
     } else {
@@ -1052,7 +1085,7 @@ fn render_local_group(
         .child(
             secondary_button("server-use-local")
                 .label("Use local server")
-                .disabled(!local_available)
+                .disabled(!local_available || local_busy)
                 .on_click(move |_, _, cx| {
                     app_state.update(cx, |s, cx| s.use_local_server(cx));
                 }),
@@ -1068,6 +1101,7 @@ fn render_local_group(
                 .child(section_label("This computer", rush)),
         )
         .child(grouped_list([row], rush))
+        .when_some(error, |this, msg| this.child(error_line(msg, rush)))
 }
 
 fn field_row(

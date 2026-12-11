@@ -407,7 +407,7 @@ fn backend_binary_discovery_finds_the_cli_in_the_usual_install_folders() {
 
 /// The launched server's lifeline: the desktop opts it in and holds stdin open, so the
 /// server ends once the desktop's end closes, however the desktop ended.
-#[cfg(unix)]
+#[cfg(all(unix, not(target_os = "macos")))]
 #[test]
 fn launched_server_holds_a_lifeline_the_desktop_keeps_open() {
     use std::time::{Duration, Instant};
@@ -491,6 +491,28 @@ fn conversation_selection_prefers_first_existing_when_desktop_absent() {
 
 #[test]
 fn backend_starts_and_fetches_live_endpoints_with_a_retired_web_section() {
+    // Environment changes stay in this test-only process and never inspect the caller's secret.
+    #[cfg(target_os = "macos")]
+    if std::env::var_os("RUSHDINO_TEST_LOCAL_CHILD").is_none() {
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "backend_starts_and_fetches_live_endpoints_with_a_retired_web_section",
+                "--nocapture",
+            ])
+            .env("RUSHDINO_TEST_LOCAL_CHILD", "1")
+            .env_remove("RUSHDINO_URL")
+            .env_remove("RUSH_DINO_API_SECRET")
+            .env_remove("RUSHDINO_HOME")
+            .env_remove("RUSHDINO_SERVER_BIN")
+            .status()
+            .expect("run isolated local-server test");
+        assert!(
+            status.success(),
+            "isolated local-server test failed: {status}"
+        );
+        return;
+    }
     let manifest_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let server_bin = manifest_dir
         .join("../..")
@@ -516,6 +538,10 @@ fn backend_starts_and_fetches_live_endpoints_with_a_retired_web_section() {
     struct EnvGuard {
         prev_home: Option<std::ffi::OsString>,
         prev_bin: Option<std::ffi::OsString>,
+        #[cfg(target_os = "macos")]
+        prev_url: Option<std::ffi::OsString>,
+        #[cfg(target_os = "macos")]
+        prev_secret: Option<std::ffi::OsString>,
         home: std::path::PathBuf,
     }
     impl Drop for EnvGuard {
@@ -529,6 +555,17 @@ fn backend_starts_and_fetches_live_endpoints_with_a_retired_web_section() {
                     Some(v) => std::env::set_var("RUSHDINO_SERVER_BIN", v),
                     None => std::env::remove_var("RUSHDINO_SERVER_BIN"),
                 }
+                #[cfg(target_os = "macos")]
+                {
+                    match &self.prev_url {
+                        Some(v) => std::env::set_var("RUSHDINO_URL", v),
+                        None => std::env::remove_var("RUSHDINO_URL"),
+                    }
+                    match &self.prev_secret {
+                        Some(v) => std::env::set_var("RUSH_DINO_API_SECRET", v),
+                        None => std::env::remove_var("RUSH_DINO_API_SECRET"),
+                    }
+                }
             }
             let _ = fs::remove_dir_all(&self.home);
         }
@@ -537,19 +574,59 @@ fn backend_starts_and_fetches_live_endpoints_with_a_retired_web_section() {
     let _guard = EnvGuard {
         prev_home: std::env::var_os("RUSHDINO_HOME"),
         prev_bin: std::env::var_os("RUSHDINO_SERVER_BIN"),
+        #[cfg(target_os = "macos")]
+        prev_url: std::env::var_os("RUSHDINO_URL"),
+        #[cfg(target_os = "macos")]
+        prev_secret: std::env::var_os("RUSH_DINO_API_SECRET"),
         home: home.clone(),
     };
     unsafe {
         std::env::set_var("RUSHDINO_HOME", &home);
         std::env::set_var("RUSHDINO_SERVER_BIN", &server_bin);
+        #[cfg(target_os = "macos")]
+        {
+            std::env::remove_var("RUSHDINO_URL");
+            std::env::remove_var("RUSH_DINO_API_SECRET");
+        }
     }
+
+    #[cfg(target_os = "macos")]
+    struct LocalServerFixture(std::process::Child);
+    #[cfg(target_os = "macos")]
+    impl Drop for LocalServerFixture {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+    #[cfg(target_os = "macos")]
+    let mut fixture = {
+        let api_port = BackendProcess::free_port().unwrap();
+        fs::write(home.join("config.toml"), format!("host = \"127.0.0.1\"\nport = {api_port}\n[web]\nenabled = true\nhost = \"127.0.0.1\"\nport = {occupied_port}\n")).unwrap();
+        let child = std::process::Command::new(&server_bin)
+            .args(["start", "--foreground"])
+            .env("RUSHDINO_HOME", &home)
+            .env_remove("RUSHDINO_HOST")
+            .env_remove("RUSHDINO_PORT")
+            .env_remove("RUSHDINO_URL")
+            .env_remove("RUSH_DINO_API_SECRET")
+            .env_remove("RUSHDINO_PARENT_LIFELINE")
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .expect("start disposable foreground CLI");
+        LocalServerFixture(child)
+    };
 
     let rt = tokio::runtime::Runtime::new().unwrap();
     rt.block_on(async {
+        #[cfg(not(target_os = "macos"))]
+        let (mut backend, health) = {
         // `BackendProcess::free_port` releases its port before the server binds it, so on a busy
         // machine another process can take it in between; only that bind failure is retried.
         let mut attempts = 0;
-        let (mut backend, health) = loop {
+        loop {
             attempts += 1;
             // Exercise the app-owned fallback directly: this test must never install a native
             // service on the host running the test suite.
@@ -564,6 +641,25 @@ fn backend_starts_and_fetches_live_endpoints_with_a_retired_web_section() {
                     "managed backend should start with an old [web] section on a busy port: {err:#}"
                 ),
             }
+        }
+        };
+        #[cfg(target_os = "macos")]
+        let (mut backend, health) = {
+            let mut found = None;
+            for _ in 0..200 {
+                if let Some(url) = BackendProcess::discover_local().await {
+                    found = Some(url);
+                    break;
+                }
+                if let Some(status) = fixture.0.try_wait().unwrap() {
+                    panic!("disposable foreground CLI exited before discovery: {status}");
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            }
+            let url = found.expect("disposable foreground CLI did not become discoverable");
+            let home_id = BackendProcess::local_identity().expect("local home identity");
+            BackendProcess::connect_existing_local(&url, &home_id).await
+                .expect("connect to disposable foreground CLI")
         };
         assert_eq!(health.status, "ok");
 
@@ -636,6 +732,12 @@ fn backend_starts_and_fetches_live_endpoints_with_a_retired_web_section() {
         }
 
         backend.stop();
+        #[cfg(target_os = "macos")]
+        {
+            assert!(fixture.0.try_wait().unwrap().is_none(), "stopping the desktop backend stopped the independent CLI");
+            drop(backend);
+            assert!(fixture.0.try_wait().unwrap().is_none(), "dropping the desktop backend stopped the independent CLI");
+        }
     });
     drop(occupied_web);
 }

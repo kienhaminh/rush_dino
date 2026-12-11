@@ -412,7 +412,9 @@ run_release() {
     update_desktop_version "$repo_root" "$next_version"
   fi
 
-  cargo build --manifest-path "$cargo_toml" --release -p rushdino-cli
+  if [[ "$BUMP_MODE" != "none" ]]; then
+    cargo update --manifest-path "$cargo_toml" --workspace --offline
+  fi
 
   if [[ "$BUMP_MODE" != "none" ]]; then
     local add_paths=(Cargo.toml Cargo.lock)

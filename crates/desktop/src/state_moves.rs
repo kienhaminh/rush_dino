@@ -7,6 +7,7 @@ use gpui::Context;
 
 use super::AppState;
 use crate::client::keychain::SECRET_STORE_LABEL;
+#[cfg(not(target_os = "macos"))]
 use crate::client::profiles::is_loopback_url;
 use crate::client::{ApiClient, BackendProcess, Credential, ServerKind};
 
@@ -36,7 +37,11 @@ pub enum TransferEndpoint {
         secret_hex: String,
     },
     /// This computer's server, started for the move and stopped after it.
+    #[cfg(not(target_os = "macos"))]
     StartLocal,
+    /// Connect to an already running local server on macOS.
+    #[cfg(target_os = "macos")]
+    ExistingLocal(String, String),
 }
 
 /// A server opened for a move, with the local server started for it, if any.
@@ -71,6 +76,20 @@ impl TransferEndpoint {
                 api: Arc::new(ApiClient::new(base_url, &secret_hex).map_err(|e| e.message)?),
                 started: None,
             }),
+            #[cfg(target_os = "macos")]
+            Self::ExistingLocal(expected, home_id) => {
+                let (process, _) = BackendProcess::connect_existing_local(&expected, &home_id)
+                    .await
+                    .map_err(|err| format!("Could not connect to this computer’s server: {err}"))?;
+                Ok(OpenedServer {
+                    api: Arc::new(ApiClient::with_credential(
+                        process.base_url.clone(),
+                        process.credential.clone(),
+                    )),
+                    started: None,
+                })
+            }
+            #[cfg(not(target_os = "macos"))]
             Self::StartLocal => {
                 let (process, _) = BackendProcess::start()
                     .await
@@ -112,6 +131,12 @@ impl AppState {
                 profile_id: Some(profile.id.clone()),
             })
             .collect();
+        #[cfg(target_os = "macos")]
+        let local_runs = self
+            .active_server
+            .as_ref()
+            .is_some_and(|server| server.kind == ServerKind::Local);
+        #[cfg(not(target_os = "macos"))]
         let local_runs = self.local_binary_available
             || self
                 .active_server
@@ -157,6 +182,22 @@ impl AppState {
         }
         match server.kind {
             ServerKind::Local => {
+                #[cfg(target_os = "macos")]
+                {
+                    let expected = server
+                        .profile_id
+                        .as_deref()
+                        .and_then(|id| self.saved_servers.profiles.iter().find(|p| p.id == id))
+                        .and_then(|p| p.api_url.clone())
+                        .ok_or_else(|| {
+                            "Connect to this computer’s running server first.".to_owned()
+                        })?;
+                    let home_id = self.saved_servers.local_home_id.clone().ok_or_else(|| {
+                        "Connect to this computer’s running server first.".to_owned()
+                    })?;
+                    Ok(TransferEndpoint::ExistingLocal(expected, home_id))
+                }
+                #[cfg(not(target_os = "macos"))]
                 if let Some((base_url, secret_hex)) =
                     BackendProcess::env_override().filter(|(url, _)| is_loopback_url(url))
                 {

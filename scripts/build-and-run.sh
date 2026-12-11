@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Build the GPUI desktop app (crates/desktop/), bundle the rushdino server into
-# dist/RushDino.app, and (in `run` mode) open it.
+# Build the GPUI desktop app (crates/desktop/) into dist/RushDino.app
+# and (in `run` mode) open it.
 # `release` builds an optimized, ad-hoc signed local app; signing for distribution
 # is explicit through scripts/sign-and-notarize.sh. Live development with reloads is
 # scripts/dev-server-desktop.sh.
@@ -42,7 +42,7 @@ APP_VERSION="${RUSHDINO_APP_VERSION:-$(
 )}"
 APP_BUILD_NUMBER="${RUSHDINO_BUILD_NUMBER:-1}"
 
-# Stop (run) or refuse to replace (build/release) this exact bundle and its bundled server only.
+# Stop or refuse to replace this exact app, including a child still running from a legacy bundle.
 python3 - "$APP_BUNDLE" "$EXECUTABLE" "$STOP_APP" <<'PY'
 import os
 import signal
@@ -103,29 +103,17 @@ cargo_build() {
   fi
 }
 
-# 1. Rust server.
-cd "$ROOT_DIR"
-SERVER_TARGET="$(target_dir "$ROOT_DIR/Cargo.toml")"
-SERVER_BINARY="$SERVER_TARGET/$BUILD_CONFIGURATION/rushdino"
-cargo_build -p rushdino-cli
-
-# 2. Desktop app (its own workspace and toolchain; Cargo runs from inside it).
+# Build the desktop app (its own workspace and toolchain).
 cd "$DESKTOP_DIR"
 DESKTOP_TARGET="$(target_dir "$DESKTOP_DIR/Cargo.toml")"
-# A shared Cargo target puts `rushdino` and `RushDino` at the same path on a typical Mac.
-if [[ "$DESKTOP_TARGET" == "$SERVER_TARGET" || "$DESKTOP_TARGET" -ef "$SERVER_TARGET" ]]; then
-  DESKTOP_TARGET="$SERVER_TARGET/rushdino-desktop"
-  export CARGO_TARGET_DIR="$DESKTOP_TARGET"
-fi
 DESKTOP_BINARY="$DESKTOP_TARGET/$BUILD_CONFIGURATION/$DESKTOP_BINARY_NAME"
 cargo_build
 cd "$ROOT_DIR"
 
-# 3. Assemble the .app bundle.
+# Assemble the .app bundle.
 rm -rf "$APP_BUNDLE"
 mkdir -p "$APP_MACOS" "$APP_RESOURCES"
 cp "$DESKTOP_BINARY" "$APP_BINARY"
-cp "$SERVER_BINARY" "$APP_RESOURCES/rushdino"
 cp "$BUNDLE_DIR/Info.plist" "$APP_CONTENTS/Info.plist"
 
 APP_ICON_PNG="$BUNDLE_DIR/AppIcon.png"
@@ -145,8 +133,7 @@ cp "$CACHED_ICNS" "$APP_RESOURCES/AppIcon.icns"
 
 /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $APP_VERSION" "$APP_CONTENTS/Info.plist"
 /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $APP_BUILD_NUMBER" "$APP_CONTENTS/Info.plist"
-chmod +x "$APP_BINARY" "$APP_RESOURCES/rushdino"
-codesign --force --sign - "$APP_RESOURCES/rushdino" >/dev/null
+chmod +x "$APP_BINARY"
 codesign --force --sign - --entitlements "$BUNDLE_DIR/RushDino.entitlements" "$APP_BINARY" >/dev/null
 codesign --force --sign - --entitlements "$BUNDLE_DIR/RushDino.entitlements" "$APP_BUNDLE" >/dev/null
 

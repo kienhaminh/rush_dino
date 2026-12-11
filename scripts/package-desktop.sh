@@ -5,10 +5,8 @@ usage() {
   cat <<'EOF'
 Usage: scripts/package-desktop.sh --target <triple> --binary <path> --output-dir <dir> [--server-binary <path>] [--version <semver>] [--dmg] [--skip-codesign]
 
-Packages RushDino Desktop. With --server-binary, the app carries the rushdino server so it can
-run a local server on a computer with nothing else installed: inside RushDino.app at
-Contents/Resources/rushdino on macOS, beside RushDino in the Linux archive. Windows ships the
-desktop as one executable, so it takes no server binary.
+Packages RushDino Desktop. Linux may include the server beside the app via
+--server-binary. macOS and Windows packages contain only the desktop client.
 
 With --dmg, a macOS target also gets a drag-to-Applications disk image of the same app
 (rushdino-desktop-macos-<arch>.dmg, made by scripts/make-dmg.sh; needs macOS).
@@ -80,7 +78,7 @@ done
 [[ -f "$BINARY" ]] || die "Binary not found: $BINARY"
 if [[ -n "$SERVER_BINARY" ]]; then
   [[ -f "$SERVER_BINARY" ]] || die "Server binary not found: $SERVER_BINARY"
-  [[ "$TARGET" != *windows* ]] || die "--server-binary is not supported for $TARGET"
+  [[ "$TARGET" != *windows* && "$TARGET" != *apple-darwin ]] || die "--server-binary is not supported for $TARGET"
 fi
 if [[ "$DMG" -eq 1 ]]; then
   [[ "$TARGET" == *apple-darwin ]] || die "--dmg is only for macOS targets, not $TARGET"
@@ -150,10 +148,6 @@ case "$TARGET" in
     chmod +x "$APP_BINARY"
     cp "$ASSETS_DIR/AppIcon.icns" "$APP_RESOURCES/AppIcon.icns"
     cp "$ASSETS_DIR/Info.plist" "$APP_CONTENTS/Info.plist"
-    if [[ -n "$SERVER_BINARY" ]]; then
-      cp "$SERVER_BINARY" "$APP_RESOURCES/rushdino"
-      chmod +x "$APP_RESOURCES/rushdino"
-    fi
 
     python3 - "$APP_CONTENTS/Info.plist" "$VERSION" <<'PY'
 import plistlib, sys
@@ -169,10 +163,6 @@ PY
 
     if [[ "$SKIP_CODESIGN" -eq 0 ]]; then
       command -v codesign >/dev/null 2>&1 || die "codesign is required unless --skip-codesign is passed"
-      # Nested code is signed before the bundle that seals it.
-      if [[ -n "$SERVER_BINARY" ]]; then
-        codesign --force --sign - "$APP_RESOURCES/rushdino" >/dev/null
-      fi
       codesign --force --sign - --entitlements "$ASSETS_DIR/RushDino.entitlements" "$APP_BINARY" >/dev/null
       codesign --force --sign - --entitlements "$ASSETS_DIR/RushDino.entitlements" "$APP_BUNDLE" >/dev/null
     fi

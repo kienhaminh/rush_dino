@@ -187,6 +187,14 @@ pub struct AppState {
     delivery_timer_pending: bool,
     delivery_requested: bool,
     pub local_binary_available: bool,
+    #[cfg(target_os = "macos")]
+    pub local_discovered: Option<String>,
+    #[cfg(target_os = "macos")]
+    local_poll_active: bool,
+    #[cfg(target_os = "macos")]
+    local_poll_revision: u64,
+    #[cfg(target_os = "macos")]
+    pub local_connecting: bool,
     pub show_server_connect: bool,
     /// The operator picked a saved server in this run (pairing, Switch server), so a
     /// `RUSHDINO_URL` the app was started with no longer decides where it connects.
@@ -541,7 +549,10 @@ impl AppState {
         }
         state.saved_servers = load_saved_servers();
         state.saved_servers.remember_pins();
-        state.local_binary_available = BackendProcess::resolve_server_binary().is_ok();
+        #[cfg(not(target_os = "macos"))]
+        {
+            state.local_binary_available = BackendProcess::resolve_server_binary().is_ok();
+        }
         state.boot(cx);
         match crate::client::composer_drafts::ComposerDraftStore::default().open_session() {
             Ok(session) => state.composer_session = Some(session),
@@ -597,6 +608,14 @@ impl AppState {
             delivery_timer_pending: false,
             delivery_requested: false,
             local_binary_available: false,
+            #[cfg(target_os = "macos")]
+            local_discovered: None,
+            #[cfg(target_os = "macos")]
+            local_poll_active: false,
+            #[cfg(target_os = "macos")]
+            local_poll_revision: 0,
+            #[cfg(target_os = "macos")]
+            local_connecting: false,
             show_server_connect: false,
             env_server_released: false,
             secret_store: default_secret_store(),
@@ -693,10 +712,12 @@ impl AppState {
                 /// The saved profile, which may still hold the operator secret to move off.
                 profile_id: Option<String>,
             },
-            Local,
+            Local(Option<String>, Option<String>),
         }
 
-        let env_server = BackendProcess::env_override().filter(|_| !self.env_server_released);
+        let env_server = BackendProcess::env_override().filter(|(url, _)| {
+            !self.env_server_released && (!cfg!(target_os = "macos") || !is_loopback_url(url))
+        });
         let target = if let Some((base_url, secret_hex)) = env_server {
             let is_local = is_loopback_url(&base_url);
             self.active_server = Some(ActiveServerInfo {
@@ -736,7 +757,22 @@ impl AppState {
                 from_env: false,
             });
             match profile.kind {
-                ServerKind::Local => BootTarget::Local,
+                ServerKind::Local => {
+                    #[cfg(target_os = "macos")]
+                    if !self.saved_servers.local_is_confirmed(
+                        &profile,
+                        BackendProcess::local_identity().ok().as_deref(),
+                    ) {
+                        self.active_server = None;
+                        self.server_status = ServerStatus::Unconfigured;
+                        self.poll_local_server(cx);
+                        return;
+                    }
+                    BootTarget::Local(
+                        profile.api_url.clone(),
+                        self.saved_servers.local_home_id.clone(),
+                    )
+                }
                 ServerKind::Remote => {
                     let Some(api_url) = profile.api_url.clone() else {
                         let msg = "Saved server profile has no address. Pair this server again."
@@ -785,44 +821,18 @@ impl AppState {
             self.health = None;
             self.server_status = ServerStatus::Unconfigured;
             self.last_error = None;
+            #[cfg(target_os = "macos")]
+            self.poll_local_server(cx);
             return;
         };
 
-        if self.server_identity() != previous_server {
-            self.attachments_queued = false;
-            self.attachments_revision = self.attachments_revision.wrapping_add(1);
-        }
+        self.prepare_server_drafts(previous_server, cx);
         self.server_status = ServerStatus::Starting;
         self.last_error = None;
-        if let Some(identity) = self.server_identity() {
-            let revision = self.attachments_revision;
-            let server = serde_json::to_string(&identity).expect("server identity serializes");
-            self.spawn_tokio(
-                cx,
-                async move {
-                    tokio::task::spawn_blocking(move || {
-                        crate::client::source_drafts::DraftStore::default()
-                            .scan()
-                            .map(|(records, _)| {
-                                records.iter().any(|record| record.server == server)
-                            })
-                            .unwrap_or(false)
-                    })
-                    .await
-                    .unwrap_or(false)
-                },
-                move |state, queued, _| {
-                    if queued
-                        && state.attachments_revision == revision
-                        && state.server_identity().as_ref() == Some(&identity)
-                    {
-                        state.attachments_queued = true;
-                    }
-                },
-            );
-        }
         let generation = self.connection_generation;
         let secret_store = Arc::clone(&self.secret_store);
+        #[cfg(target_os = "macos")]
+        let restoring_local = matches!(&target, BootTarget::Local(..));
 
         self.spawn_tokio(
             cx,
@@ -855,7 +865,12 @@ impl AppState {
                         }
                         (process, health)
                     }
-                    BootTarget::Local => BackendProcess::start().await?,
+                    BootTarget::Local(expected, home_id) => {
+                        #[cfg(target_os = "macos")]
+                        { BackendProcess::connect_existing_local(expected.as_deref().expect("confirmed local endpoint"), home_id.as_deref().expect("confirmed local home")).await? }
+                        #[cfg(not(target_os = "macos"))]
+                        { let _ = (expected, home_id); BackendProcess::start().await? }
+                    },
                 };
                 let api = Arc::new(ApiClient::with_credential(
                     process.base_url.clone(),
@@ -868,23 +883,19 @@ impl AppState {
                 stale if state.connection_generation != generation => {
                     state.runtime.spawn_blocking(move || drop(stale));
                 }
-                Ok((process, api, health)) => {
-                    if let Some(old) = state.backend.replace(process) {
-                        state.runtime.spawn_blocking(move || drop(old));
-                    }
-                    state.connection_generation = state.connection_generation.wrapping_add(1);
-                    state.api = Some(api);
-                    state.health = Some(health.clone());
-                    state.server_status = ServerStatus::Ready(health);
-                    state.last_error = None;
-                    state.refresh_all(cx);
-                    state.start_feed(cx);
-                    state.deliver_attachment_drafts(cx);
-                    state.start_inspector_refresh(cx);
-                    state.start_board_refresh(cx);
-                }
+                Ok((process, api, health)) => state.activate_server(process, api, health, cx),
                 Err(err) => {
                     let msg = err.to_string();
+                    #[cfg(target_os = "macos")]
+                    if restoring_local {
+                        // The CLI may have stopped or moved ports since this profile was approved.
+                        state.reset_server_session_state();
+                        state.active_server = None;
+                        state.server_status = ServerStatus::Unconfigured;
+                        state.last_error = Some(msg);
+                        state.open_server_connect(cx);
+                        return;
+                    }
                     state.server_status = ServerStatus::Error(msg.clone());
                     state.last_error = Some(msg);
                     let server = state.server_identity();
@@ -901,6 +912,110 @@ impl AppState {
         );
     }
 
+    fn prepare_server_drafts(
+        &mut self,
+        previous_server: Option<ServerIdentity>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.server_identity() != previous_server {
+            self.attachments_queued = false;
+            self.attachments_revision = self.attachments_revision.wrapping_add(1);
+        }
+        if let Some(identity) = self.server_identity() {
+            let revision = self.attachments_revision;
+            let server = serde_json::to_string(&identity).expect("server identity serializes");
+            self.spawn_tokio(
+                cx,
+                async move {
+                    tokio::task::spawn_blocking(move || {
+                        crate::client::source_drafts::DraftStore::default()
+                            .scan()
+                            .map(|(records, _)| {
+                                records.iter().any(|record| record.server == server)
+                            })
+                            .unwrap_or(false)
+                    })
+                    .await
+                    .unwrap_or(false)
+                },
+                move |state, queued, _| {
+                    if queued
+                        && state.attachments_revision == revision
+                        && state.server_identity().as_ref() == Some(&identity)
+                    {
+                        state.attachments_queued = true;
+                    }
+                },
+            );
+        }
+    }
+
+    fn activate_server(
+        &mut self,
+        process: BackendProcess,
+        api: Arc<ApiClient>,
+        health: HealthResponse,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(old) = self.backend.replace(process) {
+            self.runtime.spawn_blocking(move || drop(old));
+        }
+        self.connection_generation = self.connection_generation.wrapping_add(1);
+        self.api = Some(api);
+        self.health = Some(health.clone());
+        self.server_status = ServerStatus::Ready(health);
+        self.last_error = None;
+        self.refresh_all(cx);
+        self.start_feed(cx);
+        self.deliver_attachment_drafts(cx);
+        self.start_inspector_refresh(cx);
+        self.start_board_refresh(cx);
+    }
+
+    #[cfg(target_os = "macos")]
+    fn connection_chooser_visible(&self) -> bool {
+        self.show_server_connect
+            || (matches!(self.server_status, ServerStatus::Unconfigured)
+                && self.active_section != NavSection::Settings)
+    }
+
+    #[cfg(target_os = "macos")]
+    fn poll_local_server(&mut self, cx: &mut Context<Self>) {
+        if self.local_poll_active {
+            return;
+        }
+        self.local_poll_active = true;
+        let generation = self.connection_generation;
+        let revision = self.local_poll_revision;
+        self.spawn_tokio(
+            cx,
+            async { BackendProcess::discover_local().await },
+            move |state, found, cx| {
+                if !state.connection_chooser_visible() {
+                    state.local_poll_active = false;
+                    return;
+                }
+                if state.connection_generation == generation
+                    && state.local_poll_revision == revision
+                {
+                    state.local_discovered = found;
+                }
+                cx.spawn(async move |this, cx| {
+                    cx.background_executor()
+                        .timer(std::time::Duration::from_secs(5))
+                        .await;
+                    let _ = this.update(cx, |state, cx| {
+                        state.local_poll_active = false;
+                        if state.connection_chooser_visible() {
+                            state.poll_local_server(cx);
+                        }
+                    });
+                })
+                .detach();
+            },
+        );
+    }
+
     pub fn retry_connect(&mut self, cx: &mut Context<Self>) {
         self.stop_feed();
         self.boot(cx);
@@ -908,29 +1023,117 @@ impl AppState {
     }
 
     pub fn open_server_connect(&mut self, cx: &mut Context<Self>) {
-        self.local_binary_available = BackendProcess::resolve_server_binary().is_ok();
+        #[cfg(not(target_os = "macos"))]
+        {
+            self.local_binary_available = BackendProcess::resolve_server_binary().is_ok();
+        }
         self.show_server_connect = true;
+        #[cfg(target_os = "macos")]
+        {
+            self.local_discovered = None;
+            self.local_poll_revision = self.local_poll_revision.wrapping_add(1);
+            self.poll_local_server(cx);
+        }
         cx.notify();
     }
 
     pub fn close_server_connect(&mut self, cx: &mut Context<Self>) {
         if !matches!(self.server_status, ServerStatus::Unconfigured) && self.show_server_connect {
             self.show_server_connect = false;
+            #[cfg(target_os = "macos")]
+            self.cancel_local_attempt();
             cx.notify();
         }
     }
 
+    #[cfg(target_os = "macos")]
+    pub fn cancel_local_attempt(&mut self) {
+        self.local_poll_revision = self.local_poll_revision.wrapping_add(1);
+    }
+
     pub fn use_local_server(&mut self, cx: &mut Context<Self>) {
-        self.reset_server_session_state();
-        // A desktop started against a dev server goes back to it.
-        self.env_server_released = false;
-        self.saved_servers.ensure_local();
-        if let Err(err) = save_saved_servers(&self.saved_servers) {
-            self.last_error = Some(format!("Failed to save server profile: {err}"));
+        #[cfg(target_os = "macos")]
+        {
+            let Some(local_url) = self.local_discovered.clone() else {
+                return;
+            };
+            if self.local_connecting {
+                return;
+            }
+            let home_id = match BackendProcess::local_identity() {
+                Ok(id) => id,
+                Err(err) => {
+                    self.last_error = Some(err.to_string());
+                    cx.notify();
+                    return;
+                }
+            };
+            self.local_connecting = true;
+            self.last_error = None;
+            let generation = self.connection_generation;
+            let revision = self.local_poll_revision;
+            let expected = local_url.clone();
+            let expected_home = home_id.clone();
+            self.spawn_tokio(
+                cx,
+                async move {
+                    let (process, health) =
+                        BackendProcess::connect_existing_local(&expected, &expected_home).await?;
+                    let api = Arc::new(ApiClient::with_credential(
+                        process.base_url.clone(),
+                        process.credential.clone(),
+                    ));
+                    Ok::<_, anyhow::Error>((process, api, health))
+                },
+                move |state, result, cx| {
+                    state.local_connecting = false;
+                    if !state.connection_chooser_visible()
+                        || state.connection_generation != generation
+                        || state.local_poll_revision != revision
+                    {
+                        return;
+                    }
+                    match result {
+                        Ok((process, api, health)) => {
+                            let previous = state.server_identity();
+                            state.reset_server_session_state();
+                            state.env_server_released = true;
+                            let profile =
+                                state.saved_servers.ensure_local_at(Some(local_url.clone()));
+                            state.saved_servers.local_home_id = Some(home_id);
+                            state.active_server = Some(ActiveServerInfo {
+                                profile_id: Some(profile.id),
+                                name: profile.name,
+                                kind: ServerKind::Local,
+                                api_url: Some(local_url),
+                                from_env: false,
+                            });
+                            state.show_server_connect = false;
+                            state.prepare_server_drafts(previous, cx);
+                            state.activate_server(process, api, health, cx);
+                            if let Err(err) = save_saved_servers(&state.saved_servers) {
+                                state.last_error =
+                                    Some(format!("Failed to save server profile: {err}"));
+                            }
+                        }
+                        Err(err) => state.last_error = Some(err.to_string()),
+                    }
+                },
+            );
+            cx.notify();
         }
-        self.show_server_connect = false;
-        self.boot(cx);
-        cx.notify();
+        #[cfg(not(target_os = "macos"))]
+        {
+            self.reset_server_session_state();
+            self.env_server_released = false;
+            self.saved_servers.ensure_local_at(None);
+            if let Err(err) = save_saved_servers(&self.saved_servers) {
+                self.last_error = Some(format!("Failed to save server profile: {err}"));
+            }
+            self.show_server_connect = false;
+            self.boot(cx);
+            cx.notify();
+        }
     }
 
     pub fn select_server_profile(&mut self, profile_id: String, cx: &mut Context<Self>) {
@@ -943,10 +1146,31 @@ impl AppState {
         else {
             return;
         };
+        #[cfg(target_os = "macos")]
+        if kind == ServerKind::Local {
+            let confirmed_url = self
+                .saved_servers
+                .profiles
+                .iter()
+                .find(|p| p.id == profile_id)
+                .filter(|profile| {
+                    self.saved_servers.local_is_confirmed(
+                        profile,
+                        BackendProcess::local_identity().ok().as_deref(),
+                    )
+                })
+                .and_then(|profile| profile.api_url.clone());
+            self.open_server_connect(cx);
+            if let Some(url) = confirmed_url {
+                self.local_discovered = Some(url);
+                self.use_local_server(cx);
+            }
+            return;
+        }
         self.reset_server_session_state();
         // Picking a remote server leaves a dev `RUSHDINO_URL` behind; picking Local goes back to
         // it rather than starting a second server on the same home.
-        self.env_server_released = kind == ServerKind::Remote;
+        self.env_server_released = cfg!(target_os = "macos") || kind == ServerKind::Remote;
         self.saved_servers.active_profile_id = Some(profile_id);
         if let Err(err) = save_saved_servers(&self.saved_servers) {
             self.last_error = Some(format!("Failed to save server profile: {err}"));
@@ -1095,6 +1319,8 @@ impl AppState {
 
     pub fn navigate(&mut self, section: NavSection, cx: &mut Context<Self>) {
         if self.active_section != section {
+            #[cfg(target_os = "macos")]
+            self.cancel_local_attempt();
             // The drawer belongs to the visit: leaving the Board closes it.
             if self.active_section == NavSection::Board {
                 self.board_task_id = None;
@@ -1104,6 +1330,12 @@ impl AppState {
                 self.spaces.action_error = None;
             }
             self.active_section = section;
+            #[cfg(target_os = "macos")]
+            if section != NavSection::Settings
+                && matches!(self.server_status, ServerStatus::Unconfigured)
+            {
+                self.poll_local_server(cx);
+            }
             self.persist_dev_state();
             self.refresh_for_section(section, cx);
             cx.notify();

@@ -1975,6 +1975,7 @@ fn setup_server_connect(state: &mut AppState) {
     state.server_status = ServerStatus::Unconfigured;
     state.local_binary_available = true;
     state.saved_servers = SavedServers {
+        local_home_id: None,
         active_profile_id: None,
         profiles: vec![
             ServerProfile {
@@ -2237,6 +2238,7 @@ fn move_servers(state: &mut AppState) -> Vec<TransferServer> {
     setup_settings_general(state);
     state.local_binary_available = true;
     state.saved_servers = SavedServers {
+        local_home_id: None,
         active_profile_id: Some("local".to_owned()),
         profiles: vec![
             ServerProfile {

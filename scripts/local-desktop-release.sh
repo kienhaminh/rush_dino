@@ -60,15 +60,16 @@ PY
 assets=("$artifact" "$artifact.sha256")
 if [[ $target == *apple-darwin ]]; then assets+=("${artifact%.zip}.dmg" "${artifact%.zip}.dmg.sha256"); fi
 if [[ ! -d "$cache/dist" ]]; then
-  # Distinct target directories are required on case-insensitive filesystems:
-  # the binaries are named RushDino and rushdino.
-  (cd "$source_dir" && unset CARGO_BUILD_TARGET && CARGO_TARGET_DIR="$server_target" cargo build --locked --release -p rushdino-cli)
+  # Linux packages retain the server alongside the desktop executable.
+  if [[ $target == *linux* ]]; then
+    (cd "$source_dir" && unset CARGO_BUILD_TARGET && CARGO_TARGET_DIR="$server_target" cargo build --locked --release -p rushdino-cli)
+  fi
   (cd "$source_dir/crates/desktop" && unset CARGO_BUILD_TARGET && CARGO_TARGET_DIR="$desktop_target" cargo build --locked --release)
   if [[ $source_dir == "$root" ]]; then
     [[ $(git rev-parse 'HEAD^{tree}') == "$(git rev-parse "$commit^{tree}")" && -z $(git status --porcelain --untracked-files=normal) ]] || die 'Checkout changed during build'
   fi
   suffix=''; [[ $target == *windows* ]] && suffix=.exe
-  server_args=(); [[ $target == *windows* ]] || server_args=(--server-binary "$server_target/release/rushdino$suffix")
+  server_args=(); [[ $target != *linux* ]] || server_args=(--server-binary "$server_target/release/rushdino$suffix")
   dmg_args=(); [[ $target == *apple-darwin ]] && dmg_args=(--dmg)
   mkdir "$cache/.stage-$$"
   "$source_dir/scripts/package-desktop.sh" --target "$target" --binary "$desktop_target/release/RushDino$suffix" ${server_args[@]+"${server_args[@]}"} ${dmg_args[@]+"${dmg_args[@]}"} --version "$version" --output-dir "$cache/.stage-$$"
@@ -90,9 +91,8 @@ if [[ $target == *apple-darwin ]]; then
   mkdir "$tmp/unzip"
   ditto -x -k "$cache/dist/$artifact" "$tmp/unzip"
   arch=${target%%-*}; [[ $arch == aarch64 ]] && arch=arm64
-  lipo -verify_arch "$arch" "$tmp/unzip/RushDino.app/Contents/Resources/rushdino"
+  [[ ! -e "$tmp/unzip/RushDino.app/Contents/Resources/rushdino" ]] || die "Cached macOS app includes a server; remove $cache/dist to rebuild"
   lipo -verify_arch "$arch" "$tmp/unzip/RushDino.app/Contents/MacOS/RushDino"
-  codesign --verify --strict "$tmp/unzip/RushDino.app/Contents/Resources/rushdino"
   codesign --verify --strict "$tmp/unzip/RushDino.app/Contents/MacOS/RushDino"
   codesign --verify --strict "$tmp/unzip/RushDino.app"
   hdiutil verify "$cache/dist/${artifact%.zip}.dmg" >/dev/null

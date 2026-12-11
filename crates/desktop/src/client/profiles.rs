@@ -33,6 +33,9 @@ pub struct ServerProfile {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SavedServers {
+    /// Non-secret identity of the local data directory approved for this profile.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub local_home_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub active_profile_id: Option<String>,
     #[serde(default)]
@@ -43,6 +46,14 @@ impl SavedServers {
     pub fn active_profile(&self) -> Option<&ServerProfile> {
         let id = self.active_profile_id.as_deref()?;
         self.profiles.iter().find(|p| p.id == id)
+    }
+
+    /// A previous local approval applies only to its recorded endpoint and data directory.
+    pub fn local_is_confirmed(&self, profile: &ServerProfile, current_home: Option<&str>) -> bool {
+        profile.kind == ServerKind::Local
+            && profile.api_url.is_some()
+            && current_home.is_some()
+            && self.local_home_id.as_deref() == current_home
     }
 
     /// Holds every saved remote address to the certificate pin it was saved with.
@@ -94,7 +105,7 @@ impl SavedServers {
         profile
     }
 
-    pub fn ensure_local(&mut self) -> ServerProfile {
+    pub fn ensure_local_at(&mut self, api_url: Option<String>) -> ServerProfile {
         let now = chrono::Utc::now().to_rfc3339();
         if let Some(existing) = self
             .profiles
@@ -102,6 +113,9 @@ impl SavedServers {
             .find(|p| p.kind == ServerKind::Local)
         {
             existing.last_connected_at = Some(now);
+            if api_url.is_some() {
+                existing.api_url = api_url;
+            }
             let out = existing.clone();
             self.active_profile_id = Some(out.id.clone());
             return out;
@@ -111,7 +125,7 @@ impl SavedServers {
             id: "local".to_owned(),
             name: "This computer".to_owned(),
             kind: ServerKind::Local,
-            api_url: None,
+            api_url,
             last_connected_at: Some(now),
             cert_sha256: None,
         };

@@ -190,22 +190,21 @@ class DesktopBundleTests(unittest.TestCase):
                 self.assertEqual(json.loads(self.state.read_text()), before)
                 self.assertTrue((self.other / "keep.txt").exists())
                 self.assertEqual((self.app / "Contents/MacOS/RushDino").read_text(), "stub desktop")
-                self.assertEqual((self.app / "Contents/Resources/rushdino").read_text(), "stub server")
+                self.assertFalse((self.app / "Contents/Resources/rushdino").exists())
                 calls = self.calls()
                 release = ["--release"] if mode == "release" else []
-                self.assertIn(["cargo", "build", *release, "-p", "rushdino-cli"], calls)
+                self.assertFalse(any("rushdino-cli" in call for call in calls))
                 self.assertIn(["cargo", "build", *release], calls)
                 self.assertFalse(any(call[0] in ("xcrun", "ditto", "spctl", "signal", "open") for call in calls))
                 signatures = [call for call in calls if call[0] == "codesign"]
                 self.assertTrue(signatures)
                 self.assertTrue(all(call[call.index("--sign") + 1] == "-" for call in signatures))
 
-    def test_shared_cargo_target_keeps_both_release_binaries(self):
+    def test_shared_cargo_target_builds_client_only(self):
         self.env["CARGO_TARGET_DIR"] = str(self.target)
         result = self.run_script("release")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertEqual((self.target / "release/rushdino").read_text(), "stub server")
-        self.assertEqual((self.app / "Contents/Resources/rushdino").read_text(), "stub server")
+        self.assertFalse((self.app / "Contents/Resources/rushdino").exists())
         self.assertEqual((self.app / "Contents/MacOS/RushDino").read_text(), "stub desktop")
 
     def test_launch_modes_stop_only_exact_bundle_and_its_known_child(self):
@@ -260,7 +259,7 @@ class DesktopBundleTests(unittest.TestCase):
         self.assertIn("Open Anyway", result.stdout)
 
         calls = self.calls()
-        self.assertIn(["cargo", "build", "--release", "-p", "rushdino-cli"], calls)
+        self.assertFalse(any("rushdino-cli" in call for call in calls))
         self.assertIn(["cargo", "build", "--release"], calls)
         self.assertFalse(any(call[0] in ("xcrun", "spctl", "signal", "open") for call in calls))
         signatures = [call for call in calls if call[0] == "codesign" and "--sign" in call]

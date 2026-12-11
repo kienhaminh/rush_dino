@@ -16,8 +16,8 @@ A remote server opens a **remote port** that lets in only desktops registered wi
   curl -fsSL https://raw.githubusercontent.com/kienhaminh/rush_dino/main/scripts/install.sh | sudo bash -s -- --server
   ```
 
-  Add `--url https://<address desktops reach>:28843` when the machine sits behind NAT or has a domain name, or `--tailscale` to reach it only over your tailnet (no open port).
-- **Railway:** deploy the image (`ghcr.io/kienhaminh/rushdino-server:latest`) or this repo (`deploy/railway/Dockerfile`) with a persistent `/data` volume and a generated public domain, plus optional `LITESTREAM_REPLICA_URL`. See [deploy/railway/README.md](deploy/railway/README.md).
+  Desktop requires server API version 3. If the published CLI is older, clone this repository and run `sudo env RUSHDINO_BUILD_FROM_SOURCE=1 ./scripts/install.sh --server` in the checkout. Add `--url https://<address desktops reach>:28843` when the machine sits behind NAT or has a domain name, or `--tailscale` to reach it only over your tailnet (no open port).
+- **Railway:** select the prebuilt Docker Hub image `haminhkien98/dinobot:<version>` as the service source, mount a persistent volume at `/data` and generate a public domain. The server release script publishes a numbered image and sets Railway to that tag. See [the Railway deployment guide](deploy/railway/README.md).
 - **Docker:** [`deploy/docker/compose.yml`](deploy/docker/compose.yml), or for a quick local test:
 
   ```bash
@@ -27,11 +27,29 @@ A remote server opens a **remote port** that lets in only desktops registered wi
     -v rushdino-dev-data:/data rushdino-server:dev
   ```
 
-## Connect RushDino Desktop (one code)
+## Connect RushDino Desktop
 
-Download the `rushdino-desktop-*` package for your computer from the [desktop releases](https://github.com/kienhaminh/rush_dino/releases?q=desktop-v) (on macOS, the `.dmg` installs by dragging RushDino to Applications), or run from source (`cd crates/desktop && cargo run`). The macOS and Linux archives carry the `rushdino` server, so the app can also run a local server on a computer with nothing else installed (**This computer › Use local server**).
+On macOS, drag **RushDino.app** from the DMG to Applications. The Mac app contains only the desktop client. You can use a remote server immediately or run one on this Mac. [Desktop releases](https://github.com/kienhaminh/rush_dino/releases?q=desktop-v)
 
-Install v0.1.4 or newer once to enable desktop updates. In **Settings › General**, the desktop app checks GitHub Releases for a newer stable version for this computer. Choose **Update desktop app** to download it. The check works before you connect to a server.
+**Run the server on this Mac.** Local discovery needs a CLI with API version 3 and a runtime home ID. The older v0.1.3 CLI lacks these. To install a compatible CLI from the current source and initialize it:
+
+```bash
+git clone https://github.com/kienhaminh/rush_dino.git
+cd rush_dino
+RUSHDINO_BUILD_FROM_SOURCE=1 ./scripts/install.sh
+rushdino init
+```
+
+Choose how to run it:
+
+- `rushdino start` runs the server as a background service. Use `rushdino status` to check it and `rushdino stop` to stop it.
+- `rushdino start --foreground` prints logs in the terminal. Stop an existing service first. Press Ctrl+C to end the foreground process.
+
+Open Desktop's connection screen. When it detects RushDino on this Mac, choose the local connection to approve it. You can start the CLI while the screen is open. The CLI owns the server's lifetime, so closing the app leaves it running. For a custom port, set `port` in the server’s `config.toml`. If you set the port only in the foreground process’s environment, also supply its loopback `RUSHDINO_URL` when launching Desktop.
+
+Install v0.1.4 or newer once to enable desktop updates. In **Settings › General**, the desktop app checks GitHub Releases for a newer stable version for this computer. Choose **Update desktop app** to download it. The check works before you connect to a server. For a preview build whose updater requires a bundled server, replace RushDino.app once using the client-only DMG. If its background service used the copy inside the old app, install the standalone CLI first. With that CLI on your PATH, run `rushdino stop` before replacing the app, then `rushdino start` to register the standalone CLI with the same runtime home.
+
+**Use a remote server.** The Mac needs only the desktop app.
 
 1. Get a one-time connect code (`rdc1-…`, valid 15 minutes):
    - **VPS:** `install.sh --server` prints one at the end; later, `rushdino connect-code`

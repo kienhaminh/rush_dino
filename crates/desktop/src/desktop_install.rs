@@ -169,9 +169,6 @@ fi
         let replacement = stage.path().join("RushDino.app");
         validate_bundle(&replacement, Some(version))
             .context("The downloaded app bundle is invalid")?;
-        if !replacement.join("Contents/Resources/rushdino").is_file() {
-            bail!("The downloaded app does not include its bundled server");
-        }
         let status = Command::new("/usr/bin/codesign")
             .args(["--verify", "--deep", "--strict"])
             .arg(&replacement)
@@ -283,12 +280,14 @@ mod tests {
         time::{Duration, Instant},
     };
 
-    fn app(path: &Path, version: &str) {
+    fn app(path: &Path, version: &str, bundled_server: bool) {
         let contents = path.join("Contents");
         fs::create_dir_all(contents.join("MacOS")).unwrap();
         fs::create_dir_all(contents.join("Resources")).unwrap();
         fs::copy("/usr/bin/true", contents.join("MacOS/RushDino")).unwrap();
-        fs::copy("/usr/bin/true", contents.join("Resources/rushdino")).unwrap();
+        if bundled_server {
+            fs::copy("/usr/bin/true", contents.join("Resources/rushdino")).unwrap();
+        }
         let plist = contents.join("Info.plist");
         fs::copy(
             Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/macos/Info.plist"),
@@ -303,14 +302,16 @@ mod tests {
                 .unwrap()
                 .success()
         );
-        assert!(
-            Command::new("/usr/bin/codesign")
-                .args(["--force", "--sign", "-"])
-                .arg(contents.join("Resources/rushdino"))
-                .status()
-                .unwrap()
-                .success()
-        );
+        if bundled_server {
+            assert!(
+                Command::new("/usr/bin/codesign")
+                    .args(["--force", "--sign", "-"])
+                    .arg(contents.join("Resources/rushdino"))
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+        }
         assert!(
             Command::new("/usr/bin/codesign")
                 .args(["--force", "--sign", "-"])
@@ -349,8 +350,8 @@ mod tests {
         let installed = dir.path().join("Installed.app");
         let source_dir = tempfile::tempdir().unwrap();
         let replacement = source_dir.path().join("RushDino.app");
-        app(&installed, "1.0.0");
-        app(&replacement, "2.0.0");
+        app(&installed, "1.0.0", true);
+        app(&replacement, "2.0.0", false);
         let exe = installed.join("Contents/MacOS/RushDino");
         let err = super::macos::install_from(
             &exe,
@@ -362,7 +363,7 @@ mod tests {
         .unwrap_err();
         assert!(format!("{err:#}").contains("CFBundleShortVersionString"));
         assert!(exe.is_file());
-        fs::write(replacement.join("Contents/Resources/rushdino"), b"tampered").unwrap();
+        fs::write(replacement.join("Contents/Resources/tampered"), b"tampered").unwrap();
         let err = super::macos::install_from(
             &exe,
             archive(&replacement),
@@ -374,7 +375,7 @@ mod tests {
         assert!(format!("{err:#}").contains("signature is invalid"));
         assert!(exe.is_file());
         fs::remove_dir_all(&replacement).unwrap();
-        app(&replacement, "2.0.0");
+        app(&replacement, "2.0.0", false);
         let outcome = super::macos::install_from(
             &exe,
             archive(&replacement),
@@ -441,7 +442,7 @@ mod tests {
             .unwrap();
         assert!(output.status.success());
         assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "2.0.0");
-        assert!(installed.join("Contents/Resources/rushdino").is_file());
+        assert!(!installed.join("Contents/Resources/rushdino").exists());
     }
 }
 

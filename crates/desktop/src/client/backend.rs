@@ -1,10 +1,14 @@
+#[cfg(any(not(target_os = "macos"), test))]
 use std::io::Read as _;
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
+#[cfg(any(not(target_os = "macos"), test))]
 use std::process::{Child, Command, Stdio};
+#[cfg(any(not(target_os = "macos"), test))]
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
+#[cfg(any(not(target_os = "macos"), test))]
 fn shared_http_client() -> &'static reqwest::Client {
     static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
     CLIENT.get_or_init(|| {
@@ -18,6 +22,7 @@ use anyhow::{Context, Result, bail};
 
 use crate::client::credential::Credential;
 use crate::client::pairing;
+#[cfg(any(not(target_os = "macos"), test))]
 use crate::client::signer::Signer;
 use crate::models::HealthResponse;
 
@@ -25,6 +30,7 @@ use crate::models::HealthResponse;
 /// signs the query string too and pins a server's own certificate.
 pub const DESKTOP_API_VERSION: u32 = 3;
 
+#[cfg(any(not(target_os = "macos"), test))]
 const MAX_STDERR_BYTES: usize = 4096;
 const LOCAL_HEALTH_TIMEOUT: Duration = Duration::from_millis(500);
 const REMOTE_HEALTH_TIMEOUT: Duration = Duration::from_millis(3000);
@@ -36,6 +42,7 @@ pub const SERVER_BINARY_NAME: &str = if cfg!(windows) {
     "rushdino"
 };
 /// Opts the launched server into watching its stdin as the desktop's lifeline.
+#[cfg(any(not(target_os = "macos"), test))]
 const PARENT_LIFELINE_ENV: &str = "RUSHDINO_PARENT_LIFELINE";
 
 /// Connects to a user service or remote server, or supervises an app-bound fallback process.
@@ -43,10 +50,157 @@ const PARENT_LIFELINE_ENV: &str = "RUSHDINO_PARENT_LIFELINE";
 pub struct BackendProcess {
     pub base_url: String,
     pub credential: Credential,
+    #[cfg(any(not(target_os = "macos"), test))]
     child: Option<Child>,
 }
 
 impl BackendProcess {
+    /// Probe the configured local server without reading credentials or starting a service.
+    #[cfg(any(target_os = "macos", test))]
+    pub async fn discover_local() -> Option<String> {
+        let home = local_home()?;
+        let hint = std::env::var("RUSHDINO_URL").ok();
+        Self::discover_local_at(&home, hint.as_deref()).await
+    }
+
+    #[cfg(any(target_os = "macos", test))]
+    async fn discover_local_at(home: &Path, hint: Option<&str>) -> Option<String> {
+        let mut candidates = Vec::new();
+        if let Some(url) = hint.and_then(normalize_local_hint) {
+            candidates.push(url);
+        }
+        if let Ok(url) = local_base_url(home)
+            && !candidates.contains(&url)
+        {
+            candidates.push(url);
+        }
+        for base_url in candidates {
+            if let Ok(health) = local_health(&base_url).await
+                && health.status == "ok"
+                && health.service.as_deref() == Some("rushdino")
+            {
+                return Some(base_url);
+            }
+        }
+        None
+    }
+
+    /// Stable identity of the configured data home, containing no credential.
+    #[cfg(any(target_os = "macos", test))]
+    pub fn local_identity() -> Result<String> {
+        let home = local_home().context("Could not locate the local RushDino home")?;
+        local_identity_for(&home)
+    }
+
+    /// Called only after the user approves connecting to the local installation.
+    #[cfg(any(target_os = "macos", test))]
+    pub async fn connect_existing_local(
+        expected_url: &str,
+        expected_home_id: &str,
+    ) -> Result<(Self, HealthResponse)> {
+        let home = local_home().context("Could not locate the local RushDino home")?;
+        if local_identity_for(&home)? != expected_home_id {
+            bail!("The local RushDino data directory changed. Approve it again before connecting.");
+        }
+        let hint = std::env::var("RUSHDINO_URL").ok();
+        let secret = hint
+            .as_deref()
+            .and_then(normalize_local_hint)
+            .filter(|url| url == expected_url)
+            .and_then(|_| std::env::var("RUSH_DINO_API_SECRET").ok());
+        Self::connect_existing_local_at(
+            &home,
+            expected_url,
+            expected_home_id,
+            hint.as_deref(),
+            secret.as_deref(),
+        )
+        .await
+    }
+
+    #[cfg(any(target_os = "macos", test))]
+    async fn connect_existing_local_at(
+        home: &Path,
+        expected_url: &str,
+        expected_home_id: &str,
+        hint: Option<&str>,
+        supplied_secret: Option<&str>,
+    ) -> Result<(Self, HealthResponse)> {
+        if local_identity_for(home)? != expected_home_id {
+            bail!("The local RushDino data directory changed. Approve it again before connecting.");
+        }
+        let hinted_url = hint.and_then(normalize_local_hint);
+        let use_hint = hinted_url.as_deref() == Some(expected_url);
+        let base_url = if use_hint {
+            expected_url.to_owned()
+        } else {
+            local_base_url(home)?
+        };
+        if base_url != expected_url {
+            bail!("The configured local endpoint changed. Discover it again before connecting.");
+        }
+        let health = local_health(&base_url).await?;
+        if health.status != "ok" || health.service.as_deref() != Some("rushdino") {
+            bail!("The configured local endpoint is not a RushDino server.");
+        }
+        check_server_compat(&health, false).map_err(anyhow::Error::msg)?;
+        if local_identity_for(home)? != expected_home_id {
+            bail!("The local RushDino data directory changed. Approve it again before connecting.");
+        }
+        let override_secret = supplied_secret.filter(|s| use_hint && !s.trim().is_empty());
+        let secret = if let Some(secret) = override_secret {
+            secret.to_owned()
+        } else {
+            let raw = std::fs::read_to_string(home.join("credentials.toml"))
+                .context("Could not read the local RushDino credential")?;
+            let credentials: LocalCredentials = toml::from_str(&raw)
+                .map_err(|_| anyhow::anyhow!("Could not parse the local RushDino credential"))?;
+            credentials
+                .api_secret
+                .filter(|s| !s.trim().is_empty())
+                .context("The local RushDino installation has no operator credential")?
+        };
+        let secret = secret.trim();
+        let secret_hex = if hex::decode(secret).is_ok() {
+            secret.to_owned()
+        } else {
+            hex::encode(secret)
+        };
+        let credential = Credential::operator_hex(&secret_hex).map_err(anyhow::Error::msg)?;
+        let response = local_http_client()?
+            .get(format!("{base_url}/api/config"))
+            .timeout(Duration::from_secs(5))
+            .header(
+                reqwest::header::AUTHORIZATION,
+                credential.authorization("GET", "/api/config", b""),
+            )
+            .send()
+            .await
+            .context("Could not authenticate the local RushDino server")?;
+        if !response.status().is_success() {
+            bail!(
+                "The local RushDino server rejected authentication (HTTP {}).",
+                response.status()
+            );
+        }
+        let actual_home = response
+            .headers()
+            .get("x-rushdino-home-id")
+            .and_then(|v| v.to_str().ok());
+        if actual_home != Some(expected_home_id) {
+            bail!("The local RushDino server uses a different or unverified data directory.");
+        }
+        Ok((
+            Self {
+                base_url,
+                credential,
+                #[cfg(any(not(target_os = "macos"), test))]
+                child: None,
+            },
+            health,
+        ))
+    }
+
     pub fn env_override() -> Option<(String, String)> {
         let url = std::env::var("RUSHDINO_URL").ok()?;
         let trimmed = url.trim();
@@ -78,6 +232,7 @@ impl BackendProcess {
             Self {
                 base_url,
                 credential,
+                #[cfg(any(not(target_os = "macos"), test))]
                 child: None,
             },
             health,
@@ -85,6 +240,7 @@ impl BackendProcess {
     }
 
     /// Connects to the local user service, falling back to an app-bound child if unavailable.
+    #[cfg(any(not(target_os = "macos"), test))]
     pub async fn start() -> Result<(Self, HealthResponse)> {
         let bin = Self::resolve_server_binary()?;
         if let Some(service) = Self::start_user_service(&bin).await? {
@@ -96,6 +252,7 @@ impl BackendProcess {
     /// The CLI serializes service registration and returns the local endpoint and operator
     /// credential over a private pipe. A service that answers but fails authentication is an
     /// error, never a reason to start another server against the same data.
+    #[cfg(any(not(target_os = "macos"), test))]
     async fn start_user_service(bin: &Path) -> Result<Option<(Self, HealthResponse)>> {
         let mut command = tokio::process::Command::new(bin);
         command
@@ -139,12 +296,14 @@ impl BackendProcess {
             Self {
                 base_url: details.base_url,
                 credential,
+                #[cfg(any(not(target_os = "macos"), test))]
                 child: None,
             },
             health,
         )))
     }
 
+    #[cfg(any(not(target_os = "macos"), test))]
     pub async fn start_app_bound(bin: &Path) -> Result<(Self, HealthResponse)> {
         let port = Self::free_port()?;
         let base_url = format!("http://127.0.0.1:{port}");
@@ -180,6 +339,7 @@ impl BackendProcess {
     /// The `rushdino start --foreground` launch. The server gets a lifeline on stdin: the
     /// write end stays in the `Child` for the desktop's whole life, so the server shuts down
     /// once it closes, however the desktop ended (quit, signal, kill or crash).
+    #[cfg(any(not(target_os = "macos"), test))]
     pub fn server_command(bin: &Path, port: u16, secret_hex: &str) -> Command {
         let mut cmd = Command::new(bin);
         cmd.args(["start", "--foreground"]);
@@ -207,30 +367,33 @@ impl BackendProcess {
 
     /// Gracefully terminates any spawned child process.
     pub fn stop(&mut self) {
-        let Some(mut child) = self.child.take() else {
-            return;
-        };
-        if let Ok(Some(_)) = child.try_wait() {
-            return;
-        }
-        #[cfg(unix)]
+        #[cfg(any(not(target_os = "macos"), test))]
         {
-            let pid = child.id().to_string();
-            let _ = Command::new("kill")
-                .args(["-TERM", &pid])
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status();
-            for _ in 0..20 {
-                match child.try_wait() {
-                    Ok(Some(_)) => return,
-                    Ok(None) => std::thread::sleep(Duration::from_millis(50)),
-                    Err(_) => break,
+            let Some(mut child) = self.child.take() else {
+                return;
+            };
+            if let Ok(Some(_)) = child.try_wait() {
+                return;
+            }
+            #[cfg(unix)]
+            {
+                let pid = child.id().to_string();
+                let _ = Command::new("kill")
+                    .args(["-TERM", &pid])
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .status();
+                for _ in 0..20 {
+                    match child.try_wait() {
+                        Ok(Some(_)) => return,
+                        Ok(None) => std::thread::sleep(Duration::from_millis(50)),
+                        Err(_) => break,
+                    }
                 }
             }
+            let _ = child.kill();
+            let _ = child.wait();
         }
-        let _ = child.kill();
-        let _ = child.wait();
     }
 
     async fn wait_until_remote_healthy(base_url: &str) -> Result<HealthResponse> {
@@ -333,6 +496,7 @@ impl BackendProcess {
         )
     }
 
+    #[cfg(any(not(target_os = "macos"), test))]
     async fn wait_until_healthy(
         base_url: &str,
         mut child: Option<&mut Child>,
@@ -447,6 +611,114 @@ impl BackendProcess {
     }
 }
 
+#[cfg(any(target_os = "macos", test))]
+#[derive(serde::Deserialize)]
+struct LocalConfig {
+    #[serde(default = "default_local_host")]
+    host: String,
+    #[serde(default = "default_local_port")]
+    port: u16,
+}
+
+#[cfg(any(target_os = "macos", test))]
+#[derive(serde::Deserialize)]
+struct LocalCredentials {
+    api_secret: Option<String>,
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn default_local_host() -> String {
+    "127.0.0.1".to_owned()
+}
+#[cfg(any(target_os = "macos", test))]
+fn default_local_port() -> u16 {
+    28847
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn local_home() -> Option<PathBuf> {
+    std::env::var_os("RUSHDINO_HOME")
+        .map(PathBuf::from)
+        .or_else(|| dirs::home_dir().map(|home| home.join(".rushdino")))
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn local_identity_for(home: &Path) -> Result<String> {
+    use sha2::{Digest, Sha256};
+    let canonical = home
+        .canonicalize()
+        .context("Could not verify the local RushDino home")?;
+    Ok(hex::encode(Sha256::digest(
+        canonical.as_os_str().as_encoded_bytes(),
+    )))
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn local_base_url(home: &Path) -> Result<String> {
+    let contents = match std::fs::read_to_string(home.join("config.toml")) {
+        Ok(contents) => contents,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(err) => return Err(err.into()),
+    };
+    let config: LocalConfig =
+        toml::from_str(&contents).context("Could not parse local server configuration")?;
+    let host = match config.host.as_str() {
+        "127.0.0.1" | "localhost" | "0.0.0.0" => "127.0.0.1",
+        "::" | "::1" | "[::1]" | "[::]" => "[::1]",
+        _ => bail!("The configured local server is not reachable over loopback."),
+    };
+    if config.port == 0 {
+        bail!("The local server port is invalid.");
+    }
+    Ok(format!("http://{host}:{}", config.port))
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn normalize_local_hint(hint: &str) -> Option<String> {
+    let url = reqwest::Url::parse(hint.trim()).ok()?;
+    if url.scheme() != "http"
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.path() != "/"
+        || url.query().is_some()
+        || url.fragment().is_some()
+    {
+        return None;
+    }
+    let host = match url.host_str()? {
+        "localhost" | "127.0.0.1" => "127.0.0.1",
+        "::1" | "[::1]" => "[::1]",
+        _ => return None,
+    };
+    let port = url.port_or_known_default()?;
+    if port == 0 {
+        return None;
+    }
+    Some(format!("http://{host}:{port}"))
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn local_http_client() -> Result<reqwest::Client> {
+    Ok(reqwest::Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()?)
+}
+
+#[cfg(any(target_os = "macos", test))]
+async fn local_health(base_url: &str) -> Result<HealthResponse> {
+    let response = local_http_client()?
+        .get(format!("{base_url}/healthz"))
+        .timeout(LOCAL_HEALTH_TIMEOUT)
+        .send()
+        .await?;
+    if !response.status().is_success() {
+        bail!("Local RushDino health check failed.");
+    }
+    Ok(response.json().await?)
+}
+
+#[cfg(any(not(target_os = "macos"), test))]
 #[derive(serde::Deserialize)]
 struct ServiceConnection {
     base_url: String,
@@ -454,6 +726,7 @@ struct ServiceConnection {
     home_id: String,
 }
 
+#[cfg(any(not(target_os = "macos"), test))]
 #[derive(serde::Deserialize)]
 #[serde(untagged)]
 enum ServiceReply {
@@ -555,6 +828,7 @@ pub(crate) fn is_same_executable(candidate: &Path, own_exe: Option<&Path>) -> bo
     }
 }
 
+#[cfg(any(not(target_os = "macos"), test))]
 fn spawn_stderr_collector(mut stderr: std::process::ChildStderr, buf: Arc<Mutex<String>>) {
     std::thread::Builder::new()
         .name("rushdino-stderr".to_owned())
@@ -578,6 +852,7 @@ fn spawn_stderr_collector(mut stderr: std::process::ChildStderr, buf: Arc<Mutex<
         .ok();
 }
 
+#[cfg(any(not(target_os = "macos"), test))]
 fn read_stderr_tail(buf: Option<&Arc<Mutex<String>>>) -> String {
     buf.and_then(|b| b.lock().ok())
         .map(|g| g.clone())
@@ -589,6 +864,173 @@ mod service_tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    #[tokio::test]
+    async fn approved_local_connection_requires_signature_and_matching_home() {
+        use sha2::{Digest, Sha256};
+        for (matching_home, use_hint, env_credential) in [
+            (true, false, false),
+            (false, false, false),
+            (true, true, true),
+            (true, true, false),
+        ] {
+            let home = tempfile::tempdir().unwrap();
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let addr = listener.local_addr().unwrap();
+            std::fs::write(
+                home.path().join("config.toml"),
+                format!("port = {}\n", addr.port()),
+            )
+            .unwrap();
+            std::fs::write(
+                home.path().join("credentials.toml"),
+                "api_secret = '00112233'\n",
+            )
+            .unwrap();
+            if env_credential {
+                std::fs::remove_file(home.path().join("credentials.toml")).unwrap();
+            }
+            if use_hint {
+                std::fs::write(home.path().join("config.toml"), "port = 1\n").unwrap();
+            }
+            let home_id = hex::encode(Sha256::digest(
+                home.path()
+                    .canonicalize()
+                    .unwrap()
+                    .as_os_str()
+                    .as_encoded_bytes(),
+            ));
+            let expected_home_id = home_id.clone();
+            let server = tokio::spawn(async move {
+                for index in 0..3 {
+                    let (mut stream, _) = listener.accept().await.unwrap();
+                    let mut buffer = [0; 8192];
+                    let n = stream.read(&mut buffer).await.unwrap();
+                    let request = String::from_utf8_lossy(&buffer[..n]);
+                    let header = if index == 2 {
+                        let authorization = request
+                            .lines()
+                            .find_map(|line| line.strip_prefix("authorization: "))
+                            .unwrap();
+                        let values: Vec<_> = authorization
+                            .strip_prefix("HMAC-SHA256 ")
+                            .unwrap()
+                            .split('.')
+                            .collect();
+                        assert_eq!(values.len(), 3);
+                        assert_eq!(
+                            authorization,
+                            Signer::authorization_with_params(
+                                &[0, 17, 34, 51],
+                                "GET",
+                                "/api/config",
+                                b"",
+                                values[0].parse().unwrap(),
+                                values[1]
+                            )
+                        );
+                        format!(
+                            "x-rushdino-home-id: {}\r\n",
+                            if matching_home { &home_id } else { "wrong" }
+                        )
+                    } else {
+                        assert!(!request.to_ascii_lowercase().contains("authorization:"));
+                        String::new()
+                    };
+                    let body = if index == 2 {
+                        "{}"
+                    } else {
+                        r#"{"status":"ok","service":"rushdino","api_version":3}"#
+                    };
+                    let response = format!(
+                        "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\n{header}content-length: {}\r\nconnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                    stream.write_all(response.as_bytes()).await.unwrap();
+                }
+            });
+            let expected = format!("http://{addr}");
+            assert!(
+                BackendProcess::connect_existing_local_at(
+                    home.path(),
+                    &expected,
+                    "wrong",
+                    None,
+                    None
+                )
+                .await
+                .is_err()
+            );
+            let hint = use_hint.then(|| format!("http://localhost:{}", addr.port()));
+            assert_eq!(
+                BackendProcess::discover_local_at(home.path(), hint.as_deref()).await,
+                Some(expected.clone())
+            );
+            assert!(
+                BackendProcess::connect_existing_local_at(
+                    home.path(),
+                    "http://127.0.0.1:1",
+                    &expected_home_id,
+                    None,
+                    None
+                )
+                .await
+                .is_err()
+            );
+            let connected = BackendProcess::connect_existing_local_at(
+                home.path(),
+                &expected,
+                &expected_home_id,
+                hint.as_deref(),
+                env_credential.then_some("00112233"),
+            )
+            .await;
+            assert_eq!(connected.is_ok(), matching_home);
+            server.await.unwrap();
+        }
+    }
+
+    #[test]
+    fn local_override_requires_a_plain_loopback_origin() {
+        assert_eq!(
+            normalize_local_hint("http://localhost:1234/"),
+            Some("http://127.0.0.1:1234".into())
+        );
+        for hint in [
+            "http://example.com:1234",
+            "https://localhost:1234",
+            "http://user@localhost:1234",
+            "http://localhost:1234/path",
+            "http://localhost:1234/?secret=1",
+            "http://localhost:1234/#fragment",
+        ] {
+            assert!(normalize_local_hint(hint).is_none(), "{hint}");
+        }
+    }
+
+    #[tokio::test]
+    async fn local_discovery_does_not_follow_redirects() {
+        let home = tempfile::tempdir().unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        std::fs::write(
+            home.path().join("config.toml"),
+            format!("port = {}\n", addr.port()),
+        )
+        .unwrap();
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut buffer = [0; 1024];
+            let _ = stream.read(&mut buffer).await.unwrap();
+            stream.write_all(b"HTTP/1.1 302 Found\r\nlocation: http://example.com/\r\ncontent-length: 0\r\n\r\n").await.unwrap();
+        });
+        assert!(
+            BackendProcess::discover_local_at(home.path(), None)
+                .await
+                .is_none()
+        );
+        server.await.unwrap();
+    }
 
     #[tokio::test]
     async fn unavailable_service_requests_app_bound_fallback() {

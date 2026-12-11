@@ -136,7 +136,7 @@ esac
 
 success "Detected OS: ${os} (${arch})"
 if [[ "$SERVER_MODE" == "true" && "$os_name" != "linux" ]]; then
-  error "--server sets up a Linux machine. On a Mac, install RushDino Desktop and connect it to your server."
+  error "--server sets up a Linux VPS. On macOS, run this installer without --server, then run rushdino init and rushdino start."
 fi
 
 # ---------------------------------------------------------------------------

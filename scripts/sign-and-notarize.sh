@@ -41,9 +41,6 @@ fi
 
 echo "▸ signing ${APP_PATH}"
 codesign --force --options runtime --timestamp \
-  --sign "${APPLE_SIGNING_IDENTITY}" \
-  "${APP_PATH}/Contents/Resources/rushdino"
-codesign --force --options runtime --timestamp \
   --sign "${APPLE_SIGNING_IDENTITY}" --entitlements "${APP_ENTITLEMENTS}" \
   "${APP_PATH}/Contents/MacOS/${APP_NAME}"
 codesign --force --options runtime --timestamp \

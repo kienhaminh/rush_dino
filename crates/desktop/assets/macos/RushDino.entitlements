@@ -2,7 +2,7 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <!-- Not sandboxed: the app spawns the bundled rushdino server and shares ~/.rushdino with the CLI. -->
+  <!-- The client reads the local CLI configuration and operator credential for an approved connection. -->
   <key>com.apple.security.app-sandbox</key><false/>
   <key>com.apple.security.device.audio-input</key><true/>
 </dict>
