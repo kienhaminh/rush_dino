@@ -1,8 +1,8 @@
 name: Release
 
 on:
-  # Release with the base repository token only after trusted code has merged.
-  pull_request_target:
+  # Internal release PRs receive the normal repository token after merge.
+  pull_request:
     types: [closed]
     branches: [main]
 
@@ -19,6 +19,7 @@ jobs:
   prepare:
     if: >-
       github.event.pull_request.merged == true &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
       (startsWith(github.event.pull_request.title, 'Release v') ||
       startsWith(github.event.pull_request.title, '[CRITICAL] Release v'))
     runs-on: ubuntu-latest
