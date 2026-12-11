@@ -471,6 +471,7 @@ impl Render for ServerConnectView {
 
         let app_for_esc = self.app_state.clone();
         let app_for_close = self.app_state.clone();
+        let app_for_settings = self.app_state.clone();
 
         div()
             .id("server-connect-scroll")
@@ -520,6 +521,18 @@ impl Render for ServerConnectView {
                                                         .update(cx, |s, cx| s.close_server_connect(cx));
                                                 })),
                                         )
+                                    })
+                                    .when(!can_close, |this| {
+                                        this.child(ghost_button("server-connect-settings")
+                                            .label("Open settings")
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                this.cancel_pair(cx);
+                                                app_for_settings.update(cx, |s, cx| {
+                                                    s.show_server_connect = false;
+                                                    s.navigate(crate::state::NavSection::Settings, cx);
+                                                    cx.notify();
+                                                });
+                                            })))
                                     }),
                             )
                             .child(

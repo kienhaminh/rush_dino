@@ -2,6 +2,8 @@ pub mod app_menu;
 pub mod assets;
 pub mod brand_logos;
 pub mod client;
+pub mod desktop_install;
+pub mod desktop_updates;
 pub mod dev_state;
 pub mod fonts;
 pub mod frame_render;

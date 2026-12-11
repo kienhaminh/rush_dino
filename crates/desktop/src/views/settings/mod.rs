@@ -117,6 +117,13 @@ pub struct SettingsView {
     pub(crate) update_busy: bool,
     pub(crate) update_feedback: Option<(String, bool)>,
 
+    // Desktop updates are independent of the connected server.
+    pub(crate) desktop_release: Option<crate::desktop_updates::DesktopRelease>,
+    pub(crate) desktop_update_busy: bool,
+    pub(crate) desktop_update_downloading: bool,
+    pub(crate) desktop_update_checked: bool,
+    pub(crate) desktop_update_feedback: Option<(String, bool)>,
+
     // Providers -> Auto-detected CLIs (`None` until the first load)
     pub(crate) cli_providers: Option<Result<Vec<CliProviderStatus>, String>>,
     pub(crate) cli_providers_loading: bool,
@@ -231,6 +238,11 @@ impl SettingsView {
             update_status: None,
             update_busy: false,
             update_feedback: None,
+            desktop_release: None,
+            desktop_update_busy: false,
+            desktop_update_downloading: false,
+            desktop_update_checked: false,
+            desktop_update_feedback: None,
             cli_providers: None,
             cli_providers_loading: false,
             cli_providers_feedback: None,
@@ -259,6 +271,7 @@ impl SettingsView {
         }
         view.start_connectors_refresh(cx);
         view.start_devices_refresh(cx);
+        view.check_desktop_updates(cx);
 
         #[cfg(feature = "visual-snapshot")]
         if let Some(fixture) = snapshot::current() {
@@ -329,6 +342,127 @@ impl SettingsView {
             }
         })
         .detach();
+    }
+
+    pub(crate) fn check_desktop_updates(&mut self, cx: &mut Context<Self>) {
+        if self.desktop_update_busy {
+            return;
+        }
+        self.desktop_update_busy = true;
+        self.desktop_update_downloading = false;
+        self.desktop_update_feedback = None;
+        self.spawn_api(cx, crate::desktop_updates::check(), |view, result, _| {
+            view.desktop_update_busy = false;
+            match result {
+                Ok(release) => {
+                    view.desktop_update_checked = true;
+                    view.desktop_release = release;
+                }
+                Err(error) => {
+                    view.desktop_update_checked = false;
+                    view.desktop_release = None;
+                    view.desktop_update_feedback = Some((
+                        format!("Could not check for desktop updates: {error:#}"),
+                        true,
+                    ));
+                }
+            }
+        });
+        cx.notify();
+    }
+
+    pub(crate) fn download_desktop_update(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.desktop_update_busy {
+            return;
+        }
+        let Some(release) = self.desktop_release.clone() else {
+            return;
+        };
+        self.desktop_update_busy = true;
+        self.desktop_update_downloading = true;
+        self.desktop_update_feedback = None;
+        let window = window.window_handle();
+        let version = release.version.clone();
+        self.spawn_api(
+            cx,
+            async move { crate::desktop_updates::download(&release).await },
+            move |view, result, cx| {
+                let path = match result {
+                    Ok(path) => path,
+                    Err(error) => {
+                        view.desktop_update_busy = false;
+                        view.desktop_update_feedback =
+                            Some((format!("Could not download desktop update: {error:#}"), true));
+                        return;
+                    }
+                };
+                let weak = cx.weak_entity();
+                let confirmation = window.update(cx, |_, window, cx| {
+                    let answer = window.prompt(
+                        gpui::PromptLevel::Warning,
+                        "Continue with the desktop update?",
+                        Some("Save any open edits. RushDino will restart if it can install the update here."),
+                        &["Continue update", "Cancel"],
+                        cx,
+                    );
+                    cx.spawn(async move |cx| {
+                        let confirmed = answer.await == Ok(0);
+                        let _ = weak.update(cx, |view, cx| {
+                            if confirmed {
+                                view.install_desktop_update(path, version, cx);
+                            } else {
+                                view.desktop_update_busy = false;
+                                cx.notify();
+                            }
+                        });
+                    }).detach();
+                });
+                if confirmation.is_err() {
+                    view.desktop_update_busy = false;
+                    view.desktop_update_feedback =
+                        Some(("Could not open the restart confirmation. Try again.".into(), true));
+                }
+            },
+        );
+        cx.notify();
+    }
+
+    fn install_desktop_update(
+        &mut self,
+        path: tempfile::TempPath,
+        version: String,
+        cx: &mut Context<Self>,
+    ) {
+        self.spawn_api(
+            cx,
+            async move {
+                tokio::task::spawn_blocking(move || crate::desktop_install::install(path, &version))
+                    .await
+            },
+            |view, result, cx| {
+                view.desktop_update_busy = false;
+                match result {
+                    Ok(Ok(crate::desktop_install::InstallOutcome::Restart)) => cx.quit(),
+                    Ok(Ok(crate::desktop_install::InstallOutcome::Downloaded(path))) => {
+                        view.desktop_update_feedback = Some((
+                            format!(
+                                "Update downloaded to {}. Open it to install the new version.",
+                                path.display()
+                            ),
+                            false,
+                        ));
+                    }
+                    Ok(Err(error)) => {
+                        view.desktop_update_feedback =
+                            Some((format!("Could not install desktop update: {error:#}"), true))
+                    }
+                    Err(error) => {
+                        view.desktop_update_feedback =
+                            Some((format!("Desktop update failed: {error}"), true))
+                    }
+                }
+            },
+        );
     }
 
     /// Hides the success note in `slot` after [`NOTE_HIDE_AFTER`], unless by then it shows
