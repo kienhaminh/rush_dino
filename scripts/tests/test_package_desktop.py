@@ -206,10 +206,8 @@ class ReleaseVersionSyncTests(unittest.TestCase):
         (self.repo / "crates" / "desktop" / "src" / "main.rs").write_text(
             "fn main() {}\n", encoding="utf-8"
         )
-        shutil.copy(
-            ROOT / "crates" / "desktop" / "assets" / "macos" / "Info.plist",
-            self.repo / "crates" / "desktop" / "assets" / "macos" / "Info.plist",
-        )
+        plist = self.repo / "crates" / "desktop" / "assets" / "macos" / "Info.plist"
+        plist.write_bytes(plistlib.dumps({"CFBundleShortVersionString": "0.1.3"}))
         gen = subprocess.run(
             ["cargo", "generate-lockfile", "--offline"],
             cwd=self.repo / "crates" / "desktop",
