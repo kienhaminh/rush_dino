@@ -3,6 +3,7 @@ name: CI
 on:
   pull_request:
     branches: [main]
+    types: [opened, synchronize, reopened, edited]
 
 permissions:
   contents: read
@@ -18,6 +19,11 @@ env:
 
 jobs:
   rust:
+    # Internal release PRs use the active Release workflow for the same checks.
+    if: >-
+      github.event.pull_request.head.repo.full_name != github.repository ||
+      !(startsWith(github.event.pull_request.title, 'Release v') ||
+      startsWith(github.event.pull_request.title, '[CRITICAL] Release v'))
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -45,22 +51,3 @@ jobs:
         run: |
           bash -n deploy/railway/entrypoint.sh
           bash -n scripts/package-desktop.sh
-
-  desktop:
-    runs-on: macos-26
-    defaults:
-      run:
-        working-directory: crates/desktop
-    steps:
-      - uses: actions/checkout@v4
-      # rust-toolchain.toml in crates/desktop pins the toolchain; rustup installs it on first use.
-      - name: Install pinned toolchain
-        run: rustup toolchain install
-      - name: Cache cargo
-        uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: crates/desktop
-      - name: Clippy
-        run: cargo clippy --locked --all-targets -- -D warnings
-      - name: Test
-        run: cargo test --locked

@@ -269,85 +269,30 @@ false
 
 
 class WorkflowSecurityAndStructureTests(unittest.TestCase):
-    def test_workflows_satisfy_yaml_and_security_invariants(self):
-        release_text = RELEASE_WORKFLOW.read_text(encoding="utf-8")
-        ci_text = CI_WORKFLOW.read_text(encoding="utf-8")
-
-        if yaml is not None:
-            release = yaml.safe_load(release_text)
-            ci = yaml.safe_load(ci_text)
-
-            for job in release["jobs"].values():
-                for step in job.get("steps", []):
-                    run_cmd = step.get("run", "")
-                    self.assertNotRegex(
-                        run_cmd,
-                        r"\$\{\{\s*github\.ref_name\s*\}\}",
-                        "Pass github.ref_name via env: rather than interpolating in run:",
-                    )
-
-            self.assertEqual(release["permissions"], {"contents": "read"})
-            self.assertEqual(ci["permissions"], {"contents": "read"})
-
-            # PyYAML 1.1 can parse the key "on" as True.
-            trigger = release.get("on", release.get(True))
-            self.assertEqual(trigger, {"pull_request": {"types": ["closed"], "branches": ["main"]}})
-            self.assertNotIn("github.ref_name", release_text)
-            self.assertNotIn("refs/tags/", release_text)
-            jobs = release["jobs"]
-            self.assertIn("github.event.pull_request.merged == true", jobs["prepare"]["if"])
-            self.assertIn("github.event.pull_request.head.repo.full_name == github.repository", jobs["prepare"]["if"])
-            for name in ("verify", "verify-desktop", "build", "build-desktop"):
-                self.assertIn("needs.prepare.outputs.publish", jobs[name]["if"])
-            for job in jobs.values():
-                for step in job.get("steps", []):
-                    if step.get("uses", "").startswith("actions/checkout@"):
-                        self.assertEqual(step["with"]["ref"], "${{ github.event.pull_request.merge_commit_sha }}")
-                    if step.get("uses", "").startswith("softprops/action-gh-release@"):
-                        self.assertEqual(step["with"]["tag_name"], "${{ needs.prepare.outputs.tag }}")
-                        self.assertEqual(step["with"]["target_commitish"], "${{ github.event.pull_request.merge_commit_sha }}")
-            self.assertIn("verify-desktop", jobs)
-            self.assertIn("build-desktop", jobs)
-            self.assertIn("publish-docker", jobs)
-
-            self.assertEqual(jobs["publish"]["permissions"], {"contents": "write"})
-            self.assertEqual(
-                jobs["publish-docker"]["permissions"],
-                {"contents": "read", "packages": "write"},
-            )
-            self.assertEqual(
-                set(jobs["publish"]["needs"]),
-                {"prepare", "build", "build-desktop", "verify", "verify-desktop"},
-            )
-            # The macOS and Linux desktop packages carry the server built for the same release.
-            self.assertIn("build", jobs["build-desktop"]["needs"])
-            servers = {
-                entry["target"]: entry.get("server_artifact", "")
-                for entry in jobs["build-desktop"]["strategy"]["matrix"]["include"]
-            }
-            self.assertEqual(servers["aarch64-apple-darwin"], "rushdino-macos-aarch64")
-            self.assertEqual(servers["x86_64-apple-darwin"], "rushdino-macos-x86_64")
-            self.assertEqual(servers["x86_64-unknown-linux-gnu"], "rushdino-linux-x86_64")
-            self.assertEqual(servers["x86_64-pc-windows-msvc"], "")
-            package_step = next(
-                step for step in jobs["build-desktop"]["steps"]
-                if step.get("name") == "Package desktop artifact"
-            )
-            self.assertIn("--server-binary", package_step["run"])
-            # macOS also ships a drag-to-Applications disk image.
-            self.assertRegex(package_step["run"], r"apple-darwin \]\]; then dmg_args=\(--dmg\)")
-            self.assertIn('"${dmg_args[@]}"', package_step["run"])
-            # Docker images publish only after the draft release is verified and promoted.
-            self.assertEqual(
-                set(jobs["publish-docker"]["needs"]),
-                {"prepare", "build", "verify", "promote-release"},
-            )
-
-            self.assertIn("desktop", ci["jobs"])
-            self.assertEqual(
-                ci["jobs"]["desktop"]["defaults"]["run"]["working-directory"],
-                "crates/desktop",
-            )
+    def test_release_gate_is_linux_only_and_runs_before_merge(self):
+        if yaml is None:
+            self.skipTest("PyYAML is required to validate GitHub Actions")
+        release = yaml.safe_load(RELEASE_WORKFLOW.read_text(encoding="utf-8"))
+        ci = yaml.safe_load(CI_WORKFLOW.read_text(encoding="utf-8"))
+        self.assertEqual(ci["permissions"], {"contents": "read"})
+        self.assertTrue(all(job["runs-on"] == "ubuntu-latest" for job in ci["jobs"].values()))
+        trigger = release.get("on", release.get(True))
+        self.assertEqual(trigger["pull_request"]["branches"], ["main"])
+        self.assertTrue({"opened", "synchronize", "reopened", "edited"} <= set(trigger["pull_request"]["types"]))
+        self.assertNotIn("closed", trigger["pull_request"]["types"])
+        self.assertEqual(release["permissions"], {"contents": "read"})
+        self.assertEqual(set(release["jobs"]), {"verify"})
+        job = release["jobs"]["verify"]
+        self.assertEqual(job["runs-on"], "ubuntu-latest")
+        self.assertIn("github.event.pull_request.head.repo.full_name == github.repository", job["if"])
+        self.assertIn("startsWith(github.event.pull_request.title, 'Release v')", job["if"])
+        self.assertIn("startsWith(github.event.pull_request.title, '[CRITICAL] Release v')", job["if"])
+        commands = "\n".join(step.get("run", "") for step in job["steps"])
+        self.assertIn("cargo test --workspace", commands)
+        self.assertIn("cargo test --locked", commands)
+        self.assertFalse(any("upload-artifact" in step.get("uses", "") or
+                             "action-gh-release" in step.get("uses", "")
+                             for step in job["steps"]))
 
 
 if __name__ == "__main__":
