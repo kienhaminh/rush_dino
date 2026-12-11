@@ -9,6 +9,85 @@ fn kinds_by_path(tree: &Tree) -> Vec<(String, FileKind)> {
         .collect()
 }
 
+#[tokio::test]
+async fn markdown_copy_preserves_source_and_never_overwrites_siblings() {
+    let root = tempfile::tempdir().unwrap();
+    fs::create_dir(root.path().join("docs")).unwrap();
+    let source = "# Ghi chú\r\nViệt Nam 🌱\n".repeat(50_000);
+    assert!(source.len() > MAX_FILE_BYTES as usize);
+    fs::write(root.path().join("docs/Notes.TXT"), &source).unwrap();
+    fs::write(root.path().join("docs/Notes.md"), "keep").unwrap();
+
+    if !cfg!(any(target_os = "macos", target_os = "linux")) {
+        let err = markdown_copy(root.path(), "docs/Notes.TXT")
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("macOS or Linux Space server"));
+        assert_eq!(
+            fs::read(root.path().join("docs/Notes.md")).unwrap(),
+            b"keep"
+        );
+        assert!(!root.path().join("docs/Notes 2.md").exists());
+        return;
+    }
+
+    let (one, two) = tokio::join!(
+        markdown_copy(root.path(), "docs/Notes.TXT"),
+        markdown_copy(root.path(), "docs/Notes.TXT")
+    );
+    let mut paths = [one.unwrap(), two.unwrap()];
+    paths.sort_by(|a, b| a.path.cmp(&b.path));
+    assert_eq!(paths[0].path, "docs/Notes 2.md");
+    assert_eq!(paths[1].path, "docs/Notes 3.md");
+    for entry in paths {
+        assert_eq!(entry.kind, FileKind::Doc);
+        assert_eq!(
+            fs::read(root.path().join(entry.path)).unwrap(),
+            source.as_bytes()
+        );
+    }
+    assert_eq!(
+        fs::read(root.path().join("docs/Notes.TXT")).unwrap(),
+        source.as_bytes()
+    );
+    assert_eq!(
+        fs::read(root.path().join("docs/Notes.md")).unwrap(),
+        b"keep"
+    );
+}
+
+#[tokio::test]
+async fn markdown_copy_rejects_invalid_input_without_creating_a_copy() {
+    let root = tempfile::tempdir().unwrap();
+    fs::write(root.path().join("bad.txt"), b"text\0binary").unwrap();
+    fs::write(root.path().join("invalid.txt"), [0xff]).unwrap();
+    fs::write(root.path().join("other.md"), "text").unwrap();
+    fs::write(
+        root.path().join("large.txt"),
+        vec![b'a'; MAX_WRITE_BYTES + 1],
+    )
+    .unwrap();
+    fs::create_dir(root.path().join("Board.canvas")).unwrap();
+    fs::write(root.path().join("Board.canvas/note.txt"), "text").unwrap();
+    for path in [
+        "bad.txt",
+        "invalid.txt",
+        "other.md",
+        "large.txt",
+        "../bad.txt",
+        "Board.canvas/note.txt",
+    ] {
+        assert!(
+            markdown_copy(root.path(), path).await.is_err(),
+            "accepted {path}"
+        );
+    }
+    assert!(!root.path().join("bad.md").exists());
+    assert!(!root.path().join("invalid.md").exists());
+    assert!(!root.path().join("large.md").exists());
+    assert!(!root.path().join("Board.canvas/note.md").exists());
+}
+
 #[test]
 fn paths_stay_inside_the_space_and_out_of_git_and_rushdino() {
     assert_eq!(clean_path(" docs/a.md ").unwrap(), "docs/a.md");
