@@ -73,6 +73,37 @@ pub mod snapshot {
     use crate::models::spaces::{FileDetail, FileKind};
     use crate::state::AppState;
 
+    pub fn song_window(
+        app_state: Entity<AppState>,
+        (space_id, path): (&str, &str),
+        detail: FileDetail,
+        song: crate::models::song::Song,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Entity<FileWindow> {
+        cx.new(|cx| {
+            let mut view = FileWindow::new(
+                app_state,
+                space_id.into(),
+                path.into(),
+                FileKind::Song,
+                window,
+                cx,
+            );
+            view.detail = Some(detail);
+            view.song.load_fixture(song);
+            view.sync_composer(cx);
+            view
+        })
+    }
+
+    pub fn song_state(
+        view: &Entity<FileWindow>,
+        cx: &App,
+    ) -> (String, Option<crate::models::song::Song>) {
+        view.read(cx).song.fixture_state()
+    }
+
     pub fn canvas_state(view: &Entity<FileWindow>, cx: &App) -> CanvasState {
         view.read(cx).canvas.clone()
     }
@@ -136,6 +167,7 @@ pub mod snapshot {
                 }
             }
             view.canvas = canvas;
+            view.draw_next(cx);
             view.cursors = cursors;
             view.draw_next(cx);
             view
@@ -364,14 +396,14 @@ impl FileWindow {
         let connection = app_state.read(cx).server_identity();
         let scope = app_state.read(cx).file_draft_scope(&space_id, &path);
         let composer = cx.new(|cx| {
-            let mut composer = Composer::new(
-                app_state.clone(),
-                "file-composer",
-                "Ask the team, @ to tag…",
-                window,
-                cx,
-            )
-            .hold_until_sent();
+            let prompt = if kind == FileKind::Song {
+                "Ask the team about this song…"
+            } else {
+                "Ask the team, @ to tag…"
+            };
+            let mut composer =
+                Composer::new(app_state.clone(), "file-composer", prompt, window, cx)
+                    .hold_until_sent();
             composer.set_draft_scope(scope, window, cx);
             composer
         });
@@ -465,12 +497,12 @@ impl FileWindow {
                 let view = this.read(cx);
                 !view.close_confirmed
                     && !view.orphaned(cx)
-                    && (view.text.dirty(cx) || view.design.dirty())
+                    && (view.text.dirty(cx) || view.song.dirty() || view.design.dirty())
             };
             if !unsaved {
                 return true;
             }
-            if this.read(cx).design.conflict() {
+            if this.read(cx).song.has_conflict() || this.read(cx).design.conflict() {
                 let answer = window.prompt(
                     gpui::PromptLevel::Warning,
                     "Discard the local draft?",
@@ -510,7 +542,9 @@ impl FileWindow {
                         match choice {
                             0 => this.update(cx, |this, cx| {
                                 this.close_after_save = true;
-                                if this.kind == FileKind::Canvas {
+                                if this.kind == FileKind::Song {
+                                    this.save_song(cx);
+                                } else if this.kind == FileKind::Canvas {
                                     this.save_canvas(cx);
                                 } else {
                                     this.save_text(window, cx);
@@ -691,7 +725,7 @@ impl FileWindow {
             self.send(message.into_text(), request_id, cx);
             return;
         }
-        if self.design.dirty() {
+        if self.song.dirty() || self.design.dirty() {
             self.error = Some("Save your edits before sending them to the team.".into());
             self.finish_composer(request_id, false, cx);
             return;
@@ -729,7 +763,7 @@ impl FileWindow {
     }
 
     fn send(&mut self, message: String, request_id: String, cx: &mut Context<Self>) {
-        if self.design.dirty() {
+        if self.song.dirty() || self.design.dirty() {
             self.error = Some("Save your edits before sending them to the team.".into());
             self.finish_composer(request_id, false, cx);
             return;
@@ -938,6 +972,24 @@ impl FileWindow {
                     }),
                 )
             })
+            .when(self.kind == FileKind::Song, |row| {
+                row.child(
+                    action_icon(
+                        "song-team",
+                        KitIcon::MessagesSquare,
+                        if team_open {
+                            "Hide song chat"
+                        } else {
+                            "Show song chat"
+                        },
+                    )
+                    .toggled(team_open)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.song.team_open = Some(!team_open);
+                        cx.notify();
+                    })),
+                )
+            })
             .when(!self.app_state.read(cx).server_is_remote(), |row| {
                 row.child(
                     action_icon("file-reveal", KitIcon::FolderOpen, "Open in Finder")
@@ -980,10 +1032,14 @@ impl FileWindow {
             requests,
             working: self.working(),
             loaded: self.detail.is_some(),
-            empty: format!(
-                "Ask the team to change this file. {} brings in the bots it needs.",
-                crate::models::agent_display_name("main", &agents)
-            ),
+            empty: if self.kind == FileKind::Song {
+                "Select a note, lyric or section and ask the team to change it.".to_owned()
+            } else {
+                format!(
+                    "Ask the team to change this file. {} brings in the bots it needs.",
+                    crate::models::agent_display_name("main", &agents)
+                )
+            },
         };
         let feed = render_feed(self, data, rush, window, cx);
         let avatars = team.iter().take(4).map(|id| {
@@ -1056,12 +1112,13 @@ impl FileWindow {
     fn render_editor(
         &mut self,
         rush: RushTheme,
+        width: f32,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         match self.kind {
             FileKind::Canvas => self.render_canvas(rush, window, cx),
-            FileKind::Song => self.render_song(rush, cx),
+            FileKind::Song => self.render_song(rush, width, cx),
             _ => self.render_text(rush, window, cx),
         }
     }
@@ -1095,14 +1152,29 @@ impl Focusable for FileWindow {
 impl Render for FileWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let rush = *cx.rush_theme();
-        let narrow = self.kind == FileKind::Canvas && window.viewport_size().width < px(1040.0);
+        let narrow = matches!(self.kind, FileKind::Song | FileKind::Canvas)
+            && window.viewport_size().width < px(1040.0);
         self.design.narrow = narrow;
         let team_open = match self.kind {
+            FileKind::Song => self.song.team_open.unwrap_or(!narrow),
             FileKind::Canvas => self.design.open.unwrap_or(!narrow),
             _ => true,
         };
         let title = self.render_title_bar(rush, team_open, cx);
-        let editor = self.render_editor(rush, window, cx);
+        let window_width: f32 = window.viewport_size().width.into();
+        let docked = self.kind == FileKind::Canvas || !narrow;
+        let panel_width = if self.kind == FileKind::Canvas && self.design.panel == Panel::Design {
+            CANVAS_INSPECTOR_WIDTH
+        } else {
+            TEAM_WIDTH
+        };
+        let editor_width = window_width
+            - if team_open && docked {
+                panel_width
+            } else {
+                0.0
+            };
+        let editor = self.render_editor(rush, editor_width, window, cx);
         let team = team_open.then(|| {
             if self.kind == FileKind::Canvas && self.design.panel == Panel::Design {
                 div()
@@ -1130,6 +1202,7 @@ impl Render for FileWindow {
                 let keys = &event.keystroke;
                 if keys.modifiers.platform && keys.key == "s" {
                     match this.kind {
+                        FileKind::Song => this.save_song(cx),
                         FileKind::Canvas => this.save_canvas(cx),
                         _ => this.save_text(window, cx),
                     }
@@ -1152,7 +1225,22 @@ impl Render for FileWindow {
                     .min_h_0()
                     .items_stretch()
                     .child(div().flex_1().min_w_0().h_full().child(editor))
-                    .when_some(team, |row, team| row.child(team)),
+                    .when_some(team, |row, team| {
+                        if narrow && self.kind == FileKind::Song {
+                            row.child(
+                                div()
+                                    .absolute()
+                                    .right_0()
+                                    .top_0()
+                                    .bottom_0()
+                                    .occlude()
+                                    .shadow(rush.shadow_float())
+                                    .child(team),
+                            )
+                        } else {
+                            row.child(team)
+                        }
+                    }),
             )
             .child(window_drag_tracker())
     }

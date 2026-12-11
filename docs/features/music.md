@@ -1,11 +1,17 @@
 ---
 title: "Music"
-description: "Planned: songs as a file kind in Spaces, written by a songwriting teammate whose melody, lyrics and simple arrangement are checked by code."
+description: "A shared song studio for arranging sections, writing melodies and drum patterns, mixing tracks, and working with the file’s bot team."
 ---
 
-A song is a `*.song` file in a [Space](spaces.md). The operator opens it in its own window, with its own team chat, and asks Main for a song or a change; Main delegates to a songwriting teammate, which composes a melody and its lyrics in Vietnamese or English, arranges it simply with chords, a style, bass and drums, and checks it before it answers. The operator can also change the arrangement in the song's window.
+Open a `*.song` in a [Space](spaces.md) to compose with its bot team. **New → Song** starts a blank arrangement. Add a section, open **Piano roll** and place notes by pitch and beat. Use **Beats** to program drums, **Lyrics** to select a line, and **Mixer** to set track levels, mute or solo. Duplicating a section appends its notes and chords. The play control auditions the arrangement on macOS. Export WAV writes a local stereo mix.
 
-<Info>**Status:** Partly built. Built: the `song` file kind, RushDino's `.song` format version 1 (chosen over MIDI), the empty-song template from the New menu and the `space` tool, and reading and writing songs through the Space file routes and the `space` tool. Not built: the songwriting teammate and skill, the checker, the arrangement rules, the song window's staff, tracks, playback and downloads. Open questions are listed under the rules below.</Info>
+The song chat follows the current musical selection. Select a note and ask the team to change its phrase, or select a lyric line and ask for different words. Main receives the file path and the selected section, bar range, track, note or line. The team reads and edits the same versioned Space file. A clean editor picks up shared revisions. If another writer saves first, the studio keeps the local draft and offers to save a copy or load the shared version. Undo and redo cover local edits since the last shared revision.
+
+The studio uses the arrangement, piano roll, step sequencer and mixer workflow documented by [LMMS](https://github.com/LMMS/lmms) and its [track creation guide](https://docs.lmms.io/user-manual/production/creating-a-track). Its native editors operate on RushDino song files. The included synthesizer renders 44.1 kHz stereo PCM and recognizes the melody, harmony, bass, accompaniment and drum parts. An explicit drum pattern lives on the drum track as `steps`, with 16 boolean positions in each of `kick`, `snare` and `hat`. A pattern repeats across each bar. Playback uses a rendered revision and stops on an edit. Export and preview currently support up to six minutes, subject to track and rendering-work limits.
+
+## Planned songwriting assistance
+
+A music-aware bot can already edit the file using the Space tool. The specialized songwriting teammate, Vietnamese tone and English stress checks, staff notation, soundfont playback and MusicXML export remain planned. The rules below describe that planned work.
 
 ## How a song is written
 
@@ -27,7 +33,7 @@ flowchart LR
 
 ### Songs and checks
 
-Decided, not built, except the `.song` format and file kind. A song is a file of a Space and its chat is the file's team chat ([Spaces](spaces.md#one-team-chat-per-file)).
+The planned checker applies to the existing studio and file format. A song is a file of a Space and its chat is the file's team chat ([Spaces](spaces.md#one-team-chat-per-file)).
 
 - **What it does.** A songwriting teammate composes a melody and its lyrics, in Vietnamese or English. The operator asks Main; Main delegates to the teammate.
 - **A song is one sung voice and an optional arrangement.** The voice has a key, a meter, a tempo, one line of notes, lyrics attached note by note, and named sections such as verse and chorus. The [arrangement](#arrangement) adds chords, a style, generated parts and a mix; the voice stays the only sung part.
@@ -38,17 +44,17 @@ Decided, not built, except the `.song` format and file kind. A song is a file of
 - **Vietnamese fit reads the tone from the written syllable.** Tones have a height: sắc and ngã are high, ngang is mid, hỏi is low-mid, huyền and nặng are low. Between two neighbouring syllables of one phrase, the melody must not move against the tones: a higher tone on a lower note, or a lower tone on a higher note, is a clash. Two different heights on the same pitch is a weak fit. When one syllable is sung over several notes, a rising tone (sắc, ngã, hỏi) must not fall and a falling tone (huyền, nặng) must not rise.
 - **English fit reads stress from a pronunciation dictionary.** In a word of several syllables, the stressed syllable must not sit on a weaker beat than an unstressed syllable of the same word. One-syllable words are free. A word the dictionary does not hold is reported as unchecked, never guessed.
 - **The dictionary is data shipped with the binary:** the CMU Pronouncing Dictionary. It is the one thing songwriting takes from outside; RushDino cannot author it.
-- **Two paths, one checker.** The melody and lyrics change only through the song's chat. The arrangement also changes in the song's window. Both paths save through the same checker, so nothing reaches the file unchecked.
+- **Two paths, one checker.** The planned checker must cover edits from the studio and its chat. Both paths share the same song file.
 - **Songs are found like any file.** A song is an entry of its Space's tree and, when a bot made it, of the Space's Results; New song in the Space's New menu makes an empty `.song`.
 - **The song window shows one song.** It draws the staff with lyrics under the notes, the chord symbols above it and the flagged syllables and notes marked, lists the checks the newest save passed and the remaining fit flags, and shows the selected note's pitch, position, syllable and tone or stress, or the selected chord. A timeline under it shows sections and one track per part (melody, chords, accompaniment, bass, drums), each with its instrument, volume, mute and solo. It plays the whole arrangement, offers the song as a download, and keeps the file's chat with Main beside it.
-- **In the song window the operator edits only the arrangement:** chords, style, which generated parts are on, each track's instrument, volume, mute and solo. Notes and lyrics have no controls there. An edit is saved through the checker; a refused edit shows the bar and chord that broke it and changes nothing.
+- **Direct editing and chat share the score.** The studio edits melody notes, sections, patterns, tempo and mix. Lyrics and chord changes can be requested through the file chat. When the checker ships, a refused edit should identify the bar and note or chord that needs attention.
 - **RushDino draws the staff itself and plays it with a soundfont.** The app renders the staff from the `.song` file, with no notation library. Playback and audio export use a General MIDI soundfont, so each track sounds like its instrument.
 - **A download is MusicXML or audio.** MusicXML, exported from the `.song` file, holds every part, so other music software can open the arrangement. Audio is the mixed song rendered with the soundfont, as WAV.
-- **Routes and tools.** Songs are read and written through the Space file routes and the `space` tool; the checker will sit in front of every write of a `*.song`. Still to add: reading a song's flags, and downloading it as MusicXML or WAV.
+- **Routes and tools.** Songs are read and written through the Space file routes and the `space` tool; the checker will sit in front of every write of a `*.song`. Flags and MusicXML export are planned. The studio already exports synthesized WAV.
 
 ### Arrangement
 
-Decided, not built. It builds on [Songs and checks](#songs-and-checks).
+The style library and harmonic checks are planned additions to the studio. This work builds on [Songs and checks](#songs-and-checks).
 
 - **Chords are a line over the melody.** Each chord is a symbol (root, quality, optional bass note) placed on a beat of a bar; it lasts until the next chord. The teammate writes chords in the same `.song` file as notes; the operator writes them in the song window.
 - **Validity blocks a save.** Every chord symbol parses, sits on a beat inside a bar, and the first bar of every section starts with one. A chord outside the key is allowed.
@@ -57,7 +63,7 @@ Decided, not built. It builds on [Songs and checks](#songs-and-checks).
 - **The mix is per track.** Each track has a General MIDI instrument, a volume, mute and solo. The mix is saved in the `.song` file and used by playback and audio export.
 - **Parts stay accompaniment.** Generated parts are never sung, carry no lyrics, and are not checked for tone or stress fit.
 
-Why: chords and a groove are what make a melody sound like a song, and a style pattern expanded by code gives a playable arrangement without the model counting beats. Letting the operator edit only the arrangement keeps the checked melody and lyrics behind one path while making the parts quick to try. A soundfont is the smallest step from a beep to instruments that sound real.
+Why: chords and a groove are what make a melody sound like a song, and a style pattern expanded by code gives a playable arrangement without the model counting beats. The studio and the file chat both need the same timing and pitch rules. A soundfont is the smallest step from a beep to instruments that sound real.
 
 #### Open questions
 
@@ -78,3 +84,6 @@ Related: [Spaces](spaces.md#files-and-kinds).
 | --- | --- |
 | `crates/server/src/spaces/kinds.rs` | The `song` kind and the empty `.song` v1 template |
 | `crates/server/src/agent_tools/spaces.rs` | The `space` tool, which describes the `.song` format to bots |
+| `crates/desktop/src/views/file_window/song.rs` | The studio, shared selection and revision-aware editor |
+| `crates/desktop/src/models/song.rs` | Song edits and compatibility with existing version 1 files |
+| `crates/desktop/src/models/song/audio.rs` | Synthesized playback and WAV rendering |
