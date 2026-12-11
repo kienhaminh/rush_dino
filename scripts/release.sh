@@ -6,10 +6,10 @@ usage() {
 Usage: ./scripts/release.sh <major|minor|patch> [--latest|--beta]
        ./scripts/release.sh --beta
 
-  major|minor|patch  Bump version, then tag (stable or beta).
-  --latest           Tag as stable release (default).
-  --beta             With bump: tag bumped version as beta (e.g. 0.1.0 -> v0.1.1-beta.1).
-                     Alone: tag current version as beta, no bump (e.g. 0.1.0 -> v0.1.0-beta.1).
+  major|minor|patch  Bump the version and open a release pull request into main.
+  --latest           Prepare a stable release (default).
+  --beta             With bump: request the next version as beta (e.g. 0.1.0 -> v0.1.1-beta.1).
+                     Alone: request the current version as beta, no bump (e.g. 0.1.0 -> v0.1.0-beta.1).
 EOF
 }
 
@@ -33,7 +33,7 @@ backup_version_file() {
 
 rollback_version_files() {
   local i
-  if [[ ${#VERSION_FILE_TARGETS[@]} -eq 0 ]]; then
+  if [[ -z "${VERSION_FILE_TARGETS[0]:-}" ]]; then
     return
   fi
   for i in "${!VERSION_FILE_TARGETS[@]}"; do
@@ -50,7 +50,7 @@ cleanup_release_state() {
 
   if [[ "$exit_code" -ne 0 ]]; then
     rollback_version_files
-  elif [[ ${#VERSION_FILE_BACKUPS[@]} -gt 0 ]]; then
+  elif [[ -n "${VERSION_FILE_BACKUPS[0]:-}" ]]; then
     for i in "${!VERSION_FILE_BACKUPS[@]}"; do
       rm -f "${VERSION_FILE_BACKUPS[$i]}"
     done
@@ -230,15 +230,6 @@ ensure_not_detached() {
   git symbolic-ref --quiet HEAD >/dev/null 2>&1 || die "HEAD is detached; checkout a branch before releasing"
 }
 
-current_branch() {
-  git branch --show-current
-}
-
-ensure_upstream() {
-  local branch="$1"
-  git rev-parse --abbrev-ref "${branch}@{upstream}" >/dev/null 2>&1 || die "Current branch has no upstream configured"
-}
-
 ensure_tag_absent() {
   local tag="$1" rc
 
@@ -253,20 +244,19 @@ ensure_tag_absent() {
 }
 
 run_release() {
-  local repo_root cargo_toml current_version next_version tag branch commit_message
+  local repo_root cargo_toml current_version next_version tag release_branch title criticality_choice rel_path
 
   repo_root="$(cd "$(dirname "$0")/.." && pwd)"
   cargo_toml="$repo_root/Cargo.toml"
 
+  cd "$repo_root"
   require_tool git
+  require_tool gh
   require_tool cargo
   require_tool perl
 
   ensure_clean_tree
   ensure_not_detached
-
-  branch="$(current_branch)"
-  ensure_upstream "$branch"
 
   current_version="$(read_workspace_version "$cargo_toml")"
   if [[ "$BUMP_MODE" == "none" ]]; then
@@ -281,24 +271,16 @@ run_release() {
     ensure_tag_absent "$tag"
   fi
 
-  # Ask whether this is a critical/hotfix release
-  release_body=""
-  echo ""
-  echo "Is this a critical/hotfix release?"
-  echo "  1) No (normal release)"
-  echo "  2) Yes (critical/hotfix — users cannot skip this update)"
-  read -r -p "Choice [1]: " criticality_choice
-  case "${criticality_choice:-1}" in
-    2)
-      release_body="[CRITICAL] "
-      echo "Marked as CRITICAL release."
-      ;;
-    *)
-      echo "Normal release."
-      ;;
+  release_branch="release/$tag"
+  title="Release $tag"
+  read -r -p "Is this a critical update that users cannot skip? [y/N] " criticality_choice || criticality_choice=""
+  case "$criticality_choice" in
+    [yY]|[yY][eE][sS]) title="[CRITICAL] $title" ;;
   esac
 
+  git switch -c "$release_branch"
   if [[ "$BUMP_MODE" != "none" ]]; then
+    backup_version_file "$repo_root/Cargo.lock"
     update_workspace_version "$cargo_toml" "$next_version"
     update_desktop_version "$repo_root" "$next_version"
   fi
@@ -313,18 +295,16 @@ run_release() {
       fi
     done
     git -C "$repo_root" add "${add_paths[@]}"
-    commit_message="chore: release $tag"
-    git -C "$repo_root" commit -m "$commit_message"
   fi
-  if [[ -n "$release_body" ]]; then
-    git -C "$repo_root" tag -a "$tag" -m "${release_body}Release ${tag}"
-  else
-    git -C "$repo_root" tag "$tag"
-  fi
-  git -C "$repo_root" push
-  git -C "$repo_root" push origin "$tag"
+  # A beta of the current version can intentionally leave the manifests unchanged.
+  git commit --allow-empty -m "$title"
+  cleanup_release_state 0
+  VERSION_FILE_TARGETS=()
+  VERSION_FILE_BACKUPS=()
 
-  printf 'Released %s\n' "$tag"
+  git push -u origin "$release_branch"
+  gh pr create --base main --head "$release_branch" --title "$title" \
+    --body "Publish $tag from the merge commit after the main branch checks pass."
 }
 
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then

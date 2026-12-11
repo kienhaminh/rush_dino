@@ -5,7 +5,7 @@ description: "How RushDino is installed, kept running and updated."
 
 `rushdino` is one CLI: it initializes a runtime home, starts and stops the server (locally or on a remote Linux host or persistent-volume container such as Railway) and repairs an install, and it embeds the server. The runtime home is `~/.rushdino` by default (`RUSHDINO_HOME` overrides it); secrets live in `credentials.toml`, never in `config.toml`. `rushdino configure` writes those files and then asks a server running on this home to read them again (`POST /api/config/reload`), so a new provider works without a restart.
 
-<Info>**Status:** Built on macOS and Linux. On Windows, updates are manual. Release tags publish CLI/server binaries, a multi-arch server container image, and Desktop packages with SHA-256 checksums; the macOS and Linux Desktop packages carry that release's server, and macOS also gets a disk image that installs by dragging RushDino to Applications (`scripts/build-mac-installer.sh` makes the same from a checkout).</Info>
+<Info>**Status:** Built on macOS and Linux. On Windows, updates are manual. Merging a release pull request into `main` publishes CLI/server binaries, a multi-arch server container image, and Desktop packages with SHA-256 checksums; the macOS and Linux Desktop packages carry that release's server, and macOS also gets a disk image that installs by dragging RushDino to Applications (`scripts/build-mac-installer.sh` makes the same from a checkout).</Info>
 
 ## Rules
 
