@@ -975,11 +975,7 @@ pub async fn write_file(
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => None,
             Err(err) => return Err(err.into()),
         };
-        if existing.is_none()
-            && expected_modified_at.is_some()
-            && kinds::canvas_root(&rel_for_write).is_some()
-            && name.to_ascii_lowercase().ends_with(".svg")
-        {
+        if existing.is_none() && expected_modified_at.is_some() {
             return Err(AppError::Conflict(format!(
                 "`{rel_for_write}` was removed since it was read; read it again before writing"
             )));
@@ -1012,11 +1008,12 @@ pub async fn write_file(
                 }
             }
         }
-        let canvas_svg = cfg!(any(target_os = "macos", target_os = "linux"))
-            && kinds::canvas_root(&rel_for_write).is_some()
-            && name.to_ascii_lowercase().ends_with(".svg");
-        let file = if canvas_svg {
-            // Stage canvas frames alongside the target, then publish the complete file in one rename.
+        let kind = kinds::kind_of_file(&rel_for_write);
+        let canvas_svg = kind == FileKind::Canvas && name.to_ascii_lowercase().ends_with(".svg");
+        let atomic_save = cfg!(any(target_os = "macos", target_os = "linux"))
+            && (kind == FileKind::Song || kind == FileKind::Doc || canvas_svg);
+        let file = if atomic_save {
+            // Stage editable files alongside the target, then publish the complete file in one rename.
             // Verify existing targets with the same write permission, symlink and hard-link checks.
             if existing.is_some() {
                 open_for_write(&root_canonical, &dir, &name, false)?;
@@ -1059,7 +1056,7 @@ pub async fn write_file(
         };
         let meta = file.metadata()?;
         Ok(TreeEntry {
-            kind: kinds::kind_of_file(&rel_for_write),
+            kind,
             path: rel_for_write,
             size: Some(meta.len()),
             modified_at: modified_at(&meta),
