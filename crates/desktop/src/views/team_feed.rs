@@ -281,7 +281,9 @@ fn user_bubble(
                 .bg(rush.user_bubble)
                 .text_color(rush.on_user_bubble)
                 .text_size(TYPE_BODY)
-                .child(crate::models::spaces::tags_as_text(operator_text(&m.content)).into_owned()),
+                .child(crate::views::links::operator_source_text(
+                    &crate::models::spaces::tags_as_text(operator_text(&m.content)),
+                )),
         )
         .when_some(time, |this, t| {
             this.child(

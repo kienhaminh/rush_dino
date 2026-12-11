@@ -20,8 +20,8 @@ use crate::models::{
 };
 use crate::shell::{WINDOW_HEADER_HEIGHT, window_drag};
 use crate::theme::{
-    ActiveRushTheme as _, COLUMN_MAX_WIDTH, RADIUS_PILL, RushTheme, TYPE_HEADLINE, TYPE_MICRO,
-    TYPE_SECONDARY, TYPE_TITLE, ghost_button,
+    ActiveRushTheme as _, COLUMN_MAX_WIDTH, RADIUS_PILL, RushTheme, TYPE_MICRO, TYPE_SECONDARY,
+    ghost_button,
 };
 use crate::views::chat::avatar::bot_accent;
 use crate::views::chat::helpers::{
@@ -44,8 +44,6 @@ use crate::views::chat::view::ChatView;
 
 /// Column gap between transcript items: DESIGN.md `4px` same-sender spacing.
 const SAME_SENDER_GAP: Pixels = px(4.0);
-/// Transcript top padding that clears the floating bot pill (mock `.tl` padding-top 56).
-const TRANSCRIPT_TOP_INSET: Pixels = px(56.0);
 /// Extra top space on a sender change, so the total reaches DESIGN.md's `16px`.
 const SENDER_CHANGE_EXTRA: Pixels = px(12.0);
 /// Extra top space before a note (`Messaged …`, `Message from …`), so it sits `12px` from the
@@ -716,6 +714,7 @@ fn hash_row_tail(row: &TranscriptRow, hasher: &mut DefaultHasher) {
 #[allow(clippy::too_many_arguments)]
 fn render_transcript_row(
     row: &TranscriptRow,
+    padding: Pixels,
     ix: usize,
     total_rows: usize,
     agents: &[AgentSummary],
@@ -859,7 +858,7 @@ fn render_transcript_row(
     };
 
     let top_pad = if ix == 0 {
-        TRANSCRIPT_TOP_INSET
+        WINDOW_HEADER_HEIGHT + px(HEADER_PILL_TOP) + padding
     } else {
         SAME_SENDER_GAP + row.extra_top()
     };
@@ -884,7 +883,7 @@ fn render_transcript_row(
     v_flex()
         .w_full()
         .items_center()
-        .px_6()
+        .px(padding)
         .pt(top_pad)
         .pb(bottom_pad)
         .child(v_flex().w_full().max_w(COLUMN_MAX_WIDTH).child(inner))
@@ -944,6 +943,8 @@ pub fn render_transcript_area(
     cx: &mut Context<ChatView>,
 ) -> AnyElement {
     let rush = *cx.rush_theme();
+    let padding = crate::theme::page_content_padding(window);
+    let composer_inset = view.composer_height + padding;
     let visible_turn_limit = view.visible_turn_limit();
     let (
         cache_key,
@@ -1073,8 +1074,9 @@ pub fn render_transcript_area(
             .flex_1()
             .min_h_0()
             .w_full()
+            .pb(composer_inset)
             .child(header)
-            .child(render_empty_state(&active_bot.name, rush))
+            .child(render_empty_state(&active_bot.name, padding, rush))
             .into_any_element();
     }
 
@@ -1205,6 +1207,7 @@ pub fn render_transcript_area(
                         view_entity.update(cx, |this, cx| {
                             render_transcript_row(
                                 row,
+                                padding,
                                 ix,
                                 total_rows,
                                 &agents_ref,
@@ -1215,14 +1218,15 @@ pub fn render_transcript_area(
                             )
                         })
                     })
-                    .size_full(),
+                    .size_full()
+                    .pb(composer_inset),
                 )
                 .vertical_scrollbar(&list_state)
                 .when(scrolled_up, |this| {
                     this.child(
                         div()
                             .absolute()
-                            .bottom_3()
+                            .bottom(composer_inset + px(12.0))
                             .left_0()
                             .right_0()
                             .flex()
@@ -1336,10 +1340,12 @@ fn render_transcript_header(
             crate::shell::stops_window_drag(h_flex().id("chat-header-bot"))
                 .group("chat-header-bot")
                 .h(px(44.0))
+                .max_w_full()
+                .min_w_0()
                 .items_center()
-                .gap(px(10.0))
-                .pl(px(6.0))
-                .pr_4()
+                // The avatar artwork already has an inset inside its 36px box.
+                .pl_1p5()
+                .pr_2()
                 .rounded(RADIUS_PILL)
                 // Frosted pill: a slightly see-through `surface` with a `hair` ring and the
                 // control shadow, so text scrolling under it shows through softly.
@@ -1381,12 +1387,10 @@ fn render_transcript_header(
                     )
                 })
                 .child({
-                    let label = div()
+                    let label = crate::theme::toolbar_title(div())
+                        .ml_2()
                         .min_w_0()
                         .truncate()
-                        .text_size(TYPE_HEADLINE)
-                        .line_height(px(16.0))
-                        .font_weight(gpui::FontWeight::MEDIUM)
                         .text_color(rush.text)
                         .child(bot_name.to_owned());
                     if bot_id == "main" {
@@ -1399,38 +1403,43 @@ fn render_transcript_header(
                         label
                     }
                 })
+                .when_some(active_run.filter(|r| r.is_active()), |this, run| {
+                    let waiting =
+                        matches!(run.state.as_str(), "awaiting_approval" | "awaiting_input");
+                    let dot_color = if waiting {
+                        rush.attention_fill
+                    } else {
+                        rush.accent
+                    };
+                    this.child(
+                        h_flex()
+                            .ml_2()
+                            .flex_shrink_0()
+                            .items_center()
+                            .gap_1p5()
+                            .child(div().size(px(6.0)).rounded(RADIUS_PILL).bg(dot_color))
+                            .when(waiting, |row| {
+                                row.child(
+                                    div()
+                                        .text_size(TYPE_SECONDARY)
+                                        .line_height(px(20.0))
+                                        .text_color(rush.text_subtle)
+                                        .child("Waiting on you"),
+                                )
+                            }),
+                    )
+                })
                 .when(!inspector_open, |this| {
                     this.child(
                         div()
                             .w_0()
-                            .ml(px(-10.0))
+                            .flex_shrink_0()
                             .overflow_hidden()
-                            .group_hover("chat-header-bot", |s| s.w(px(16.0)).ml(px(-4.0)))
+                            .group_hover("chat-header-bot", |s| s.w(px(16.0)).ml_1())
                             .child(
                                 Icon::new(IconName::ChevronRight)
                                     .size(px(16.0))
                                     .text_color(rush.icon),
-                            ),
-                    )
-                })
-                .when_some(active_run.filter(|r| r.is_active()), |this, run| {
-                    let waiting =
-                        matches!(run.state.as_str(), "awaiting_approval" | "awaiting_input");
-                    let (dot_color, label) = if waiting {
-                        (rush.attention_fill, "Waiting on you")
-                    } else {
-                        (rush.accent, "Working")
-                    };
-                    this.child(
-                        h_flex()
-                            .items_center()
-                            .gap_1p5()
-                            .child(div().size(px(6.0)).rounded(RADIUS_PILL).bg(dot_color))
-                            .child(
-                                div()
-                                    .text_size(TYPE_SECONDARY)
-                                    .text_color(rush.text_subtle)
-                                    .child(label),
                             ),
                     )
                 }),
@@ -1438,7 +1447,7 @@ fn render_transcript_header(
         .into_any_element()
 }
 
-fn render_empty_state(bot_name: &str, rush: RushTheme) -> AnyElement {
+fn render_empty_state(bot_name: &str, padding: Pixels, rush: RushTheme) -> AnyElement {
     div()
         .flex_1()
         .min_h_0()
@@ -1446,12 +1455,9 @@ fn render_empty_state(bot_name: &str, rush: RushTheme) -> AnyElement {
         .flex()
         .items_center()
         .justify_center()
-        .px_6()
+        .px(padding)
         .child(
-            div()
-                .text_size(TYPE_TITLE)
-                .line_height(px(26.0))
-                .font_weight(gpui::FontWeight::MEDIUM)
+            crate::theme::page_title(div())
                 .text_color(rush.text)
                 .child(format!("Message {bot_name}")),
         )
