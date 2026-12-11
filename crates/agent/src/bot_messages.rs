@@ -81,6 +81,12 @@ pub(crate) async fn send(
             content = RichContent::from_markdown(notification.as_ref());
         }
     }
+    // The channel outbox matches a notification against the run's plain-text final reply.
+    let published = if crate::channel_turn::channel_of_conversation(conversation_id).is_some() {
+        content.fallback_text.as_str()
+    } else {
+        notification.as_ref()
+    };
     let inserted = sqlx::query(
         "INSERT INTO user_notifications(id,conversation_id,run_id,kind,text,created_at) \
          SELECT ?,?,?,'progress',?,? WHERE EXISTS(SELECT 1 FROM runtime_runs WHERE id=? \
@@ -91,7 +97,7 @@ pub(crate) async fn send(
     .bind(&id)
     .bind(conversation_id)
     .bind(run_id)
-    .bind(notification.as_ref())
+    .bind(published)
     .bind(Utc::now().to_rfc3339())
     .bind(run_id)
     .bind(routine_run && ctx.root_chat.is_some())
