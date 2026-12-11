@@ -253,7 +253,9 @@ async fn codex_headless_passes_token_via_env_and_parses_exec_json() {
 printf '%s\n' "$@" > "{args}"
 cat > "{stdin}"
 printf '%s\n' '{{"type":"item.completed","item":{{"type":"reasoning","text":"checking"}}}}'
-printf '%s\n' '{{"type":"item.completed","item":{{"type":"agent_message","text":"Codex reply"}}}}'
+printf '%s\n' '{{"type":"item.completed","item":{{"id":"m1","type":"agent_message","text":"Searching now"}}}}'
+printf '%s\n' '{{"type":"item.completed","item":{{"id":"s1","type":"web_search","query":"example"}}}}'
+printf '%s\n' '{{"type":"item.completed","item":{{"id":"m2","type":"agent_message","text":"Codex reply"}}}}'
 printf '%s\n' '{{"type":"turn.completed","usage":{{"input_tokens":7,"cached_input_tokens":2,"output_tokens":3}}}}'
 "#,
             env = env_log.display(),
