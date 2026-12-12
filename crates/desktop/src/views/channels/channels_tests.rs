@@ -483,3 +483,250 @@ fn a_failed_refresh_keeps_the_section_it_already_shows() {
     merge(&mut slot, Err(err("down again")));
     assert_eq!(slot, Some(Ok(3)), "a later failure keeps the shown data");
 }
+
+// Failure cases: a pending chat hides among the active ones, the list reorders the server's
+// order inside a stack, labels show when nothing waits, or the arrow keys walk a different
+// order than the one on screen.
+#[test]
+fn pending_chats_stack_under_to_review_above_the_other_chats() {
+    use super::model::{CHATS_LABEL, REVIEW_LABEL, list_sections, shown_order};
+    let with = |id: &str, state: ChannelState| {
+        let mut c = group();
+        c.id = id.into();
+        c.state = state;
+        c
+    };
+    let list = vec![
+        with("p1", ChannelState::Pending),
+        with("a1", ChannelState::Active),
+        with("p2", ChannelState::Pending),
+        with("b1", ChannelState::Blocked),
+    ];
+    let shape: Vec<(Option<&str>, Vec<&str>)> = list_sections(&list)
+        .into_iter()
+        .map(|s| (s.label, s.channels.iter().map(|c| c.id.as_str()).collect()))
+        .collect();
+    assert_eq!(
+        shape,
+        [
+            (Some(REVIEW_LABEL), vec!["p1", "p2"]),
+            (Some(CHATS_LABEL), vec!["a1", "b1"]),
+        ]
+    );
+    assert_eq!(shown_order(&list), ["p1", "p2", "a1", "b1"]);
+
+    let quiet = vec![
+        with("a1", ChannelState::Active),
+        with("x", ChannelState::Paused),
+    ];
+    let sections = list_sections(&quiet);
+    assert_eq!(sections.len(), 1);
+    assert_eq!(sections[0].label, None, "no labels when nothing waits");
+
+    let waiting = vec![with("p1", ChannelState::Pending)];
+    assert_eq!(list_sections(&waiting).len(), 1, "no empty Chats stack");
+}
+
+// Failure case: every row repeats "Active", or a paused or blocked chat looks active.
+#[test]
+fn a_row_names_only_an_unusual_state() {
+    assert!(!ChannelState::Pending.named_on_row());
+    assert!(!ChannelState::Active.named_on_row());
+    assert!(ChannelState::Paused.named_on_row());
+    assert!(ChannelState::Blocked.named_on_row());
+}
+
+// Failure cases: different things merge into one stack (another bot, another sentence, a
+// failure among successes, or two tasks whose titles differ), a stack spans unrelated rows,
+// or an open stack closes when a new matching row arrives on top.
+#[test]
+fn consecutive_rows_that_say_the_same_thing_stack() {
+    use super::model::activity_runs;
+    let row = |id: &str, bot: &str, text: &str, error: Option<&str>, title: Option<&str>| {
+        activity(json!({
+            "id": id, "kind": "reply", "botId": bot, "botName": bot, "text": text,
+            "taskTitle": title, "failed": error.is_some(), "error": error,
+            "at": "2026-12-04T18:40:00Z",
+        }))
+    };
+    let items = [
+        row("r3", "main", "replied in the chat", None, None),
+        row("r2", "main", "replied in the chat", None, None),
+        row("r1", "main", " replied in the chat ", None, None),
+        row(
+            "f2",
+            "main",
+            "couldn't send a reply",
+            Some("Too many requests"),
+            None,
+        ),
+        row(
+            "f1",
+            "main",
+            "couldn't send a reply",
+            Some("Too many requests"),
+            None,
+        ),
+        row(
+            "f0",
+            "main",
+            "couldn't send a reply",
+            Some("Blocked by the chat"),
+            None,
+        ),
+        row("b1", "builder", "replied in the chat", None, None),
+        row("t2", "main", "started a task", None, Some("Ship it")),
+        row("t1", "main", "started a task", None, Some("Invoice")),
+        row("r0", "main", "replied in the chat", None, None),
+    ];
+    let rows: Vec<(&ChannelActivity, String)> =
+        items.iter().map(|i| (i, "18:40".to_owned())).collect();
+    let runs = activity_runs(&rows);
+    let shape: Vec<Vec<&str>> = runs
+        .iter()
+        .map(|r| r.rows.iter().map(|(i, _)| i.id.as_str()).collect())
+        .collect();
+    assert_eq!(
+        shape,
+        [
+            vec!["r3", "r2", "r1"],
+            vec!["f2", "f1"],
+            vec!["f0"],
+            vec!["b1"],
+            vec!["t2"],
+            vec!["t1"],
+            vec!["r0"],
+        ]
+    );
+    assert_eq!(runs[0].count(), 3);
+    assert_eq!(runs[0].first().0.id, "r3", "the stack shows the newest row");
+    assert_eq!(runs[0].key(), "r1", "keyed by its oldest row");
+
+    // A new reply on top joins the same stack under the same key.
+    let newer = row("r4", "main", "replied in the chat", None, None);
+    let mut more = vec![(&newer, "18:50".to_owned())];
+    more.extend(rows.iter().cloned());
+    assert_eq!(activity_runs(&more)[0].key(), "r1");
+}
+
+// Failure cases: one person's messages in a row repeat their name, two different people with
+// the same display name (or no name) merge, or the stack loses the order they came in.
+#[test]
+fn held_messages_from_one_person_in_a_row_share_a_header() {
+    use super::model::held_groups;
+    let message = |id: &str, user: Option<&str>, name: &str, text: &str| -> ChannelMessage {
+        serde_json::from_value(json!({
+            "id": id, "direction": "in", "senderUserId": user, "senderName": name,
+            "text": text, "state": "held", "createdAt": format!("2026-12-04T09:1{id}:00Z"),
+        }))
+        .unwrap()
+    };
+    let rows = [
+        message("1", Some("42"), "Thao", "Hi!"),
+        message("2", Some("42"), "Thao", "We resell tea."),
+        message("3", Some("43"), "Thao", "Another Thao"),
+        message("4", None, "", "anon one"),
+        message("5", None, "", "anon two"),
+        message("6", Some("42"), "Thao", "Back again"),
+    ];
+    let held: Vec<&ChannelMessage> = rows.iter().collect();
+    let groups = held_groups(&held);
+    let shape: Vec<(&str, &str, Vec<&str>)> = groups
+        .iter()
+        .map(|g| (g.sender, g.created_at, g.texts.clone()))
+        .collect();
+    assert_eq!(
+        shape,
+        [
+            (
+                "Thao",
+                "2026-12-04T09:11:00Z",
+                vec!["Hi!", "We resell tea."]
+            ),
+            ("Thao", "2026-12-04T09:13:00Z", vec!["Another Thao"]),
+            (
+                "Someone",
+                "2026-12-04T09:14:00Z",
+                vec!["anon one", "anon two"]
+            ),
+            ("Thao", "2026-12-04T09:16:00Z", vec!["Back again"]),
+        ]
+    );
+}
+
+#[test]
+fn the_notes_count_shows_only_near_the_limit() {
+    use super::model::notes_count_shown;
+    assert!(!notes_count_shown(0));
+    assert!(!notes_count_shown(NOTES_MAX_CHARS * 9 / 10 - 1));
+    assert!(notes_count_shown(NOTES_MAX_CHARS * 9 / 10));
+    assert!(notes_count_shown(NOTES_MAX_CHARS + 1));
+}
+
+// Failure cases: a long history pushes the page down because nothing is cut, the cut splits a
+// stack or drops a day's label, or "Show earlier" counts stacks instead of entries.
+#[test]
+fn a_long_activity_shows_its_newest_stacks_and_counts_the_rest() {
+    use super::model::activity_view;
+    let at = |id: String, text: &str, at: &str| {
+        activity(
+            json!({ "id": id, "kind": "reply", "botId": "main", "botName": "Dino",
+            "text": text, "failed": false, "at": at }),
+        )
+    };
+    let mut items = Vec::new();
+    // Today: 5 replies (one stack), a post, a question.
+    for n in 0..5 {
+        items.push(at(
+            format!("r{n}"),
+            "replied in the chat",
+            "2026-12-04T18:40:00Z",
+        ));
+    }
+    items.push(at(
+        "p".into(),
+        "posted a message in the chat",
+        "2026-12-04T18:00:00Z",
+    ));
+    items.push(at(
+        "q".into(),
+        "asked Builder a question",
+        "2026-12-04T17:00:00Z",
+    ));
+    // 30 Nov: alternating posts and replies, so none of them stack.
+    for n in 0..4 {
+        let text = if n % 2 == 0 {
+            "posted a message in the chat"
+        } else {
+            "replied in the chat"
+        };
+        items.push(at(format!("o{n}"), text, "2026-11-30T09:00:00Z"));
+    }
+    let now = Utc.with_ymd_and_hms(2026, 12, 4, 20, 0, 0).unwrap();
+    let days = activity_days(&items, &now);
+
+    let cut = activity_view(&days, Some(4));
+    let shape: Vec<(&str, Vec<usize>)> = cut
+        .days
+        .iter()
+        .map(|(label, runs)| (label.as_str(), runs.iter().map(|r| r.count()).collect()))
+        .collect();
+    assert_eq!(shape, [("Today", vec![5, 1, 1]), ("30 Nov", vec![1])]);
+    assert_eq!(
+        cut.hidden, 3,
+        "the three older entries wait behind Show earlier"
+    );
+
+    let all = activity_view(&days, None);
+    assert_eq!(all.days.len(), 2);
+    assert_eq!(all.days[1].1.len(), 4);
+    assert_eq!(all.hidden, 0);
+
+    let short = activity_view(&days, Some(3));
+    assert_eq!(
+        short.days.len(),
+        1,
+        "a day with nothing left to show has no label"
+    );
+    assert_eq!(short.hidden, 4);
+}
