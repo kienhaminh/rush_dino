@@ -1,17 +1,21 @@
 use serde_json::json;
 
 use crate::models::{
-    CliModelEntry, CliProviderStatus, QuotaCredits, QuotaWindow, SubscriptionMetrics,
+    CliModelEntry, CliProviderStatus, HealthResponse, QuotaCredits, QuotaWindow,
+    SubscriptionMetrics,
 };
+use crate::state::ServerStatus;
 
 use super::components::DotTone;
 use super::count_noun;
-use super::general::{extract_port_from_url, network_label};
+use super::general::{connection_line, network_label};
 use super::profile_key_provider;
 use super::providers::{
-    cli_provider_status_copy, credential_is_set, oauth_status_label, profile_api_key_set,
+    chat_blocker_copy, cli_provider_status_copy, credential_is_set, oauth_status_label,
+    profile_api_key_set,
 };
 use super::should_reload_on_settings_observe;
+use super::subscription_oauth::subscription_row_state;
 use super::usage::{
     QuotaTone, awaiting_usage, format_credits_summary, format_remaining_percent,
     format_remaining_whole, format_reset_relative, format_reset_timestamp, group_quota_windows,
@@ -250,9 +254,27 @@ fn reset_timestamp_and_credential_helpers_handle_valid_and_empty_inputs() {
     assert!(!credential_is_set(Some(&creds), "gemini_api_key"));
     assert!(profile_api_key_set(Some(&creds), "p-or"));
     assert!(!profile_api_key_set(Some(&creds), "p-oauth"));
+}
 
-    assert_eq!(extract_port_from_url("http://127.0.0.1:28847"), Some(28847));
-    assert_eq!(extract_port_from_url("http://localhost"), None);
+#[test]
+fn connection_line_says_where_and_whether_chat_works() {
+    let health: HealthResponse = serde_json::from_value(json!({ "status": "ok" })).unwrap();
+    let ready = ServerStatus::Ready(health);
+    let (tone, label, detail) = connection_line(&ready, Some("This Mac"), Some(true));
+    assert_eq!((tone, label), (DotTone::Ok, "Connected"));
+    assert_eq!(detail.as_deref(), Some("This Mac · Chat ready"));
+
+    let (_, _, detail) = connection_line(&ready, Some("Railway"), Some(false));
+    assert_eq!(detail.as_deref(), Some("Railway · Chat needs a model"));
+
+    let error = ServerStatus::Error("connection refused".to_owned());
+    let (tone, label, detail) = connection_line(&error, Some("Railway"), Some(true));
+    assert_eq!((tone, label), (DotTone::Bad, "Can't connect"));
+    assert_eq!(detail.as_deref(), Some("Railway · connection refused"));
+
+    let (tone, label, detail) = connection_line(&ServerStatus::Unconfigured, None, None);
+    assert_eq!((tone, label), (DotTone::Idle, "Not connected"));
+    assert_eq!(detail, None);
 }
 
 #[test]
@@ -277,16 +299,17 @@ fn cli_provider_status_copy_covers_all_auth_states() {
         observed_at: "2026-12-03T06:00:00Z".to_owned(),
     };
 
-    let (tone, label, detail) = cli_provider_status_copy(
-        &base("claude", "claude", "ready", "claude auth login"),
-        false,
-    );
+    let claude = base("claude", "claude", "ready", "claude auth login");
+    let (tone, label, detail) = cli_provider_status_copy(&claude, false, false);
     assert!(matches!(tone, DotTone::Ok));
     assert_eq!(label, "Connected");
+    assert_eq!(detail.as_deref(), Some("Max (5x)"));
+    // The CLI's version is a Developer mode detail.
+    let (_, _, detail) = cli_provider_status_copy(&claude, false, true);
     assert_eq!(detail.as_deref(), Some("Max (5x) · 1.0.0"));
 
     let opencode = base("opencode", "opencode", "needs_login", "opencode auth login");
-    let (tone, label, detail) = cli_provider_status_copy(&opencode, false);
+    let (tone, label, detail) = cli_provider_status_copy(&opencode, false, false);
     assert!(matches!(tone, DotTone::Live));
     assert_eq!(label, "Sign in required");
     assert_eq!(
@@ -297,6 +320,7 @@ fn cli_provider_status_copy_covers_all_auth_states() {
     let (tone, label, detail) = cli_provider_status_copy(
         &base("codex", "codex", "not_installed", "codex login"),
         false,
+        false,
     );
     assert!(matches!(tone, DotTone::Idle));
     assert_eq!(label, "Not installed");
@@ -304,23 +328,27 @@ fn cli_provider_status_copy_covers_all_auth_states() {
 
     // On a server elsewhere the terminal is the server's, and Codex and Claude Code sign in
     // through the row's button instead.
-    let (_, _, detail) = cli_provider_status_copy(&opencode, true);
+    let (_, _, detail) = cli_provider_status_copy(&opencode, true, false);
     assert_eq!(
         detail.as_deref(),
         Some("Run `opencode auth login` in a terminal on the server")
     );
-    let (_, label, detail) =
-        cli_provider_status_copy(&base("codex", "codex", "needs_login", "codex login"), true);
+    let (_, label, detail) = cli_provider_status_copy(
+        &base("codex", "codex", "needs_login", "codex login"),
+        true,
+        false,
+    );
     assert_eq!((label, detail), ("Sign in required", None));
     let (_, _, detail) = cli_provider_status_copy(
         &base("codex", "codex", "not_installed", "codex login"),
         true,
+        false,
     );
     assert_eq!(detail.as_deref(), Some("codex is not on the server"));
 
     let mut failed = base("antigravity", "agy", "unknown", "agy");
     failed.note = Some("CLI timed out".to_owned());
-    let (tone, label, detail) = cli_provider_status_copy(&failed, false);
+    let (tone, label, detail) = cli_provider_status_copy(&failed, false, false);
     assert!(matches!(tone, DotTone::Bad));
     assert_eq!(label, "Check failed");
     assert_eq!(detail.as_deref(), Some("CLI timed out"));
@@ -572,5 +600,60 @@ fn a_code_made_here_carries_an_address_another_computer_can_use() {
     assert_eq!(
         code_address("http://127.0.0.1:28847", &json!({ "token": "t" })),
         (None, None)
+    );
+}
+
+#[test]
+fn chat_blocker_reads_the_usual_reason_in_plain_words() {
+    let plain = "Chat needs a model. Sign in to ChatGPT or Claude, or add an OpenRouter key.";
+    assert_eq!(chat_blocker_copy(None), plain);
+    assert_eq!(
+        chat_blocker_copy(Some(
+            "Connect your ChatGPT or Claude subscription in Settings → Providers to enable chat on this server."
+        )),
+        plain
+    );
+    assert_eq!(
+        chat_blocker_copy(Some("model gpt-x is not available")),
+        "Chat can't start: model gpt-x is not available"
+    );
+}
+
+#[test]
+fn subscription_rows_say_whether_the_server_is_signed_in() {
+    let plan = |provider: &str, status: &str| SubscriptionMetrics {
+        profile_id: format!("{provider}-{status}"),
+        profile_name: provider.to_owned(),
+        provider: provider.to_owned(),
+        plan_type: None,
+        status: status.to_owned(),
+        observed_at: None,
+        error: None,
+        windows: Vec::new(),
+        credits: None,
+    };
+    assert_eq!(subscription_row_state(&[], "openai"), None);
+
+    let subs = [
+        plan("openai", "available"),
+        plan("anthropic", "disconnected"),
+    ];
+    assert_eq!(
+        subscription_row_state(&subs, "openai"),
+        Some((DotTone::Ok, "Signed in"))
+    );
+    assert_eq!(
+        subscription_row_state(&subs, "anthropic"),
+        Some((DotTone::Live, "Sign in required"))
+    );
+
+    // One working plan is enough, even beside one that lost its sign-in.
+    let subs = [
+        plan("anthropic", "disconnected"),
+        plan("anthropic", "stale"),
+    ];
+    assert_eq!(
+        subscription_row_state(&subs, "anthropic"),
+        Some((DotTone::Ok, "Signed in"))
     );
 }

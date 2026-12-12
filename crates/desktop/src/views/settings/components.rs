@@ -1,8 +1,9 @@
 use gpui::{
-    AnyElement, App, Div, ElementId, Hsla, IntoElement, ParentElement, SharedString, Styled, div,
-    prelude::FluentBuilder as _, px,
+    AnyElement, App, Div, ElementId, Hsla, InteractiveElement as _, IntoElement, ParentElement,
+    SharedString, Stateful, Styled, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{Icon, IconName, Sizable, button::Button, h_flex, v_flex};
+use gpui_kit_assets::IconName as KitIcon;
 
 use crate::fonts::MONO_FONT_FAMILY;
 use crate::theme::{
@@ -177,6 +178,34 @@ pub fn settings_row_with_leading(
         .child(right)
 }
 
+/// A group's last row that adds an item: a plus where row logos sit, then the label in
+/// `textMuted`, brightening on hover. The caller handles the click.
+pub fn settings_add_row(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    rush: &RushTheme,
+) -> Stateful<Div> {
+    h_flex()
+        .id(id)
+        .w_full()
+        .min_h(ROW_MIN_HEIGHT)
+        .items_center()
+        .gap_3()
+        .cursor_pointer()
+        .text_size(TYPE_SECONDARY)
+        .text_color(rush.text_muted)
+        .hover(|s| s.text_color(rush.text))
+        .child(
+            div()
+                .size(px(20.0))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(Icon::new(KitIcon::Plus).size(px(14.0))),
+        )
+        .child(label.into())
+}
+
 /// One line under a row's label: a 6px state dot (a ring while idle), the state in `textMuted`,
 /// then an optional `textSubtle` detail that truncates rather than wrapping.
 pub fn status_line(
@@ -268,13 +297,22 @@ pub fn inline_feedback(message: &str, is_error: bool, rush: &RushTheme) -> AnyEl
     } else {
         IconName::CircleCheck
     };
+    // A long message wraps beside the icon, which stays on the first line.
     h_flex()
-        .items_center()
+        .items_start()
         .gap_1p5()
-        .child(Icon::new(icon).small().text_color(fg))
         .child(
             div()
+                .h(px(16.0))
+                .flex()
+                .items_center()
+                .child(Icon::new(icon).small().text_color(fg)),
+        )
+        .child(
+            div()
+                .min_w_0()
                 .text_size(TYPE_MICRO)
+                .line_height(px(16.0))
                 .text_color(fg)
                 .child(message.to_owned()),
         )

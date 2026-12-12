@@ -232,7 +232,7 @@ fn fenced_plan_intersects_write_roots_with_existing_protections() {
     assert!(!writable_for(&home.join("config.toml")));
     assert!(!writable_for(&user.join(".aws/credentials")));
 
-    let only_work = fenced_plan(&home, Some(&user), &[work.clone()]).unwrap();
+    let only_work = fenced_plan(&home, Some(&user), std::slice::from_ref(&work)).unwrap();
     assert!(only_work
         .iter()
         .any(|(root, grant)| root == &work && *grant == Grant::Full));

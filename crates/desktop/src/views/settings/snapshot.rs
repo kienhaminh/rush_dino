@@ -27,6 +27,8 @@ pub struct SettingsFixture {
     pub connector_client_form: Option<String>,
     /// Seeded `/api/providers/clis` result for `capture_ui`.
     pub cli_providers: Option<Result<Vec<CliProviderStatus>, String>>,
+    /// Seeded `/api/credentials` body (secrets masked) for `capture_ui`.
+    pub credentials: Option<Value>,
     /// Seeded `/api/version/status` snapshot for `capture_ui`.
     pub update_status: Option<UpdateStatusSnapshot>,
     /// Keep the page scrolled to its end, to capture what lies below the fold.

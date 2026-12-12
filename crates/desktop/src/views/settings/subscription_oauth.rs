@@ -1,9 +1,13 @@
 //! Direct subscription sign-in for the connected remote server.
 use super::{
     SettingsView,
-    components::{settings_group, settings_row, soft_button},
+    components::{
+        DotTone, settings_group, settings_row, settings_row_with_leading, soft_button, status_line,
+    },
 };
-use crate::theme::{RushTheme, field_control_sm};
+use crate::brand_logos::render_provider_logo;
+use crate::models::SubscriptionMetrics;
+use crate::theme::{RushTheme, action_icon, field_control_sm};
 use gpui::{
     AnyElement, AppContext as _, Context, Entity, IntoElement, ParentElement, Styled, Window, div,
 };
@@ -11,6 +15,7 @@ use gpui_component::{
     Disableable as _,
     input::{Input, InputState},
 };
+use gpui_kit_assets::IconName as KitIcon;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -226,31 +231,69 @@ impl SettingsView {
     }
 }
 
+/// Whether the server already has this provider's subscription: signed in while one of its
+/// plans still works, sign-in needed when every one lost its sign-in, `None` before any.
+pub(crate) fn subscription_row_state(
+    subscriptions: &[SubscriptionMetrics],
+    provider: &str,
+) -> Option<(DotTone, &'static str)> {
+    let mut plans = subscriptions.iter().filter(|s| s.provider == provider);
+    let first = plans.next()?;
+    if std::iter::once(first)
+        .chain(plans)
+        .any(|s| s.status != "disconnected")
+    {
+        Some((DotTone::Ok, "Signed in"))
+    } else {
+        Some((DotTone::Live, "Sign in required"))
+    }
+}
+
 pub(crate) fn render_subscription_connections(
     view: &SettingsView,
     rush: &RushTheme,
     cx: &mut Context<SettingsView>,
 ) -> gpui::Div {
     let ready = view.app_state.read(cx).server_status.is_ready();
+    let states: Vec<_> = ["openai", "anthropic"]
+        .into_iter()
+        .map(|kind| subscription_row_state(&view.app_state.read(cx).subscriptions, kind))
+        .collect();
+    let busy = !ready
+        || view.subscription_sign_in_busy
+        || view.subscription_sign_in.as_ref().is_some_and(|s| s.busy);
     let mut rows: Vec<AnyElement> = [("openai", "ChatGPT"), ("anthropic", "Claude")]
         .into_iter()
+        .zip(states)
         .enumerate()
-        .map(|(index, (kind, label))| {
-            settings_row(
-                label,
-                None,
-                None,
-                [soft_button(("subscription-sign-in", index), cx, rush)
+        .map(|(index, ((kind, label), state))| {
+            // Signed in: the row says so and signing in again is a quiet icon.
+            let action = if matches!(state, Some((DotTone::Ok, _))) {
+                action_icon(
+                    ("subscription-sign-in", index),
+                    KitIcon::LogIn,
+                    format!("Sign in to {label} again"),
+                )
+                .disabled(busy)
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.start_subscription_sign_in(kind, label, window, cx)
+                }))
+                .into_any_element()
+            } else {
+                soft_button(("subscription-sign-in", index), cx, rush)
                     .label("Sign in")
-                    .disabled(
-                        !ready
-                            || view.subscription_sign_in_busy
-                            || view.subscription_sign_in.as_ref().is_some_and(|s| s.busy),
-                    )
+                    .disabled(busy)
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.start_subscription_sign_in(kind, label, window, cx)
                     }))
-                    .into_any_element()],
+                    .into_any_element()
+            };
+            settings_row_with_leading(
+                render_provider_logo(kind, 20.0, cx),
+                label,
+                state.map(|(tone, text)| status_line(tone, text, None, false, rush)),
+                None,
+                [action],
                 rush,
             )
             .into_any_element()
@@ -280,9 +323,7 @@ pub(crate) fn render_subscription_connections(
                     .as_ref()
                     .and_then(|health| health.chat_ready)
                 {
-                    Some(false) => {
-                        "Signed in. The server could not start chat. Check the provider in General."
-                    }
+                    Some(false) => "Signed in, but chat still can't start. See the note above.",
                     _ => "Signed in on this server.",
                 }
             }

@@ -930,6 +930,11 @@ impl ApiClient {
         self.post_json("/api/version/retry", None).await
     }
 
+    /// Asks the managed launcher to install the staged update, as `rushdino upgrade` does.
+    pub async fn post_version_upgrade(&self) -> Result<Value, ApiError> {
+        self.post_json("/api/version/upgrade", None).await
+    }
+
     pub async fn dictation_capabilities(&self) -> Result<DictationCapabilities, ApiError> {
         self.get("/api/dictation/capabilities").await
     }
