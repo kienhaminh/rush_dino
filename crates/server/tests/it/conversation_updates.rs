@@ -474,6 +474,17 @@ impl Events {
     }
 
     async fn frame(&mut self) -> Option<String> {
+        // A keepalive can arrive during any wait. Keep the caller's original deadline
+        // and surface all other frames, including unexpected data.
+        loop {
+            let frame = self.raw_frame().await?;
+            if frame != ": keepalive" {
+                return Some(frame);
+            }
+        }
+    }
+
+    async fn raw_frame(&mut self) -> Option<String> {
         loop {
             if let Some(end) = self.buffered.find("\n\n") {
                 let frame = self.buffered[..end].to_owned();
@@ -739,7 +750,7 @@ async fn events_keepalive_and_question_cleanup_are_conversation_scoped() {
     assert_eq!(closed["state"]["pendingInputRequests"], json!([]));
 
     let started = tokio::time::Instant::now();
-    let heartbeat = tokio::time::timeout(Duration::from_secs(20), events.frame())
+    let heartbeat = tokio::time::timeout(Duration::from_secs(20), events.raw_frame())
         .await
         .expect("missing heartbeat")
         .expect("stream closed");

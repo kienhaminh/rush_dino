@@ -167,8 +167,8 @@ async fn dictation_preserves_user_text_and_never_sends_it_to_an_agent() {
 
 #[tokio::test]
 async fn dictation_finishes_on_the_final_transcript_of_the_whole_draft() {
-    // delayed_final: the final transcript arrives only after stop.
-    // earlier_final: an earlier utterance is final before stop.
+    // The client requests finish while the draft is partial. The server must
+    // wait for the last utterance before stopping the realtime session.
     for mode in ["delayed_final", "earlier_final"] {
         let (_dir, base) = fixture(mode).await;
         let mut socket = connect(&base).await;

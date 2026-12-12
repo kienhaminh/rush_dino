@@ -21,6 +21,9 @@ def event(method, **params):
 child = None
 final_sent = threading.Event()
 
+# Leave time for the client to request finish while the draft is still partial.
+FINAL_DELAY = 0.75
+
 def delayed_final():
     final_sent.set()
     event("thread/realtime/transcript/done", role="user", text="Gửi bản nháp.")
@@ -88,8 +91,8 @@ for line in sys.stdin:
             def earlier_final():
                 event('thread/realtime/transcript/done', role='user', text='Xin chào.')
                 event('thread/realtime/transcript/delta', role='user', delta='Gửi ')
-            threading.Timer(1, earlier_final).start()
-            threading.Timer(3, delayed_final).start()
+                threading.Timer(FINAL_DELAY - 0.25, delayed_final).start()
+            threading.Timer(0.25, earlier_final).start()
         elif MODE == 'oversized':
             event('thread/realtime/transcript/delta', role='user', delta='x'*600000)
         else:
@@ -102,4 +105,4 @@ for line in sys.stdin:
             event('thread/realtime/transcript/delta', role='user', delta='bản nháp.')
 
             if MODE == 'delayed_final':
-                threading.Timer(3, delayed_final).start()
+                threading.Timer(FINAL_DELAY, delayed_final).start()
