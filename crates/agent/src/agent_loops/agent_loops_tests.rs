@@ -1,18 +1,10 @@
-use std::str::FromStr;
-
 use chrono::{TimeZone, Utc};
-use sqlx::sqlite::SqliteConnectOptions;
 
 use super::*;
 use crate::team_ops::{create_agent, PersistTeammateInput};
 
 async fn test_pool() -> Arc<SqlitePool> {
-    let opts = SqliteConnectOptions::from_str("sqlite::memory:")
-        .unwrap()
-        .foreign_keys(true);
-    let pool = Arc::new(SqlitePool::connect_with(opts).await.unwrap());
-    rushdino_common::db::run_migrations(&pool).await.unwrap();
-    pool
+    Arc::new(rushdino_common::test_db::memory_pool().await.unwrap())
 }
 
 fn seed_agent(dir: &std::path::Path, name: &str, inbox_enabled: bool) -> AgentManager {

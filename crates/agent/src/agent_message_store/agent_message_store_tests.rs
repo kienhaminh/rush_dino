@@ -1,5 +1,9 @@
 use super::{inbox_conversation_id, inbox_queue_key, origin_of_conversation};
 
+async fn test_pool() -> std::sync::Arc<sqlx::SqlitePool> {
+    std::sync::Arc::new(rushdino_common::test_db::memory_pool().await.unwrap())
+}
+
 #[test]
 fn a_message_without_an_origin_uses_the_teammate_queue() {
     // Without an origin (the HTTP route, a legacy row) the teammate keeps one queue.
@@ -34,9 +38,7 @@ fn each_queue_has_its_own_inbox_conversation() {
 async fn messages_to_one_teammate_from_two_conversations_land_in_two_queues() {
     use crate::runtime_context::ToolExecutionContext;
 
-    let pool = sqlx::SqlitePool::connect(":memory:").await.unwrap();
-    rushdino_common::db::run_migrations(&pool).await.unwrap();
-    let pool = std::sync::Arc::new(pool);
+    let pool = test_pool().await;
     let store = super::AgentMessageStore::new(pool.clone());
     let context = |conversation: &str| ToolExecutionContext {
         actor_id: "main".into(),
@@ -78,8 +80,7 @@ async fn messages_to_one_teammate_from_two_conversations_land_in_two_queues() {
 
 #[tokio::test]
 async fn assignment_tier_survives_queue_and_ordinary_messages_remain_unrouted() {
-    let pool = std::sync::Arc::new(sqlx::SqlitePool::connect(":memory:").await.unwrap());
-    rushdino_common::db::run_migrations(&pool).await.unwrap();
+    let pool = test_pool().await;
     let store = super::AgentMessageStore::new(pool);
     store
         .send_assignment(
@@ -121,8 +122,7 @@ async fn assignment_tier_survives_queue_and_ordinary_messages_remain_unrouted() 
 
 #[tokio::test]
 async fn reconcile_interrupted_processing_fails_processing_only_and_syncs_dependents() {
-    let pool = std::sync::Arc::new(sqlx::SqlitePool::connect(":memory:").await.unwrap());
-    rushdino_common::db::run_migrations(&pool).await.unwrap();
+    let pool = test_pool().await;
     let store = super::AgentMessageStore::new(pool.clone());
 
     let processing = store
@@ -229,8 +229,7 @@ async fn reconcile_interrupted_processing_fails_processing_only_and_syncs_depend
 
 #[tokio::test]
 async fn fail_undelivered_for_agent_clears_pending_and_processing_for_deleted_bot() {
-    let pool = std::sync::Arc::new(sqlx::SqlitePool::connect(":memory:").await.unwrap());
-    rushdino_common::db::run_migrations(&pool).await.unwrap();
+    let pool = test_pool().await;
     let store = super::AgentMessageStore::new(pool);
 
     let deleted_pending = store
@@ -291,8 +290,7 @@ async fn fail_undelivered_for_agent_clears_pending_and_processing_for_deleted_bo
 
 #[tokio::test]
 async fn main_queues_route_by_origin_and_coalesce_ready_deliverables() {
-    let pool = std::sync::Arc::new(sqlx::SqlitePool::connect(":memory:").await.unwrap());
-    rushdino_common::db::run_migrations(&pool).await.unwrap();
+    let pool = test_pool().await;
     let store = super::AgentMessageStore::new(pool.clone());
 
     // Routine/Telegram turn vs Desktop mission deliverables land in separate `main@*` queues.
@@ -384,8 +382,7 @@ async fn main_queues_route_by_origin_and_coalesce_ready_deliverables() {
 
 #[tokio::test]
 async fn one_interrupted_chain_asks_main_to_recover_it_once() {
-    let pool = std::sync::Arc::new(sqlx::SqlitePool::connect(":memory:").await.unwrap());
-    rushdino_common::db::run_migrations(&pool).await.unwrap();
+    let pool = test_pool().await;
     let store = super::AgentMessageStore::new(pool.clone());
     for (from, to, content, hop) in [
         ("main", "alpha", "plan it", 0),
@@ -428,8 +425,7 @@ async fn one_interrupted_chain_asks_main_to_recover_it_once() {
 
 #[tokio::test]
 async fn an_interrupted_task_is_reported_to_the_bot_that_gave_it() {
-    let pool = std::sync::Arc::new(sqlx::SqlitePool::connect(":memory:").await.unwrap());
-    rushdino_common::db::run_migrations(&pool).await.unwrap();
+    let pool = test_pool().await;
     sqlx::query("INSERT INTO bots (id) VALUES ('alpha'), ('beta')")
         .execute(pool.as_ref())
         .await
@@ -502,10 +498,8 @@ async fn an_interrupted_task_is_reported_to_the_bot_that_gave_it() {
 async fn channel_receipts_are_atomic_and_unique_per_bot() {
     use super::{AgentMessageState, AgentMessageStore, SendMessageOptions};
     use sqlx::Row;
-    use std::sync::Arc;
 
-    let pool = Arc::new(sqlx::SqlitePool::connect(":memory:").await.unwrap());
-    rushdino_common::db::run_migrations(&pool).await.unwrap();
+    let pool = test_pool().await;
     sqlx::query("INSERT INTO bots (id, display_name) VALUES ('one', 'One'), ('two', 'Two')")
         .execute(pool.as_ref())
         .await
@@ -652,10 +646,8 @@ async fn channel_receipts_are_atomic_and_unique_per_bot() {
 #[tokio::test]
 async fn peer_turns_require_confirmed_posts_and_share_a_root_limit() {
     use super::{AgentMessageState, AgentMessageStore, SendMessageOptions};
-    use std::sync::Arc;
 
-    let pool = Arc::new(sqlx::SqlitePool::connect(":memory:").await.unwrap());
-    rushdino_common::db::run_migrations(&pool).await.unwrap();
+    let pool = test_pool().await;
     sqlx::query("INSERT INTO bots(id,display_name) VALUES ('a','A'),('b','B')")
         .execute(pool.as_ref())
         .await
@@ -762,8 +754,7 @@ async fn peer_turns_require_confirmed_posts_and_share_a_root_limit() {
 #[tokio::test]
 async fn telegram_card_receipt_is_admitted_once_and_completed_atomically() {
     use super::{AgentMessageState, AgentMessageStore, SendMessageOptions, TELEGRAM_CARD_SENDER};
-    let pool = std::sync::Arc::new(sqlx::SqlitePool::connect(":memory:").await.unwrap());
-    rushdino_common::db::run_migrations(&pool).await.unwrap();
+    let pool = test_pool().await;
     sqlx::query("INSERT INTO conversations (id,title,created_at,updated_at,kind,owner_id,source) VALUES ('telegram-dm:main:1:2','DM','now','now','user','local','telegram_dm')")
         .execute(pool.as_ref()).await.unwrap();
     sqlx::query("INSERT OR IGNORE INTO bots(id) VALUES ('main')")
@@ -877,9 +868,7 @@ async fn telegram_card_receipt_is_admitted_once_and_completed_atomically() {
 async fn a_message_carries_where_outside_content_reached_its_senders_run() {
     use crate::runtime_context::ToolExecutionContext;
 
-    let pool = sqlx::SqlitePool::connect(":memory:").await.unwrap();
-    rushdino_common::db::run_migrations(&pool).await.unwrap();
-    let store = super::AgentMessageStore::new(std::sync::Arc::new(pool));
+    let store = super::AgentMessageStore::new(test_pool().await);
     let send = |ctx: ToolExecutionContext| {
         let store = &store;
         async move {

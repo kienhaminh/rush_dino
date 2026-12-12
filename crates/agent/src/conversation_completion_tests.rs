@@ -1,17 +1,15 @@
 use std::sync::Arc;
 
 use rushdino_common::models::{Message, Role};
-use sqlx::SqlitePool;
 use uuid::Uuid;
 
 use crate::conversation::ConversationManager;
 use crate::conversation_completion::{TranscriptPolicy, TurnCompletion};
 
 async fn manager() -> ConversationManager {
-    let pool = SqlitePool::connect(":memory:").await.expect("memory db");
-    rushdino_common::db::run_migrations(&pool)
+    let pool = rushdino_common::test_db::memory_pool()
         .await
-        .expect("run migrations");
+        .expect("memory db");
     ConversationManager::new(Arc::new(pool))
 }
 

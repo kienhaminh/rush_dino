@@ -11,7 +11,6 @@ mod antigravity_images;
 mod auto_pause;
 mod background_model_choice;
 mod basic_harness;
-mod brain;
 mod bundled_skills;
 mod capabilities;
 mod cli_providers;

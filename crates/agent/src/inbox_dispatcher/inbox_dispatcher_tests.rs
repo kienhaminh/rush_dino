@@ -1,7 +1,6 @@
-use std::{fs, str::FromStr, sync::Arc};
+use std::{fs, sync::Arc};
 
 use rushdino_providers::{CompletionsProvider, Provider};
-use sqlx::sqlite::SqliteConnectOptions;
 use sqlx::SqlitePool;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
@@ -72,12 +71,7 @@ async fn spawn_sse_provider(response_text: &str) -> Arc<Provider> {
 }
 
 async fn make_pool() -> Arc<SqlitePool> {
-    let opts = SqliteConnectOptions::from_str("sqlite::memory:")
-        .unwrap()
-        .foreign_keys(true);
-    let pool = Arc::new(SqlitePool::connect_with(opts).await.unwrap());
-    rushdino_common::db::run_migrations(&pool).await.unwrap();
-    pool
+    Arc::new(rushdino_common::test_db::memory_pool().await.unwrap())
 }
 
 async fn seed_agent(

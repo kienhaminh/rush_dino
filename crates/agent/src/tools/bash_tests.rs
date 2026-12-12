@@ -238,22 +238,6 @@ fn env_templates_are_not_sensitive_but_a_real_env_file_beside_one_is() {
     }
 }
 
-#[test]
-fn long_output_keeps_its_head_and_tail_and_says_what_was_cut() {
-    let text: String = (0..50_000)
-        .map(|i| char::from(b'a' + (i % 26) as u8))
-        .collect();
-    let clipped = super::clip_output(&text, 1_000);
-    assert!(clipped.starts_with(&text[..500]));
-    assert!(clipped.ends_with(&text[text.len() - 500..]));
-    assert!(clipped.contains("49000 characters omitted"), "{clipped}");
-    assert_eq!(super::clip_output("short", 1_000), "short");
-    // Cuts fall on character boundaries.
-    let vietnamese = "đ".repeat(3_000);
-    let clipped = super::clip_output(&vietnamese, 1_000);
-    assert!(clipped.starts_with(&"đ".repeat(500)));
-}
-
 mod lifting_the_guard {
     use std::{
         collections::VecDeque,
@@ -503,8 +487,7 @@ async fn process_operations_are_rejected_in_restricted_contexts_before_launch() 
 #[tokio::test]
 async fn supervised_operations_and_async_handoff_share_one_process() {
     let home = tempfile::tempdir().unwrap();
-    let pool = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
-    rushdino_common::db::run_migrations(&pool).await.unwrap();
+    let pool = rushdino_common::test_db::memory_pool().await.unwrap();
     let launcher = Arc::new(crate::engine::background_processes::ProcessLauncher {
         processes: crate::background_processes::BackgroundProcesses::new(home.path().join("bg")),
         broker: Arc::new(MockBroker::default()),

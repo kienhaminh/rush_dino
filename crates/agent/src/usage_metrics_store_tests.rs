@@ -3,16 +3,17 @@ use std::sync::Arc;
 use chrono::Utc;
 use sqlx::SqlitePool;
 
-use rushdino_common::db::run_migrations;
+async fn test_pool() -> SqlitePool {
+    rushdino_common::test_db::memory_pool()
+        .await
+        .expect("memory db")
+}
 
 use super::*;
 
 #[tokio::test]
 async fn latest_usage_for_conversation_returns_the_latest_sample() {
-    let pool = SqlitePool::connect(":memory:")
-        .await
-        .expect("connect sqlite");
-    run_migrations(&pool).await.expect("run migrations");
+    let pool = test_pool().await;
 
     let store = UsageMetricsStore::new(Arc::new(pool));
 
@@ -86,10 +87,7 @@ async fn latest_usage_for_conversation_returns_the_latest_sample() {
 async fn insert_usage_records_timing() {
     use sqlx::Row;
 
-    let pool = SqlitePool::connect(":memory:")
-        .await
-        .expect("connect sqlite");
-    run_migrations(&pool).await.expect("run migrations");
+    let pool = test_pool().await;
 
     let store = UsageMetricsStore::new(Arc::new(pool.clone()));
 

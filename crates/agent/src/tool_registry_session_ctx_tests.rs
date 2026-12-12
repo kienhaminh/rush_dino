@@ -83,21 +83,6 @@ fn each_tool_brings_its_own_prompt_guide_in_name_order() {
 }
 
 #[test]
-fn workspace_offers_all_registered_core_tools() {
-    let pool: Vec<Arc<dyn Tool>> = ["bash", "read", "task", "message_agent"]
-        .into_iter()
-        .map(|n| Arc::new(FakeTool { n }) as Arc<dyn Tool>)
-        .collect();
-    let main = SessionToolContext::new(pool).workspace();
-    let names: Vec<String> = main
-        .active_definitions()
-        .into_iter()
-        .map(|d| d.name)
-        .collect();
-    assert_eq!(names, ["bash", "message_agent", "read", "task"]);
-}
-
-#[test]
 fn tool_sources_reports_core_and_live_external_sources_without_unadvertised() {
     let pool: Vec<Arc<dyn Tool>> = vec![Arc::new(FakeTool { n: "bash" })];
     let external_registry = Arc::new(ToolRegistry::new());

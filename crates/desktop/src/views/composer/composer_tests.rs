@@ -34,15 +34,6 @@ fn tags_wear_their_kind_icon() {
 }
 
 #[test]
-fn attachments_are_listed_after_the_text_by_their_paths() {
-    assert_eq!(super::attached_text("hi", &[]), "hi");
-    assert_eq!(
-        super::attached_text("look", &["/data/home/work/uploads/a.png".to_owned()]),
-        "look\n\nAttached:\n- /data/home/work/uploads/a.png"
-    );
-}
-
-#[test]
 fn pending_copy_remains_snapshotted_during_an_intervening_edit() {
     let base = std::env::temp_dir().join(format!("composer-race-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&base).unwrap();

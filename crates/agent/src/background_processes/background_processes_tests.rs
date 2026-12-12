@@ -729,11 +729,10 @@ async fn process_persists_bounded_log_file_with_private_mode_and_cleans_on_resta
 async fn process_emits_and_finishes_process_trace_span() {
     let home = tempfile::tempdir().unwrap();
     let pool = Arc::new(
-        sqlx::SqlitePool::connect("sqlite::memory:")
+        rushdino_common::test_db::memory_pool()
             .await
             .expect("in-memory sqlite"),
     );
-    rushdino_common::db::run_migrations(&pool).await.unwrap();
     let tracer = crate::tracing::TraceStore::new(pool.clone(), Vec::new(), 4096, 64);
 
     let trace_id = uuid::Uuid::new_v4().to_string();

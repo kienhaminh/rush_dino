@@ -150,8 +150,7 @@ async fn retired_or_replaced_space_does_not_receive_image() {
         mission_id: Some(mission.clone()),
         ..Default::default()
     };
-    let pool = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
-    rushdino_common::db::run_migrations(&pool).await.unwrap();
+    let pool = rushdino_common::test_db::memory_pool().await.unwrap();
     let images = ImageGenerator::new(None, dir.path().join("images"))
         .with_image_broker(Arc::new(ImageBroker(SaveAction::Retire(pool, mission))));
     assert!(images

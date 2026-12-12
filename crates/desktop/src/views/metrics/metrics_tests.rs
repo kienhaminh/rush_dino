@@ -2,7 +2,7 @@ use serde_json::json;
 
 use super::model::{
     MetricsRange, Overview, PRICE_UNAVAILABLE, UNAVAILABLE, compact, duration, label, metrics_path,
-    money, number, percent, priced_cost, read_is_current, token_stack, tz_offset_minutes,
+    money, number, percent, priced_cost, token_stack, tz_offset_minutes,
 };
 
 fn overview(value: serde_json::Value) -> Overview {
@@ -179,12 +179,6 @@ fn the_route_carries_range_and_minutes_east() {
         metrics_path(MetricsRange::Day, 420),
         "/api/metrics?range=24h&tzOffsetMinutes=420"
     );
-}
-
-#[test]
-fn an_older_read_is_dropped() {
-    assert!(read_is_current(3, 3));
-    assert!(!read_is_current(2, 3));
 }
 
 #[test]

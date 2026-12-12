@@ -95,6 +95,10 @@ async fn invalid_sends_do_not_queue_partial_messages() {
             json!({"list_channels": true, "text": "hi"}),
             "send without it",
         ),
+        (
+            json!({"text": "x".repeat(4001), "buttons": [[{"text": "Yes", "value": "yes"}]]}),
+            "one message",
+        ),
     ] {
         let err = tool
             .execute_with_context(&channel_turn("sales", "vip"), args)
@@ -296,28 +300,6 @@ async fn channel_media_requires_owner_or_unchanged_image_generated_in_this_turn(
         .await
         .unwrap();
     assert!(tool.execute_with_context(&ctx, photo()).await.is_err());
-}
-
-#[tokio::test]
-async fn card_too_long_is_rejected_without_queueing() {
-    let (dir, pool) = pool_with_channels().await;
-    let tool = ChannelSendTool::new(
-        pool.clone(),
-        dir.path().into(),
-        Default::default(),
-        Default::default(),
-    );
-    let error = tool
-        .execute_with_context(
-            &channel_turn("sales", "vip"),
-            json!({
-                "text": "x".repeat(4001), "buttons": [[{"text": "Yes", "value": "yes"}]]
-            }),
-        )
-        .await
-        .unwrap_err();
-    assert!(error.to_string().contains("one message"), "{error}");
-    assert!(queued(&pool, "vip").await.is_empty());
 }
 
 #[tokio::test]

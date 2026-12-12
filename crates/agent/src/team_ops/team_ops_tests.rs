@@ -89,8 +89,7 @@ fn an_assigned_temperament_never_changes_and_bad_lines_are_rejected() {
 async fn assignments_run_on_the_teammates_configured_tier() {
     let dir = tempfile::tempdir().unwrap();
     let manager = AgentManager::new(dir.path().to_owned());
-    let pool = std::sync::Arc::new(sqlx::SqlitePool::connect(":memory:").await.unwrap());
-    rushdino_common::db::run_migrations(&pool).await.unwrap();
+    let pool = std::sync::Arc::new(rushdino_common::test_db::memory_pool().await.unwrap());
     let messages = AgentMessageStore::new(pool.clone());
     let conversations = ConversationManager::new(pool);
     for (configured, expected) in [

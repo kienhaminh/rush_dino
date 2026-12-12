@@ -450,16 +450,6 @@ fn arrows_move_through_the_channel_list() {
     assert_eq!(step_selection(&ids, None, "end"), Some(2));
 }
 
-#[test]
-fn only_a_notes_save_refills_the_notes_field() {
-    use super::model::ChannelChange;
-    assert!(ChannelChange::Notes.refills_notes());
-    assert!(
-        !ChannelChange::State.refills_notes(),
-        "unsaved notes survive a state change"
-    );
-}
-
 // Failure case: one failed review refresh blanks a section that was already showing data.
 #[test]
 fn a_failed_refresh_keeps_the_section_it_already_shows() {

@@ -69,12 +69,9 @@ fn llm_attributes(purpose: &str, history: i64) -> Value {
 #[tokio::test]
 async fn purpose_totals_survive_retention_without_double_counting() {
     let home = tempfile::tempdir().expect("temp home");
-    let pool = rushdino_common::db::init_pool(&home.path().join("trace.db"))
+    let pool = rushdino_common::test_db::file_pool(&home.path().join("trace.db"))
         .await
         .expect("pool");
-    rushdino_common::db::run_migrations(&pool)
-        .await
-        .expect("migrations");
     let now = Utc::now();
     let old = (now - ChronoDuration::days(40)).date_naive();
     let older = (now - ChronoDuration::days(41)).date_naive();

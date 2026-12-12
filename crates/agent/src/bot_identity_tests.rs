@@ -3,14 +3,17 @@ use std::sync::Arc;
 use super::*;
 use crate::agent_manager::{default_main_template, AgentManager};
 
+async fn test_pool() -> SqlitePool {
+    rushdino_common::test_db::memory_pool().await.unwrap()
+}
+
 async fn account_id(pool: &SqlitePool, bot: &str) -> Result<String> {
     Ok(TurnService::Desktop.resolve(pool, bot).await?.account_id)
 }
 
 #[tokio::test]
 async fn identities_survive_edits_and_restart_but_not_recreation() {
-    let pool = Arc::new(SqlitePool::connect("sqlite::memory:").await.unwrap());
-    rushdino_common::db::run_migrations(&pool).await.unwrap();
+    let pool = Arc::new(test_pool().await);
     let main = account_id(&pool, "main").await.unwrap();
     assert_eq!(uuid::Uuid::parse_str(&main).unwrap().get_version_num(), 4);
     let home = tempfile::tempdir().unwrap();
@@ -35,8 +38,7 @@ async fn identities_survive_edits_and_restart_but_not_recreation() {
 
 #[tokio::test]
 async fn direct_inserts_also_receive_distinct_account_ids() {
-    let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
-    rushdino_common::db::run_migrations(&pool).await.unwrap();
+    let pool = test_pool().await;
     sqlx::query("INSERT INTO bots(id) VALUES ('one'), ('two')")
         .execute(&pool)
         .await

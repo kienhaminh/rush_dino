@@ -7,7 +7,7 @@ use axum::{
 use rushdino_agent::safety::{AutoPause, ItemKind};
 use rushdino_common::{
     config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile},
-    db, init, AppConfig, CredentialsConfig,
+    init, AppConfig, CredentialsConfig,
 };
 use serde_json::{json, Value};
 use tower::util::ServiceExt;
@@ -51,13 +51,10 @@ async fn create_test_app(home: &Path) -> (axum::Router, rushdino_server::AppStat
         .expect("save credentials");
 
     let pool = Arc::new(
-        db::init_pool(&home.join("data.db"))
+        rushdino_common::test_db::file_pool(&home.join("data.db"))
             .await
             .expect("init pool"),
     );
-    db::run_migrations(pool.as_ref())
-        .await
-        .expect("run migrations");
 
     let (app, state) = rushdino_server::build_app_with_state(
         Arc::new(config),
@@ -476,13 +473,10 @@ async fn disconnected_provider_allows_read_routes() {
     config.save_to_path(&config_path).expect("save config");
     let credentials = CredentialsConfig::default();
     let pool = Arc::new(
-        db::init_pool(&home.join("data.db"))
+        rushdino_common::test_db::file_pool(&home.join("data.db"))
             .await
             .expect("init pool"),
     );
-    db::run_migrations(pool.as_ref())
-        .await
-        .expect("run migrations");
 
     let (app, state) = rushdino_server::build_app_with_state(
         Arc::new(config),

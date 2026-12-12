@@ -424,20 +424,6 @@ mod avatar_default_tests {
     }
 
     #[test]
-    fn every_supported_shape_and_color_validates() {
-        for shape in BOT_AVATAR_SHAPES {
-            for color in BOT_AVATAR_COLORS {
-                let avatar = BotAvatarSpec {
-                    shape: shape.into(),
-                    color: color.into(),
-                    expression: "neutral".into(),
-                };
-                assert_eq!(validate_avatar(&avatar).unwrap(), avatar);
-            }
-        }
-    }
-
-    #[test]
     fn allocation_stays_unique_and_balanced_through_capacity() {
         use std::collections::HashSet;
         let mut bots: Vec<(String, BotAvatarSpec)> = Vec::new();

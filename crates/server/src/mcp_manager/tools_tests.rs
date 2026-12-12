@@ -294,6 +294,9 @@ async fn an_approval_is_asked_in_chat_and_sent_back_on_the_retry() {
 
     let asked = rig.operator.asked.lock().unwrap().clone();
     assert_eq!(asked.len(), 2);
+    let details = asked[0].payload.spec.description.as_deref().unwrap();
+    assert!(details.contains("gmail__send_message"));
+    assert!(details.contains("ann@example.com"));
     let card = &asked[1].payload.spec;
     assert_eq!(card.kind, InputRequestKind::Question);
     assert_eq!(card.title, "Allow sending this email?");
@@ -399,19 +402,6 @@ async fn annotated_reads_are_automatic_but_opaque_calls_fail_closed() {
     };
     assert!(rig.send(&outside).await.is_err());
     assert_eq!(rig.calls().len(), 1);
-}
-
-#[tokio::test]
-async fn approval_covers_exact_arguments_and_is_not_repeated_for_retry() {
-    let rig = rig().await;
-    rig.answer(Some(json!({"approval": "allow"})));
-    rig.answer(Some(json!({"approval_choice": "ALLOW_ONCE"})));
-    assert_eq!(rig.send(&chat("main")).await.unwrap(), "Sent.");
-    let asked = rig.operator.asked.lock().unwrap();
-    assert_eq!(asked.len(), 2);
-    let details = asked[0].payload.spec.description.as_deref().unwrap();
-    assert!(details.contains("gmail__send_message"));
-    assert!(details.contains("ann@example.com"));
 }
 
 #[tokio::test]

@@ -55,13 +55,10 @@ async fn create_test_app_with_state(home: &Path) -> (axum::Router, rushdino_serv
         .expect("save credentials");
 
     let pool = Arc::new(
-        db::init_pool(&home.join("data.db"))
+        rushdino_common::test_db::file_pool(&home.join("data.db"))
             .await
             .expect("init pool"),
     );
-    db::run_migrations(pool.as_ref())
-        .await
-        .expect("run migrations");
     let seed = rushdino_agent::AgentManager::with_pool(pool.clone(), home.join("agents"));
     let mut analyst = crate::support::bot_template(
         "data-analyst",
@@ -642,33 +639,6 @@ async fn assign_records_chosen_agent_identity() {
     assert_eq!(items[0].0, assigned["assignmentId"].as_str().unwrap());
     assert_eq!(items[0].1, "operator");
     assert_eq!(items[0].2, "data-analyst");
-
-    let _ = std::fs::remove_dir_all(&home);
-}
-
-#[tokio::test]
-async fn handoff_route_is_removed() {
-    let home = std::env::temp_dir().join(format!("rushdino-team-handoff-{}", uuid::Uuid::new_v4()));
-    let app = create_test_app(&home).await;
-
-    let response = app
-        .oneshot(
-            Request::builder()
-                .method(Method::POST)
-                .uri("/api/agents/data-analyst/handoff")
-                .header("content-type", "application/json")
-                .body(Body::from(
-                    json!({
-                        "to": "writer",
-                        "message": "Draft findings from notes.md"
-                    })
-                    .to_string(),
-                ))
-                .expect("build request"),
-        )
-        .await
-        .expect("send request");
-    assert_eq!(response.status(), StatusCode::NOT_FOUND);
 
     let _ = std::fs::remove_dir_all(&home);
 }

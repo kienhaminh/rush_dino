@@ -11,10 +11,13 @@ use crate::{
     react_loop_guard::TurnGuard, runtime_context::ToolExecutionContext, tool_registry::ToolRegistry,
 };
 
+async fn test_pool() -> sqlx::SqlitePool {
+    rushdino_common::test_db::memory_pool().await.unwrap()
+}
+
 #[tokio::test]
 async fn last_send_user_call_wins() {
-    let pool = sqlx::SqlitePool::connect(":memory:").await.unwrap();
-    rushdino_common::db::run_migrations(&pool).await.unwrap();
+    let pool = test_pool().await;
     sqlx::query("INSERT INTO runtime_runs(id,kind,state,conversation_id,title,provider,model,created_at,updated_at) VALUES('run-1','assistant','running','desktop','test','p','m','now','now')")
         .execute(&pool)
         .await
@@ -64,8 +67,7 @@ async fn last_send_user_call_wins() {
 
 #[tokio::test]
 async fn other_tools_do_not_discard_a_sent_message() {
-    let pool = sqlx::SqlitePool::connect(":memory:").await.unwrap();
-    rushdino_common::db::run_migrations(&pool).await.unwrap();
+    let pool = test_pool().await;
     sqlx::query("INSERT INTO runtime_runs(id,kind,state,conversation_id,title,provider,model,created_at,updated_at) VALUES('run-1','assistant','running','desktop','test','p','m','now','now')")
         .execute(&pool).await.unwrap();
     let registry = ToolRegistry::new();
@@ -290,8 +292,7 @@ async fn orchestrator_redacts_secrets_from_tool_output() {
 #[tokio::test]
 async fn multi_action_tools_are_concurrency_safe_only_for_read_actions() {
     use crate::tool_contract::Tool;
-    let pool = Arc::new(sqlx::SqlitePool::connect(":memory:").await.unwrap());
-    rushdino_common::db::run_migrations(&pool).await.unwrap();
+    let pool = Arc::new(test_pool().await);
     let msg_store = Arc::new(crate::agent_message_store::AgentMessageStore::new(
         pool.clone(),
     ));

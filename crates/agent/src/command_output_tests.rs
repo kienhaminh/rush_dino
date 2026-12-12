@@ -92,6 +92,11 @@ fn very_long_lines_are_cut_and_few_lines_clip_by_character() {
     let one_line = "a".repeat(10_000);
     let clipped = clip(&one_line, 1_000);
     assert!(clipped.contains("9000 characters omitted"), "{clipped}");
+
+    // Cuts fall on character boundaries.
+    let vietnamese = "đ".repeat(3_000);
+    let clipped = clip(&vietnamese, 1_000);
+    assert!(clipped.starts_with(&"đ".repeat(500)));
 }
 
 #[test]

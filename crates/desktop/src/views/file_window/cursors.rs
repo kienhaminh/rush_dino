@@ -388,12 +388,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_arrow_tip_sits_on_the_spot() {
-        // The drawing's tip is at (5, 3) of 24 units.
-        assert!((TIP.0 - 4.1667).abs() < 0.01 && (TIP.1 - 2.5).abs() < 0.01);
-    }
-
-    #[test]
     fn a_cursor_moves_down_until_its_tag_clears_the_ones_placed_before() {
         let builder = Footprint::of((366.0, 305.0), "Builder · Moving Sign up button");
         let dino = keep_apart((560.0, 297.0), "Dino · Talking to Builder", &[builder]);

@@ -349,12 +349,9 @@ async fn span_ids(pool: &sqlx::SqlitePool) -> Vec<String> {
 #[tokio::test]
 async fn retention_rolls_up_old_spans_and_keeps_pinned_ones() {
     let home = tempfile::tempdir().expect("temp home");
-    let pool = rushdino_common::db::init_pool(&home.path().join("trace.db"))
+    let pool = rushdino_common::test_db::file_pool(&home.path().join("trace.db"))
         .await
         .expect("pool");
-    rushdino_common::db::run_migrations(&pool)
-        .await
-        .expect("migrations");
 
     let now = Utc::now();
     let old = (now - ChronoDuration::days(40)).date_naive();

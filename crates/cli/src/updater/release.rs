@@ -3,8 +3,6 @@ use std::{
     time::Duration,
 };
 
-#[cfg(test)]
-pub(super) use rushdino_common::updates::install_location_supported;
 pub(super) use rushdino_common::updates::{
     self, install_layout_supported, persist_staged, staged_update, write_json_atomic,
 };

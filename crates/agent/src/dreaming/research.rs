@@ -23,7 +23,6 @@ use uuid::Uuid;
 
 use super::{runs, skill_proposals};
 use crate::{
-    observations::Observation,
     safety::Safety,
     tool_contract::ToolContext,
     tool_registry::ToolRegistry,
@@ -876,10 +875,6 @@ fn map_brief(row: SqliteRow) -> Result<ResearchBrief> {
         created_at: row.try_get("created_at")?,
     })
 }
-
-/// Convenience helper for tests/tooling to construct an `Observation` reference type cleanly.
-#[allow(dead_code)]
-fn _obs_marker(_obs: &Observation) {}
 
 #[cfg(test)]
 #[path = "research_tests.rs"]

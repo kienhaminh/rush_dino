@@ -246,8 +246,7 @@ mod tests {
 
     #[tokio::test]
     async fn only_attach_the_space_pinned_to_the_current_mission() {
-        let pool = Arc::new(sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap());
-        rushdino_common::db::run_migrations(&pool).await.unwrap();
+        let pool = Arc::new(rushdino_common::test_db::memory_pool().await.unwrap());
         let folder = tempfile::tempdir().unwrap();
         crate::mission_folders::pin(&pool, "mission", folder.path())
             .await

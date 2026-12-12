@@ -9,8 +9,13 @@ use rushdino_agent::{
     runtime_context::ToolExecutionContext,
     team_inbox::TeamInbox,
 };
-use rushdino_common::{db, init::ensure_rushdino_dir_at};
+use rushdino_common::{init::ensure_rushdino_dir_at, test_db};
 use serde_json::json;
+
+async fn test_pool(home: &std::path::Path) -> Arc<sqlx::SqlitePool> {
+    ensure_rushdino_dir_at(home).unwrap();
+    Arc::new(test_db::file_pool(&home.join("data.db")).await.unwrap())
+}
 
 fn context(actor: &str) -> ToolExecutionContext {
     ToolExecutionContext {
@@ -32,9 +37,7 @@ fn context(actor: &str) -> ToolExecutionContext {
 #[tokio::test]
 async fn a_pair_trading_messages_alone_is_held_after_the_streak() {
     let home = tempfile::tempdir().unwrap();
-    ensure_rushdino_dir_at(home.path()).unwrap();
-    let pool = Arc::new(db::init_pool(&home.path().join("data.db")).await.unwrap());
-    db::run_migrations(&pool).await.unwrap();
+    let pool = test_pool(home.path()).await;
     let agents = home.path().join("agents");
     let manager = Arc::new(AgentManager::with_pool(pool.clone(), agents));
     for name in ["rex", "bronto"] {
@@ -132,9 +135,7 @@ async fn a_pair_trading_messages_alone_is_held_after_the_streak() {
 #[tokio::test]
 async fn the_sender_is_the_running_agent_and_reads_only_its_own_inbox() {
     let home = tempfile::tempdir().unwrap();
-    ensure_rushdino_dir_at(home.path()).unwrap();
-    let pool = Arc::new(db::init_pool(&home.path().join("data.db")).await.unwrap());
-    db::run_migrations(&pool).await.unwrap();
+    let pool = test_pool(home.path()).await;
     let agents = home.path().join("agents");
     let manager = Arc::new(AgentManager::with_pool(pool.clone(), agents));
     for name in ["rex", "trike"] {
@@ -204,9 +205,7 @@ async fn team(
     TeamInbox,
 ) {
     let home = tempfile::tempdir().unwrap();
-    ensure_rushdino_dir_at(home.path()).unwrap();
-    let pool = Arc::new(db::init_pool(&home.path().join("data.db")).await.unwrap());
-    db::run_migrations(&pool).await.unwrap();
+    let pool = test_pool(home.path()).await;
     let manager = Arc::new(AgentManager::with_pool(
         pool.clone(),
         home.path().join("agents"),

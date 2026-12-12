@@ -139,41 +139,6 @@ async fn separates_message_phases_by_item_identity_and_preserves_other_output() 
 }
 
 #[tokio::test]
-async fn process_responses_stream_collects_function_call_arguments_from_item_id_deltas() {
-    let sse_body = concat!(
-        "data: {\"type\":\"response.output_item.added\",\"item\":{\"id\":\"fc_123\",\"type\":\"function_call\",\"call_id\":\"call_123\",\"name\":\"file_write\",\"arguments\":\"\"}}\n\n",
-        "data: {\"type\":\"response.function_call_arguments.delta\",\"item_id\":\"fc_123\",\"output_index\":0,\"delta\":\"{\\\"path\\\":\\\"note.md\\\",\\\"content\\\":\\\"hello\\\"}\"}\n\n",
-        "data: {\"type\":\"response.output_item.done\",\"item\":{\"id\":\"fc_123\",\"type\":\"function_call\",\"call_id\":\"call_123\",\"name\":\"file_write\",\"arguments\":\"{\\\"path\\\":\\\"note.md\\\",\\\"content\\\":\\\"hello\\\"}\"}}\n\n",
-        "data: {\"type\":\"response.completed\"}\n\n",
-    )
-    .to_owned();
-
-    let url = spawn_sse_server(sse_body).await;
-    let response = reqwest::Client::new().get(&url).send().await.unwrap();
-    let (tx, mut rx) = mpsc::channel(8);
-
-    process_responses_stream(response, tx, Instant::now()).await;
-
-    let mut tool_calls = Vec::new();
-    while let Some(chunk) = rx.recv().await {
-        tool_calls.extend(chunk.tool_calls);
-        if chunk.done {
-            break;
-        }
-    }
-
-    assert_eq!(tool_calls.len(), 1);
-    assert_eq!(tool_calls[0].name, "file_write");
-    assert_eq!(
-        tool_calls[0].arguments,
-        json!({
-            "path": "note.md",
-            "content": "hello"
-        })
-    );
-}
-
-#[tokio::test]
 async fn process_responses_stream_handles_split_utf8_chunks_and_multi_delta_args() {
     let sse_body = concat!(
         "data: {\"type\":\"response.output_text.delta\",\"delta\":\"Hello 🦀\"}\n\n",

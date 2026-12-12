@@ -3,10 +3,9 @@ use super::{claim, finish};
 #[tokio::test]
 async fn recovers_offline_completion_once_and_abandons_old_pairings() {
     let dir = tempfile::tempdir().unwrap();
-    let pool = rushdino_common::db::init_pool(&dir.path().join("test.db"))
+    let pool = rushdino_common::test_db::file_pool(&dir.path().join("test.db"))
         .await
         .unwrap();
-    rushdino_common::db::run_migrations(&pool).await.unwrap();
     sqlx::query("INSERT OR IGNORE INTO bots(id) VALUES ('card-test')")
         .execute(&pool)
         .await

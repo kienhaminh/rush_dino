@@ -39,6 +39,22 @@ if [[ -z "${RUSTC_WRAPPER+set}" ]] && ! command -v sccache >/dev/null; then
   export RUSTC_WRAPPER=""
 fi
 
+# Keep CPU and RAM headroom so the machine stays responsive during local runs.
+ncpu="$(sysctl -n hw.ncpu 2>/dev/null || nproc 2>/dev/null || echo 4)"
+default_jobs="$((ncpu / 2))"
+((default_jobs < 2)) && default_jobs=2
+((default_jobs > 6)) && default_jobs=6
+check_jobs="${RUSHDINO_CHECK_JOBS:-$default_jobs}"
+export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-$check_jobs}"
+
+run_rust_tests() {
+  if command -v cargo-nextest >/dev/null && [[ -z "${RUSHDINO_NO_NEXTEST:-}" ]]; then
+    cargo nextest run --locked --no-fail-fast -j "$check_jobs" "$@"
+  else
+    cargo test --locked --no-fail-fast "$@" -- --test-threads="$check_jobs"
+  fi
+}
+
 passed=() failed=() skipped=()
 started=$SECONDS
 
@@ -107,7 +123,8 @@ for dir in $crate_dirs; do
 done
 packages="${packages# }"
 
-printf 'check: %s against %s (merge base %s)\n' "$level" "$base" "${merge_base:-none}"
+printf 'check: %s against %s (merge base %s, jobs=%s)\n' \
+  "$level" "$base" "${merge_base:-none}" "$check_jobs"
 if ((all_workspace)); then
   printf 'check: workspace tests: all crates\n'
 elif [[ -n "$packages" ]]; then
@@ -136,20 +153,28 @@ build_cli() {
   cargo build --locked -p rushdino-cli --bin rushdino
 }
 
+script_pid="" script_log="" script_t0=0
+if ((scripts)) && { ((all_workspace)) || [[ -n "$packages" ]] || ((desktop)); }; then
+  script_log="$(mktemp "${TMPDIR:-/tmp}/rushdino-script-tests.XXXXXX")"
+  script_t0=$SECONDS
+  RUSHDINO_SCRIPT_TEST_JOBS="$check_jobs" python3 scripts/run_script_tests.py >"$script_log" 2>&1 &
+  script_pid=$!
+fi
+
 if ((all_workspace)); then
   step "build CLI" build_cli
-  step "tests (workspace)" cargo test --locked --workspace --no-fail-fast
+  step "tests (workspace)" run_rust_tests --workspace
 elif [[ -n "$packages" ]]; then
   [[ "$crate_dirs" == *" server "* ]] && step "build CLI" build_cli
   # shellcheck disable=SC2046 # one -p per package name; names have no spaces
-  step "tests ($packages)" cargo test --locked --no-fail-fast $(printf -- '-p %s ' $packages)
+  step "tests ($packages)" run_rust_tests $(printf -- '-p %s ' $packages)
 else
   skip "workspace tests" "no workspace crate changed"
 fi
 
 if ((desktop)); then
   step "clippy (desktop)" in_desktop cargo clippy --locked --all-targets -- -D warnings
-  step "tests (desktop)" in_desktop cargo test --locked --no-fail-fast
+  step "tests (desktop)" in_desktop run_rust_tests
 else
   skip "desktop clippy and tests" "crates/desktop did not change"
 fi
@@ -163,7 +188,20 @@ script_syntax() {
 }
 
 if ((scripts)); then
-  step "script tests" python3 -m unittest discover -s scripts/tests
+  if [[ -n "$script_pid" ]]; then
+    printf '\n==> script tests\n'
+    if wait "$script_pid"; then
+      cat "$script_log"
+      passed+=("script tests ($((SECONDS - script_t0))s, overlapped)")
+    else
+      cat "$script_log"
+      failed+=("script tests ($((SECONDS - script_t0))s, overlapped)")
+      printf '!!! script tests failed\n'
+    fi
+    rm -f "$script_log"
+  else
+    step "script tests" env RUSHDINO_SCRIPT_TEST_JOBS="$check_jobs" python3 scripts/run_script_tests.py
+  fi
   step "script syntax" script_syntax
 else
   skip "script tests" "scripts/ did not change"

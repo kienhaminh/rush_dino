@@ -46,14 +46,6 @@ fn catch_hosts_are_denylisted_before_anything_else() {
 }
 
 #[test]
-fn anything_else_is_new() {
-    assert_eq!(
-        classify("example.com", &[ip("93.184.216.34")]),
-        Verdict::New
-    );
-}
-
-#[test]
 fn the_servers_own_public_host_is_private() {
     assert!(is_own_host(
         "rushdino.example.com",

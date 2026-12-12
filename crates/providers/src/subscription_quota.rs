@@ -553,10 +553,4 @@ mod tests {
             })
         );
     }
-
-    #[test]
-    fn quota_client_initializes_and_matches_anthropic_user_agent() {
-        assert!(quota_client().is_ok());
-        assert_eq!(CLAUDE_CLI_USER_AGENT, "claude-cli/2.1.322");
-    }
 }

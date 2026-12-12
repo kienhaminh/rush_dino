@@ -4,8 +4,6 @@ use std::time::Duration;
 
 use clap::{Subcommand, ValueEnum};
 #[cfg(test)]
-use rushdino_common::updates::settings_path;
-#[cfg(test)]
 use rushdino_common::updates::StagedUpdate;
 pub use rushdino_common::updates::UpdateMode;
 use rushdino_common::updates::{
@@ -21,7 +19,7 @@ mod watchdog;
 use tokio::{process::Command, time::sleep};
 
 #[cfg(test)]
-use release::{install_location_supported, staged_update, update_failed, version_at_least};
+use release::{staged_update, update_failed, version_at_least};
 #[cfg(test)]
 use staging::{
     install_and_restart_at, prepare_install, replace_from, restore_install, InstallBackup,

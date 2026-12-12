@@ -1,16 +1,8 @@
 use super::*;
-use rushdino_common::db::run_migrations;
-use sqlx::sqlite::SqliteConnectOptions;
 use sqlx::SqlitePool;
-use std::str::FromStr;
 
 async fn make_test_pool() -> Arc<SqlitePool> {
-    let opts = SqliteConnectOptions::from_str("sqlite::memory:")
-        .unwrap()
-        .foreign_keys(true);
-    let pool = Arc::new(SqlitePool::connect_with(opts).await.unwrap());
-    run_migrations(&pool).await.unwrap();
-    pool
+    Arc::new(rushdino_common::test_db::memory_pool().await.unwrap())
 }
 
 struct ParentTitleCase {

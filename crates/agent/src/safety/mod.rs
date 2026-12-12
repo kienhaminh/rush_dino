@@ -91,8 +91,7 @@ impl Safety {
 
 #[cfg(test)]
 pub(crate) async fn test_safety() -> std::sync::Arc<Safety> {
-    let pool = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
-    rushdino_common::db::run_migrations(&pool).await.unwrap();
+    let pool = rushdino_common::test_db::memory_pool().await.unwrap();
     let threshold =
         rushdino_common::config::LimitsConfig::default().consecutive_failures_before_pause;
     std::sync::Arc::new(Safety::load(pool, threshold).await.unwrap())
