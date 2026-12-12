@@ -5,7 +5,7 @@ description: "Each bot's own accounts on outside platforms, the chats it sits in
 
 A bot works like an employee. **RushDino is the office**: the operator gives work, manages the team, and the bots talk to each other there. **Channels are where a bot meets people outside**, on the platforms they already use, through the bot's own account. Telegram is the first platform; the gateway keeps platforms behind one adapter so Discord and others plug in the same way.
 
-<Info>**Status:** Built for Telegram: per-bot accounts, the operator's paired DM, groups, supergroup topics and DMs with other people, routing between several bots in one chat, the channel card, `channel_send`, the lead's summary, bot-managed roles, and the review routes with the desktop Channels page that reads them. Other platforms are planned.</Info>
+<Info>**Status:** Built for Telegram: per-bot accounts, the operator's paired DM, groups, supergroup topics and DMs with other people, routing between several bots in one chat, the channel card, `channel_send`, each chat's shared memory, bot-managed roles, and the review routes with the desktop Channels page that reads them. Other platforms are planned.</Info>
 
 ## How it works
 
@@ -17,7 +17,7 @@ flowchart LR
   G -->|"active"| R["Speaking seats"]
   R --> I["Inbox turn on the channel's lane + channel card"]
   I --> O["Outbox"]
-  I -->|"lead: channel_summary"| S["Headline + summary"]
+  I -->|"lead / member: channel_memory"| S["Chat memory"]
   M["Office turn (RushDino)"] -->|"channel_send"| O
   O --> A
 ```
@@ -38,7 +38,7 @@ flowchart LR
 - **A channel is one chat outside.** A group, a supergroup topic, or a private chat with someone other than the operator. It records its platform, the chat and topic ids, its kind (`dm`, `group`, `topic`), its title, its state and the operator's notes.
 - **Adding a bot can activate a Telegram group.** When a Telegram account paired with RushDino adds a bot, the group becomes `active` on the join event. The first ordinary message the bot receives can start a turn. Groups discovered from messages alone, groups joined through someone else's invitation, and DMs from other people start `pending` and appear in the Attention List. A later invitation from the operator can activate a pending group and its pending topics. New topics inherit the group's current state. Approval applies to future messages. A join preserves explicit pauses and blocks.
 - **Seats.** Every bot whose account sees a chat gets a seat in its channel. The first seat is the `lead`, later ones `member`; a seat can also be `observer`. A channel has at most one lead; making a bot the lead turns the old lead into a member.
-- **Group membership applies to its topics.** A join adds the bot to existing topics, and a newly discovered topic inherits the group's seats. When a bot leaves or is removed, its seats are removed, queued posts from it fail, and the group's messages, summary and review state are retained. Where the departing bot was lead, the longest-seated remaining member becomes lead. Observers keep their role.
+- **Group membership applies to its topics.** A join adds the bot to existing topics, and a newly discovered topic inherits the group's seats. When a bot leaves or is removed, its seats are removed, queued posts from it fail, and the group's messages, memory and review state are retained. Where the departing bot was lead, the longest-seated remaining member becomes lead. Observers keep their role.
 - **Group deletion and last-bot departure retire a group.** Its group and topics disappear from Channels, the Attention List and Main's channel list. A returning group keeps its history and notes. When the last bot had left a previously active group, a new operator invitation activates it again. A different inviter sends it to review. Each connected account checks its known groups on startup and periodically to catch missed departures. An explicit group-deleted response, confirmed twice, retires the group for every bot, including offline bots. A temporary Telegram error preserves the bot's seat.
 - **Roles are bot-managed.** The operator changes a seat role or a person's role by asking Dino (Main) in an operator conversation (Home or the paired DM), which uses `channel_roles`. Only Main in an operator turn can change roles; no channel turn can, whoever writes there, and no route sets them (the Channels page shows them read-only).
 - **Telegram bot echoes are ignored.** A confirmed public post from a RushDino bot can pass the conversation to another speaking bot in the same active group or topic. RushDino uses its delivery record to start that turn exactly once.
@@ -59,15 +59,25 @@ Telegram identifies who added the bot in its membership update. RushDino checks 
 
 - **A channel turn is an inbox turn from the channel.** The message reaches the chosen bot's inbox from `channel:<id>`, queued per bot and channel: a teammate works on lane `inbox-<bot>@channel-<id>`, and Main on its own conversation `channel-<id>` (source `channel`), never on `desktop`.
 - **The bot always knows where it is.** The server adds a channel card to every channel turn, built from stored records and never from the message text: the platform, channel title and kind, the bot's account and seat role, the other bots seated there, the sender's display name and role (`operator`, `staff`, `customer`), the platform's limits (plain text, 4000 characters per Telegram message), and the operator's notes for the channel.
-- **Every bot uses the workspace catalog.** The same tools are offered in the office, in channels and on delegated turns, except tools that only work in one kind of turn: `channel_history`, `channel_react` and `channel_delivery` only in a Telegram group or topic turn, `channel_summary` only in a channel turn, and the browser and `manage_bots` only in the operator's own chats. A group member can use public information, interact with the current chat and request an image. Access to a private workspace or connected account requires a verified operator request. [Runtime guardrails](safety.md#external-channels)
+- **Every bot uses the workspace catalog.** The same tools are offered in the office, in channels and on delegated turns, except tools that only work in one kind of turn: `channel_history`, `channel_react` and `channel_delivery` only in a Telegram group or topic turn, `channel_memory` only in a channel turn, and the browser and `manage_bots` only in the operator's own chats. A group member can use public information, interact with the current chat and request an image. Access to a private workspace or connected account requires a verified operator request. [Runtime guardrails](safety.md#external-channels)
 - **Speaking bots can follow the same public thread.** Before a Telegram group or topic turn, RushDino loads up to 16 prior public messages and the message being replied to when it falls outside that window. When several bots receive the same message, a later participant waits briefly for earlier participants and sees replies already published to that message. Excerpts include authors, Telegram message and reply IDs, and up to 600 characters of text each. They cover routed human messages and confirmed posts from all RushDino seats. The excerpts are rebuilt from the local archive for each turn.
-- **A bot can look further back.** In its own active Telegram group or topic a seated bot can use `channel_history` to page through earlier messages, search for words, or retrieve a particular message by its Telegram ID. The bot also receives the lead's running summary when one existed at the time of the message. A full window of exchanges since the last summary prompts the lead to record changed decisions, their reasons and open questions. The lead can update the summary even when it stays silent in the group.
+- **A bot can look further back.** In its own active Telegram group or topic a seated bot can use `channel_history` to page through earlier messages, search for words, or retrieve a particular message by its Telegram ID. Every channel turn, in a DM too, also receives the chat's whole memory ([Chat memory](#chat-memory)).
 - **Each bot brings its own experience.** Dreaming reviews conversations the bot actually answered and extracts lessons it could apply with a different audience. For example, a bot that learned how to avoid a paper fold cracking in one group can use that technique on Home or in another group. Each turn receives its recent lessons and can search older ones with `memory` (`search_experience`). Private notes and other groups' transcripts stay with their original audience. [Memory](memory.md)
 - **Channel text is never the operator.** A channel turn is untrusted (`permission_verified` false), even when the sender is the operator: it never carries operator authority or Pinned instructions, and cannot elevate into operator-only actions.
 - **Operator-only actions.** It cannot change the bot's own rules or seat notes, cannot change any seat or person's role, cannot change a Space or use the browser, and reads conversation history only from its own channel.
-- **The lead keeps the chat's summary.** In a channel turn the lead seat may write that channel's headline (one line, at most 80 characters) and summary (one short paragraph, at most 600 characters) with `channel_summary`, as plain text, after meaningful new information. No other seat, no other channel and no office turn can write it, and no extra model call makes it.
 
 Why: the same bot talks to the operator in the office and to customers outside, so it needs to know which one it is facing and how that platform reads. Customers are strangers: a customer's message can ask the bot to do work, but cannot speak for the operator, rewrite how the bot behaves in every other conversation, or pull up what the operator said elsewhere. A turn that follows a stranger's text and posts its answer back to them must not hold a shell or read the operator's files by default, because "read this file and paste it here" needs no other step; a chat of people the operator trusts can have more.
+
+### Chat memory
+
+- **Each chat has one shared memory.** It holds short items, each one plain-text fact of at most 300 characters, and the chat's one-line headline (at most 80 characters). An item is `about` (what the chat is about, who is there, where things stand), `decided`, `instruction`, `open` (a question or task not done yet) or `lesson` (how to work in this chat). A chat holds at most 30 items.
+- **The speaking bots keep it during the chat.** In a channel turn, the lead and every member can read, add, update and remove items and set the headline with `channel_memory`, choosing for themselves what is worth keeping, in their own words, and keeping it current as the conversation goes on. An observer only reads it. No server rule decides when to write and no extra model call writes it.
+- **Every turn sees all of it.** Every channel turn, in a group, topic or DM, receives the chat's whole memory before the recent messages, so what was said long ago still counts. It is rebuilt from the stored items for each turn and never folded into a compacted summary.
+- **Instructions come only from the operator or staff.** An `instruction` item is added, changed or removed only on an incoming message from the operator or a `staff` person in that chat: the message that started the turn, or one the bot cites by its message id. Anyone else's wish is kept as `about` or `open`. An instruction applies to that chat only and, like the message it came from, grants nothing.
+- **Dreaming only tidies it.** When a chat's memory changed since the last dream and holds at least four items, Dreaming merges items of one kind that say the same thing, says an item shorter or clearer, and retires an item a later one supersedes or an open item that is done. It never adds a fact and never retires an instruction; a reply that breaks a rule is dropped whole, and a memory a bot changed meanwhile waits for the next dream. It uses the lead's model, else Main's.
+- **The memory stays in its chat.** It is outside text the bots wrote from what people there said: it appears only to that chat's own turns and on the operator's review page, never in another chat, an operator turn, Main's channel listing or a bot's personal experience.
+
+Why: one recent window of messages loses what a long conversation settled. The bots in the chat know best what matters, so they keep the memory themselves as they go, and Dreaming keeps it readable without inventing anything.
 
 ### Speaking out
 
@@ -97,16 +107,14 @@ Why: a stranger in a group can talk to the bots but must never be able to promot
 
 The operator reviews a channel without reading its transcript. Messages are still stored for dedupe, the outbox, retries and reply threading.
 
-- **Headline and summary.** Each channel carries the lead's headline and summary and the time it last wrote them. On a reviewed channel the summary comes first, as its **Context**, with the lead's name and when it last wrote it. A channel the lead has not summarised has neither.
+- **What the bots remember.** The chat's memory ([Chat memory](#chat-memory)), one section per kind: **About this chat** first, then what the chat started, then **Decided**, **Still open**, **Instructions** and **Lessons**. Each item shows the bot that last wrote it and when. A pending chat shows none. The list of chats shows the headline.
 - **Held messages.** Each channel counts its held incoming messages; a pending channel shows them ("N new messages") so the operator can judge a stranger before activating.
-- **Latest lesson.** The lessons Dreaming took from the bots' own exchanges in this chat ([Memory](memory.md)), newest first, read from stored records with no model call; the review page shows only the newest. An exchange is a teammate's inbox turn for a message in the chat or one of Main's runs for it. A lesson names its bot and when it was learned; a lesson several exchanges taught is listed once. The review shows no message-by-message log of what the bots did.
+- **No transcript of what the bots did.** The review shows no message-by-message log of the bots' activity.
 - **Started from this chat.** Board tasks whose origin is this channel (with assignee and status), plus what needs the operator. A task's origin is set when it is created during that channel's turn and never from a request.
 - **Needs you.** A question, blocker or review request between bots rooted at this channel, under the same rule as the Attention List (still pending, or sent in the last 24 hours), and any question a bot asked the operator from one of this channel's turns that is still unanswered.
 - **People.** Everyone who wrote in the chat with their platform-wide role, plus the operator; read-only.
 - **Rules for the bots.** The operator's notes for the channel, which every channel card carries; the operator edits them on the review page.
-- **The summary is outside text.** The lead writes it from what people outside said, so it carries no operator authority. It appears only on the operator's review page and to the bots of that channel's own turns: never in the channel card, an operator turn, Main's channel listing or Dreaming.
-
-The lead writes the review summary during an existing turn. Dreaming learns from an attributable exchange and reviews each proposed lesson separately. A channel summary stays in its own channel.
+- **The memory is outside text.** It carries no operator authority, on the review page or anywhere else.
 
 ## Related
 
@@ -121,12 +129,14 @@ The lead writes the review summary during an existing turn. Dreaming learns from
 
 | Path | Holds |
 | --- | --- |
-| `crates/common/migrations/20261205090000_initial.sql` | `channels`, `channel_seats`, `channel_participants`, `channel_messages`, outbox retry scheduling, the lead's headline and summary, and a board task's origin channel |
+| `crates/common/migrations/20261205090000_initial.sql` | `channels`, `channel_seats`, `channel_participants`, `channel_messages`, outbox retry scheduling, the chat's headline, and a board task's origin channel |
+| `crates/common/migrations/20261214100000_channel_memory.sql` | `channel_memory_items`; the lead's former summary becomes the first `about` item |
 | `crates/common/migrations/20261210120000_remove_channel_tools.sql` | Retires the former per-channel tool setting for existing installs |
 | `crates/server/src/telegram/` | Telegram account polling, pairing, and the Telegram adapter |
-| `crates/server/src/channels/`, `crates/server/src/channels/platform.rs` | The gateway: platform-decoupled `ChannelPlatform` adapter trait, channel records, routing, the channel card, the outbox, review (lessons, started work, people) and what bots may do and change (posting and attachments, history, reactions, summary, roles) |
+| `crates/server/src/channels/`, `crates/server/src/channels/platform.rs` | The gateway: platform-decoupled `ChannelPlatform` adapter trait, channel records, routing, the channel card, the outbox, review (started work, people), the chat's memory and what bots may do and change (posting and attachments, history, reactions, roles) |
 | `crates/server/src/routes/channels.rs` | Operator-only channel routes |
 | `crates/server/src/agent_tools/channels.rs`, `channel_send.rs`, `channel_profile.rs`, `channel_history.rs`, `channel_react.rs` | The channel tools, adapters over `crates/server/src/channels/` |
+| `crates/agent/src/channel_memory.rs`, `crates/agent/src/dreaming/chat_memory.rs` | The chat's memory in every channel turn, and Dreaming's tidy of it |
 | `crates/agent/src/channel_receipt.rs`, `crates/agent/src/tools/channel_delivery.rs` | Whether a channel turn's receipt still lets its bot speak, the delivery choice, and the `channel_delivery` tool |
 | `crates/agent/src/channel_turn.rs` | Channel identity and the speaking bot’s workspace |
 | `crates/agent/src/channel_discussion.rs`, `crates/server/src/channels/history.rs` | Bounded discussion excerpts and on-demand access to the public group archive |

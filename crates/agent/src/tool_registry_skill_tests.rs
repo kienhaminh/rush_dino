@@ -174,7 +174,7 @@ fn workspace_hides_only_legacy_builtins_and_keeps_channels_and_live_external_too
     let channels = [
         "channel_send",
         "channel_history",
-        "channel_summary",
+        "channel_memory",
         "channel_roles",
         "channel_react",
         "channel_delivery",

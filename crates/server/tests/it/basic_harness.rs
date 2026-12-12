@@ -130,7 +130,7 @@ async fn main_turns_send_the_basic_tools() {
         "channel_history",
         "channel_react",
         "channel_delivery",
-        "channel_summary",
+        "channel_memory",
     ] {
         assert!(
             !names.iter().any(|name| name == channel_only),

@@ -1,7 +1,6 @@
 //! Rules of the Channels page: labels, what each channel and its review sections show, and the
 //! request bodies for the operator-only channel routes (docs/features/channels.md#review).
 
-use chrono::{DateTime, TimeZone};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -102,15 +101,9 @@ pub struct Channel {
     pub notes: String,
     #[serde(default)]
     pub seats: Vec<ChannelSeat>,
-    /// The lead's one-line headline, `""` when it has written none.
+    /// The one-line headline the chat's bots keep, `""` when none has written it.
     #[serde(default)]
     pub headline: String,
-    /// The lead's short summary, `""` when it has written none.
-    #[serde(default)]
-    pub summary: String,
-    /// When the lead last wrote the summary.
-    #[serde(default)]
-    pub summary_updated_at: Option<String>,
     /// Incoming messages held while the chat is not active.
     #[serde(default)]
     pub held_count: u64,
@@ -333,43 +326,77 @@ pub fn held_groups<'a>(messages: &[&'a ChannelMessage]) -> Vec<HeldGroup<'a>> {
     groups.into_iter().map(|(_, group)| group).collect()
 }
 
-// ---- What the bots learned here
+// ---- What the bots remember
 
-/// A lesson a bot took from one of its exchanges in the chat
-/// (`GET /api/channels/:id/lessons`).
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ChannelLesson {
-    #[serde(default)]
-    pub bot_id: String,
-    pub bot_name: String,
-    pub lesson: String,
-    pub learned_at: String,
+/// What a memory item records; the page shows one section per kind.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MemoryKind {
+    About,
+    Decided,
+    Open,
+    Instruction,
+    Lesson,
+    /// A kind a newer server added.
+    #[serde(other)]
+    Other,
 }
 
-/// Who keeps the chat's context and when they last wrote it: "Kept by Dino · 18:40". The
-/// lead writes the summary; a chat without a lead names only the time.
-pub fn context_note<Tz: TimeZone>(channel: &Channel, now: &DateTime<Tz>) -> Option<String>
-where
-    Tz::Offset: std::fmt::Display,
-{
-    let lead = channel
-        .seats
-        .iter()
-        .find(|seat| seat.role == SeatRole::Lead)
-        .map(|seat| seat.bot_name.trim())
-        .filter(|name| !name.is_empty());
-    let when = channel
-        .summary_updated_at
-        .as_deref()
-        .filter(|at| !at.trim().is_empty())
-        .map(|at| crate::models::brain::format_when(at, now));
-    match (lead, when) {
-        (Some(lead), Some(when)) => Some(format!("Kept by {lead} · {when}")),
-        (Some(lead), None) => Some(format!("Kept by {lead}")),
-        (None, Some(when)) => Some(format!("Updated {when}")),
-        (None, None) => None,
+impl MemoryKind {
+    /// The page's order: what the chat is about, then what holds, then how to work there.
+    pub const SHOWN: [Self; 6] = [
+        Self::About,
+        Self::Decided,
+        Self::Open,
+        Self::Instruction,
+        Self::Lesson,
+        Self::Other,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::About => "About this chat",
+            Self::Decided => "Decided",
+            Self::Open => "Still open",
+            Self::Instruction => "Instructions",
+            Self::Lesson => "Lessons",
+            Self::Other => "Other notes",
+        }
     }
+}
+
+/// One thing the chat's bots keep in mind (`GET /api/channels/:id/memory`).
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MemoryItem {
+    pub id: String,
+    pub kind: MemoryKind,
+    pub text: String,
+    #[serde(default)]
+    pub written_by: Option<String>,
+    #[serde(default)]
+    pub written_by_name: Option<String>,
+    pub updated_at: String,
+}
+
+/// The chat's shared memory, kept by its speaking bots during the conversation.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChannelMemory {
+    #[serde(default)]
+    pub items: Vec<MemoryItem>,
+}
+
+/// The memory's items by kind, in the page's order, skipping kinds with none.
+pub fn memory_sections(items: &[MemoryItem]) -> Vec<(MemoryKind, Vec<&MemoryItem>)> {
+    MemoryKind::SHOWN
+        .into_iter()
+        .map(|kind| {
+            let shown: Vec<&MemoryItem> = items.iter().filter(|item| item.kind == kind).collect();
+            (kind, shown)
+        })
+        .filter(|(_, shown)| !shown.is_empty())
+        .collect()
 }
 
 // ---- Started from this chat
@@ -569,8 +596,8 @@ pub fn messages_path(id: &str) -> String {
 }
 
 /// The page shows only the newest lesson.
-pub fn latest_lesson_path(id: &str) -> String {
-    format!("{}/lessons?limit=1", channel_path(id))
+pub fn memory_path(id: &str) -> String {
+    format!("{}/memory", channel_path(id))
 }
 
 pub fn tasks_path(id: &str) -> String {

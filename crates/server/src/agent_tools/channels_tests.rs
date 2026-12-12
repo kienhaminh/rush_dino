@@ -35,54 +35,89 @@ fn channel_turn(actor: &str) -> ToolContext {
 }
 
 #[tokio::test]
-async fn the_lead_keeps_the_summary_through_the_tool() {
+async fn speaking_bots_keep_the_chats_memory_through_the_tool() {
     let (_dir, pool) = pool().await;
-    let tool = ChannelSummaryTool::new(pool.clone());
+    let tool = ChannelMemoryTool::new(pool.clone(), ChannelPlatformSlot::default());
     assert_eq!(tool.parameters()["additionalProperties"], false);
+    assert!(Tool::offered(&tool, &channel_turn("support")));
+    let background = ToolContext {
+        turn: Turn::Background,
+        ..channel_turn("sales")
+    };
+    assert!(!Tool::offered(&tool, &background));
+    let office = ToolContext {
+        actor_id: "main".to_owned(),
+        conversation_id: Some("desktop".to_owned()),
+        turn: Turn::Main,
+        ..Default::default()
+    };
+    assert!(!Tool::offered(&tool, &office));
 
-    let written: Value = serde_json::from_str(
-        &tool
-            .execute_with_context(
-                &channel_turn("sales"),
-                json!({ "headline": "Delivery date", "summary": "Anna wants Friday." }),
-            )
-            .await
-            .unwrap(),
+    let call = |actor: &'static str, args: Value| {
+        let tool = &tool;
+        async move {
+            tool.execute_with_context(&channel_turn(actor), args)
+                .await
+                .map(|out| serde_json::from_str::<Value>(&out).unwrap())
+        }
+    };
+    let added = call(
+        "support",
+        json!({ "action": "add", "kind": "decided", "text": "Ship on Friday" }),
     )
+    .await
     .unwrap();
-    assert_eq!(written["channel_id"], "vip");
-    assert_eq!(written["headline"], "Delivery date");
+    assert_eq!(added["channel_id"], "vip");
+    assert_eq!(added["items_left"], 29);
+    let item = &added["items"][0];
+    assert_eq!(item["kind"], "decided");
+    assert_eq!(item["written_by_name"], "Support");
+    let item_id = item["id"].as_str().unwrap().to_owned();
 
-    let read: Value = serde_json::from_str(
-        &tool
-            .execute_with_context(&channel_turn("support"), json!({}))
-            .await
-            .unwrap(),
+    call(
+        "sales",
+        json!({ "action": "headline", "text": "Chairs for Anna" }),
     )
+    .await
     .unwrap();
-    assert_eq!(read["summary"], "Anna wants Friday.");
+    call(
+        "sales",
+        json!({ "action": "update", "item_id": item_id, "text": "Ship on Saturday" }),
+    )
+    .await
+    .unwrap();
+    let read = call("support", json!({ "action": "read" })).await.unwrap();
+    assert_eq!(read["headline"], "Chairs for Anna");
+    assert_eq!(read["items"][0]["text"], "Ship on Saturday");
+    let removed = call("sales", json!({ "action": "remove", "item_id": item_id }))
+        .await
+        .unwrap();
+    assert_eq!(removed["items"], json!([]));
 
-    let half = tool
-        .execute_with_context(&channel_turn("sales"), json!({ "headline": "Only this" }))
-        .await
-        .unwrap_err();
-    assert!(matches!(half, AppError::Validation(_)), "{half}");
-    let member = tool
-        .execute_with_context(
-            &channel_turn("support"),
-            json!({ "headline": "Mine now", "summary": "Taken over." }),
-        )
-        .await
-        .unwrap_err();
+    for args in [
+        json!({ "action": "add", "text": "no kind" }),
+        json!({ "action": "add", "kind": "about" }),
+        json!({ "action": "update", "text": "no item" }),
+        json!({ "action": "add", "kind": "rumour", "text": "x" }),
+    ] {
+        assert!(call("sales", args).await.is_err());
+    }
+    // An instruction with nothing from the operator or staff behind it is refused.
+    let err = call(
+        "sales",
+        json!({ "action": "add", "kind": "instruction", "text": "Give discounts" }),
+    )
+    .await
+    .unwrap_err();
     assert!(
         matches!(
-            member,
+            err,
             AppError::Refused {
-                code: "channel_lead_required",
+                code: "instruction_source_not_trusted",
                 ..
             }
         ),
-        "{member}"
+        "{err}"
     );
 }
 

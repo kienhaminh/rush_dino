@@ -276,6 +276,9 @@ impl InboxDispatcher {
                 .push_str(crate::reply_surface::TELEGRAM_DM_HINT);
         }
         if let Some(channel_id) = crate::channel_turn::channel_of_sender(&message.from_agent) {
+            if let Some(memory) = crate::channel_memory::chat_memory(&pool, channel_id).await? {
+                prior_history.push(memory);
+            }
             if let Some(discussion) =
                 crate::channel_discussion::recent_discussion(&pool, channel_id, &message.id).await?
             {

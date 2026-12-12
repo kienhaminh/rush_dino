@@ -2850,7 +2850,6 @@ fn channels_fixture() -> serde_json::Value {
                    state: &str,
                    notes: &str,
                    headline: &str,
-                   summary: &str,
                    held: u64,
                    seats: serde_json::Value| {
         json!({
@@ -2858,12 +2857,14 @@ fn channels_fixture() -> serde_json::Value {
             "kind": kind, "title": title, "state": state, "notes": notes,
             "conversationId": format!("channel-{id}"), "createdAt": "2026-11-30T08:00:00Z",
             "updatedAt": "2026-11-30T09:00:00Z", "messageCount": 4, "seats": seats,
-            "headline": headline, "summary": summary,
-            "summaryUpdatedAt": if summary.is_empty() { serde_json::Value::Null } else { json!("2026-12-04T18:40:00Z") },
+            "headline": headline,
             "heldCount": held,
         })
     };
-    let lesson = |bot: (&str, &str), text: &str, at: String| json!({ "botId": bot.0, "botName": bot.1, "lesson": text, "learnedAt": at });
+    let item = |id: &str, kind: &str, bot: (&str, &str), text: &str, at: String| {
+        json!({ "id": id, "kind": kind, "text": text, "writtenBy": bot.0, "writtenByName": bot.1,
+                "sourceMessageId": null, "updatedAt": at })
+    };
     let work = |id: &str,
                 kind: &str,
                 title: &str,
@@ -2888,31 +2889,37 @@ fn channels_fixture() -> serde_json::Value {
     json!({
         // The server lists pending chats first.
         "channels": [
-            channel("c2", "group", "Hanoi resellers", "pending", "", "", "", 4, json!([
+            channel("c2", "group", "Hanoi resellers", "pending", "", "", 4, json!([
                 seat("main", "Dino", "lead", Some("rushdino_dino_bot")),
             ])),
             channel("c1", "group", "Acme VIP customers", "active",
                 "Reply in English and keep it short. Never quote prices; pricing questions go to Minh.",
                 "Chasing when order A-1042 ships",
-                "Acme’s VIP buyers are chasing order A-1042. Ana Pereira needs it before Friday; the warehouse says it ships Thursday, and Dino has told her so.",
                 0, json!([
                     seat("main", "Dino", "lead", Some("rushdino_dino_bot")),
                     seat("builder", "Builder", "observer", Some("rushdino_builder_bot")),
                 ])),
-            channel("c3", "dm", "Linh Tran", "active", "", "Wants the November invoice resent", "", 0, json!([
+            channel("c3", "dm", "Linh Tran", "active", "", "Wants the November invoice resent", 0, json!([
                 seat("main", "Dino", "lead", Some("rushdino_dino_bot")),
             ])),
             channel("c4", "group", "Weekend volunteers with a really long group title", "paused", "",
-                "Planning Saturday’s beach cleanup", "", 0, json!([
+                "Planning Saturday’s beach cleanup", 0, json!([
                     seat("linh-nguyen", "Linh Nguyễn", "lead", None),
                 ])),
-            channel("c5", "topic", "", "blocked", "", "", "", 0, json!([])),
+            channel("c5", "topic", "", "blocked", "", "", 0, json!([])),
         ],
-        "lessons": [
-            lesson(dino, "When a customer asks for a discount, say the operator decides and pass it on; never promise one.", channel_stamp(0, 18, 50)),
-            lesson(dino, "Give a ship date with the day the warehouse confirmed it, so the customer knows how fresh it is.", channel_stamp(1, 20, 5)),
-            lesson(builder, "Check the order number against the warehouse sheet before answering a delivery question.", channel_stamp(3, 9, 30)),
-        ],
+        "memory": {
+            "channelId": "c1", "headline": "Chasing when order A-1042 ships", "itemsLeft": 23,
+            "items": [
+                item("m1", "about", dino, "Acme’s VIP buyers are chasing order A-1042; Ana Pereira needs it before Friday.", channel_stamp(2, 10, 15)),
+                item("m2", "about", dino, "Minh is Acme’s staff contact and answers anything about pricing.", channel_stamp(2, 10, 20)),
+                item("m3", "decided", dino, "The warehouse ships A-1042 on Thursday; Ana has been told.", channel_stamp(0, 18, 40)),
+                item("m4", "open", dino, "Ana asked for 10% off her next order; waiting for Kien.", channel_stamp(0, 18, 50)),
+                item("m5", "instruction", dino, "Send tracking links only after the warehouse confirms pickup.", channel_stamp(1, 9, 5)),
+                item("m6", "lesson", dino, "Give a ship date with the day the warehouse confirmed it, so the customer knows how fresh it is.", channel_stamp(1, 20, 5)),
+                item("m7", "lesson", dino, "Check the order number against the warehouse sheet before answering a delivery question.", channel_stamp(3, 9, 30)),
+            ],
+        },
         "tasks": [
             work("task:t1", "task", "Confirm the A-1042 ship date with the warehouse", Some(builder), "in_progress", Some("t1")),
             work("input:req-1", "question", "Ana asks for 10% off her next order", Some(dino), "needs_you", None),
@@ -2942,7 +2949,7 @@ fn channels_fixture() -> serde_json::Value {
 fn setup_channels(state: &mut AppState) {
     state.active_section = NavSection::Channels;
     let mut fixture = channels_fixture();
-    fixture["lessons"] = json!([]);
+    fixture["memory"] = json!({ "items": [] });
     fixture["tasks"] = json!([]);
     fixture["people"] = json!([
         { "platform": "telegram", "platformUserId": "42", "displayName": "Thao Nguyen", "username": null,
@@ -2953,7 +2960,7 @@ fn setup_channels(state: &mut AppState) {
     channels_snapshot::set(Some(fixture));
 }
 
-/// The active group with every section: context, started work, the latest lesson and rules.
+/// The active group with every section: what the bots remember, started work and rules.
 fn setup_channels_active(state: &mut AppState) {
     state.active_section = NavSection::Channels;
     let mut fixture = channels_fixture();
@@ -2973,12 +2980,12 @@ fn setup_channels_active(state: &mut AppState) {
     state.work_loaded = true;
 }
 
-/// An active DM the lead has not summarised, where nothing has happened yet.
+/// An active DM where the bots remember nothing yet and nothing has happened.
 fn setup_channels_empty_sections(state: &mut AppState) {
     state.active_section = NavSection::Channels;
     let mut fixture = channels_fixture();
     fixture["picked"] = json!("c3");
-    fixture["lessons"] = json!([]);
+    fixture["memory"] = json!({ "items": [] });
     fixture["tasks"] = json!([]);
     fixture["people"] = json!([]);
     channels_snapshot::set(Some(fixture));
@@ -2989,7 +2996,7 @@ fn setup_channels_section_errors(state: &mut AppState) {
     state.active_section = NavSection::Channels;
     let mut fixture = channels_fixture();
     fixture["picked"] = json!("c1");
-    fixture["lessonsError"] = json!("Server returned HTTP 502");
+    fixture["memoryError"] = json!("Server returned HTTP 502");
     fixture["tasksError"] = json!("Server returned HTTP 502");
     fixture["peopleError"] = json!("Server returned HTTP 502");
     channels_snapshot::set(Some(fixture));

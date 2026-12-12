@@ -26,7 +26,7 @@ Agents execute RushDino backend operations directly through typed in-process too
   - `browser`: drive a real web browser in a tab of the bot's own ([Browser](#browser)).
   - `space`: list the operator's Spaces, list and read their files and canvases, write text files, make folders and new canvases, songs or docs, and save and list Results; a turn fenced to one Space folder may change files only in that Space ([Spaces](spaces.md#the-space-tool)).
   - `channel_send`: post text, a card of buttons or one media item from the bot's own Telegram account, or list the channels it can post into ([Channels](channels.md#speaking-out)).
-  - `channel_summary`: read or write the headline and summary of the channel a channel turn serves; only that channel's lead seat writes. Offered only in channel turns ([Channels](channels.md#channel-turns)).
+  - `channel_memory`: read or change the shared memory of the chat a channel turn serves (items and headline); its lead and members write, and only the operator's or staff's own messages make an instruction. Offered only in channel turns ([Channels](channels.md#chat-memory)).
   - `channel_react` lets a speaking bot place a native emoji reaction on the current group member’s message; `channel_delivery` chooses who speaks next and which message the final post replies to. Both are offered only in a channel turn with a live receipt ([Channel routing](channels.md#routing)).
   - `channel_history` lets a seated bot look up a public Telegram message by ID, search its text, or page through its current active group or topic. Offered only in channel turns ([Channel turns](channels.md#channel-turns)).
   - `channel_profile` lets each connected bot update its own Telegram name, bio, description or avatar silently. The tool accepts no target account. Outside channels, read-only sessions and provisional routine turns cannot use it.
@@ -161,7 +161,7 @@ Why: a coding agent that cannot keep a dev server or watcher running cannot try 
 | `crates/server/src/broker/` | Server-side execution brokers (shell commands, user input, image generation) |
 | `crates/common/src/error.rs` | Shared `AppError` taxonomy (`code`, `retryable`) and `ApiErrorEnvelope` |
 | `crates/agent/src/tools` | Core built-in tools (`crates/agent/src/tools/{team_tasks,manage_bots,memory,background_process,generate_image}.rs`, file, shell, web, skill, user, and messaging tools) |
-| `crates/server/src/agent_tools/` | Server-owned in-process tool adapters (`capabilities`, `channel_send`, `channel_summary`, `channel_history`, `channel_react`, `channel_profile`, `channel_roles`, `space`) |
+| `crates/server/src/agent_tools/` | Server-owned in-process tool adapters (`capabilities`, `channel_send`, `channel_memory`, `channel_history`, `channel_react`, `channel_profile`, `channel_roles`, `space`) |
 | `crates/server/src/capabilities_service.rs` | Shared capabilities domain report for `GET /api/system/capabilities` and the `capabilities` tool |
 | `crates/server/src/agent_tools/spaces.rs` | The `space` tool |
 | `crates/server/src/agent_tools/browser.rs`, `crates/server/src/browser/` | The `browser` tool, bot browser sessions, approvals, and the pinned agent-browser install |

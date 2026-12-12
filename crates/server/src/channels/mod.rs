@@ -7,6 +7,7 @@ pub(crate) mod history;
 mod managed;
 pub(crate) mod media;
 mod membership;
+mod memory;
 mod outbox;
 mod peer_discussion;
 pub(crate) mod platform;
@@ -26,10 +27,13 @@ use rushdino_common::Result;
 use crate::runtime_state::RuntimeState;
 
 pub(crate) use managed::{
-    ensure_roles_caller, list_channels_for_main, people_for_main, read_summary,
-    set_person_for_main, set_seat_for_main, write_summary,
+    ensure_roles_caller, list_channels_for_main, people_for_main, set_person_for_main,
+    set_seat_for_main,
 };
 pub(crate) use membership::remove_group_seats;
+pub(crate) use memory::{
+    change_memory, channel_memory, read_memory, ChannelMemoryView, MemoryChange, MemoryKind,
+};
 pub(crate) use outbox::run_outbox_worker;
 pub(crate) use platform::{ChannelPlatform, ChannelPlatformRegistry, DeliveryError};
 pub(crate) use records::{
@@ -37,8 +41,8 @@ pub(crate) use records::{
     ChannelUpdate, ChannelView,
 };
 pub(crate) use review::{
-    channel_lessons, channel_operator_ids, channel_people, channel_work, platform_operator_ids,
-    ChannelLesson, ChannelPersonView, ChannelWorkItem, PendingQuestion,
+    channel_operator_ids, channel_people, channel_work, platform_operator_ids, ChannelPersonView,
+    ChannelWorkItem, PendingQuestion,
 };
 
 /// The platform registry, filled once the app state exists; engine-built tools read it at call

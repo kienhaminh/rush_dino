@@ -2,6 +2,7 @@
 //! Guidance. A dream reads what changed in its scope since its checkpoint;
 //! every write is transactional with its checkpoint, so an interrupted dream
 //! resumes without duplicate effects.
+mod chat_memory;
 mod checks;
 mod comprehend;
 mod consolidate;
@@ -149,12 +150,16 @@ impl Dreamer {
         let experience_pending = experience_sources::has_pending(&self.pool).await?;
         let experience_ready =
             settings.max_operations > 0 && settings.token_budget / 2 >= experience::RESERVE;
+        let chat_memory_pending = settings.max_operations > 0
+            && settings.token_budget / 4 >= chat_memory::RESERVE
+            && chat_memory::has_pending(&self.pool).await?;
         let pending_judgments: bool =
             sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM dream_judge_retries)")
                 .fetch_one(self.pool.as_ref())
                 .await?;
         let has_work = pending_judgments
             || (experience_pending && experience_ready)
+            || chat_memory_pending
             || latest.is_beyond(&checkpoint)
             || skill_proposals::has_ready(
                 &self.pool,
@@ -229,6 +234,25 @@ impl Dreamer {
                     "personal experience stage finished"
                 ),
                 Err(error) => tracing::warn!(dream = id, %error, "experience stage failed"),
+            }
+            let spent = runs::spent(&self.pool, id).await?;
+            match (chat_memory::Tidier {
+                pool: &self.pool,
+                routes: &routes,
+                dream_id: id,
+                budget: settings
+                    .token_budget
+                    .saturating_sub(spent)
+                    .min(settings.token_budget / 4),
+                max_operations: settings.max_operations,
+            })
+            .run()
+            .await
+            {
+                Ok(count) => {
+                    tracing::debug!(dream = id, chats = count, "chat memory stage finished")
+                }
+                Err(error) => tracing::warn!(dream = id, %error, "chat memory stage failed"),
             }
             let spent = runs::spent(&self.pool, id).await?;
             let remaining = settings.token_budget.saturating_sub(spent);

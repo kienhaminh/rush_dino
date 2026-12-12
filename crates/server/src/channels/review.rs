@@ -1,6 +1,6 @@
-//! The operator's review of a channel: what the bots learned there, what was started from it and
-//! what needs the operator, and who wrote there (docs/features/channels.md#review). Everything is
-//! assembled from stored records; nothing here calls a model.
+//! The operator's review of a channel: what was started from it and what needs the operator, and
+//! who wrote there (docs/features/channels.md#review). Everything is assembled from stored
+//! records; nothing here calls a model.
 
 use std::collections::{HashMap, HashSet};
 
@@ -15,19 +15,6 @@ use super::platform::ChannelPlatformRegistry;
 use crate::attention_service::{attention_message_cutoff, ATTENTION_MESSAGE_KINDS_SQL};
 
 const NEEDS_YOU_TITLE_CHARS: usize = 140;
-
-/// A lesson a bot took from one of its exchanges in a channel (personal experience from
-/// Dreaming, docs/features/memory.md).
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ChannelLesson {
-    pub bot_id: String,
-    pub bot_name: String,
-    /// Written by the Dreamer from an exchange with people outside: plain text.
-    pub lesson: String,
-    /// When the bot last learned it from this channel.
-    pub learned_at: String,
-}
 
 /// A board task started from a channel, or something from it that needs the operator.
 #[derive(Debug, Clone, Serialize)]
@@ -100,7 +87,7 @@ pub(crate) fn one_line(text: &str, max: usize) -> String {
     }
 }
 
-async fn bot_names(pool: &SqlitePool) -> Result<HashMap<String, String>> {
+pub(super) async fn bot_names(pool: &SqlitePool) -> Result<HashMap<String, String>> {
     let rows = sqlx::query("SELECT id, display_name FROM bots")
         .fetch_all(pool)
         .await?;
@@ -117,67 +104,19 @@ async fn bot_names(pool: &SqlitePool) -> Result<HashMap<String, String>> {
         .collect())
 }
 
-fn name_of(names: &HashMap<String, String>, bot_id: &str) -> String {
+pub(super) fn name_of(names: &HashMap<String, String>, bot_id: &str) -> String {
     names
         .get(bot_id)
         .cloned()
         .unwrap_or_else(|| bot_id.to_owned())
 }
 
-async fn require_channel(pool: &SqlitePool, channel_id: &str) -> Result<String> {
+pub(super) async fn require_channel(pool: &SqlitePool, channel_id: &str) -> Result<String> {
     sqlx::query_scalar("SELECT platform FROM channels WHERE id = ?1")
         .bind(channel_id)
         .fetch_optional(pool)
         .await?
         .ok_or_else(|| AppError::NotFound(format!("channel '{channel_id}' not found")))
-}
-
-/// What the bots learned from a channel, newest first: each lesson Dreaming took from a bot's
-/// exchange there, once however many exchanges taught it. An exchange is a teammate's inbox
-/// turn for a message in the channel or one of Main's runs for it.
-pub(crate) async fn channel_lessons(
-    pool: &SqlitePool,
-    channel_id: &str,
-    limit: i64,
-) -> Result<Vec<ChannelLesson>> {
-    require_channel(pool, channel_id).await?;
-    let limit = limit.clamp(1, 200);
-    let names = bot_names(pool).await?;
-    let rows = sqlx::query(
-        "WITH exchanges AS ( \
-           SELECT t.bot_id, 'inbox:' || t.agent_message_id AS request_id \
-           FROM channel_messages m JOIN channel_message_turns t ON t.inbound_id = m.id \
-           WHERE m.channel_id = ?1 \
-           UNION \
-           SELECT ?3, 'run:' || tr.run_id \
-           FROM channel_messages m JOIN channel_turn_runs tr ON tr.inbound_id = m.id \
-           WHERE m.channel_id = ?1 \
-         ) \
-         SELECT l.bot_id, l.lesson, max(p.processed_at) AS learned_at \
-         FROM exchanges x \
-         JOIN bot_experience_processed p ON p.bot_id = x.bot_id AND p.request_id = x.request_id \
-         JOIN bot_personal_lessons l ON l.bot_id = p.bot_id AND l.lesson = p.lesson \
-         GROUP BY l.bot_id, l.lesson \
-         ORDER BY learned_at DESC, l.bot_id, l.lesson \
-         LIMIT ?2",
-    )
-    .bind(channel_id)
-    .bind(limit)
-    .bind(rushdino_agent::agent_manager::MAIN_BOT_ID)
-    .fetch_all(pool)
-    .await?;
-    Ok(rows
-        .into_iter()
-        .map(|row| {
-            let bot_id: String = row.get("bot_id");
-            ChannelLesson {
-                bot_name: name_of(&names, &bot_id),
-                bot_id,
-                lesson: row.get::<String, _>("lesson").trim().to_owned(),
-                learned_at: stamp(instant(&row.get::<String, _>("learned_at"))),
-            }
-        })
-        .collect())
 }
 
 /// The bot whose turn a channel conversation belongs to: a teammate's lane, else Main.

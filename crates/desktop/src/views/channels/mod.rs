@@ -58,20 +58,20 @@ use crate::models::AgentSummary;
 use crate::shell::{WINDOW_HEADER_HEIGHT, clear_lights_beside_rail, window_drag};
 use crate::state::{AppState, NavSection};
 use crate::theme::{
-    ActiveRushTheme as _, PAGE_SIDEBAR_WIDTH, RADIUS_LG, RADIUS_MD, RushTheme, TYPE_BODY,
-    TYPE_MICRO, TYPE_SECONDARY, destructive_button, dialog_entrance, dialog_surface, field_area,
-    ghost_button, grouped_list, primary_button, secondary_button, section_label,
+    ActiveRushTheme as _, PAGE_SIDEBAR_WIDTH, RADIUS_MD, RushTheme, TYPE_BODY, TYPE_MICRO,
+    TYPE_SECONDARY, destructive_button, dialog_entrance, dialog_surface, field_area, ghost_button,
+    grouped_list, primary_button, secondary_button, section_label,
 };
 use crate::views::board::status_dot;
 use crate::views::chat::avatar::render_bot_avatar;
 use crate::views::inspector_box::{INSPECTOR_ROW_PAD_X, inspector_box, inspector_section};
 
 use self::model::{
-    Channel, ChannelChange, ChannelLesson, ChannelMessage, ChannelPerson, ChannelState,
-    ChannelWork, ChipTone, EMPTY_BODY, EMPTY_TITLE, KindMark, NOTES_MAX_CHARS, NOTES_PLACEHOLDER,
-    Tone, WorkIcon, WorkLink, held_groups, held_messages, list_sections, notes_body,
-    notes_count_shown, people_rows, selected_channel, state_body, state_needs_confirmation,
-    work_rows,
+    Channel, ChannelChange, ChannelMemory, ChannelMessage, ChannelPerson, ChannelState,
+    ChannelWork, ChipTone, EMPTY_BODY, EMPTY_TITLE, KindMark, MemoryItem, MemoryKind,
+    NOTES_MAX_CHARS, NOTES_PLACEHOLDER, Tone, WorkIcon, WorkLink, held_groups, held_messages,
+    list_sections, notes_body, notes_count_shown, people_rows, selected_channel, state_body,
+    state_needs_confirmation, work_rows,
 };
 
 /// The list refreshes every 5 s and the chosen chat's review every 4 s, as the page always has.
@@ -99,7 +99,7 @@ type Section<T> = Option<Result<T, String>>;
 /// The chosen chat's review, keyed by its channel id. `None` sections are still loading.
 struct Detail {
     channel_id: String,
-    lessons: Section<Vec<ChannelLesson>>,
+    memory: Section<ChannelMemory>,
     work: Section<Vec<ChannelWork>>,
     people: Section<Vec<ChannelPerson>>,
     /// A pending chat's messages; never read for other states.
@@ -110,7 +110,7 @@ impl Detail {
     fn new(channel_id: String) -> Self {
         Self {
             channel_id,
-            lessons: None,
+            memory: None,
             work: None,
             people: None,
             held: None,
@@ -120,7 +120,7 @@ impl Detail {
 
 /// One review read: every section at once, each with its own answer.
 struct DetailFetch {
-    lessons: Result<Vec<ChannelLesson>, ApiError>,
+    memory: Result<ChannelMemory, ApiError>,
     work: Result<Vec<ChannelWork>, ApiError>,
     people: Result<Vec<ChannelPerson>, ApiError>,
     held: Option<Result<Vec<ChannelMessage>, ApiError>>,
@@ -297,7 +297,7 @@ impl ChannelsView {
         if let Some(id) = selected.filter(|_| !loading) {
             self.detail = Some(Detail {
                 channel_id: id,
-                lessons: section(&fixture, "lessons"),
+                memory: section(&fixture, "memory"),
                 work: section(&fixture, "tasks"),
                 people: section(&fixture, "people"),
                 held: section(&fixture, "messages"),
@@ -406,7 +406,7 @@ impl ChannelsView {
         self.detail_generation += 1;
         let generation = self.detail_generation;
         let paths = (
-            model::latest_lesson_path(&id),
+            model::memory_path(&id),
             model::tasks_path(&id),
             model::people_path(&id),
             model::messages_path(&id),
@@ -414,7 +414,7 @@ impl ChannelsView {
         self.run(
             cx,
             async move {
-                let (lessons_path, tasks_path, people_path, messages_path) = paths;
+                let (memory_path, tasks_path, people_path, messages_path) = paths;
                 let held = async {
                     if pending {
                         Some(api.get::<Vec<ChannelMessage>>(&messages_path).await)
@@ -422,14 +422,14 @@ impl ChannelsView {
                         None
                     }
                 };
-                let (lessons, work, people, held) = tokio::join!(
-                    api.get::<Vec<ChannelLesson>>(&lessons_path),
+                let (memory, work, people, held) = tokio::join!(
+                    api.get::<ChannelMemory>(&memory_path),
                     api.get::<Vec<ChannelWork>>(&tasks_path),
                     api.get::<Vec<ChannelPerson>>(&people_path),
                     held,
                 );
                 Ok::<_, ApiError>(DetailFetch {
-                    lessons,
+                    memory,
                     work,
                     people,
                     held,
@@ -448,7 +448,7 @@ impl ChannelsView {
                     Some(detail) if detail.channel_id == id => detail,
                     slot => slot.insert(Detail::new(id)),
                 };
-                merge(&mut detail.lessons, fetch.lessons);
+                merge(&mut detail.memory, fetch.memory);
                 merge(&mut detail.work, fetch.work);
                 merge(&mut detail.people, fetch.people);
                 match fetch.held {
@@ -1156,66 +1156,68 @@ impl ChannelsView {
             .into_any_element()
     }
 
-    /// The lead's summary of the chat: what the bots keep in mind about it. Hidden until the
-    /// lead writes one, and on a pending chat.
-    fn render_context(&self, channel: &Channel, rush: &RushTheme) -> Option<AnyElement> {
-        let summary = channel.summary.trim();
-        (channel.state != ChannelState::Pending && !summary.is_empty()).then(|| {
-            centre_section(
-                "Context",
-                model::context_note(channel, &chrono::Local::now()),
-                div()
-                    .w_full()
-                    .px(px(STACK_PAD_X))
-                    .py_3()
-                    .rounded(RADIUS_LG)
-                    .bg(rush.item)
-                    .text_size(TYPE_BODY)
-                    .line_height(px(22.0))
-                    .text_color(rush.text)
-                    // Written by the lead from outside text: plain, never markup.
-                    .child(summary.to_owned()),
-                rush,
-            )
-        })
-    }
-
-    /// The latest lesson a bot took from its exchanges in this chat.
-    fn render_lesson(
+    /// What the chat's bots keep in mind about it, one section per kind of item: what the chat
+    /// is about (or why there is nothing to show) first, the other kinds after. Hidden while
+    /// the chat is pending: no bot has spoken there yet.
+    fn render_memory(
         &self,
+        channel: &Channel,
         detail: &Detail,
         rush: &RushTheme,
         cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        const LABEL: &str = "Latest lesson";
-        let lessons = match &detail.lessons {
-            None => return None,
+    ) -> (Option<AnyElement>, Vec<AnyElement>) {
+        const LABEL: &str = "What the bots remember";
+        if channel.state == ChannelState::Pending {
+            return (None, Vec::new());
+        }
+        let memory = match &detail.memory {
+            None => return (None, Vec::new()),
             Some(Err(_)) => {
-                return Some(centre_section(
+                let failed = centre_section(
                     LABEL,
                     None,
                     section_error(
-                        "channel-lessons-retry",
-                        "Couldn't load what the bots learned.",
+                        "channel-memory-retry",
+                        "Couldn't load what the bots remember.",
                         rush,
                         cx,
                     ),
                     rush,
-                ));
+                );
+                return (Some(failed), Vec::new());
             }
-            Some(Ok(lessons)) => lessons,
+            Some(Ok(memory)) => memory,
         };
-        let Some(lesson) = lessons.first() else {
-            return Some(centre_section(
+        let sections = model::memory_sections(&memory.items);
+        if sections.is_empty() {
+            let empty = centre_section(
                 LABEL,
                 None,
-                stack_note("Nothing yet.", rush),
+                stack_note(
+                    "Nothing yet. The bots note what matters here as the chat goes on.",
+                    rush,
+                ),
                 rush,
-            ));
-        };
+            );
+            return (Some(empty), Vec::new());
+        }
         let agents = self.app_state.read(cx).agents.clone();
-        let row = lesson_row(lesson, &agents, &chrono::Local::now(), rush, cx);
-        Some(centre_section(LABEL, None, grouped_list([row], rush), rush))
+        let now = chrono::Local::now();
+        let mut about = None;
+        let mut rest = Vec::new();
+        for (kind, items) in sections {
+            let note = (kind == MemoryKind::Instruction)
+                .then(|| "Given in the chat by you or staff".to_owned());
+            let rows = items
+                .into_iter()
+                .map(|item| memory_row(item, &agents, &now, rush, cx));
+            let section = centre_section(kind.label(), note, grouped_list(rows, rush), rush);
+            match kind {
+                MemoryKind::About => about = Some(section),
+                _ => rest.push(section),
+            }
+        }
+        (about, rest)
     }
 
     fn render_work(
@@ -1339,11 +1341,12 @@ impl ChannelsView {
                 sections.extend(self.render_work(detail, rush, cx));
             }
             // What the chat is about, then what it started (and what needs the operator),
-            // then the latest thing the bots learned there.
+            // then the rest of what the bots remember.
             Some(detail) => {
-                sections.extend(self.render_context(channel, rush));
+                let (about, rest) = self.render_memory(channel, detail, rush, cx);
+                sections.extend(about);
                 sections.extend(self.render_work(detail, rush, cx));
-                sections.extend(self.render_lesson(detail, rush, cx));
+                sections.extend(rest);
             }
         }
         sections.push(self.render_rules(channel, rush, cx));
@@ -1601,9 +1604,9 @@ fn time_label(time: &str, rush: &RushTheme) -> AnyElement {
         .into_any_element()
 }
 
-/// A lesson (mock `.ch-act`) in its stack: the bot's face, the lesson, the day it learned it.
-fn lesson_row<Tz: chrono::TimeZone>(
-    lesson: &ChannelLesson,
+/// A memory item in its stack: the face of the bot that last wrote it, the item, and when.
+fn memory_row<Tz: chrono::TimeZone>(
+    item: &MemoryItem,
     agents: &[AgentSummary],
     now: &chrono::DateTime<Tz>,
     rush: &RushTheme,
@@ -1612,15 +1615,18 @@ fn lesson_row<Tz: chrono::TimeZone>(
 where
     Tz::Offset: std::fmt::Display,
 {
-    let face = if lesson.bot_id.is_empty() {
-        initial_avatar(model::initial(&lesson.bot_name), ROW_MARK, rush)
-    } else {
-        render_bot_avatar(
-            agents.iter().find(|a| a.id == lesson.bot_id),
-            &lesson.bot_id,
+    let name = item.written_by_name.as_deref().unwrap_or_default();
+    let face = match item.written_by.as_deref().filter(|id| !id.is_empty()) {
+        Some(id) => Some(render_bot_avatar(
+            agents.iter().find(|a| a.id == id),
+            id,
             ROW_MARK,
             cx,
-        )
+        )),
+        None if !name.trim().is_empty() => {
+            Some(initial_avatar(model::initial(name), ROW_MARK, rush))
+        }
+        None => None,
     };
     h_flex()
         .w_full()
@@ -1628,7 +1634,12 @@ where
         .py(px(10.0))
         .gap_2p5()
         .items_start()
-        .child(div().flex_shrink_0().size(px(ROW_MARK)).child(face))
+        .child(
+            div()
+                .flex_shrink_0()
+                .size(px(ROW_MARK))
+                .when_some(face, |this, face| this.child(face)),
+        )
         .child(
             div()
                 .flex_1()
@@ -1636,11 +1647,11 @@ where
                 .text_size(TYPE_SECONDARY)
                 .line_height(px(20.0))
                 .text_color(rush.text)
-                // Written by the Dreamer from outside text: plain, never markup.
-                .child(lesson.lesson.trim().to_owned()),
+                // Written by the bots from outside text: plain, never markup.
+                .child(item.text.trim().to_owned()),
         )
         .child(time_label(
-            &crate::models::brain::format_day(&lesson.learned_at, now),
+            &crate::models::brain::format_when(&item.updated_at, now),
             rush,
         ))
         .into_any_element()

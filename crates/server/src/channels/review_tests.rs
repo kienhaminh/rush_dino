@@ -81,84 +81,6 @@ async fn task(
 }
 
 #[tokio::test]
-async fn lessons_list_what_the_bots_learned_in_this_chat_once_each_newest_first() {
-    let (_dir, pool) = pool().await;
-    for sql in [
-        // Messages in the chat and in another one.
-        "INSERT INTO channel_messages (id, channel_id, direction, text, state) VALUES \
-         ('in1', 'vip', 'in', 'hi', 'routed'), ('in2', 'vip', 'in', 'hi', 'routed'), \
-         ('in3', 'vip', 'in', 'hi', 'routed'), ('in4', 'vip', 'in', 'hi', 'routed'), \
-         ('elsewhere', 'other', 'in', 'hi', 'routed')",
-        // Teammates' inbox turns for them, and one of Main's runs.
-        "INSERT INTO channel_message_turns (inbound_id, bot_id, agent_message_id) VALUES \
-         ('in1', 'sales', 'q1'), ('in2', 'research', 'q2'), ('in3', 'sales', 'q3'), \
-         ('elsewhere', 'sales', 'q9')",
-        "INSERT INTO runtime_runs (id, kind, state, title, provider, model, created_at, updated_at) \
-         VALUES ('r1', 'assistant', 'running', 'Reply', 'test', 'test', '2026-12-04T09:00:00Z', '2026-12-04T09:00:00Z')",
-        "INSERT INTO channel_turn_runs (run_id, inbound_id) VALUES ('r1', 'in4')",
-        "INSERT INTO bot_personal_lessons (bot_id, lesson, search_text, created_at) VALUES \
-         ('sales', 'Pass discount asks to the operator.', 'discount', '2026-12-01T00:00:00Z'), \
-         ('research', 'Check the order sheet before answering.', 'order', '2026-12-01T00:00:00Z'), \
-         ('main', 'Give the ship date with the day it was confirmed.', 'ship', '2026-12-01T00:00:00Z'), \
-         ('sales', 'Learned in another chat.', 'other', '2026-12-01T00:00:00Z')",
-        // Two exchanges here taught Sales the same lesson; one taught nothing; the other
-        // chat's lesson stays there.
-        "INSERT INTO bot_experience_processed (bot_id, request_id, processed_at, lesson) VALUES \
-         ('sales', 'inbox:q1', '2026-12-02T10:00:00Z', 'Pass discount asks to the operator.'), \
-         ('sales', 'inbox:q3', '2026-12-05T10:00:00Z', 'pass discount asks to the operator.'), \
-         ('research', 'inbox:q2', '2026-12-04T10:00:00Z', 'Check the order sheet before answering.'), \
-         ('main', 'run:r1', '2026-12-03T10:00:00Z', 'Give the ship date with the day it was confirmed.'), \
-         ('research', 'inbox:q1', '2026-12-06T10:00:00Z', NULL), \
-         ('sales', 'inbox:q9', '2026-12-07T10:00:00Z', 'Learned in another chat.')",
-    ] {
-        sqlx::query(sql).execute(&pool).await.unwrap();
-    }
-
-    let lessons = channel_lessons(&pool, "vip", 50).await.unwrap();
-    let got: Vec<(&str, &str, &str, &str)> = lessons
-        .iter()
-        .map(|l| {
-            (
-                l.bot_id.as_str(),
-                l.bot_name.as_str(),
-                l.lesson.as_str(),
-                l.learned_at.as_str(),
-            )
-        })
-        .collect();
-    assert_eq!(
-        got,
-        [
-            (
-                "sales",
-                "Sales",
-                "Pass discount asks to the operator.",
-                "2026-12-05T10:00:00.000Z"
-            ),
-            (
-                "research",
-                "Researcher",
-                "Check the order sheet before answering.",
-                "2026-12-04T10:00:00.000Z"
-            ),
-            (
-                "main",
-                "Dino",
-                "Give the ship date with the day it was confirmed.",
-                "2026-12-03T10:00:00.000Z"
-            ),
-        ]
-    );
-
-    assert_eq!(channel_lessons(&pool, "vip", 1).await.unwrap().len(), 1);
-    assert!(channel_lessons(&pool, "new", 10).await.unwrap().is_empty());
-    assert!(matches!(
-        channel_lessons(&pool, "missing", 10).await,
-        Err(AppError::NotFound(_))
-    ));
-}
-
-#[tokio::test]
 async fn needs_you_follows_the_attention_rule_and_comes_before_started_tasks() {
     let (_dir, pool) = pool().await;
     let now = Utc.with_ymd_and_hms(2026, 12, 4, 12, 0, 0).unwrap();
@@ -348,7 +270,7 @@ async fn people_lists_the_operator_first_then_who_wrote_with_platform_roles() {
 }
 
 #[tokio::test]
-async fn the_channel_view_carries_the_summary_and_held_count() {
+async fn the_channel_view_carries_the_headline_and_held_count() {
     let (_dir, pool) = pool().await;
     sqlx::query(
         "INSERT INTO channel_messages (id, channel_id, direction, sender_user_id, text, state, error, created_at, updated_at) VALUES \
@@ -359,13 +281,10 @@ async fn the_channel_view_carries_the_summary_and_held_count() {
     .execute(&pool)
     .await
     .unwrap();
-    sqlx::query(
-        "UPDATE channels SET headline = 'Delivery date', summary = 'Anna wants Friday.', \
-         summary_updated_at = '2026-12-01T10:00:00Z' WHERE id = 'vip'",
-    )
-    .execute(&pool)
-    .await
-    .unwrap();
+    sqlx::query("UPDATE channels SET headline = 'Delivery date' WHERE id = 'vip'")
+        .execute(&pool)
+        .await
+        .unwrap();
     let views = list_channels(&pool, &ChannelPlatformRegistry::new())
         .await
         .unwrap();
@@ -376,9 +295,4 @@ async fn the_channel_view_carries_the_summary_and_held_count() {
     let vip = views.iter().find(|view| view.id == "vip").unwrap();
     assert_eq!(vip.held_count, 0);
     assert_eq!(vip.headline, "Delivery date");
-    assert_eq!(vip.summary, "Anna wants Friday.");
-    assert_eq!(
-        vip.summary_updated_at.as_deref(),
-        Some("2026-12-01T10:00:00Z")
-    );
 }

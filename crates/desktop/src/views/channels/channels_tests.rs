@@ -1,10 +1,10 @@
-use chrono::{TimeZone as _, Utc};
 use serde_json::json;
 
 use super::model::{
-    Channel, ChannelLesson, ChannelMessage, ChannelPerson, ChannelState, ChannelWork, ChipTone,
-    KindMark, NOTES_MAX_CHARS, Tone, WorkIcon, WorkLink, context_note, held_messages, notes_body,
-    people_rows, selected_channel, state_needs_confirmation, work_rows,
+    Channel, ChannelMemory, ChannelMessage, ChannelPerson, ChannelState, ChannelWork, ChipTone,
+    KindMark, MemoryKind, NOTES_MAX_CHARS, Tone, WorkIcon, WorkLink, held_messages,
+    memory_sections, notes_body, people_rows, selected_channel, state_needs_confirmation,
+    work_rows,
 };
 use crate::models::board::BoardDotTone;
 
@@ -18,7 +18,7 @@ fn group() -> Channel {
         "kind": "group", "title": "  ", "state": "pending", "notes": "",
         "conversationId": "channel-c1", "createdAt": "2026-11-30T09:00:00Z",
         "updatedAt": "2026-11-30T09:00:00Z", "messageCount": 2,
-        "headline": "", "summary": "", "summaryUpdatedAt": null, "heldCount": 3,
+        "headline": "", "heldCount": 3,
         "seats": [
             { "botId": "main", "botName": "Dino", "role": "lead", "accountUsername": "dino_bot" },
             { "botId": "builder", "botName": "Builder", "role": "observer" },
@@ -280,13 +280,10 @@ fn notes_over_the_limit_are_refused_before_sending() {
 
 #[test]
 fn routes_escape_every_segment() {
-    use super::model::{channel_path, latest_lesson_path, messages_path, people_path, tasks_path};
+    use super::model::{channel_path, memory_path, messages_path, people_path, tasks_path};
     assert_eq!(channel_path("c/1"), "/api/channels/c%2F1");
     assert_eq!(messages_path("c1"), "/api/channels/c1/messages");
-    assert_eq!(
-        latest_lesson_path("c 1"),
-        "/api/channels/c%201/lessons?limit=1"
-    );
+    assert_eq!(memory_path("c 1"), "/api/channels/c%201/memory");
     assert_eq!(tasks_path("c1"), "/api/channels/c1/tasks");
     assert_eq!(people_path("c1"), "/api/channels/c1/people");
 }
@@ -462,36 +459,43 @@ fn the_notes_count_shows_only_near_the_limit() {
     assert!(notes_count_shown(NOTES_MAX_CHARS + 1));
 }
 
-// Failure cases: the context names a bot that is not the lead, drops the time it was written,
-// or a lesson from a removed bot fails to parse.
+// Failure cases: items show out of the page's order, a kind with nothing gets an empty
+// section, or an item from a removed bot or a newer kind fails to parse.
 #[test]
-fn the_context_names_the_lead_and_when_it_wrote_and_lessons_read_the_server_shape() {
-    let now = Utc.with_ymd_and_hms(2026, 12, 4, 20, 0, 0).unwrap();
-    let mut chat = group();
-    chat.summary_updated_at = Some("2026-12-04T18:40:00Z".to_owned());
-    assert_eq!(
-        context_note(&chat, &now).as_deref(),
-        Some("Kept by Dino · 18:40")
-    );
-    chat.summary_updated_at = Some("2026-12-01T09:00:00Z".to_owned());
-    assert_eq!(
-        context_note(&chat, &now).as_deref(),
-        Some("Kept by Dino · 1 Dec")
-    );
-    chat.summary_updated_at = None;
-    assert_eq!(context_note(&chat, &now).as_deref(), Some("Kept by Dino"));
-    chat.seats.retain(|seat| seat.bot_id != "main");
-    assert_eq!(
-        context_note(&chat, &now),
-        None,
-        "an observer keeps no context"
-    );
-
-    let lesson: ChannelLesson = serde_json::from_value(json!({
-        "botName": "A removed bot", "lesson": "Pass discount asks on.",
-        "learnedAt": "2026-12-04T10:00:00.000Z",
+fn memory_reads_the_server_shape_and_shows_each_kind_in_the_pages_order() {
+    let item = |id: &str, kind: &str| {
+        json!({
+            "id": id, "kind": kind, "text": format!("text {id}"), "writtenBy": "main",
+            "writtenByName": "Dino", "sourceMessageId": null,
+            "updatedAt": "2026-12-04T18:40:00Z",
+        })
+    };
+    let memory: ChannelMemory = serde_json::from_value(json!({
+        "channelId": "c1", "headline": "Chairs", "itemsLeft": 25,
+        "items": [
+            item("a1", "about"), item("d1", "decided"), item("i1", "instruction"),
+            item("l1", "lesson"), item("a2", "about"), item("n1", "someday_kind"),
+            { "id": "x", "kind": "open", "text": "Ship date", "writtenBy": null,
+              "writtenByName": null, "updatedAt": "2026-12-04T18:40:00Z" },
+        ],
     }))
-    .expect("lesson parses");
-    assert_eq!(lesson.bot_id, "");
-    assert_eq!(lesson.lesson, "Pass discount asks on.");
+    .expect("memory parses");
+    let shown: Vec<(MemoryKind, Vec<&str>)> = memory_sections(&memory.items)
+        .into_iter()
+        .map(|(kind, items)| (kind, items.iter().map(|i| i.id.as_str()).collect()))
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            (MemoryKind::About, vec!["a1", "a2"]),
+            (MemoryKind::Decided, vec!["d1"]),
+            (MemoryKind::Open, vec!["x"]),
+            (MemoryKind::Instruction, vec!["i1"]),
+            (MemoryKind::Lesson, vec!["l1"]),
+            (MemoryKind::Other, vec!["n1"]),
+        ]
+    );
+    assert_eq!(memory.items[6].written_by, None);
+    assert!(memory_sections(&[]).is_empty());
+    assert_eq!(MemoryKind::Open.label(), "Still open");
 }

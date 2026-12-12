@@ -316,11 +316,13 @@ pub fn summary_of(message: &Message) -> Option<&str> {
 }
 
 fn format_history_entry(msg: &Message) -> Option<String> {
-    // Excerpts are rebuilt from their source records. Summarizing them here would duplicate them.
+    // Excerpts and chat memory are rebuilt from their source records. Summarizing them here would duplicate them.
     if msg.is_ephemeral == Some(true)
         && matches!(
             msg.id.as_str(),
-            crate::operator_chat::EXCERPTS_ID | crate::channel_discussion::EXCERPTS_ID
+            crate::operator_chat::EXCERPTS_ID
+                | crate::channel_discussion::EXCERPTS_ID
+                | crate::channel_memory::MEMORY_ID
         )
     {
         return None;

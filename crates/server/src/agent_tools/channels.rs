@@ -1,4 +1,4 @@
-//! `channel_summary` and `channel_roles`: what bots may change about outside channels
+//! `channel_memory` and `channel_roles`: what bots may change about outside channels
 //! (docs/features/channels.md). The rules live in `crate::channels`; these only adapt.
 
 use std::sync::Arc;
@@ -10,90 +10,136 @@ use serde_json::{json, Value};
 use sqlx::SqlitePool;
 
 use rushdino_agent::{
-    channel_turn::channel_of_context, ToolCategory, ToolContext, ToolMetadata, TypedTool,
+    caller::Turn, channel_turn::channel_of_context, tool_contract::snake_case_keys, ToolCategory,
+    ToolContext, ToolMetadata, TypedTool,
 };
 use rushdino_common::{AppError, Result};
 
 use super::require_non_empty;
 use crate::channels::{
-    channel_operator_ids, ensure_roles_caller, list_channels_for_main, people_for_main,
-    platform_operator_ids, read_summary, set_person_for_main, set_seat_for_main, write_summary,
-    ChannelPlatformSlot,
+    change_memory, channel_operator_ids, ensure_roles_caller, list_channels_for_main,
+    people_for_main, platform_operator_ids, read_memory, set_person_for_main, set_seat_for_main,
+    ChannelPlatformSlot, MemoryChange, MemoryKind,
 };
 
-pub struct ChannelSummaryTool {
+pub struct ChannelMemoryTool {
     pool: Arc<SqlitePool>,
+    platforms: ChannelPlatformSlot,
 }
 
-impl ChannelSummaryTool {
-    pub fn new(pool: Arc<SqlitePool>) -> Self {
-        Self { pool }
+impl ChannelMemoryTool {
+    pub fn new(pool: Arc<SqlitePool>, platforms: ChannelPlatformSlot) -> Self {
+        Self { pool, platforms }
     }
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ChannelMemoryAction {
+    /// The memory as it is now.
+    Read,
+    /// A new item of `kind` with `text`.
+    Add,
+    /// Rewrite item `item_id` as `text`.
+    Update,
+    /// Drop item `item_id`.
+    Remove,
+    /// Set the chat's one-line headline to `text`.
+    Headline,
+}
+
+#[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct ChannelSummaryArgs {
-    /// One line on what the chat is about. Omit both fields to read.
+pub struct ChannelMemoryArgs {
+    pub action: ChannelMemoryAction,
+    /// What the new item records (`add`)
     #[serde(default)]
-    #[schemars(length(max = 80))]
-    pub headline: Option<String>,
-    /// One short plain-text paragraph on what the chat is about and where it stands.
+    pub kind: Option<MemoryKind>,
+    /// One short plain-text item in your own words (`add`, `update`, at most 300 characters), or
+    /// the headline (`headline`, at most 80)
     #[serde(default)]
-    #[schemars(length(max = 600))]
-    pub summary: Option<String>,
+    pub text: Option<String>,
+    /// The item's id, as the memory lists it (`update`, `remove`)
+    #[serde(default)]
+    pub item_id: Option<String>,
+    /// The message id in this chat the change comes from; leave it out when it is the message
+    /// that started this turn
+    #[serde(default)]
+    pub source_message_id: Option<String>,
 }
 
 #[async_trait]
-impl TypedTool for ChannelSummaryTool {
-    type Args = ChannelSummaryArgs;
+impl TypedTool for ChannelMemoryTool {
+    type Args = ChannelMemoryArgs;
     type Output = Value;
 
     fn name(&self) -> &str {
-        "channel_summary"
+        "channel_memory"
     }
 
     fn action_scope(&self, _args: &serde_json::Value) -> rushdino_agent::ActionScope {
         rushdino_agent::ActionScope::Conversation
     }
 
-    /// Returns messages people wrote in outside chats.
+    /// Returns what bots wrote from messages people sent in outside chats.
     fn returns_outside_content(&self, _args: &serde_json::Value) -> bool {
         true
     }
 
     fn metadata(&self) -> ToolMetadata {
-        ToolMetadata::server_core("channel_summary", ToolCategory::Messaging)
+        ToolMetadata::server_core("channel_memory", ToolCategory::Messaging)
     }
 
     fn concurrency_safe_for_args(&self, args: &Value) -> bool {
-        args.get("headline").is_none() && args.get("summary").is_none()
+        args.get("action").and_then(Value::as_str) == Some("read")
     }
 
     fn offered(&self, ctx: &ToolContext) -> bool {
-        channel_of_context(ctx).is_some()
+        ctx.turn != Turn::Background && channel_of_context(ctx).is_some()
     }
 
     fn description(&self) -> &str {
-        "The summary this chat's bots share for the outside channel this turn came from: read it \
-         when you need earlier context. If your seat is lead, update it when there is a new \
-         decision, open question or meaningful change, not on every message. The operator sees it \
-         on the Channels page."
+        "The memory this chat's bots share, so what matters holds across the whole conversation. \
+         You get all of it at the start of every turn here. If your seat is lead or member, keep \
+         it current yourself as the chat goes on: add what the chat is about (`about`), what was \
+         agreed (`decided`), standing instructions the operator or staff gave (`instruction`), \
+         what is still open (`open`) and what you learned about working here (`lesson`). Write \
+         each item as one short fact in your own words, not a copy of a message; update an item \
+         when it changes, remove it once it no longer holds or is done, and merge items before \
+         the memory fills (30 items). Only the operator's or staff's own messages can add, change \
+         or remove an instruction. The operator sees this memory on the Channels page."
     }
 
     async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Self::Output> {
-        let view = match (args.headline, args.summary) {
-            (None, None) => read_summary(self.pool.as_ref(), ctx).await?,
-            (Some(headline), Some(summary)) => {
-                write_summary(self.pool.as_ref(), ctx, &headline, &summary).await?
+        let pool = self.pool.as_ref();
+        let change = match args.action {
+            ChannelMemoryAction::Read => {
+                return Ok(snake_case_keys(json!(read_memory(pool, ctx).await?)))
             }
-            _ => {
-                return Err(AppError::Validation(
-                    "give both headline and summary to update, or neither to read".into(),
-                ))
-            }
+            ChannelMemoryAction::Add => MemoryChange::Add {
+                kind: args
+                    .kind
+                    .ok_or_else(|| AppError::Validation("kind is required to add".into()))?,
+                text: require_non_empty(args.text, "text")?,
+                source_message_id: args.source_message_id,
+            },
+            ChannelMemoryAction::Update => MemoryChange::Update {
+                item_id: require_non_empty(args.item_id, "item_id")?,
+                text: require_non_empty(args.text, "text")?,
+                source_message_id: args.source_message_id,
+            },
+            ChannelMemoryAction::Remove => MemoryChange::Remove {
+                item_id: require_non_empty(args.item_id, "item_id")?,
+                source_message_id: args.source_message_id,
+            },
+            ChannelMemoryAction::Headline => MemoryChange::Headline {
+                text: require_non_empty(args.text, "text")?,
+            },
         };
-        Ok(json!(view))
+        let platforms = self.platforms.get().map(Arc::as_ref);
+        Ok(snake_case_keys(json!(
+            change_memory(pool, platforms, ctx, change).await?
+        )))
     }
 }
 

@@ -32,11 +32,9 @@ pub struct ChannelView {
     pub seats: Vec<ChannelSeatView>,
     pub last_message_at: Option<String>,
     pub message_count: i64,
-    /// The lead's one-line headline, untrusted outside text; empty until the lead writes one.
+    /// The one-line headline the chat's speaking bots keep in its memory, untrusted outside
+    /// text; empty until one writes it.
     pub headline: String,
-    /// The lead's short summary, untrusted outside text; empty until the lead writes one.
-    pub summary: String,
-    pub summary_updated_at: Option<String>,
     /// Incoming messages kept without a turn (docs/features/channels.md#review).
     pub held_count: i64,
 }
@@ -300,8 +298,6 @@ fn view_from_row(row: &sqlx::sqlite::SqliteRow) -> ChannelView {
         last_message_at: row.get("last_message_at"),
         message_count: row.get("message_count"),
         headline: row.get("headline"),
-        summary: row.get("summary"),
-        summary_updated_at: row.get("summary_updated_at"),
         held_count: row.get("held_count"),
     }
 }
