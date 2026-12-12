@@ -9,6 +9,27 @@ fn token() -> String {
     format!("e30.{payload}.sig")
 }
 
+#[test]
+fn model_discovery_uses_the_chatgpt_account_and_codex_catalog() {
+    let client = Client::new();
+    let request = chatgpt_models_request(&client, &token())
+        .unwrap()
+        .build()
+        .unwrap();
+    assert_eq!(request.url().host_str(), Some("chatgpt.com"));
+    assert_eq!(request.url().path(), "/backend-api/codex/models");
+    assert!(request
+        .url()
+        .query_pairs()
+        .any(|(key, value)| key == "client_version" && value == "0.177.1"));
+    assert_eq!(request.headers()["chatgpt-account-id"], "acct");
+    assert_eq!(
+        request.headers()["authorization"],
+        format!("Bearer {}", token())
+    );
+    assert!(chatgpt_models_request(&client, "invalid").is_err());
+}
+
 /// The raw HTTP request one Codex call sends, read by a server that then fails it.
 async fn sent(prompt_cache_key: Option<&str>) -> String {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

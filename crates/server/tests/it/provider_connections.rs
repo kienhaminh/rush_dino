@@ -100,7 +100,10 @@ async fn fresh_settings_connection_signs_in_without_model_configuration() {
 
     // Only the curated catalog can be chosen.
     for (model, expected) in [
+        ("gpt-5.6-sol", StatusCode::BAD_REQUEST),
         ("gpt-6.1-sol", StatusCode::BAD_REQUEST),
+        ("gpt-5.6-luna", StatusCode::BAD_REQUEST),
+        ("gpt-6.2-sol", StatusCode::OK),
         ("gpt-6.2-astra", StatusCode::OK),
     ] {
         let (status, body) = send(

@@ -7,7 +7,13 @@ description: "Which provider and model a run uses, and who chooses."
 
 ## OpenAI defaults
 
-RushDino uses `gpt-6.3-astra` for new OpenAI connections. Existing GPT-6.2 Sol and Astra choices remain available. The saved connection and an explicit run override take precedence over automatic model selection.
+RushDino offers three ChatGPT models, in this order.
+
+1. GPT-6.3 Astra (`gpt-6.3-astra`), the default for new connections.
+2. GPT-6.2 Astra (`gpt-6.2-astra`).
+3. GPT-6.2 Sol (`gpt-6.2-sol`).
+
+OpenAI subscription discovery and Codex CLI only consider these models, even when the account advertises another default. The bundled list does not verify account access. The CLI picker shows the supported models discovered on that account and uses the bundled list for display if discovery returns no usable entries. Other providers keep their own catalogs.
 
 - The catalog lists a 1,050,000-token window. RushDino applies its [context budget](context.md#context-budget), 272,000 tokens by default.
 - The catalog supports `low`, `medium`, `high`, `xhigh` and `max`. The [desktop picker](desktop-app.md) offers the first three and preserves an existing higher setting.
@@ -37,6 +43,7 @@ Why: a bot's capability and cost are the operator's choice, made once in its set
 - **A running turn keeps the choice it started with.** Changing a bot's model or effort in the right-hand panel is disabled during an active turn (and steering does not replace it mid-run).
 - **Settings › Providers discovers local provider CLIs automatically.** Settings › Providers probes the local provider CLIs (`codex`, `claude`, `agy`, `opencode`) across `PATH`, standard install directories, and `[local_clis].bin_dirs` via each CLI's official status and model commands rather than requiring manual profile creation in Settings.
 - **Subscription quota is read through official CLI interfaces.** Quota for detected local CLIs (`codex`, `claude`, `agy`) is collected through each CLI's own interface (`codex app-server`, `claude` control channel, `agy usage --json`) and cached in `subscription_quota_cache`, without copying CLI tokens or calling unofficial endpoints.
+- **ChatGPT sign-in and chat readiness are separate.** The server discovers models from the ChatGPT Codex catalog for the signed-in account. After sign-in, Settings refreshes chat health and shows a pending usage reading until the first quota sample or an error arrives. The desktop checks for that sample for up to 80 seconds while Providers stays open.
 - **An old quota reading never passes for current.** The server refreshes quota every minute. A cached reading whose last refresh failed, including a sign-in that expired and cannot be renewed, or one older than ten minutes, is reported `stale` (Settings shows **Out of date**) with the failure's reason, never as a fresh reading.
 - **Direct HTTP and headless CLI execution are split by provider surface.** API-key profiles (`OpenRouter`, `Vercel`, `OpenCode`) and saved `OpenAI` OAuth profiles execute over direct HTTP, keeping RushDino's in-process ReAct loop. Ready auto-detected local CLIs are exposed as virtual connections (`cli:claude`, `cli:antigravity`, `cli:codex`, `cli:opencode`) without writing credentials to `config.toml` or `credentials.toml` (`cli:codex` is omitted when a saved OpenAI OAuth profile already exists, and `cli:claude` when a saved Anthropic OAuth profile does, so one subscription is offered once), and execute via each CLI's official headless mode (`claude -p` with `--system-prompt-file`, `agy -p --output-format stream-json`, `codex exec --json`, `opencode run --format json`). Headless CLI turns receive RushDino's registered tools through an ephemeral per-turn loopback MCP bridge on `127.0.0.1` authenticated with a per-turn bearer token while each CLI's own built-in tools stay off or sandboxed to the turn's workspace by flags RushDino sets on every call ([Safety](safety.md#runtime-guardrails)).
 - **Settings › Providers manages model and tool API keys.** **OpenRouter** and **Vercel** model API keys are saved beside the tool keys (`Gemini`, `TinyFish`, `TypeSafe`), creating a profile for that provider when none exists.

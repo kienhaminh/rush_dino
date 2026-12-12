@@ -21,6 +21,23 @@ use super::responses_shared::{
 const CODEX_URL: &str = "https://chatgpt.com/backend-api/codex/responses";
 const JWT_AUTH_CLAIM: &str = "https://api.openai.com/auth";
 
+// The catalog gates models by Codex client compatibility, independently of
+// RushDino's app version. See openai/codex release rust-v0.177.1.
+const CODEX_CATALOG_VERSION: &str = "0.177.1";
+pub const CHATGPT_MODELS_URL: &str = "https://chatgpt.com/backend-api/codex/models";
+
+/// Use the same ChatGPT account as Responses. The platform API catalog has a
+/// different authentication contract and does not return Codex model visibility.
+pub fn chatgpt_models_request(client: &Client, token: &str) -> Result<reqwest::RequestBuilder> {
+    let account_id = extract_account_id(token)?;
+    Ok(client
+        .get(CHATGPT_MODELS_URL)
+        .query(&[("client_version", CODEX_CATALOG_VERSION)])
+        .bearer_auth(token)
+        .header("chatgpt-account-id", account_id)
+        .header("originator", "pi"))
+}
+
 fn codex_tool_call_providers() -> HashSet<String> {
     ["openai", "openai-codex", "opencode"]
         .iter()

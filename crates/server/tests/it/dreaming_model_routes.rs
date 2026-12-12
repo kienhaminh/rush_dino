@@ -2,7 +2,10 @@
 use serde_json::{json, Value};
 
 use crate::support::{
-    dreaming::{is_stage, labeled_lines, noul, request_text, DreamEnv},
+    dreaming::{
+        is_stage, labeled_lines, noul, request_text, DreamEnv, EDITOR_MODEL, MAIN_MODEL,
+        WRITER_MODEL,
+    },
     server::{open_db, wait_until},
 };
 
@@ -12,7 +15,7 @@ async fn direct_subscription_uses_its_advertised_model_and_defers_an_empty_accou
     use rushdino_common::config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile};
 
     let home = tempfile::tempdir().unwrap();
-    let (ready, ready_server) = serve_llm_with_models(&["plan-default"]).await;
+    let (ready, ready_server) = serve_llm_with_models(&["gpt-6.2-astra"]).await;
     let (empty, empty_server) = serve_llm_with_models(&[]).await;
     let env = DreamEnv::start_with(
         home.path(),
@@ -43,7 +46,7 @@ async fn direct_subscription_uses_its_advertised_model_and_defers_an_empty_accou
     for (bot, account) in [("writer", "paid"), ("editor", "empty")] {
         env.api().post("/api/agents", json!({
             "name":bot, "systemPrompt":"Review drafts.", "description":"Reviews drafts",
-            "create":true,"inboxEnabled":true,"greet":false,"profileId":"recorded","model":"model-writer"
+            "create":true,"inboxEnabled":true,"greet":false,"profileId":"recorded","model":WRITER_MODEL
         })).await;
         peer_say(&env, home.path(), bot, &format!("{bot} reviews a draft.")).await;
         let (status, response) = env
@@ -64,7 +67,7 @@ async fn direct_subscription_uses_its_advertised_model_and_defers_an_empty_accou
         .any(|r| is_stage(r, "experience") && request_text(r).contains("writer reviews a draft.")));
     assert!(requests
         .iter()
-        .all(|r| r["model"] == "plan-default"
+        .all(|r| r["model"] == "gpt-6.2-astra"
             && !request_text(r).contains("editor reviews a draft.")));
     assert!(empty.requests.lock().unwrap().is_empty());
     assert!(!env
@@ -91,7 +94,7 @@ case "$1" in
     while IFS= read -r line; do
       case "$line" in
         *'"initialize"'*) echo '{"id":1,"result":{}}';;
-        *'"model/list"'*) echo '{"id":2,"result":{"data":[{"id":"alternative"},{"id":"plan-default","isDefault":true}]}}'; exit 0;;
+        *'"model/list"'*) echo '{"id":2,"result":{"data":[{"id":"gpt-6.2-sol"},{"id":"gpt-6.2-astra","isDefault":true}]}}'; exit 0;;
       esac
     done;;
   exec)
@@ -112,7 +115,7 @@ esac
     .await;
     env.api().post("/api/agents", json!({
         "name":"writer","description":"Reviews drafts","systemPrompt":"Review drafts.",
-        "inboxEnabled":true,"greet":false,"create":true,"profileId":"recorded","model":"model-writer"
+        "inboxEnabled":true,"greet":false,"create":true,"profileId":"recorded","model":WRITER_MODEL
     })).await;
     peer_say(&env, home.path(), "writer", "Review the first draft.").await;
     let (status, response) = env
@@ -129,7 +132,7 @@ esac
     let calls = std::fs::read_to_string(home.path().join("dream-calls")).unwrap();
     assert!(!calls.is_empty());
     assert!(
-        calls.lines().all(|model| model == "plan-default"),
+        calls.lines().all(|model| model == "gpt-6.2-astra"),
         "{calls}"
     );
     assert!(!env
@@ -168,9 +171,9 @@ async fn one_dream_routes_each_bots_exchanges_to_its_own_model() {
     let home = tempfile::tempdir().unwrap();
     let env = DreamEnv::start(home.path(), |_| {}).await;
     for (bot, model) in [
-        ("main", "model-main"),
-        ("writer", "model-writer"),
-        ("editor", "model-editor"),
+        ("main", MAIN_MODEL),
+        ("writer", WRITER_MODEL),
+        ("editor", EDITOR_MODEL),
     ] {
         env.api()
             .post(
@@ -225,9 +228,9 @@ async fn one_dream_routes_each_bots_exchanges_to_its_own_model() {
     assert_eq!(run["status"], "completed", "{run}");
     let requests = env.llm.requests.lock().unwrap().clone();
     for (bot, model) in [
-        ("main", "model-main"),
-        ("writer", "model-writer"),
-        ("editor", "model-editor"),
+        ("main", MAIN_MODEL),
+        ("writer", WRITER_MODEL),
+        ("editor", EDITOR_MODEL),
     ] {
         let marker = format!("{bot}-source:");
         for stage in ["experience", "experience_review", "extract"] {
@@ -263,13 +266,13 @@ async fn one_dream_routes_each_bots_exchanges_to_its_own_model() {
         .fetch_all(&pool)
         .await
         .unwrap();
-        ["model-main", "model-writer", "model-editor"]
+        [MAIN_MODEL, WRITER_MODEL, EDITOR_MODEL]
             .iter()
             .all(|expected| models.iter().any(|model| model == expected))
             .then_some(models)
     })
     .await;
-    assert!(models.iter().any(|model| model == "model-main"));
+    assert!(models.iter().any(|model| model == MAIN_MODEL));
     let bots: Vec<String> = sqlx::query_scalar(
         "SELECT bot_id FROM bot_personal_lessons WHERE lesson=?1 ORDER BY bot_id",
     )
@@ -295,14 +298,14 @@ async fn unavailable_peer_does_not_block_another_peers_experience() {
         }
         is_stage(body, "propose").then(|| json!({"operations":[]}).to_string())
     });
-    for bot in ["writer", "editor"] {
+    for (bot, model) in [("writer", WRITER_MODEL), ("editor", EDITOR_MODEL)] {
         env.api()
             .post(
                 "/api/agents",
                 json!({
                     "name":bot, "description":"Review drafts", "systemPrompt":"Review drafts.",
                     "inboxEnabled":true, "greet":false, "create":true,
-                    "profileId":"recorded", "model":format!("model-{bot}")
+                    "profileId":"recorded", "model":model
                 }),
             )
             .await;
@@ -350,7 +353,7 @@ async fn unavailable_peer_does_not_block_another_peers_experience() {
         requests
             .iter()
             .any(|request| is_stage(request, "experience_review")
-                && request["model"] == "model-editor"
+                && request["model"] == EDITOR_MODEL
                 && request_text(request).contains("editor-availability-source")),
         "healthy editor did not finish: {requests:#?}"
     );

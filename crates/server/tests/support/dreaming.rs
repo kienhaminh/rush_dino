@@ -28,6 +28,10 @@ use super::{
     tool_llm::{serve_llm_with_models, Llm, Responder},
 };
 
+pub const MAIN_MODEL: &str = "gpt-6.3-astra";
+pub const EDITOR_MODEL: &str = "gpt-6.2-astra";
+pub const WRITER_MODEL: &str = "gpt-6.2-sol";
+
 const SECRET: &str = "dreaming-operator-secret";
 const JEV_KEY: &str = "dreaming-jev-key";
 
@@ -110,19 +114,8 @@ impl DreamEnv {
         configure: impl FnOnce(&mut AppConfig),
         configure_credentials: impl FnOnce(&mut CredentialsConfig),
     ) -> Self {
-        let (llm, llm_server) = serve_llm_with_models(&[
-            "gpt-6.2-sol",
-            "model-main",
-            "model-editor",
-            "model-writer",
-            "team-main-model",
-            "team-editor-model",
-            "team-writer-model",
-            "editor",
-            "writer",
-            "recorded-main-judge",
-        ])
-        .await;
+        let (llm, llm_server) =
+            serve_llm_with_models(&[MAIN_MODEL, EDITOR_MODEL, WRITER_MODEL]).await;
         let jev = Jev::default();
         let jev_server = OwnedServer::start(
             Router::new()
@@ -141,7 +134,7 @@ impl DreamEnv {
         }];
         config.chat_model_choice = Some(rushdino_common::config::ChatModelChoice {
             profile_id: "recorded".to_owned(),
-            model: "recorded".to_owned(),
+            model: "gpt-6.2-sol".to_owned(),
         });
         // Tests start every dream; a run inside the overnight window must not start its own,
         // and turns sent right before `env.dream()` must commit immediately when no run is active.

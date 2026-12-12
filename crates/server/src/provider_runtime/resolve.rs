@@ -384,6 +384,11 @@ pub(crate) fn profile_model<'a>(
 ) -> Result<&'a str> {
     config
         .chat_model_for(&profile.id)
+        .filter(|id| {
+            profile.provider_kind != Provider::OpenAI
+                || profile.is_test_mock()
+                || rushdino_providers::catalog::is_choosable(&Provider::OpenAI, id)
+        })
         .or(match profile.provider_kind {
             Provider::OpenAI => Some(DEFAULT_MAIN_MODEL),
             Provider::Anthropic => Some(DEFAULT_ANTHROPIC_MODEL),
