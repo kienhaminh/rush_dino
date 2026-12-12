@@ -541,6 +541,21 @@ impl SpaceStore {
         self.with_editor(id, entry).await
     }
 
+    pub(crate) async fn write_video_edit(
+        &self,
+        id: &str,
+        path: &str,
+        content: String,
+        modified_at: String,
+        digest: String,
+        editor: &str,
+    ) -> Result<TreeEntry> {
+        let (_, folder) = self.space_and_folder(id).await?;
+        let entry = files::write_video_edit(&folder, path, content, modified_at, digest).await?;
+        self.record_edit(id, &entry.path, editor).await?;
+        self.with_editor(id, entry).await
+    }
+
     pub(crate) async fn write_cas(
         &self,
         id: &str,

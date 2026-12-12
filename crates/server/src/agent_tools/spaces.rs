@@ -24,6 +24,16 @@ pub enum SpaceAction {
     ReadFile,
     /// The pages and frames of a `*.canvas`.
     ReadCanvas,
+    /// Read a page of a video timeline.
+    ReadTimeline,
+    /// Read source transcript segments for a video project.
+    ReadTranscript,
+    /// Compare the timeline metadata for two clip indexes; no media is decoded.
+    CompareTakes,
+    /// Preview a batch of typed video edits.
+    PreviewEdit,
+    /// Apply a previously previewed batch against the same revision.
+    ApplyEdit,
     /// Write a text file (created if missing). Replacing an existing file needs
     /// `expected_modified_at` from your last read, so a file someone changed since is not
     /// overwritten; a file over 1 MiB (a read returns only its start) is never rewritten.
@@ -76,6 +86,24 @@ pub struct SpaceArgs {
     pub operation_id: Option<String>,
     /// Additional relative paths to publish together as one immutable project.
     pub manifest_paths: Option<Vec<String>>,
+    /// Timeline/transcript page offset and maximum items (1-100).
+    pub offset: Option<usize>,
+    pub limit: Option<usize>,
+    /// Optional source path for transcript lookup.
+    pub source_path: Option<String>,
+    /// Two clip indexes for compare_takes.
+    pub clip_indexes: Option<Vec<usize>>,
+    /// SHA-256 revision returned by video reads.
+    pub base_revision: Option<String>,
+    /// all or captions_only.
+    pub scope: Option<String>,
+    /// List of edits with op and camelCase fields. Examples: {"op":"split","at":60},
+    /// {"op":"speed","index":0,"speed":1.3}, {"op":"set_caption","index":0,"text":"..."},
+    /// {"op":"set_aspect","aspect":"portrait"} or "landscape" for YouTube.
+    /// Clip indexes are zero-based. Timeline positions are frames at 30 fps.
+    pub edits: Option<Vec<Value>>,
+    /// Token returned by preview_edit.
+    pub preview_token: Option<String>,
 }
 
 pub struct SpaceTool {
@@ -104,7 +132,7 @@ impl TypedTool for SpaceTool {
          complete frame with expected_modified_at from the read. On conflict, read again and merge. \
          Create a blank SVG frame with create_file kind svg_frame inside the canvas or a page. \
          Other kinds include song (`*.song`), doc (`*.md`), code, text, image, pdf, \
-         audio. List Spaces, list and read \
+         audio, video (`*.rdvideo`) and footage. Video projects require typed video edits; use read_timeline and read_transcript, then preview_edit and apply_edit against the returned revision. Media is not decoded by these actions. List Spaces, list and read \
          files, write text, make folders or files. Save reports, documents and other generated artifacts \
          as actual files in the Space for the task. In a Space file chat or its delegated work, omit \
          space_id to use that same Space. In other chats use the requested Space; import_artifact \
@@ -135,7 +163,10 @@ impl SpaceTool {
         if matches!(args.action, SpaceAction::ListSpaces) {
             return Ok(json!({ "items": self.store.spaces_for_turn(ctx).await? }));
         }
-        let id = self.store.space_for_turn(ctx, args.space_id).await?;
+        let id = self
+            .store
+            .space_for_turn(ctx, args.space_id.clone())
+            .await?;
         let bot = ctx.actor_or_main().to_owned();
         match args.action {
             SpaceAction::ListSpaces => unreachable!("handled above"),
@@ -148,6 +179,11 @@ impl SpaceTool {
                 let path = require_non_empty(args.path, "path")?;
                 self.store.canvas(&id, &path).await
             }
+            SpaceAction::ReadTimeline
+            | SpaceAction::ReadTranscript
+            | SpaceAction::CompareTakes
+            | SpaceAction::PreviewEdit
+            | SpaceAction::ApplyEdit => self.video_action(ctx, &id, &bot, args).await,
             SpaceAction::ListResults => Ok(json!({
                 "items": self.store.results_for_turn(ctx, &id).await?
             })),
@@ -170,6 +206,11 @@ impl SpaceTool {
             SpaceAction::WriteFile => {
                 self.store.check_turn_may_change(ctx, &id).await?;
                 let path = require_non_empty(args.path, "path")?;
+                if path.to_ascii_lowercase().ends_with(".rdvideo") {
+                    return Err(AppError::Validation(
+                        "video projects must be changed with typed video edits".into(),
+                    ));
+                }
                 let content = args
                     .content
                     .ok_or_else(|| AppError::Validation("content is required".into()))?;
@@ -218,6 +259,161 @@ impl SpaceTool {
                     .await?;
                 Ok(json!({ "result": result }))
             }
+        }
+    }
+    async fn video_action(
+        &self,
+        ctx: &ToolContext,
+        id: &str,
+        bot: &str,
+        args: SpaceArgs,
+    ) -> Result<Value> {
+        use sha2::{Digest, Sha256};
+        let path = require_non_empty(args.path, "path")?;
+        if crate::spaces::kinds::kind_of_file(&path) != crate::spaces::kinds::FileKind::Video {
+            return Err(AppError::Validation(
+                "a video project path is required".into(),
+            ));
+        }
+        let read = self.store.read(id, &path).await?;
+        let file = &read["file"];
+        if file["truncated"].as_bool() != Some(false) {
+            return Err(AppError::Validation(
+                "video project exceeds the 1 MiB read limit".into(),
+            ));
+        }
+        let content = file["content"]
+            .as_str()
+            .ok_or_else(|| AppError::Validation("video project is not text".into()))?;
+        let modified = file["modifiedAt"]
+            .as_str()
+            .ok_or_else(|| AppError::Conflict("video project has no modification time".into()))?
+            .to_owned();
+        let revision = hex::encode(Sha256::digest(content.as_bytes()));
+        let project = rushdino_video::Project::parse(content).map_err(AppError::Validation)?;
+        let offset = args.offset.unwrap_or(0);
+        let limit = args.limit.unwrap_or(50).clamp(1, 100);
+        match args.action {
+            SpaceAction::ReadTimeline => Ok(
+                json!({"revision": revision, "modifiedAt": modified, "aspect":project.aspect, "fillFrame":project.fill_frame, "fps":30, "frames": project.frames(), "offset": offset, "clips": project.clips.iter().skip(offset).take(limit).collect::<Vec<_>>(), "captions": project.captions.iter().skip(offset).take(limit).collect::<Vec<_>>(), "overlays": project.overlays.iter().skip(offset).take(limit).collect::<Vec<_>>(), "titles": project.titles.iter().skip(offset).take(limit).collect::<Vec<_>>(), "counts": {"clips": project.clips.len(), "captions": project.captions.len(), "overlays": project.overlays.len(), "titles": project.titles.len()}}),
+            ),
+            SpaceAction::ReadTranscript => {
+                let source = require_non_empty(args.source_path, "source_path")?;
+                let transcript = project
+                    .transcripts
+                    .iter()
+                    .find(|t| t.path == source)
+                    .ok_or_else(|| AppError::NotFound("source transcript".into()))?;
+                Ok(
+                    json!({"revision": revision, "sourcePath": source, "offset": offset, "total": transcript.segments.len(), "segments": transcript.segments.iter().skip(offset).take(limit).collect::<Vec<_>>(), "clock": "source_microseconds"}),
+                )
+            }
+            SpaceAction::CompareTakes => {
+                let indexes = args
+                    .clip_indexes
+                    .ok_or_else(|| AppError::Validation("clip_indexes is required".into()))?;
+                if indexes.len() != 2 {
+                    return Err(AppError::Validation("provide two clip indexes".into()));
+                }
+                let clips = indexes
+                    .iter()
+                    .map(|i| {
+                        project
+                            .clips
+                            .get(*i)
+                            .ok_or_else(|| AppError::Validation("clip index out of bounds".into()))
+                    })
+                    .collect::<Result<Vec<_>>>()?;
+                Ok(
+                    json!({"revision": revision, "clips": clips, "mediaReviewed": false, "note": "Metadata only; audio and video have not been decoded or reviewed."}),
+                )
+            }
+            SpaceAction::PreviewEdit | SpaceAction::ApplyEdit => {
+                let base = require_non_empty(args.base_revision, "base_revision")?;
+                if base != revision {
+                    return Err(AppError::Conflict(
+                        "video project revision changed; read and preview again".into(),
+                    ));
+                }
+                let scope = args.scope.unwrap_or_else(|| "all".into());
+                if scope != "all" && scope != "captions_only" {
+                    return Err(AppError::Validation(
+                        "scope must be all or captions_only".into(),
+                    ));
+                }
+                let edits = args
+                    .edits
+                    .ok_or_else(|| AppError::Validation("edits are required".into()))?;
+                if edits.is_empty() || edits.len() > 100 {
+                    return Err(AppError::Validation("provide 1 to 100 edits".into()));
+                }
+                let token_data = serde_json::to_vec(
+                    &json!({"space":id,"path":path,"base":base,"scope":scope,"edits":edits}),
+                )
+                .map_err(|e| AppError::Validation(e.to_string()))?;
+                let token = hex::encode(Sha256::digest(token_data));
+                if matches!(args.action, SpaceAction::ApplyEdit) {
+                    self.store.check_turn_may_change(ctx, id).await?;
+                    if args.preview_token.as_deref() != Some(token.as_str()) {
+                        return Err(AppError::Conflict(
+                            "preview token does not match this edit".into(),
+                        ));
+                    }
+                }
+                let mut next = project.clone();
+                for value in edits {
+                    let edit: rushdino_video::Edit = serde_json::from_value(value)
+                        .map_err(|e| AppError::Validation(e.to_string()))?;
+                    next.apply(edit).map_err(AppError::Validation)?;
+                }
+                // A preview and its apply run independently. Derive the same IDs in
+                // both, preserving all pre-existing identifiers.
+                let old_ids: std::collections::HashSet<_> = project
+                    .clips
+                    .iter()
+                    .map(|c| &c.id)
+                    .chain(project.captions.iter().map(|c| &c.id))
+                    .chain(project.titles.iter().map(|c| &c.id))
+                    .chain(project.overlays.iter().map(|c| &c.id))
+                    .collect();
+                for (i, key) in next
+                    .clips
+                    .iter_mut()
+                    .map(|c| &mut c.id)
+                    .chain(next.captions.iter_mut().map(|c| &mut c.id))
+                    .chain(next.titles.iter_mut().map(|c| &mut c.id))
+                    .chain(next.overlays.iter_mut().map(|c| &mut c.id))
+                    .enumerate()
+                {
+                    if !old_ids.contains(key) {
+                        *key = hex::encode(Sha256::digest(format!("{token}:{i}")));
+                    }
+                }
+                next.validate().map_err(AppError::Validation)?;
+                if scope == "captions_only" {
+                    let mut allowed = project.clone();
+                    allowed.captions.clone_from(&next.captions);
+                    if allowed != next {
+                        return Err(AppError::Validation(
+                            "captions_only cannot change other project content".into(),
+                        ));
+                    }
+                }
+                if matches!(args.action, SpaceAction::PreviewEdit) {
+                    Ok(
+                        json!({"revision":revision,"previewToken":token,"before":project,"after":next,"mediaReviewed":false}),
+                    )
+                } else {
+                    let content = serde_json::to_string_pretty(&next)
+                        .map_err(|e| AppError::Validation(e.to_string()))?;
+                    let entry = self
+                        .store
+                        .write_video_edit(id, &path, content, modified, revision, bot)
+                        .await?;
+                    Ok(json!({"entry":entry}))
+                }
+            }
+            _ => unreachable!(),
         }
     }
 }

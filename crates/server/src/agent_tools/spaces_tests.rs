@@ -40,6 +40,14 @@ fn args(action: SpaceAction, space_id: &str) -> SpaceArgs {
         url: None,
         operation_id: None,
         manifest_paths: None,
+        offset: None,
+        limit: None,
+        source_path: None,
+        clip_indexes: None,
+        base_revision: None,
+        scope: None,
+        edits: None,
+        preview_token: None,
     }
 }
 
@@ -197,4 +205,103 @@ async fn a_background_session_only_reads_spaces() {
         .call(&ctx, args(SpaceAction::ListFiles, &album))
         .await
         .is_ok());
+}
+
+#[tokio::test]
+async fn video_edits_require_matching_preview_and_scope() {
+    let (tool, space, _, _home) = tool_with_two_spaces().await;
+    let ctx = ToolContext {
+        actor_id: "editor".into(),
+        ..Default::default()
+    };
+    tool.call(
+        &ctx,
+        SpaceArgs {
+            name: Some("Film".into()),
+            kind: Some(NewFileKind::Video),
+            ..args(SpaceAction::CreateFile, &space)
+        },
+    )
+    .await
+    .unwrap();
+    let path = Some("Film.rdvideo".to_owned());
+    let read = tool
+        .call(
+            &ctx,
+            SpaceArgs {
+                path: path.clone(),
+                ..args(SpaceAction::ReadTimeline, &space)
+            },
+        )
+        .await
+        .unwrap();
+    let revision = read["revision"].as_str().unwrap().to_owned();
+    let edit = vec![json!({"op":"append", "path":"source.mov", "durationUs":1000000})];
+    let preview_args = || SpaceArgs {
+        path: path.clone(),
+        base_revision: Some(revision.clone()),
+        scope: Some("all".into()),
+        edits: Some(edit.clone()),
+        ..args(SpaceAction::PreviewEdit, &space)
+    };
+    let preview = tool.call(&ctx, preview_args()).await.unwrap();
+    let token = preview["preview_token"].as_str().unwrap().to_owned();
+    assert!(tool
+        .call(
+            &ctx,
+            SpaceArgs {
+                scope: Some("captions_only".into()),
+                ..preview_args()
+            }
+        )
+        .await
+        .is_err());
+    assert!(tool
+        .call(
+            &ctx,
+            SpaceArgs {
+                scope: Some("captions_only".into()),
+                edits: Some(vec![json!({"op":"set_aspect","aspect":"landscape"})]),
+                ..preview_args()
+            }
+        )
+        .await
+        .is_err());
+    let apply = || SpaceArgs {
+        action: SpaceAction::ApplyEdit,
+        preview_token: Some(token.clone()),
+        ..preview_args()
+    };
+    tool.call(&ctx, apply()).await.unwrap();
+    assert!(tool.call(&ctx, apply()).await.is_err());
+    let read = tool
+        .call(
+            &ctx,
+            SpaceArgs {
+                path: path.clone(),
+                ..args(SpaceAction::ReadTimeline, &space)
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(read["clips"].as_array().unwrap().len(), 1);
+    assert_eq!(read["clips"], preview["after"]["clips"]);
+    let operator_named_bot = ToolContext {
+        actor_id: "operator".into(),
+        ..Default::default()
+    };
+    assert!(tool
+        .call(
+            &operator_named_bot,
+            SpaceArgs {
+                path,
+                content: Some(
+                    serde_json::to_string(&rushdino_video::Project::new("valid")).unwrap()
+                ),
+                expected_modified_at: read["modified_at"].as_str().map(str::to_owned),
+                ..args(SpaceAction::WriteFile, &space)
+            }
+        )
+        .await
+        .is_err());
 }

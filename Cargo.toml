@@ -1,6 +1,7 @@
 [workspace]
 members = [
   "crates/common",
+  "crates/video",
   "crates/providers",
   "crates/agent",
   "crates/security",

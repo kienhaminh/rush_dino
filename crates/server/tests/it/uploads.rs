@@ -297,3 +297,59 @@ async fn a_space_clone_takes_only_remote_git_addresses() {
     }
     assert_eq!(std::fs::read_dir(local.path()).unwrap().count(), 0);
 }
+
+#[tokio::test]
+async fn video_footage_download_and_caption_reads_preserve_bytes() {
+    let home = tempfile::tempdir().unwrap();
+    let (server, _state, secret) = serve_home(home.path()).await;
+    let api = Signed::new(server.base.clone(), &secret);
+    let space = api.post("/api/spaces", json!({"name": "Video"})).await;
+    let id = space["id"].as_str().unwrap();
+    let footage: Vec<u8> = (0..1_300_000u32).map(|n| (n % 251) as u8).collect();
+    let srt = "1\n00:00:00,000 --> 00:00:01,000\nXin chào\n";
+    let vtt = "WEBVTT\n\n00:00:00.000 --> 00:00:01.000\nViệt Nam\n";
+    let start = api
+        .post(
+            "/api/uploads",
+            json!({"spaceId": id, "files": [
+                {"path":"source.mov", "size":footage.len()},
+                {"path":"captions.srt", "size":srt.len()},
+                {"path":"captions.vtt", "size":vtt.len()}
+            ]}),
+        )
+        .await;
+    let upload = start["id"].as_str().unwrap();
+    let chunk = start["chunkBytes"].as_u64().unwrap() as usize;
+    for (index, bytes) in [footage.as_slice(), srt.as_bytes(), vtt.as_bytes()]
+        .iter()
+        .enumerate()
+    {
+        send_all(&api, upload, index, bytes, chunk).await;
+    }
+    api.post(&format!("/api/uploads/{upload}/finish"), json!(null))
+        .await;
+    let url = format!("{}/api/spaces/{id}/download?path=source.mov", api.base);
+    let response = reqwest::Client::new()
+        .get(&url)
+        .header(
+            "authorization",
+            api.authorization("GET", &path_of(&url), b""),
+        )
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.bytes().await.unwrap().as_ref(), footage.as_slice());
+    for (path, expected) in [("captions.srt", srt), ("captions.vtt", vtt)] {
+        let (status, result) = api
+            .call(
+                Method::GET,
+                &format!("/api/spaces/{id}/file?path={path}"),
+                None,
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{result}");
+        assert_eq!(result["file"]["content"], expected);
+        assert_eq!(result["file"]["truncated"], false);
+    }
+}

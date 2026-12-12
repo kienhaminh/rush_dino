@@ -16,12 +16,14 @@ pub enum FileKind {
     Folder,
     Canvas,
     Song,
+    Video,
     Doc,
     Code,
     Text,
     Image,
     Pdf,
     Audio,
+    Footage,
     Other,
 }
 
@@ -31,12 +33,14 @@ impl FileKind {
             Self::Folder => "folder",
             Self::Canvas => "canvas",
             Self::Song => "song",
+            Self::Video => "video",
             Self::Doc => "doc",
             Self::Code => "code",
             Self::Text => "text",
             Self::Image => "image",
             Self::Pdf => "pdf",
             Self::Audio => "audio",
+            Self::Footage => "footage",
             Self::Other => "other",
         }
     }
@@ -52,6 +56,7 @@ pub enum NewFileKind {
     #[serde(rename = "svg_frame")]
     SvgFrame,
     Song,
+    Video,
     Doc,
 }
 
@@ -62,6 +67,7 @@ impl NewFileKind {
             Self::Canvas => Some("canvas"),
             Self::SvgFrame => Some("svg"),
             Self::Song => Some("song"),
+            Self::Video => Some("rdvideo"),
             Self::Doc => Some("md"),
         }
     }
@@ -110,6 +116,8 @@ fn kind_by_extension(path: &str) -> FileKind {
     };
     match ext {
         "song" => FileKind::Song,
+        "rdvideo" => FileKind::Video,
+        "mov" | "mp4" | "m4v" | "webm" => FileKind::Footage,
         "md" | "markdown" | "mdx" => FileKind::Doc,
         "rs" | "ts" | "tsx" | "js" | "jsx" | "mjs" | "cjs" | "py" | "go" | "swift" | "kt"
         | "java" | "c" | "h" | "cc" | "cpp" | "hpp" | "rb" | "sql" | "css" | "scss" | "html"

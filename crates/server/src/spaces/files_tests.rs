@@ -675,3 +675,86 @@ async fn trash_never_follows_a_linked_trash_folder() {
     assert!(base.join("a.md").is_file());
     assert_eq!(fs::read_dir(outside_dir.path()).unwrap().count(), 0);
 }
+
+#[tokio::test]
+async fn video_saves_validate_revision_and_preserve_the_existing_project() {
+    let root = tempfile::tempdir().unwrap();
+    create_file(root.path(), "", "Film", NewFileKind::Video)
+        .await
+        .unwrap();
+    let original = read_file(root.path(), "Film.rdvideo").await.unwrap();
+    let content = original.content.clone().unwrap();
+    assert!(rushdino_video::Project::parse(&content).is_ok());
+    assert!(write_file(
+        root.path(),
+        "Film.rdvideo",
+        content.clone(),
+        None,
+        Writer::Operator
+    )
+    .await
+    .is_err());
+    assert!(write_file(
+        root.path(),
+        "Film.rdvideo",
+        "{}".into(),
+        original.modified_at.clone(),
+        Writer::Operator
+    )
+    .await
+    .is_err());
+    assert!(write_file(
+        root.path(),
+        "Film.rdvideo",
+        content.clone(),
+        original.modified_at.clone(),
+        Writer::Bot
+    )
+    .await
+    .is_err());
+    assert_eq!(
+        fs::read_to_string(root.path().join("Film.rdvideo")).unwrap(),
+        content
+    );
+    let mut project = rushdino_video::Project::parse(&content).unwrap();
+    project.title = "Changed".into();
+    let next = serde_json::to_string(&project).unwrap();
+    write_file(
+        root.path(),
+        "Film.rdvideo",
+        next.clone(),
+        original.modified_at.clone(),
+        Writer::Operator,
+    )
+    .await
+    .unwrap();
+    assert!(write_file(
+        root.path(),
+        "Film.rdvideo",
+        content,
+        original.modified_at,
+        Writer::Operator
+    )
+    .await
+    .is_err());
+    assert_eq!(
+        fs::read_to_string(root.path().join("Film.rdvideo")).unwrap(),
+        next
+    );
+    fs::write(
+        root.path().join("Film.rdvideo"),
+        vec![b'x'; MAX_FILE_BYTES as usize + 1],
+    )
+    .unwrap();
+    let read = read_file(root.path(), "Film.rdvideo").await.unwrap();
+    assert!(read.truncated);
+    assert!(write_file(
+        root.path(),
+        "Film.rdvideo",
+        next,
+        read.modified_at,
+        Writer::Operator
+    )
+    .await
+    .is_err());
+}

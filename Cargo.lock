@@ -2619,6 +2619,7 @@ dependencies = [
  "rushdino-providers",
  "rushdino-security",
  "rushdino-server",
+ "rushdino-video",
  "rushdino-workspace-hack",
  "rustls",
  "rustls-pki-types",
@@ -2643,6 +2644,15 @@ dependencies = [
  "uuid",
  "walkdir",
  "zip",
+]
+
+[[package]]
+name = "rushdino-video"
+version = "0.1.4"
+dependencies = [
+ "serde",
+ "serde_json",
+ "uuid",
 ]
 
 [[package]]

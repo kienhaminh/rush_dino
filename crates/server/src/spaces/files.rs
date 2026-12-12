@@ -850,6 +850,8 @@ pub enum Writer {
     /// A bot: an existing file only with the `modifiedAt` of its last read, and never a file
     /// larger than a read returns (the bot saw only its start, so rewriting it would cut it).
     Bot,
+    /// Validated typed video edit.
+    VideoEdit,
 }
 
 /// Atomically compare a full file digest and publish the supplied bytes. An identical existing
@@ -961,11 +963,60 @@ pub async fn write_file(
     expected_modified_at: Option<String>,
     writer: Writer,
 ) -> Result<TreeEntry> {
+    write_file_inner(root, raw, content, expected_modified_at, writer, None).await
+}
+
+/// Publish a typed edit only against the exact bytes that were previewed.
+pub async fn write_video_edit(
+    root: &Path,
+    raw: &str,
+    content: String,
+    modified_at: String,
+    digest: String,
+) -> Result<TreeEntry> {
+    write_file_inner(
+        root,
+        raw,
+        content,
+        Some(modified_at),
+        Writer::VideoEdit,
+        Some(digest),
+    )
+    .await
+}
+
+async fn write_file_inner(
+    root: &Path,
+    raw: &str,
+    content: String,
+    expected_modified_at: Option<String>,
+    writer: Writer,
+    expected_digest: Option<String>,
+) -> Result<TreeEntry> {
     if content.len() > MAX_WRITE_BYTES {
         return Err(AppError::Validation("the text is over 8 MB".into()));
     }
     let root_canonical = canonical_root(root)?;
     let rel_for_write = clean_path(raw)?;
+    let is_video = rel_for_write.to_ascii_lowercase().ends_with(".rdvideo");
+    if is_video {
+        if writer == Writer::Bot {
+            return Err(AppError::Validation(
+                "video projects must be changed with typed video edits".into(),
+            ));
+        }
+        if content.len() as u64 > MAX_FILE_BYTES {
+            return Err(AppError::Validation(
+                "video projects are limited to 1 MiB".into(),
+            ));
+        }
+        if !cfg!(any(target_os = "macos", target_os = "linux")) {
+            return Err(AppError::Validation(
+                "atomic video saves require macOS or Linux".into(),
+            ));
+        }
+        rushdino_video::Project::parse(&content).map_err(AppError::Validation)?;
+    }
     blocking(move || {
         let _guard = FILE_IO.write().unwrap_or_else(|err| err.into_inner());
         let (dir, name) = resolve_parent(&root_canonical, &rel_for_write)?;
@@ -975,6 +1026,11 @@ pub async fn write_file(
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => None,
             Err(err) => return Err(err.into()),
         };
+        if writer == Writer::VideoEdit && (!is_video || existing.is_none()) {
+            return Err(AppError::Validation(
+                "typed edits require an existing video project".into(),
+            ));
+        }
         if existing.is_none() && expected_modified_at.is_some() {
             return Err(AppError::Conflict(format!(
                 "`{rel_for_write}` was removed since it was read; read it again before writing"
@@ -986,7 +1042,7 @@ pub async fn write_file(
                     "`{rel_for_write}` is not a regular file"
                 )));
             }
-            if writer == Writer::Bot {
+            if writer == Writer::Bot || is_video {
                 if meta.len() > MAX_FILE_BYTES {
                     return Err(AppError::Validation(format!(
                         "`{rel_for_write}` is larger than a read returns (1 MiB), so it cannot be \
@@ -1008,10 +1064,39 @@ pub async fn write_file(
                 }
             }
         }
+        if is_video {
+            if let Some(meta) = existing.as_ref() {
+                let (mut file, size) = super::safe_fs::open_verified_file_inside(
+                    &root_canonical,
+                    &target,
+                    &rel_for_write,
+                    true,
+                )?;
+                let mut old = String::new();
+                (&mut file)
+                    .take(MAX_FILE_BYTES + 1)
+                    .read_to_string(&mut old)
+                    .map_err(|_| {
+                        AppError::Validation("existing video project is not UTF-8".into())
+                    })?;
+                if old.len() as u64 != size || !same_file_revision(meta, &file.metadata()?) {
+                    return Err(AppError::Conflict(
+                        "video project changed while reading".into(),
+                    ));
+                }
+                rushdino_video::Project::parse(&old).map_err(AppError::Validation)?;
+                if let Some(expected) = expected_digest.as_deref() {
+                    use sha2::{Digest, Sha256};
+                    if hex::encode(Sha256::digest(old.as_bytes())) != expected {
+                        return Err(AppError::Conflict("video project revision changed".into()));
+                    }
+                }
+            }
+        }
         let kind = kinds::kind_of_file(&rel_for_write);
         let canvas_svg = kind == FileKind::Canvas && name.to_ascii_lowercase().ends_with(".svg");
         let atomic_save = cfg!(any(target_os = "macos", target_os = "linux"))
-            && (kind == FileKind::Song || kind == FileKind::Doc || canvas_svg);
+            && (kind == FileKind::Song || is_video || kind == FileKind::Doc || canvas_svg);
         let file = if atomic_save {
             // Stage editable files alongside the target, then publish the complete file in one rename.
             // Verify existing targets with the same write permission, symlink and hard-link checks.
@@ -1168,10 +1253,19 @@ pub async fn create_file(
             NewFileKind::SvgFrame => Err(AppError::Validation(
                 "SVG frame creation could not be initialized".into(),
             )),
-            NewFileKind::File | NewFileKind::Song | NewFileKind::Doc => {
+            NewFileKind::File | NewFileKind::Song | NewFileKind::Video | NewFileKind::Doc => {
+                if kind == NewFileKind::File && name.to_ascii_lowercase().ends_with(".rdvideo") {
+                    return Err(AppError::Validation(
+                        "create video projects with kind video".into(),
+                    ));
+                }
                 let text = match kind {
                     NewFileKind::File => String::new(),
                     NewFileKind::Song => kinds::empty_song(&title),
+                    NewFileKind::Video => {
+                        serde_json::to_string_pretty(&rushdino_video::Project::new(&title))
+                            .expect("video template serializes")
+                    }
                     _ => kinds::empty_doc(&title),
                 };
                 let mut file = open_for_write(&root_canonical, &dir, &name, true)?;
