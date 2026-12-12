@@ -3,6 +3,7 @@ mod components;
 mod connectors;
 mod desktop_clis;
 mod devices;
+mod dialogs;
 pub(crate) use desktop_clis::{DesktopCli, detect_desktop_clis};
 mod models;
 mod move_data;
@@ -149,6 +150,9 @@ pub struct SettingsView {
     // Models and Connectors -> API keys (a key's form opens as `connectors.panel`)
     pub(crate) credential_inputs: HashMap<String, Entity<InputState>>,
     pub(crate) pending_clear_credential_inputs: Vec<String>,
+    /// Whether the add/replace dialog is open, and what it shows (kept while it fades out).
+    dialog_open: bool,
+    dialog_kind: Option<dialogs::SettingsDialog>,
     pub(crate) saving_credentials: bool,
     pub(crate) credentials_feedback: Option<(String, bool)>,
     /// Models: the accounts opened to every quota window, by [`models::Account::key`].
@@ -187,7 +191,7 @@ impl SettingsView {
         ] {
             let input = cx.new(|cx| {
                 InputState::new(window, cx)
-                    .placeholder("Enter key…")
+                    .placeholder("Paste your key")
                     .masked(true)
             });
             // A key field shows its Save button once something is typed in it.
@@ -270,6 +274,8 @@ impl SettingsView {
             cli_providers_feedback: None,
             credential_inputs,
             pending_clear_credential_inputs: Vec::new(),
+            dialog_open: false,
+            dialog_kind: None,
             saving_credentials: false,
             credentials_feedback: None,
             expanded_accounts: Default::default(),
@@ -872,6 +878,7 @@ impl SettingsView {
                     match res {
                         Ok(creds) => {
                             view.credentials = Some(creds);
+                            view.close_key_dialog(&field_owned);
                             view.pending_clear_credential_inputs.push(field_owned);
                             view.credentials_feedback =
                                 Some(("Credentials updated.".to_owned(), false));
@@ -902,6 +909,7 @@ impl SettingsView {
                 match res {
                     Ok(creds) => {
                         view.credentials = Some(creds);
+                        view.close_key_dialog(&field_owned);
                         view.pending_clear_credential_inputs.push(field_owned);
                         view.credentials_feedback =
                             Some(("Credentials updated.".to_owned(), false));
@@ -914,6 +922,13 @@ impl SettingsView {
                 }
             },
         );
+    }
+
+    /// A saved key closes the dialog it was typed in.
+    fn close_key_dialog(&mut self, field: &str) {
+        if matches!(self.connectors.panel, Some(connectors::Panel::Key(open)) if open == field) {
+            self.connectors.panel = None;
+        }
     }
 
     pub(crate) fn start_openrouter_oauth(&mut self, cx: &mut Context<Self>) {
@@ -1056,6 +1071,7 @@ impl SettingsView {
 impl Render for SettingsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.flush_pending_input_syncs(window, cx);
+        self.sync_dialog(window, cx);
 
         let rush = *cx.rush_theme();
         let active_section = self.app_state.read(cx).active_settings_section;

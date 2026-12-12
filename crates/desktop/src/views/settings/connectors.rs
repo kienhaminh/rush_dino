@@ -13,10 +13,9 @@ use gpui::{
     Subscription, Window, div, px,
 };
 use gpui_component::{
-    Disableable as _, Icon, Sizable as _, h_flex,
+    Disableable as _, Icon, h_flex,
     input::{Input, InputEvent, InputState, TextareaState},
     menu::{DropdownMenu as _, PopupMenuItem},
-    switch::Switch,
     v_flex,
 };
 use gpui_kit_assets::IconName as KitIcon;
@@ -29,8 +28,7 @@ use crate::client::{ApiClient, ApiError, loopback_redirect::LoopbackRedirect};
 use crate::state::{NavSection, SettingsSectionKind};
 use crate::theme::{
     RADIUS_MD, RADIUS_PILL, RADIUS_SM, RushTheme, TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY,
-    action_icon, destructive_button, field_area, field_control, field_control_sm, ghost_button,
-    secondary_button, section_label,
+    action_icon, destructive_button, field_control, ghost_button, secondary_button, section_label,
 };
 
 use super::components::{DotTone, inline_feedback, page_header, soft_button};
@@ -315,26 +313,26 @@ pub enum Panel {
 }
 
 /// Tools that take an API key rather than a sign-in, named by what they let bots do: the
-/// credentials field, the row's title, the service that issues the key, and the line that
-/// says what the key is for.
+/// credentials field, the row's title, the service that issues the key, and what the key is
+/// for (said in its dialog).
 pub const TOOL_KEYS: [(&str, &str, &str, &str); 3] = [
     (
         "tinyfish_api_key",
         "Web search",
         "TinyFish",
-        "Paste a TinyFish API key. Bots use it to search and read the web.",
+        "Bots use it to search and read the web.",
     ),
     (
         "gemini_api_key",
         "Image generation",
         "Gemini",
-        "Paste a Gemini API key. Bots use it to make and edit images.",
+        "Bots use it to make and edit images.",
     ),
     (
         "typesafe_api_key",
         "Memory review",
         "TypeSafe",
-        "Paste a TypeSafe API key. Dreaming uses it to review what bots remember.",
+        "Dreaming uses it to review what bots remember.",
     ),
 ];
 
@@ -414,9 +412,11 @@ pub struct ConnectorsState {
     pub panel: Option<Panel>,
     pub confirm_remove: Option<String>,
     pub custom_oauth: bool,
-    client_input: Entity<TextareaState>,
-    name_input: Entity<InputState>,
-    url_input: Entity<InputState>,
+    /// Which way of adding the open package is chosen (its index among the variants).
+    pub package_choice: usize,
+    pub(super) client_input: Entity<TextareaState>,
+    pub(super) name_input: Entity<InputState>,
+    pub(super) url_input: Entity<InputState>,
     search_input: Entity<InputState>,
     _search_change: Subscription,
 }
@@ -442,12 +442,13 @@ impl ConnectorsState {
             panel: None,
             confirm_remove: None,
             custom_oauth: false,
+            package_choice: 0,
             client_input: cx.new(|cx| {
                 TextareaState::new(window, cx)
                     .auto_grow(3, 6)
                     .placeholder("Paste the client file (JSON), or the client ID and secret")
             }),
-            name_input: cx.new(|cx| InputState::new(window, cx).placeholder("Name, such as wiki")),
+            name_input: cx.new(|cx| InputState::new(window, cx).placeholder("e.g. wiki")),
             url_input: cx
                 .new(|cx| InputState::new(window, cx).placeholder("https://example.com/mcp")),
             search_input,
@@ -471,6 +472,7 @@ impl ConnectorsState {
     /// Opens `panel` under its list, or closes it when it is open already.
     pub fn toggle(&mut self, panel: Panel) {
         self.confirm_remove = None;
+        self.package_choice = 0;
         self.panel = (self.panel.as_ref() != Some(&panel)).then_some(panel);
     }
 
@@ -594,7 +596,7 @@ impl SettingsView {
         );
     }
 
-    fn add_preset(&mut self, preset: Preset, cx: &mut Context<Self>) {
+    pub(super) fn add_preset(&mut self, preset: Preset, cx: &mut Context<Self>) {
         let name = preset.name.clone();
         let needs_client = preset.client_setup_url.is_some() && !preset.client_saved;
         let setup_url = preset.client_setup_url.clone();
@@ -621,7 +623,7 @@ impl SettingsView {
         );
     }
 
-    fn add_custom(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn add_custom(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let name = self
             .connectors
             .name_input
@@ -757,7 +759,7 @@ impl SettingsView {
         );
     }
 
-    fn save_client_and_sign_in(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn save_client_and_sign_in(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(form) = self.connectors.client_form.as_ref() else {
             return;
         };
@@ -914,7 +916,7 @@ fn note(text: &str, rush: &RushTheme) -> AnyElement {
 }
 
 /// A ready-made connector's logo, else the first letter of its name.
-fn package_logo(name: &str, size: f32, rush: &RushTheme, cx: &App) -> AnyElement {
+pub(super) fn package_logo(name: &str, size: f32, rush: &RushTheme, cx: &App) -> AnyElement {
     render_provider_logo(name, size, cx)
         .unwrap_or_else(|| text_mark(initial(name), size, 0.45, rush))
 }
@@ -992,11 +994,7 @@ fn render_lists(
         }
     }
     if !offered.is_empty() {
-        let unsaved_key = matches!(state.panel, Some(Panel::Key(field)) if !view.key_saved(field));
-        let panel = (matches!(state.panel, Some(Panel::Package(_) | Panel::Custom)) || unsaved_key)
-            .then(|| render_panel(view, rush, cx))
-            .flatten();
-        sections.push(section("Available", offered, panel, rush));
+        sections.push(section("Available", offered, None, rush));
     }
 
     if sections.is_empty() {
@@ -1151,6 +1149,7 @@ fn package_row(
         cx.listener(move |this, _, _, cx| match chosen.variants.as_slice() {
             [only] => this.add_preset(only.clone(), cx),
             _ => {
+                this.connectors.package_choice = 0;
                 this.connectors.panel = Some(Panel::Package(chosen.name.clone()));
                 cx.notify();
             }
@@ -1264,81 +1263,6 @@ fn tool_offer_row(
     .render(Some(Panel::Key(field)), rush, cx)
 }
 
-/// What a key is for, said once above its field.
-fn key_caption(field: &str, replacing: bool) -> &'static str {
-    if replacing {
-        return "Paste the new key. It replaces the saved one.";
-    }
-    match field {
-        "openrouter_api_key" => "Or paste an OpenRouter API key.",
-        "vercel_api_key" => "Paste a Vercel AI Gateway API key. Its models join the model list.",
-        other => TOOL_KEYS
-            .iter()
-            .find(|tool| tool.0 == other)
-            .map_or("Paste the API key.", |tool| tool.3),
-    }
-}
-
-/// The field for one API key, with Cancel and Save: under Available to add a key, under Your
-/// connectors (or Your accounts) to replace one. Save shows once something is typed.
-pub(super) fn key_form(
-    view: &SettingsView,
-    field: &'static str,
-    rush: &RushTheme,
-    cx: &mut Context<SettingsView>,
-) -> AnyElement {
-    let Some(input) = view.credential_inputs.get(field) else {
-        return div().into_any_element();
-    };
-    let typed = !input.read(cx).value().trim().is_empty();
-    let server_ready = view.app_state.read(cx).server_status.is_ready();
-    v_flex()
-        .w_full()
-        .py_2p5()
-        .gap_2()
-        .child(
-            div()
-                .text_size(TYPE_MICRO)
-                .line_height(px(16.0))
-                .text_color(rush.text_subtle)
-                .child(key_caption(field, view.key_saved(field))),
-        )
-        .child(
-            h_flex()
-                .w_full()
-                .items_center()
-                .gap_2()
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .child(field_control_sm(Input::new(input)).mask_toggle()),
-                )
-                .child(
-                    ghost_button(gpui::SharedString::from(format!("key-cancel-{field}")))
-                        .label("Cancel")
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.connectors.panel = None;
-                            this.pending_clear_credential_inputs.push(field.to_owned());
-                            cx.notify();
-                        })),
-                )
-                .child(
-                    soft_button(
-                        gpui::SharedString::from(format!("key-save-{field}")),
-                        cx,
-                        rush,
-                    )
-                    .label("Save")
-                    .disabled(!typed || view.saving_credentials || !server_ready)
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.save_credential_field(field, false, Some(window), cx);
-                    })),
-                ),
-        )
-        .into_any_element()
-}
-
 /// The logo of the service a connector was made from, else the first letter of its name.
 fn connector_mark(
     connector: &Connector,
@@ -1358,7 +1282,7 @@ fn connector_mark(
 /// A logo-sized tinted square with a few letters on it, for servers without a logo of their
 /// own. The tint darkens whatever is under it, so the square shows on a plain, hovered or
 /// chosen row alike.
-fn text_mark(text: String, size: f32, scale: f32, rush: &RushTheme) -> AnyElement {
+pub(super) fn text_mark(text: String, size: f32, scale: f32, rush: &RushTheme) -> AnyElement {
     div()
         .size(px(size))
         .flex_shrink_0()
@@ -1487,24 +1411,6 @@ impl RowView {
     }
 }
 
-fn render_panel(
-    view: &SettingsView,
-    rush: &RushTheme,
-    cx: &mut Context<SettingsView>,
-) -> Option<AnyElement> {
-    let parts = match view.connectors.panel.as_ref()? {
-        Panel::Package(name) => {
-            let package = packages(&view.connectors.presets)
-                .into_iter()
-                .find(|p| p.name == *name)?;
-            render_package(view, &package, rush, cx)
-        }
-        Panel::Custom => vec![render_custom_form(view, rush, cx)],
-        Panel::Key(field) => vec![key_form(view, field, rush, cx)],
-    };
-    Some(panel_box(parts, rush))
-}
-
 /// The panel under a list: an `item` fill as wide as the rows, with their inset, so its text
 /// lines up with the rows' logos. Parts are split by a hairline.
 pub(super) fn panel_box(parts: Vec<AnyElement>, rush: &RushTheme) -> AnyElement {
@@ -1566,41 +1472,7 @@ pub(super) fn panel_line(
         .into_any_element()
 }
 
-/// The ways to add a package, such as Gmail and Gmail (read only), each in full.
-fn render_package(
-    view: &SettingsView,
-    package: &Package,
-    rush: &RushTheme,
-    cx: &mut Context<SettingsView>,
-) -> Vec<AnyElement> {
-    let busy = view.connectors.busy;
-    package
-        .variants
-        .iter()
-        .enumerate()
-        .map(|(idx, preset)| {
-            let chosen = preset.clone();
-            let add = action_icon(
-                ("connector-add-preset", idx),
-                KitIcon::Plus,
-                format!("Add {}", preset.label),
-            )
-            .disabled(busy)
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.add_preset(chosen.clone(), cx);
-            }));
-            panel_line(
-                preset.label.clone(),
-                Some(preset.description.clone()),
-                vec![add.into_any_element()],
-                rush,
-            )
-        })
-        .collect()
-}
-
-/// The panel under Your connectors: the confirmation of a removal, or the OAuth client a
-/// sign-in asks for.
+/// The panel under Your connectors: the confirmation of a removal.
 fn render_connector_panel(
     view: &SettingsView,
     rush: &RushTheme,
@@ -1608,28 +1480,14 @@ fn render_connector_panel(
 ) -> Option<AnyElement> {
     let state = &view.connectors;
     let list = state.list.as_ref()?.as_ref().ok()?;
-    let mut parts = Vec::new();
-    if let Some(connector) = state
+    let connector = state
         .confirm_remove
         .as_deref()
-        .and_then(|name| list.iter().find(|c| c.name == name))
-    {
-        parts.push(render_remove_confirm(view, connector, rush, cx));
-    }
-    if state
-        .client_form
-        .as_ref()
-        .is_some_and(|form| list.iter().any(|c| c.name == form.connector))
-    {
-        parts.push(render_client_form(view, rush, cx));
-    }
-    if let Some(Panel::Key(field)) = state.panel
-        && TOOL_KEYS.iter().any(|tool| tool.0 == field)
-        && view.key_saved(field)
-    {
-        parts.push(key_form(view, field, rush, cx));
-    }
-    (!parts.is_empty()).then(|| panel_box(parts, rush))
+        .and_then(|name| list.iter().find(|c| c.name == name))?;
+    Some(panel_box(
+        vec![render_remove_confirm(view, connector, rush, cx)],
+        rush,
+    ))
 }
 
 fn render_remove_confirm(
@@ -1664,119 +1522,4 @@ fn render_remove_confirm(
         vec![cancel.into_any_element(), remove.into_any_element()],
         rush,
     )
-}
-
-fn render_client_form(
-    view: &SettingsView,
-    rush: &RushTheme,
-    cx: &mut Context<SettingsView>,
-) -> AnyElement {
-    let busy = view.connectors.busy;
-    let form = view.connectors.client_form.as_ref();
-    let setup_url = form.and_then(|form| form.setup_url.clone());
-    let (explain, setup_label) = client_form_text(form.and_then(|form| form.issuer.as_deref()));
-    let mut actions = h_flex().w_full().items_center().justify_end().gap_2();
-    if let Some(url) = setup_url {
-        actions = actions.child(
-            ghost_button("connector-client-setup")
-                .label(setup_label)
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.app_state.update(cx, |s, _| s.open_external_url(&url));
-                })),
-        );
-    }
-    actions = actions
-        .child(
-            ghost_button("connector-client-cancel")
-                .label("Cancel")
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.connectors.client_form = None;
-                    cx.notify();
-                })),
-        )
-        .child(
-            soft_button("connector-client-save", cx, rush)
-                .label("Save and sign in")
-                .disabled(busy)
-                .on_click(
-                    cx.listener(|this, _, window, cx| this.save_client_and_sign_in(window, cx)),
-                ),
-        );
-    v_flex()
-        .w_full()
-        .py_2p5()
-        .gap_2()
-        .child(
-            div()
-                .text_size(TYPE_MICRO)
-                .text_color(rush.text_subtle)
-                .child(explain),
-        )
-        .child(field_area(&view.connectors.client_input))
-        .child(actions)
-        .into_any_element()
-}
-
-fn render_custom_form(
-    view: &SettingsView,
-    rush: &RushTheme,
-    cx: &mut Context<SettingsView>,
-) -> AnyElement {
-    let busy = view.connectors.busy;
-    v_flex()
-        .w_full()
-        .py_2p5()
-        .gap_2()
-        .child(field_control_sm(Input::new(&view.connectors.name_input)))
-        .child(field_control_sm(Input::new(&view.connectors.url_input)))
-        .child(
-            h_flex()
-                .w_full()
-                .items_center()
-                .justify_between()
-                .gap_3()
-                .child(
-                    h_flex()
-                        .items_center()
-                        .gap_2()
-                        .child(
-                            Switch::new("connector-custom-oauth")
-                                .checked(view.connectors.custom_oauth)
-                                .small()
-                                .color(rush.accent)
-                                .on_change(cx.listener(|this, checked: &bool, _, cx| {
-                                    this.connectors.custom_oauth = *checked;
-                                    cx.notify();
-                                })),
-                        )
-                        .child(
-                            div()
-                                .text_size(TYPE_MICRO)
-                                .text_color(rush.text_muted)
-                                .child("Sign in with OAuth"),
-                        ),
-                )
-                .child(
-                    h_flex()
-                        .items_center()
-                        .gap_2()
-                        .child(
-                            ghost_button("connector-custom-cancel")
-                                .label("Cancel")
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.connectors.panel = None;
-                                    cx.notify();
-                                })),
-                        )
-                        .child(
-                            soft_button("connector-custom-add", cx, rush)
-                                .label("Add server")
-                                .disabled(busy)
-                                .on_click(
-                                    cx.listener(|this, _, window, cx| this.add_custom(window, cx)),
-                                ),
-                        ),
-                ),
-        )
-        .into_any_element()
 }

@@ -698,3 +698,58 @@ fn chat_blocker_reads_the_usual_reason_in_plain_words() {
         "Chat can't start: model gpt-x is not available"
     );
 }
+
+#[test]
+fn a_client_request_wins_over_the_open_panel_and_no_state_means_no_dialog() {
+    use super::connectors::{ClientForm, Panel};
+    use super::dialogs::{SettingsDialog, wanted_dialog};
+
+    assert_eq!(wanted_dialog(None, None), None);
+    assert_eq!(
+        wanted_dialog(Some(&Panel::Key("gemini_api_key")), None),
+        Some(SettingsDialog::Key("gemini_api_key"))
+    );
+    assert_eq!(
+        wanted_dialog(Some(&Panel::Package("gmail".to_owned())), None),
+        Some(SettingsDialog::Package("gmail".to_owned()))
+    );
+    let client = ClientForm {
+        connector: "github".to_owned(),
+        setup_url: None,
+        issuer: None,
+    };
+    assert_eq!(
+        wanted_dialog(Some(&Panel::Custom), Some(&client)),
+        Some(SettingsDialog::Client {
+            connector: "github".to_owned(),
+            setup_url: None,
+            issuer: None,
+        })
+    );
+}
+
+#[test]
+fn a_key_dialog_names_what_the_key_does_and_says_when_it_replaces_one() {
+    use super::dialogs::key_text;
+
+    let (title, label, note) = key_text("gemini_api_key", false);
+    assert_eq!(title, "Add Image generation");
+    assert_eq!(label, "Gemini API key");
+    assert_eq!(note, "Bots use it to make and edit images.");
+    let (title, label, note) = key_text("openrouter_api_key", true);
+    assert_eq!(title, "Replace OpenRouter key");
+    assert_eq!(label, "New OpenRouter API key");
+    assert_eq!(note, "It replaces the saved key.");
+}
+
+#[test]
+fn package_options_read_full_access_or_what_their_label_adds() {
+    use super::dialogs::option_title;
+
+    assert_eq!(option_title("Gmail", "Gmail"), "Full access");
+    assert_eq!(option_title("Gmail", "Gmail (read only)"), "Read only");
+    assert_eq!(
+        option_title("GitHub", "Read-only GitHub"),
+        "Read-only GitHub"
+    );
+}

@@ -331,42 +331,31 @@ impl Overview {
     }
 
     /// The four figures Usage shows by default: what it cost, how many tokens, how many runs
-    /// and conversations. Calls, cache, latency and the server log wait for Developer mode.
+    /// and conversations, each with at most one short line and no sparkline (the token chart
+    /// under them shows the trend). Calls, cache, latency, the token split and unpriced tool
+    /// requests wait for Developer mode.
     pub fn plain_kpis(&self) -> Vec<Kpi> {
         let t = &self.totals;
-        let requests: f64 = self.services.iter().map(|s| s.requests).sum();
-        let (_, unpriced_note) =
-            priced_cost(t.service_cost_usd, t.unpriced_service_requests, requests);
-        let series = |f: &dyn Fn(&Bucket) -> Option<f64>| {
-            spark(self.timeline.iter().map(|b| f(b).unwrap_or(0.0)).collect())
-        };
         vec![
             Kpi {
                 name: "Est. cost",
                 value: money(t.estimated_cost_usd),
-                detail: Some(match unpriced_note {
-                    Some(note) => format!("LLM + tools · {note} tool requests"),
-                    None => "LLM + tools".to_owned(),
-                }),
-                values: series(&|b| b.cost_usd),
+                detail: None,
+                values: Vec::new(),
                 index: 2,
             },
             Kpi {
                 name: "Tokens",
                 value: compact(t.total_tokens),
-                detail: Some(format!(
-                    "{} in · {} out",
-                    compact(t.prompt_tokens),
-                    compact(t.completion_tokens)
-                )),
-                values: series(&|b| sum(b.prompt_tokens, b.completion_tokens)),
+                detail: None,
+                values: Vec::new(),
                 index: 1,
             },
             Kpi {
                 name: "Runs",
                 value: number(t.runs),
                 detail: Some(format!("{} failed", number(t.failed_runs))),
-                values: series(&|b| b.runs),
+                values: Vec::new(),
                 index: 3,
             },
             Kpi {

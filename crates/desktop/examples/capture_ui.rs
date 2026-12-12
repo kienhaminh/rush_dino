@@ -891,6 +891,11 @@ fn scenes() -> Vec<Scene> {
             false,
         ),
         scene(
+            "settings_connectors_add_custom",
+            setup_settings_connectors_add_custom,
+            false,
+        ),
+        scene(
             "settings_connectors_add_github",
             setup_settings_connectors_add_github,
             false,
@@ -3433,6 +3438,19 @@ fn setup_settings_connectors_add_gmail(state: &mut AppState) {
         connectors: Some(Ok(json!([]))),
         connector_presets: Some(connector_presets_fixture()),
         connector_panel: Some(ConnectorPanel::Package("gmail".to_owned())),
+        ..Default::default()
+    }));
+}
+
+/// The + on Other MCP server: its name, address and whether it signs in.
+fn setup_settings_connectors_add_custom(state: &mut AppState) {
+    setup_settings_server(state);
+    state.active_settings_section = SettingsSectionKind::Connectors;
+    settings_snapshot::set(Some(SettingsFixture {
+        config: Some(settings_config_fixture()),
+        connectors: Some(Ok(json!([]))),
+        connector_presets: Some(connector_presets_fixture()),
+        connector_panel: Some(ConnectorPanel::Custom),
         ..Default::default()
     }));
 }

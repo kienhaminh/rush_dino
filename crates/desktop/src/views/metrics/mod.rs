@@ -301,7 +301,16 @@ fn kpi_card(kpi: &Kpi, rush: &RushTheme) -> AnyElement {
                 .text_color(rush.text)
                 .child(kpi.value.clone()),
         )
-        .when_some(kpi.detail.clone(), |this, d| this.child(muted(d, rush)))
+        // One line, kept even when empty, so the tiles of a row stay the same height.
+        .child(
+            div()
+                .h(px(16.0))
+                .line_height(px(16.0))
+                .text_size(TYPE_MICRO)
+                .text_color(rush.text_muted)
+                .truncate()
+                .child(kpi.detail.clone().unwrap_or_default()),
+        )
         .when(!kpi.values.is_empty(), |this| {
             this.child(sparkline(&kpi.values, series_color(rush, kpi.index)))
         })

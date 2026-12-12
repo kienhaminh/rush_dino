@@ -26,7 +26,7 @@ use super::components::{
     DotTone, GROUP_GAP, inline_feedback, page_title_row, settings_group, settings_row,
     settings_row_with_leading, soft_button, status_line,
 };
-use super::connectors::{Panel, ROW_LOGO, RowView, key_form, panel_box, section};
+use super::connectors::{Panel, ROW_LOGO, RowView, section};
 use super::usage::{
     awaiting_usage, headline_window, plan_label, quota_meter, render_quota_details,
 };
@@ -438,27 +438,7 @@ fn render_accounts(
     if rows.is_empty() {
         return None;
     }
-    // Replacing a saved model key opens its field under the list.
-    let panel = match view.connectors.panel {
-        Some(Panel::Key(field)) if saved_keys.contains(&field) => {
-            Some(panel_box(vec![key_form(view, field, rush, cx)], rush))
-        }
-        _ => None,
-    };
-    Some(
-        v_flex()
-            .w_full()
-            .gap_2()
-            .child(settings_group(
-                Some("Your accounts"),
-                None,
-                None,
-                rows,
-                rush,
-            ))
-            .children(panel.map(|panel| div().w_full().pt_1().px(px(12.0)).child(panel)))
-            .into_any_element(),
-    )
+    Some(settings_group(Some("Your accounts"), None, None, rows, rush).into_any_element())
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -726,38 +706,7 @@ fn render_add(
         return None;
     }
 
-    // An unsaved key's field opens under the list; OpenRouter can also sign in instead.
-    let panel = match view.connectors.panel {
-        Some(Panel::Key(field))
-            if MODEL_KEYS.iter().any(|k| k.0 == field) && !view.key_saved(field) =>
-        {
-            let mut parts = Vec::new();
-            if field == "openrouter_api_key" {
-                parts.push(super::connectors::panel_line(
-                    "Sign in with OpenRouter".to_owned(),
-                    Some(
-                        "Opens OpenRouter in your browser; the key it gives is saved here."
-                            .to_owned(),
-                    ),
-                    vec![
-                        soft_button("settings-openrouter-oauth", cx, rush)
-                            .label("Sign in")
-                            .disabled(view.oauth_busy || !server_ready)
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.connectors.panel = None;
-                                this.start_openrouter_oauth(cx);
-                            }))
-                            .into_any_element(),
-                    ],
-                    rush,
-                ));
-            }
-            parts.push(key_form(view, field, rush, cx));
-            Some(panel_box(parts, rush))
-        }
-        _ => None,
-    };
-    Some(section("Add", rows, panel, rush))
+    Some(section("Add", rows, None, rush))
 }
 
 /// A provider's logo at the size Add rows use, else a blank of that size.
