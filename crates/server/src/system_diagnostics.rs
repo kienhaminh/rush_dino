@@ -314,7 +314,7 @@ fn build_doctor_findings(
             severity: "info".into(),
             title: "Connect a provider to start".into(),
             detail: "The server is running; no AI provider is connected".into(),
-            action: "Connect a provider in Settings → Providers".into(),
+            action: "Connect a provider in Settings → Models".into(),
             fixable: true,
         });
     }
@@ -344,7 +344,7 @@ fn build_doctor_findings(
             severity: "info".to_owned(),
             title: "Connect a provider to start".to_owned(),
             detail: error.clone(),
-            action: "Connect a provider in Settings → Providers.".to_owned(),
+            action: "Connect a provider in Settings → Models.".to_owned(),
             fixable: true,
         });
     }

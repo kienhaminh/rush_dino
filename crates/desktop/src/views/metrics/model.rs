@@ -9,7 +9,7 @@ pub const UNAVAILABLE: &str = "—";
 pub const PRICE_UNAVAILABLE: &str = "Price unavailable";
 pub const NO_SERIES: &str = "Summary available; no time series to show.";
 pub const NO_MEASUREMENTS: &str = "No token or latency measurements in this range.";
-pub const LOAD_ERROR_TITLE: &str = "Unable to load metrics";
+pub const LOAD_ERROR_TITLE: &str = "Unable to load usage";
 pub const SERVER_NOT_READY: &str = "The server is not ready yet. Try again in a moment.";
 const TOP_MODELS: usize = 8;
 
@@ -326,6 +326,55 @@ impl Overview {
                 detail: Some(format!("{} failed", number(t.failed_runs))),
                 values: series(&|b| b.runs),
                 index: 3,
+            },
+        ]
+    }
+
+    /// The four figures Usage shows by default: what it cost, how many tokens, how many runs
+    /// and conversations. Calls, cache, latency and the server log wait for Developer mode.
+    pub fn plain_kpis(&self) -> Vec<Kpi> {
+        let t = &self.totals;
+        let requests: f64 = self.services.iter().map(|s| s.requests).sum();
+        let (_, unpriced_note) =
+            priced_cost(t.service_cost_usd, t.unpriced_service_requests, requests);
+        let series = |f: &dyn Fn(&Bucket) -> Option<f64>| {
+            spark(self.timeline.iter().map(|b| f(b).unwrap_or(0.0)).collect())
+        };
+        vec![
+            Kpi {
+                name: "Est. cost",
+                value: money(t.estimated_cost_usd),
+                detail: Some(match unpriced_note {
+                    Some(note) => format!("LLM + tools · {note} tool requests"),
+                    None => "LLM + tools".to_owned(),
+                }),
+                values: series(&|b| b.cost_usd),
+                index: 2,
+            },
+            Kpi {
+                name: "Tokens",
+                value: compact(t.total_tokens),
+                detail: Some(format!(
+                    "{} in · {} out",
+                    compact(t.prompt_tokens),
+                    compact(t.completion_tokens)
+                )),
+                values: series(&|b| sum(b.prompt_tokens, b.completion_tokens)),
+                index: 1,
+            },
+            Kpi {
+                name: "Runs",
+                value: number(t.runs),
+                detail: Some(format!("{} failed", number(t.failed_runs))),
+                values: series(&|b| b.runs),
+                index: 3,
+            },
+            Kpi {
+                name: "Conversations",
+                value: number(t.conversations),
+                detail: Some(format!("{} messages", number(t.messages))),
+                values: Vec::new(),
+                index: 4,
             },
         ]
     }

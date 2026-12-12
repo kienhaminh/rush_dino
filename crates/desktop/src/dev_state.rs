@@ -239,6 +239,23 @@ mod tests {
     use super::*;
 
     #[test]
+    fn settings_pages_saved_under_old_names_open_where_they_moved() {
+        for (saved, page) in [
+            ("providers", SettingsSectionKind::Models),
+            ("metrics", SettingsSectionKind::Usage),
+            ("general", SettingsSectionKind::Server),
+            ("security", SettingsSectionKind::Server),
+            ("devices", SettingsSectionKind::Server),
+            ("connectors", SettingsSectionKind::Connectors),
+            ("app", SettingsSectionKind::App),
+        ] {
+            let parsed: SettingsSectionKind =
+                serde_json::from_str(&format!("\"{saved}\"")).expect(saved);
+            assert_eq!(parsed, page, "{saved}");
+        }
+    }
+
+    #[test]
     fn round_trip_preserves_fields_and_window_bounds() {
         let dir = std::env::temp_dir().join(format!(
             "rushdino-desktop-dev-state-test-{}",
@@ -248,7 +265,7 @@ mod tests {
 
         let mut initial = DevSessionState {
             active_section: NavSection::Settings,
-            active_settings_section: SettingsSectionKind::Providers,
+            active_settings_section: SettingsSectionKind::Server,
             appearance: AppearancePreference::Dark,
             developer_mode: true,
             active_bot_id: Some("builder".to_owned()),

@@ -179,7 +179,7 @@ fn scenes() -> Vec<Scene> {
         scene(
             "server_connect_from_settings",
             |state| {
-                setup_settings_general(state);
+                setup_settings_server(state);
                 state.show_server_connect = true;
             },
             false,
@@ -748,9 +748,10 @@ fn scenes() -> Vec<Scene> {
             CHANNEL_ACTIVITY_STACK,
         ),
         // Settings.
-        scene("settings_general", setup_settings_general, true),
-        scene("settings_hosted_general", setup_hosted_general, true),
-        scene("settings_hosted_providers", setup_hosted_providers, true),
+        scene("settings_server", setup_settings_server, true),
+        scene("settings_app", setup_settings_app, true),
+        scene("settings_hosted_server", setup_hosted_server, true),
+        scene("settings_hosted_models", setup_hosted_models, true),
         scene("settings_move_data", setup_settings_move_data, false),
         scene(
             "settings_move_data_merge",
@@ -803,65 +804,65 @@ fn scenes() -> Vec<Scene> {
             setup_settings_move_data_failed,
             false,
         ),
-        scene(
-            "settings_general_moved",
-            setup_settings_general_moved,
-            false,
-        ),
+        scene("settings_server_moved", setup_settings_server_moved, false),
         // A staged server update waits behind Install update; rare actions sit in ⋯ menus.
         scene(
-            "settings_general_update_ready",
-            setup_settings_general_update_ready,
+            "settings_server_update_ready",
+            setup_settings_server_update_ready,
             true,
         ),
         click_scene(
-            "settings_general_server_menu",
-            setup_settings_general_update_ready,
-            GENERAL_SERVER_MORE,
+            "settings_server_server_menu",
+            setup_settings_server_update_ready,
+            SERVER_ROW_MORE,
         ),
         click_scene(
-            "settings_general_updates_menu",
-            setup_settings_general_update_ready,
-            GENERAL_UPDATES_MORE,
+            "settings_server_updates_menu",
+            setup_settings_server_update_ready,
+            SERVER_VERSION_MORE,
         ),
         scene(
-            "settings_general_cant_connect",
-            setup_settings_general_cant_connect,
+            "settings_server_cant_connect",
+            setup_settings_server_cant_connect,
             false,
         ),
-        scene("settings_providers", setup_settings_providers, true),
-        // Keys not saved yet show their fields only after Add a key.
+        scene("settings_models", setup_settings_models, true),
+        // A row opens to every quota window of its plan.
         scene(
-            "settings_providers_end",
-            setup_settings_providers_end,
+            "settings_models_expanded",
+            setup_settings_models_expanded,
             false,
         ),
-        click_scene(
-            "settings_providers_add_key",
-            setup_settings_providers_end,
-            PROVIDERS_ADD_KEY,
-        ),
+        // OpenRouter's + opens sign-in and the key's field under Add.
         scene(
-            "settings_hosted_providers_signed_in",
-            setup_hosted_providers_signed_in,
+            "settings_models_add_openrouter",
+            setup_settings_models_add_openrouter,
+            false,
+        ),
+        // A saved model key is an account; Replace key opens its field under the list.
+        scene("settings_models_keys", setup_settings_models_keys, false),
+        scene(
+            "settings_hosted_models_signed_in",
+            setup_hosted_models_signed_in,
             false,
         ),
         scene(
-            "settings_providers_server_sign_in",
-            setup_settings_providers_server_sign_in,
-            false,
-        ),
-        scene(
-            "settings_general_devmode",
-            setup_settings_general_devmode,
+            "settings_server_devmode",
+            setup_settings_server_devmode,
             true,
         ),
         scene(
-            "settings_general_devmode_end",
-            setup_settings_general_devmode_end,
+            "settings_server_devmode_end",
+            setup_settings_server_devmode_end,
             true,
         ),
         scene("settings_connectors", setup_settings_connectors, true),
+        // Tools that take a key: one saved, one being added.
+        scene(
+            "settings_connectors_tool_keys",
+            setup_settings_connectors_tool_keys,
+            false,
+        ),
         scene(
             "settings_connectors_remove_gmail",
             setup_settings_connectors_remove_gmail,
@@ -909,50 +910,54 @@ fn scenes() -> Vec<Scene> {
             setup_settings_connectors_error,
             false,
         ),
-        scene("settings_devices", setup_settings_devices, true),
-        scene("settings_devices_code", setup_settings_devices_code, false),
-        scene("settings_metrics", setup_metrics, true),
-        scene("settings_metrics_sparse", setup_metrics_sparse, false),
-        scene("settings_metrics_empty", setup_metrics_empty, false),
-        scene("settings_metrics_error", setup_metrics_error, false),
+        scene("settings_server_computers", setup_settings_computers, true),
         scene(
-            "settings_metrics_refresh_error",
+            "settings_server_computers_code",
+            setup_settings_computers_code,
+            false,
+        ),
+        scene("settings_usage", setup_metrics, true),
+        scene("settings_usage_sparse", setup_metrics_sparse, false),
+        scene("settings_usage_empty", setup_metrics_empty, false),
+        scene("settings_usage_error", setup_metrics_error, false),
+        scene(
+            "settings_usage_refresh_error",
             setup_metrics_refresh_error,
             false,
         ),
         steps_scene(
-            "settings_metrics_keyboard_24h",
+            "settings_usage_keyboard_24h",
             setup_metrics,
             Some(METRICS_RANGE_7D),
             &[],
             Some("left"),
         ),
-        scene("settings_metrics_tools", setup_metrics_tools, true),
+        scene("settings_usage_tools", setup_metrics_tools, true),
         scene(
-            "settings_metrics_tools_filtered_error",
+            "settings_usage_tools_filtered_error",
             setup_metrics_tools_error,
             false,
         ),
-        scene("settings_metrics_cache", setup_metrics_cache, true),
-        scene("settings_metrics_breakdown", setup_metrics_breakdown, true),
+        scene("settings_usage_cache", setup_metrics_cache, true),
+        scene("settings_usage_breakdown", setup_metrics_breakdown, true),
         scene(
-            "settings_metrics_breakdown_empty",
+            "settings_usage_breakdown_empty",
             setup_metrics_breakdown_empty,
             false,
         ),
-        scene("settings_metrics_compare", setup_metrics_compare, true),
+        scene("settings_usage_compare", setup_metrics_compare, true),
         scene(
-            "settings_metrics_compare_prompt",
+            "settings_usage_compare_prompt",
             setup_metrics_compare_prompt,
             false,
         ),
         scene(
-            "settings_metrics_bottlenecks",
+            "settings_usage_bottlenecks",
             setup_metrics_bottlenecks,
             true,
         ),
         steps_scene(
-            "settings_metrics_tabs_keyboard",
+            "settings_usage_tabs_keyboard",
             setup_metrics_bottlenecks,
             Some(|_, _| (493.0, 92.0)),
             &[],
@@ -961,30 +966,30 @@ fn scenes() -> Vec<Scene> {
         Scene {
             final_hover: Some(|_, _| (1095.0, 177.0)),
             ..scene(
-                "settings_metrics_bottlenecks_trace_tooltip",
+                "settings_usage_bottlenecks_trace_tooltip",
                 setup_metrics_bottlenecks,
                 false,
             )
         },
         click_scene(
-            "settings_metrics_bottlenecks_trace",
+            "settings_usage_bottlenecks_trace",
             setup_metrics_bottlenecks,
             |_, _| (1095.0, 177.0),
         ),
         scene(
-            "settings_metrics_bottlenecks_empty",
+            "settings_usage_bottlenecks_empty",
             |state| {
                 metrics_tab(state, "Bottlenecks", json!({ "bottlenecks": {} }));
             },
             false,
         ),
         scene(
-            "settings_metrics_bottlenecks_error",
+            "settings_usage_bottlenecks_error",
             setup_metrics_bottlenecks_error,
             false,
         ),
         scene(
-            "settings_metrics_devmode_off",
+            "settings_usage_devmode_off",
             setup_metrics_devmode_off,
             false,
         ),
@@ -2333,32 +2338,37 @@ fn setup_spaces_empty_folder(state: &mut AppState) {
     state.spaces.presence.clear();
 }
 
-fn setup_settings_general(state: &mut AppState) {
+fn setup_settings_server(state: &mut AppState) {
     state.active_section = NavSection::Settings;
-    state.active_settings_section = SettingsSectionKind::General;
+    state.active_settings_section = SettingsSectionKind::Server;
 }
 
-fn setup_hosted_general(state: &mut AppState) {
-    setup_settings_devices(state);
-    state.active_settings_section = SettingsSectionKind::General;
+fn setup_settings_app(state: &mut AppState) {
+    state.active_section = NavSection::Settings;
+    state.active_settings_section = SettingsSectionKind::App;
+}
+
+fn setup_hosted_server(state: &mut AppState) {
+    setup_settings_computers(state);
+    state.active_settings_section = SettingsSectionKind::Server;
     state.saved_servers = SavedServers::default();
     state.local_data_folder = Some(PathBuf::from("/Users/operator/.rushdino"));
     if let Some(health) = state.health.as_mut() {
         health.chat_ready = Some(false);
         health.provider = Some("unavailable".into());
-        health.runtime_unavailable_error = Some("provider error: Connect your ChatGPT or Claude subscription in Settings → Providers to enable chat on this server.".into());
+        health.runtime_unavailable_error = Some("provider error: Connect your ChatGPT or Claude subscription in Settings → Models to enable chat on this server.".into());
         state.server_status = ServerStatus::Ready(health.clone());
     }
 }
 
-fn setup_hosted_providers(state: &mut AppState) {
-    setup_hosted_general(state);
+fn setup_hosted_models(state: &mut AppState) {
+    setup_hosted_server(state);
     state.subscriptions.clear();
-    state.active_settings_section = SettingsSectionKind::Providers;
+    state.active_settings_section = SettingsSectionKind::Models;
 }
 
 fn move_servers(state: &mut AppState) -> Vec<TransferServer> {
-    setup_settings_general(state);
+    setup_settings_server(state);
     state.local_binary_available = true;
     state.saved_servers = SavedServers {
         local_home_id: None,
@@ -2533,7 +2543,7 @@ fn setup_settings_move_data_merge_done(state: &mut AppState) {
     );
 }
 
-fn setup_settings_general_moved(state: &mut AppState) {
+fn setup_settings_server_moved(state: &mut AppState) {
     move_servers(state);
     state.hand_over = Some(HandOver {
         state: HandOverState::Moved,
@@ -2617,9 +2627,9 @@ fn cli_providers_fixture() -> Vec<CliProviderStatus> {
     ]
 }
 
-fn setup_settings_providers(state: &mut AppState) {
+fn setup_settings_models(state: &mut AppState) {
     state.active_section = NavSection::Settings;
-    state.active_settings_section = SettingsSectionKind::Providers;
+    state.active_settings_section = SettingsSectionKind::Models;
     state.subscriptions.push(SubscriptionMetrics {
         profile_id: "cli:antigravity".to_owned(),
         profile_name: "Google Antigravity".to_owned(),
@@ -2648,46 +2658,6 @@ fn setup_settings_providers(state: &mut AppState) {
     });
     settings_snapshot::set(Some(SettingsFixture {
         cli_providers: Some(Ok(cli_providers_fixture())),
-        ..Default::default()
-    }));
-}
-
-/// Settings › Providers on a server elsewhere: Codex waits for its one-time code, Claude Code is
-/// not installed there yet.
-fn setup_settings_providers_server_sign_in(state: &mut AppState) {
-    setup_settings_providers(state);
-    state.active_server = Some(ActiveServerInfo {
-        profile_id: Some("remote-1".to_owned()),
-        name: "Railway Studio".to_owned(),
-        kind: ServerKind::Remote,
-        api_url: Some("https://rushdino-cloud.tailnet.ts.net".to_owned()),
-        from_env: false,
-    });
-    let mut clis = cli_providers_fixture();
-    for cli in &mut clis {
-        match cli.id.as_str() {
-            "codex" => {
-                cli.auth_state = "needs_login".to_owned();
-                cli.models.clear();
-            }
-            "claude" => {
-                cli.auth_state = "not_installed".to_owned();
-                cli.installed = false;
-                cli.path = None;
-            }
-            _ => {}
-        }
-    }
-    settings_snapshot::set(Some(SettingsFixture {
-        cli_providers: Some(Ok(clis)),
-        cli_setup: Some((
-            serde_json::json!({
-                "id": "s1", "cli": "codex", "kind": "sign_in", "state": "waiting",
-                "url": "https://auth.openai.com/codex/device", "code": "WXYZ-12345",
-                "asksForCode": false
-            }),
-            "OpenAI Codex".to_owned(),
-        )),
         ..Default::default()
     }));
 }
@@ -3221,7 +3191,7 @@ fn update_status_fixture() -> rushdino_desktop::models::UpdateStatusSnapshot {
     .unwrap()
 }
 
-fn setup_settings_general_update_ready(state: &mut AppState) {
+fn setup_settings_server_update_ready(state: &mut AppState) {
     // Two servers, so the Connection menu offers Move data.
     move_servers(state);
     state.hand_over = None;
@@ -3231,33 +3201,60 @@ fn setup_settings_general_update_ready(state: &mut AppState) {
     }));
 }
 
-fn setup_settings_general_cant_connect(state: &mut AppState) {
-    setup_settings_general(state);
+fn setup_settings_server_cant_connect(state: &mut AppState) {
+    setup_settings_server(state);
     state.server_status = ServerStatus::Error("connection refused".to_owned());
 }
 
-// The Connection row's ⋯ and the Server version row's: 24 px buttons 16 px inside the right
-// edge of the 640 px page column.
-const GENERAL_SERVER_MORE: ClickAt = |w, _| (336.0 + (w - 336.0 + 640.0) / 2.0 - 28.0, 132.0);
-const GENERAL_UPDATES_MORE: ClickAt = |w, _| (336.0 + (w - 336.0 + 640.0) / 2.0 - 28.0, 189.0);
-// "Add a key", the API keys group's last row, with the page scrolled to its end.
-const PROVIDERS_ADD_KEY: ClickAt = |w, h| (336.0 + (w - 336.0 - 640.0) / 2.0 + 60.0, h - 45.0);
-
-/// Settings › Providers scrolled to its end: the API keys group, one key saved.
-fn setup_settings_providers_end(state: &mut AppState) {
-    setup_settings_providers(state);
+// The server row's ⋯ and the Version row's: 24 px buttons 16 px inside the right edge of the
+// 640 px page column.
+const SERVER_ROW_MORE: ClickAt = |w, _| (336.0 + (w - 336.0 + 640.0) / 2.0 - 28.0, 106.0);
+const SERVER_VERSION_MORE: ClickAt = |w, _| (336.0 + (w - 336.0 + 640.0) / 2.0 - 28.0, 163.0);
+/// Settings › Models with Claude's row opened to its session and weekly windows.
+fn setup_settings_models_expanded(state: &mut AppState) {
+    setup_settings_models(state);
     state.hand_over = None;
     settings_snapshot::set(Some(SettingsFixture {
         cli_providers: Some(Ok(cli_providers_fixture())),
-        credentials: Some(json!({ "tinyfish_api_key": "***" })),
-        scroll_to_bottom: true,
+        expanded_accounts: vec!["claude-max".to_owned()],
         ..Default::default()
     }));
 }
 
-/// Settings › Providers on a server elsewhere, signed in to ChatGPT; Claude lost its sign-in.
-fn setup_hosted_providers_signed_in(state: &mut AppState) {
-    setup_hosted_providers(state);
+/// Settings › Models with OpenRouter's + chosen: sign in, or paste a key.
+fn setup_settings_models_add_openrouter(state: &mut AppState) {
+    setup_settings_models(state);
+    state.hand_over = None;
+    settings_snapshot::set(Some(SettingsFixture {
+        cli_providers: Some(Ok(cli_providers_fixture())),
+        connector_panel: Some(ConnectorPanel::Key("openrouter_api_key")),
+        ..Default::default()
+    }));
+}
+
+/// Settings › Models with an OpenRouter key saved, its field open to replace it.
+fn setup_settings_models_keys(state: &mut AppState) {
+    setup_settings_models(state);
+    state.hand_over = None;
+    settings_snapshot::set(Some(SettingsFixture {
+        cli_providers: Some(Ok(cli_providers_fixture())),
+        profiles: Some(vec![ProviderProfileSummary {
+            id: "openrouter-key".to_owned(),
+            name: "OpenRouter".to_owned(),
+            provider_kind: "openrouter".to_owned(),
+            auth_method: Some("apikey".to_owned()),
+            base_url: None,
+            default_model: String::new(),
+        }]),
+        credentials: Some(json!({ "profiles": { "openrouter-key": { "api_key": "***" } } })),
+        connector_panel: Some(ConnectorPanel::Key("openrouter_api_key")),
+        ..Default::default()
+    }));
+}
+
+/// Settings › Models on a server elsewhere, signed in to ChatGPT; Claude lost its sign-in.
+fn setup_hosted_models_signed_in(state: &mut AppState) {
+    setup_hosted_models(state);
     for (provider, name, status) in [
         ("openai", "ChatGPT", "available"),
         ("anthropic", "Claude", "disconnected"),
@@ -3281,8 +3278,8 @@ fn setup_hosted_providers_signed_in(state: &mut AppState) {
     }
 }
 
-fn setup_settings_general_devmode(state: &mut AppState) {
-    setup_settings_general(state);
+fn setup_settings_server_devmode(state: &mut AppState) {
+    setup_settings_server(state);
     state.developer_mode = true;
     settings_snapshot::set(Some(SettingsFixture {
         config: Some(settings_config_fixture()),
@@ -3292,8 +3289,8 @@ fn setup_settings_general_devmode(state: &mut AppState) {
     }));
 }
 
-fn setup_settings_general_devmode_end(state: &mut AppState) {
-    setup_settings_general(state);
+fn setup_settings_server_devmode_end(state: &mut AppState) {
+    setup_settings_server(state);
     state.developer_mode = true;
     settings_snapshot::set(Some(SettingsFixture {
         config: Some(settings_config_fixture()),
@@ -3304,11 +3301,11 @@ fn setup_settings_general_devmode_end(state: &mut AppState) {
     }));
 }
 
-/// Settings › Devices on a remote server: a pairing code waiting, this desktop, another one,
+/// Settings › Server on a remote server: a pairing code waiting, this desktop, another one,
 /// a revoked one and an address shut out for failed signatures.
-fn setup_settings_devices(state: &mut AppState) {
+fn setup_settings_computers(state: &mut AppState) {
     state.active_section = NavSection::Settings;
-    state.active_settings_section = SettingsSectionKind::Devices;
+    state.active_settings_section = SettingsSectionKind::Server;
     state.active_server = Some(ActiveServerInfo {
         profile_id: Some("remote-1".to_owned()),
         name: "Railway Studio".to_owned(),
@@ -3333,8 +3330,8 @@ fn setup_settings_devices(state: &mut AppState) {
     }));
 }
 
-fn setup_settings_devices_code(state: &mut AppState) {
-    setup_settings_devices(state);
+fn setup_settings_computers_code(state: &mut AppState) {
+    setup_settings_computers(state);
     settings_snapshot::set(Some(SettingsFixture {
         devices: Some(serde_json::json!({ "devices": [] })),
         connect_code: Some("rdc1-eyJ1IjoiaHR0cHM6Ly9ydXNoZGluby1jbG91ZC50YWlsbmV0LnRzLm5ldCIsInQiOiJrM2o0aDVnNmY3ZDhzOWEwcTF3MmUzcjR0NSJ9".to_owned()),
@@ -3345,7 +3342,7 @@ fn setup_settings_devices_code(state: &mut AppState) {
 /// Settings › Connectors: Gmail signed in for Main and Writer, Drive waiting for a sign-in, a
 /// hand-written server open to every bot and one that failed.
 fn setup_settings_connectors(state: &mut AppState) {
-    setup_settings_general(state);
+    setup_settings_server(state);
     state.active_settings_section = SettingsSectionKind::Connectors;
     settings_snapshot::set(Some(SettingsFixture {
         config: Some(settings_config_fixture()),
@@ -3355,10 +3352,24 @@ fn setup_settings_connectors(state: &mut AppState) {
     }));
 }
 
+/// Settings › Connectors with the web search key saved and image generation's field open.
+fn setup_settings_connectors_tool_keys(state: &mut AppState) {
+    setup_settings_server(state);
+    state.active_settings_section = SettingsSectionKind::Connectors;
+    settings_snapshot::set(Some(SettingsFixture {
+        config: Some(settings_config_fixture()),
+        connectors: Some(Ok(connectors_fixture())),
+        connector_presets: Some(connector_presets_fixture()),
+        credentials: Some(json!({ "tinyfish_api_key": "***" })),
+        connector_panel: Some(ConnectorPanel::Key("gemini_api_key")),
+        ..Default::default()
+    }));
+}
+
 /// No connector yet: Gmail, Google Drive, GitHub, Railway, Vercel, Supabase and any other server
 /// offered, each with a +.
 fn setup_settings_connectors_empty(state: &mut AppState) {
-    setup_settings_general(state);
+    setup_settings_server(state);
     state.active_settings_section = SettingsSectionKind::Connectors;
     settings_snapshot::set(Some(SettingsFixture {
         config: Some(settings_config_fixture()),
@@ -3371,7 +3382,7 @@ fn setup_settings_connectors_empty(state: &mut AppState) {
 /// A dozen connectors, Railway and Supabase (read only) among them: the lists stay two columns of
 /// one-line rows, and a search field shows.
 fn setup_settings_connectors_many(state: &mut AppState) {
-    setup_settings_general(state);
+    setup_settings_server(state);
     state.active_settings_section = SettingsSectionKind::Connectors;
     let mut list = connectors_fixture();
     let more = json!([
@@ -3402,7 +3413,7 @@ fn setup_settings_connectors_many(state: &mut AppState) {
 
 /// Remove on Gmail's menu: the confirmation under Your connectors.
 fn setup_settings_connectors_remove_gmail(state: &mut AppState) {
-    setup_settings_general(state);
+    setup_settings_server(state);
     state.active_settings_section = SettingsSectionKind::Connectors;
     settings_snapshot::set(Some(SettingsFixture {
         config: Some(settings_config_fixture()),
@@ -3415,7 +3426,7 @@ fn setup_settings_connectors_remove_gmail(state: &mut AppState) {
 
 /// The + on Gmail: full access or read only.
 fn setup_settings_connectors_add_gmail(state: &mut AppState) {
-    setup_settings_general(state);
+    setup_settings_server(state);
     state.active_settings_section = SettingsSectionKind::Connectors;
     settings_snapshot::set(Some(SettingsFixture {
         config: Some(settings_config_fixture()),
@@ -3428,7 +3439,7 @@ fn setup_settings_connectors_add_gmail(state: &mut AppState) {
 
 /// The + on GitHub: full access or read only.
 fn setup_settings_connectors_add_github(state: &mut AppState) {
-    setup_settings_general(state);
+    setup_settings_server(state);
     state.active_settings_section = SettingsSectionKind::Connectors;
     settings_snapshot::set(Some(SettingsFixture {
         config: Some(settings_config_fixture()),
@@ -3441,7 +3452,7 @@ fn setup_settings_connectors_add_github(state: &mut AppState) {
 
 /// GitHub just added: its OAuth app is asked for, with GitHub's own help and setup link.
 fn setup_settings_connectors_github_client(state: &mut AppState) {
-    setup_settings_general(state);
+    setup_settings_server(state);
     state.active_settings_section = SettingsSectionKind::Connectors;
     settings_snapshot::set(Some(SettingsFixture {
         config: Some(settings_config_fixture()),
@@ -3458,7 +3469,7 @@ fn setup_settings_connectors_github_client(state: &mut AppState) {
 
 /// The + on Supabase: full access or read only.
 fn setup_settings_connectors_add_supabase(state: &mut AppState) {
-    setup_settings_general(state);
+    setup_settings_server(state);
     state.active_settings_section = SettingsSectionKind::Connectors;
     settings_snapshot::set(Some(SettingsFixture {
         config: Some(settings_config_fixture()),
@@ -3470,7 +3481,7 @@ fn setup_settings_connectors_add_supabase(state: &mut AppState) {
 }
 
 fn setup_settings_connectors_error(state: &mut AppState) {
-    setup_settings_general(state);
+    setup_settings_server(state);
     state.active_settings_section = SettingsSectionKind::Connectors;
     settings_snapshot::set(Some(SettingsFixture {
         config: Some(settings_config_fixture()),
@@ -3540,7 +3551,7 @@ fn metrics_fixture() -> serde_json::Value {
 
 fn setup_metrics_with(state: &mut AppState, fixture: serde_json::Value) {
     state.active_section = NavSection::Settings;
-    state.active_settings_section = SettingsSectionKind::Metrics;
+    state.active_settings_section = SettingsSectionKind::Usage;
     metrics_snapshot::set(Some(fixture));
 }
 
@@ -4288,7 +4299,7 @@ fn apply_base_fixture(state: &mut AppState) {
     state.direct_bot_messages.clear();
     state.feed_error = None;
     state.last_error = None;
-    state.active_settings_section = SettingsSectionKind::General;
+    state.active_settings_section = SettingsSectionKind::Models;
     let health = HealthResponse {
         status: "ok".to_owned(),
         version: Some("0.1.3".to_owned()),

@@ -302,15 +302,41 @@ pub fn row_detail(connector: &Connector, signing_in: bool) -> String {
     connector_detail(connector, signing_in).unwrap_or_else(|| connector.state.label().to_owned())
 }
 
-/// The panel under Available: what its chosen row offers. Your connectors get a panel only
-/// while a removal waits to be confirmed or an OAuth client is asked for.
+/// The panel under a list: what its chosen row offers. Your connectors get a panel only while
+/// a removal waits to be confirmed, an OAuth client is asked for or a key is replaced.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Panel {
     /// The ways to add the package of this name.
     Package(String),
     /// The form that adds a server by its address.
     Custom,
+    /// The field for the API key saved under this credentials field (on Models too).
+    Key(&'static str),
 }
+
+/// Tools that take an API key rather than a sign-in, named by what they let bots do: the
+/// credentials field, the row's title, the service that issues the key, and the line that
+/// says what the key is for.
+pub const TOOL_KEYS: [(&str, &str, &str, &str); 3] = [
+    (
+        "tinyfish_api_key",
+        "Web search",
+        "TinyFish",
+        "Paste a TinyFish API key. Bots use it to search and read the web.",
+    ),
+    (
+        "gemini_api_key",
+        "Image generation",
+        "Gemini",
+        "Paste a Gemini API key. Bots use it to make and edit images.",
+    ),
+    (
+        "typesafe_api_key",
+        "Memory review",
+        "TypeSafe",
+        "Paste a TypeSafe API key. Dreaming uses it to review what bots remember.",
+    ),
+];
 
 /// [`display_name`] in sentence case, so a server named `github` in `config.toml` shows as
 /// Github.
@@ -807,7 +833,7 @@ impl SettingsView {
 }
 
 /// An added or offered connector's logo in the list.
-const ROW_LOGO: f32 = 32.0;
+pub(super) const ROW_LOGO: f32 = 32.0;
 /// Fits the name and one line under it, so every row is the same height.
 const ROW_HEIGHT: f32 = 56.0;
 /// A row's side padding. The lists sit this far outside the page column, so logos line up
@@ -837,7 +863,9 @@ pub fn render_connectors_section(
         .trim()
         .to_owned();
     let rows = match view.connectors.list.as_ref() {
-        Some(Ok(list)) => list.len() + offers(list, &packages(&view.connectors.presets)).len(),
+        Some(Ok(list)) => {
+            list.len() + offers(list, &packages(&view.connectors.presets)).len() + TOOL_KEYS.len()
+        }
         _ => 0,
     };
     let mut title_line = h_flex()
@@ -867,6 +895,9 @@ pub fn render_connectors_section(
     );
     let mut root = v_flex().w_full().gap_6().child(header);
     if let Some((message, is_error)) = view.connectors.feedback.as_ref() {
+        root = root.child(inline_feedback(message, *is_error, rush));
+    }
+    if let Some((message, is_error)) = view.credentials_feedback.as_ref() {
         root = root.child(inline_feedback(message, *is_error, rush));
     }
     root.children(render_lists(view, &query, rush, cx))
@@ -919,18 +950,30 @@ fn render_lists(
     let packages = packages(&state.presets);
     let mut sections: Vec<AnyElement> = Vec::new();
 
-    let added: Vec<AnyElement> = list
+    let mut added: Vec<AnyElement> = list
         .iter()
         .enumerate()
         .filter(|(_, c)| matches_search(query, &[&shown_name(c, &state.presets), &c.name]))
         .map(|(idx, connector)| connector_row(view, idx, connector, rush, cx))
         .collect();
+    let tool_keys: Vec<_> = TOOL_KEYS
+        .into_iter()
+        .enumerate()
+        .filter(|(_, (_, title, service, _))| matches_search(query, &[title, service]))
+        .map(|(idx, tool)| (idx, tool, view.key_saved(tool.0)))
+        .collect();
+    for (idx, tool, _) in tool_keys.iter().filter(|(_, _, saved)| *saved) {
+        added.push(saved_tool_row(view, *idx, *tool, rush, cx));
+    }
     if !added.is_empty() {
         let panel = render_connector_panel(view, rush, cx);
         sections.push(section("Your connectors", added, panel, rush));
     }
 
     let mut offered: Vec<AnyElement> = Vec::new();
+    for (idx, tool, _) in tool_keys.iter().filter(|(_, _, saved)| !*saved) {
+        offered.push(tool_offer_row(view, *idx, *tool, rush, cx));
+    }
     for (idx, offer) in offers(list, &packages).into_iter().enumerate() {
         match offer {
             Offer::Package(name) => {
@@ -949,7 +992,8 @@ fn render_lists(
         }
     }
     if !offered.is_empty() {
-        let panel = matches!(state.panel, Some(Panel::Package(_) | Panel::Custom))
+        let unsaved_key = matches!(state.panel, Some(Panel::Key(field)) if !view.key_saved(field));
+        let panel = (matches!(state.panel, Some(Panel::Package(_) | Panel::Custom)) || unsaved_key)
             .then(|| render_panel(view, rush, cx))
             .flatten();
         sections.push(section("Available", offered, panel, rush));
@@ -962,7 +1006,7 @@ fn render_lists(
 }
 
 /// A titled two-column list, and the panel of its chosen row under it.
-fn section(
+pub(super) fn section(
     title: &str,
     rows: Vec<AnyElement>,
     panel: Option<AnyElement>,
@@ -1144,6 +1188,157 @@ fn custom_row(view: &SettingsView, rush: &RushTheme, cx: &mut Context<SettingsVi
     .render(Some(Panel::Custom), rush, cx)
 }
 
+/// A tool whose key is saved: its state, and a ⋯ menu to replace or remove the key.
+fn saved_tool_row(
+    view: &SettingsView,
+    idx: usize,
+    (field, title, service, _): (&'static str, &'static str, &'static str, &'static str),
+    rush: &RushTheme,
+    cx: &mut Context<SettingsView>,
+) -> AnyElement {
+    let view_entity = cx.entity();
+    let busy = view.saving_credentials;
+    let danger = rush.danger;
+    let more = action_icon(
+        ("tool-key-more", idx),
+        KitIcon::Ellipsis,
+        format!("More for {title}"),
+    )
+    .disabled(busy)
+    .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+        let entity = view_entity.clone();
+        let menu = menu
+            .min_w(px(160.0))
+            .item(PopupMenuItem::new("Replace key").on_click(move |_, _, cx| {
+                entity.update(cx, |this, cx| {
+                    this.connectors.confirm_remove = None;
+                    this.connectors.panel = Some(Panel::Key(field));
+                    cx.notify();
+                });
+            }));
+        let entity = view_entity.clone();
+        menu.item(
+            PopupMenuItem::element(move |_, _| div().text_color(danger).child("Remove key"))
+                .on_click(move |_, window, cx| {
+                    entity.update(cx, |this, cx| {
+                        this.save_credential_field(field, true, Some(window), cx);
+                    });
+                }),
+        )
+    });
+    RowView {
+        id: ("tool-key-row", idx).into(),
+        logo: package_logo(field, ROW_LOGO, rush, cx),
+        tone: Some(DotTone::Ok),
+        detail: format!("{service} · key saved"),
+        title: title.to_owned(),
+        actions: vec![more.into_any_element()],
+        selected: view.connectors.panel == Some(Panel::Key(field)),
+    }
+    .render(None, rush, cx)
+}
+
+/// A tool that waits for its key: + (or the row) opens the field under the list.
+fn tool_offer_row(
+    view: &SettingsView,
+    idx: usize,
+    (field, title, service, _): (&'static str, &'static str, &'static str, &'static str),
+    rush: &RushTheme,
+    cx: &mut Context<SettingsView>,
+) -> AnyElement {
+    let add = action_icon(("tool-key-add", idx), KitIcon::Plus, format!("Add {title}")).on_click(
+        cx.listener(move |this, _, _, cx| {
+            this.connectors.toggle(Panel::Key(field));
+            cx.notify();
+        }),
+    );
+    RowView {
+        id: ("tool-key-offer", idx).into(),
+        logo: package_logo(field, ROW_LOGO, rush, cx),
+        tone: None,
+        detail: format!("{service} · needs an API key"),
+        title: title.to_owned(),
+        actions: vec![add.into_any_element()],
+        selected: view.connectors.panel == Some(Panel::Key(field)),
+    }
+    .render(Some(Panel::Key(field)), rush, cx)
+}
+
+/// What a key is for, said once above its field.
+fn key_caption(field: &str, replacing: bool) -> &'static str {
+    if replacing {
+        return "Paste the new key. It replaces the saved one.";
+    }
+    match field {
+        "openrouter_api_key" => "Or paste an OpenRouter API key.",
+        "vercel_api_key" => "Paste a Vercel AI Gateway API key. Its models join the model list.",
+        other => TOOL_KEYS
+            .iter()
+            .find(|tool| tool.0 == other)
+            .map_or("Paste the API key.", |tool| tool.3),
+    }
+}
+
+/// The field for one API key, with Cancel and Save: under Available to add a key, under Your
+/// connectors (or Your accounts) to replace one. Save shows once something is typed.
+pub(super) fn key_form(
+    view: &SettingsView,
+    field: &'static str,
+    rush: &RushTheme,
+    cx: &mut Context<SettingsView>,
+) -> AnyElement {
+    let Some(input) = view.credential_inputs.get(field) else {
+        return div().into_any_element();
+    };
+    let typed = !input.read(cx).value().trim().is_empty();
+    let server_ready = view.app_state.read(cx).server_status.is_ready();
+    v_flex()
+        .w_full()
+        .py_2p5()
+        .gap_2()
+        .child(
+            div()
+                .text_size(TYPE_MICRO)
+                .line_height(px(16.0))
+                .text_color(rush.text_subtle)
+                .child(key_caption(field, view.key_saved(field))),
+        )
+        .child(
+            h_flex()
+                .w_full()
+                .items_center()
+                .gap_2()
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(field_control_sm(Input::new(input)).mask_toggle()),
+                )
+                .child(
+                    ghost_button(gpui::SharedString::from(format!("key-cancel-{field}")))
+                        .label("Cancel")
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.connectors.panel = None;
+                            this.pending_clear_credential_inputs.push(field.to_owned());
+                            cx.notify();
+                        })),
+                )
+                .child(
+                    soft_button(
+                        gpui::SharedString::from(format!("key-save-{field}")),
+                        cx,
+                        rush,
+                    )
+                    .label("Save")
+                    .disabled(!typed || view.saving_credentials || !server_ready)
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.save_credential_field(field, false, Some(window), cx);
+                    })),
+                ),
+        )
+        .into_any_element()
+}
+
 /// The logo of the service a connector was made from, else the first letter of its name.
 fn connector_mark(
     connector: &Connector,
@@ -1197,19 +1392,19 @@ fn state_dot(tone: DotTone, rush: &RushTheme) -> AnyElement {
 /// One row of a list: the logo, the name with one line under it (an added connector's state,
 /// else what it does), and actions at the end. Choosing an Available row opens its panel
 /// under the list; an added connector's row is only its actions.
-struct RowView {
-    id: ElementId,
-    logo: AnyElement,
-    title: String,
+pub(super) struct RowView {
+    pub id: ElementId,
+    pub logo: AnyElement,
+    pub title: String,
     /// The dot before the line, for an added connector.
-    tone: Option<DotTone>,
-    detail: String,
-    actions: Vec<AnyElement>,
-    selected: bool,
+    pub tone: Option<DotTone>,
+    pub detail: String,
+    pub actions: Vec<AnyElement>,
+    pub selected: bool,
 }
 
 impl RowView {
-    fn render(
+    pub(super) fn render(
         self,
         panel: Option<Panel>,
         rush: &RushTheme,
@@ -1305,13 +1500,14 @@ fn render_panel(
             render_package(view, &package, rush, cx)
         }
         Panel::Custom => vec![render_custom_form(view, rush, cx)],
+        Panel::Key(field) => vec![key_form(view, field, rush, cx)],
     };
     Some(panel_box(parts, rush))
 }
 
 /// The panel under a list: an `item` fill as wide as the rows, with their inset, so its text
 /// lines up with the rows' logos. Parts are split by a hairline.
-fn panel_box(parts: Vec<AnyElement>, rush: &RushTheme) -> AnyElement {
+pub(super) fn panel_box(parts: Vec<AnyElement>, rush: &RushTheme) -> AnyElement {
     let mut panel = v_flex()
         .mx(px(-ROW_INSET))
         .px(px(ROW_INSET + 1.0))
@@ -1327,7 +1523,7 @@ fn panel_box(parts: Vec<AnyElement>, rush: &RushTheme) -> AnyElement {
 }
 
 /// One line of a panel: a title, a line under it, and controls at the end.
-fn panel_line(
+pub(super) fn panel_line(
     title: String,
     detail: Option<String>,
     trailing: Vec<AnyElement>,
@@ -1426,6 +1622,12 @@ fn render_connector_panel(
         .is_some_and(|form| list.iter().any(|c| c.name == form.connector))
     {
         parts.push(render_client_form(view, rush, cx));
+    }
+    if let Some(Panel::Key(field)) = state.panel
+        && TOOL_KEYS.iter().any(|tool| tool.0 == field)
+        && view.key_saved(field)
+    {
+        parts.push(key_form(view, field, rush, cx));
     }
     (!parts.is_empty()).then(|| panel_box(parts, rush))
 }

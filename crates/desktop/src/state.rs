@@ -29,15 +29,21 @@ pub use moves::{OpenedServer, TransferEndpoint, TransferServer};
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SettingsSectionKind {
+    /// The accounts and keys the bots think with (once "Providers").
     #[default]
-    #[serde(alias = "security")]
-    General,
-    Providers,
-    /// MCP servers the bots can use, and signing in to them.
+    #[serde(alias = "providers")]
+    Models,
+    /// MCP servers and tool keys the bots can use, and signing in to them.
     Connectors,
-    Metrics,
-    /// Desktops with keys of their own on a remote server.
-    Devices,
+    /// What the bots used: cost, tokens, runs (once "Metrics").
+    #[serde(alias = "metrics")]
+    Usage,
+    /// The server this desktop talks to, its updates, and the computers it lets in (once
+    /// "General" and "Devices").
+    #[serde(alias = "general", alias = "security", alias = "devices")]
+    Server,
+    /// This desktop app: appearance, its version, Developer mode.
+    App,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -636,7 +642,7 @@ impl AppState {
             composer_session: None,
             feed: None,
             active_section: NavSection::Chat,
-            active_settings_section: SettingsSectionKind::General,
+            active_settings_section: SettingsSectionKind::Models,
             appearance: AppearancePreference::System,
             developer_mode: false,
             saved_servers: SavedServers::default(),
@@ -1354,7 +1360,7 @@ impl AppState {
     }
 
     /// The connected server can't chat yet: no subscription or signed-in coding CLI. A fresh
-    /// install starts here, so the chat box gives way to a link to Settings › Providers.
+    /// install starts here, so the chat box gives way to a link to Settings › Models.
     pub fn needs_model_provider(&self) -> bool {
         self.server_status.is_ready()
             && self
@@ -1428,8 +1434,8 @@ impl AppState {
                 self.refresh_spaces(cx);
             }
             NavSection::Settings => {
-                // Providers refreshes usage on entry, after local CLI discovery.
-                if self.active_settings_section != SettingsSectionKind::Providers {
+                // Models refreshes usage on entry, after local CLI discovery.
+                if self.active_settings_section != SettingsSectionKind::Models {
                     self.refresh_usage(cx);
                 }
                 self.refresh_setup_catalog(cx);

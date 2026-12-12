@@ -1,16 +1,17 @@
-//! Settings › Devices, shown while connected to a remote server: the desktops that hold a key
-//! of their own (`GET /api/devices`), pairing codes waiting for approval (`GET
+//! Settings › Server › Computers, shown while connected to a remote server: the desktops that
+//! hold a key of their own (`GET /api/devices`), pairing codes waiting for approval (`GET
 //! /api/pair/requests`), and one-time connect codes for another computer.
 
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, AppContext as _, ClipboardItem, Context, Entity, IntoElement, ParentElement,
-    Styled, Window, div,
+    Anchor, AnyElement, AppContext as _, ClipboardItem, Context, Entity, IntoElement,
+    ParentElement, StatefulInteractiveElement as _, Styled, Window, div, px,
 };
 use gpui_component::{
-    Disableable as _, h_flex,
+    Disableable as _, Icon, h_flex,
     input::{Input, InputEvent, InputState},
+    menu::{DropdownMenu as _, PopupMenuItem},
     v_flex,
 };
 use gpui_kit_assets::IconName as KitIcon;
@@ -20,15 +21,15 @@ use serde_json::{Value, json};
 
 use crate::client::{ApiClient, ServerKind, connect_code::ConnectCode};
 use crate::fonts::MONO_FONT_FAMILY;
-use crate::state::{AppState, NavSection, SettingsSectionKind};
+use crate::state::{AppState, NavSection};
 use crate::theme::{
     RushTheme, TYPE_MICRO, action_icon, destructive_button, field_control_sm, ghost_button,
 };
 
 use super::SettingsView;
 use super::components::{
-    GROUP_GAP, ROW_MIN_HEIGHT, inline_feedback, page_header, settings_group, settings_row,
-    soft_button,
+    DotTone, ROW_MIN_HEIGHT, inline_feedback, settings_add_row, settings_group, settings_row,
+    settings_row_with_leading, soft_button, status_line,
 };
 
 pub const DEVICES_REFRESH: Duration = Duration::from_secs(5);
@@ -179,8 +180,8 @@ impl SettingsView {
         );
     }
 
-    /// Re-reads devices and pairing requests every [`DEVICES_REFRESH`] while Devices is open,
-    /// so a pairing code shows up without a manual refresh.
+    /// Re-reads devices and pairing requests every [`DEVICES_REFRESH`] while Settings is open,
+    /// so a pairing code shows up (and counts on the Server row) without a manual refresh.
     pub(crate) fn start_devices_refresh(&mut self, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             loop {
@@ -189,7 +190,6 @@ impl SettingsView {
                     let state = view.app_state.read(cx);
                     let visible = state.server_status.is_ready()
                         && state.active_section == NavSection::Settings
-                        && state.active_settings_section == SettingsSectionKind::Devices
                         && devices_visible(state);
                     if visible {
                         view.refresh_devices(cx);
@@ -344,7 +344,7 @@ impl SettingsView {
             Method::PATCH,
             format!("/api/devices/{}", ApiClient::path_segment(&id)),
             json!({ "name": name }),
-            "Device renamed.",
+            "Computer renamed.",
         );
     }
 
@@ -355,7 +355,7 @@ impl SettingsView {
             Method::POST,
             format!("/api/devices/{}/revoke", ApiClient::path_segment(&id)),
             json!({}),
-            "Device revoked. Its key stopped working.",
+            "Computer revoked. Its key stopped working.",
         );
     }
 
@@ -375,71 +375,89 @@ impl SettingsView {
     }
 }
 
-pub fn render_devices_section(
+/// Settings › Server's Computers group, on a server elsewhere: codes waiting for an answer
+/// first, then each desktop with a key of its own, then **Add a computer**. Addresses shut out
+/// after failed sign-ins follow in Developer mode. Nothing on a server on this computer.
+pub fn render_computers(
     view: &SettingsView,
     rush: &RushTheme,
     cx: &mut Context<SettingsView>,
-) -> AnyElement {
-    let mut root = v_flex()
-        .w_full()
-        .gap(GROUP_GAP)
-        .child(page_header("Devices", rush));
-
+) -> Vec<AnyElement> {
     if !devices_visible(view.app_state.read(cx)) {
-        return root
-            .child(note(
-                "Connect to a remote server to manage paired devices.",
-                rush,
-            ))
-            .into_any_element();
+        return Vec::new();
     }
-
+    let developer_mode = view.app_state.read(cx).developer_mode;
+    let mut rows = render_requests(view, rush, cx);
+    rows.extend(render_device_list(view, developer_mode, rush, cx));
     if let Some((message, is_error)) = view.devices.feedback.as_ref() {
-        root = root.child(inline_feedback(message, *is_error, rush));
+        rows.push(
+            div()
+                .py_3()
+                .child(inline_feedback(message, *is_error, rush))
+                .into_any_element(),
+        );
     }
-    if !view.devices.requests.is_empty() {
-        root = root.child(render_requests(view, rush, cx));
-    }
-    root = root.child(render_device_list(view, rush, cx));
+    rows.push(render_add_computer(view, rush, cx));
+    let mut groups =
+        vec![settings_group(Some("Computers"), None, None, rows, rush).into_any_element()];
     // Addresses shut out after failed sign-ins are an operator's detail (Developer mode).
-    if view.app_state.read(cx).developer_mode && !view.devices.blocked.is_empty() {
-        root = root.child(render_blocked(&view.devices.blocked, rush));
+    if developer_mode && !view.devices.blocked.is_empty() {
+        groups.push(render_blocked(&view.devices.blocked, rush));
     }
-    root = root.child(render_add_device(view, rush, cx));
-    root.into_any_element()
+    groups
 }
 
 fn note(text: &str, rush: &RushTheme) -> AnyElement {
     div()
-        .py_4()
+        .py_3()
         .text_size(TYPE_MICRO)
         .text_color(rush.text_muted)
         .child(text.to_owned())
         .into_any_element()
 }
 
+/// A computer's mark at the start of its row, where other groups put a logo.
+fn computer_mark(rush: &RushTheme) -> AnyElement {
+    div()
+        .size(px(20.0))
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(
+            Icon::new(KitIcon::Laptop)
+                .size(px(16.0))
+                .text_color(rush.icon),
+        )
+        .into_any_element()
+}
+
+/// A pairing code waiting for an answer: which computer asks, its code and how long it waits.
 fn render_requests(
     view: &SettingsView,
     rush: &RushTheme,
     cx: &mut Context<SettingsView>,
-) -> AnyElement {
+) -> Vec<AnyElement> {
     let busy = view.devices.busy;
-    let rows = view
-        .devices
+    view.devices
         .requests
         .iter()
         .enumerate()
         .map(|(idx, request)| {
             let approve_code = request.code.clone();
             let deny_code = request.code.clone();
-            settings_row(
-                request.device_name.clone(),
-                None,
-                Some(format!(
-                    "Code {} · {} min left",
-                    request.code,
-                    request.expires_in_secs.div_ceil(60)
+            let left = format!("{} min left", request.expires_in_secs.div_ceil(60));
+            settings_row_with_leading(
+                Some(computer_mark(rush)),
+                format!("{} wants to connect", request.device_name),
+                Some(status_line(
+                    DotTone::Live,
+                    format!("Code {}", request.code),
+                    Some(&left),
+                    false,
+                    rush,
                 )),
+                None,
                 [
                     ghost_button(("pair-deny", idx))
                         .label("Deny")
@@ -450,6 +468,7 @@ fn render_requests(
                         .into_any_element(),
                     soft_button(("pair-approve", idx), cx, rush)
                         .label("Approve")
+                        .tooltip("Approve only a code you also see on the computer you are adding.")
                         .disabled(busy)
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.answer_pairing(approve_code.clone(), true, cx);
@@ -459,26 +478,20 @@ fn render_requests(
                 rush,
             )
             .into_any_element()
-        });
-    settings_group(
-        Some("Waiting for approval"),
-        None,
-        Some("Approve only a code you see on the computer you are adding."),
-        rows.collect::<Vec<_>>(),
-        rush,
-    )
-    .into_any_element()
+        })
+        .collect()
 }
 
 fn render_device_list(
     view: &SettingsView,
+    developer_mode: bool,
     rush: &RushTheme,
     cx: &mut Context<SettingsView>,
-) -> AnyElement {
+) -> Vec<AnyElement> {
     let busy = view.devices.busy;
     let now = now_secs();
-    let rows: Vec<AnyElement> = match view.devices.list.as_ref() {
-        None => vec![note("Loading devices…", rush)],
+    match view.devices.list.as_ref() {
+        None => vec![note("Loading computers…", rush)],
         Some(Err(err)) => vec![
             div()
                 .py_3()
@@ -492,25 +505,21 @@ fn render_device_list(
         Some(Ok(list)) => list
             .iter()
             .enumerate()
-            .map(|(idx, device)| render_device_row(view, idx, device, now, busy, rush, cx))
+            .map(|(idx, device)| {
+                render_device_row(view, idx, device, now, busy, developer_mode, rush, cx)
+            })
             .collect(),
-    };
-    settings_group(
-        Some("Devices"),
-        None,
-        Some("Revoking a device stops its key at once. The rushdino CLI on the server keeps its own access."),
-        rows,
-        rush,
-    )
-    .into_any_element()
+    }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_device_row(
     view: &SettingsView,
     idx: usize,
     device: &DeviceEntry,
     now: i64,
     busy: bool,
+    developer_mode: bool,
     rush: &RushTheme,
     cx: &mut Context<SettingsView>,
 ) -> AnyElement {
@@ -524,8 +533,9 @@ fn render_device_row(
             .w_full()
             .min_h(ROW_MIN_HEIGHT)
             .py_2p5()
-            .gap_1()
+            .gap_3()
             .items_center()
+            .child(computer_mark(rush))
             .child(
                 div()
                     .flex_1()
@@ -548,7 +558,7 @@ fn render_device_row(
             .into_any_element();
     }
 
-    // The name alone on the first line; "This device" leads the quieter line under it.
+    // The name alone on the first line; "This computer" leads the quieter line under it.
     let label = device.name.clone();
     let mut trailing: Vec<AnyElement> = Vec::new();
     let confirming = view.devices.confirm_revoke.as_deref() == Some(device.id.as_str());
@@ -565,44 +575,66 @@ fn render_device_row(
         );
         trailing.push(
             destructive_button(("device-revoke-confirm", idx))
-                .label("Revoke device")
+                .label("Revoke")
                 .disabled(busy)
                 .on_click(cx.listener(move |this, _, _, cx| this.revoke_device(id.clone(), cx)))
                 .into_any_element(),
         );
     } else {
-        let (id, name) = (device.id.clone(), device.name.clone());
+        // Renaming and revoking are rare: both wait in the row's ⋯ menu. This desktop can't
+        // revoke itself here: it would lose the server at once.
+        let view_entity = cx.entity();
+        let (id, name, current) = (device.id.clone(), device.name.clone(), device.current);
+        let danger = rush.danger;
         trailing.push(
-            action_icon(("device-rename", idx), KitIcon::Pencil, "Rename device")
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.start_rename(id.clone(), name.clone(), window, cx);
-                }))
-                .into_any_element(),
+            action_icon(
+                ("device-more", idx),
+                KitIcon::Ellipsis,
+                format!("More for {}", device.name),
+            )
+            .disabled(busy)
+            .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+                let (entity, rename_id, rename_name) =
+                    (view_entity.clone(), id.clone(), name.clone());
+                let mut menu = menu
+                    .min_w(px(160.0))
+                    .item(
+                        PopupMenuItem::new("Rename…").on_click(move |_, window, cx| {
+                            let (id, name) = (rename_id.clone(), rename_name.clone());
+                            entity.update(cx, |this, cx| this.start_rename(id, name, window, cx));
+                        }),
+                    );
+                if !current {
+                    let (entity, revoke_id) = (view_entity.clone(), id.clone());
+                    menu = menu.item(
+                        PopupMenuItem::element(move |_, _| {
+                            div().text_color(danger).child("Revoke…")
+                        })
+                        .on_click(move |_, _, cx| {
+                            let id = revoke_id.clone();
+                            entity.update(cx, |this, cx| {
+                                this.devices.renaming = None;
+                                this.devices.confirm_revoke = Some(id);
+                                cx.notify();
+                            });
+                        }),
+                    );
+                }
+                menu
+            })
+            .into_any_element(),
         );
-        // This desktop can't revoke itself here: it would lose the server at once.
-        if !device.current {
-            let id = device.id.clone();
-            trailing.push(
-                action_icon(("device-revoke", idx), KitIcon::Trash, "Revoke device")
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.devices.renaming = None;
-                        this.devices.confirm_revoke = Some(id.clone());
-                        cx.notify();
-                    }))
-                    .into_any_element(),
-            );
-        }
     }
     let detail = if confirming {
-        Some("Revoke? This computer can't reach the server until it connects again.".to_owned())
+        "Revoke? This computer can't reach the server until it connects again.".to_owned()
     } else {
         let current = if device.current {
-            "This device · "
+            "This computer · "
         } else {
             ""
         };
         // When it was added and its ID tell devices apart only for someone debugging pairing.
-        let extra = if view.app_state.read(cx).developer_mode {
+        let extra = if developer_mode {
             let suffix = device.id.strip_prefix("dev_").unwrap_or(&device.id);
             let short_id: String = suffix.chars().take(8).collect();
             let added = chrono::DateTime::from_timestamp(device.created_at, 0)
@@ -612,9 +644,17 @@ fn render_device_row(
         } else {
             String::new()
         };
-        Some(format!("{current}{}{extra}", device_detail(device, now)))
+        format!("{current}{}{extra}", device_detail(device, now))
     };
-    settings_row(label, None, detail, trailing, rush).into_any_element()
+    settings_row_with_leading(
+        Some(computer_mark(rush)),
+        label,
+        None,
+        Some(detail),
+        trailing,
+        rush,
+    )
+    .into_any_element()
 }
 
 fn render_blocked(blocked: &[BlockedAddress], rush: &RushTheme) -> AnyElement {
@@ -641,78 +681,67 @@ fn render_blocked(blocked: &[BlockedAddress], rush: &RushTheme) -> AnyElement {
     .into_any_element()
 }
 
-fn render_add_device(
+/// The group's last row: **Add a computer** makes a one-time code, which then takes the row's
+/// place until it is used or runs out.
+fn render_add_computer(
     view: &SettingsView,
     rush: &RushTheme,
     cx: &mut Context<SettingsView>,
 ) -> AnyElement {
-    let busy = view.devices.busy;
     let live_code = view
         .devices
         .new_code
         .as_ref()
         .filter(|code| code.made_at.elapsed().as_secs() < code.expires_in_secs);
-    let row = match live_code {
-        Some(code) => {
-            let left = code
-                .expires_in_secs
-                .saturating_sub(code.made_at.elapsed().as_secs())
-                .div_ceil(60);
-            v_flex()
+    let Some(code) = live_code else {
+        return settings_add_row("device-code-make", "Add a computer", rush)
+            .on_click(cx.listener(|this, _, _, cx| this.make_connect_code(cx)))
+            .into_any_element();
+    };
+    let left = code
+        .expires_in_secs
+        .saturating_sub(code.made_at.elapsed().as_secs())
+        .div_ceil(60);
+    v_flex()
+        .w_full()
+        .py_2p5()
+        .gap_2()
+        .child(
+            div()
                 .w_full()
-                .py_2p5()
-                .gap_2()
+                .font_family(MONO_FONT_FAMILY)
+                .text_size(TYPE_MICRO)
+                .text_color(rush.text)
+                .child(code.code.clone()),
+        )
+        .child(
+            h_flex()
+                .w_full()
+                .items_center()
+                .justify_between()
+                .gap_3()
                 .child(
                     div()
-                        .w_full()
-                        .font_family(MONO_FONT_FAMILY)
                         .text_size(TYPE_MICRO)
-                        .text_color(rush.text)
-                        .child(code.code.clone()),
+                        .text_color(rush.text_subtle)
+                        .child(format!(
+                            "Paste it in RushDino Desktop on the other computer. Works once, {left} min left."
+                        )),
                 )
                 .child(
-                    h_flex()
-                        .w_full()
-                        .items_center()
-                        .justify_between()
-                        .gap_3()
-                        .child(
-                            div()
-                                .text_size(TYPE_MICRO)
-                                .text_color(rush.text_subtle)
-                                .child(format!(
-                                    "Paste it in RushDino Desktop on the other computer. Works once, {left} min left."
-                                )),
-                        )
-                        .child(
-                            action_icon(
-                                "device-code-copy",
-                                if code.copied {
-                                    KitIcon::Check
-                                } else {
-                                    KitIcon::Copy
-                                },
-                                if code.copied { "Code copied" } else { "Copy code" },
-                            )
-                            .on_click(cx.listener(|this, _, _, cx| this.copy_connect_code(cx))),
-                        ),
-                )
-                .into_any_element()
-        }
-        None => settings_row(
-            "Connect code",
-            None,
-            Some("A one-time code for another computer, valid 15 minutes.".to_owned()),
-            [soft_button("device-code-make", cx, rush)
-                .label("Make code")
-                .disabled(busy)
-                .on_click(cx.listener(|this, _, _, cx| this.make_connect_code(cx)))
-                .into_any_element()],
-            rush,
+                    action_icon(
+                        "device-code-copy",
+                        if code.copied {
+                            KitIcon::Check
+                        } else {
+                            KitIcon::Copy
+                        },
+                        if code.copied { "Code copied" } else { "Copy code" },
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| this.copy_connect_code(cx))),
+                ),
         )
-        .into_any_element(),
-    };
-    settings_group(Some("Add a computer"), None, None, [row], rush).into_any_element()
+        .into_any_element()
 }
 
 /// The address another computer uses, and the certificate pin that goes with it: the address

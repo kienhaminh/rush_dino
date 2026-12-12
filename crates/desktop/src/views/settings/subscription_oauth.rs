@@ -1,18 +1,13 @@
 //! Direct subscription sign-in for the connected remote server.
 use super::{
     SettingsView,
-    components::{
-        DotTone, settings_group, settings_row, settings_row_with_leading, soft_button, status_line,
-    },
+    components::{DotTone, settings_group, settings_row_with_leading, soft_button, status_line},
 };
 use crate::brand_logos::render_provider_logo;
-use crate::models::SubscriptionMetrics;
 use crate::theme::{RushTheme, action_icon, field_control_sm};
-use gpui::{
-    AnyElement, AppContext as _, Context, Entity, IntoElement, ParentElement, Styled, Window, div,
-};
+use gpui::{AppContext as _, Context, Entity, IntoElement, ParentElement, Styled, Window, div};
 use gpui_component::{
-    Disableable as _,
+    Disableable as _, h_flex,
     input::{Input, InputState},
 };
 use gpui_kit_assets::IconName as KitIcon;
@@ -25,7 +20,7 @@ pub(crate) struct SubscriptionSignIn {
     auth_url: String,
     label: &'static str,
     input: Option<Entity<InputState>>,
-    busy: bool,
+    pub(super) busy: bool,
     finished: bool,
     error: Option<String>,
 }
@@ -203,7 +198,7 @@ impl SettingsView {
                                         || state.active_section
                                             != crate::state::NavSection::Settings
                                         || state.active_settings_section
-                                            != crate::state::SettingsSectionKind::Providers
+                                            != crate::state::SettingsSectionKind::Models
                                         || !state.subscriptions.iter().any(|sub| {
                                             sub.profile_id == profile
                                                 && super::usage::awaiting_usage(sub)
@@ -231,178 +226,129 @@ impl SettingsView {
     }
 }
 
-/// Whether the server already has this provider's subscription: signed in while one of its
-/// plans still works, sign-in needed when every one lost its sign-in, `None` before any.
-pub(crate) fn subscription_row_state(
-    subscriptions: &[SubscriptionMetrics],
-    provider: &str,
-) -> Option<(DotTone, &'static str)> {
-    let mut plans = subscriptions.iter().filter(|s| s.provider == provider);
-    let first = plans.next()?;
-    if std::iter::once(first)
-        .chain(plans)
-        .any(|s| s.status != "disconnected")
-    {
-        Some((DotTone::Ok, "Signed in"))
-    } else {
-        Some((DotTone::Live, "Sign in required"))
-    }
-}
-
-pub(crate) fn render_subscription_connections(
+/// The sign-in under way on this server, while it runs or until its result is dismissed: what to
+/// do in the browser, the field for the code or address it gives back, and how it ended.
+pub(crate) fn render_sign_in_session(
     view: &SettingsView,
     rush: &RushTheme,
     cx: &mut Context<SettingsView>,
-) -> gpui::Div {
-    let ready = view.app_state.read(cx).server_status.is_ready();
-    let states: Vec<_> = ["openai", "anthropic"]
-        .into_iter()
-        .map(|kind| subscription_row_state(&view.app_state.read(cx).subscriptions, kind))
-        .collect();
-    let busy = !ready
-        || view.subscription_sign_in_busy
-        || view.subscription_sign_in.as_ref().is_some_and(|s| s.busy);
-    let mut rows: Vec<AnyElement> = [("openai", "ChatGPT"), ("anthropic", "Claude")]
-        .into_iter()
-        .zip(states)
-        .enumerate()
-        .map(|(index, ((kind, label), state))| {
-            // Signed in: the row says so and signing in again is a quiet icon.
-            let action = if matches!(state, Some((DotTone::Ok, _))) {
-                action_icon(
-                    ("subscription-sign-in", index),
-                    KitIcon::LogIn,
-                    format!("Sign in to {label} again"),
-                )
-                .disabled(busy)
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.start_subscription_sign_in(kind, label, window, cx)
-                }))
-                .into_any_element()
-            } else {
-                soft_button(("subscription-sign-in", index), cx, rush)
-                    .label("Sign in")
-                    .disabled(busy)
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.start_subscription_sign_in(kind, label, window, cx)
-                    }))
-                    .into_any_element()
-            };
-            settings_row_with_leading(
-                render_provider_logo(kind, 20.0, cx),
-                label,
-                state.map(|(tone, text)| status_line(tone, text, None, false, rush)),
-                None,
-                [action],
-                rush,
+) -> Option<gpui::Div> {
+    let session = view.subscription_sign_in.as_ref()?;
+    let instruction = if session.finished {
+        if session.error.is_some() {
+            "Sign-in did not finish."
+        } else {
+            match view
+                .app_state
+                .read(cx)
+                .health
+                .as_ref()
+                .and_then(|health| health.chat_ready)
+            {
+                Some(false) => "Signed in, but chat still can't start. See the note above.",
+                _ => "Signed in on this server.",
+            }
+        }
+    } else if session.label == "ChatGPT" {
+        "Finish in your browser, then copy the full address from the redirected page and paste it here."
+    } else {
+        "Finish in your browser, then paste the code shown by Claude here."
+    };
+    let tone = if session.error.is_some() {
+        DotTone::Bad
+    } else if session.finished {
+        DotTone::Ok
+    } else {
+        DotTone::Live
+    };
+    let state = if session.error.is_some() {
+        "Sign-in failed"
+    } else if session.finished {
+        "Signed in"
+    } else {
+        "Waiting for sign-in"
+    };
+    let mut actions = Vec::new();
+    if !session.finished {
+        actions.push(
+            action_icon(
+                "subscription-reopen",
+                KitIcon::ExternalLink,
+                "Open the sign-in page again",
             )
-            .into_any_element()
-        })
-        .collect();
-    if let Some((error, _)) = view.cli_providers_feedback.as_ref() {
-        rows.push(
-            settings_row(
-                "Sign-in failed",
-                None,
-                Some(error.clone()),
-                std::iter::empty::<AnyElement>(),
-                rush,
-            )
+            .on_click(cx.listener(|this, _, _, cx| {
+                if let Some(session) = &this.subscription_sign_in {
+                    let url = session.auth_url.clone();
+                    this.app_state
+                        .update(cx, |state, _| state.open_external_url(&url));
+                }
+            }))
             .into_any_element(),
         );
     }
-    if let Some(session) = &view.subscription_sign_in {
-        let instruction = if session.finished {
-            if session.error.is_some() {
-                "Sign-in did not finish."
+    actions.push(
+        action_icon(
+            "subscription-dismiss",
+            KitIcon::X,
+            if session.finished {
+                "Dismiss"
             } else {
-                match view
-                    .app_state
-                    .read(cx)
-                    .health
-                    .as_ref()
-                    .and_then(|health| health.chat_ready)
-                {
-                    Some(false) => "Signed in, but chat still can't start. See the note above.",
-                    _ => "Signed in on this server.",
-                }
-            }
-        } else if session.label == "ChatGPT" {
-            "Finish in your browser, then copy the full address from the redirected page and paste it here."
-        } else {
-            "Finish in your browser, then paste the code shown by Claude here."
-        };
-        let mut actions = Vec::new();
-        if !session.finished {
-            actions.push(
-                soft_button("subscription-reopen", cx, rush)
-                    .label("Open sign-in page")
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        if let Some(session) = &this.subscription_sign_in {
-                            let url = session.auth_url.clone();
-                            this.app_state
-                                .update(cx, |state, _| state.open_external_url(&url));
-                        }
-                    }))
-                    .into_any_element(),
-            );
-        }
-        actions.push(
-            soft_button("subscription-dismiss", cx, rush)
-                .label(if session.finished {
-                    "Dismiss"
-                } else {
-                    "Cancel"
-                })
-                .disabled(session.busy)
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.subscription_sign_in = None;
-                    cx.notify();
-                }))
+                "Cancel sign-in"
+            },
+        )
+        .disabled(session.busy)
+        .on_click(cx.listener(|this, _, _, cx| {
+            this.subscription_sign_in = None;
+            cx.notify();
+        }))
+        .into_any_element(),
+    );
+    let provider = if session.label == "ChatGPT" {
+        "openai"
+    } else {
+        "anthropic"
+    };
+    let mut rows = vec![
+        settings_row_with_leading(
+            render_provider_logo(provider, 20.0, cx),
+            session.label,
+            Some(status_line(tone, state, None, false, rush)),
+            Some(
+                session
+                    .error
+                    .clone()
+                    .unwrap_or_else(|| instruction.to_owned()),
+            ),
+            actions,
+            rush,
+        )
+        .into_any_element(),
+    ];
+    if let Some(input) = session.input.as_ref() {
+        rows.push(
+            h_flex()
+                .w_full()
+                .pb_3()
+                .gap_2()
+                .items_center()
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(field_control_sm(Input::new(input))),
+                )
+                .child(
+                    soft_button("subscription-complete", cx, rush)
+                        .label("Complete sign-in")
+                        .disabled(session.busy)
+                        .on_click(
+                            cx.listener(|this, _, _, cx| this.complete_subscription_sign_in(cx)),
+                        ),
+                )
                 .into_any_element(),
         );
-        rows.push(
-            settings_row(
-                format!("{} sign-in", session.label),
-                None,
-                Some(
-                    session
-                        .error
-                        .clone()
-                        .unwrap_or_else(|| instruction.to_owned()),
-                ),
-                actions,
-                rush,
-            )
-            .into_any_element(),
-        );
-        if let Some(input) = session.input.as_ref() {
-            rows.push(
-                div()
-                    .pb_3()
-                    .child(field_control_sm(Input::new(input)))
-                    .child(
-                        soft_button("subscription-complete", cx, rush)
-                            .label("Complete sign-in")
-                            .disabled(session.busy)
-                            .on_click(
-                                cx.listener(|this, _, _, cx| {
-                                    this.complete_subscription_sign_in(cx)
-                                }),
-                            )
-                            .into_any_element(),
-                    )
-                    .into_any_element(),
-            );
-        }
     }
-    settings_group(
-        Some("Connect a subscription"),
-        None,
-        Some("Sign in to use your subscription on this server."),
-        rows,
-        rush,
-    )
+    Some(settings_group(Some("Sign-in"), None, None, rows, rush))
 }
 
 #[cfg(test)]

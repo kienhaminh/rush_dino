@@ -747,7 +747,7 @@ impl Render for ChatView {
 }
 
 /// Stands in for the chat box while the server has no subscription or signed-in coding CLI
-/// (a fresh install): what is missing, and the button to Settings › Providers.
+/// (a fresh install): what is missing, and the button to Settings › Models.
 fn render_connect_provider(app_state: Entity<AppState>, cx: &mut Context<ChatView>) -> AnyElement {
     let rush = *RushTheme::global(cx);
     h_flex()
@@ -789,7 +789,7 @@ fn render_connect_provider(app_state: Entity<AppState>, cx: &mut Context<ChatVie
                 .label("Connect provider")
                 .on_click(move |_, _, cx| {
                     app_state.update(cx, |s, cx| {
-                        s.navigate_settings(SettingsSectionKind::Providers, cx)
+                        s.navigate_settings(SettingsSectionKind::Models, cx)
                     });
                 }),
         )

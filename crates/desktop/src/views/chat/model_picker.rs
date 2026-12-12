@@ -419,7 +419,7 @@ impl Render for ModelPicker {
                             .hover(|s| s.text_color(rush.text))
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.app_state.update(cx, |s, cx| {
-                                    s.navigate_settings(SettingsSectionKind::Providers, cx)
+                                    s.navigate_settings(SettingsSectionKind::Models, cx)
                                 });
                                 this.set_open(false, window, cx);
                             }))

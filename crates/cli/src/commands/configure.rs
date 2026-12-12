@@ -11,7 +11,7 @@ use rushdino_common::{
 #[derive(clap::Args, Debug)]
 pub struct ConfigureArgs {
     /// Add a provider profile: openrouter, opencode or vercel. OpenAI and Anthropic connect by
-    /// signing in from Settings › Providers in the desktop app.
+    /// signing in from Settings › Models in the desktop app.
     #[arg(long, value_parser = parse_provider)]
     pub provider: Option<Provider>,
 
@@ -146,7 +146,7 @@ pub async fn run(args: ConfigureArgs) -> Result<()> {
             println!("{} The running server uses it now.", "✔".green());
             println!(
                 "{} Chat still needs a sign-in: connect OpenAI or Anthropic in RushDino Desktop \
-                 (Settings › Providers), or sign in to a coding CLI such as Claude Code or Codex.",
+                 (Settings › Models), or sign in to a coding CLI such as Claude Code or Codex.",
                 "i".yellow()
             );
         }

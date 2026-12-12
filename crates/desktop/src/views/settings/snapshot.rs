@@ -6,7 +6,7 @@ use std::cell::RefCell;
 use serde_json::Value;
 
 use crate::client::state_transfer::{LinkedSpace, MoveFailure, MoveReport, Progress};
-use crate::models::{CliProviderStatus, UpdateStatusSnapshot};
+use crate::models::{CliProviderStatus, ProviderProfileSummary, UpdateStatusSnapshot};
 use crate::state::TransferServer;
 
 pub use super::connectors::Panel as ConnectorPanel;
@@ -29,6 +29,10 @@ pub struct SettingsFixture {
     pub cli_providers: Option<Result<Vec<CliProviderStatus>, String>>,
     /// Seeded `/api/credentials` body (secrets masked) for `capture_ui`.
     pub credentials: Option<Value>,
+    /// Seeded `/api/providers` profiles, which hold the model keys.
+    pub profiles: Option<Vec<ProviderProfileSummary>>,
+    /// Models rows opened to every quota window, by profile id.
+    pub expanded_accounts: Vec<String>,
     /// Seeded `/api/version/status` snapshot for `capture_ui`.
     pub update_status: Option<UpdateStatusSnapshot>,
     /// Keep the page scrolled to its end, to capture what lies below the fold.
@@ -37,9 +41,6 @@ pub struct SettingsFixture {
     pub devices: Option<Value>,
     pub pair_requests: Option<Value>,
     pub connect_code: Option<String>,
-    /// Raw `/api/providers/clis/setup/:id` body with the CLI's name, shown as running on a
-    /// server elsewhere.
-    pub cli_setup: Option<(Value, String)>,
     /// The Move data dialog, open.
     pub move_data: Option<MoveDataFixture>,
 }

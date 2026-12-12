@@ -47,7 +47,7 @@ Choose how to run it:
 
 Open Desktop's connection screen. When it detects RushDino on this Mac, choose the local connection to approve it. You can start the CLI while the screen is open. The CLI owns the server's lifetime, so closing the app leaves it running. For a custom port, set `port` in the server’s `config.toml`. If you set the port only in the foreground process’s environment, also supply its loopback `RUSHDINO_URL` when launching Desktop.
 
-Install v0.1.4 or newer once to enable desktop updates. In **Settings › General**, the desktop app checks GitHub Releases for a newer stable version for this computer. Choose **Update desktop app** to download it. The check works before you connect to a server. For a preview build whose updater requires a bundled server, replace RushDino.app once using the client-only DMG. If its background service used the copy inside the old app, install the standalone CLI first. With that CLI on your PATH, run `rushdino stop` before replacing the app, then `rushdino start` to register the standalone CLI with the same runtime home.
+Install v0.1.4 or newer once to enable desktop updates. In **Settings › App**, the desktop app checks GitHub Releases for a newer stable version for this computer. Choose **Update desktop app** to download it. The check works before you connect to a server. For a preview build whose updater requires a bundled server, replace RushDino.app once using the client-only DMG. If its background service used the copy inside the old app, install the standalone CLI first. With that CLI on your PATH, run `rushdino stop` before replacing the app, then `rushdino start` to register the standalone CLI with the same runtime home.
 
 **Use a remote server.** The Mac needs only the desktop app.
 
@@ -55,11 +55,11 @@ Install v0.1.4 or newer once to enable desktop updates. In **Settings › Genera
    - **VPS:** `install.sh --server` prints one at the end; later, `rushdino connect-code`
    - **Railway:** `railway ssh -- rushdino connect-code`; if the code lacks the public address, add `--url https://<your-generated-domain>.up.railway.app`. See the [Railway guide](deploy/railway/README.md#3-connect-rushdino-desktop) for an unlinked CLI.
    - **Docker:** `docker exec rushdino-dev rushdino connect-code`
-   - **Another computer:** Settings › Devices › Make code on a desktop that is already connected
+   - **Another computer:** Settings › Server › Add a computer on a desktop that is already connected
 2. In Desktop, choose **Add server**, paste the code and press **Connect**. The code carries the address and, for a server's own certificate, its pin: Desktop trusts that certificate alone for that address and stops if it ever changes. Desktop makes its own Ed25519 key, registers it with the code, and stores it in an owner-only local file on Mac, Windows Credential Manager on Windows, or Secret Service on Linux; the server's API secret never leaves the server.
-3. Over Tailscale, no code at hand? Enter the server URL (or press **Find on tailnet**) and **Pair server**, then approve the 6-character code with `rushdino pair approve <CODE>` or in Settings › Devices on a connected desktop.
+3. Over Tailscale, no code at hand? Enter the server URL (or press **Find on tailnet**) and **Pair server**, then approve the 6-character code with `rushdino pair approve <CODE>` or in Settings › Server on a connected desktop.
 
-Settings › Devices lists every connected desktop; revoke one to stop its key at once. Use saved server profiles in Desktop to switch between local and remote servers.
+Settings › Server lists every connected desktop; revoke one to stop its key at once. Use saved server profiles in Desktop to switch between local and remote servers.
 
 ## Local development (Backend + Desktop)
 
@@ -76,7 +76,7 @@ See `scripts/` for local dev watcher/bundle tooling and [docs/windows.md](docs/w
 
 ## Providers, CLI & updates
 
-- **Providers:** Chat needs a subscription sign-in (OpenAI or Anthropic, in Desktop `Settings › Providers`) or a signed-in coding CLI (Claude Code, Codex, Antigravity, OpenCode). OpenRouter / OpenCode / Vercel AI Gateway add models via API key (`rushdino configure --provider <id> --api-key-stdin`); a running server picks the change up at once.
+- **Providers:** Chat needs a subscription sign-in (OpenAI or Anthropic, in Desktop `Settings › Models`) or a signed-in coding CLI (Claude Code, Codex, Antigravity, OpenCode). OpenRouter / OpenCode / Vercel AI Gateway add models via API key (`rushdino configure --provider <id> --api-key-stdin`); a running server picks the change up at once.
 - **OpenAI models.** New connections default to GPT-6.3 Astra (`gpt-6.3-astra`). Automatic selection respects saved choices and account availability. See [model selection](docs/features/models.md) and [how prompts are built](docs/features/context.md).
 - **CLI:** Run `rushdino --help` for service and pairing commands (`init`, `start`, `stop`, `restart`, `status`, `pair`, `updates`, `doctor`, `configure`) alongside resource commands (`session`, `agent`, `task`, `memory`, `skill`, `space`, `run`, `process`, `config`).
 - **Updates:** Managed CLI installs verify SHA-256 checksums and auto-update when idle (`rushdino updates status|mode|check|apply|retry`).

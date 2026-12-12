@@ -354,14 +354,14 @@ fn non_empty(value: Option<&str>) -> Option<&str> {
 
 fn not_signed_in(profile: &ProviderProfile) -> AppError {
     rejected(format!(
-        "'{}' is not signed in. Sign in again in Settings → Providers.",
+        "'{}' is not signed in. Sign in again in Settings → Models.",
         profile.name
     ))
 }
 
 fn sign_in_again(profile: &ProviderProfile) -> AppError {
     rejected(format!(
-        "the sign-in for '{}' has expired. Sign in again in Settings → Providers.",
+        "the sign-in for '{}' has expired. Sign in again in Settings → Models.",
         profile.name
     ))
 }

@@ -140,7 +140,7 @@ async fn select_subscription(
             Err(error) => tracing::debug!(profile_id, %error, "subscription unavailable"),
         }
     }
-    bootstrap.ok_or_else(|| AppError::Provider("Connect your ChatGPT or Claude subscription in Settings → Providers to enable chat on this server.".into()))
+    bootstrap.ok_or_else(|| AppError::Provider("Connect your ChatGPT or Claude subscription in Settings → Models to enable chat on this server.".into()))
 }
 
 enum ProfileChoice {

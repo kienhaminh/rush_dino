@@ -1,5 +1,6 @@
-//! Settings › Metrics (web `MetricsPage`; the detailed tabs are in [`tabs`]): usage, cost and performance for a
-//! range, read from `/api/metrics`. Rules live in [`model`]; this view only loads and draws.
+//! Settings › Usage (web `MetricsPage`; the detailed tabs are in [`tabs`]): what the bots used
+//! and cost for a range, read from `/api/metrics`. By default four figures, tokens over time and
+//! tokens by model; Developer mode adds calls, cache, latency, the server log and the tabs. Rules live in [`model`]; this view only loads and draws.
 
 pub mod analysis;
 pub mod model;
@@ -173,7 +174,7 @@ impl MetricsPanel {
     fn visible(&self, cx: &App) -> bool {
         let state = self.app_state.read(cx);
         state.active_section == NavSection::Settings
-            && state.active_settings_section == SettingsSectionKind::Metrics
+            && state.active_settings_section == SettingsSectionKind::Usage
             && state.server_status.is_ready()
     }
 
@@ -573,15 +574,27 @@ fn chart_section(title: &'static str, chart: Option<AnyElement>, rush: &RushThem
         .into_any_element()
 }
 
-fn overview(data: &Overview, rush: &RushTheme) -> AnyElement {
-    let kpis = data.kpis();
-    let secondary = data.secondary();
+fn overview(data: &Overview, developer: bool, rush: &RushTheme) -> AnyElement {
+    let kpis = if developer {
+        data.kpis()
+    } else {
+        data.plain_kpis()
+    };
+    let secondary = if developer {
+        data.secondary()
+    } else {
+        Vec::new()
+    };
     let (tokens, latency) = (
         data.has_token_measurements(),
-        data.has_latency_measurements(),
+        developer && data.has_latency_measurements(),
     );
     let top = data.top_models();
-    let groups = data.state_groups();
+    let groups = if developer {
+        data.state_groups()
+    } else {
+        Vec::new()
+    };
 
     let charts = if tokens || latency {
         h_flex()
@@ -603,8 +616,10 @@ fn overview(data: &Overview, rush: &RushTheme) -> AnyElement {
                 ))
             })
             .into_any_element()
-    } else {
+    } else if developer {
         muted(NO_MEASUREMENTS, rush)
+    } else {
+        muted("No tokens used in this range.", rush)
     };
 
     v_flex()
@@ -616,26 +631,28 @@ fn overview(data: &Overview, rush: &RushTheme) -> AnyElement {
                 .items_start()
                 .children(kpis.iter().map(|k| kpi_card(k, rush))),
         )
-        .child(
-            h_flex()
-                .gap_6()
-                .items_start()
-                .children(secondary.into_iter().map(|(name, value, detail)| {
-                    v_flex()
-                        .flex_1()
-                        .min_w_0()
-                        .gap_0p5()
-                        .child(muted(name, rush))
-                        .child(
-                            div()
-                                .text_size(TYPE_BODY)
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(rush.text)
-                                .child(value),
-                        )
-                        .when_some(detail, |this, d| this.child(muted(d, rush)))
-                })),
-        )
+        .when(!secondary.is_empty(), |this| {
+            this.child(
+                h_flex()
+                    .gap_6()
+                    .items_start()
+                    .children(secondary.into_iter().map(|(name, value, detail)| {
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .gap_0p5()
+                            .child(muted(name, rush))
+                            .child(
+                                div()
+                                    .text_size(TYPE_BODY)
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(rush.text)
+                                    .child(value),
+                            )
+                            .when_some(detail, |this, d| this.child(muted(d, rush)))
+                    })),
+            )
+        })
         .child(charts)
         .when(!top.is_empty() || !groups.is_empty(), |this| {
             this.child(
@@ -741,7 +758,7 @@ impl Render for MetricsPanel {
         )
         .disabled(!ready);
         let refresh =
-            crate::theme::action_icon("metrics-refresh", KitIcon::RotateCw, "Refresh metrics")
+            crate::theme::action_icon("metrics-refresh", KitIcon::RotateCw, "Refresh usage")
                 .loading(self.load.loading)
                 .disabled(!ready || self.load.loading)
                 .on_click(cx.listener(|this, _, _, cx| this.reload(cx)));
@@ -754,7 +771,7 @@ impl Render for MetricsPanel {
             .child(
                 crate::theme::page_title(div())
                     .text_color(rush.text)
-                    .child("Metrics"),
+                    .child("Usage"),
             )
             .child(
                 h_flex()
@@ -795,7 +812,7 @@ impl Render for MetricsPanel {
                 .when_some(err, |this, e| this.child(error_block(e, false, cx)))
                 .when(developer, |this| this.child(self.tab_bar(tab, cx)))
                 .child(if tab == analysis::MetricsTab::Overview {
-                    overview(data, &rush)
+                    overview(data, developer, &rush)
                 } else {
                     self.render_tab(tab, data, &rush, cx)
                 })
@@ -805,7 +822,7 @@ impl Render for MetricsPanel {
                 .gap_2()
                 .items_center()
                 .child(Spinner::new().small())
-                .child(muted("Loading metrics…", &rush))
+                .child(muted("Loading usage…", &rush))
                 .into_any_element(),
         };
 

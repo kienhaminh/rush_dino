@@ -259,37 +259,6 @@ pub fn status_dot(tone: DotTone, rush: &RushTheme) -> AnyElement {
     .into_any_element()
 }
 
-/// Status text in `fg` with an optional leading dot.
-pub fn pill_badge(text: impl Into<SharedString>, fg: Hsla, dot_color: Option<Hsla>) -> AnyElement {
-    h_flex()
-        .items_center()
-        .gap_1p5()
-        .when_some(dot_color, |this, dot| {
-            this.child(div().size(px(6.0)).rounded(RADIUS_PILL).bg(dot))
-        })
-        .child(
-            div()
-                .text_size(TYPE_MICRO)
-                .text_color(fg)
-                .child(text.into()),
-        )
-        .into_any_element()
-}
-
-/// Plain `textSubtle` meta text (12px; mono for machine-authored values). No chip face.
-pub fn neutral_chip(text: impl Into<SharedString>, mono: bool, rush: &RushTheme) -> AnyElement {
-    div()
-        .text_size(TYPE_MICRO)
-        .text_color(rush.text_subtle)
-        .when(mono, |this| this.font_family(MONO_FONT_FAMILY))
-        .child(text.into())
-        .into_any_element()
-}
-
-pub fn using_credits_pill(rush: &RushTheme) -> AnyElement {
-    pill_badge("Using credits", rush.attention, Some(rush.attention_fill))
-}
-
 pub fn inline_feedback(message: &str, is_error: bool, rush: &RushTheme) -> AnyElement {
     let fg = if is_error { rush.danger } else { rush.success };
     let icon = if is_error {
