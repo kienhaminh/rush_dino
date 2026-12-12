@@ -545,7 +545,7 @@ async fn parse_telegram_api_body<T: serde::de::DeserializeOwned>(
     })
 }
 
-async fn parse_telegram_response<T: serde::de::DeserializeOwned>(
+pub(super) async fn parse_telegram_response<T: serde::de::DeserializeOwned>(
     response: reqwest::Response,
 ) -> Result<T> {
     parse_telegram_api_body(response)

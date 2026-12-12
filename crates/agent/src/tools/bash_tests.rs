@@ -154,7 +154,7 @@ async fn a_backgrounded_command_is_refused_with_a_hint_and_never_runs() {
             .await
             .expect_err("backgrounded command admitted")
             .to_string();
-        assert!(error.contains("background_process"), "{error}");
+        assert!(error.contains("process:"), "{error}");
         assert!(broker.last_request.lock().unwrap().is_none());
     }
     tool.execute(json!({"command": "cargo build && cargo test"}))
@@ -195,7 +195,7 @@ async fn shell_timeout_suggests_background_process() {
         .expect_err("timed out shell should return error")
         .to_string();
     assert!(err.contains("timed out"), "{err}");
-    assert!(err.contains("background_process"), "{err}");
+    assert!(err.contains("process:"), "{err}");
 }
 
 #[test]
@@ -483,4 +483,83 @@ mod lifting_the_guard {
         assert_eq!(guards(&shell), [true]);
         assert!(operator.asked.lock().unwrap().is_empty());
     }
+}
+
+#[tokio::test]
+async fn process_operations_are_rejected_in_restricted_contexts_before_launch() {
+    let broker = Arc::new(MockBroker::default());
+    let tool = super::ShellExecTool::new(30, broker.clone(), PathBuf::from("/tmp/home"));
+    for args in [
+        json!({"command":"sleep 1", "process":{"action":"start"}}),
+        json!({"process":{"action":"list"}}),
+        json!({"command":"sleep 1", "async_after_ms":10}),
+    ] {
+        let err = tool.execute(args).await.unwrap_err().to_string();
+        assert!(err.contains("not available in this context"), "{err}");
+        assert!(broker.last_request.lock().unwrap().is_none());
+    }
+}
+
+#[tokio::test]
+async fn supervised_operations_and_async_handoff_share_one_process() {
+    let home = tempfile::tempdir().unwrap();
+    let pool = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
+    rushdino_common::db::run_migrations(&pool).await.unwrap();
+    let launcher = Arc::new(crate::engine::background_processes::ProcessLauncher {
+        processes: crate::background_processes::BackgroundProcesses::new(home.path().join("bg")),
+        broker: Arc::new(MockBroker::default()),
+        home: home.path().to_owned(),
+        safety: Arc::new(crate::safety::Safety::load(pool, 1).await.unwrap()),
+        tracer: None,
+    });
+    let tool =
+        super::ShellExecTool::new(30, Arc::new(MockBroker::default()), home.path().to_owned())
+            .with_process_launcher(launcher);
+    let ctx = ToolExecutionContext {
+        background_process_allowed: true,
+        ..Default::default()
+    };
+    let started = tool
+        .execute_with_context(
+            &ctx,
+            json!({"command":"sleep 10", "process":{"action":"start", "name":"test-server"}}),
+        )
+        .await
+        .unwrap();
+    let started: serde_json::Value = serde_json::from_str(&started).unwrap();
+    let id = started["id"].as_str().unwrap();
+    let listed = tool
+        .execute_with_context(&ctx, json!({"process":{"action":"list"}}))
+        .await
+        .unwrap();
+    assert!(listed.contains(id));
+    let status = tool
+        .execute_with_context(&ctx, json!({"process":{"action":"status", "id":id}}))
+        .await
+        .unwrap();
+    assert!(status.contains(id));
+    tool.execute_with_context(&ctx, json!({"process":{"action":"stop", "id":id}}))
+        .await
+        .unwrap();
+    let completed = tool
+        .execute_with_context(
+            &ctx,
+            json!({
+                "command":"printf early-exit", "async_after_ms":3_600_000
+            }),
+        )
+        .await
+        .unwrap();
+    let completed: serde_json::Value = serde_json::from_str(&completed).unwrap();
+    assert!(completed["process"]["id"].is_string());
+    assert!(completed["tail"].to_string().contains("early-exit"));
+    let handed_off = tool
+        .execute_with_context(&ctx, json!({"command":"sleep 10", "async_after_ms":10}))
+        .await
+        .unwrap();
+    let handoff: serde_json::Value = serde_json::from_str(&handed_off).unwrap();
+    let id = handoff["id"].as_str().unwrap();
+    tool.execute_with_context(&ctx, json!({"process":{"action":"stop", "id":id}}))
+        .await
+        .unwrap();
 }

@@ -115,7 +115,7 @@ An operator-configured recurring schedule (interval or 5-field UTC cron) that di
 An API-configured event rule (no app screen) (webhook payload, local workspace/git event, or alert) with filter, dedupe, cooldown, and explicit trust framing (`external` vs `operator`) that normalizes an incoming event into a bounded inbox dispatch to wake a sleeping bot. See [Sleep, wake, and event triggers](features/team.md#sleep-wake-and-event-triggers).
 
 **Avatar**:
-An Agent's deterministic procedural SVG avatar (`bots.avatar_json`), falling back to its uppercase display-name initial or ID. Main defaults to `circle` · `happy` · `blue` and supports a custom shape and colour. The branded Dino mascot is a separate asset.
+A bot’s locally drawn 2D dinosaur portrait. The desktop reads its species, expression and colour from `bots.avatar_json` and derives missing values from the bot ID. Main defaults to a happy blue T. rex (`circle` · `happy` · `blue`). The branded Dino mascot is a separate asset.
 _Avoid_: Icon, profile picture
 
 ### Sessions

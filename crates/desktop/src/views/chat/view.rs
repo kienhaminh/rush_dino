@@ -81,6 +81,7 @@ pub struct ChatView {
     last_composer_placeholder: String,
 
     request_drafts: HashMap<String, RequestDraft>,
+    client_request_state: super::client_request::ClientRequestState,
     /// Team room cards opened to show their discussion.
     pub(crate) expanded_rooms: std::collections::HashSet<String>,
     pub(crate) rooms_expanded_version: u64,
@@ -181,6 +182,7 @@ impl ChatView {
             last_conversation_id,
             last_composer_placeholder: "Message Dino…".to_owned(),
             request_drafts: HashMap::new(),
+            client_request_state: Default::default(),
             expanded_rooms: std::collections::HashSet::new(),
             rooms_expanded_version: 0,
             _subscriptions: vec![state_sub, search_sub, composer_sub, picker_sub],
@@ -637,6 +639,14 @@ impl ChatView {
             .unwrap_or_default();
         self.request_drafts
             .retain(|id, _| pending_ids.contains(id.as_str()));
+        self.client_request_state.retain(
+            state.connection_generation,
+            state
+                .conversation_state
+                .as_ref()
+                .map(|s| s.pending_input_requests.as_slice())
+                .unwrap_or_default(),
+        );
 
         let msg_count = state.messages.len();
         if msg_count != self.last_message_count {
@@ -784,4 +794,23 @@ fn render_connect_provider(app_state: Entity<AppState>, cx: &mut Context<ChatVie
                 }),
         )
         .into_any_element()
+}
+
+impl super::client_request::ClientRequestHost for ChatView {
+    fn client_request_app_state(&self) -> &Entity<AppState> {
+        &self.app_state
+    }
+    fn client_request_state(&self) -> &super::client_request::ClientRequestState {
+        &self.client_request_state
+    }
+    fn client_request_state_mut(&mut self) -> &mut super::client_request::ClientRequestState {
+        &mut self.client_request_state
+    }
+    fn client_request_present(&self, request: &InputRequest, cx: &gpui::App) -> bool {
+        self.app_state
+            .read(cx)
+            .conversation_state
+            .as_ref()
+            .is_some_and(|s| s.pending_input_requests.contains(request))
+    }
 }

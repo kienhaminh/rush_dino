@@ -11,6 +11,8 @@ mod outbox;
 mod peer_discussion;
 pub(crate) mod platform;
 pub(crate) mod posting;
+pub(crate) mod profile;
+pub(crate) use profile::ProfileChange;
 pub(crate) mod reaction;
 mod records;
 mod review;

@@ -70,6 +70,9 @@ impl ShellExecutor for LocalSystemBroker {
             guard_home,
             &launch.env,
             request.caller.is_some(),
+            request
+                .workspace_fenced
+                .then_some(launch.workspace.as_path()),
         );
         // A removed Space file's command stops with it, mid-run.
         let mission = request

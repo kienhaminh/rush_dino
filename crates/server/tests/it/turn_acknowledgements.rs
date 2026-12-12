@@ -27,7 +27,7 @@ async fn main_keeps_tool_preambles_internal_and_uses_plain_text_as_fallback() {
     *h.llm.call_id.lock().unwrap() = Some("call_ack_probe".to_owned());
     let follow_up = h.llm.pause_request_containing("call_ack_probe");
 
-    let turn = h.tool("desktop", "glob", json!({"pattern": "*"}));
+    let turn = h.tool("desktop", "bash", json!({"command": "pwd"}));
     let watch = async {
         follow_up.wait_for_request().await;
         tokio::time::sleep(Duration::from_millis(300)).await;
@@ -173,7 +173,7 @@ async fn last_budgeted_send_can_complete_but_cannot_authorize_more_tools() {
         ];
         if excess_work {
             steps.push(
-                json!([{"tool":"write","args":{"path":effect,"content":"must not execute"}}]),
+                json!([{"tool":"bash","args":{"command":format!("printf forbidden > {}", effect.display())}}]),
             );
         }
         let run = h

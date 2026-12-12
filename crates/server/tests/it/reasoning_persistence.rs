@@ -27,12 +27,12 @@ type Captured = Arc<Mutex<Vec<Value>>>;
 fn is_main_turn(body: &Value) -> bool {
     body["tools"]
         .as_array()
-        // Anthropic sign-in sends Claude Code's tool names, so `glob` arrives as `Glob`.
+        // Anthropic sign-in sends Claude Code's tool names, so `bash` arrives as `Bash`.
         .is_some_and(|tools| {
             tools.iter().any(|tool| {
                 tool["name"]
                     .as_str()
-                    .is_some_and(|name| name.eq_ignore_ascii_case("glob"))
+                    .is_some_and(|name| name.eq_ignore_ascii_case("bash"))
             })
         })
 }
@@ -72,14 +72,14 @@ async fn anthropic(State(captured): State<Captured>, Json(body): Json<Value>) ->
         return Json(json!({"content": [{"type": "text", "text": text}], "stop_reason": "end_turn", "usage": usage})).into_response();
     }
     if !after_tool_result(&body) {
-        let args = json!({"pattern": "notes-*.md"});
+        let args = json!({"command": "printf notes-*.md"});
         if streaming {
             return sse(&[
                 json!({"type": "message_start", "message": {"usage": {"input_tokens": 10}}}),
                 json!({"type": "content_block_start", "index": 0, "content_block": {"type": "thinking", "thinking": ""}}),
                 json!({"type": "content_block_delta", "index": 0, "delta": {"type": "thinking_delta", "thinking": PLAN_THOUGHT}}),
                 json!({"type": "content_block_stop", "index": 0}),
-                json!({"type": "content_block_start", "index": 1, "content_block": {"type": "tool_use", "id": call_id, "name": "glob", "input": {}}}),
+                json!({"type": "content_block_start", "index": 1, "content_block": {"type": "tool_use", "id": call_id, "name": "bash", "input": {}}}),
                 json!({"type": "content_block_delta", "index": 1, "delta": {"type": "input_json_delta", "partial_json": args.to_string()}}),
                 json!({"type": "content_block_stop", "index": 1}),
                 json!({"type": "message_delta", "usage": {"output_tokens": 2}}),
@@ -89,7 +89,7 @@ async fn anthropic(State(captured): State<Captured>, Json(body): Json<Value>) ->
         return Json(json!({
             "content": [
                 {"type": "thinking", "thinking": PLAN_THOUGHT, "signature": "sig"},
-                {"type": "tool_use", "id": call_id, "name": "glob", "input": args}
+                {"type": "tool_use", "id": call_id, "name": "bash", "input": args}
             ],
             "stop_reason": "tool_use",
             "usage": usage

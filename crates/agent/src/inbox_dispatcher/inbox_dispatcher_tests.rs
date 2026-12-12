@@ -590,7 +590,7 @@ async fn poll_once_retains_multi_turn_history_across_inbox_messages() {
                 .filter_map(|tool| tool["function"]["name"].as_str())
                 .collect();
             assert!(
-                names.contains(&"read") && names.contains(&"write"),
+                names.contains(&"read") && !names.contains(&"write"),
                 "{names:?}"
             );
         }

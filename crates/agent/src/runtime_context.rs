@@ -27,6 +27,9 @@ pub struct OperatorMessage {
 
 #[derive(Clone, Default)]
 pub struct ToolExecutionContext {
+    pub background_process_allowed: bool,
+    /// Set only at admission of an interactive desktop or session turn.
+    pub desktop_turn: bool,
     pub actor_id: String,
     /// Trusted messages admitted to this run; never inherited by delegated turns.
     pub operator_messages: Arc<RwLock<Vec<OperatorMessage>>>,

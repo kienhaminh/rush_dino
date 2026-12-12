@@ -332,11 +332,7 @@ async fn stage_into(
              remove the Space."
         ));
     }
-    notes.push(
-        "Coding CLIs (codex, claude, agy, opencode) keep their own sign-ins; sign in to them on \
-         this server in Settings › Providers."
-            .to_owned(),
-    );
+    notes.push("CLI sign-ins stay on each computer.".to_owned());
     let pending = Pending {
         manifest: manifest.clone(),
         notes: notes.clone(),

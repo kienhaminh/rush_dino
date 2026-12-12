@@ -3,7 +3,7 @@
 //!
 //! Failure modes this guards:
 //! - a teammate's turn logs its calls in a registry the cursors route never reads;
-//! - a frame written by absolute path is not placed on the canvas;
+//! - a frame written through Space is not placed on the canvas;
 //! - a bot that finished vanishes at once instead of lingering so its cursor can fade.
 use std::{
     path::Path,
@@ -35,7 +35,7 @@ async fn cursors_follow_main_and_a_teammate_on_a_canvas() {
                 "name": "pixel",
                 "description": "Draws frames",
                 "systemPrompt": "You are Pixel, a teammate.",
-                "tools": "read, edit",
+                "tools": "read, space",
                 "inboxEnabled": true,
                 "create": true,
             }),
@@ -58,6 +58,7 @@ async fn cursors_follow_main_and_a_teammate_on_a_canvas() {
     assert_eq!(status, StatusCode::OK, "{canvas}");
     let canvas = canvas["path"].as_str().unwrap().to_owned();
     let frame = format!("{canvas}/Home.svg");
+    let peer_frame = format!("{canvas}/Peer.svg");
     let cursors_route = format!("/api/spaces/{space_id}/cursors?path={canvas}");
     let before = h.api.get(&cursors_route).await;
     assert_eq!(before, json!([]), "a canvas nobody opened has no cursors");
@@ -66,12 +67,12 @@ async fn cursors_follow_main_and_a_teammate_on_a_canvas() {
     // of JSON the recorded LLM would misread).
     let pixel_task = json!({"steps": [
         step("read", json!({"path": project.join(&frame)})),
-        step("edit", json!({"path": frame, "oldText": "Hi", "newText": "Hello"})),
+        step("space", json!({"action": "write_file", "path": peer_frame, "content": "<svg width=\"100\" height=\"100\"><text>Hello</text></svg>"})),
     ]})
     .to_string();
     let main_task = json!({"steps": [
-        step("write", json!({
-            "path": project.join(&frame),
+        step("space", json!({
+            "action": "write_file", "path": frame,
             "content": "<svg width=\"100\" height=\"100\"><text>Hi</text></svg>",
         })),
         step("message_agent", json!({"to": "pixel", "content": pixel_task})),
@@ -86,7 +87,7 @@ async fn cursors_follow_main_and_a_teammate_on_a_canvas() {
         .await;
     assert_eq!(status, StatusCode::OK, "{sent}");
 
-    // Both bots' calls show up: Main rests on the frame it wrote, Pixel on the one it edited.
+    // Both bots' calls show up on the frames they wrote.
     let edited = |list: &Value, bot: &str| {
         list.as_array().into_iter().flatten().any(|c| {
             c["botId"] == bot && c["at"]["action"] == "edit" && c["at"]["running"] == false
@@ -110,13 +111,13 @@ async fn cursors_follow_main_and_a_teammate_on_a_canvas() {
     assert_eq!(main["doing"]["action"], "message", "{cursors}");
     assert_eq!(main["doing"]["to"], "pixel", "{cursors}");
     let pixel = list.iter().find(|c| c["botId"] == "pixel").unwrap();
-    assert_eq!(pixel["at"]["path"], frame, "{cursors}");
-    assert_eq!(pixel["at"]["tool"], "edit", "{cursors}");
+    assert_eq!(pixel["at"]["path"], peer_frame, "{cursors}");
+    assert_eq!(pixel["at"]["tool"], "space", "{cursors}");
     assert!(
-        std::fs::read_to_string(project.join(&frame))
+        std::fs::read_to_string(project.join(&peer_frame))
             .unwrap()
             .contains("Hello"),
-        "the teammate's edit landed"
+        "the teammate's frame was written"
     );
     // Contents never leave the log.
     assert!(!cursors.to_string().contains("<svg"), "{cursors}");

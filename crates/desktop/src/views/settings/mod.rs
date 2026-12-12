@@ -1,8 +1,10 @@
 mod cli_setup;
 mod components;
 mod connectors;
+mod desktop_clis;
 mod devices;
 mod general;
+pub(crate) use desktop_clis::{DesktopCli, detect_desktop_clis};
 mod move_data;
 mod providers;
 #[cfg(feature = "visual-snapshot")]
@@ -341,6 +343,7 @@ impl SettingsView {
                 view.cli_setup = Some(cli_setup::CliSetupState::new(setup, name, input));
             }
             view.move_data = fixture.move_data.map(move_data::from_fixture);
+            view.notify_background_move(window.window_handle(), cx);
             view.devices.new_code = fixture.connect_code.map(|code| devices::NewConnectCode {
                 code,
                 made_at: std::time::Instant::now(),

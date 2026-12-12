@@ -9,6 +9,7 @@ use rushdino_common::{config::Provider, AppError, Result};
 pub mod browser;
 pub mod capabilities;
 pub mod channel_history;
+mod channel_profile;
 mod channel_react;
 mod channel_send;
 pub mod channels;
@@ -61,6 +62,11 @@ impl ToolContributor for ServerCoreToolContributor {
                 self.channel_platforms.clone(),
                 self.channel_outbox.clone(),
             )),
+            Arc::new(channel_profile::ChannelProfileTool {
+                pool: self.pool.clone(),
+                home: self.data_dir.clone(),
+                platforms: self.channel_platforms.clone(),
+            }),
             Arc::new(channel_react::ChannelReactTool::new(
                 self.pool.clone(),
                 self.channel_platforms.clone(),

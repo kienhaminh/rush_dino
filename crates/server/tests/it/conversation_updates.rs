@@ -953,3 +953,105 @@ async fn events_stream_ephemeral_deltas_replay_on_reconnect_and_clear_on_complet
     drop(after_clear);
     h.stop().await;
 }
+
+#[tokio::test]
+async fn desktop_computer_request_round_trips_through_the_chat_feed() {
+    let home = tempfile::tempdir().unwrap();
+    let h = ToolHarness::start(home.path(), |_| {}).await;
+    let ask = h.tool(
+        "desktop",
+        "bash",
+        json!({"target":"client","command":"capabilities"}),
+    );
+    let desktop = async {
+        let opened = crate::support::eventually(
+            || snapshot(&h),
+            |s| s["state"]["pendingInputRequests"][0]["computer"].is_object(),
+        )
+        .await;
+        let request = &opened["state"]["pendingInputRequests"][0];
+        assert_eq!(request["computer"], json!({"kind":"capabilities"}));
+        let route = format!(
+            "/api/input-requests/{}",
+            request["requestId"].as_str().unwrap()
+        );
+        let claim_route = format!("{route}/claim");
+        let claim = json!({"claim":uuid::Uuid::new_v4()});
+        let (status, body) = h
+            .api
+            .call(Method::POST, &claim_route, Some(claim.clone()))
+            .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["computer"], request["computer"]);
+        let (status, body) = h
+            .api
+            .call(
+                Method::POST,
+                &route,
+                Some(json!({"status":"submitted","values":{"output":"codex available"}})),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(
+            h.api.call(Method::POST, &claim_route, Some(claim)).await.0,
+            StatusCode::NOT_FOUND
+        );
+    };
+    let (result, ()) = tokio::join!(ask, desktop);
+    assert!(result.contains("codex available"), "{result}");
+    assert_eq!(
+        snapshot(&h).await["state"]["pendingInputRequests"],
+        json!([])
+    );
+    h.stop().await;
+}
+
+#[tokio::test]
+async fn space_chat_requests_local_codex_for_its_own_space_only() {
+    let home = tempfile::tempdir().unwrap();
+    let h = ToolHarness::start(home.path(), |_| {}).await;
+    let (status, space) = h
+        .api
+        .call(Method::POST, "/api/spaces", Some(json!({"name":"Demo"})))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{space}");
+    let files = format!("/api/spaces/{}/files", space["id"].as_str().unwrap());
+    let (status, file) = h
+        .api
+        .call(
+            Method::POST,
+            &files,
+            Some(json!({"kind":"file","name":"notes.txt"})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{file}");
+    let prompt = json!({"steps":[[{"tool":"bash","args":{"target":"client","command":"codex exec summarize notes","space":"other"}}]]});
+    let (status, sent) = h
+        .api
+        .call(
+            Method::POST,
+            &format!("{files}/messages"),
+            Some(json!({"path":"notes.txt","message":prompt.to_string()})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{sent}");
+    let pending = crate::support::eventually(
+        || h.api.get("/api/input-requests"),
+        |s| s["items"][0]["computer"].is_object(),
+    )
+    .await;
+    let request = &pending["items"][0];
+    assert_eq!(request["computer"]["kind"], "codex", "{pending}");
+    assert_eq!(request["computer"]["space"], space["id"]);
+    assert_eq!(request["runId"], sent["run"]["id"]);
+    let route = format!(
+        "/api/input-requests/{}",
+        request["requestId"].as_str().unwrap()
+    );
+    let (status, body) = h
+        .api
+        .call(Method::POST, &route, Some(json!({"status":"cancelled"})))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    h.stop().await;
+}

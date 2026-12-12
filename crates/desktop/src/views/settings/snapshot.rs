@@ -52,6 +52,7 @@ pub struct MoveDataFixture {
     pub hand_over: bool,
     pub merge: bool,
     pub shown: MoveDataShown,
+    pub background: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -69,6 +70,18 @@ thread_local! {
 /// Seeds every `SettingsView` built on this thread from now on; `None` clears it.
 pub fn set(fixture: Option<SettingsFixture>) {
     FIXTURE.with(|f| *f.borrow_mut() = fixture);
+}
+
+pub fn background_move() {
+    FIXTURE.with(|f| {
+        if let Some(data) = f
+            .borrow_mut()
+            .as_mut()
+            .and_then(|fixture| fixture.move_data.as_mut())
+        {
+            data.background = true;
+        }
+    });
 }
 
 pub(super) fn current() -> Option<SettingsFixture> {

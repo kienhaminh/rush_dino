@@ -11,7 +11,7 @@ Agents execute RushDino backend operations directly through typed in-process too
 
 ### In-process agent tools
 
-- When a task has a step that no available tool covers, a bot with `write` and `bash` can write a script in its workspace, run it with an installed interpreter and verify its output. For example, it can download a video, check the file, and pass the workspace path to `channel_send` for upload.
+- When a task has a step that no available tool covers, a bot with `bash` can write a script in its workspace, run it with an installed interpreter and verify its output. For example, it can download a video, check the file, and pass the workspace path to `channel_send` for upload.
 
 - **No CLI-over-HTTP loop for agents.** Agents never receive caller tokens or server addresses in `bash` and never drive RushDino over localhost HTTP. All agent backend operations run inside the backend through typed in-process tools receiving explicit `ToolExecutionContext` via `ToolContext`.
 - **Core domain and discovery tools** sit beside the core file, shell, web, skill, user, and messaging tools for Main and teammates:
@@ -20,7 +20,7 @@ Agents execute RushDino backend operations directly through typed in-process too
   - `team_tasks`: list, get, create, update, and delete/dispatch shared `/board` Kanban tasks (`bot_tasks`), and inspect bot roster entries (`list_agents`, `get_agent`). `created_by`, a task's origin channel, caller identity, and inbox dispatch provenance derive strictly from `ToolExecutionContext`. Dispatching a task its bot is still working on returns `already_dispatched` with the existing message instead of a second brief, and a blocked delivery leaves the task undispatched. When a bot finishes a task, its next backlog task is handed over on the same operator chat and root run.
   - `memory`: read-only recall across long-term Memory/Observations (`search_memory`), conversation history (`search_history`, `read_history`, `get_history`), and the caller's durable inbox (`inbox`), plus bot self-management (`read_self`, `update_self_notes`, `update_self_rules`) scoped strictly to the caller's own bot ID (and unavailable in read-only background turns).
   - `routines`: list, inspect, create, update, and delete recurring scheduled routines (`agent_loops`) and inspect run history (`list_runs`). Peer bots may manage only their own routines (`actor_id`), Main may manage routines across the team, and read-only background turns cannot mutate routines.
-  - `background_process`: start, list, check status, read logs, wait on, and stop server-owned background processes under the exact same sensitive-file check, mission-folder workspace pinning, and process-group controls as `bash`.
+  - `bash.process` can start, list, check status, read logs, wait on, and stop server-owned background processes under the exact same sensitive-file check, mission-folder workspace pinning, and process-group controls as `bash`.
   - `generate_image`: generate one PNG in the current Space on a file mission, or under `documents/images` for general work using the configured local CLI or Gemini image backends.
   - `capabilities`: discover installed coding agent CLIs (`codex`, `claude`, `agy`, `opencode`) and active provider transport layers before delegation.
   - `browser`: drive a real web browser in a tab of the bot's own ([Browser](#browser)).
@@ -29,6 +29,7 @@ Agents execute RushDino backend operations directly through typed in-process too
   - `channel_summary`: read or write the headline and summary of the channel a channel turn serves; only that channel's lead seat writes. Offered only in channel turns ([Channels](channels.md#channel-turns)).
   - `channel_react` lets a speaking bot place a native emoji reaction on the current group member’s message; `channel_delivery` chooses who speaks next and which message the final post replies to. Both are offered only in a channel turn with a live receipt ([Channel routing](channels.md#routing)).
   - `channel_history` lets a seated bot look up a public Telegram message by ID, search its text, or page through its current active group or topic. Offered only in channel turns ([Channel turns](channels.md#channel-turns)).
+  - `channel_profile` lets each connected bot update its own Telegram name, bio, description or avatar silently. The tool accepts no target account. Outside channels, read-only sessions and provisional routine turns cannot use it.
   - `channel_roles`: list channels with their seats and a channel's people, and set a seat role or a person's platform-wide role. Offered only to Main in an operator conversation, and refused anywhere else.
 - **Unified 4-layer tool contract.** Every built-in and server-core tool implements `TypedTool` (with JSON schemas derived from its typed args via `schemars`), registers once in `ToolRegistry`, says what it does and when to use it in its own description (a system prompt guide, `prompt_guide`, only for a rule the description cannot carry), says in which turns it is offered (`offered`, from the turn's `ToolExecutionContext`, so a tool that works only in a channel turn or only for Main with the operator stays out of every other turn's tool list and still checks its own authority when called), routes uniformly through `ToolRouter`, and executes via `ToolOrchestrator` with automatic output secret redaction.
 - **Authority comes from context.** Actor identity, conversation, run, mission confinement, and read-only scope come exclusively from `ToolExecutionContext`, never from model arguments or shell env tokens.
@@ -59,8 +60,12 @@ Why: sharing domain functions across tools and operator HTTP/CLI adapters keeps 
 
 ### Local CLI capabilities
 
+- `read` and `bash` default to `target=server`. The server owns the Space and runs commands in its pinned folder. The `capabilities` tool reports server installations.
+- In an interactive desktop chat, `bash` with `target=client` accepts `capabilities` or `codex exec <task>`. The desktop asks for approval each time. The task goes to Codex as text on stdin. A temporary MCP connection exposes the tree and text files of the pinned Space for inspection. The server bot applies and tests edits. A refusal or missing CLI never retries on another host.
+- `read` with `target=client` suggests a file. The operator selects the actual file. Client responses are outside content, limited to 4,096 characters.
+
 - **Read-only discovery before delegation.** `GET /api/system/capabilities` (for the operator UI/CLI) and the `capabilities` tool (for agents) share one detector (`LocalCliProbe`) to report installed coding agent CLIs (`codex`, `claude`, `agy`, `opencode`) alongside configured LLM provider connections separating Layer A provider transports (`subscription_oauth`, `api_key`) from Layer B CLI work tools (`cli_only`).
-- **Agents check presence first and keep the CLI boundary.** Coding and specialist bots (guided by the bundled `cli-delegation` skill) call the `capabilities` tool before invoking `codex`, `claude`, `opencode` or `agy`, never assume a binary is installed, and use `bash` for bounded runs or `background_process` for long-running work.
+- **Agents check presence first and keep the CLI boundary.** Coding and specialist bots (guided by the bundled `cli-delegation` skill) call the `capabilities` tool before invoking `codex`, `claude`, `opencode` or `agy`, never assume a binary is installed, and use `bash` for bounded runs or `bash.process` for long-running work.
 - **Delegate within scope.** The agent tool returns `local_clis` and `usage_hint`. The HTTP API uses `localClis` and `usageHint`. Availability indicates installation. Each CLI handles sign-in. Choose permissions for the assigned work and check the actual changes and results.
 - **Isolate conflicting edits.** The bundled `git-worktrees` skill explains how to separate concurrent writers and preserve local changes. It grants no permission to commit, publish, delete branches or rewrite shared instructions.
 
@@ -105,6 +110,8 @@ The workspace shares an authenticated connection. Each call still uses the acces
 
 ### File tools
 
+The workspace exposes `read` and `bash` for computer operations. Search and edit with server commands. Inspect current contents before changing files and verify the diff afterwards. The specialized `write`, `edit`, `glob`, `grep` and `background_process` tools remain registered for explicit internal scopes. The edit guarantees below apply to those specialized file tools only. A shell command does not check file digests.
+
 - **Nothing is cut silently.** `read` returns numbered lines and, for a long file, where to continue. Binary and non-UTF-8 files are refused.
 - **Edits are exact and atomic.** Each edit must match exactly once unless it asks to replace all; a call's edits apply in order and write once, all or nothing. A failure names the edit and why. The result is a diff.
 - **Stale writes are refused.** An `edit`, or a `write` over an existing file, is refused when the session has not read the file or the file has changed since the session last read or wrote it. A new file needs no read. Delegates sharing a conversation keep separate records, and read digests persist across server restarts in SQLite while writes always verify live disk bytes.
@@ -121,11 +128,13 @@ Why: cut at the bound alone, a long build or test log loses the failure in its m
 
 ### Background processes
 
-- **The server owns them.** The `background_process` tool (and `rushdino process` for the operator CLI) starts, lists, reads, waits on and stops processes that outlive the turn or `bash` call that started them.
+Use `bash` with a command and `process: {"action":"start"}`, or set `async_after_ms` to start once and wait briefly for completion before returning a handle. Follow up with a `process` action of `list`, `status`, `logs`, `wait` or `stop`. These operations require the background process facility in the turn's scope.
+
+- **The server owns them.** The `process` field on `bash` (and `rushdino process` for the operator CLI) starts, lists, reads, waits on and stops processes that outlive the turn or `bash` call that started them.
 - **Same runtime guardrails as `bash`.** An agent's start runs under the same sensitive-file command check, OS shell guard (Seatbelt on macOS, Landlock on Linux; [Safety](safety.md#runtime-guardrails)), mission-folder workspace pinning, and process-group controls as `bash` (with no approval prompt, and never without the guard). Owner, workspace, and confinement come from `ToolExecutionContext`, never from model arguments. The operator's own starts run without mission confinement.
 - **Stopped with their owner, timeout, or restart.** A process stops when its lifetime ends, when an optional output idle timeout expires (`idleTimeoutSecs` / `rushdino process start --idle-timeout`), when its owning delegation turn finishes (`delegation_ended`) or conversation/run resets, and when the server stops. Each process emits a `process` trace span under its caller turn and persists bounded private (`0600`) `.log` output cleaned up on pruning and restart; running process records write atomically to `running.json`, and a restarting server verifies live process-group membership and marker environment before reaping leftovers.
 - **Visibility.** An agent sees and controls the processes it started; the operator sees all.
-- **`bash` refuses to background.** Any unquoted backgrounding `&` (including mid-command or multiline) or detaching command (`nohup`, `disown`, `setsid`) is refused before running with a message naming `background_process`, and shell timeouts remind the caller to use `background_process`.
+- **`bash` refuses to background.** Any unquoted backgrounding `&` (including mid-command or multiline) or detaching command (`nohup`, `disown`, `setsid`) is refused before running with a message naming the process option, and shell timeouts remind the caller to use it.
 - **Output and count are bounded.**
 
 Why: a coding agent that cannot keep a dev server or watcher running cannot try what it built, and backgrounding inside `bash` either dies with the call or escapes every stop and record. Reusing `bash`'s guardrails keeps one rule for what an agent may run and where it may write without routing back through localhost HTTP.
@@ -138,7 +147,7 @@ Why: a coding agent that cannot keep a dev server or watcher running cannot try 
 | `crates/server/src/broker/` | Server-side execution brokers (shell commands, user input, image generation) |
 | `crates/common/src/error.rs` | Shared `AppError` taxonomy (`code`, `retryable`) and `ApiErrorEnvelope` |
 | `crates/agent/src/tools` | Core built-in tools (`crates/agent/src/tools/{team_tasks,manage_bots,memory,background_process,generate_image}.rs`, file, shell, web, skill, user, and messaging tools) |
-| `crates/server/src/agent_tools/` | Server-owned in-process tool adapters (`capabilities`, `channel_send`, `channel_summary`, `channel_history`, `channel_react`, `channel_roles`, `space`) |
+| `crates/server/src/agent_tools/` | Server-owned in-process tool adapters (`capabilities`, `channel_send`, `channel_summary`, `channel_history`, `channel_react`, `channel_profile`, `channel_roles`, `space`) |
 | `crates/server/src/capabilities_service.rs` | Shared capabilities domain report for `GET /api/system/capabilities` and the `capabilities` tool |
 | `crates/server/src/agent_tools/spaces.rs` | The `space` tool |
 | `crates/server/src/agent_tools/browser.rs`, `crates/server/src/browser/` | The `browser` tool, bot browser sessions, approvals, and the pinned agent-browser install |

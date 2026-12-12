@@ -82,6 +82,12 @@ pub(crate) trait ChannelPlatform: Send + Sync {
         ))
     }
 
+    async fn update_profile(&self, _bot_id: &str, _change: super::ProfileChange) -> Result<()> {
+        Err(rushdino_common::AppError::Agent(
+            "This platform does not support profile changes".into(),
+        ))
+    }
+
     fn telegram_account_id(&self, _bot_id: &str) -> Option<u64> {
         None
     }

@@ -159,9 +159,11 @@ pub fn render_general_section(
                     }));
             if can_move_data {
                 let entity = view_entity.clone();
-                menu = menu.item(PopupMenuItem::new("Move data…").on_click(move |_, _, cx| {
-                    entity.update(cx, |this, cx| this.open_move_data(cx));
-                }));
+                menu = menu.item(PopupMenuItem::new("Move data…").on_click(
+                    move |_, window, cx| {
+                        entity.update(cx, |this, cx| this.open_move_data(window, cx));
+                    },
+                ));
             }
             if let Some(address) = address.clone() {
                 menu = menu.item(
@@ -185,6 +187,27 @@ pub fn render_general_section(
         )
         .into_any_element(),
     ];
+
+    // A move sent to the background keeps a row until its report is read.
+    if let Some((label, status)) = view
+        .move_data
+        .as_ref()
+        .and_then(|data| data.background_status())
+    {
+        server_rows.push(
+            settings_row(
+                "Move data",
+                None,
+                Some(status),
+                [soft_button("settings-move-data", cx, rush)
+                    .label(label)
+                    .on_click(cx.listener(|this, _, window, cx| this.open_move_data(window, cx)))
+                    .into_any_element()],
+                rush,
+            )
+            .into_any_element(),
+        );
+    }
 
     // Where a server elsewhere runs is a detail for Developer mode.
     if developer_mode

@@ -23,7 +23,7 @@ use crate::models::canvas_cursors::{
 };
 use crate::theme::{RADIUS_PILL, RushTheme, TYPE_MICRO};
 use crate::views::chat::avatar::bot_accent;
-use crate::views::chat::presence::{BotPresence, render_presence_avatar};
+use crate::views::chat::presence::{BotPresence, Work, render_presence_avatar};
 
 const AVATAR: f32 = 20.0;
 const ARROW: f32 = 20.0;
@@ -350,7 +350,7 @@ fn cursor_elements(cursor: DrawnCursor, rush: RushTheme) -> Vec<AnyElement> {
                 &cursor.bot_id,
                 AVATAR,
                 cursor.presence,
-                cursor.tool.as_deref(),
+                Work::new(cursor.tool.as_deref(), false),
                 false,
             ))
             .child(

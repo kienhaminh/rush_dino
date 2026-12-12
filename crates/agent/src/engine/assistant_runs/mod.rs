@@ -124,6 +124,7 @@ pub(super) struct PreparedTurn {
     pub(super) user_msg_id: String,
     pub(super) background: Option<crate::background_scope::BackgroundKind>,
     pub(super) turn: crate::caller::Turn,
+    pub(super) desktop_turn: bool,
     pub(super) operator_chat_id: Option<String>,
 }
 

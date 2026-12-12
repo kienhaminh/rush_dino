@@ -34,13 +34,20 @@ fn contrast_ratio(fg: Hsla, bg: Hsla) -> f64 {
 }
 
 #[test]
-fn avatar_colors_keep_eyes_and_silhouettes_visible_in_both_sidebars() {
+fn avatar_accents_keep_their_foreground_and_fill_visible_in_both_themes() {
     for theme in [RushTheme::light(), RushTheme::dark()] {
         for color in super::BOT_AVATAR_COLORS {
             let paint = color.paint(theme.is_dark);
-            assert_eq!(paint.eye, if theme.is_dark { 0x000000 } else { 0xFFFFFF });
-            let eye = contrast_ratio(super::hex(paint.eye), super::hex(paint.fill));
-            assert!(eye >= 4.5, "{} eye contrast {eye:.2}", color.id);
+            assert_eq!(
+                paint.on_fill,
+                if theme.is_dark { 0x000000 } else { 0xFFFFFF }
+            );
+            let foreground = contrast_ratio(super::hex(paint.on_fill), super::hex(paint.fill));
+            assert!(
+                foreground >= 4.5,
+                "{} accent contrast {foreground:.2}",
+                color.id
+            );
             let body = super::hex(paint.fill);
             for surface in [
                 theme.chrome,

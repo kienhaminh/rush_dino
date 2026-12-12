@@ -78,6 +78,9 @@ pub(crate) async fn ask_operator(
     let Some(operator) = operator else {
         return Err("the operator cannot be asked from here".into());
     };
+    if ctx.workspace_fenced {
+        return Err("a Space turn must keep its write fence".into());
+    }
     if ctx.turn == Turn::Background {
         return Err(
             "a background session cannot ask the operator to run it without the guard".into(),

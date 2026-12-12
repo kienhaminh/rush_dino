@@ -10,7 +10,7 @@ use uuid::Uuid;
 
 use rushdino_agent::{
     input_validation::{validate_input_spec, validate_input_values},
-    ConversationCommitNotifier, InputRequest, InputRequestPayload, InputRequestResult,
+    ClientTask, ConversationCommitNotifier, InputRequest, InputRequestPayload, InputRequestResult,
     InputRequestStatus,
 };
 use rushdino_common::{AppError, Result};
@@ -21,6 +21,7 @@ struct PendingInputRequest {
     request: InputRequest,
     responder: oneshot::Sender<InputRequestResult>,
     generation: Uuid,
+    claim: Option<(Uuid, Option<String>)>,
 }
 
 #[derive(Default)]
@@ -126,6 +127,7 @@ impl InputRequestGate {
             conversation_id: conversation_id.to_owned(),
             run_id: run_id.map(ToOwned::to_owned),
             payload,
+            computer: None,
             created_at: created_at.to_rfc3339(),
         };
         self.request_input(request).await
@@ -147,6 +149,7 @@ impl InputRequestGate {
                     request,
                     responder: response_tx,
                     generation,
+                    claim: None,
                 },
             );
             pending.revision += 1;
@@ -176,6 +179,34 @@ impl InputRequestGate {
 
     pub fn has_pending(&self, request_id: &str) -> bool {
         self.lock_pending().entries.contains_key(request_id)
+    }
+
+    /// Atomically grant a computer request to one execution attempt. A repeat from the same
+    /// claimant is a liveness check; removal of the pending entry also removes the claim.
+    pub(crate) fn claim_computer(
+        &self,
+        request_id: &str,
+        claim: Uuid,
+        device_id: Option<String>,
+    ) -> Result<ClientTask> {
+        let mut pending = self.lock_pending();
+        let entry = pending
+            .entries
+            .get_mut(request_id)
+            .ok_or_else(|| AppError::NotFound(format!("input request '{request_id}' not found")))?;
+        let task = entry.request.computer.clone().ok_or_else(|| {
+            AppError::Conflict("input request is not a computer request".to_owned())
+        })?;
+        match &entry.claim {
+            None => entry.claim = Some((claim, device_id)),
+            Some((existing, device)) if *existing == claim && *device == device_id => {}
+            Some(_) => {
+                return Err(AppError::Conflict(
+                    "input request already claimed".to_owned(),
+                ))
+            }
+        }
+        Ok(task)
     }
 
     pub(crate) fn live_snapshot_for_conversation(&self, id: &str) -> (u64, Vec<InputRequest>) {

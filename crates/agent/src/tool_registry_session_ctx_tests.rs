@@ -187,3 +187,23 @@ fn a_turn_offers_only_the_tools_that_fit_it() {
     assert_eq!(names(&channel), ["channel_only", "read"]);
     assert_eq!(session.active_definitions().len(), 2);
 }
+
+#[test]
+fn workspace_omits_legacy_tool_guides() {
+    let tools: Vec<Arc<dyn Tool>> = vec![
+        Arc::new(GuidedTool {
+            n: "write",
+            guide: Some("Write guide."),
+        }),
+        Arc::new(GuidedTool {
+            n: "bash",
+            guide: Some("Bash guide."),
+        }),
+    ];
+    let session = SessionToolContext::new(tools);
+    assert_eq!(session.workspace().active_prompt_guides(), ["Bash guide."]);
+    assert_eq!(
+        session.restricted_to(&["write"]).active_prompt_guides(),
+        ["Write guide."]
+    );
+}

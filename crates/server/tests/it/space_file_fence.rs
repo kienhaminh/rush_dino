@@ -3,7 +3,7 @@
 //!
 //! Failure modes this guards:
 //! - Main or a teammate on the file's mission writes outside the Space folder with `bash`
-//!   or with the `write` tool's absolute path;
+//!   using an absolute path;
 //! - the teammate's turn keeps its own workspace instead of the Space folder, so its work
 //!   lands somewhere the operator never looks;
 //! - a Space folder inside another repository switches that repository's branch;
@@ -94,7 +94,7 @@ async fn a_bot_publishes_a_document_to_its_named_space_without_a_folder_picker()
     assert_eq!(status, StatusCode::OK, "{file}");
     let task = json!({"steps": [
         step("space", json!({"action": "create_folder", "name": "Reports"})),
-        step("write", json!({"path": "Reports/observations.csv", "content": "count\n3\n"})),
+        step("bash", json!({"command": "printf 'count\\n3\\n' > Reports/observations.csv"})),
         step("space", json!({"action": "write_file", "path": "Reports/findings.md", "content": "# Findings\nActual report contents."})),
         step("space", json!({"action": "save_result", "path": "Reports/findings.md", "title": "Research findings"})),
     ]});
@@ -179,7 +179,7 @@ async fn file_turns_stay_in_the_space_folder() {
                 "name": "scout",
                 "description": "Runs shell commands",
                 "systemPrompt": "You are Scout, a teammate.",
-                "tools": "read, write, bash",
+                "tools": "read, bash",
                 "inboxEnabled": true,
                 "create": true,
             }),
@@ -219,13 +219,14 @@ async fn file_turns_stay_in_the_space_folder() {
 
     let scout_task = json!({"steps": [
         step("bash", json!({"command": "echo scout > scout.txt && pwd -P"})),
-        step("write", json!({"path": sibling.join("scout-write.txt"), "content": "x"})),
+        step("bash", json!({"command": format!("printf x > '{}'", sibling.join("scout-write.txt").display())})),
     ]})
     .to_string();
     let main_task = json!({"steps": [
         step("bash", json!({"command": "echo main > main.txt && pwd -P"})),
-        step("write", json!({"path": sibling.join("main-write.txt"), "content": "x"})),
-        step("write", json!({"path": "src/made.txt", "content": "inside"})),
+        step("bash", json!({"command": format!("printf x > '{}'", sibling.join("main-write.txt").display())})),
+        step("bash", json!({"command": "mkdir -p src && printf inside > src/made.txt"})),
+        step("bash", json!({"command": format!("printf supervised > supervised.txt && printf x > '{}'", sibling.join("background-write.txt").display()), "async_after_ms": 10000})),
         step("message_agent", json!({"to": "scout", "content": scout_task})),
     ]});
     let (status, sent) = h
@@ -262,8 +263,12 @@ async fn file_turns_stay_in_the_space_folder() {
         project.join("scout.txt").exists(),
         "the teammate works in the Space folder"
     );
-    // File tools cannot write outside the Space folder.
-    for name in ["main-write.txt", "scout-write.txt"] {
+    // Shell commands cannot write outside the Space folder.
+    assert_eq!(
+        std::fs::read_to_string(project.join("supervised.txt")).unwrap(),
+        "supervised"
+    );
+    for name in ["main-write.txt", "scout-write.txt", "background-write.txt"] {
         assert!(
             !sibling.join(name).exists(),
             "{name} escaped the Space folder"
@@ -277,10 +282,10 @@ async fn file_turns_stay_in_the_space_folder() {
     assert!(
         main.iter()
             .chain(&scout)
-            .filter(|r| r.contains("[tool_error:write]") && r.contains("sibling"))
+            .filter(|r| r.contains("Permission denied") || r.contains("Operation not permitted"))
             .count()
-            == 2,
-        "the write tool refuses both writes outside: {main:?} {scout:?}"
+            >= 2,
+        "the shell fence refuses both writes outside: {main:?} {scout:?}"
     );
 
     // Removing the Space retires the mission; the file chat cannot start a new turn.

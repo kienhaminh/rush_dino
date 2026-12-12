@@ -2,6 +2,7 @@ mod arg_types;
 pub mod background_process;
 pub mod bash;
 pub mod channel_delivery;
+pub mod computer;
 pub mod context_handoff;
 pub mod file_edit;
 pub mod file_read;
@@ -107,10 +108,10 @@ impl ToolContributor for BuiltinToolContributor {
                     .with_provider(self.provider.clone())
                     .with_allowed_hosts(self.allowed_external_hosts.clone()),
             ),
-            Arc::new(FileReadTool::new(
-                self.home_dir.clone(),
-                self.file_states.clone(),
-            )),
+            Arc::new(
+                FileReadTool::new(self.home_dir.clone(), self.file_states.clone())
+                    .with_operator(self.system_broker.clone()),
+            ),
             Arc::new(
                 FileWriteTool::new(self.home_dir.clone(), self.file_states.clone())
                     .starting_in_work()
@@ -129,7 +130,8 @@ impl ToolContributor for BuiltinToolContributor {
                     self.system_broker.clone(),
                     self.home_dir.clone(),
                 )
-                .with_operator(self.system_broker.clone()),
+                .with_operator(self.system_broker.clone())
+                .with_process_launcher(self.process_launcher.clone()),
             ),
             Arc::new(RequestUserInputTool::new(self.system_broker.clone())),
             Arc::new(

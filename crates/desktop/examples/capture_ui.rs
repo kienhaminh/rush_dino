@@ -767,6 +767,32 @@ fn scenes() -> Vec<Scene> {
             setup_settings_move_data_running,
             false,
         ),
+        click_scene(
+            "settings_move_data_background",
+            setup_settings_move_data_running,
+            |_, _| (815.0, 557.0),
+        ),
+        scene(
+            "settings_move_data_summary",
+            setup_settings_move_data_summary,
+            true,
+        ),
+        click_scene(
+            "settings_move_data_details",
+            setup_settings_move_data_summary,
+            |_, _| (455.0, 459.0),
+        ),
+        scene("settings_move_data_notice", setup_move_notice, false),
+        click_scene(
+            "settings_move_data_notice_open",
+            setup_move_notice,
+            |_, _| (1140.0, 99.0),
+        ),
+        scene(
+            "settings_move_data_notice_failed",
+            setup_move_notice_failed,
+            false,
+        ),
         scene(
             "settings_move_data_done",
             setup_settings_move_data_done,
@@ -1106,6 +1132,12 @@ fn capture_scene(
     cx.update_window(window, |_, window, app| window.simulate_next_frame(app))
         .expect("settle initial layout");
     settle(cx);
+    if scene.name.starts_with("settings_move_data_notice") {
+        cx.advance_clock(std::time::Duration::from_millis(550));
+        cx.update_window(window, |_, window, app| window.simulate_next_frame(app))
+            .expect("finish notification entrance");
+        settle(cx);
+    }
     let mut effective = true;
     if let Some(click) = scene.click {
         if let Some(hover) = scene.hover {
@@ -1160,6 +1192,10 @@ fn capture_scene(
         effective &= before.as_raw() != after.as_raw();
     }
 
+    if scene.name == "settings_move_data_notice_open" {
+        cx.advance_clock(std::time::Duration::from_millis(550));
+        settle(cx);
+    }
     if let Some(hover) = scene.final_hover {
         cx.simulate_mouse_move(
             window,
@@ -2377,6 +2413,7 @@ fn move_fixture(state: &mut AppState, hand_over: bool, merge: bool, shown: MoveD
             hand_over,
             merge,
             shown,
+            background: false,
         }),
         ..Default::default()
     }));
@@ -2403,6 +2440,31 @@ fn setup_settings_move_data_running(state: &mut AppState) {
     );
 }
 
+fn setup_settings_move_data_summary(state: &mut AppState) {
+    move_fixture(state, false, true, MoveDataShown::Done(MoveReport {
+        manifest: Manifest::default(),
+        bytes: 163_264_000,
+        notes: vec![
+            "Added 316 other records.".into(),
+            "Kept this server's version of what both had (the same id or the same content): 7 bots, 30 chats and 1,868 messages.".into(),
+            "Kept this server's copy of 29 files both had.".into(),
+            "Filled in settings this server lacked: profiles example.".into(),
+            "Filled in secrets this server lacked: example_key.".into(),
+        ],
+        cli_notes: vec!["Not installed on Railway Studio — codex and opencode.".into()],
+    }));
+}
+
+fn setup_move_notice(state: &mut AppState) {
+    setup_settings_move_data_summary(state);
+    settings_snapshot::background_move();
+}
+
+fn setup_move_notice_failed(state: &mut AppState) {
+    setup_settings_move_data_failed(state);
+    settings_snapshot::background_move();
+}
+
 fn setup_settings_move_data_done(state: &mut AppState) {
     move_fixture(
         state,
@@ -2427,9 +2489,7 @@ fn setup_settings_move_data_done(state: &mut AppState) {
                  keeps running; turn them on once the source no longer runs them."
                     .to_owned(),
             ],
-            next_steps: vec![
-                "Sign in codex and claude on Railway Studio (Settings › Providers).".to_owned(),
-            ],
+            cli_notes: vec!["Not signed in on Railway Studio — codex and claude.".to_owned()],
         }),
     );
 }
@@ -2468,7 +2528,7 @@ fn setup_settings_move_data_merge_done(state: &mut AppState) {
                  \"openrouter\"."
                     .to_owned(),
             ],
-            next_steps: Vec::new(),
+            cli_notes: Vec::new(),
         }),
     );
 }
@@ -4583,6 +4643,7 @@ fn fixture_agent(
         model_source: resolved_model.map(|_| "default".to_owned()),
         mood: AgentMood::Idle,
         active_task: None,
+        activity: None,
         current_step: None,
         pending_inbox_count: 0,
         pending_approval_count: 0,

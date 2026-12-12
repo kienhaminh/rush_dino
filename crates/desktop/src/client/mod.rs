@@ -1,6 +1,7 @@
 pub mod api;
 pub mod backend;
 pub mod brain;
+pub mod computer;
 pub mod connect_code;
 pub mod credential;
 pub mod dictation;
@@ -12,6 +13,7 @@ pub mod openrouter_oauth;
 pub mod pairing;
 pub mod profiles;
 pub mod signer;
+mod space_mcp;
 pub mod spaces;
 pub mod state_transfer;
 pub mod tls;

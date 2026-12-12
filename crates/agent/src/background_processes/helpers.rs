@@ -77,13 +77,7 @@ pub fn backgrounding_hint(command: &str) -> Option<String> {
     if !background_ampersand && !detaches {
         return None;
     }
-    Some(
-        "This command backgrounds a process, which bash cannot keep: it is killed when the call \
-         ends, or escapes every stop. Start long-running commands (dev servers, watchers, long \
-         test runs) with the `background_process` tool (`action: \"start\"`, `name`, `command`), \
-         then monitor or stop it with `action: \"wait\"`, `\"logs\"`, or `\"stop\"`."
-            .to_owned(),
-    )
+    Some("Use bash with process: { action: \"start\" } for long jobs. Remove shell backgrounding and use process actions to inspect or stop the job.".to_owned())
 }
 
 /// Returns `true` if `command` contains an unquoted, unescaped backgrounding `&`
