@@ -22,6 +22,7 @@ const GMAIL_SVG: &str = include_str!("../assets/providers/gmail-color.svg");
 const GOOGLE_DRIVE_SVG: &str = include_str!("../assets/providers/google-drive-color.svg");
 const RAILWAY_SVG: &str = include_str!("../assets/providers/railway.svg");
 const SUPABASE_SVG: &str = include_str!("../assets/providers/supabase-color.svg");
+const TELEGRAM_SVG: &str = include_str!("../assets/providers/telegram-color.svg");
 const GITHUB_SVG: &str = include_str!("../assets/providers/github.svg");
 const TYPESAFE_PNG: &[u8] = include_bytes!("../assets/providers/typesafe.png");
 const TINYFISH_PNG: &[u8] = include_bytes!("../assets/providers/tinyfish.png");
@@ -48,10 +49,11 @@ pub enum BrandLogoKind {
     Railway,
     Supabase,
     GitHub,
+    Telegram,
 }
 
 impl BrandLogoKind {
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 15] = [
         Self::OpenAI,
         Self::Anthropic,
         Self::Antigravity,
@@ -66,6 +68,7 @@ impl BrandLogoKind {
         Self::Railway,
         Self::Supabase,
         Self::GitHub,
+        Self::Telegram,
     ];
 
     /// Maps provider kinds, coding CLI ids, credential field names, and connector names onto a
@@ -85,6 +88,7 @@ impl BrandLogoKind {
             "drive" | "google_drive" | "google-drive" => Some(Self::GoogleDrive),
             "railway" => Some(Self::Railway),
             "supabase" => Some(Self::Supabase),
+            "telegram" => Some(Self::Telegram),
             "github" => Some(Self::GitHub),
             _ => None,
         }
@@ -117,6 +121,7 @@ impl BrandLogoKind {
             Self::GoogleDrive => BrandLogoAsset::Svg(GOOGLE_DRIVE_SVG),
             Self::Railway => BrandLogoAsset::Svg(RAILWAY_SVG),
             Self::Supabase => BrandLogoAsset::Svg(SUPABASE_SVG),
+            Self::Telegram => BrandLogoAsset::Svg(TELEGRAM_SVG),
             Self::GitHub => BrandLogoAsset::Svg(GITHUB_SVG),
         }
     }
@@ -257,6 +262,10 @@ mod tests {
         assert_eq!(
             BrandLogoKind::from_str_id("github"),
             Some(BrandLogoKind::GitHub)
+        );
+        assert_eq!(
+            BrandLogoKind::from_str_id("telegram"),
+            Some(BrandLogoKind::Telegram)
         );
         assert_eq!(BrandLogoKind::from_str_id("unknown"), None);
     }

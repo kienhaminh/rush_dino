@@ -156,14 +156,18 @@ pub fn task_status_label(status: &str) -> &'static str {
 }
 
 /// Telegram row status line (web `BotCommunication`).
-pub fn telegram_summary(status: Option<&BotTelegramStatus>, bot_name: &str) -> String {
+pub fn telegram_summary(status: Option<&BotTelegramStatus>) -> String {
     let username = status
         .and_then(|s| s.bot_username.as_deref())
         .filter(|u| !u.is_empty());
     match (status.map(|s| s.state.as_str()), username) {
         (Some("connected"), Some(user)) => format!("Connected · @{user}"),
         (Some("pairing"), Some(user)) => format!("Waiting to pair · @{user}"),
-        _ => format!("Chat with {bot_name} outside the app"),
+        (Some("disconnected"), Some(user)) => format!("Off · @{user}"),
+        (Some("connected"), None) => "Connected".to_owned(),
+        (Some("pairing"), None) => "Waiting to pair".to_owned(),
+        (Some("error"), _) => "Connection error".to_owned(),
+        _ => "Connect".to_owned(),
     }
 }
 
@@ -677,17 +681,18 @@ mod tests {
             bot_username: user.map(str::to_owned),
         };
         assert_eq!(
-            telegram_summary(Some(&status("connected", Some("dino_bot"))), "Dino"),
+            telegram_summary(Some(&status("connected", Some("dino_bot")))),
             "Connected · @dino_bot"
         );
         assert_eq!(
-            telegram_summary(Some(&status("pairing", Some("dino_bot"))), "Dino"),
+            telegram_summary(Some(&status("pairing", Some("dino_bot")))),
             "Waiting to pair · @dino_bot"
         );
         assert_eq!(
-            telegram_summary(None, "Dino"),
-            "Chat with Dino outside the app"
+            telegram_summary(Some(&status("disconnected", Some("dino_bot")))),
+            "Off · @dino_bot"
         );
+        assert_eq!(telegram_summary(None), "Connect");
     }
 
     fn board_task(id: &str, status: &str, position: i64) -> BotTask {

@@ -45,6 +45,7 @@ use gpui_component::{
     menu::{DropdownMenu as _, PopupMenuItem},
     scroll::ScrollableElement as _,
     spinner::Spinner,
+    tooltip::Tooltip,
     v_flex,
 };
 use gpui_kit_assets::IconName as KitIcon;
@@ -80,7 +81,7 @@ const CENTRE_MAX_WIDTH: f32 = 620.0;
 const PANEL_WIDTH: f32 = 300.0;
 /// Below this window width the panel moves under the chosen chat, in its scroll.
 const PANEL_DOCK_MIN: f32 = 1100.0;
-/// The chosen chat's header row (mock `.ch-hd`): title over platform, state on the right.
+/// The chosen chat's header row (mock `.ch-hd`): platform logo beside the title, state on the right.
 const HEADER_HEIGHT: f32 = 64.0;
 const LIST_AVATAR: f32 = 36.0;
 const ACTIVITY_AVATAR: f32 = 24.0;
@@ -848,7 +849,9 @@ impl ChannelsView {
             let is_selected = selected == Some(channel.id.as_str());
             let id = channel.id.clone();
             let meta = channel.list_meta();
+            let logo = crate::brand_logos::render_provider_logo(&channel.platform, 16.0, cx);
             let avatar = div()
+                .relative()
                 .flex_shrink_0()
                 .size(px(LIST_AVATAR))
                 .rounded_full()
@@ -866,6 +869,26 @@ impl ChannelsView {
                         .text_size(TYPE_BODY)
                         .font_weight(FontWeight::MEDIUM)
                         .child(letter),
+                })
+                .when_some(logo, |avatar, logo| {
+                    let platform = model::platform_label(&channel.platform).to_owned();
+                    avatar.child(
+                        div()
+                            .id(SharedString::from(format!(
+                                "channel-platform-{}",
+                                channel.id
+                            )))
+                            .absolute()
+                            .right(px(-3.0))
+                            .bottom(px(-3.0))
+                            .rounded_full()
+                            .p(px(1.0))
+                            .bg(rush.canvas)
+                            .child(logo)
+                            .tooltip(move |window, cx| {
+                                Tooltip::new(platform.clone()).build(window, cx)
+                            }),
+                    )
                 });
             h_flex()
                 .id(SharedString::from(format!("channel-row-{}", channel.id)))
@@ -918,18 +941,20 @@ impl ChannelsView {
                                 )
                                 .child(state_mark(channel.state, rush)),
                         )
-                        .child(
-                            div()
-                                .truncate()
-                                .text_size(TYPE_MICRO)
-                                .line_height(px(16.0))
-                                .text_color(if meta.waiting {
-                                    rush.attention
-                                } else {
-                                    rush.text_muted
-                                })
-                                .child(meta.text),
-                        ),
+                        .when(!meta.text.is_empty(), |column| {
+                            column.child(
+                                div()
+                                    .truncate()
+                                    .text_size(TYPE_MICRO)
+                                    .line_height(px(16.0))
+                                    .text_color(if meta.waiting {
+                                        rush.attention
+                                    } else {
+                                        rush.text_muted
+                                    })
+                                    .child(meta.text),
+                            )
+                        }),
                 )
         });
 
@@ -1029,21 +1054,33 @@ impl ChannelsView {
             .gap_3()
             .items_center()
             .child(
-                v_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .gap_0p5()
-                    .child(
-                        crate::theme::toolbar_title(div())
-                            .truncate()
-                            .text_color(rush.text)
-                            .child(channel.display_title()),
-                    )
-                    .child(line(
+                match crate::brand_logos::render_provider_logo(&channel.platform, 22.0, cx) {
+                    Some(logo) => {
+                        let platform = model::platform_label(&channel.platform).to_owned();
+                        div()
+                            .id("channel-platform")
+                            .flex_shrink_0()
+                            .child(logo)
+                            .tooltip(move |window, cx| {
+                                Tooltip::new(platform.clone()).build(window, cx)
+                            })
+                            .into_any_element()
+                    }
+                    None => line(
                         model::platform_label(&channel.platform).to_owned(),
                         TYPE_MICRO,
                         rush.text_subtle,
-                    )),
+                    )
+                    .into_any_element(),
+                },
+            )
+            .child(
+                crate::theme::toolbar_title(div())
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_color(rush.text)
+                    .child(channel.display_title()),
             )
             .child(state_menu);
         window_drag(h_flex().id("channel-header"))

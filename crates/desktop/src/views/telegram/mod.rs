@@ -65,6 +65,7 @@ const DIALOG_WIDTH: f32 = 420.0;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Action {
     Connect,
+    Enable,
     Pair,
     Disconnect,
 }
@@ -118,27 +119,38 @@ pub fn open_telegram_dialog(
         let guard_ok = dialog.clone();
         let title = dialog.read(cx).title();
         let footer = dialog.update(cx, |view, cx| view.footer(cx));
-        d.title(toolbar_title(div()).mr_6().truncate().child(title))
-            .w(px(DIALOG_WIDTH))
-            .centered()
-            .px_5()
-            .py_4()
-            .child(dialog.clone())
-            .when_some(footer, |d, footer| d.footer(footer))
-            .close_button(!busy)
-            .on_cancel(move |_, _, cx| model::may_close(guard_cancel.read(cx).busy.is_some()))
-            // Enter never closes the dialog: it connects with the typed token (or says why it
-            // cannot) when the form is shown and nothing is running.
-            .on_ok(move |_, _, cx| {
-                guard_ok.update(cx, |d, cx| d.press_enter(cx));
-                false
-            })
-            // Runs on every close (×, Escape, backdrop): the typed token is wiped.
-            .on_close(move |_, window, cx| {
-                on_close.update(cx, |d, cx| d.wipe_token(window, cx));
-            })
-            .entrance(dialog_entrance())
-            .map(|d| dialog_surface(d, cx.rush_theme()))
+        d.title(
+            h_flex()
+                .mr_6()
+                .min_w_0()
+                .items_center()
+                .gap_2()
+                .when_some(
+                    crate::brand_logos::render_provider_logo("telegram", 20.0, cx),
+                    |row, logo| row.child(logo),
+                )
+                .child(toolbar_title(div()).min_w_0().truncate().child(title)),
+        )
+        .w(px(DIALOG_WIDTH))
+        .centered()
+        .px_5()
+        .py_4()
+        .child(dialog.clone())
+        .when_some(footer, |d, footer| d.footer(footer))
+        .close_button(!busy)
+        .on_cancel(move |_, _, cx| model::may_close(guard_cancel.read(cx).busy.is_some()))
+        // Enter never closes the dialog: it connects with the typed token (or says why it
+        // cannot) when the form is shown and nothing is running.
+        .on_ok(move |_, _, cx| {
+            guard_ok.update(cx, |d, cx| d.press_enter(cx));
+            false
+        })
+        // Runs on every close (×, Escape, backdrop): the typed token is wiped.
+        .on_close(move |_, window, cx| {
+            on_close.update(cx, |d, cx| d.wipe_token(window, cx));
+        })
+        .entrance(dialog_entrance())
+        .map(|d| dialog_surface(d, cx.rush_theme()))
     });
 }
 
@@ -300,7 +312,7 @@ impl TelegramDialog {
                     }
                 }
             }
-            Action::Pair | Action::Disconnect => None,
+            Action::Enable | Action::Pair | Action::Disconnect => None,
         };
         let state = self.app_state.read(cx);
         let api = state.api.clone().filter(|_| state.server_status.is_ready());
@@ -318,12 +330,13 @@ impl TelegramDialog {
         self.run(
             cx,
             async move {
-                match (action, token) {
-                    (Action::Connect, Some(token)) => {
-                        api.connect_agent_telegram(&agent_id, &token).await
+                match action {
+                    Action::Connect | Action::Enable => {
+                        api.connect_agent_telegram(&agent_id, token.as_deref())
+                            .await
                     }
-                    (Action::Pair, _) => api.pair_agent_telegram(&agent_id).await,
-                    _ => api.disconnect_agent_telegram(&agent_id).await,
+                    Action::Pair => api.pair_agent_telegram(&agent_id).await,
+                    Action::Disconnect => api.disconnect_agent_telegram(&agent_id).await,
                 }
             },
             move |view, result, cx| {
@@ -415,12 +428,11 @@ impl TelegramDialog {
             }
             (Some(Panel::Token), _) => "Replace bot token".to_owned(),
             (Some(Panel::Disconnect), _) => "Disconnect Telegram?".to_owned(),
+            (Some(Panel::Overview), Some(s)) if s.can_enable() => "Telegram is off".to_owned(),
             (Some(Panel::Overview), Some(s)) if s.state == "pairing" => {
-                "Pair your Telegram chat".to_owned()
+                "Pair your private chat".to_owned()
             }
-            (Some(Panel::Overview), Some(s)) if s.state == "connected" => {
-                "Connected to Telegram".to_owned()
-            }
+            (Some(Panel::Overview), Some(s)) if s.state == "connected" => "Connected".to_owned(),
             _ => format!("Telegram for {}", self.name),
         }
     }
@@ -521,9 +533,22 @@ impl TelegramDialog {
                 );
                 let row = row
                     .justify_end()
-                    .when(!connected, |row| row.child(self.replace_token_button(cx)))
+                    .when(!connected && !status.can_enable(), |row| {
+                        row.child(self.replace_token_button(cx))
+                    })
                     .child(self.panel_button(disconnect, Panel::Disconnect, cx));
-                if !connected && pair_command(status).is_none() {
+                if status.can_enable() {
+                    row.child(
+                        primary
+                            .label(if self.busy == Some(Action::Enable) {
+                                "Enabling…"
+                            } else {
+                                "Enable Telegram"
+                            })
+                            .disabled(busy || !ready)
+                            .on_click(cx.listener(|view, _, _, cx| view.act(Action::Enable, cx))),
+                    )
+                } else if !connected && pair_command(status).is_none() {
                     row.child(self.pair_button(primary.label(pair_label(status.paired, busy)), cx))
                 } else {
                     row.when_some(
@@ -558,8 +583,10 @@ impl TelegramDialog {
             )
             .child(match self.validation_error {
                 Some(err) => error_line(err, rush),
-                None if replacing => note("A new token requires pairing your chat again.", rush),
-                None => note("Get a token from @BotFather with /newbot.", rush),
+                None if replacing => {
+                    note("If you change the token, you’ll need to pair again.", rush)
+                }
+                None => note("Send /newbot to @BotFather.", rush),
             })
     }
 
@@ -580,13 +607,12 @@ impl TelegramDialog {
         match status.state.as_str() {
             "pairing" => {
                 let Some(command) = pair_command(status) else {
-                    return body
-                        .child("Your pairing code has expired. Generate a new one to continue.");
+                    return body.child("Pairing code expired.");
                 };
                 let recipient = handle
                     .map(|u| format!("@{u}"))
                     .unwrap_or_else(|| "your bot".into());
-                body.child(format!("Send this command privately to {recipient}."))
+                body.child(format!("Send this in a private chat with {recipient}."))
                     .child(
                         h_flex()
                             .w_full()
@@ -618,8 +644,8 @@ impl TelegramDialog {
                             ),
                     )
             }
-            "connected" => {
-                let detail = |label: &'static str, value: String, action: Button| {
+            "connected" | "disconnected" => {
+                let detail = |label: &'static str, value: String, action: Option<Button>| {
                     let value = SharedString::from(value);
                     h_flex()
                         .items_center()
@@ -643,11 +669,22 @@ impl TelegramDialog {
                                     Tooltip::new(value.clone()).build(window, cx)
                                 }),
                         )
-                        .child(action.flex_shrink_0())
+                        .when_some(action, |row, button| row.child(button.flex_shrink_0()))
                 };
                 let bot = handle
                     .map(|u| format!("@{u}"))
                     .unwrap_or_else(|| self.name.clone());
+                let body =
+                    body.gap_1p5()
+                        .child(detail("Bot", bot, Some(self.replace_token_button(cx))));
+                if status.can_enable() {
+                    return body
+                        .child(detail("Private chat", paired_chat(status), None))
+                        .child(note(
+                            "If this bot is running elsewhere, stop it there first.",
+                            rush,
+                        ));
+                }
                 let generating = self.busy == Some(Action::Pair);
                 let pair = self.pair_button(
                     action_icon(
@@ -658,9 +695,7 @@ impl TelegramDialog {
                     .loading(generating),
                     cx,
                 );
-                body.gap_1p5()
-                    .child(detail("Bot", bot, self.replace_token_button(cx)))
-                    .child(detail("Private chat", paired_chat(status), pair))
+                body.child(detail("Private chat", paired_chat(status), Some(pair)))
             }
             _ => body
                 .child(error_line(
@@ -707,7 +742,7 @@ impl Render for TelegramDialog {
             }
             Panel::Overview => body.child(self.overview(status, &rush, cx)),
             Panel::Disconnect => body.child(format!(
-                "{} will stop replying on Telegram and its saved bot token will be removed.",
+                "This removes the saved token and stops {} from replying on Telegram.",
                 self.name
             )),
         };

@@ -26,6 +26,18 @@ fn parses_the_server_status_in_camel_case() {
 }
 
 #[test]
+fn enable_is_only_for_inactive_bots_with_a_saved_token() {
+    for paired in [true, false] {
+        let s = status(json!({"state": "disconnected", "tokenConfigured": true, "paired": paired}));
+        assert!(s.can_enable());
+    }
+    assert!(!status(json!({"state": "disconnected"})).can_enable());
+    for state in ["connected", "pairing", "error"] {
+        assert!(!status(json!({"state": state, "tokenConfigured": true})).can_enable());
+    }
+}
+
+#[test]
 fn an_expired_code_has_no_command() {
     let s = status(json!({ "state": "pairing", "paired": false, "tokenConfigured": true }));
     assert_eq!(pair_command(&s), None);
