@@ -6268,6 +6268,7 @@ dependencies = [
  "open",
  "rand 0.9.5",
  "reqwest",
+ "rushdino-dino",
  "rustls",
  "rustls-webpki",
  "semver",
@@ -6282,6 +6283,14 @@ dependencies = [
  "toml 0.8.23",
  "usvg 0.46.0",
  "uuid",
+]
+
+[[package]]
+name = "rushdino-dino"
+version = "0.1.0"
+dependencies = [
+ "tiny-skia-path",
+ "zeno",
 ]
 
 [[package]]

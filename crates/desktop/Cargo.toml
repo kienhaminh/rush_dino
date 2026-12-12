@@ -48,13 +48,14 @@ chrono = { version = "0.4", features = ["serde"] }
 log = "0.4"
 open = "5"
 dirs = "5"
-image = { version = "0.25", optional = true }
+image = { version = "0.25", default-features = false }
+rushdino-dino = { path = "dino" }
 
 [features]
 visual-snapshot = [
     "gpui/test-support",
     "gpui-platform/test-support",
-    "dep:image",
+    "image/default",
 ]
 
 [[example]]
@@ -110,3 +111,7 @@ gpui-apple = { package = "gpui-pre-apple", version = "=0.3.14", features = ["fon
 [profile.dev.package."*"]
 opt-level = 2
 debug = false
+
+# The animated portrait paths are rasterized on the UI thread.
+[profile.dev.package.rushdino-dino]
+opt-level = 3
