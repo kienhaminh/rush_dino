@@ -12,28 +12,34 @@ Checks:
 
 Reviewed findings that stay go in .config/deadcode.toml. Exits 1 when anything else is found.
 
-    python3 scripts/deadcode.py [--build] [--full]
+    python3 scripts/deadcode.py [--build] [--full [--fresh]]
 
---full takes a few minutes: it indexes the workspace with rust-analyzer (set RUST_ANALYZER, e.g.
-"rustup run 1.98.0 rust-analyzer"; older versions miss method calls).
+--full uses the pinned rust-analyzer and rust-src (rustup component add rust-analyzer rust-src).
+Root and desktop cache symbols independently under target/deadcode. Use --fresh after changing
+external build inputs. A custom RUST_ANALYZER command bypasses the cache.
 """
 
 import argparse
 import collections
 import csv
 import glob
+import hashlib
+import json
 import os
 import re
 import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
+import time
 import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 HACK = "rushdino-workspace-hack"
 FULL = False
+FRESH = False
 DEP_SECTIONS = ("dependencies", "dev-dependencies", "build-dependencies")
 
 
@@ -114,12 +120,115 @@ def proto_fields(data):
         yield key >> 3, value
 
 
-def semantic_unused_exports():
-    index = ROOT / "target" / "deadcode" / "index.scip"
-    index.parent.mkdir(parents=True, exist_ok=True)
-    command = shlex.split(os.environ.get("RUST_ANALYZER", "rust-analyzer"))
-    subprocess.run(command + ["scip", ".", "--output", str(index)], cwd=ROOT, check=True, capture_output=True)
+def workspaces():
+    yield ROOT
+    desktop = ROOT / "crates/desktop"
+    if (desktop / "Cargo.toml").is_file():
+        yield desktop
+
+
+def index_key(workspace):
+    """Include dirty and untracked sources, manifests and the shared desktop video crate."""
+    digest = hashlib.sha256(Path(__file__).read_bytes())
+    for tool in ("rust-analyzer", "rustc", "cargo"):
+        try:
+            version = subprocess.run([tool, "--version"], cwd=workspace, capture_output=True)
+        except FileNotFoundError:
+            raise SystemExit(f"Missing {tool}. Install the pinned Rust tools before running --full.") from None
+        if version.returncode:
+            raise SystemExit(version.stderr.decode(errors="replace"))
+        digest.update(version.stdout)
+    for key in ("RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS", "CARGO_BUILD_TARGET", "RUSTUP_TOOLCHAIN"):
+        digest.update(f"{key}={os.getenv(key, '')}\0".encode())
+    inputs = ["Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".cargo/config.toml"]
+    if workspace == ROOT:
+        inputs += ["crates", ":!crates/desktop"]
+    else:
+        inputs += ["crates/desktop", "crates/video"]
+    paths = subprocess.check_output(
+        ["git", "ls-files", "-cot", "--exclude-standard", "-z", "--", *inputs], cwd=ROOT,
+    )
+    for entry in paths.split(b"\0"):
+        if not entry:
+            continue
+        # Git's tag changes when an untracked declaration becomes part of the report.
+        path = ROOT / os.fsdecode(entry[2:])
+        if not path.is_file() or path.is_symlink():
+            continue
+        digest.update(entry + b"\0")
+        if path.suffix in {".rs", ".toml", ".lock"}:
+            digest.update(hashlib.sha256(path.read_bytes()).digest())
+        else:
+            # Build scripts and include_str! can depend on resources. Avoid reading large assets.
+            stat = path.stat()
+            digest.update(f"{stat.st_size}:{stat.st_mtime_ns}".encode())
+    return digest.hexdigest()
+
+
+def workspace_symbols(workspace, tracked):
+    start = time.monotonic()
+    label = "root" if workspace == ROOT else workspace.relative_to(ROOT)
+    # Custom launchers may inject options that cannot be inferred from the active toolchain.
+    cacheable = "RUST_ANALYZER" not in os.environ
+    key = index_key(workspace) if cacheable else None
+    directory = workspace / "target/deadcode"
+    directory.mkdir(parents=True, exist_ok=True)
+    cache = directory / "symbols.json"
+    if cacheable and not FRESH and cache.is_file():
+        try:
+            data = json.loads(cache.read_bytes())
+            if data["key"] == key:
+                definitions = {k: tuple(v) for k, v in data["definitions"].items()}
+                used = set(data["used"])
+                print(f"rust-analyzer {label}: cache hit in {time.monotonic() - start:.2f}s", file=sys.stderr)
+                return definitions, used
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            pass  # A broken cache should cost one scan, never hide findings.
+
     definitions, used = {}, set()
+    command = shlex.split(os.environ.get("RUST_ANALYZER", "rust-analyzer"))
+    with tempfile.TemporaryDirectory(dir=directory) as temp:
+        index = Path(temp) / "index.scip"
+        result = subprocess.run(
+            command + ["scip", ".", "--output", str(index)],
+            cwd=workspace, capture_output=True, text=True,
+        )
+        if result.returncode or not index.is_file():
+            raise SystemExit(f"rust-analyzer scip failed in {label} ({result.returncode})\n{result.stderr[-1800:]}")
+        collect_symbols(workspace, index, tracked, definitions, used)
+        if cacheable:
+            if not definitions:
+                raise SystemExit(f"No public definitions indexed in {label}. Check the rust-analyzer toolchain.")
+            if index_key(workspace) != key:
+                raise SystemExit(f"Inputs changed during analysis of {label}. Rerun to obtain a consistent report.")
+            pending = Path(temp) / "symbols.json"
+            pending.write_text(json.dumps({"key": key, "definitions": definitions, "used": sorted(used)}))
+            pending.replace(cache)
+    print(f"rust-analyzer {label}: {time.monotonic() - start:.1f}s", file=sys.stderr)
+    return definitions, used
+
+
+def semantic_unused_exports():
+    files = git_files("crates/*.rs")
+    tracked = {f for f in files if not f.startswith("crates/workspace-hack/")}
+    definitions, used = {}, set()
+    for workspace in workspaces():
+        items, references = workspace_symbols(workspace, tracked)
+        definitions.update(items)
+        used.update(references)
+    return unused_symbols(files, definitions, used)
+
+
+def unused_symbols(files, definitions, used):
+    # Find implicit format captures once, instead of rescanning the repo per definition.
+    captures = set()
+    for path in files:
+        captures.update(re.findall(r"\{([A-Za-z_][A-Za-z0-9_]*)[}:]", (ROOT / path).read_text(errors="ignore")))
+    unused = {item for symbol, item in definitions.items() if symbol not in used and item[3] not in captures}
+    return ["%s:%d %s %s" % item for item in sorted(unused)]
+
+
+def collect_symbols(workspace, index, tracked, definitions, used):
     for field, document in proto_fields(index.read_bytes()):
         if field != 2:
             continue
@@ -137,22 +246,23 @@ def semantic_unused_exports():
                     elif occ_field == 3:
                         roles = occ_value
                 occurrences.append((symbol, roles, line))
+        if not path:
+            continue
+        path = (workspace / path).resolve()
+        if not path.is_relative_to(ROOT):
+            continue
+        path = str(path.relative_to(ROOT))
         lines = None
         for symbol, roles, line in occurrences:
+            if not symbol or symbol.startswith("local "):
+                continue
             if not roles & 1:
                 used.add(symbol)
-            elif path.startswith("crates/") and not path.startswith("crates/workspace-hack/"):
+            elif line is not None and path in tracked:
                 lines = lines or (ROOT / path).read_text(errors="ignore").splitlines()
                 match = PUB_ITEM.match(lines[line]) if line < len(lines) else None
                 if match and match.group(1) != "mod" and match.group(2) != "main":
                     definitions[symbol] = (path, line + 1, match.group(1), match.group(2))
-    sources = "\n".join((ROOT / f).read_text(errors="ignore") for f in git_files("crates/*.rs"))
-    found = []
-    for symbol, (path, line, kind, name) in sorted(definitions.items(), key=lambda item: item[1]):
-        in_format_string = re.search(r"\{%s[}:]" % re.escape(name), sources)
-        if symbol not in used and not in_format_string:
-            found.append("%s:%d %s %s" % (path, line, kind, name))
-    return found
 
 
 def unused_exports():
@@ -205,15 +315,32 @@ def declared_modules(path):
 
 
 def orphan_files():
-    dep_info = glob.glob(str(ROOT / "target" / "**" / "*.d"), recursive=True)
-    if not dep_info:
-        return None
     compiled = set()
-    for path in dep_info:
-        for token in re.split(r"(?<!\\)\s+", Path(path).read_text(errors="ignore").replace(":", " ")):
-            if token.endswith(".rs"):
-                token = os.path.relpath(token, ROOT) if os.path.isabs(token) else token
+    for workspace in workspaces():
+        prefix = workspace.relative_to(ROOT)
+        for path in (workspace / "target").rglob("*.d"):
+            # Cargo writes relative source paths from the corresponding workspace.
+            # Only the first rule lists inputs; later rules repeat them as targets.
+            try:
+                with path.open(errors="ignore") as dep:
+                    rule = dep.readline()
+            except (FileNotFoundError, IsADirectoryError):
+                continue
+            if ".rs" not in rule:
+                continue
+            for token in re.split(r"(?<!\\)\s+", rule):
+                if not token.endswith(".rs"):
+                    continue
+                token = token.replace("\\ ", " ")
+                if os.path.isabs(token):
+                    if not token.startswith(str(ROOT) + os.sep):
+                        continue
+                    token = os.path.relpath(token, ROOT)
+                else:
+                    token = os.path.join(prefix, token)
                 compiled.add(os.path.normpath(token))
+    if not compiled:
+        return None
     tracked = set(git_files("crates/*.rs"))
     # A module behind a cfg this build did not enable (another OS, a feature) is still part of a
     # module tree the build compiled: follow `mod` declarations out from the compiled files.
@@ -261,9 +388,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--build", action="store_true", help="run cargo check --workspace --all-targets first")
     parser.add_argument("--full", action="store_true", help="add the Rust semantic reference check")
+    parser.add_argument("--fresh", action="store_true", help="rebuild both semantic indexes with --full")
     args = parser.parse_args()
-    global FULL
-    FULL = args.full
+    global FULL, FRESH
+    FULL, FRESH = args.full, args.fresh
 
     if args.build:
         subprocess.run(["cargo", "check", "--workspace", "--all-targets", "--quiet"], cwd=ROOT, check=True)
