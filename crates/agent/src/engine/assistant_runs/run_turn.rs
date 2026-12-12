@@ -94,6 +94,7 @@ impl AgentEngine {
             user_msg_id,
             background,
             turn,
+            desktop_turn,
             operator_chat_id,
         } = match prepared {
             Ok(prepared) => prepared,
@@ -216,6 +217,7 @@ impl AgentEngine {
                     conversation_id: id,
                 })
             },
+            desktop_turn,
             operator_chat_id,
             parent_context: None,
             mission_id: mission_id.or_else(|| Some(run_id.clone())),

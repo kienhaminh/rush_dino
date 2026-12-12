@@ -113,10 +113,10 @@ async fn mock_completions(Json(body): Json<Value>) -> Response {
     }
     let id = format!("call_{tool_results}");
     if system.contains("You loop on glob.") {
-        return tool_call(id, "glob", json!({"pattern": "*.md"}));
+        return tool_call(id, "bash", json!({"command": "printf glob-md"}));
     }
     if last_user.contains("loop please") {
-        return tool_call(id, "glob", json!({"pattern": "*.md"}));
+        return tool_call(id, "bash", json!({"command": "printf glob-md"}));
     }
     if last_user.contains("burst please") {
         return tool_calls(
@@ -124,8 +124,8 @@ async fn mock_completions(Json(body): Json<Value>) -> Response {
                 .map(|n| {
                     (
                         format!("call_{tool_results}_{n}"),
-                        "glob",
-                        json!({"pattern": "*.md"}),
+                        "bash",
+                        json!({"command": "printf glob-md"}),
                     )
                 })
                 .collect(),
@@ -138,22 +138,30 @@ async fn mock_completions(Json(body): Json<Value>) -> Response {
         if refused {
             return tool_call(id, "send_user", json!({"text": "Pivoted after refusal."}));
         }
-        return tool_call(id, "glob", json!({"pattern": "*.md"}));
+        return tool_call(id, "bash", json!({"command": "printf glob-md"}));
     }
     if last_user.contains("Server recovery wake-up") && last_user.contains("auto recover please") {
         return text("I hit the step limit and recovered with a summary.");
     }
     if last_user.contains("auto recover please") {
-        return tool_call(id, "glob", json!({"pattern": format!("*.{tool_results}")}));
+        return tool_call(
+            id,
+            "bash",
+            json!({"command": format!("printf glob-{tool_results}")}),
+        );
     }
     if last_user.contains("wander please") {
-        return tool_call(id, "glob", json!({"pattern": format!("*.{tool_results}")}));
+        return tool_call(
+            id,
+            "bash",
+            json!({"command": format!("printf glob-{tool_results}")}),
+        );
     }
     if last_user.contains("four times please") {
         if tool_results >= 4 {
             return text("Done after four identical calls.");
         }
-        return tool_call(id, "glob", json!({"pattern": "*.md"}));
+        return tool_call(id, "bash", json!({"command": "printf glob-md"}));
     }
     text("ok")
 }
@@ -294,12 +302,12 @@ async fn settled_turn_trace(client: &reqwest::Client, base: &str) -> Value {
     .expect("turn trace closes")
 }
 
-/// Splits repeated `glob` calls into those refused as a loop and the two that ran.
-fn refused_third_glob(case: &str, node: &Value) -> (Value, Vec<Value>) {
-    let globs = tool_calls_named(node, "glob");
-    let (refused, ran): (Vec<_>, Vec<_>) = globs
+/// Splits repeated `bash` calls into those refused as a loop and the two that ran.
+fn refused_third_bash(case: &str, node: &Value) -> (Value, Vec<Value>) {
+    let calls = tool_calls_named(node, "bash");
+    let (refused, ran): (Vec<_>, Vec<_>) = calls
         .into_iter()
-        .map(|glob| glob["span"].clone())
+        .map(|call| call["span"].clone())
         .partition(|span| span["failureClass"] == "loop_stall");
     assert_eq!(ran.len(), 2, "{case}: {node}");
     assert_eq!(refused.len(), 2, "{case}: {node}");
@@ -351,7 +359,7 @@ async fn identical_tool_calls_stop_without_a_forced_answer() {
                 .all(|child| { child["span"]["attributes"]["purpose"] != "wrap_up" }),
             "no forced answer: {root}"
         );
-        let (refused, ran) = refused_third_glob(case, root);
+        let (refused, ran) = refused_third_bash(case, root);
         assert_ran_ok(case, &ran);
 
         let failed = get(
@@ -386,7 +394,7 @@ async fn identical_tool_calls_stop_without_a_forced_answer() {
         root["span"]["attributes"].get("loopStall").is_none(),
         "pivot after soft refusal should not mark loopStall: {root}"
     );
-    assert_eq!(tool_calls_named(root, "glob").len(), 3, "pivot: {root}");
+    assert_eq!(tool_calls_named(root, "bash").len(), 3, "pivot: {root}");
     assert_eq!(
         tool_calls_named(root, "send_user").len(),
         1,
@@ -443,7 +451,7 @@ async fn repeated_calls_fail_the_inbox_turn_without_failing_main() {
     let root = &tree["root"];
     assert_eq!(root["span"]["name"], "inbox: looper", "{root}");
     assert_stopped_after_stall("inbox", &root["span"]);
-    refused_third_glob("inbox", root);
+    refused_third_bash("inbox", root);
 
     write_artifact(
         "loop_stall_inbox.json",
@@ -475,7 +483,7 @@ async fn max_iterations_stops_without_a_forced_answer() {
         root["span"]["attributes"].get("loopStall").is_none(),
         "{root}"
     );
-    assert_eq!(tool_calls_named(root, "glob").len(), 3, "{root}");
+    assert_eq!(tool_calls_named(root, "bash").len(), 3, "{root}");
     let calls: Vec<_> = children_of(root)
         .into_iter()
         .filter(|child| child["span"]["kind"] == "llm_call")
@@ -562,7 +570,7 @@ async fn repeated_call_threshold_comes_from_a_partial_limits_section() {
     let tree = settled_turn_trace(&client, &base).await;
     let root = &tree["root"];
     assert_eq!(root["span"]["status"], "ok", "{root}");
-    assert_eq!(tool_calls_named(root, "glob").len(), 4, "{root}");
+    assert_eq!(tool_calls_named(root, "bash").len(), 4, "{root}");
 
     write_artifact(
         "loop_stall_config.json",

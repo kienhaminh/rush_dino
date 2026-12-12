@@ -39,6 +39,8 @@ A server on an always-on host continues scheduled work while the operator’s Ma
 
 ### Working with a server elsewhere
 
+- A chat card asks before sharing CLI availability, sending selected file lines or running local Codex. File sharing accepts UTF-8 text up to 1 MiB and checks for common secret names. Codex runs in a temporary directory for up to ten minutes. When a Space is attached, the card identifies it and Codex can inspect its files. A failed result submission can be retried without rerunning the task while the card remains open.
+
 A server on another machine (a VPS, Railway) receives file contents through the signed API. The desktop uses the same Context Hub attachment flow with a server on this computer.
 
 - **Attached files have a stable source link.** The desktop uploads each regular file in signed pieces of up to 1 MiB and waits for a SHA-256 verified receipt before submitting the message. Retrying resumes at the server's recorded offset. Opening a source link downloads the exact revision, verifies the checksum and reveals the copy in the system file manager. Folder attachments use a local path on the same machine or the existing `work/uploads` import on a remote server. [Context Hub attachments](chat.md#context-hub-attachments)

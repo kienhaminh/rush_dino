@@ -108,16 +108,11 @@ async fn main_turns_send_the_basic_tools() {
     let names = tool_names(&request);
     for basic in [
         "bash",
-        "edit",
-        "glob",
-        "grep",
         "read",
-        "write",
         "request_user_input",
         "team_tasks",
         "manage_bots",
         "memory",
-        "background_process",
         "generate_image",
         "space",
         "capabilities",
@@ -143,6 +138,11 @@ async fn main_turns_send_the_basic_tools() {
         );
     }
     for gone in [
+        "write",
+        "edit",
+        "glob",
+        "grep",
+        "background_process",
         "task",
         "project",
         "command",

@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::{path::PathBuf, sync::Arc, time::Duration};
 
 use async_trait::async_trait;
 use schemars::JsonSchema;
@@ -17,7 +17,8 @@ use crate::{
 
 #[derive(Deserialize, JsonSchema)]
 pub struct ShellExecArgs {
-    /// The bash command to execute
+    /// Command to execute. Omit when inspecting or stopping a process.
+    #[serde(default)]
     #[serde(alias = "cmd")]
     pub command: String,
     /// Optional working directory for the command, relative to the workspace
@@ -30,6 +31,14 @@ pub struct ShellExecArgs {
     )]
     #[schemars(range(min = 1, max = 3600))]
     pub timeout_seconds: Option<u64>,
+    /// Server (default), or the operator's client for capabilities and approved `codex exec <task>`.
+    #[serde(default)]
+    pub target: super::computer::ComputerTarget,
+    /// Supervised server process operation. For start, the top-level command and cwd are used.
+    pub process: Option<super::background_process::ProcessOptions>,
+    /// Start once under supervision and wait this many milliseconds before returning its handle.
+    #[schemars(range(min = 1, max = 3600000))]
+    pub async_after_ms: Option<u64>,
 }
 
 pub struct ShellExecTool {
@@ -37,6 +46,7 @@ pub struct ShellExecTool {
     broker: SharedShellExecutor,
     operator: Option<SharedUserInputBroker>,
     home: PathBuf,
+    process_launcher: Option<Arc<crate::engine::background_processes::ProcessLauncher>>,
 }
 
 impl ShellExecTool {
@@ -48,6 +58,7 @@ impl ShellExecTool {
             broker,
             operator: None,
             home,
+            process_launcher: None,
         }
     }
 
@@ -57,11 +68,19 @@ impl ShellExecTool {
         self
     }
 
+    pub(crate) fn with_process_launcher(
+        mut self,
+        launcher: Arc<crate::engine::background_processes::ProcessLauncher>,
+    ) -> Self {
+        self.process_launcher = Some(launcher);
+        self
+    }
+
     async fn run(&self, request: ShellExecRequest) -> Result<ShellExecResult> {
         match self.broker.execute_shell(request).await {
             Ok(result) => Ok(result),
             Err(err) if err.to_string().contains("timed out") => Err(AppError::Agent(format!(
-                "{err}. Long-running commands belong in `background_process` (`action: \"start\"`, `name`, `command`)."
+                "{err}. Long-running commands can use bash `process: {{ action: \"start\" }}`."
             ))),
             Err(err) => Err(err),
         }
@@ -86,18 +105,31 @@ impl TypedTool for ShellExecTool {
     }
 
     fn description(&self) -> &str {
-        "Execute a bash command and return its output (exit status, stdout, stderr). \
-         Run your own scripts with an installed interpreter (when no dedicated tool covers a step, write a small one in the workspace and pass URLs and other outside inputs to it as data), or use shell commands for tests, git, builds, and system tasks. \
-         The command starts in the workspace and runs under runtime guardrails. It runs to \
-         completion and its process group is killed when it ends: start servers and watchers \
-         with the `background_process` tool (`action: \"start\"`), never with `&` or `nohup`."
+        "Run a command in the server workspace. Search, edit, build and test here. Check files before and after edits. \
+         For long jobs use async_after_ms or process: {action: 'start'}, then process with list, status, logs, wait or stop. \
+         In direct desktop chat only, target=client requests operator approval for capabilities or codex exec <task>. \
+         Local Codex can read the pinned Space via MCP. Apply and verify changes on the server."
+    }
+
+    fn returns_outside_content(&self, args: &serde_json::Value) -> bool {
+        super::computer::is_client(args)
     }
 
     async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Self::Output> {
-        if let Some(hint) = crate::background_processes::backgrounding_hint(&args.command) {
-            return Err(AppError::Validation(hint));
+        let control = args.process.as_ref().is_some_and(|p| {
+            !matches!(
+                p.action,
+                super::background_process::BackgroundProcessAction::Start
+            )
+        });
+        if !control && args.command.trim().is_empty() {
+            return Err(AppError::Validation("command is required".into()));
         }
-
+        if control && (!args.command.is_empty() || args.cwd.is_some()) {
+            return Err(AppError::Validation(
+                "command and cwd apply only to process start".into(),
+            ));
+        }
         let timeout_secs = match args.timeout_seconds {
             None => self.timeout_secs,
             Some(seconds) if (1..=3600).contains(&seconds) => seconds,
@@ -107,6 +139,92 @@ impl TypedTool for ShellExecTool {
                 ));
             }
         };
+        if matches!(args.target, super::computer::ComputerTarget::Client) {
+            if args.process.is_some() || args.async_after_ms.is_some() {
+                return Err(AppError::Validation(
+                    "process options are only available on the server".into(),
+                ));
+            }
+            return super::computer::client_command(
+                self.operator.as_ref(),
+                ctx,
+                &args.command,
+                args.cwd.as_deref(),
+                timeout_secs,
+            )
+            .await;
+        }
+        if args.process.is_some() || args.async_after_ms.is_some() {
+            if !ctx.background_process_allowed {
+                return Err(AppError::Validation(
+                    "background processes are not available in this context".into(),
+                ));
+            }
+            let launcher = self.process_launcher.as_ref().ok_or_else(|| {
+                AppError::Validation("background processes are unavailable".into())
+            })?;
+            if let Some(ms) = args.async_after_ms {
+                if !(1..=3_600_000).contains(&ms) || args.process.is_some() {
+                    return Err(AppError::Validation(
+                        "async_after_ms must be 1 to 3600000 and cannot be combined with process"
+                            .into(),
+                    ));
+                }
+                let caller = Caller::from_context(ctx);
+                let view = launcher
+                    .start(
+                        caller.as_ref(),
+                        crate::engine::background_processes::StartProcess {
+                            operation_id: None,
+                            command: args.command,
+                            cwd: args.cwd,
+                            name: None,
+                            max_lifetime_secs: args.timeout_seconds,
+                            idle_timeout_secs: None,
+                        },
+                    )
+                    .await?;
+                let wait = launcher.processes.wait(
+                    caller.as_ref(),
+                    &view.id,
+                    crate::background_processes::WaitQuery {
+                        for_output: None,
+                        since: None,
+                        timeout_secs: Some(crate::background_processes::MAX_WAIT.as_secs()),
+                    },
+                );
+                let value = match tokio::time::timeout(Duration::from_millis(ms), wait).await {
+                    Ok(result) => serde_json::json!(result?),
+                    Err(_) => serde_json::json!(
+                        launcher
+                            .processes
+                            .get_observed(caller.as_ref(), &view.id)
+                            .await?
+                    ),
+                };
+                return Ok(super::background_process::format_result(value));
+            }
+            if args.timeout_seconds.is_some() {
+                return Err(AppError::Validation(
+                    "Use process.max_lifetime_secs for start or process.timeout_secs for wait"
+                        .into(),
+                ));
+            }
+            let process = super::background_process::BackgroundProcessArgs {
+                command: Some(args.command),
+                cwd: args.cwd,
+                process: args
+                    .process
+                    .expect("process or async_after_ms was provided"),
+            };
+            return super::background_process::BackgroundProcessTool::new(launcher.clone())
+                .run(ctx, process)
+                .await
+                .map(super::background_process::format_result);
+        }
+        if let Some(hint) = crate::background_processes::backgrounding_hint(&args.command) {
+            return Err(AppError::Validation(hint));
+        }
         let cwd = args.cwd.map(PathBuf::from);
         let caller = Caller::from_context(ctx);
         let workspace = ctx
@@ -130,7 +248,7 @@ impl TypedTool for ShellExecTool {
         };
         let mut result = self.run(request.clone()).await?;
         let mut hint = if result.exit_status == "timed out" {
-            "\nhint: Command timed out. Start long-running commands with `background_process` (`action: \"start\"`, `name`, `command`).".to_owned()
+            "\nhint: Command timed out. Start long-running commands with bash `process: { action: \"start\" }`.".to_owned()
         } else {
             String::new()
         };

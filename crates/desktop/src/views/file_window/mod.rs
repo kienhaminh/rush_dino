@@ -361,6 +361,7 @@ pub struct FileWindow {
     error: Option<String>,
     sending: bool,
     feed: FeedState,
+    client_request_state: crate::views::chat::client_request::ClientRequestState,
     composer: Entity<Composer>,
     canvas: CanvasState,
     board: canvas::BoardState,
@@ -454,6 +455,7 @@ impl FileWindow {
             error: None,
             sending: false,
             feed: FeedState::default(),
+            client_request_state: Default::default(),
             composer,
             canvas: CanvasState::default(),
             board: canvas::BoardState::default(),
@@ -1020,6 +1022,8 @@ impl FileWindow {
             .as_ref()
             .map(|s| s.pending_input_requests.clone())
             .unwrap_or_default();
+        self.client_request_state
+            .retain(self.app_state.read(cx).connection_generation, &requests);
         let data = FeedData {
             id: "file-team",
             entries,
@@ -1249,4 +1253,58 @@ impl Render for FileWindow {
 /// Element ids per window piece, so two lists in one window never collide.
 fn piece_id(prefix: &str, ix: impl std::fmt::Display) -> SharedString {
     SharedString::from(format!("{prefix}-{ix}"))
+}
+
+impl crate::views::chat::client_request::ClientRequestHost for FileWindow {
+    fn client_request_app_state(&self) -> &Entity<AppState> {
+        &self.app_state
+    }
+    fn client_request_state(&self) -> &crate::views::chat::client_request::ClientRequestState {
+        &self.client_request_state
+    }
+    fn client_request_state_mut(
+        &mut self,
+    ) -> &mut crate::views::chat::client_request::ClientRequestState {
+        &mut self.client_request_state
+    }
+    fn client_request_present(&self, request: &InputRequest, cx: &App) -> bool {
+        !self.orphaned(cx)
+            && matches_file_client_request(request, &self.thread.conversation_id, &self.space_id)
+            && self
+                .thread
+                .state
+                .as_ref()
+                .is_some_and(|s| s.pending_input_requests.contains(request))
+    }
+    fn client_request_sent(&mut self, cx: &mut Context<Self>) {
+        self.load_thread(cx);
+    }
+}
+
+fn matches_file_client_request(request: &InputRequest, conversation: &str, space: &str) -> bool {
+    request.conversation_id.as_deref() == Some(conversation)
+        && match &request.computer {
+            Some(crate::client::computer::ClientTask::Codex {
+                space: Some(id), ..
+            }) => id == space,
+            _ => true,
+        }
+}
+
+#[cfg(test)]
+mod client_request_tests {
+    use super::*;
+
+    #[test]
+    fn file_request_requires_its_conversation_and_attached_space() {
+        let request: InputRequest = serde_json::from_value(serde_json::json!({
+            "requestId": "request", "conversationId": "thread",
+            "payload": {"spec": {"title": "Task", "fields": []}},
+            "computer": {"kind": "codex", "task": "read", "timeout_seconds": 30, "space": "space-a"}
+        }))
+        .unwrap();
+        assert!(matches_file_client_request(&request, "thread", "space-a"));
+        assert!(!matches_file_client_request(&request, "other", "space-a"));
+        assert!(!matches_file_client_request(&request, "thread", "space-b"));
+    }
 }

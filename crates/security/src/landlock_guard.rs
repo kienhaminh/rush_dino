@@ -16,8 +16,8 @@
 //! - commands run with `no_new_privs`, so set-user-ID programs such as `sudo` do not elevate.
 use std::{
     io,
-    os::fd::{AsRawFd, OwnedFd},
-    os::unix::process::CommandExt,
+    os::fd::{AsRawFd, FromRawFd, OwnedFd},
+    os::unix::{ffi::OsStrExt, fs::FileTypeExt, process::CommandExt},
     path::{Path, PathBuf},
     process::Stdio,
     sync::OnceLock,
@@ -199,6 +199,73 @@ pub fn ruleset(runtime_home: &Path, user_home: Option<&Path>) -> Result<OwnedFd,
     ruleset_for(&plan(runtime_home, user_home)?)
 }
 
+/// A shell that may write only beneath the given directories, subject to the normal runtime and
+/// credential protections. Roots must already exist; an invalid root fails closed. ABI 3 is
+/// required because earlier Landlock versions cannot restrict truncating an existing file.
+pub fn fenced_ruleset(
+    runtime_home: &Path,
+    user_home: Option<&Path>,
+    writable: &[PathBuf],
+) -> Result<OwnedFd, String> {
+    if kernel_abi() < 3 {
+        return Err("Landlock ABI 3 or later is required for write confinement".to_owned());
+    }
+    fenced_ruleset_for(&fenced_plan(runtime_home, user_home, writable)?)
+}
+
+fn fenced_plan(
+    runtime_home: &Path,
+    user_home: Option<&Path>,
+    writable: &[PathBuf],
+) -> Result<Vec<(PathBuf, Grant)>, String> {
+    let roots: Vec<PathBuf> = writable
+        .iter()
+        .map(|root| {
+            let resolved = root
+                .canonicalize()
+                .map_err(|error| format!("{}: {error}", root.display()))?;
+            if resolved != *root || resolved.parent().is_none() || !resolved.is_dir() {
+                return Err(format!(
+                    "{} must be a canonical non-root directory",
+                    root.display()
+                ));
+            }
+            Ok(resolved)
+        })
+        .collect::<Result<_, String>>()?;
+    let mut fenced = Vec::new();
+    let mut allow_null = false;
+    let null = Path::new("/dev/null");
+    for (path, grant) in plan(runtime_home, user_home)? {
+        if grant == Grant::Full && null.starts_with(&path) {
+            allow_null = true;
+        }
+        // A read rule may cover an entire subtree: Landlock adds access across matching rules.
+        fenced.push((path.clone(), Grant::ReadOnly));
+        if grant == Grant::Full {
+            for root in &roots {
+                // Intersect the original grant with each root. Never grant an ancestor of a
+                // private or read-only path, even if a writable root contains that path.
+                if root.starts_with(&path) {
+                    fenced.push((root.clone(), Grant::Full));
+                } else if path.starts_with(root) {
+                    fenced.push((path.clone(), Grant::Full));
+                }
+            }
+        }
+    }
+    // Shell redirection to the null device is not a workspace write. Grant this single
+    // device only when the original policy allowed it; never grant the rest of /dev.
+    if allow_null
+        && null.canonicalize().is_ok_and(|resolved| resolved == null)
+        && std::fs::symlink_metadata(null)
+            .is_ok_and(|metadata| metadata.file_type().is_char_device())
+    {
+        fenced.push((null.to_owned(), Grant::Full));
+    }
+    Ok(fenced)
+}
+
 fn handled() -> Result<RulesetCreated, String> {
     Ruleset::default()
         .set_compatibility(CompatLevel::HardRequirement)
@@ -223,6 +290,45 @@ fn ruleset_for(rules: &[(PathBuf, Grant)]) -> Result<OwnedFd, String> {
             Grant::ReadOnly => AccessFs::from_read(ABI_TARGET),
         };
         add(&mut ruleset, path, access);
+    }
+    Option::<OwnedFd>::from(ruleset).ok_or_else(|| "Landlock is not enforced".to_owned())
+}
+
+// Pin each write grant before checking its actual path. If a directory was swapped for a
+// symlink after planning, it must not turn a workspace grant into access somewhere else.
+fn fenced_ruleset_for(rules: &[(PathBuf, Grant)]) -> Result<OwnedFd, String> {
+    let mut ruleset = handled()?;
+    add(&mut ruleset, Path::new("/"), AccessFs::ReadDir.into());
+    for (path, grant) in rules {
+        if *grant == Grant::ReadOnly {
+            add(&mut ruleset, path, AccessFs::from_read(ABI_TARGET));
+            continue;
+        }
+        let Ok(name) = std::ffi::CString::new(path.as_os_str().as_bytes()) else {
+            continue;
+        };
+        // SAFETY: name is NUL-terminated and these flags take no mode argument.
+        let fd = unsafe { libc::open(name.as_ptr(), libc::O_PATH | libc::O_CLOEXEC) };
+        if fd < 0 {
+            continue;
+        }
+        // SAFETY: fd was just returned by open and is uniquely owned.
+        let fd = unsafe { OwnedFd::from_raw_fd(fd) };
+        let actual = std::fs::read_link(format!("/proc/self/fd/{}", fd.as_raw_fd()));
+        if !actual.is_ok_and(|actual| actual == *path) {
+            continue;
+        }
+        let Ok(metadata) = std::fs::metadata(format!("/proc/self/fd/{}", fd.as_raw_fd())) else {
+            continue;
+        };
+        let access = if metadata.is_dir() {
+            AccessFs::from_all(ABI_TARGET)
+        } else {
+            AccessFs::from_all(ABI_TARGET) & AccessFs::from_file(ABI_TARGET)
+        };
+        if let Err(error) = (&mut ruleset).add_rule(PathBeneath::new(fd, access)) {
+            tracing::debug!(%error, path = %path.display(), "shell guard skipped a path");
+        }
     }
     Option::<OwnedFd>::from(ruleset).ok_or_else(|| "Landlock is not enforced".to_owned())
 }

@@ -17,10 +17,13 @@ use crate::{
 };
 
 /// Default maximum number of lines returned per read.
-const DEFAULT_LIMIT: usize = 2000;
+const DEFAULT_LIMIT: u64 = 2000;
 
 #[derive(Deserialize, JsonSchema)]
 pub struct FileReadArgs {
+    /// Server by default. On client the operator chooses the file to share.
+    #[serde(default)]
+    pub target: super::computer::ComputerTarget,
     /// Absolute path to any file on the filesystem, or a relative path resolved from the rushdino home directory
     /// (e.g. `documents/notes.txt`, `memory/daily/2026-03-21.md`).
     pub path: String,
@@ -32,6 +35,7 @@ pub struct FileReadArgs {
 }
 
 pub struct FileReadTool {
+    operator: Option<crate::system_broker::SharedUserInputBroker>,
     /// Home directory (~/.rushdino). Relative paths are resolved here so that
     /// sub-paths like `memory/daily/YYYY-MM-DD.md` or `documents/foo.txt` work
     /// without requiring the caller to supply an absolute path.
@@ -41,7 +45,16 @@ pub struct FileReadTool {
 
 impl FileReadTool {
     pub fn new(home_dir: PathBuf, states: Arc<FileStateStore>) -> Self {
-        Self { home_dir, states }
+        Self {
+            home_dir,
+            states,
+            operator: None,
+        }
+    }
+
+    pub fn with_operator(mut self, broker: crate::system_broker::SharedUserInputBroker) -> Self {
+        self.operator = Some(broker);
+        self
     }
 
     async fn read(
@@ -85,15 +98,32 @@ impl TypedTool for FileReadTool {
     }
 
     fn description(&self) -> &str {
-        "Read a text file with line numbers, 2000 lines at a time by default; a longer file \
-         ends with the offset to continue from. Read a file before you edit or overwrite it. \
-         Provide an absolute path, or a path relative to the rushdino home directory. \
-         Example: {\"path\": \"/work/app/src/main.rs\", \"offset\": 2000}"
+        "Read numbered lines on the server. Relative paths start in the workspace, then the runtime home. \
+         In direct desktop chat, target=client asks the operator to choose and share a text file."
+    }
+
+    fn concurrency_safe_for_args(&self, args: &serde_json::Value) -> bool {
+        !super::computer::is_client(args)
+    }
+
+    fn returns_outside_content(&self, args: &serde_json::Value) -> bool {
+        super::computer::is_client(args)
     }
 
     async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Self::Output> {
-        let offset = args.offset.unwrap_or(0) as usize;
-        let limit = args.limit.map(|v| v as usize).unwrap_or(DEFAULT_LIMIT);
+        let offset = args.offset.unwrap_or(0);
+        let limit = args.limit.unwrap_or(DEFAULT_LIMIT);
+        if args.target == super::computer::ComputerTarget::Client {
+            return super::computer::client_read(
+                self.operator.as_ref(),
+                ctx,
+                args.path,
+                offset,
+                limit,
+            )
+            .await;
+        }
+        let (offset, limit) = (offset as usize, limit as usize);
         let path = Path::new(&args.path);
 
         // INTENTIONAL: Absolute paths bypass all root validation by design.

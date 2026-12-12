@@ -3,6 +3,7 @@ mod components;
 mod connectors;
 mod devices;
 mod general;
+pub(crate) use general::{DesktopCli, detect_desktop_clis};
 mod move_data;
 mod providers;
 #[cfg(feature = "visual-snapshot")]

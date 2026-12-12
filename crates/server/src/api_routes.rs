@@ -131,6 +131,9 @@ api_routes! {
     "/api/input-requests/:request_id" {
         POST routes::input_requests::resolve_input_request => "Answer or cancel a waiting question",
     }
+    "/api/input-requests/:request_id/claim" {
+        POST routes::input_requests::claim_input_request => "Claim a waiting computer request",
+    }
     "/api/runs" {
         GET routes::runs::list_runs => "List runs",
         POST routes::runs::create_run [body crate::routes::runs::CreateRunRequest] => "Start a run",

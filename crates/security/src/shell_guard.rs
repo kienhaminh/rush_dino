@@ -126,8 +126,29 @@ pub fn docker_config_holds_passwords(path: &Path) -> bool {
 /// home folder, where agent-browser keeps its daemon sockets. Both are resolved through
 /// symlinks first, since Seatbelt matches real paths.
 pub fn profile(runtime_home: &Path, user_home: Option<&Path>) -> Result<String, String> {
+    profile_with_writes(runtime_home, user_home, None)
+}
+
+/// Apply Space write grants before the private-state denials so those always win.
+pub fn profile_with_writes(
+    runtime_home: &Path,
+    user_home: Option<&Path>,
+    writable: Option<&[PathBuf]>,
+) -> Result<String, String> {
     let home = real(runtime_home)?;
     let mut profile = String::from("(version 1)\n(allow default)\n");
+    if let Some(roots) = writable {
+        profile.push_str("(deny file-write*)\n(allow file-write* (literal \"/dev/null\"))\n");
+        for root in roots {
+            if !root.is_absolute() || root.parent().is_none() || real(root)? != *root {
+                return Err("Space write roots must be canonical directories".into());
+            }
+            profile.push_str(&format!(
+                "(allow file-write* (subpath {}))\n",
+                quoted(root)?
+            ));
+        }
+    }
     for name in RUNTIME_PRIVATE.iter().chain(&SHELL_PRIVATE) {
         profile.push_str(&format!(
             "(deny file-read* file-write* network-outbound (subpath {}))\n",

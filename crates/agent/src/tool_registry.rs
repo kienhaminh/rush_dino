@@ -20,6 +20,8 @@ pub struct ToolRegistry {
     /// Registered tools grouped by [`ToolSource`]. `BTreeMap` iteration guarantees deterministic
     /// precedence: `BuiltIn` < `ServerCore` < `Mcp(_)`.
     entries: RwLock<BTreeMap<ToolSource, Vec<Arc<dyn Tool>>>>,
+    /// Whether this scoped turn can use the background process facility through bash.
+    background_process_available: bool,
     /// Installed tools the live configuration leaves out.
     disabled: Arc<RwLock<Vec<String>>>,
     /// Cached full definitions, invalidated whenever entries or disabled tools change.
@@ -36,12 +38,18 @@ impl ToolRegistry {
     pub fn new() -> Self {
         Self {
             entries: RwLock::new(BTreeMap::new()),
+            background_process_available: false,
             disabled: Arc::new(RwLock::new(Vec::new())),
             cached_defs: RwLock::new(None),
             cached_external_defs: RwLock::new(None),
             activity: Arc::new(crate::tool_activity::ToolActivityLog::new()),
             repo_context: Arc::new(crate::repo_context::RepoContextNotes::new()),
         }
+    }
+
+    /// Whether this turn has the enabled background process facility.
+    pub fn background_process_available(&self) -> bool {
+        self.background_process_available && !self.is_disabled("background_process")
     }
 
     /// The repository context a tool result carries the first time a bot reaches into a git
@@ -242,6 +250,14 @@ fn dedup_tools<I: IntoIterator<Item = Arc<dyn Tool>>>(iter: I) -> Vec<Arc<dyn To
         .collect()
 }
 
+fn is_legacy_builtin(tool: &dyn Tool) -> bool {
+    matches!(tool.metadata().source, ToolSource::BuiltIn)
+        && matches!(
+            tool.name(),
+            "write" | "edit" | "glob" | "grep" | "background_process"
+        )
+}
+
 fn tool_to_definition(tool: Arc<dyn Tool>) -> ToolDefinition {
     ToolDefinition {
         name: tool.name().to_owned(),
@@ -255,6 +271,7 @@ pub struct SessionToolContext {
     external: Option<Arc<ToolRegistry>>,
     tool_metrics: Option<Arc<crate::tool_call_metrics::ToolCallMetricsStore>>,
     cached_base_defs: OnceLock<Vec<ToolDefinition>>,
+    workspace_catalog: bool,
 }
 
 impl SessionToolContext {
@@ -264,6 +281,7 @@ impl SessionToolContext {
             external: None,
             tool_metrics: None,
             cached_base_defs: OnceLock::new(),
+            workspace_catalog: false,
         }
     }
 
@@ -274,10 +292,12 @@ impl SessionToolContext {
             external: Some(registry),
             tool_metrics: None,
             cached_base_defs: OnceLock::new(),
+            workspace_catalog: false,
         }
     }
 
-    /// The shared workspace catalog: registered core tools and live external sources.
+    /// The normal workspace catalog: current core tools and live external sources.
+    /// Legacy built-ins remain registered for explicit restricted and internal use.
     pub fn workspace(&self) -> Self {
         let tools = self
             .external
@@ -288,6 +308,7 @@ impl SessionToolContext {
             external: self.external.clone(),
             tool_metrics: self.tool_metrics.clone(),
             cached_base_defs: OnceLock::new(),
+            workspace_catalog: true,
         }
     }
 
@@ -304,6 +325,7 @@ impl SessionToolContext {
             external: None,
             tool_metrics: None,
             cached_base_defs: OnceLock::new(),
+            workspace_catalog: false,
         }
     }
 
@@ -368,13 +390,19 @@ impl SessionToolContext {
         observer.tools = self.tool_sources();
     }
 
+    fn visible_tools(&self) -> impl Iterator<Item = &Arc<dyn Tool>> {
+        self.tools
+            .iter()
+            .filter(|tool| !self.workspace_catalog || !is_legacy_builtin(tool.as_ref()))
+    }
+
     fn tool_sources(&self) -> HashMap<String, (String, String)> {
         let external = self
             .external
             .as_ref()
             .map(|registry| registry.enabled_external_tools())
             .unwrap_or_default();
-        dedup_tools(self.tools.iter().cloned().chain(external))
+        dedup_tools(self.visible_tools().cloned().chain(external))
             .into_iter()
             .map(|tool| {
                 let source = tool.metadata().source.source_label().to_owned();
@@ -392,12 +420,17 @@ impl SessionToolContext {
         scoped.disabled = registry.disabled.clone();
         scoped.activity = registry.activity.clone();
         scoped.repo_context = registry.repo_context.clone();
+        scoped.background_process_available = self.tools.iter().any(|tool| {
+            tool.name() == "background_process"
+                && matches!(tool.metadata().source, ToolSource::BuiltIn)
+                && !registry.is_disabled(tool.name())
+        });
         let external = self
             .external
             .as_ref()
             .map(|registry| registry.enabled_external_tools())
             .unwrap_or_default();
-        for tool in self.tools.iter().chain(&external) {
+        for tool in self.visible_tools().chain(&external) {
             if !registry.is_disabled(tool.name()) && scoped.get(tool.name()).is_none() {
                 scoped.insert(tool.clone());
             }
@@ -410,6 +443,7 @@ impl SessionToolContext {
                 external: None,
                 tool_metrics: self.tool_metrics.clone(),
                 cached_base_defs: OnceLock::new(),
+                workspace_catalog: self.workspace_catalog,
             },
         )
     }
@@ -422,7 +456,7 @@ impl SessionToolContext {
     /// The prompt guides of this context's own tools, in tool-name order
     /// ([`Tool::prompt_guide`]).
     pub fn active_prompt_guides(&self) -> Vec<String> {
-        let mut tools = dedup_tools(self.tools.iter().cloned());
+        let mut tools = dedup_tools(self.visible_tools().cloned());
         tools.sort_by(|a, b| a.name().cmp(b.name()));
         tools
             .iter()
@@ -433,7 +467,7 @@ impl SessionToolContext {
     /// Definitions of this context's tools and the enabled external ones, sorted by name.
     pub fn active_definitions(&self) -> Vec<ToolDefinition> {
         let base_defs = self.cached_base_defs.get_or_init(|| {
-            let mut defs: Vec<ToolDefinition> = dedup_tools(self.tools.iter().cloned())
+            let mut defs: Vec<ToolDefinition> = dedup_tools(self.visible_tools().cloned())
                 .into_iter()
                 .map(tool_to_definition)
                 .collect();
@@ -461,7 +495,7 @@ impl SessionToolContext {
     /// The definitions a turn with `ctx` offers the model: [`Self::active_definitions`] without
     /// the tools that leave themselves out of such a turn ([`Tool::offered`]).
     pub fn offered_definitions(&self, ctx: &ToolContext) -> Vec<ToolDefinition> {
-        let withheld: HashSet<String> = dedup_tools(self.tools.iter().cloned())
+        let withheld: HashSet<String> = dedup_tools(self.visible_tools().cloned())
             .into_iter()
             .filter(|tool| !tool.offered(ctx))
             .map(|tool| tool.name().to_owned())

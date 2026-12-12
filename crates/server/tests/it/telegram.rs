@@ -1045,15 +1045,28 @@ async fn a_group_waits_for_review_then_the_lead_bot_answers_it_with_its_own_acco
         for expected in [
             "channel_send",
             "channel_history",
+            "channel_summary",
             "channel_delivery",
             "channel_react",
             "bash",
             "read",
-            "write",
         ] {
             assert!(
                 tools.iter().any(|tool| tool == expected),
                 "missing {expected}: {tools:?}"
+            );
+        }
+        for hidden in [
+            "channel_roles",
+            "write",
+            "edit",
+            "glob",
+            "grep",
+            "background_process",
+        ] {
+            assert!(
+                !tools.iter().any(|tool| tool == hidden),
+                "unexpected {hidden}: {tools:?}"
             );
         }
     }
@@ -3108,12 +3121,13 @@ async fn regular_group_sends_photo_and_video_with_or_without_caption() {
             .filter_map(|tool| tool["function"]["name"].as_str())
             .collect();
         assert!(names.contains(&"channel_send"), "{names:?}");
-        for forbidden in ["bash", "read", "write"] {
+        for expected in ["bash", "read"] {
             assert!(
-                names.contains(&forbidden),
-                "group missing {forbidden}: {names:?}"
+                names.contains(&expected),
+                "group missing {expected}: {names:?}"
             );
         }
+        assert!(!names.contains(&"write"));
         let last = result["messages"].as_array().unwrap().last().unwrap();
         let outcome = support::text_of(last);
         if prompt == "send outside photo" {
@@ -3467,8 +3481,8 @@ async fn paired_dm_writes_and_runs_script_to_send_video() {
             .filter(|message| message["role"] == "tool")
             .count()
         {
-            0 => Some(json!({"tool": "write", "args": {
-                "path": "fetch-video.sh", "content": "#!/bin/sh\nset -eu\ncurl -fsS \"$1\" -o clip.mp4\n"
+            0 => Some(json!({"tool": "bash", "args": {
+                "command": "printf '%s\\n' '#!/bin/sh' 'set -eu' 'curl -fsS \"$1\" -o clip.mp4' > fetch-video.sh"
             }})),
             1 => Some(json!({"tool": "bash", "args": {"command": command}})),
             2 => Some(json!({"tool": "channel_send", "args": {

@@ -110,7 +110,7 @@ fn normal_bots_share_main_catalog_and_live_disabled_tools() {
     let ctx = SessionToolContext::with_external(registry.enabled_tools(), registry.clone());
     assert_eq!(
         names(&ctx.workspace()),
-        ["contextual", "github_issue", "read", "write"]
+        ["contextual", "github_issue", "read"]
     );
     registry.set_disabled(vec!["github_issue".to_owned(), "write".to_owned()]);
     assert_eq!(names(&ctx.workspace()), ["contextual", "read"]);
@@ -120,10 +120,7 @@ fn normal_bots_share_main_catalog_and_live_disabled_tools() {
     registry.insert(FakeTool::base("added_later"));
     registry.replace_source(ToolSource::Mcp("github".into()), vec![]);
     let (_, next_turn) = ctx.workspace().for_turn(&registry);
-    assert_eq!(
-        names(&next_turn),
-        ["added_later", "contextual", "read", "write"]
-    );
+    assert_eq!(names(&next_turn), ["added_later", "contextual", "read"]);
 }
 
 #[test]
@@ -168,4 +165,68 @@ fn colliding_tool_names_are_deduplicated_across_builtin_and_mcp_sources() {
 
     let ctx = SessionToolContext::with_external(registry.enabled_tools(), registry.clone());
     assert_unique(names(&ctx.workspace()), "workspace");
+}
+
+#[test]
+fn workspace_hides_only_legacy_builtins_and_keeps_channels_and_live_external_tools() {
+    let registry = Arc::new(ToolRegistry::new());
+    let legacy = ["write", "edit", "glob", "grep", "background_process"];
+    let channels = [
+        "channel_send",
+        "channel_history",
+        "channel_summary",
+        "channel_roles",
+        "channel_react",
+        "channel_delivery",
+    ];
+    for name in legacy.into_iter().chain(channels).chain(["bash", "read"]) {
+        registry.insert(FakeTool::base(name));
+    }
+    let session = SessionToolContext::with_external(registry.enabled_tools(), registry.clone());
+    let workspace = session.workspace();
+    let (turn_registry, turn) = workspace.for_turn(&registry);
+    assert!(turn_registry.background_process_available());
+    let offered = names(&turn);
+    for name in legacy {
+        assert!(!offered.contains(&name.to_owned()), "{name} was offered");
+        assert!(registry.get(name).is_some(), "{name} was unregistered");
+        assert!(
+            turn_registry.get(name).is_none(),
+            "{name} was callable in the normal turn"
+        );
+    }
+    for name in channels.into_iter().chain(["bash", "read"]) {
+        assert!(offered.contains(&name.to_owned()), "{name} was missing");
+    }
+    // Explicitly restricted contexts retain access to installed legacy tools.
+    assert_eq!(names(&session.restricted_to(&["write"])), ["write"]);
+    let (restricted_process, _) = session
+        .restricted_to(&["background_process"])
+        .for_turn(&registry);
+    assert!(restricted_process.background_process_available());
+    assert!(restricted_process.get("background_process").is_some());
+    registry.set_disabled(vec!["write".into(), "channel_send".into()]);
+    let (_, restricted_turn) = session.restricted_to(&["write"]).for_turn(&registry);
+    assert!(names(&restricted_turn).is_empty());
+    let (restricted_registry, _) = session.restricted_to(&["read"]).for_turn(&registry);
+    assert!(!restricted_registry.background_process_available());
+    registry.set_disabled(vec!["background_process".into()]);
+    let (disabled_registry, _) = session.workspace().for_turn(&registry);
+    assert!(!disabled_registry.background_process_available());
+    registry.set_disabled(vec!["write".into(), "channel_send".into()]);
+    assert!(!names(&session.workspace()).contains(&"channel_send".to_owned()));
+
+    // An external tool with the same name is still live and is not hidden by the
+    // policy for built-ins. External tools can also be added after context creation.
+    registry.set_disabled(vec![]);
+    registry.replace_source(
+        ToolSource::Mcp("custom".into()),
+        vec![FakeTool::mcp("custom", "write")],
+    );
+    let (turn_registry, turn) = session.workspace().for_turn(&registry);
+    assert!(names(&turn).contains(&"write".to_owned()));
+    assert_eq!(
+        turn_registry.get("write").unwrap().metadata().source,
+        ToolSource::Mcp("custom".into())
+    );
 }

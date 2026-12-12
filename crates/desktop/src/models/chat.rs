@@ -513,6 +513,8 @@ pub struct InputRequestPayload {
 pub struct InputRequest {
     pub request_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub computer: Option<crate::client::computer::ClientTask>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_id: Option<String>,
     #[serde(default)]
     pub session_id: Option<String>,

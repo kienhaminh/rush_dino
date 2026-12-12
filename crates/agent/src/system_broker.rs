@@ -165,6 +165,8 @@ pub struct InputRequestPayload {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct InputRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub computer: Option<crate::ClientTask>,
     pub request_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_id: Option<String>,

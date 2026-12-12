@@ -40,8 +40,8 @@ fn provider_display_name(raw: &str) -> String {
 
 /// Executable presence on this computer; never runs a CLI or inspects its sign-in state.
 pub(crate) struct DesktopCli {
-    name: &'static str,
-    path: Option<std::path::PathBuf>,
+    pub(crate) name: &'static str,
+    pub(crate) path: Option<std::path::PathBuf>,
 }
 
 pub(crate) fn detect_desktop_clis() -> Vec<DesktopCli> {

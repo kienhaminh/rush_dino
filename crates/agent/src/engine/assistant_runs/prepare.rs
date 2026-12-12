@@ -169,6 +169,9 @@ impl AgentEngine {
             }
         }
         use crate::bot_identity::TurnService;
+        let desktop_turn = turn == Turn::Main
+            && speaks_for_user
+            && matches!(source.as_deref(), Some("desktop" | "session"));
         let service = match source.as_deref() {
             Some("channel") => crate::channel_turn::channel_of_conversation(conversation_id)
                 .map_or(TurnService::Internal, TurnService::Channel),
@@ -215,6 +218,7 @@ impl AgentEngine {
             user_msg_id,
             background,
             turn,
+            desktop_turn,
             operator_chat_id: operator_chat_id.map(str::to_owned),
         })
     }

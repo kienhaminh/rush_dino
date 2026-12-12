@@ -1010,19 +1010,30 @@ async fn runtime_view_reports_full_deduped_tools_and_migration_unrestricts_legac
     for expected in [
         "bash",
         "read",
-        "write",
-        "edit",
-        "glob",
-        "grep",
         "web_search",
         "web_fetch",
         "request_user_input",
         "send_user",
         "channel_send",
+        "channel_history",
+        "channel_summary",
+        "channel_roles",
+        "channel_react",
+        "channel_delivery",
     ] {
         assert!(
             enabled_peer_tools.iter().any(|id| id == expected),
             "peer runtime missing enabled tool `{expected}`: {enabled_peer_tools:?}"
+        );
+    }
+    for legacy in ["write", "edit", "glob", "grep", "background_process"] {
+        assert!(
+            all_peer_tools.iter().any(|id| id == legacy),
+            "{legacy} missing from inventory"
+        );
+        assert!(
+            !enabled_peer_tools.iter().any(|id| id == legacy),
+            "{legacy} active in workspace"
         );
     }
     assert!(!all_peer_tools.iter().any(|id| id == "message"));

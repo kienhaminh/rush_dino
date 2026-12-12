@@ -49,7 +49,7 @@ impl TypedTool for CapabilitiesTool {
     }
 
     fn description(&self) -> &str {
-        "Report installed coding agent CLIs (`codex`, `claude`, `agy`, `opencode`) \
+        "Report coding agent CLIs installed on the server (`codex`, `claude`, `agy`, `opencode`) \
          and configured RushDino provider transport layers before external CLI delegation."
     }
 

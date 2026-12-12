@@ -188,6 +188,9 @@ pub fn render_pending_input_request(
     rush: RushTheme,
     cx: &mut Context<ChatView>,
 ) -> AnyElement {
+    if let Some(task) = &req.computer {
+        return super::client_request::render_client_request(view, req, task, primary, rush, cx);
+    }
     match classify_input_request(req) {
         InputRequestCategory::Question(field) => {
             render_question_card(view, req, field, primary, rush, cx)

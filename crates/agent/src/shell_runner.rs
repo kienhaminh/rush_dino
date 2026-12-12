@@ -82,16 +82,30 @@ pub(super) fn tool_dirs(home: Option<&Path>) -> Vec<PathBuf> {
 /// (`rushdino_security::shell_guard`), Landlock on Linux (`rushdino_security::landlock_guard`);
 /// a guard that cannot be built refuses the command. Windows has no such guard and runs plain
 /// `sh`, as does a Mac without `sandbox-exec` or a Linux kernel without Landlock.
-pub fn guarded_shell(command: &str, runtime_home: Option<&Path>) -> Result<Command> {
+pub fn guarded_shell(
+    command: &str,
+    runtime_home: Option<&Path>,
+    workspace: Option<&Path>,
+) -> Result<Command> {
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    let writable = workspace.map(|folder| {
+        let mut roots = temp_roots();
+        roots.push(folder.to_owned());
+        roots
+    });
     #[cfg(target_os = "macos")]
     if let Some(home) = runtime_home {
         use rushdino_security::confinement::SANDBOX_EXEC;
         if Path::new(SANDBOX_EXEC).is_file() {
             let user_home = std::env::var_os("HOME").map(PathBuf::from);
-            let profile = rushdino_security::shell_guard::profile(home, user_home.as_deref())
-                .map_err(|error| {
-                    AppError::Agent(format!("the shell guard could not be set up: {error}"))
-                })?;
+            let profile = rushdino_security::shell_guard::profile_with_writes(
+                home,
+                user_home.as_deref(),
+                writable.as_deref(),
+            )
+            .map_err(|error| {
+                AppError::Agent(format!("the shell guard could not be set up: {error}"))
+            })?;
             let mut command_line = Command::new(SANDBOX_EXEC);
             command_line
                 .arg("-p")
@@ -109,7 +123,11 @@ pub fn guarded_shell(command: &str, runtime_home: Option<&Path>) -> Result<Comma
         use rushdino_security::landlock_guard;
         if landlock_guard::available() {
             let user_home = std::env::var_os("HOME").map(PathBuf::from);
-            let ruleset = landlock_guard::ruleset(home, user_home.as_deref()).map_err(|error| {
+            let ruleset = match writable.as_deref() {
+                Some(roots) => landlock_guard::fenced_ruleset(home, user_home.as_deref(), roots),
+                None => landlock_guard::ruleset(home, user_home.as_deref()),
+            }
+            .map_err(|error| {
                 AppError::Agent(format!("the shell guard could not be set up: {error}"))
             })?;
             let mut command_line = Command::new("/bin/sh");
@@ -123,6 +141,12 @@ pub fn guarded_shell(command: &str, runtime_home: Option<&Path>) -> Result<Comma
     }
     #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     let _ = runtime_home;
+    if workspace.is_some() {
+        return Err(AppError::Agent(
+            "This host cannot enforce the Space write fence. Use the space tool for file changes."
+                .into(),
+        ));
+    }
     // Windows has no `/bin`; its `sh` comes from `PATH` (Git for Windows).
     let mut command_line = Command::new(if cfg!(windows) { "sh" } else { "/bin/sh" });
     command_line.args(["-c", command]);
@@ -164,7 +188,7 @@ pub async fn run_shell(
     timeout: Duration,
     runtime_home: Option<&Path>,
 ) -> Result<Output> {
-    run_shell_with_env(command, cwd, timeout, runtime_home, &[], false).await
+    run_shell_with_env(command, cwd, timeout, runtime_home, &[], false, None).await
 }
 
 /// [`run_shell`] with `env` added to the command's environment. A bot's command (`for_bot`)
@@ -177,8 +201,9 @@ pub async fn run_shell_with_env(
     runtime_home: Option<&Path>,
     env: &[(String, String)],
     for_bot: bool,
+    workspace: Option<&Path>,
 ) -> Result<Output> {
-    let mut child = guarded_shell(command, runtime_home)?;
+    let mut child = guarded_shell(command, runtime_home, workspace)?;
     set_env(&mut child, env, for_bot);
     child
         .current_dir(cwd)

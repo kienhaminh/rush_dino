@@ -477,7 +477,7 @@ fn bash_points_backgrounded_commands_at_rushdino_process() {
         "setsid ./watch.sh",
     ] {
         let hint = backgrounding_hint(command).unwrap_or_else(|| panic!("{command}"));
-        assert!(hint.contains("background_process"), "{hint}");
+        assert!(hint.contains("process:"), "{hint}");
     }
     for command in [
         "cargo build && cargo test",

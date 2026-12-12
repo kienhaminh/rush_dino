@@ -212,3 +212,94 @@ fn a_guarded_shell_cannot_open_the_operators_credential_stores() {
         assert!(ok, "`{script}` must run: {shown}");
     }
 }
+
+#[test]
+fn fenced_plan_intersects_write_roots_with_existing_protections() {
+    let (_dir, user, home) = operator_home();
+    std::fs::write(home.join("config.toml"), "config").unwrap();
+    std::fs::write(home.join("credentials.toml"), "secret").unwrap();
+    let work = home.join("work");
+    let writable = [user.clone()];
+    let rules = fenced_plan(&home, Some(&user), &writable).unwrap();
+    let writable_for = |path: &Path| {
+        rules
+            .iter()
+            .any(|(root, grant)| *grant == Grant::Full && path.starts_with(root))
+    };
+    assert!(writable_for(&work.join("new.txt")));
+    assert!(writable_for(&user.join("notes.txt")));
+    assert!(!writable_for(&home.join("credentials.toml")));
+    assert!(!writable_for(&home.join("config.toml")));
+    assert!(!writable_for(&user.join(".aws/credentials")));
+
+    let only_work = fenced_plan(&home, Some(&user), &[work.clone()]).unwrap();
+    assert!(only_work
+        .iter()
+        .any(|(root, grant)| root == &work && *grant == Grant::Full));
+    assert!(!only_work
+        .iter()
+        .any(|(root, grant)| *grant == Grant::Full && user.join("notes.txt").starts_with(root)));
+    assert!(fenced_plan(&home, Some(&user), &[PathBuf::from("/")]).is_err());
+    assert!(fenced_plan(&home, Some(&user), &[work.join("..")]).is_err());
+    assert!(fenced_plan(&home, Some(&user), &[user.join("missing")]).is_err());
+    assert!(fenced_plan(&home, Some(&user), &[user.join("notes.txt")]).is_err());
+}
+
+#[test]
+fn fenced_shell_reads_outside_but_cannot_write_or_truncate_outside() {
+    if !available() || kernel_abi() < 3 {
+        eprintln!("Landlock ABI 3 is unavailable here; skipping");
+        return;
+    }
+    let (_dir, home) = home();
+    let outside = home.parent().unwrap().join("elsewhere");
+    std::fs::write(outside.join("file"), "unchanged").unwrap();
+    let run = |script: &str| {
+        let ruleset = fenced_ruleset(&home, None, &[home.join("work")]).unwrap();
+        let mut command = Command::new("/bin/sh");
+        command.args(["-c", script]).current_dir(&home);
+        // SAFETY: `restrict_self` makes only async-signal-safe system calls.
+        unsafe {
+            command.pre_exec(move || restrict_self(&ruleset));
+        }
+        command.output().unwrap()
+    };
+    for script in [
+        "echo changed > ../elsewhere/file",
+        "echo new > ../elsewhere/new",
+        "rm ../elsewhere/file",
+        "mv ../elsewhere/file work/moved",
+        "echo changed > config.toml",
+    ] {
+        assert!(!run(script).status.success(), "must reject: {script}");
+    }
+    assert!(run("cat ../elsewhere/file >/dev/null && mkdir work/sub && echo yes > work/sub/file && mv work/sub/file work/moved && rm work/moved").status.success());
+    assert_eq!(
+        std::fs::read_to_string(outside.join("file")).unwrap(),
+        "unchanged"
+    );
+}
+
+#[test]
+fn fenced_rule_rejects_a_root_swapped_for_a_symlink_after_planning() {
+    if !available() || kernel_abi() < 3 {
+        eprintln!("Landlock ABI 3 is unavailable here; skipping");
+        return;
+    }
+    let (_dir, home) = home();
+    let work = home.join("work");
+    let plan = fenced_plan(&home, None, std::slice::from_ref(&work)).unwrap();
+    std::fs::rename(&work, home.join("work-old")).unwrap();
+    std::os::unix::fs::symlink("../elsewhere", &work).unwrap();
+    let ruleset = fenced_ruleset_for(&plan).unwrap();
+    let mut command = Command::new("/bin/sh");
+    command
+        .args(["-c", "echo escaped > work/escaped"])
+        .current_dir(&home);
+    // SAFETY: `restrict_self` makes only async-signal-safe system calls.
+    unsafe {
+        command.pre_exec(move || restrict_self(&ruleset));
+    }
+    assert!(!command.status().unwrap().success());
+    assert!(!home.parent().unwrap().join("elsewhere/escaped").exists());
+}

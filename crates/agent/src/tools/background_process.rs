@@ -44,14 +44,18 @@ impl From<LogStreamArg> for Stream {
 
 #[derive(Deserialize, JsonSchema)]
 pub struct BackgroundProcessArgs {
-    /// Process lifecycle operation
-    pub action: BackgroundProcessAction,
-    /// Shell command to run (required for `start`)
     pub command: Option<String>,
-    /// Optional unique process name (`start`)
-    pub name: Option<String>,
-    /// Working directory relative to workspace or absolute (`start`)
     pub cwd: Option<String>,
+    #[serde(flatten)]
+    pub process: ProcessOptions,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ProcessOptions {
+    pub action: BackgroundProcessAction,
+    /// Optional unique process name for start
+    pub name: Option<String>,
     /// Max lifetime in seconds (`start`)
     pub max_lifetime_secs: Option<u64>,
     /// Process id or name (`status`, `logs`, `wait`, `stop`)
@@ -110,14 +114,22 @@ impl TypedTool for BackgroundProcessTool {
 }
 
 impl BackgroundProcessTool {
-    async fn run(&self, ctx: &ToolContext, args: BackgroundProcessArgs) -> Result<Value> {
+    pub(crate) async fn run(
+        &self,
+        ctx: &ToolContext,
+        args: BackgroundProcessArgs,
+    ) -> Result<Value> {
         let caller = Caller::from_context(ctx);
         let caller_ref = caller.as_ref();
 
+        let BackgroundProcessArgs {
+            command,
+            cwd,
+            process: args,
+        } = args;
         match args.action {
             BackgroundProcessAction::Start => {
-                let command = args
-                    .command
+                let command = command
                     .ok_or_else(|| AppError::Validation("command is required for start".into()))?;
                 let view = self
                     .launcher
@@ -126,7 +138,7 @@ impl BackgroundProcessTool {
                         StartProcess {
                             operation_id: None,
                             command,
-                            cwd: args.cwd,
+                            cwd,
                             name: args.name,
                             max_lifetime_secs: args.max_lifetime_secs,
                             idle_timeout_secs: None,
@@ -189,4 +201,9 @@ impl BackgroundProcessTool {
             }
         }
     }
+}
+
+/// Render process records using the same snake_case contract as the legacy tool.
+pub(crate) fn format_result(value: Value) -> String {
+    snake_case_keys(value).to_string()
 }

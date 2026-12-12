@@ -36,6 +36,7 @@ pub(crate) async fn execute_invocation(
     observer: Option<ToolCallObserver>,
     redactor: Option<Arc<rushdino_security::SecretRedactor>>,
 ) -> ExecutionOutcome {
+    invocation.context.background_process_allowed = registry.background_process_available();
     invocation.context.tool_call_id = Some(invocation.call_id.clone());
     if let Err(error) = crate::runtime::check_active_execution(Some(&invocation.context)).await {
         return ExecutionOutcome {
@@ -149,6 +150,10 @@ async fn run_guarded(
         "team_room" => !matches!(action, Some("status" | "list")),
         "team_tasks" => matches!(action, Some("dispatch" | "request_work")),
         "background_process" => action == Some("start"),
+        "bash" => {
+            invocation.arguments["process"]["action"] == "start"
+                || !invocation.arguments["async_after_ms"].is_null()
+        }
         _ => false,
     };
     if provisional_routine && publishes_or_delegates {
@@ -315,7 +320,7 @@ async fn run_guarded(
         }
     }
 
-    if !is_error {
+    if !is_error && !crate::tools::computer::is_client(&invocation.arguments) {
         if let Some(note) = registry
             .repo_context()
             .note(

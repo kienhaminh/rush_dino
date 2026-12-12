@@ -88,6 +88,7 @@ mod tool_orchestrator;
 pub mod tool_registry;
 mod tool_router;
 pub mod tools;
+pub use tools::computer::ClientTask;
 pub mod tracing;
 mod usage_accounting;
 mod usage_metrics_store;
