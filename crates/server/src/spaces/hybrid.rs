@@ -13,9 +13,6 @@ pub struct LocalRequest {
     pub action: String,
     pub token: String,
     pub device_name: String,
-    // Older clients may send this field; the authenticated link controls access.
-    #[serde(default, rename = "botAccess")]
-    _legacy_bot_access: bool,
     #[serde(default)]
     pub entries: Vec<LocalEntry>,
 }
@@ -360,7 +357,6 @@ mod tests {
             action: action.into(),
             token: token.into(),
             device_name: "Test Mac".into(),
-            _legacy_bot_access: false,
             entries,
         }
     }
