@@ -380,3 +380,13 @@ pub async fn cursors(
             .await?,
     ))
 }
+
+/// Link or refresh a desktop-owned subtree. The request contains metadata only.
+pub async fn local(
+    AxumPath(id): AxumPath<String>,
+    State(state): State<AppState>,
+    Json(payload): Json<crate::spaces::hybrid::LocalRequest>,
+) -> Result<Json<Value>> {
+    crate::spaces::hybrid::apply(&state.pool(), &id, payload).await?;
+    Ok(Json(json!({"ok": true})))
+}

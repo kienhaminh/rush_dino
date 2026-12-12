@@ -15,8 +15,10 @@ pub(crate) use git::{clone as git_clone, clone_name, git};
 pub(crate) async fn git_run(command: tokio::process::Command) -> Option<Vec<u8>> {
     git::run(command).await.ok().map(|output| output.stdout)
 }
+pub(crate) mod hybrid;
 pub(crate) mod kinds;
 mod legacy;
+pub(crate) mod local_jobs;
 pub(crate) mod safe_fs;
 mod store;
 mod turns;

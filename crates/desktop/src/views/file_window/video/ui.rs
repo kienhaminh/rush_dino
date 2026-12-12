@@ -313,7 +313,8 @@ impl FileWindow {
                             "Preview your edit"
                         }))
                         .when(empty, |col| {
-                            let local = !self.app_state.read(cx).server_is_remote();
+                            let local = !self.app_state.read(cx).server_is_remote()
+                                || self.path.starts_with("@local/");
                             col.child(div().text_color(rush.text_muted).child(if local {
                                 "Import a video or choose one from Media."
                             } else {

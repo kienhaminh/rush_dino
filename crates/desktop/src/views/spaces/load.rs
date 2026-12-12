@@ -119,6 +119,33 @@ impl AppState {
         let Some(api) = self.api.clone() else {
             return;
         };
+        // Keep pending device checks moving even when the operator leaves Spaces.
+        let linked: Vec<_> = self
+            .spaces
+            .trees
+            .iter()
+            .filter_map(|(id, tree)| {
+                tree.ready()
+                    .filter(|tree| {
+                        tree.entries
+                            .iter()
+                            .any(|e| e.path == "@local" && e.device_name.is_some())
+                    })
+                    .map(|_| id.clone())
+            })
+            .collect();
+        if !linked.is_empty() {
+            let api = api.clone();
+            self.spawn_tokio(
+                cx,
+                async move {
+                    for space in linked {
+                        api.schedule_checks(&space);
+                    }
+                },
+                |_, _, _| {},
+            );
+        }
         let shown = (self.active_section == crate::state::NavSection::Spaces)
             .then(|| self.spaces.selected_space().map(|s| s.id.clone()))
             .flatten();
@@ -663,6 +690,19 @@ impl AppState {
             return;
         }
         let id = space_id.to_owned();
+        if parent == "@local" || parent.starts_with("@local/") {
+            let files = sources
+                .into_iter()
+                .map(std::path::PathBuf::from)
+                .collect::<Vec<_>>();
+            self.space_edit(
+                space_id,
+                cx,
+                async move { api.import_local_space(&id, &parent, &files).await },
+                |_, _, _| {},
+            );
+            return;
+        }
         if self.server_is_remote() {
             // The server cannot read this computer's paths: the files go up instead.
             self.spaces.sending += 1;
@@ -687,6 +727,98 @@ impl AppState {
             space_id,
             cx,
             async move { api.space_import(&id, &parent, sources).await },
+            |_, _, _| {},
+        );
+    }
+
+    pub fn space_link_local(
+        &mut self,
+        id: String,
+        root: std::path::PathBuf,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(api) = self.api.clone() else { return };
+        let server_paths: Vec<_> = if self.server_is_remote() {
+            Vec::new()
+        } else {
+            self.spaces
+                .list
+                .iter()
+                .map(|space| std::path::PathBuf::from(&space.path))
+                .collect()
+        };
+        let target = id.clone();
+        self.space_edit(
+            &id,
+            cx,
+            async move {
+                let selected = root
+                    .canonicalize()
+                    .map_err(|e| ApiError::new(e.to_string(), None, None))?;
+                if server_paths
+                    .iter()
+                    .any(|p| p.starts_with(&selected) || selected.starts_with(p))
+                {
+                    return Err(ApiError::new(
+                        "Choose a folder outside existing server Spaces.",
+                        None,
+                        None,
+                    ));
+                }
+                api.link_local_space(&target, &root).await
+            },
+            |_, _, _| {},
+        );
+    }
+
+    pub fn cancel_space_check(&mut self, id: &str, job: String, cx: &mut Context<Self>) {
+        let Some(api) = self.api.clone() else {
+            return;
+        };
+        let space = id.to_owned();
+        self.space_edit(
+            id,
+            cx,
+            async move { api.cancel_local_check(&space, &job).await },
+            |_, _, _| {},
+        );
+    }
+
+    pub fn space_unlink_local(&mut self, id: String, cx: &mut Context<Self>) {
+        let Some(api) = self.api.clone() else { return };
+        let target = id.clone();
+        self.space_edit(
+            &id,
+            cx,
+            async move { api.unlink_local_space(&target).await },
+            |_, _, _| {},
+        );
+    }
+
+    pub fn space_relocate_file(&mut self, id: String, path: String, cx: &mut Context<Self>) {
+        let Some(api) = self.api.clone() else { return };
+        let target = id.clone();
+        self.space_edit(
+            &id,
+            cx,
+            async move { api.relocate_space_file(&target, &path).await },
+            |_, _, _| {},
+        );
+    }
+
+    pub fn space_rename_local(
+        &mut self,
+        id: &str,
+        path: String,
+        to: String,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(api) = self.api.clone() else { return };
+        let target = id.to_owned();
+        self.space_edit(
+            id,
+            cx,
+            async move { api.rename_local_entry(&target, &path, &to).await },
             |_, _, _| {},
         );
     }

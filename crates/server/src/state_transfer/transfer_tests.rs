@@ -1196,3 +1196,137 @@ async fn merge_hints_require_live_regular_files_and_cannot_replace() {
     assert_eq!(target.read(path).as_deref(), Some("updated"));
     assert!(target.read("space-files/s1/a.txt").is_none());
 }
+
+/// A catalog travels, while its device token belongs to the server that created it.
+async fn local_catalog(pool: &SqlitePool, space: &str, device: &str, item: &str, token: &str) {
+    sqlx::query("INSERT INTO space_local_catalogs (space_id,device_name,last_seen) VALUES (?,?, '2026-12-01T00:00:00Z')")
+        .bind(space).bind(device).execute(pool).await.unwrap();
+    sqlx::query(
+        "INSERT INTO space_local_entries (space_id,local_id,path,kind) VALUES (?, ?, ?, 'doc')",
+    )
+    .bind(space)
+    .bind(item)
+    .bind(format!("@local/{item}.md"))
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO space_local_grants (space_id,token_hash) VALUES (?,?)")
+        .bind(space)
+        .bind(token)
+        .execute(pool)
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn local_catalog_transfer_preserves_destination_on_merge_and_revokes_on_replace() {
+    let source = source().await;
+    let pool = source.pool().await;
+    local_catalog(&pool, "s1", "Source Mac", "source-item", "source-hash").await;
+    let second_path = source.home.join("space-files/s2");
+    std::fs::create_dir_all(&second_path).unwrap();
+    sqlx::query("INSERT INTO spaces (id,name,path,managed) VALUES ('s2','Second',?,1)")
+        .bind(second_path.to_str().unwrap())
+        .execute(&pool)
+        .await
+        .unwrap();
+    local_catalog(&pool, "s2", "Source laptop", "second-item", "second-hash").await;
+    pool.close().await;
+    let key = random_key();
+    let bundle = export(&source, &key, ExportOptions::default()).await;
+
+    for mode in [ImportMode::Merge, ImportMode::Replace] {
+        let target = target().await;
+        let pool = target.pool().await;
+        let target_path = target.home.join("space-files/s1");
+        std::fs::create_dir_all(&target_path).unwrap();
+        sqlx::query("INSERT INTO spaces (id,name,path,managed) VALUES ('s1','Target',?,1)")
+            .bind(target_path.to_str().unwrap())
+            .execute(&pool)
+            .await
+            .unwrap();
+        local_catalog(&pool, "s1", "Target Mac", "target-item", "target-hash").await;
+        pool.close().await;
+        stage_import(target.import(mode), &bundle, BundleKey::Raw(key))
+            .await
+            .unwrap();
+        let outcome = apply_pending(&target.home, &target.db()).await.unwrap();
+        assert!(
+            matches!(outcome, ApplyOutcome::Imported { .. }),
+            "{outcome:?}"
+        );
+        let pool = target.pool().await;
+        assert_eq!(
+            scalar(
+                &pool,
+                "SELECT device_name FROM space_local_catalogs WHERE space_id='s2'"
+            )
+            .await,
+            "Source laptop"
+        );
+        assert_eq!(count(&pool, "SELECT COUNT(*) FROM space_local_entries WHERE space_id='s2' AND local_id='second-item' AND active=1").await, 1);
+        assert_eq!(
+            count(
+                &pool,
+                "SELECT COUNT(*) FROM space_local_grants WHERE space_id='s2'"
+            )
+            .await,
+            0
+        );
+        match mode {
+            ImportMode::Merge => {
+                assert_eq!(
+                    scalar(
+                        &pool,
+                        "SELECT device_name FROM space_local_catalogs WHERE space_id='s1'"
+                    )
+                    .await,
+                    "Target Mac"
+                );
+                assert_eq!(
+                    scalar(
+                        &pool,
+                        "SELECT local_id FROM space_local_entries WHERE space_id='s1'"
+                    )
+                    .await,
+                    "target-item"
+                );
+                assert_eq!(
+                    scalar(
+                        &pool,
+                        "SELECT token_hash FROM space_local_grants WHERE space_id='s1'"
+                    )
+                    .await,
+                    "target-hash"
+                );
+            }
+            ImportMode::Replace => {
+                assert_eq!(
+                    scalar(
+                        &pool,
+                        "SELECT device_name FROM space_local_catalogs WHERE space_id='s1'"
+                    )
+                    .await,
+                    "Source Mac"
+                );
+                assert_eq!(
+                    scalar(
+                        &pool,
+                        "SELECT local_id FROM space_local_entries WHERE space_id='s1'"
+                    )
+                    .await,
+                    "source-item"
+                );
+                assert_eq!(
+                    count(
+                        &pool,
+                        "SELECT COUNT(*) FROM space_local_grants WHERE space_id='s1'"
+                    )
+                    .await,
+                    0
+                );
+            }
+        }
+        pool.close().await;
+    }
+}

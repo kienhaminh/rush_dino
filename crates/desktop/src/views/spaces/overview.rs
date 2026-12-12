@@ -196,7 +196,7 @@ impl SpacesView {
         let location = if file.parent().is_empty() {
             space.name.clone()
         } else {
-            format!("{} / {}", space.name, file.parent())
+            format!("{} / {}", space.name, display_local_path(file.parent()))
         };
         let location = match file
             .last_editor
@@ -228,6 +228,23 @@ impl SpacesView {
             .cursor_pointer()
             .hover(|s| s.bg(rush.fill))
             .on_click(cx.listener(move |this, _, _, cx| {
+                if path.starts_with("@local/") {
+                    let available = this
+                        .app_state
+                        .read(cx)
+                        .spaces
+                        .trees
+                        .get(&space_id)
+                        .and_then(Load::ready)
+                        .and_then(|tree| tree.entries.iter().find(|entry| entry.path == "@local"))
+                        .is_some_and(|entry| {
+                            entry.device_name.is_none()
+                                || (entry.local_available && !entry.needs_relink)
+                        });
+                    if !available {
+                        return;
+                    }
+                }
                 this.app_state
                     .update(cx, |state, cx| state.open_file_window(&space_id, &path, cx));
             }))

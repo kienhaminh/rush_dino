@@ -492,6 +492,21 @@ fn scenes() -> Vec<Scene> {
             small: true,
             ..click_scene("spaces", setup_spaces_overview, |_, _| (245.0, 192.0))
         },
+        scene(
+            "spaces_hybrid_online",
+            |s| setup_hybrid(s, true, false),
+            true,
+        ),
+        scene(
+            "spaces_hybrid_offline",
+            |s| setup_hybrid(s, false, false),
+            true,
+        ),
+        scene(
+            "spaces_hybrid_relink",
+            |s| setup_hybrid(s, false, true),
+            true,
+        ),
         scene("spaces_overview", setup_spaces_overview, true),
         click_scene("spaces_show_sidebar", setup_spaces_overview, |_, _| {
             (106.0, 23.0)
@@ -2273,6 +2288,39 @@ fn setup_board_error(state: &mut AppState) {
     setup_board(state);
     state.work_error =
         Some("error sending request for url (http://127.0.0.1:4100/api/tasks)".to_owned());
+}
+
+fn setup_hybrid(state: &mut AppState, available: bool, relink: bool) {
+    use rushdino_desktop::models::spaces::{Load, SpaceTree};
+    setup_spaces(state);
+    state.spaces.list[0].name = "Interview".into();
+    state.spaces.results.clear();
+    state.spaces.presence.clear();
+    state
+        .spaces
+        .handoffs
+        .insert("s1".into(), Load::Ready(vec![]));
+    let mut tree:SpaceTree=serde_json::from_value(json!({"entries":[
+        {"path":"Script.md","kind":"doc","size":4096},
+        {"path":"@local","kind":"folder","deviceName":"Mac","needsRelink":relink},
+        {"path":"@local/Interview.mov","kind":"footage","size":10737418240_u64,"deviceName":"Mac","needsRelink":relink}
+    ]})).unwrap();
+    for item in &mut tree.entries {
+        item.local_available = available && item.device_name.is_some();
+        item.local_owner = item.local_available;
+    }
+    if !available && !relink {
+        tree.entries[1].pending_check = Some(
+            serde_json::from_value(
+                json!({"id":"check","path":"@local/Interview.mov","device":"Mac","running":false}),
+            )
+            .unwrap(),
+        );
+    }
+    state
+        .spaces
+        .trees
+        .insert("s1".to_owned(), Load::Ready(tree));
 }
 
 fn setup_spaces(state: &mut AppState) {

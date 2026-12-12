@@ -52,6 +52,7 @@ struct NewEntryDraft {
     space_id: String,
     parent: String,
     is_file: bool,
+    rename_from: Option<String>,
     input: Entity<InputState>,
     _subscription: Subscription,
 }
@@ -171,6 +172,21 @@ impl SpacesView {
         }
     }
 
+    fn target_available(&self, space_id: &str, cx: &gpui::App) -> bool {
+        let target = self.target(space_id);
+        if target != "@local" && !target.starts_with("@local/") {
+            return true;
+        }
+        self.app_state
+            .read(cx)
+            .spaces
+            .trees
+            .get(space_id)
+            .and_then(Load::ready)
+            .and_then(|tree| tree.entries.iter().find(|entry| entry.path == "@local"))
+            .is_some_and(|entry| entry.local_available && !entry.needs_relink)
+    }
+
     fn start_new_space(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.show_overview(cx);
         let input = cx.new(|cx| InputState::new(window, cx).placeholder("Space name"));
@@ -233,6 +249,9 @@ impl SpacesView {
         let Some(space) = self.selected(cx) else {
             return;
         };
+        if !self.target_available(&space.id, cx) {
+            return;
+        }
         if self
             .app_state
             .read(cx)
@@ -255,9 +274,33 @@ impl SpacesView {
                     .into_iter()
                     .map(|p| p.to_string_lossy().into_owned())
                     .collect();
-                app_state.update(cx, |state, cx| {
-                    state.space_import(&space.id, parent, sources, cx)
+                let _ = cx.update(|window, cx| {
+                    confirm_import(app_state, space.id, parent, sources, window, cx)
                 });
+            }
+        })
+        .detach();
+    }
+
+    fn link_local(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(space) = self.selected(cx) else {
+            return;
+        };
+        let app_state = self.app_state.clone();
+        cx.spawn_in(window, async move |_, cx| {
+            let picker = cx.update(|_, cx| {
+                cx.prompt_for_paths(PathPromptOptions {
+                    files: false,
+                    directories: true,
+                    multiple: false,
+                    prompt: Some("Link folder on this computer".into()),
+                })
+            });
+            if let Ok(picker) = picker
+                && let Ok(Ok(Some(paths))) = picker.await
+                && let Some(path) = paths.into_iter().next()
+            {
+                app_state.update(cx, |state, cx| state.space_link_local(space.id, path, cx));
             }
         })
         .detach();
@@ -271,6 +314,9 @@ impl SpacesView {
         let Some(space) = self.selected(cx) else {
             return;
         };
+        if !self.target_available(&space.id, cx) {
+            return;
+        }
         if self
             .app_state
             .read(cx)
@@ -303,6 +349,40 @@ impl SpacesView {
             space_id: space.id,
             parent,
             is_file,
+            rename_from: None,
+            input,
+            _subscription: sub,
+        });
+        cx.notify();
+    }
+
+    fn start_rename(
+        &mut self,
+        space_id: String,
+        path: String,
+        is_file: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let parent = crate::models::spaces::parent_path(&path).to_owned();
+        self.target_folder = Some((space_id.clone(), parent.clone()));
+        self.filter = FileFilter::All;
+        let name = crate::models::spaces::file_name(&path).to_owned();
+        let input = cx.new(|cx| InputState::new(window, cx).default_value(name));
+        input.update(cx, |i, cx| i.focus(window, cx));
+        let sub = cx.subscribe_in(
+            &input,
+            window,
+            |this, _, event: &InputEvent, _, cx| match event {
+                InputEvent::PressEnter { .. } | InputEvent::Blur => this.commit_new_entry(cx),
+                _ => {}
+            },
+        );
+        self.new_entry = Some(NewEntryDraft {
+            space_id,
+            parent,
+            is_file,
+            rename_from: Some(path),
             input,
             _subscription: sub,
         });
@@ -320,10 +400,26 @@ impl SpacesView {
         }
         if valid_entry_name(&name) {
             self.app_state.update(cx, |state, cx| {
-                if draft.is_file {
+                if let Some(path) = draft.rename_from {
+                    let target = crate::models::spaces::join_path(&draft.parent, &name);
+                    if path != target {
+                        state.space_rename_local(&draft.space_id, path, target, cx);
+                    }
+                } else if draft.is_file {
+                    let parent = if draft.parent.is_empty() && !standalone_text(&name) {
+                        if !linked_here(state, &draft.space_id) {
+                            state.spaces.action_error =
+                                Some("Link a folder on this computer to create this file.".into());
+                            cx.notify();
+                            return;
+                        }
+                        "@local".to_owned()
+                    } else {
+                        draft.parent
+                    };
                     state.space_new_named_file(
                         &draft.space_id,
-                        draft.parent,
+                        parent,
                         name,
                         NewFileKind::File,
                         cx,
@@ -345,7 +441,35 @@ impl SpacesView {
         let Some(space) = self.selected(cx) else {
             return;
         };
-        let parent = self.target(&space.id);
+        let mut parent = self.target(&space.id);
+        if parent.is_empty()
+            && matches!(
+                kind,
+                NewFileKind::Canvas | NewFileKind::Song | NewFileKind::Video
+            )
+        {
+            let local = self
+                .app_state
+                .read(cx)
+                .spaces
+                .trees
+                .get(&space.id)
+                .and_then(Load::ready)
+                .and_then(|tree| tree.entries.iter().find(|entry| entry.path == "@local"));
+            match local {
+                Some(entry) if entry.local_available && !entry.needs_relink => {
+                    parent = "@local".into()
+                }
+                _ => {
+                    self.app_state.update(cx, |state, cx| {
+                        state.spaces.action_error =
+                            Some("Link a folder on this computer to create this work file.".into());
+                        cx.notify();
+                    });
+                    return;
+                }
+            }
+        }
         self.app_state.update(cx, |state, cx| {
             state.space_new_file(&space.id, parent, kind, cx)
         });
@@ -532,10 +656,17 @@ impl SpacesView {
     fn render_new_menu(&self, space: &FolderSpace, cx: &Context<Self>) -> AnyElement {
         let entity = cx.entity().downgrade();
         let target = self.target(&space.id);
+        let import_label = if target.is_empty() {
+            "Add files…"
+        } else if target == "@local" || target.starts_with("@local/") {
+            "Copy files here…"
+        } else {
+            "Add files to server…"
+        };
         let header = if target.is_empty() {
             format!("New in {}", space.name)
         } else {
-            format!("New in {target}/")
+            format!("New in {}/", display_local_path(&target))
         };
         let item = |label: &'static str, icon: KitIcon, shortcut: &'static str| {
             PopupMenuItem::element(move |_, cx| {
@@ -592,7 +723,7 @@ impl SpacesView {
                     )
                     .separator()
                     .item(
-                        item("Upload files…", KitIcon::Upload, "⌘O")
+                        item(import_label, KitIcon::Upload, "⌘O")
                             .on_click(on(|this, window, cx| this.upload(window, cx))),
                     )
             })
@@ -1405,6 +1536,99 @@ impl SpacesView {
     }
 }
 
+fn display_local_path(path: &str) -> String {
+    if path == "@local" {
+        "This computer".into()
+    } else if let Some(rest) = path.strip_prefix("@local/") {
+        format!("This computer/{rest}")
+    } else {
+        path.to_owned()
+    }
+}
+
+fn linked_here(state: &AppState, id: &str) -> bool {
+    state
+        .spaces
+        .trees
+        .get(id)
+        .and_then(Load::ready)
+        .is_some_and(|t| {
+            t.entries
+                .iter()
+                .any(|e| e.path == "@local" && e.local_available)
+        })
+}
+
+// Apply only to loose documents. A selected directory always travels as a unit.
+fn standalone_text(name: &str) -> bool {
+    let name = crate::models::spaces::file_name(name).to_ascii_lowercase();
+    !name.starts_with('.')
+        && !name.starts_with("readme.")
+        && matches!(
+            name.rsplit_once('.'),
+            Some((_, "txt" | "md" | "markdown" | "mdx"))
+        )
+}
+
+fn confirm_import(
+    app_state: Entity<AppState>,
+    id: String,
+    parent: String,
+    sources: Vec<String>,
+    window: &mut Window,
+    cx: &mut gpui::App,
+) {
+    if sources.is_empty() {
+        return;
+    }
+    let linked = linked_here(app_state.read(cx), &id);
+    let in_local = parent == "@local" || parent.starts_with("@local/");
+    let inspect = sources.clone();
+    let summary = cx.background_executor().spawn(async move {
+        let mut bytes = Some(0_u64);
+        let mut text = true;
+        for source in inspect {
+            match std::fs::symlink_metadata(&source) {
+                Ok(meta) if meta.is_file() => {
+                    bytes = bytes.and_then(|n| n.checked_add(meta.len()));
+                    text &= standalone_text(&source);
+                }
+                _ => {
+                    bytes = None;
+                    text = false;
+                }
+            }
+        }
+        (bytes, text)
+    });
+    window.spawn(cx,async move|cx|{
+        let (bytes,text)=summary.await;
+        let prefer_local=in_local || (parent.is_empty() && !text);
+        let count=sources.len();
+        let size=bytes.map(|n|format!(" · {}",crate::models::spaces::human_size(n))).unwrap_or_else(||" · includes folders or unavailable items".into());
+        let title=format!("Add {count} selected item{}{}?",if count==1{""}else{"s"},size);
+        let choice=parent.is_empty() && linked;
+        let buttons:&[&str]=match (choice,prefer_local){
+            (true,true)=>&["Copy to this computer","Upload to server","Cancel"],
+            (true,false)=>&["Upload to server","Copy to this computer","Cancel"],
+            (false,true) if !in_local=>&["Cancel","Upload to server"],
+            (false,true)=>&["Copy to this computer","Cancel"],
+            _=>&["Upload to server","Cancel"]
+        };
+        let message=if in_local{"Only names and metadata are shared with the server."}
+            else if prefer_local && !linked{"Link a folder to keep these files on this computer. Uploading sends their contents to the server."}
+            else{"Uploading sends file contents to the server. Originals stay on this computer."};
+        let Ok(answer)=cx.update(|window,cx|window.prompt(gpui::PromptLevel::Info,&title,Some(message),buttons,cx)) else{return};
+        let Ok(index)=answer.await else{return};
+        let destination=match buttons.get(index).copied(){
+            Some("Copy to this computer") if !in_local=>"@local".to_owned(),
+            Some("Copy to this computer"|"Upload to server")=>parent,
+            _=>return
+        };
+        app_state.update(cx,|state,cx|state.space_import(&id,destination,sources,cx));
+    }).detach();
+}
+
 fn confirm_remove_space(
     app_state: Entity<AppState>,
     id: String,
@@ -1596,5 +1820,33 @@ impl Render for SpacesView {
                 rush,
                 window,
             ))
+    }
+}
+
+#[cfg(test)]
+mod placement_tests {
+    #[test]
+    fn loose_text_defaults_to_server_and_project_assets_stay_local() {
+        for name in ["Script.md", "notes.TXT", "brief.markdown"] {
+            assert!(super::standalone_text(name));
+        }
+        for name in [
+            "repo/README.md",
+            "Design.canvas",
+            "Title.svg",
+            "Cut.rdvideo",
+            "Interview.mov",
+            "file.csv",
+            "song.song",
+            "Budget.xlsx",
+            "file.pdf",
+            "project.json",
+            "file.zip",
+            "script.py",
+            ".env",
+            "unknown",
+        ] {
+            assert!(!super::standalone_text(name));
+        }
     }
 }

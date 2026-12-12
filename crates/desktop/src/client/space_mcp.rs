@@ -97,7 +97,8 @@ fn authorized(headers: &HeaderMap, token: &str) -> bool {
 
 // Accept only normalized relative paths; don't expose environment or credential files.
 fn safe_path(path: &str) -> bool {
-    !path.is_empty()
+    !super::local_spaces::local(path)
+        && !path.is_empty()
         && path.len() <= 1024
         && !path.contains(['\\', ':'])
         && !path.chars().any(char::is_control)
@@ -203,6 +204,8 @@ mod tests {
     #[test]
     fn paths_and_utf8_limits_are_safe() {
         for path in [
+            "@local",
+            "@local/file.md",
             "/absolute",
             "../secret",
             "a/../secret",

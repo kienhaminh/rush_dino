@@ -430,3 +430,65 @@ async fn cursors_come_from_the_file_missions_tool_calls() {
     assert_eq!(at.path.as_deref(), Some("App.canvas/Home.svg"));
     assert!(at.running);
 }
+
+#[tokio::test]
+async fn hybrid_space_local_files_have_chat_but_no_server_bytes() {
+    let (store, pool, _home) = store().await;
+    let space = store.create("Film").await.unwrap();
+    let id = &space.id;
+    let token = Uuid::new_v4().to_string();
+    let key = Uuid::new_v4().to_string();
+    let request = |action: &str, path: &str| {
+        serde_json::from_value(json!({
+        "token":token,"deviceName":"Mac","action":action,"entries":[
+            {"id":key,"path":path,"size":10737418240_u64,"kind":"footage","modifiedAt":"2026-12-12T04:00:00Z"}
+        ]
+    })).unwrap()
+    };
+    let path = "@local/Interview.mov";
+    crate::spaces::hybrid::apply(&pool, id, request("link", path))
+        .await
+        .unwrap();
+    let tree = store.tree(id).await.unwrap();
+    assert_eq!(tree["entries"].as_array().unwrap().len(), 2);
+    assert!(!tree.to_string().contains(&token));
+    assert!(find_file(&pool, id, path).await.unwrap().is_none());
+    let rt = runtime(&pool);
+    let first = store.open(&rt, id, path).await.unwrap().file;
+    assert!(store.read(id, path).await.is_err());
+    assert!(store.open_raw(id, path).await.is_err());
+    assert!(store
+        .write(id, path, "incorrect".into(), None, "operator")
+        .await
+        .is_err());
+    assert!(store
+        .create_folder(id, "", "@Local", "operator")
+        .await
+        .is_err());
+    assert!(store
+        .create_folder(id, "/@local/", "hidden", "operator")
+        .await
+        .is_err());
+    assert!(!Path::new(&space.path).join("@local").exists());
+    let renamed = "@local/Final.mov";
+    crate::spaces::hybrid::apply(&pool, id, request("sync", renamed))
+        .await
+        .unwrap();
+    assert_eq!(
+        store.open(&rt, id, renamed).await.unwrap().file.id,
+        first.id
+    );
+    assert!(store.open(&rt, id, path).await.is_err());
+    crate::spaces::hybrid::apply(&pool, id, request("unlink", renamed))
+        .await
+        .unwrap();
+    store
+        .create_file(id, "", "Script.md", NewFileKind::Doc, "operator")
+        .await
+        .unwrap();
+    assert!(store.read(id, "Script.md").await.is_ok());
+    assert_eq!(
+        store.open(&rt, id, renamed).await.unwrap().file.id,
+        first.id
+    );
+}

@@ -106,6 +106,8 @@ pub(super) const MATCHES: &[Match] = &[
             ("mission_folders", "space_id"),
             ("space_edits", "space_id"),
             ("space_files", "space_id"),
+            ("space_local_catalogs", "space_id"),
+            ("space_local_entries", "space_id"),
             ("space_results", "space_id"),
         ],
     },
@@ -329,6 +331,13 @@ pub(super) async fn merge_database(conn: &mut SqliteConnection) -> Result<Databa
     // Save withdrawal decisions before share insert triggers can erase tombstones.
     sqlx::query("CREATE TEMP TABLE hub_withdrawals AS SELECT space_id,path,revision FROM main.knowledge_share_withdrawals UNION SELECT COALESCE((SELECT new FROM temp.merge_space WHERE old=s.space_id),s.space_id),path,revision FROM src.knowledge_share_withdrawals s")
         .execute(&mut *conn).await?;
+    // A destination catalog is a single device-owned snapshot. Do not mix entries
+    // from a different server into it, even when the Space IDs match.
+    sqlx::query(
+        "CREATE TEMP TABLE local_catalogs_before AS SELECT space_id FROM main.space_local_catalogs",
+    )
+    .execute(&mut *conn)
+    .await?;
     let before_rows = max_rowids(conn, &merged).await?;
     let cursors_before = cursors(conn).await?;
     let mut result = DatabaseMerge::default();
@@ -537,6 +546,9 @@ async fn merge_table(
             )
         })
         .collect();
+    if table == "space_local_entries" {
+        conditions.push("NOT EXISTS (SELECT 1 FROM temp.local_catalogs_before WHERE space_id=COALESCE((SELECT new FROM temp.merge_space WHERE old=s.space_id),s.space_id))".to_owned());
+    }
     if let Some(keys) = renumbered {
         let same = keys
             .iter()

@@ -271,6 +271,35 @@ impl AppState {
     /// A file no window edits: images, PDFs and audio open in the system's viewer; anything
     /// else (an app, a script, a folder) is only shown in Finder, never run.
     fn open_outside(&mut self, space_id: &str, path: &str, kind: FileKind, cx: &mut Context<Self>) {
+        if path.starts_with("@local/") && self.api.as_ref().is_some_and(|a| a.has_link(space_id)) {
+            let Some(api) = self.api.clone() else { return };
+            match api.local_space_path(space_id, path) {
+                Ok(full) if full.is_file() => {
+                    let viewable = matches!(
+                        kind,
+                        FileKind::Image | FileKind::Pdf | FileKind::Audio | FileKind::Footage
+                    );
+                    let target = if viewable {
+                        full.as_path()
+                    } else {
+                        full.parent().unwrap_or(&full)
+                    };
+                    if let Err(err) = open::that(target) {
+                        self.spaces.action_error = Some(format!("Could not open the file: {err}"));
+                        cx.notify();
+                    }
+                }
+                Ok(_) => {
+                    self.spaces.action_error = Some("Local file is unavailable.".into());
+                    cx.notify();
+                }
+                Err(err) => {
+                    self.spaces.action_error = Some(err.message);
+                    cx.notify();
+                }
+            }
+            return;
+        }
         if self.server_is_remote() {
             self.open_from_server(space_id, path, kind, cx);
             return;
@@ -757,7 +786,9 @@ impl FileWindow {
         FileMessageRequest {
             path: self.path.clone(),
             message,
-            selection: if self.kind == FileKind::Canvas {
+            selection: if self.path.starts_with("@local/") {
+                None
+            } else if self.kind == FileKind::Canvas {
                 self.design_selection_context()
             } else {
                 self.selection_label()
@@ -1145,6 +1176,50 @@ impl FileWindow {
                             .child(format!("· {}", file_name(&self.path))),
                     )
                     .child(h_flex().pl(px(6.0)).children(avatars)),
+            )
+            .when_some(
+                self.detail.as_ref().and_then(|d| d.pending_check.clone()),
+                |panel, check| {
+                    panel.child(
+                        h_flex()
+                            .px_3()
+                            .gap_1()
+                            .items_center()
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_size(TYPE_MICRO)
+                                    .text_color(rush.text_subtle)
+                                    .child(check.label()),
+                            )
+                            .child(
+                                crate::theme::ghost_button("cancel-local-check")
+                                    .label("Cancel")
+                                    .on_click(
+                                        cx.listener(move |this, _, _, cx| {
+                                            let Some(api) = this.api(cx) else {
+                                                return;
+                                            };
+                                            let (space, job) =
+                                                (this.space_id.clone(), check.id.clone());
+                                            spawn_api(
+                                                &this.app_state,
+                                                cx,
+                                                async move {
+                                                    api.cancel_local_check(&space, &job).await
+                                                },
+                                                |this, result, cx| match result {
+                                                    Ok(_) => this.refresh(cx),
+                                                    Err(err) => this.error = Some(err.message),
+                                                },
+                                            );
+                                        }),
+                                    ),
+                            ),
+                    )
+                },
             )
             .child(div().flex_1().min_h_0().child(feed))
             .child(

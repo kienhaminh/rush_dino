@@ -996,6 +996,14 @@ async fn merge_state(
 /// into the incoming one, which carries none of its own, and leaves it as one file.
 async fn keep_server_identity(incoming: &Path, live: &Path) -> Result<()> {
     let mut conn = open_copy(incoming).await?;
+    // A grant is bound to this server's previous catalog. Never attach it to a
+    // replacement catalog, even when both happen to use the same Space ID.
+    let present = tables(&mut conn).await?;
+    if present.iter().any(|name| name == "space_local_grants") {
+        sqlx::query("DELETE FROM space_local_grants")
+            .execute(&mut conn)
+            .await?;
+    }
     let mut result = Ok(());
     if live.is_file() {
         sqlx::query("ATTACH DATABASE ?1 AS live")
@@ -1025,7 +1033,10 @@ async fn keep_server_identity(incoming: &Path, live: &Path) -> Result<()> {
 async fn copy_identity_rows(conn: &mut sqlx::SqliteConnection) -> Result<()> {
     let present = tables(conn).await?;
     for (table, class) in classify::TABLES {
-        if *class != TableClass::ServerIdentity || !present.iter().any(|name| name == table) {
+        if *class != TableClass::ServerIdentity
+            || *table == "space_local_grants"
+            || !present.iter().any(|name| name == table)
+        {
             continue;
         }
         let columns: Vec<String> = sqlx::query_scalar(&format!(

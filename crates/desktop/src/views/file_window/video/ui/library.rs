@@ -9,7 +9,8 @@ impl FileWindow {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let v = &self.video;
-        let remote = self.app_state.read(cx).server_is_remote();
+        let remote =
+            self.app_state.read(cx).server_is_remote() && !self.path.starts_with("@local/");
         let entries = v.library.as_deref().unwrap_or_default();
         let clip_tab = compact && !p.clips.is_empty() && v.clip_tab;
         let tabs = TabBar::new("video-tabs")

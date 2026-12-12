@@ -576,6 +576,12 @@ api_routes! {
         PATCH routes::spaces::rename_space [body crate::routes::spaces::RenameSpaceRequest] => "Rename a Space",
         DELETE routes::spaces::remove_space => "Remove a Space without touching its folder",
     }
+    "/api/spaces/:id/local-jobs" {
+        POST crate::spaces::local_jobs::handle [body crate::spaces::local_jobs::Request] => "Operate a local Space job",
+    }
+    "/api/spaces/:id/local" {
+        POST routes::spaces::local [body crate::spaces::hybrid::LocalRequest] => "Link or sync local Space metadata",
+    }
     "/api/spaces/:id/tree" {
         GET routes::spaces::tree => "List a Space's folders and files with their kinds",
     }

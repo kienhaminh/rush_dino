@@ -57,6 +57,8 @@ Rules: [SQLite pool](features/operations.md#sqlite-pool), [Tracing](features/des
 
 A Space folder owns working documents. SQLite retains immutable source bytes, Result receipts, Knowledge revisions, access decisions and handoffs. A real trigger freezes the recipient’s applicable policies, Knowledge release and handoff revisions before the first model call. Publishing context for another bot writes these records without starting a turn. [Context Hub](features/spaces.md#context-hub)
 
+A Space can mount one desktop-owned folder as `@local`. The server indexes relative metadata and binds device jobs to a grant and file revision. Both sides validate the active link for text reads and local video renders. Only the requesting bot and chat can retrieve their results through the tool. The desktop owns the folder identity, access token and byte operations. The server mission remains rooted in its server folder. See [Files on this computer](features/spaces.md#files-on-this-computer).
+
 ### Models
 
 The server resolves the connection, model and effort before a turn starts. An explicit run selection takes precedence over inherited settings. The OpenAI catalog supplies the default for new connections. Live account discovery can select a different available model. The resolved choice stays fixed for the turn.

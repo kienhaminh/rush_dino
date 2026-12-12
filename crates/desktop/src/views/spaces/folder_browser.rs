@@ -35,7 +35,27 @@ impl SpacesView {
         let mut route = vec![];
         let mut path = parent;
         while !path.is_empty() {
-            route.push((path, file_name(path)));
+            route.push((
+                path,
+                if path == "@local"
+                    && self
+                        .app_state
+                        .read(cx)
+                        .spaces
+                        .trees
+                        .get(&space.id)
+                        .and_then(Load::ready)
+                        .is_some_and(|tree| {
+                            tree.entries
+                                .iter()
+                                .any(|e| e.path == "@local" && e.device_name.is_some())
+                        })
+                {
+                    "Local files"
+                } else {
+                    file_name(path)
+                },
+            ));
             path = parent_path(path);
         }
         route.push(("", space.name.as_str()));
@@ -120,15 +140,36 @@ impl SpacesView {
         }
         .to_owned();
         let (id, path) = (space.id.clone(), entry.path.clone());
-        let can_copy_markdown = entry.kind == crate::models::spaces::FileKind::Text
+        let is_local = entry.device_name.is_some();
+        let mount_root = is_local && path == "@local";
+        let mount = self
+            .app_state
+            .read(cx)
+            .spaces
+            .trees
+            .get(&space.id)
+            .and_then(Load::ready)
+            .and_then(|tree| tree.entries.iter().find(|e| e.path == "@local"));
+        let available = !is_local || mount.is_some_and(|e| e.local_available && !e.needs_relink);
+        let detail = entry_detail(entry);
+        let can_move = mount.is_some_and(|e| e.local_available && !e.needs_relink)
+            && !folder
+            && !matches!(
+                entry.kind,
+                crate::models::spaces::FileKind::Canvas | crate::models::spaces::FileKind::Video
+            )
+            && (is_local || space.managed);
+        let can_copy_markdown = !is_local
+            && entry.kind == crate::models::spaces::FileKind::Text
             && entry
                 .name()
                 .rsplit_once('.')
                 .is_some_and(|(_, extension)| extension.eq_ignore_ascii_case("txt"));
         let absolute = std::path::Path::new(&space.path).join(&entry.path);
         let app_state = self.app_state.clone();
+        let entity = cx.entity().downgrade();
         // On a server elsewhere the folder is not on this computer.
-        let local = !self.app_state.read(cx).server_is_remote();
+        let local = !is_local && !self.app_state.read(cx).server_is_remote();
         body.id(SharedString::from(format!("space-entry-{id}/{path}")))
             .tab_index(0)
             .border_1()
@@ -139,20 +180,22 @@ impl SpacesView {
             .on_click(cx.listener(move |this, _, _, cx| {
                 if folder {
                     this.browse(&open_id, &open_path, cx);
-                } else {
+                } else if available {
                     this.app_state.update(cx, |state, cx| {
                         state.open_file_window(&open_id, &open_path, cx)
                     });
                 }
             }))
-            .on_drop(cx.listener(move |this, paths: &ExternalPaths, _, cx| {
+            .on_drop(cx.listener(move |this, paths: &ExternalPaths, window, cx| {
                 cx.stop_propagation();
-                this.import_drop(&drop_id, &drop_target, paths, cx);
+                if available {
+                    this.import_drop(&drop_id, &drop_target, paths, window, cx);
+                }
             }))
             .context_menu(move |menu, _, _| {
                 let absolute = absolute.clone();
                 let (app_state, id, path) = (app_state.clone(), id.clone(), path.clone());
-                menu.when(can_copy_markdown, |menu| {
+                menu.when(can_copy_markdown && available && !mount_root, |menu| {
                     let (state, id, path) = (app_state.clone(), id.clone(), path.clone());
                     menu.item(PopupMenuItem::new("Create Markdown copy").on_click(
                         move |_, _, cx| {
@@ -161,6 +204,16 @@ impl SpacesView {
                             });
                         },
                     ))
+                })
+                .when(is_local && !mount_root && available, |menu| {
+                    let (entity, id, path) = (entity.clone(), id.clone(), path.clone());
+                    menu.item(
+                        PopupMenuItem::new("Rename…").on_click(move |_, window, cx| {
+                            let _ = entity.update(cx, |this, cx| {
+                                this.start_rename(id.clone(), path.clone(), !folder, window, cx)
+                            });
+                        }),
+                    )
                 })
                 .when(local, |menu| {
                     menu.item(
@@ -174,26 +227,77 @@ impl SpacesView {
                     )
                     .separator()
                 })
-                .item(
-                    PopupMenuItem::new("Move to trash").on_click(move |_, _, cx| {
-                        app_state.update(cx, |state, cx| {
-                            state.space_delete_entry(&id, path.clone(), cx)
-                        });
-                    }),
-                )
+                .when(can_move, |menu| {
+                    let (state, id, path) = (app_state.clone(), id.clone(), path.clone());
+                    let detail = detail.clone();
+                    menu.item(
+                        PopupMenuItem::new(if is_local {
+                            "Copy to server…"
+                        } else {
+                            "Copy to this computer…"
+                        })
+                        .on_click(move |_, window, cx| {
+                            let answer = window.prompt(
+                                gpui::PromptLevel::Warning,
+                                if is_local {
+                                    "Copy this file to the server?"
+                                } else {
+                                    "Copy this file to this computer?"
+                                },
+                                Some(&format!(
+                                    "{} · {}. The original stays in place.",
+                                    file_name(&path),
+                                    detail
+                                )),
+                                &["Copy file", "Cancel"],
+                                cx,
+                            );
+                            let (state, id, path) = (state.clone(), id.clone(), path.clone());
+                            cx.spawn(async move |cx| {
+                                if answer.await == Ok(0) {
+                                    state.update(cx, |state, cx| {
+                                        state.space_relocate_file(id, path, cx)
+                                    });
+                                }
+                            })
+                            .detach();
+                        }),
+                    )
+                })
+                .when(!mount_root && available, |menu| {
+                    menu.item(
+                        PopupMenuItem::new("Move to trash").on_click(move |_, _, cx| {
+                            app_state.update(cx, |state, cx| {
+                                state.space_delete_entry(&id, path.clone(), cx)
+                            });
+                        }),
+                    )
+                })
             })
             .into_any_element()
     }
 
-    fn import_drop(&self, id: &str, parent: &str, paths: &ExternalPaths, cx: &mut Context<Self>) {
+    fn import_drop(
+        &self,
+        id: &str,
+        parent: &str,
+        paths: &ExternalPaths,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let sources = paths
             .paths()
             .iter()
             .map(|p| p.to_string_lossy().into_owned())
             .collect();
-        self.app_state.update(cx, |state, cx| {
-            state.space_import(id, parent.to_owned(), sources, cx)
-        });
+        confirm_import(
+            self.app_state.clone(),
+            id.to_owned(),
+            parent.to_owned(),
+            sources,
+            window,
+            cx,
+        );
     }
 
     fn folder_tile(
@@ -230,8 +334,23 @@ impl SpacesView {
                             .truncate()
                             .text_size(TYPE_BODY)
                             .font_weight(FontWeight::MEDIUM)
-                            .child(entry.name().to_owned()),
+                            .child(
+                                if entry.path == "@local" && entry.device_name.is_some() {
+                                    "Local files"
+                                } else {
+                                    entry.name()
+                                }
+                                .to_owned(),
+                            ),
                     )
+                    .when(entry.device_name.is_some(), |row| {
+                        row.child(
+                            div()
+                                .text_size(TYPE_MICRO)
+                                .text_color(rush.text_subtle)
+                                .child(entry.device_name.clone().unwrap_or_default()),
+                        )
+                    })
                     .when(entry.child_count.is_some(), |row| {
                         row.child(
                             div()
@@ -271,7 +390,7 @@ impl SpacesView {
                 .strip_prefix(parent)
                 .unwrap_or(file.parent())
                 .trim_start_matches('/');
-            format!("{} · {folder}", entry_detail(file))
+            format!("{} · {}", entry_detail(file), display_local_path(folder))
         } else {
             entry_detail(file)
         };
@@ -282,6 +401,14 @@ impl SpacesView {
             .gap_3()
             .rounded(RADIUS_SM)
             .child(file_icon(kind_icon(file.kind), false, rush))
+            .when(file.device_name.is_some(), |row| {
+                row.child(
+                    div()
+                        .text_size(TYPE_MICRO)
+                        .text_color(rush.text_subtle)
+                        .child(file.device_name.clone().unwrap_or_default()),
+                )
+            })
             .child(
                 v_flex()
                     .flex_1()
@@ -339,13 +466,25 @@ impl SpacesView {
             .as_ref()
             .filter(|draft| draft.space_id == space.id && draft.parent == parent);
         let empty = contents.folders.is_empty() && contents.files.is_empty() && draft.is_none();
+        let local_unavailable = (parent == "@local" || parent.starts_with("@local/"))
+            && !self
+                .app_state
+                .read(cx)
+                .spaces
+                .trees
+                .get(&space.id)
+                .and_then(Load::ready)
+                .and_then(|tree| tree.entries.iter().find(|entry| entry.path == "@local"))
+                .is_some_and(|entry| entry.local_available && !entry.needs_relink);
         let mut list = v_flex().w_full().min_w_0().gap_5();
         if let Some(draft) = draft {
             list = list.child(
                 v_flex()
                     .gap_2()
                     .child(section_heading(
-                        if draft.is_file {
+                        if draft.rename_from.is_some() {
+                            "Rename"
+                        } else if draft.is_file {
                             "New file"
                         } else {
                             "New folder"
@@ -439,11 +578,11 @@ impl SpacesView {
                         div().text_size(TYPE_SECONDARY).text_color(rush.text_muted)
                             .child("Files you add and work your bots save here appear in this Space."),
                     ))
-                    .child(h_flex().gap_2()
+                    .when(!local_unavailable, |view| view.child(h_flex().gap_2()
                         .child(secondary_button("spaces-empty-file").label("New file")
                             .on_click(cx.listener(|this, _, window, cx| this.start_new_entry(true, window, cx))))
                         .child(action_icon("spaces-empty-folder", KitIcon::FolderPlus, "New folder")
-                            .on_click(cx.listener(|this, _, window, cx| this.start_new_folder(window, cx))))),
+                            .on_click(cx.listener(|this, _, window, cx| this.start_new_folder(window, cx)))))),
             )
         })
         .into_any_element()
@@ -462,6 +601,26 @@ impl SpacesView {
         let missing = spaces.tree_folder_missing(&space.id);
         let action_error = spaces.action_error.clone();
         let sending = spaces.sending > 0;
+        let mount = tree
+            .and_then(Load::ready)
+            .and_then(|tree| tree.entries.iter().find(|e| e.path == "@local"));
+        let legacy = mount.is_some_and(|e| e.device_name.is_none());
+        let mount_available = legacy || mount.is_some_and(|e| e.local_available && !e.needs_relink);
+        let mount_label = mount.map(|e| {
+            if e.needs_relink {
+                "Folder needs relinking".to_owned()
+            } else if !e.local_available {
+                format!(
+                    "{} is unavailable",
+                    e.device_name.as_deref().unwrap_or("Linked computer")
+                )
+            } else {
+                format!(
+                    "Linked to {}",
+                    e.device_name.as_deref().unwrap_or("this computer")
+                )
+            }
+        });
         let mut parent = self.target(&space.id);
         if let Some(Load::Ready(tree)) = tree {
             // When a directory disappears between refreshes, return to its closest visible ancestor.
@@ -515,11 +674,21 @@ impl SpacesView {
                 if can_filter {
                     header = header.child(self.render_filter_menu(contents.counts.clone(), cx));
                 }
-                header = header.child(self.render_new_menu(space, cx)).child(
-                    primary_button("spaces-add-files")
-                        .label("Add files")
-                        .on_click(cx.listener(|this, _, window, cx| this.upload(window, cx))),
-                );
+                let writable =
+                    !(parent == "@local" || parent.starts_with("@local/")) || mount_available;
+                header = header.when(writable, |header| {
+                    header.child(self.render_new_menu(space, cx)).child(
+                        primary_button("spaces-add-files")
+                            .label(if parent.is_empty() {
+                                "Add files"
+                            } else if parent == "@local" || parent.starts_with("@local/") {
+                                "Copy files here"
+                            } else {
+                                "Add to server"
+                            })
+                            .on_click(cx.listener(|this, _, window, cx| this.upload(window, cx))),
+                    )
+                });
                 v_flex()
                     .gap_2()
                     .child(self.listing(space, &parent, &contents, tree.truncated, rush, cx))
@@ -541,6 +710,145 @@ impl SpacesView {
         v_flex()
             .size_full()
             .child(header)
+            .when(
+                !at_root
+                    && (parent == "@local" || parent.starts_with("@local/"))
+                    && !mount_available,
+                |page| {
+                    page.child(
+                        div()
+                            .px(padding)
+                            .pb_3()
+                            .text_size(TYPE_SECONDARY)
+                            .text_color(rush.text_subtle)
+                            .child(
+                                mount_label
+                                    .clone()
+                                    .unwrap_or_else(|| "Linked computer is unavailable".into()),
+                            ),
+                    )
+                },
+            )
+            .when(
+                at_root
+                    && !legacy
+                    && !missing
+                    && mount.is_none_or(|m| {
+                        m.local_owner
+                            || m.local_available
+                            || m.needs_relink
+                            || m.pending_check.is_none()
+                    }),
+                |page| {
+                    let id = space.id.clone();
+                    page.child(
+                        h_flex()
+                            .px(padding)
+                            .pb_3()
+                            .gap_2()
+                            .items_center()
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .text_size(TYPE_SECONDARY)
+                                    .text_color(rush.text_subtle)
+                                    .child(mount_label.clone().unwrap_or_else(|| {
+                                        "Link a folder to keep work files on this computer.".into()
+                                    })),
+                            )
+                            .when(mount.is_none_or(|m| m.needs_relink), |row| {
+                                row.child(
+                                    secondary_button("space-link-local")
+                                        .label(if mount.is_some() {
+                                            "Relink folder"
+                                        } else {
+                                            "Link on this computer"
+                                        })
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.link_local(window, cx)
+                                        })),
+                                )
+                            })
+                            .when(
+                                mount.is_some_and(|m| m.local_owner || m.local_available),
+                                |row| {
+                                    row.child(
+                                        action_icon(
+                                            "space-refresh-local",
+                                            KitIcon::RefreshCw,
+                                            "Refresh files",
+                                        )
+                                        .on_click(
+                                            cx.listener({
+                                                let id = id.clone();
+                                                move |this, _, _, cx| {
+                                                    this.app_state.update(cx, |state, cx| {
+                                                        if let Some(api) = &state.api {
+                                                            api.refresh_local(&id);
+                                                        }
+                                                        state.load_space_tree(&id, cx)
+                                                    })
+                                                }
+                                            }),
+                                        ),
+                                    )
+                                    .child(
+                                        secondary_button("space-disconnect-local")
+                                            .label("Disconnect")
+                                            .on_click(cx.listener(move |this, _, window, cx| {
+                                                let answer = window.prompt(
+                                            gpui::PromptLevel::Warning,
+                                            "Disconnect this folder?",
+                                            Some("The folder and its files stay on the computer."),
+                                            &["Disconnect", "Cancel"],
+                                            cx,
+                                        );
+                                                let state = this.app_state.clone();
+                                                let id = id.clone();
+                                                cx.spawn(async move |_, cx| {
+                                                    if answer.await == Ok(0) {
+                                                        state.update(cx, |state, cx| {
+                                                            state.space_unlink_local(id, cx)
+                                                        });
+                                                    }
+                                                })
+                                                .detach();
+                                            })),
+                                    )
+                                },
+                            ),
+                    )
+                },
+            )
+            .when_some(
+                mount.and_then(|m| m.pending_check.clone()),
+                |page, check| {
+                    let id = space.id.clone();
+                    page.child(
+                        h_flex()
+                            .px(padding)
+                            .pb_3()
+                            .gap_2()
+                            .items_center()
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_size(TYPE_SECONDARY)
+                                    .text_color(rush.text_subtle)
+                                    .child(check.label()),
+                            )
+                            .child(ghost_button("cancel-space-check").label("Cancel").on_click(
+                                cx.listener(move |this, _, _, cx| {
+                                    this.app_state.update(cx, |state, cx| {
+                                        state.cancel_space_check(&id, check.id.clone(), cx)
+                                    });
+                                }),
+                            )),
+                    )
+                },
+            )
             .when(sending && action_error.is_none(), |page| {
                 page.child(
                     div()
@@ -569,8 +877,12 @@ impl SpacesView {
                     .overflow_y_scroll()
                     .track_scroll(&self.folder_scroll)
                     .when(matches!(tree, Some(Load::Ready(_))), |body| {
-                        body.on_drop(cx.listener(move |this, paths: &ExternalPaths, _, cx| {
-                            this.import_drop(&id, &parent, paths, cx);
+                        body.on_drop(cx.listener(move |this, paths: &ExternalPaths, window, cx| {
+                            if !(parent == "@local" || parent.starts_with("@local/"))
+                                || mount_available
+                            {
+                                this.import_drop(&id, &parent, paths, window, cx);
+                            }
                         }))
                     })
                     .child(

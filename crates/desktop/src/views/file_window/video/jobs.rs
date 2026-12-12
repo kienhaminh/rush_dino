@@ -1,5 +1,4 @@
-//! Space-relative sources are fetched through the authenticated download route. Even a
-//! locally authored document cannot point the encoder at an arbitrary path on this Mac.
+//! Server sources are streamed to a private cache; linked local sources stay on this Mac.
 use std::{
     collections::HashMap,
     io::Write as _,
@@ -58,6 +57,13 @@ async fn stage(
     if !supported(path) || subtitle(path) {
         return Err(format!("Unsupported media file {path}"));
     }
+    if path.starts_with("@local/") {
+        let file = api.local_space_path(id, path).map_err(|e| e.message)?;
+        if !file.is_file() {
+            return Err(format!("Local media is unavailable: {path}"));
+        }
+        return Ok(file);
+    }
     let dest = dir.join(format!("source.{}", extension(path)));
     let url = format!(
         "/api/spaces/{}/download?path={}",
@@ -109,13 +115,19 @@ impl MediaCache {
         if paths.is_empty() {
             return Ok(());
         }
-        let tree = api.space_tree(id).await.map_err(|e| e.message)?;
+        // A local preview/export must not depend on connectivity to the chat server.
+        let tree = if paths.iter().all(|path| path.starts_with("@local/")) {
+            Default::default()
+        } else {
+            api.space_tree(id).await.map_err(|e| e.message)?
+        };
         let entries: HashMap<_, _> = tree.entries.iter().map(|e| (e.path.as_str(), e)).collect();
         for path in paths {
             let entry = entries.get(path.as_str());
             let modified_at = entry.and_then(|e| e.modified_at.clone());
             let size = entry.and_then(|e| e.size);
-            if modified_at.is_some()
+            if !path.starts_with("@local/")
+                && modified_at.is_some()
                 && self.0.get(path).is_some_and(|item| {
                     item.modified_at == modified_at && item.size == size && item.file.is_file()
                 })
@@ -276,18 +288,23 @@ impl FileWindow {
         }
         self.video.refreshing = true;
         let id = self.space_id.clone();
+        let local_project = self.path.starts_with("@local/");
         spawn_api(
             &self.app_state,
             cx,
             async move { api.space_tree(&id).await },
-            |this, result, _| {
+            move |this, result, _| {
                 this.video.refreshing = false;
                 match result {
                     Ok(tree) => {
                         let mut items: Vec<_> = tree
                             .entries
                             .into_iter()
-                            .filter(|e| !e.is_folder() && supported(&e.path))
+                            .filter(|e| {
+                                !e.is_folder()
+                                    && supported(&e.path)
+                                    && e.path.starts_with("@local/") == local_project
+                            })
                             .collect();
                         items.sort_by_key(|e| !footage(&e.path));
                         this.video.library = Some(items);
@@ -304,7 +321,9 @@ impl FileWindow {
     }
 
     pub(super) fn import_video(&mut self, cx: &mut Context<Self>) {
-        if self.app_state.read(cx).server_is_remote() || self.video.importing {
+        if (self.app_state.read(cx).server_is_remote() && !self.path.starts_with("@local/"))
+            || self.video.importing
+        {
             return;
         }
         let prompt = cx.prompt_for_paths(PathPromptOptions {
@@ -347,7 +366,10 @@ impl FileWindow {
         cx: &mut Context<Self>,
     ) {
         let Some(api) = self.api(cx) else { return };
-        if self.video.importing || (import && self.app_state.read(cx).server_is_remote()) {
+        let local_project = self.path.starts_with("@local/");
+        if self.video.importing
+            || (import && self.app_state.read(cx).server_is_remote() && !local_project)
+        {
             return;
         }
         let id = self.space_id.clone();
@@ -362,13 +384,20 @@ impl FileWindow {
             cx,
             async move {
                 let paths = if import {
-                    let answer = api
-                        .space_import(&id, &parent, paths)
-                        .await
-                        .map_err(|e| e.message)?;
-                    let items: Vec<TreeEntry> = serde_json::from_value(answer["items"].clone())
-                        .map_err(|e| e.to_string())?;
-                    items.into_iter().map(|e| e.path).collect()
+                    if local_project {
+                        let sources: Vec<PathBuf> = paths.iter().map(PathBuf::from).collect();
+                        api.import_local_space(&id, &parent, &sources)
+                            .await
+                            .map_err(|e| e.message)?
+                    } else {
+                        let answer = api
+                            .space_import(&id, &parent, paths)
+                            .await
+                            .map_err(|e| e.message)?;
+                        let items: Vec<TreeEntry> = serde_json::from_value(answer["items"].clone())
+                            .map_err(|e| e.to_string())?;
+                        items.into_iter().map(|e| e.path).collect()
+                    }
                 } else {
                     paths
                 };
@@ -436,6 +465,18 @@ impl FileWindow {
             return;
         };
         if self.video.exporting() || project.clips.is_empty() {
+            return;
+        }
+        let local = self.path.starts_with("@local/");
+        if project
+            .clips
+            .iter()
+            .map(|c| &c.path)
+            .chain(project.overlays.iter().map(|o| &o.path))
+            .any(|source| source.starts_with("@local/") != local)
+        {
+            self.video.error = Some("Keep the project and its media in the same location.".into());
+            cx.notify();
             return;
         }
         let preview = path.is_none();
@@ -592,5 +633,99 @@ impl FileWindow {
             });
         })
         .detach();
+    }
+}
+
+#[cfg(test)]
+mod hybrid_tests {
+    use super::*;
+    use axum::{Json, Router, routing::post};
+    use serde_json::json;
+
+    #[tokio::test]
+    async fn linked_movie_previews_and_exports_with_server_stopped() {
+        if ["ffmpeg", "ffprobe"].iter().any(|name| {
+            std::process::Command::new(name)
+                .arg("-version")
+                .output()
+                .is_err()
+        }) {
+            return;
+        }
+        let dir = tempfile::Builder::new()
+            .prefix("video-space")
+            .tempdir()
+            .unwrap();
+        let source = dir.path().join("Clip.mp4");
+        assert!(
+            video_media::tool("ffmpeg")
+                .args([
+                    "-v",
+                    "error",
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    "testsrc2=s=160x90:r=30:d=1",
+                    "-c:v",
+                    "libx264",
+                    "-pix_fmt",
+                    "yuv420p"
+                ])
+                .arg(&source)
+                .status()
+                .unwrap()
+                .success()
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let api = Arc::new(
+            ApiClient::new(
+                format!("http://{}", listener.local_addr().unwrap()),
+                &"17".repeat(32),
+            )
+            .unwrap(),
+        );
+        let app = Router::new().route(
+            "/api/spaces/s/local",
+            post(|| async { Json(json!({"ok":true})) }),
+        );
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        api.link_local_space("s", dir.path()).await.unwrap();
+        server.abort();
+        let _ = server.await;
+        let (edits, media) = append_edits(
+            &api,
+            "s",
+            vec!["@local/Clip.mp4".into()],
+            MediaCache::default(),
+        )
+        .await
+        .unwrap();
+        let mut project = Project::new("Offline");
+        for edit in edits {
+            project.apply(edit).unwrap();
+        }
+        let cancel = Arc::new(AtomicBool::new(false));
+        let (_preview_dir, preview, media) = compose(
+            api.clone(),
+            "s".into(),
+            project.clone(),
+            None,
+            cancel.clone(),
+            media,
+        )
+        .await
+        .unwrap();
+        assert!(video_media::probe(&preview).unwrap() > 0);
+        let (_out_dir, output, _) = compose(
+            api.clone(),
+            "s".into(),
+            project,
+            Some(dir.path().join("Export.mp4")),
+            cancel,
+            media,
+        )
+        .await
+        .unwrap();
+        assert!(video_media::probe(&output).unwrap() > 0);
     }
 }

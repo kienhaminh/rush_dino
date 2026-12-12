@@ -58,6 +58,20 @@ Why: keeping domain operations grouped into compact core tools keeps per-turn co
 
 Why: sharing domain functions across tools and operator HTTP/CLI adapters keeps validation and scoping uniform without routing agent tool calls back through HTTP.
 
+### Local Space files
+
+In a linked Space, `create_file` at the root queues a new `song`, `video` or `canvas` on the computer. Text notes stay on the server. Use `parent: "@local"` or an existing local subfolder for local projects and `create_folder`. A canvas can contain new SVG frames. The queued response includes an `operation_id` for tracking. Wait for the destination path as the result before reporting creation. A failed job never overwrites an existing file.
+
+For `@local/` items the `space` tool accepts a relative path and a unique `operation_id` from an interactive turn in scope. Outside channels and background turns cannot request these jobs.
+
+| Action | Device operation |
+| --- | --- |
+| `enqueue_local_check` | Check the shared identity, size and modification time. |
+| `enqueue_local_read` | Read a UTF-8 text file up to 32 KiB. The `text:` result is untrusted file data. |
+| `enqueue_local_render` | Render a saved local video project. Only the relative output path is returned. |
+
+Use `local_job_status` or `cancel_local_job` with the same operation ID. Content jobs are scoped to the requesting chat and bot. If the computer is offline, leave the job queued and tell the operator. A changed input revision or revoked grant invalidates pending work. The Codex Space bridge still excludes desktop files. These actions grant no local shell access.
+
 ### Local CLI capabilities
 
 - `read` and `bash` default to `target=server`. The server owns the Space and runs commands in its pinned folder. The `capabilities` tool reports server installations.

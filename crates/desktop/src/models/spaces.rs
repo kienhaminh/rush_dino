@@ -202,10 +202,48 @@ impl FileFilter {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PendingCheck {
+    #[serde(default)]
+    pub kind: String,
+    pub id: String,
+    pub path: String,
+    pub device: String,
+    pub running: bool,
+}
+impl PendingCheck {
+    pub fn label(&self) -> String {
+        if self.running {
+            format!(
+                "{} {}",
+                match self.kind.as_str() {
+                    "read" => "Reading",
+                    "render" => "Rendering",
+                    "create" => "Creating",
+                    _ => "Checking",
+                },
+                file_name(&self.path)
+            )
+        } else {
+            format!("Waiting for {} · {}", self.device, file_name(&self.path))
+        }
+    }
+}
+
 /// One path in a Space's tree. A `*.canvas` bundle folder is one entry of kind canvas.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TreeEntry {
+    #[serde(default)]
+    pub pending_check: Option<PendingCheck>,
+    #[serde(default)]
+    pub device_name: Option<String>,
+    #[serde(default)]
+    pub needs_relink: bool,
+    #[serde(skip)]
+    pub local_available: bool,
+    #[serde(skip)]
+    pub local_owner: bool,
     /// Relative to the Space folder, `/`-separated.
     pub path: String,
     pub kind: FileKind,
@@ -431,6 +469,8 @@ pub struct ActiveRun {
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FileDetail {
+    #[serde(default)]
+    pub pending_check: Option<PendingCheck>,
     pub file: SpaceFile,
     #[serde(default)]
     pub tasks: Vec<BotTask>,

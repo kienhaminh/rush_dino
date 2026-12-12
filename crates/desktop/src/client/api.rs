@@ -136,6 +136,16 @@ pub struct ApiClient {
 }
 
 impl ApiClient {
+    pub(super) fn local_scope(&self, space: &str) -> String {
+        use sha2::{Digest, Sha256};
+        let mut hash = Sha256::new();
+        for field in [&self.base_url, &self.credential.to_stored(), space] {
+            hash.update(field.as_bytes());
+            hash.update([0]);
+        }
+        format!("{:x}", hash.finalize())
+    }
+
     /// A client signing with the operator HMAC secret in hex.
     pub fn new(base_url: impl Into<String>, secret_hex: &str) -> Result<Self, ApiError> {
         let credential =

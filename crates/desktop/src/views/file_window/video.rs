@@ -96,10 +96,15 @@ impl VideoState {
         let index = self.selected()?;
         let project = self.project.as_ref()?;
         let clip = &project.clips[index];
+        let name = if clip.path.starts_with("@local/") {
+            String::new()
+        } else {
+            format!(" · {}", file_name(&clip.path))
+        };
         Some(format!(
-            "Clip {} · {} · frame {} · {:.2}×",
+            "Clip {}{} · frame {} · {:.2}×",
             index + 1,
-            file_name(&clip.path),
+            name,
             self.position,
             clip.speed
         ))
@@ -180,7 +185,8 @@ impl FileWindow {
                 match Project::parse(file.content.as_deref().unwrap_or("")) {
                     Ok(project) => {
                         let preview = (1..=1800).contains(&project.frames())
-                            && !this.app_state.read(cx).server_is_remote();
+                            && (!this.app_state.read(cx).server_is_remote()
+                                || this.path.starts_with("@local/"));
                         state.project = Some(project);
                         state.modified_at = file.modified_at;
                         state.invalidate();

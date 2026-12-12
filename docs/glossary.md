@@ -10,6 +10,9 @@ ownership and lifecycle contracts.
 
 ### Organisation
 
+**Hybrid Space**
+A Space with a server folder and a linked desktop folder. The desktop owns files under `@local/`. The server keeps their catalog and file chats.
+
 **Space**:
 A named place the operator creates for files and bot deliverables, backed by RushDino storage or a linked folder. It holds files of many kinds (canvas, song, video project, footage, doc, code, text, image, PDF, audio); each opened file has its own team chat, and the Space lists the Results the bots saved there. See [Spaces](features/spaces.md). An agent's working folder is a "workspace" in code, a different thing.
 _Avoid_: Workspace (an agent's working folder in code), project, package, plugin
