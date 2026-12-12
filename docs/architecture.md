@@ -24,6 +24,7 @@ flowchart TD
 
 | Boundary | Owns |
 | --- | --- |
+| Video timeline (`crates/video/`) | Shared project model, validation, caption timing and transactional edits for the server and desktop. The desktop stages Space assets and uses FFmpeg for local preview and export. |
 | Desktop app (`crates/desktop/`) | GPUI client for saved local and remote servers. The Mac app discovers a running CLI server over loopback and asks the operator to connect. The CLI owns its process and service. On supported non-Mac platforms, Desktop can also launch an app-bound server whose lifeline closes when Desktop exits. Remote connections use HTTPS, a saved device credential and a one-time connect code or tailnet pairing |
 | Server | HTTP/SSE/WebSocket adapters (returning shared structured `code` and `retryable` errors), atomic runtime state, `WorkerSupervisor` background workers, provider resolution, Spaces (named storage or linked folders, one team chat per opened file), platform-decoupled channels, and background timers (idle compaction, Dreaming schedule, retention). A stop request (SIGTERM, SIGINT or a closed lifeline) takes the graceful shutdown path from the moment startup begins, before any port opens |
 | Agent runtime | Turns, unified 4-layer tools with output secret redaction, team messaging, conversation completion, queues, cancellation, Background processes, Memory, Dreaming |

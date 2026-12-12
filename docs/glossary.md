@@ -11,7 +11,7 @@ ownership and lifecycle contracts.
 ### Organisation
 
 **Space**:
-A named place the operator creates for files and bot deliverables, backed by RushDino storage or a linked folder. It holds files of many kinds (canvas, song, doc, code, text, image, PDF, audio); each opened file has its own team chat, and the Space lists the Results the bots saved there. See [Spaces](features/spaces.md). An agent's working folder is a "workspace" in code, a different thing.
+A named place the operator creates for files and bot deliverables, backed by RushDino storage or a linked folder. It holds files of many kinds (canvas, song, video project, footage, doc, code, text, image, PDF, audio); each opened file has its own team chat, and the Space lists the Results the bots saved there. See [Spaces](features/spaces.md). An agent's working folder is a "workspace" in code, a different thing.
 _Avoid_: Workspace (an agent's working folder in code), project, package, plugin
 
 **Channel**:
@@ -50,6 +50,9 @@ _Avoid_: Artboard, screen
 **Result**:
 Something the bots made for a Space, listed in its Results: a file of the Space or a link, with a title, a summary, the bot and the chat it came from. See [Results](features/spaces.md#results).
 _Avoid_: Output, artifact, deliverable
+
+**Video project**
+A `.rdvideo` file in a Space that records edits, source paths, the output mode and timed text. The original footage stays in separate files. See [Video editing](features/spaces.md#video-editing).
 
 **Song** (planned):
 A `*.song` file of a Space: one sung voice (a key, a meter, a tempo, a line of notes with lyrics attached note by note) and an optional arrangement, in RushDino's `.song` JSON format. The file kind and format exist; the checks are planned. See [Music](features/music.md).

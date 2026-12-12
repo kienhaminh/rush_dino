@@ -23,15 +23,30 @@ Managed and linked Spaces expose the same file tree.
 
 ### Files and kinds
 
-- **A file's kind comes from its name.** `*.canvas` folders (and every file inside one) are a **canvas** (a file that is itself named `*.canvas`, like an Obsidian JSON Canvas, is not); `*.song` is a **song**; `.md`/`.markdown`/`.mdx` is a **doc**; source and config files are **code**; `.txt`, `.csv`, `.log` and the like are **text**; then **image**, **pdf** and **audio** (MIDI files included); anything else is **other**. The kind decides which viewer or editor the file opens in.
+- **A file's kind comes from its name.** `*.canvas` folders (and every file inside one) are a **canvas** (a file that is itself named `*.canvas`, like an Obsidian JSON Canvas, is not); `*.song` is a **song**; `*.rdvideo` is a **video project** and MOV, MP4, M4V and WebM files are **footage**; `.md`/`.markdown`/`.mdx` is a **doc**; source and config files are **code**; `.txt`, `.csv`, `.log` and the like are **text**; then **image**, **pdf** and **audio** (MIDI files included); anything else is **other**. The kind decides which viewer or editor the file opens in.
 - **A canvas** is a `*.canvas` folder of pages: frames directly inside it form the first page, `Frames`, and each direct subfolder holding a frame is a page, in name order. A frame is one `.svg` or `.html` file. Hidden entries and symlinks are ignored. A canvas is one entry of the tree and one file with one chat. In the editor, **New frame** creates a 960 × 640 SVG in the current page. Bots can create the same frame template with `create_file` and kind `svg_frame`.
 - **A song** is `*.song` JSON, RushDino's own format (`"format": "rushdino.song"`, `"version": 1`): title, language, key, meter, tempo, sections, notes (bar, beat, pitch, duration, syllable), chords (bar, beat, symbol), style, and tracks (part, instrument, volume, mute, solo). See [Music](music.md).
-- **New files** can be empty with any valid single filename, including its extension. The New menu and the `space` tool make a canvas (an empty `*.canvas` folder), a song (format v1 with no notes and one melody track), or a doc (its title as a heading); the kind's extension is added to the name.
+- **Video projects** use `.rdvideo` JSON with format `rushdino.video` and version 1. Keep the source files alongside the project in the same Space. [Video editing](#video-editing) covers rendering and edit rules.
+- **New files** can be empty with a valid single filename, except the reserved `.rdvideo` extension. The New menu and the `space` tool make a canvas (an empty `*.canvas` folder), a song (format v1 with no notes and one melody track), a video (an empty timeline), or a doc (its title as a heading); the kind's extension is added to the name.
 - **The tree** lists folders and files with kind, size, modified time and who last wrote each through RushDino (a bot id or `operator`). Managed Spaces show user-created folders, including build and output folders. Linked folders use `git ls-files` when inside a repository and otherwise skip common build and dependency folders. The tree skips Git internals and the Space’s trash and stops at 20 000 entries.
 - **Reading and writing.** A read returns text, or marks the file binary, cut at 1 MiB. A write takes at most 8 MB of text from a bot, and from the app less than the server's 2 MB request limit. Given the `modifiedAt` of the last read, a write is refused with `409` when the file changed since, so the operator and a bot never overwrite each other's edits unseen. A bot must pass that `modifiedAt` to replace an existing file, and never rewrites a file larger than a read returns.
-- **The operator's file operations** are new folder, named file, canvas/song/doc, import (copy local files or folders in, renaming on a name clash; nothing from the runtime home), move or rename (an opened file keeps its chat, Results and edit marks), and move to trash (`.rushdino/trash/<time>/` in the Space, so a delete can be undone by hand; an opened file keeps its chat). A move or trash never replaces an existing entry. When RushDino makes the Space's `.rushdino/` it adds a `.gitignore` there, so the trash stays out of a git repository's status.
+- **The operator's file operations** are new folder, named file, canvas/song/video/doc, import (copy local files or folders in, renaming on a name clash; nothing from the runtime home), move or rename (an opened file keeps its chat, Results and edit marks), and move to trash (`.rushdino/trash/<time>/` in the Space, so a delete can be undone by hand; an opened file keeps its chat). A move or trash never replaces an existing entry. When RushDino makes the Space's `.rushdino/` it adds a `.gitignore` there, so the trash stays out of a git repository's status.
 
 Prose documents authored in a Space are UTF-8 Markdown (`.md`). Bots use this format for notes and reports. On desktop, the operator can create a Markdown document, edit its formatted text or source, and preview it. Saving updates the same file. Imports preserve their original bytes and filenames. With a macOS or Linux Space server, the operator can create a Markdown copy from a UTF-8 `.txt` of up to 8 MiB. The copy retains its original text and line endings and gets a free sibling filename. Code, tables such as CSV, and media keep their own formats.
+
+### Video editing
+
+1. Use **New → Video** and choose **Import files** on a local connection, or select a video already in **Media**. Import copies files into the project folder. A remote connection uses media already in the Space. Each video adds a clip at the end of the timeline. Selecting the same file again adds a separate clip.
+2. Click or drag on the timeline to seek and select a clip. The timeline shows sampled source frames and a normalized audio waveform. Zoom in and out with the plus and minus buttons. Click the zoom level to fit the timeline. Use **Split**, move left or right, trim an edge by three frames or remove the clip to close the gap. With focus on the timeline, Space toggles playback, arrow keys step one frame, ⌘B splits and ⌘Z undoes. The inspector changes speed, gain, fade, noise reduction and a basic color preset. Undo and redo history belongs to the current window.
+3. Select SRT or WebVTT in Media to replace the caption track. Use **Text** to edit wording or add a caption or title at the playhead. Select a picture or use **Layer** on a video to overlay it for up to three seconds. For one untrimmed source at original speed, the first subtitle import also records a source transcript at cue granularity. Later caption edits leave that record intact.
+4. Choose an output mode. **TikTok / Reels** defaults to 1080 × 1920, **YouTube** uses 1920 × 1080, and **1∶1** uses 1080 × 1080. Changing modes preserves the cuts. **Fit** shows the entire picture by default. **Fill** crops around the center. Preview and export share the same framing and composition.
+5. **Export MP4** renders a snapshot locally at 30 fps with H.264, AAC stereo at 48 kHz and burned-in text. **SRT** saves captions separately. Select an unused destination. Closing the window cancels work in progress. Exports stay on the computer until the operator chooses to share them.
+
+The desktop needs FFmpeg with libx264 and libass, ffprobe, and ffplay for preview audio. It checks the shell path and standard Homebrew locations on macOS. The renderer streams each distinct input through the authenticated Space download route into temporary files. Within a window it can reuse the copy while the Space reports the same size and modification time. Short local projects up to one minute build previews automatically. For a longer timeline, use **Build preview** or **Play**. Allow free space for those files, the preview and the final movie. The host's subtitle renderer chooses a fallback when a font is missing.
+
+Timeline ranges are half-open at 30 frames per second. Source offsets are in microseconds. Trims and speed changes move affected caption, title and overlay boundaries together. An operation that would change a locked layer or collapse a layer to zero duration fails as a unit. Resolve ambiguous layers before reordering clips. The project stores references by Space-relative path, so keep those paths stable when moving files.
+
+Projects are limited to 1 MiB. The server validates the whole project and checks the saved revision before an atomic replacement on macOS or Linux. A conflict leaves the local timeline open for draft export and explicit reload. A bot uses a base revision and the same operation list and scope for preview and apply. The preview fingerprint binds the Space, path, revision, scope and edits. A stale edit requires a new preview. The `captions_only` scope permits changes only to the caption track. Tool comparisons report metadata only.
 
 ### Paths stay inside the Space
 
@@ -78,10 +93,13 @@ Every bot holds one in-process `space` tool. Its actions:
 | `list_spaces` | Spaces visible to the current turn, with their ID, name and folder |
 | `list_files` | The Space's tree with kinds |
 | `read_file` | One file's text and `modifiedAt` |
+| `read_timeline`, `read_transcript` | Read pages of output frames or original source cues and the current revision |
+| `compare_takes` | Compare the metadata for two clips |
+| `preview_edit`, `apply_edit` | Preview a batch of typed video edits and apply it against the reviewed revision |
 | `read_canvas` | A canvas's pages and frames |
 | `write_file` | Write a text file (created if missing); pass `expected_modified_at` from the last read |
 | `create_folder` | Make a folder |
-| `create_file` | Make an empty file with its exact filename, a canvas, an SVG frame, a song or a doc |
+| `create_file` | Make an empty file with its exact filename, a canvas, an SVG frame, a song, a video or a doc |
 | `import_artifact` | Copy a bot-produced file, including images or PDFs, from the bot's work area or generated documents to a Space folder. Existing filenames are protected. |
 | `save_result` | Publish an immutable file or project manifest, or register a URL, using a stable operation ID |
 | `list_results` | Deliveries from the turn's own chat in that Space, newest first |
@@ -100,7 +118,7 @@ All routes are Operator-only.
 | `GET /api/spaces/:id/tree` | Folders and files with kinds |
 | `GET`, `PUT /api/spaces/:id/file?path=` | Read one file; write one text file |
 | `POST /api/spaces/:id/folders` | Make a folder |
-| `POST /api/spaces/:id/files` | Create an empty named file or initialize a canvas, SVG frame, song or doc |
+| `POST /api/spaces/:id/files` | Create an empty named file or initialize a canvas, SVG frame, song, video or doc |
 | `POST /api/spaces/:id/import` | Copy local files or folders in |
 | `GET /api/spaces/:id/download?path=` | One file as it is, for a desktop on another machine to open in its own viewer |
 | `POST /api/uploads`, `PUT /api/uploads/:id/files/:index/:offset`, `POST /api/uploads/:id/finish`, `DELETE /api/uploads/:id` | A desktop on another machine sends files in signed pieces (at most 1 MB each, 10,000 files and 4 GB per upload, 8 uploads at once, dropped after an hour idle), staged in the runtime home's `upload-staging/` and put in a Space folder (import rules) or the bots' `work/uploads` when every piece arrived |
