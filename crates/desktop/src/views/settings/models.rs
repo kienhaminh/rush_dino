@@ -1,7 +1,9 @@
-//! Settings › Models: the accounts the bots think with. Each account is one row (a subscription
-//! sign-in, a coding CLI signed in on the server's machine, or a model API key): whether it is
-//! ready, its plan, and the quota closest to running out; a row with quota opens to every
-//! window. What can still be added follows in two columns, as on Connectors.
+//! Settings › Models: the accounts the bots think with and the services they call with a key.
+//! Each account is one row (a subscription sign-in, a coding CLI signed in on the server's
+//! machine, or a model API key): whether it is ready, its plan, and the quota closest to running
+//! out; a row with quota opens to every window. Services (web search, image generation, memory
+//! review) are keys too, so they live here and not on Connectors, which holds MCP servers. What
+//! can still be added follows in two columns, as on Connectors.
 
 use std::collections::HashMap;
 
@@ -101,6 +103,30 @@ pub(crate) const MODEL_KEYS: [(&str, &str, &str); 2] = [
         "vercel_api_key",
         "Vercel AI Gateway",
         "Models through your Vercel key.",
+    ),
+];
+
+/// Services that take an API key and give bots one more ability, named by that ability: the
+/// credentials field, the row's title, the service that issues the key, and what the key is
+/// for (said in its dialog).
+pub(crate) const SERVICE_KEYS: [(&str, &str, &str, &str); 3] = [
+    (
+        "tinyfish_api_key",
+        "Web search",
+        "TinyFish",
+        "Bots use it to search and read the web.",
+    ),
+    (
+        "gemini_api_key",
+        "Image generation",
+        "Gemini",
+        "Bots use it to make and edit images.",
+    ),
+    (
+        "typesafe_api_key",
+        "Memory review",
+        "TypeSafe",
+        "Dreaming uses it to review what bots remember.",
     ),
 ];
 
@@ -360,7 +386,7 @@ pub fn render_models_section(
             div()
                 .text_size(TYPE_SECONDARY)
                 .text_color(rush.text_muted)
-                .child("Accounts your bots think with. Sign in once and every bot can use them."),
+                .child("Accounts your bots think with and services they use with a key."),
         )
         .when(!notes.is_empty(), |this| {
             this.child(v_flex().pt_2().gap_1().children(notes))
@@ -375,6 +401,9 @@ pub fn render_models_section(
     }
     if let Some(accounts) = render_accounts(view, rush, cx) {
         root = root.child(accounts);
+    }
+    if let Some(services) = render_services(view, rush, cx) {
+        root = root.child(services);
     }
     if let Some(add) = render_add(view, rush, cx) {
         root = root.child(add);
@@ -609,6 +638,78 @@ fn account_row(
         .into_any_element()
 }
 
+/// Services: one row per saved service key, named for what it lets bots do, with a ⋯ menu to
+/// replace or remove the key.
+fn render_services(
+    view: &SettingsView,
+    rush: &RushTheme,
+    cx: &mut Context<SettingsView>,
+) -> Option<AnyElement> {
+    let busy = view.saving_credentials || !view.app_state.read(cx).server_status.is_ready();
+    let rows: Vec<AnyElement> = SERVICE_KEYS
+        .into_iter()
+        .enumerate()
+        .filter(|(_, (field, ..))| view.key_saved(field))
+        .map(|(idx, (field, title, service, _))| {
+            let menu = key_menu(("service-more", idx), field, title, busy, rush, cx);
+            settings_row_with_leading(
+                render_provider_logo(field, 20.0, cx),
+                title.to_owned(),
+                Some(status_line(
+                    DotTone::Ok,
+                    "Ready",
+                    Some(service),
+                    false,
+                    rush,
+                )),
+                None,
+                [menu],
+                rush,
+            )
+            .into_any_element()
+        })
+        .collect();
+    (!rows.is_empty())
+        .then(|| settings_group(Some("Services"), None, None, rows, rush).into_any_element())
+}
+
+/// The ⋯ of a saved key: Replace key opens its dialog, Remove key deletes it.
+fn key_menu(
+    id: impl Into<gpui::ElementId>,
+    field: &'static str,
+    name: &str,
+    busy: bool,
+    rush: &RushTheme,
+    cx: &mut Context<SettingsView>,
+) -> AnyElement {
+    let view_entity = cx.entity();
+    let danger = rush.danger;
+    action_icon(id, KitIcon::Ellipsis, format!("More for {name}"))
+        .disabled(busy)
+        .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+            let replace = view_entity.clone();
+            let remove = view_entity.clone();
+            menu.min_w(px(160.0))
+                .item(PopupMenuItem::new("Replace key").on_click(move |_, _, cx| {
+                    replace.update(cx, |this, cx| {
+                        this.connectors.panel = Some(Panel::Key(field));
+                        cx.notify();
+                    });
+                }))
+                .item(
+                    PopupMenuItem::element(move |_, _| {
+                        div().text_color(danger).child("Remove key")
+                    })
+                    .on_click(move |_, window, cx| {
+                        remove.update(cx, |this, cx| {
+                            this.save_credential_field(field, true, Some(window), cx);
+                        });
+                    }),
+                )
+        })
+        .into_any_element()
+}
+
 #[derive(Clone, Copy)]
 enum MenuItem {
     SignInAgain(&'static str, &'static str),
@@ -696,6 +797,29 @@ fn render_add(
                 title: name.to_owned(),
                 tone: None,
                 detail: does.to_owned(),
+                actions: vec![add.into_any_element()],
+                selected: view.connectors.panel == Some(Panel::Key(field)),
+            }
+            .render(Some(Panel::Key(field)), rush, cx),
+        );
+    }
+    for (idx, (field, title, service, _)) in SERVICE_KEYS.into_iter().enumerate() {
+        if view.key_saved(field) {
+            continue;
+        }
+        let add = action_icon(("add-service", idx), KitIcon::Plus, format!("Add {title}"))
+            .disabled(!server_ready)
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.connectors.toggle(Panel::Key(field));
+                cx.notify();
+            }));
+        rows.push(
+            RowView {
+                id: ("add-service-row", idx).into(),
+                logo: logo_or_blank(field, cx),
+                title: title.to_owned(),
+                tone: None,
+                detail: format!("{service} · needs an API key"),
                 actions: vec![add.into_any_element()],
                 selected: view.connectors.panel == Some(Panel::Key(field)),
             }

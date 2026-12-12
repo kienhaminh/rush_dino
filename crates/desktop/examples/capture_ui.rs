@@ -827,6 +827,17 @@ fn scenes() -> Vec<Scene> {
             false,
         ),
         scene("settings_models", setup_settings_models, true),
+        // Services that take a key: web search saved, the rest offered under Add.
+        scene(
+            "settings_models_services",
+            setup_settings_models_services,
+            true,
+        ),
+        scene(
+            "settings_models_add_service",
+            setup_settings_models_add_service,
+            false,
+        ),
         // A row opens to every quota window of its plan.
         scene(
             "settings_models_expanded",
@@ -857,12 +868,6 @@ fn scenes() -> Vec<Scene> {
             true,
         ),
         scene("settings_connectors", setup_settings_connectors, true),
-        // Tools that take a key: one saved, one being added.
-        scene(
-            "settings_connectors_tool_keys",
-            setup_settings_connectors_tool_keys,
-            false,
-        ),
         scene(
             "settings_connectors_remove_gmail",
             setup_settings_connectors_remove_gmail,
@@ -3257,6 +3262,30 @@ fn setup_settings_models_keys(state: &mut AppState) {
     }));
 }
 
+/// Settings › Models with the web search key saved: a Services group, and image generation and
+/// memory review offered under Add.
+fn setup_settings_models_services(state: &mut AppState) {
+    setup_settings_models(state);
+    state.hand_over = None;
+    settings_snapshot::set(Some(SettingsFixture {
+        cli_providers: Some(Ok(cli_providers_fixture())),
+        credentials: Some(json!({ "tinyfish_api_key": "***" })),
+        ..Default::default()
+    }));
+}
+
+/// The + on Image generation: its key dialog.
+fn setup_settings_models_add_service(state: &mut AppState) {
+    setup_settings_models(state);
+    state.hand_over = None;
+    settings_snapshot::set(Some(SettingsFixture {
+        cli_providers: Some(Ok(cli_providers_fixture())),
+        credentials: Some(json!({ "tinyfish_api_key": "***" })),
+        connector_panel: Some(ConnectorPanel::Key("gemini_api_key")),
+        ..Default::default()
+    }));
+}
+
 /// Settings › Models on a server elsewhere, signed in to ChatGPT; Claude lost its sign-in.
 fn setup_hosted_models_signed_in(state: &mut AppState) {
     setup_hosted_models(state);
@@ -3353,20 +3382,6 @@ fn setup_settings_connectors(state: &mut AppState) {
         config: Some(settings_config_fixture()),
         connectors: Some(Ok(connectors_fixture())),
         connector_presets: Some(connector_presets_fixture()),
-        ..Default::default()
-    }));
-}
-
-/// Settings › Connectors with the web search key saved and image generation's field open.
-fn setup_settings_connectors_tool_keys(state: &mut AppState) {
-    setup_settings_server(state);
-    state.active_settings_section = SettingsSectionKind::Connectors;
-    settings_snapshot::set(Some(SettingsFixture {
-        config: Some(settings_config_fixture()),
-        connectors: Some(Ok(connectors_fixture())),
-        connector_presets: Some(connector_presets_fixture()),
-        credentials: Some(json!({ "tinyfish_api_key": "***" })),
-        connector_panel: Some(ConnectorPanel::Key("gemini_api_key")),
         ..Default::default()
     }));
 }

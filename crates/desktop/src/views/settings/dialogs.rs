@@ -1,5 +1,5 @@
 //! The small dialogs Settings opens over a page to add or replace something: an API key (a
-//! tool's on Connectors, a model provider's on Models), one way of adding a ready-made
+//! model provider's or a service's), one way of adding a ready-made
 //! connector, another MCP server, and the OAuth client a sign-in asks for.
 //!
 //! Which dialog shows follows the page's own state (`connectors.panel`, `connectors.client_form`),
@@ -26,9 +26,9 @@ use crate::theme::{
 
 use super::SettingsView;
 use super::connectors::{
-    ClientForm, Panel, TOOL_KEYS, client_form_text, package_logo, packages, shown_name, text_mark,
+    ClientForm, Panel, client_form_text, package_logo, packages, shown_name, text_mark,
 };
-use super::models::MODEL_KEYS;
+use super::models::{MODEL_KEYS, SERVICE_KEYS};
 
 const DIALOG_WIDTH: f32 = 420.0;
 const TITLE_LOGO: f32 = 20.0;
@@ -68,7 +68,7 @@ pub fn wanted_dialog(panel: Option<&Panel>, client: Option<&ClientForm>) -> Opti
 
 /// A key's wording: the dialog title, the field's label and the line under it.
 pub fn key_text(field: &str, replacing: bool) -> (String, String, String) {
-    let (name, service, does) = TOOL_KEYS
+    let (name, service, does) = SERVICE_KEYS
         .iter()
         .find(|tool| tool.0 == field)
         .map(|(_, title, service, does)| (*title, *service, *does))

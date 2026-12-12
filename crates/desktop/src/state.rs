@@ -29,11 +29,11 @@ pub use moves::{OpenedServer, TransferEndpoint, TransferServer};
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SettingsSectionKind {
-    /// The accounts and keys the bots think with (once "Providers").
+    /// The accounts the bots think with and the services they call with a key (once "Providers").
     #[default]
     #[serde(alias = "providers")]
     Models,
-    /// MCP servers and tool keys the bots can use, and signing in to them.
+    /// The MCP servers the bots can use, and signing in to them.
     Connectors,
     /// What the bots used: cost, tokens, runs (once "Metrics").
     #[serde(alias = "metrics")]

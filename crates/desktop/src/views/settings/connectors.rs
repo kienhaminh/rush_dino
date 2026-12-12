@@ -308,33 +308,9 @@ pub enum Panel {
     Package(String),
     /// The form that adds a server by its address.
     Custom,
-    /// The field for the API key saved under this credentials field (on Models too).
+    /// The dialog for the API key saved under this credentials field (a model's or a service's).
     Key(&'static str),
 }
-
-/// Tools that take an API key rather than a sign-in, named by what they let bots do: the
-/// credentials field, the row's title, the service that issues the key, and what the key is
-/// for (said in its dialog).
-pub const TOOL_KEYS: [(&str, &str, &str, &str); 3] = [
-    (
-        "tinyfish_api_key",
-        "Web search",
-        "TinyFish",
-        "Bots use it to search and read the web.",
-    ),
-    (
-        "gemini_api_key",
-        "Image generation",
-        "Gemini",
-        "Bots use it to make and edit images.",
-    ),
-    (
-        "typesafe_api_key",
-        "Memory review",
-        "TypeSafe",
-        "Dreaming uses it to review what bots remember.",
-    ),
-];
 
 /// [`display_name`] in sentence case, so a server named `github` in `config.toml` shows as
 /// Github.
@@ -865,9 +841,7 @@ pub fn render_connectors_section(
         .trim()
         .to_owned();
     let rows = match view.connectors.list.as_ref() {
-        Some(Ok(list)) => {
-            list.len() + offers(list, &packages(&view.connectors.presets)).len() + TOOL_KEYS.len()
-        }
+        Some(Ok(list)) => list.len() + offers(list, &packages(&view.connectors.presets)).len(),
         _ => 0,
     };
     let mut title_line = h_flex()
@@ -897,9 +871,6 @@ pub fn render_connectors_section(
     );
     let mut root = v_flex().w_full().gap_6().child(header);
     if let Some((message, is_error)) = view.connectors.feedback.as_ref() {
-        root = root.child(inline_feedback(message, *is_error, rush));
-    }
-    if let Some((message, is_error)) = view.credentials_feedback.as_ref() {
         root = root.child(inline_feedback(message, *is_error, rush));
     }
     root.children(render_lists(view, &query, rush, cx))
@@ -952,30 +923,18 @@ fn render_lists(
     let packages = packages(&state.presets);
     let mut sections: Vec<AnyElement> = Vec::new();
 
-    let mut added: Vec<AnyElement> = list
+    let added: Vec<AnyElement> = list
         .iter()
         .enumerate()
         .filter(|(_, c)| matches_search(query, &[&shown_name(c, &state.presets), &c.name]))
         .map(|(idx, connector)| connector_row(view, idx, connector, rush, cx))
         .collect();
-    let tool_keys: Vec<_> = TOOL_KEYS
-        .into_iter()
-        .enumerate()
-        .filter(|(_, (_, title, service, _))| matches_search(query, &[title, service]))
-        .map(|(idx, tool)| (idx, tool, view.key_saved(tool.0)))
-        .collect();
-    for (idx, tool, _) in tool_keys.iter().filter(|(_, _, saved)| *saved) {
-        added.push(saved_tool_row(view, *idx, *tool, rush, cx));
-    }
     if !added.is_empty() {
         let panel = render_connector_panel(view, rush, cx);
         sections.push(section("Your connectors", added, panel, rush));
     }
 
     let mut offered: Vec<AnyElement> = Vec::new();
-    for (idx, tool, _) in tool_keys.iter().filter(|(_, _, saved)| !*saved) {
-        offered.push(tool_offer_row(view, *idx, *tool, rush, cx));
-    }
     for (idx, offer) in offers(list, &packages).into_iter().enumerate() {
         match offer {
             Offer::Package(name) => {
@@ -1185,82 +1144,6 @@ fn custom_row(view: &SettingsView, rush: &RushTheme, cx: &mut Context<SettingsVi
         selected: view.connectors.panel == Some(Panel::Custom),
     }
     .render(Some(Panel::Custom), rush, cx)
-}
-
-/// A tool whose key is saved: its state, and a ⋯ menu to replace or remove the key.
-fn saved_tool_row(
-    view: &SettingsView,
-    idx: usize,
-    (field, title, service, _): (&'static str, &'static str, &'static str, &'static str),
-    rush: &RushTheme,
-    cx: &mut Context<SettingsView>,
-) -> AnyElement {
-    let view_entity = cx.entity();
-    let busy = view.saving_credentials;
-    let danger = rush.danger;
-    let more = action_icon(
-        ("tool-key-more", idx),
-        KitIcon::Ellipsis,
-        format!("More for {title}"),
-    )
-    .disabled(busy)
-    .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
-        let entity = view_entity.clone();
-        let menu = menu
-            .min_w(px(160.0))
-            .item(PopupMenuItem::new("Replace key").on_click(move |_, _, cx| {
-                entity.update(cx, |this, cx| {
-                    this.connectors.confirm_remove = None;
-                    this.connectors.panel = Some(Panel::Key(field));
-                    cx.notify();
-                });
-            }));
-        let entity = view_entity.clone();
-        menu.item(
-            PopupMenuItem::element(move |_, _| div().text_color(danger).child("Remove key"))
-                .on_click(move |_, window, cx| {
-                    entity.update(cx, |this, cx| {
-                        this.save_credential_field(field, true, Some(window), cx);
-                    });
-                }),
-        )
-    });
-    RowView {
-        id: ("tool-key-row", idx).into(),
-        logo: package_logo(field, ROW_LOGO, rush, cx),
-        tone: Some(DotTone::Ok),
-        detail: format!("{service} · key saved"),
-        title: title.to_owned(),
-        actions: vec![more.into_any_element()],
-        selected: view.connectors.panel == Some(Panel::Key(field)),
-    }
-    .render(None, rush, cx)
-}
-
-/// A tool that waits for its key: + (or the row) opens the field under the list.
-fn tool_offer_row(
-    view: &SettingsView,
-    idx: usize,
-    (field, title, service, _): (&'static str, &'static str, &'static str, &'static str),
-    rush: &RushTheme,
-    cx: &mut Context<SettingsView>,
-) -> AnyElement {
-    let add = action_icon(("tool-key-add", idx), KitIcon::Plus, format!("Add {title}")).on_click(
-        cx.listener(move |this, _, _, cx| {
-            this.connectors.toggle(Panel::Key(field));
-            cx.notify();
-        }),
-    );
-    RowView {
-        id: ("tool-key-offer", idx).into(),
-        logo: package_logo(field, ROW_LOGO, rush, cx),
-        tone: None,
-        detail: format!("{service} · needs an API key"),
-        title: title.to_owned(),
-        actions: vec![add.into_any_element()],
-        selected: view.connectors.panel == Some(Panel::Key(field)),
-    }
-    .render(Some(Panel::Key(field)), rush, cx)
 }
 
 /// The logo of the service a connector was made from, else the first letter of its name.
