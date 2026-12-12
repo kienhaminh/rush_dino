@@ -74,7 +74,7 @@ fn a_new_key_is_32_random_bytes_in_base64() {
 }
 
 #[test]
-fn clis_signed_in_on_the_source_are_next_steps_on_the_target() {
+fn cli_differences_are_informational_and_do_not_require_installation() {
     let source = [
         cli("codex", "ready"),
         cli("claude", "ready"),
@@ -88,14 +88,14 @@ fn clis_signed_in_on_the_source_are_next_steps_on_the_target() {
         cli("opencode", "not_installed"),
     ];
     assert_eq!(
-        next_steps(&source, &target, "Railway"),
+        cli_notes(&source, &target, "Railway"),
         vec![
-            "Install and sign in agy on Railway (Settings › Providers).".to_owned(),
-            "Sign in codex and claude on Railway (Settings › Providers).".to_owned(),
+            "Not installed on Railway — agy.".to_owned(),
+            "Not signed in on Railway — codex and claude.".to_owned(),
         ]
     );
     let ready = [cli("codex", "ready"), cli("claude", "ready")];
-    assert!(next_steps(&ready, &ready, "Railway").is_empty());
+    assert!(cli_notes(&ready, &ready, "Railway").is_empty());
 }
 
 #[test]

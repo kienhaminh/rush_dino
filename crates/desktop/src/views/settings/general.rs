@@ -381,11 +381,19 @@ pub fn render_general_section(
         .iter()
         .any(|server| server.kind == ServerKind::Local);
     let mut transfer_actions = Vec::new();
-    if servers.len() >= 2 {
+    let background = view
+        .move_data
+        .as_ref()
+        .and_then(|data| data.background_status());
+    if servers.len() >= 2 || background.is_some() {
         transfer_actions.push(
             soft_button("settings-move-data", cx, rush)
-                .label("Move data…")
-                .on_click(cx.listener(|this, _, _, cx| this.open_move_data(cx)))
+                .label(
+                    background
+                        .as_ref()
+                        .map_or("Move data…", |(label, _)| *label),
+                )
+                .on_click(cx.listener(|this, _, window, cx| this.open_move_data(window, cx)))
                 .into_any_element(),
         );
     }
@@ -403,7 +411,9 @@ pub fn render_general_section(
                 .into_any_element(),
         );
     }
-    let detail = if !has_local {
+    let detail = if let Some((_, status)) = background {
+        status
+    } else if !has_local {
         match &state.local_data_folder {
             Some(folder) => format!("Found the data folder at {}. Connect to its local server to copy data.", folder.display()),
             None => "Start the RushDino CLI server on this computer, then connect to it once to copy its data.".to_owned(),

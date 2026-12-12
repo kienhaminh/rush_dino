@@ -220,8 +220,8 @@ pub struct MoveReport {
     pub bytes: u64,
     /// What the target said about the import, and anything the move could not finish.
     pub notes: Vec<String>,
-    /// What the operator still does, such as signing coding agent CLIs in on the target.
-    pub next_steps: Vec<String>,
+    /// Optional CLI availability differences. A transfer does not require matching tools.
+    pub cli_notes: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -295,7 +295,7 @@ pub fn check_versions(
 
 /// Coding agent CLIs signed in on the source but not ready on the target: their sign-ins
 /// never move with the data.
-pub fn next_steps(
+fn cli_notes(
     source: &[CliProviderStatus],
     target: &[CliProviderStatus],
     target_name: &str,
@@ -312,13 +312,13 @@ pub fn next_steps(
     let mut steps = Vec::new();
     if !install.is_empty() {
         steps.push(format!(
-            "Install and sign in {} on {target_name} (Settings › Providers).",
+            "Not installed on {target_name} — {}.",
             join_names(&install)
         ));
     }
     if !sign_in.is_empty() {
         steps.push(format!(
-            "Sign in {} on {target_name} (Settings › Providers).",
+            "Not signed in on {target_name} — {}.",
             join_names(&sign_in)
         ));
     }
@@ -475,15 +475,15 @@ pub async fn move_state(
 
     let (source_clis, target_clis) =
         tokio::join!(source.get_cli_providers(), target.get_cli_providers());
-    let next_steps = match (source_clis, target_clis) {
-        (Ok(source_clis), Ok(target_clis)) => next_steps(&source_clis, &target_clis, target_name),
+    let cli_notes = match (source_clis, target_clis) {
+        (Ok(source_clis), Ok(target_clis)) => cli_notes(&source_clis, &target_clis, target_name),
         _ => Vec::new(),
     };
     Ok(MoveReport {
         manifest: applied.manifest.unwrap_or_default(),
         bytes,
         notes,
-        next_steps,
+        cli_notes,
     })
 }
 
