@@ -600,20 +600,78 @@ fn a_page_knows_whether_the_team_catalogue_holds_it() {
 }
 
 #[test]
-fn a_space_shows_its_open_dreaming_proposals_and_counts_the_pending_ones() {
+fn a_space_lists_its_pending_proposals_and_finds_the_applied_one_behind_a_page() {
     let items: Vec<KnowledgePromotion> = serde_json::from_value(json!([
         { "id": "a", "spaceId": "s1", "text": "Cite sources", "status": "pending" },
-        { "id": "b", "spaceId": "s1", "text": "Use UTC", "status": "applied" },
-        { "id": "c", "spaceId": "s1", "text": "Old", "status": "rejected", "reason": "wrong" },
-        { "id": "d", "spaceId": "s1", "text": "Undone", "status": "undone", "reason": "not now" },
+        { "id": "b", "spaceId": "s1", "text": "Use UTC", "status": "applied",
+          "pageId": "knowledge-promotion-b.md" },
+        { "id": "c", "spaceId": "s1", "text": "Old", "status": "rejected", "reason": "Wrong" },
+        { "id": "d", "spaceId": "s1", "text": "Undone", "status": "undone",
+          "pageId": "knowledge-promotion-d.md" },
         { "id": "e", "spaceId": "s2", "text": "Other Space", "status": "pending" }
     ]))
     .unwrap();
-    let open: Vec<_> = open_promotions(&items, "s1")
+    let pending: Vec<_> = pending_promotions(&items, "s1")
         .iter()
         .map(|p| p.id.as_str())
         .collect();
-    assert_eq!(open, ["a", "b"]);
-    assert_eq!(pending_promotions(&items, "s1"), 1);
-    assert_eq!(pending_promotions(&items, "s3"), 0);
+    assert_eq!(pending, ["a"]);
+    assert!(pending_promotions(&items, "s3").is_empty());
+    let applied = |path| applied_promotion(&items, "s1", path).map(|p| p.id.as_str());
+    assert_eq!(applied("knowledge-promotion-b.md"), Some("b"));
+    // An undone proposal's page is gone, and another Space's page is not this one.
+    assert_eq!(applied("knowledge-promotion-d.md"), None);
+    assert_eq!(
+        applied_promotion(&items, "s2", "knowledge-promotion-b.md").map(|p| p.id.as_str()),
+        None
+    );
+    assert_eq!(evidence_source("user"), "You said");
+    assert_eq!(evidence_source("whatever"), "System");
+}
+
+#[test]
+fn only_markdown_changes_touch_the_knowledge_signature() {
+    let tree = |entries: serde_json::Value| -> SpaceTree {
+        serde_json::from_value(json!({ "entries": entries })).unwrap()
+    };
+    let before = tree(json!([
+        { "path": "a.md", "kind": "doc", "size": 10, "modifiedAt": "t1" },
+        { "path": "logo.png", "kind": "image", "size": 5, "modifiedAt": "t1" }
+    ]));
+    let image_changed = tree(json!([
+        { "path": "a.md", "kind": "doc", "size": 10, "modifiedAt": "t1" },
+        { "path": "logo.png", "kind": "image", "size": 6, "modifiedAt": "t2" }
+    ]));
+    let page_changed = tree(json!([
+        { "path": "a.md", "kind": "doc", "size": 12, "modifiedAt": "t2" },
+        { "path": "logo.png", "kind": "image", "size": 5, "modifiedAt": "t1" }
+    ]));
+    assert_eq!(
+        markdown_signature(&before),
+        markdown_signature(&image_changed)
+    );
+    assert_ne!(
+        markdown_signature(&before),
+        markdown_signature(&page_changed)
+    );
+}
+
+#[test]
+fn a_new_knowledge_page_is_named_after_its_title() {
+    assert_eq!(
+        knowledge_page_path("", "Deploy checklist"),
+        (
+            "Deploy checklist".to_owned(),
+            "Deploy checklist.md".to_owned()
+        )
+    );
+    assert_eq!(
+        knowledge_page_path("knowledge", " Style.md "),
+        ("Style".to_owned(), "knowledge/Style.md".to_owned())
+    );
+    // A slash in the title never makes a folder.
+    assert_eq!(
+        knowledge_page_path("", "CI/CD"),
+        ("CI/CD".to_owned(), "CI-CD.md".to_owned())
+    );
 }

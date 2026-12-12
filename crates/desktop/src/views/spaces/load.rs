@@ -67,9 +67,32 @@ impl AppState {
                 let id = id.clone();
                 async move { api.space_tree(&id).await }
             },
-            move |state, result, _| {
+            move |state, result, cx| {
+                let signature = |state: &Self| {
+                    state
+                        .spaces
+                        .trees
+                        .get(&id)
+                        .and_then(Load::ready)
+                        .map(|tree| {
+                            crate::models::spaces::markdown_signature(tree)
+                                .into_iter()
+                                .map(|(path, at, size)| {
+                                    (path.to_owned(), at.map(str::to_owned), size)
+                                })
+                                .collect::<Vec<_>>()
+                        })
+                };
+                let before = signature(state);
                 if let Some(load) = state.spaces.trees.get_mut(&id) {
                     finish_tree_read(load, result);
+                }
+                // A Markdown file changed: the Library's Knowledge pages may have new revisions.
+                if before.is_some()
+                    && before != signature(state)
+                    && state.spaces.knowledge.contains_key(&id)
+                {
+                    state.load_space_knowledge(&id, cx);
                 }
             },
         );
@@ -178,7 +201,9 @@ impl AppState {
             self.spaces.action_notice = None;
             self.load_space_tree(id, cx);
             self.load_space_handoffs(id, cx);
-            // Dreaming's pending proposals count on the Space's Knowledge button.
+            // The Library marks Knowledge pages, their sharing and Dreaming's proposals.
+            self.load_space_knowledge(id, cx);
+            self.load_shared_knowledge(cx);
             self.load_knowledge_promotions(cx);
             self.refresh_space_activity(cx);
             cx.notify();
@@ -248,21 +273,29 @@ impl AppState {
     pub fn load_space_knowledge(&mut self, id: &str, cx: &mut Context<Self>) {
         let Some(api) = self.api.clone() else { return };
         let id = id.to_owned();
-        self.spaces.knowledge.insert(id.clone(), Load::Loading);
+        // A reload keeps the Library's Knowledge menus until the new list arrives.
+        if !matches!(self.spaces.knowledge.get(&id), Some(Load::Ready(_))) {
+            self.spaces.knowledge.insert(id.clone(), Load::Loading);
+        }
         self.spawn_tokio(
             cx,
             {
                 let id = id.clone();
                 async move { api.space_knowledge(&id).await }
             },
-            move |state, result, _| {
-                state.spaces.knowledge.insert(
-                    id,
-                    match result {
-                        Ok(items) => Load::Ready(items),
-                        Err(err) => Load::Failed(message(err)),
-                    },
-                );
+            move |state, result, _| match result {
+                Ok(items) => {
+                    state.spaces.knowledge.insert(id, Load::Ready(items));
+                }
+                // A failed reread keeps the pages already known.
+                Err(err) => {
+                    if !matches!(state.spaces.knowledge.get(&id), Some(Load::Ready(_))) {
+                        state
+                            .spaces
+                            .knowledge
+                            .insert(id, Load::Failed(message(err)));
+                    }
+                }
             },
         );
     }
@@ -455,6 +488,7 @@ impl AppState {
                         state.load_shared_knowledge(cx);
                         if let Some(space) = &space {
                             state.load_space_knowledge(space, cx);
+                            state.load_space_tree(space, cx);
                         }
                     }
                     Err(err) => state.spaces.action_error = Some(message(err)),

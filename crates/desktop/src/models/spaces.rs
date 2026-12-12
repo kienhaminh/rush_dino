@@ -381,6 +381,9 @@ pub struct KnowledgePromotion {
     pub reason: Option<String>,
     #[serde(default)]
     pub evidence: Vec<KnowledgeEvidence>,
+    /// The Knowledge page an applied proposal wrote.
+    #[serde(default)]
+    pub page_id: Option<String>,
 }
 
 /// Where a Space's Knowledge page stands in the team catalogue, the pages bots outside the
@@ -417,25 +420,71 @@ pub fn share_state(shared: &[KnowledgePage], page: &KnowledgePage) -> ShareState
     }
 }
 
-/// Dreaming's proposals for one Space that the operator can still act on: pending ones to
-/// promote or reject, and applied ones to undo. Rejected and undone ones are settled.
-pub fn open_promotions<'a>(
+/// A new Knowledge page typed as `name` in folder `parent`: its title, and its Markdown path
+/// named after the title.
+pub fn knowledge_page_path(parent: &str, name: &str) -> (String, String) {
+    let name = name.trim();
+    let title = name.strip_suffix(".md").unwrap_or(name).trim().to_owned();
+    let file = format!("{}.md", title.replace(['/', '\\'], "-"));
+    (title, join_path(parent, &file))
+}
+
+/// The Markdown files of a tree as they stand (path, time, size): when this changes, the
+/// Space's Knowledge pages may have new revisions.
+pub fn markdown_signature(tree: &SpaceTree) -> Vec<(&str, Option<&str>, Option<u64>)> {
+    tree.entries
+        .iter()
+        .filter(|entry| entry.path.to_ascii_lowercase().ends_with(".md"))
+        .map(|entry| {
+            (
+                entry.path.as_str(),
+                entry.modified_at.as_deref(),
+                entry.size,
+            )
+        })
+        .collect()
+}
+
+/// Dreaming's proposals for one Space that wait for the operator to promote or reject them.
+pub fn pending_promotions<'a>(
     items: &'a [KnowledgePromotion],
     space_id: &str,
 ) -> Vec<&'a KnowledgePromotion> {
     items
         .iter()
-        .filter(|item| item.space_id == space_id)
-        .filter(|item| matches!(item.status.as_str(), "pending" | "applied"))
+        .filter(|item| item.space_id == space_id && item.status == "pending")
         .collect()
 }
 
-/// How many of a Space's proposals wait for review: the count on its Knowledge button.
-pub fn pending_promotions(items: &[KnowledgePromotion], space_id: &str) -> usize {
-    items
-        .iter()
-        .filter(|item| item.space_id == space_id && item.status == "pending")
-        .count()
+/// The applied proposal that wrote the Knowledge page at `path`, which the operator can undo.
+pub fn applied_promotion<'a>(
+    items: &'a [KnowledgePromotion],
+    space_id: &str,
+    path: &str,
+) -> Option<&'a KnowledgePromotion> {
+    items.iter().find(|item| {
+        item.space_id == space_id
+            && item.status == "applied"
+            && item.page_id.as_deref() == Some(path)
+    })
+}
+
+/// The reasons offered for rejecting or undoing a proposal: what the server stores, and the
+/// words after the action in its menu.
+pub const PROMOTION_REASONS: [(&str, &str); 3] = [
+    ("Wrong", "it is wrong"),
+    ("Unclear", "it is unclear"),
+    ("Not now", "not now"),
+];
+
+/// Who a proposal's evidence came from, for the line under it.
+pub fn evidence_source(provenance: &str) -> &'static str {
+    match provenance {
+        "user" => "You said",
+        "agent" => "A bot said",
+        "third_party" => "From the web",
+        _ => "System",
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]

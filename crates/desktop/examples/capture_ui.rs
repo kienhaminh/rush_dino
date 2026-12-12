@@ -538,14 +538,16 @@ fn scenes() -> Vec<Scene> {
             &[|w, _| (w - 116.0, 82.0)],
             None,
         ),
-        // A Space's Knowledge: pages shared with the team are tagged, and Dreaming's proposals
-        // for this Space sit above the list.
+        // Knowledge in a Space's files: pages shared with the team are tagged, Dreaming's
+        // pending proposals sit above the folders, and the header's More menu holds the
+        // Knowledge bundles and releases.
         Scene {
             tall: true,
-            ..click_scene("spaces_knowledge", setup_spaces_knowledge, |w, _| {
-                (w - 70.0, 23.0)
-            })
+            ..scene("spaces_knowledge", setup_spaces_knowledge, false)
         },
+        click_scene("spaces_more_menu", setup_spaces_knowledge, |w, _| {
+            (w - 40.0, 23.0)
+        }),
         scene("spaces_empty_folder", setup_spaces_empty_folder, false),
         scene("spaces_empty", setup_spaces_empty, false),
         steps_scene(
@@ -2373,37 +2375,56 @@ fn setup_spaces(state: &mut AppState) {
 }
 
 fn setup_spaces_knowledge(state: &mut AppState) {
-    use rushdino_desktop::models::spaces::{KnowledgePage, KnowledgePromotion, Load};
+    use rushdino_desktop::models::spaces::{KnowledgePage, KnowledgePromotion, Load, SpaceTree};
 
     setup_spaces(state);
-    let page = |path: &str, title: &str, kind: &str, revision: &str| -> KnowledgePage {
-        serde_json::from_value(json!({
-            "spaceId": "s1", "path": path, "title": title, "type": kind, "status": "active",
+    let tree: SpaceTree = serde_json::from_value(json!({
+        "entries": [
+            { "path": "design", "kind": "folder", "childCount": 2 },
+            { "path": "design/App.canvas", "kind": "canvas", "modifiedAt": "2026-12-06T08:40:00Z" },
+            { "path": "design/Onboarding.canvas", "kind": "canvas", "modifiedAt": "2026-12-05T16:00:00Z" },
+            { "path": "notes", "kind": "folder", "childCount": 1 },
+            { "path": "notes/Release plan.md", "kind": "doc", "size": 4200, "modifiedAt": "2026-12-04T10:00:00Z" },
+            { "path": "Deploy checklist.md", "kind": "doc", "size": 3100, "modifiedAt": "2026-12-06T09:30:00Z", "lastEditor": "Builder" },
+            { "path": "Writing style.md", "kind": "doc", "size": 1800, "modifiedAt": "2026-12-05T11:00:00Z" },
+            { "path": "Glossary.md", "kind": "doc", "size": 2600, "modifiedAt": "2026-11-20T10:00:00Z" },
+            { "path": "README.md", "kind": "doc", "size": 2100, "modifiedAt": "2026-12-02T10:00:00Z" }
+        ],
+        "truncated": false
+    }))
+    .expect("valid tree");
+    state
+        .spaces
+        .trees
+        .insert("s1".to_owned(), Load::Ready(tree));
+    let page = |path: &str, kind: &str, revision: &str, extra: serde_json::Value| {
+        let mut value = json!({
+            "spaceId": "s1", "path": path, "title": path, "type": kind, "status": "active",
             "revision": revision
-        }))
-        .expect("valid page")
+        });
+        value
+            .as_object_mut()
+            .expect("object")
+            .extend(extra.as_object().cloned().unwrap_or_default());
+        serde_json::from_value::<KnowledgePage>(value).expect("valid page")
     };
     state.spaces.knowledge.insert(
         "s1".to_owned(),
         Load::Ready(vec![
-            page("knowledge/deploy.md", "Deploy checklist", "procedure", "r2"),
-            page("knowledge/style.md", "Writing style", "policy", "r5"),
-            page("knowledge/glossary.md", "Glossary", "reference", "r1"),
-            page("knowledge-promotion-p2.md", "Promoted Memory", "note", "r9"),
+            page("Deploy checklist.md", "procedure", "r2", json!({})),
+            page("Writing style.md", "policy", "r5", json!({})),
+            page("Glossary.md", "reference", "r1", json!({ "stale": true })),
         ]),
     );
-    // Deploy is shared as shown; the team still reads an earlier Writing style.
+    // Deploy is shared as it stands; the team still reads an earlier Writing style.
     state.spaces.shared_knowledge = Load::Ready(vec![
-        page("knowledge/deploy.md", "Deploy checklist", "procedure", "r2"),
-        page("knowledge/style.md", "Writing style", "policy", "r4"),
+        page("Deploy checklist.md", "procedure", "r2", json!({})),
+        page("Writing style.md", "policy", "r4", json!({})),
     ]);
     let promotions: Vec<KnowledgePromotion> = serde_json::from_value(json!([
         { "id": "p1", "spaceId": "s1", "status": "pending",
           "text": "Release notes go in notes/, one file per version.",
           "evidence": [{ "content": "Put the v0.3 notes in notes/v0.3.md like last time.", "provenance": "user" }] },
-        { "id": "p2", "spaceId": "s1", "status": "applied",
-          "text": "Screenshots for reviews use the dark theme at 2x.",
-          "evidence": [{ "content": "Dark 2x screenshots please.", "provenance": "user" }] },
         { "id": "p3", "spaceId": "s1", "status": "rejected", "reason": "Wrong",
           "text": "Every page needs a summary.", "evidence": [] },
         { "id": "p4", "spaceId": "s2", "status": "pending",

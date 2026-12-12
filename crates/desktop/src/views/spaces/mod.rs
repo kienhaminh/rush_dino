@@ -2,10 +2,10 @@
 //! and active bots.
 
 mod folder_browser;
+mod knowledge;
 mod load;
 mod overview;
 mod policies;
-mod promotions;
 mod releases;
 mod server_folders;
 
@@ -27,8 +27,8 @@ use gpui_kit_assets::IconName as KitIcon;
 
 use crate::fonts::MONO_FONT_FAMILY;
 use crate::models::spaces::{
-    FileFilter, FolderSpace, Load, NewFileKind, ShareState, SpacePresence, SpaceResult, TreeError,
-    pending_promotions, presence_line, share_state, valid_entry_name,
+    FileFilter, FolderSpace, Load, NewFileKind, SpacePresence, SpaceResult, TreeError,
+    presence_line, valid_entry_name,
 };
 use crate::shell::page_sidebar::{
     collapsible_page, header_icon_button, notch_width_for, sidebar_header_with, sidebar_toggle,
@@ -53,6 +53,8 @@ struct NewEntryDraft {
     space_id: String,
     parent: String,
     is_file: bool,
+    /// A Knowledge page: the name typed is its title.
+    knowledge: bool,
     rename_from: Option<String>,
     input: Entity<InputState>,
     _subscription: Subscription,
@@ -61,13 +63,8 @@ struct NewEntryDraft {
 pub struct SpacesView {
     app_state: Entity<AppState>,
     filter: FileFilter,
-    knowledge_open: bool,
-    knowledge_authoring: bool,
-    release_history: bool,
-    knowledge_title: Entity<InputState>,
-    knowledge_path: Entity<InputState>,
-    /// Why the operator rejects or undoes one of Dreaming's proposals.
-    knowledge_reason: Entity<InputState>,
+    /// The open Space shows its Knowledge releases instead of its files.
+    releases_open: bool,
     library_search: Entity<InputState>,
     /// The directory currently shown, scoped to its Space.
     target_folder: Option<(String, String)>,
@@ -88,11 +85,6 @@ impl SpacesView {
     pub fn new(app_state: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let search =
             cx.new(|cx| InputState::new(window, cx).placeholder("Search spaces and files"));
-        let knowledge_title = cx.new(|cx| InputState::new(window, cx).placeholder("Page title"));
-        let knowledge_path =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Path, e.g. notes/lesson.md"));
-        let knowledge_reason =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Reason for rejecting or undoing"));
         let library_search = cx.new(|cx| InputState::new(window, cx).placeholder("Search Library"));
         let library_search_sub = cx.subscribe(&library_search, |_, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
@@ -114,12 +106,7 @@ impl SpacesView {
         Self {
             app_state,
             filter: FileFilter::All,
-            knowledge_open: false,
-            knowledge_authoring: false,
-            release_history: false,
-            knowledge_title,
-            knowledge_path,
-            knowledge_reason,
+            releases_open: false,
             library_search,
             target_folder: None,
             new_entry: None,
@@ -145,8 +132,7 @@ impl SpacesView {
         self.new_space_subscription = None;
         self.new_entry = None;
         self.filter = FileFilter::All;
-        self.knowledge_open = false;
-        self.knowledge_authoring = false;
+        self.releases_open = false;
         self.target_folder = None;
         self.reset_listing();
         self.app_state
@@ -159,8 +145,7 @@ impl SpacesView {
         self.new_space_subscription = None;
         self.new_entry = None;
         self.filter = FileFilter::All;
-        self.knowledge_open = false;
-        self.knowledge_authoring = false;
+        self.releases_open = false;
         self.target_folder = None;
         self.app_state.update(cx, |state, cx| {
             state.spaces.selected = None;
@@ -317,6 +302,21 @@ impl SpacesView {
     }
 
     fn start_new_entry(&mut self, is_file: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.begin_new_entry(is_file, false, window, cx);
+    }
+
+    /// A new Knowledge page: a Markdown file with OKF frontmatter, named by its title.
+    fn start_new_knowledge_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.begin_new_entry(true, true, window, cx);
+    }
+
+    fn begin_new_entry(
+        &mut self,
+        is_file: bool,
+        knowledge: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(space) = self.selected(cx) else {
             return;
         };
@@ -335,7 +335,9 @@ impl SpacesView {
         self.filter = FileFilter::All;
         self.reset_listing();
         let input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder(if is_file {
+            InputState::new(window, cx).placeholder(if knowledge {
+                "Page title"
+            } else if is_file {
                 "File name"
             } else {
                 "Folder name"
@@ -355,6 +357,7 @@ impl SpacesView {
             space_id: space.id,
             parent,
             is_file,
+            knowledge,
             rename_from: None,
             input,
             _subscription: sub,
@@ -388,6 +391,7 @@ impl SpacesView {
             space_id,
             parent,
             is_file,
+            knowledge: false,
             rename_from: Some(path),
             input,
             _subscription: sub,
@@ -402,6 +406,19 @@ impl SpacesView {
         let name = draft.input.read(cx).value().to_string();
         if name.is_empty() {
             cx.notify();
+            return;
+        }
+        if draft.knowledge {
+            // Knowledge lives in the Space on the server, never in a linked local folder.
+            let parent = if draft.parent == "@local" || draft.parent.starts_with("@local/") {
+                String::new()
+            } else {
+                draft.parent
+            };
+            let (title, path) = crate::models::spaces::knowledge_page_path(&parent, &name);
+            self.app_state.update(cx, |state, cx| {
+                state.create_knowledge(draft.space_id, path, title, cx)
+            });
             return;
         }
         if valid_entry_name(&name) {
@@ -727,6 +744,9 @@ impl SpacesView {
                         item("Markdown document", KitIcon::FileText, "")
                             .on_click(on(|this, _, cx| this.new_file(NewFileKind::Doc, cx))),
                     )
+                    .item(item("Knowledge page", KitIcon::BookOpen, "").on_click(on(
+                        |this, window, cx| this.start_new_knowledge_page(window, cx),
+                    )))
                     .separator()
                     .item(
                         item(import_label, KitIcon::Upload, "⌘O")
@@ -1153,350 +1173,6 @@ impl SpacesView {
         }
     }
 
-    fn render_knowledge(
-        &self,
-        space: &FolderSpace,
-        padding: gpui::Pixels,
-        rush: RushTheme,
-        cx: &Context<Self>,
-    ) -> AnyElement {
-        let pages = self
-            .app_state
-            .read(cx)
-            .spaces
-            .knowledge
-            .get(&space.id)
-            .cloned()
-            .unwrap_or_default();
-        let query = self.search.read(cx).value().to_lowercase();
-        let shared = self
-            .app_state
-            .read(cx)
-            .spaces
-            .shared_knowledge
-            .ready()
-            .cloned()
-            .unwrap_or_default();
-        let list = match pages {
-            Load::Ready(pages) => {
-                let rows: Vec<_> = pages
-                    .into_iter()
-                    .filter(|page| {
-                        query.is_empty()
-                            || format!(
-                                "{} {} {} {}",
-                                page.title,
-                                page.path,
-                                page.page_type.as_deref().unwrap_or_default(),
-                                page.snippet
-                            )
-                            .to_lowercase()
-                            .contains(&query)
-                    })
-                    .map(|page| {
-                        let share = share_state(&shared, &page);
-                        let id = space.id.clone();
-                        let path = page.path.clone();
-                        let revision = page.revision.clone();
-                        let working_id = id.clone();
-                        let working_path = path.clone();
-                        let share_id = id.clone();
-                        let share_path = path.clone();
-                        let share_revision = revision.clone();
-                        let app_state = self.app_state.clone();
-                        let policy_page = page
-                            .page_type
-                            .as_deref()
-                            .is_some_and(|kind| kind.eq_ignore_ascii_case("policy"))
-                            .then(|| page.clone());
-                        let policy_state = app_state.clone();
-                        h_flex()
-                            .id(SharedString::from(format!("knowledge-{}", page.path)))
-                            .px_3()
-                            .py_2()
-                            .gap_3()
-                            .items_center()
-                            .bg(rush.item)
-                            .cursor_pointer()
-                            .hover(|row| row.bg(rush.item_raised))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.app_state.update(cx, |state, cx| {
-                                    state.open_knowledge_revision(
-                                        id.clone(),
-                                        path.clone(),
-                                        revision.clone(),
-                                        cx,
-                                    )
-                                });
-                            }))
-                            .context_menu(move |menu, _, _| {
-                                let app_state = app_state.clone();
-                                let id = working_id.clone();
-                                let path = working_path.clone();
-                                let sharing_state = app_state.clone();
-                                let share_id = share_id.clone();
-                                let share_path = share_path.clone();
-                                let share_revision = share_revision.clone();
-                                let verify_state = app_state.clone();
-                                let verify_id = share_id.clone();
-                                let verify_path = share_path.clone();
-                                let verify_revision = share_revision.clone();
-                                let unshare_state = app_state.clone();
-                                let unshare_id = share_id.clone();
-                                let unshare_path = share_path.clone();
-                                let mut menu = menu;
-                                if let Some(page) = policy_page.clone() {
-                                    let state = policy_state.clone();
-                                    menu = menu.item(PopupMenuItem::new("Manage rule").on_click(
-                                        move |_, window, cx| {
-                                            policies::open(state.clone(), page.clone(), window, cx);
-                                        },
-                                    ));
-                                }
-                                menu = menu.item(PopupMenuItem::new("Open working file").on_click(
-                                    move |_, _, cx| {
-                                        app_state.update(cx, |state, cx| {
-                                            state.open_file_window(&id, &path, cx)
-                                        });
-                                    },
-                                ));
-                                // The team catalogue pins one revision: share this one, or
-                                // take the page out of it.
-                                let share_label = match share {
-                                    ShareState::NotShared => Some("Share with team"),
-                                    ShareState::SharedEarlier => Some("Share this version"),
-                                    ShareState::Shared => None,
-                                };
-                                if let Some(label) = share_label {
-                                    menu = menu.item(PopupMenuItem::new(label).on_click(
-                                        move |_, _, cx| {
-                                            sharing_state.update(cx, |state, cx| {
-                                                state.share_knowledge(
-                                                    share_id.clone(),
-                                                    share_path.clone(),
-                                                    share_revision.clone(),
-                                                    cx,
-                                                )
-                                            });
-                                        },
-                                    ));
-                                }
-                                if share != ShareState::NotShared {
-                                    menu = menu.item(PopupMenuItem::new("Stop sharing").on_click(
-                                        move |_, _, cx| {
-                                            unshare_state.update(cx, |state, cx| {
-                                                state.unshare_knowledge(
-                                                    unshare_id.clone(),
-                                                    unshare_path.clone(),
-                                                    cx,
-                                                )
-                                            });
-                                        },
-                                    ));
-                                }
-                                menu.item(PopupMenuItem::new("Verify revision").on_click(
-                                    move |_, _, cx| {
-                                        verify_state.update(cx, |state, cx| {
-                                            state.verify_knowledge(
-                                                verify_id.clone(),
-                                                verify_path.clone(),
-                                                verify_revision.clone(),
-                                                cx,
-                                            )
-                                        });
-                                    },
-                                ))
-                            })
-                            .child(file_icon(KitIcon::FileText, false, rush))
-                            .child(
-                                v_flex()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .child(
-                                        div()
-                                            .truncate()
-                                            .text_size(TYPE_BODY)
-                                            .text_color(rush.text)
-                                            .child(page.title),
-                                    )
-                                    .child(
-                                        div()
-                                            .truncate()
-                                            .text_size(TYPE_MICRO)
-                                            .text_color(rush.text_subtle)
-                                            .child(
-                                                [
-                                                    Some(page.path.as_str()),
-                                                    share.label(),
-                                                    page.page_type.as_deref(),
-                                                    page.status.as_deref(),
-                                                    page.reviewed_at.as_deref().map(|_| "Verified"),
-                                                    page.stale.then_some("Review overdue"),
-                                                    page.superseded_by
-                                                        .as_deref()
-                                                        .map(|_| "Superseded"),
-                                                ]
-                                                .into_iter()
-                                                .flatten()
-                                                .collect::<Vec<_>>()
-                                                .join(" · "),
-                                            ),
-                                    ),
-                            )
-                            .into_any_element()
-                    })
-                    .collect();
-                if rows.is_empty() {
-                    note("No matching Knowledge pages.", rush.text_subtle)
-                } else {
-                    v_flex().gap_px().children(rows).into_any_element()
-                }
-            }
-            Load::Failed(err) => note(&err, rush.danger),
-            _ => note("Reading Knowledge…", rush.text_subtle),
-        };
-        let space_id = space.id.clone();
-        let export_id = space.id.clone();
-        let history_id = space.id.clone();
-        let error = self.app_state.read(cx).spaces.action_error.clone();
-        let notice = self.app_state.read(cx).spaces.action_notice.clone();
-        v_flex()
-            .size_full()
-            .child(
-                h_flex()
-                    .px(padding)
-                    .pt(padding)
-                    .pb_4()
-                    .gap_3()
-                    .child(section_heading("Knowledge", rush))
-                    .child(Input::new(&self.search))
-                    .child(
-                        secondary_button("knowledge-import")
-                            .label("Import bundle")
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                let choice = cx.prompt_for_paths(PathPromptOptions {
-                                    files: true,
-                                    directories: false,
-                                    multiple: false,
-                                    prompt: Some("Import Knowledge bundle".into()),
-                                });
-                                let state = this.app_state.clone();
-                                cx.spawn_in(window, async move |_, cx| {
-                                    if let Ok(Ok(Some(paths))) = choice.await
-                                        && let Some(path) = paths.into_iter().next()
-                                    {
-                                        state.update(cx, |state, cx| {
-                                            state.import_knowledge_bundle(path, cx)
-                                        });
-                                    }
-                                })
-                                .detach();
-                            })),
-                    )
-                    .child(
-                        secondary_button("knowledge-export")
-                            .label("Export bundle")
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                let dir = dirs::document_dir().unwrap_or_else(std::env::temp_dir);
-                                let choice = cx.prompt_for_new_path(&dir, Some("Knowledge.zip"));
-                                let state = this.app_state.clone();
-                                let id = export_id.clone();
-                                cx.spawn_in(window, async move |_, cx| {
-                                    if let Ok(Ok(Some(path))) = choice.await {
-                                        state.update(cx, |state, cx| {
-                                            state.export_knowledge_bundle(id, path, cx)
-                                        });
-                                    }
-                                })
-                                .detach();
-                            })),
-                    )
-                    .child(
-                        secondary_button("knowledge-history")
-                            .label(if self.release_history {
-                                "Pages"
-                            } else {
-                                "Releases"
-                            })
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.release_history = !this.release_history;
-                                if this.release_history {
-                                    this.app_state.update(cx, |state, cx| {
-                                        state.load_releases(history_id.clone(), cx)
-                                    });
-                                }
-                                cx.notify();
-                            })),
-                    )
-                    .child(
-                        secondary_button("knowledge-new")
-                            .label("New page")
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.knowledge_authoring = !this.knowledge_authoring;
-                                cx.notify();
-                            })),
-                    ),
-            )
-            .when(self.knowledge_authoring, |page| {
-                page.child(
-                    v_flex()
-                        .px(padding)
-                        .pb_4()
-                        .gap_2()
-                        .child(Input::new(&self.knowledge_title))
-                        .child(Input::new(&self.knowledge_path))
-                        .child(
-                            secondary_button("knowledge-create")
-                                .label("Create page")
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    let title = this.knowledge_title.read(cx).value().to_string();
-                                    let path = this.knowledge_path.read(cx).value().to_string();
-                                    this.app_state.update(cx, |state, cx| {
-                                        state.create_knowledge(space_id.clone(), path, title, cx)
-                                    });
-                                })),
-                        ),
-                )
-            })
-            .when_some(error, |page, error| {
-                page.child(
-                    div()
-                        .px(padding)
-                        .pb_3()
-                        .text_color(rush.danger)
-                        .child(error),
-                )
-            })
-            .when_some(notice, |page, notice| {
-                page.child(
-                    div()
-                        .px(padding)
-                        .pb_3()
-                        .text_color(rush.text_subtle)
-                        .child(notice),
-                )
-            })
-            .child(
-                div()
-                    .id("knowledge-list")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .px(padding)
-                    .pb(padding)
-                    .child(if self.release_history {
-                        self.render_releases(&space.id, rush, cx)
-                    } else {
-                        v_flex()
-                            .gap_4()
-                            .children(promotions::render(self, &space.id, rush, cx))
-                            .child(list)
-                            .into_any_element()
-                    }),
-            )
-            .into_any_element()
-    }
-
     fn render_presence(
         &self,
         space: &FolderSpace,
@@ -1785,45 +1461,10 @@ impl Render for SpacesView {
                     .child(title),
             )
             .when_some(space.as_ref(), |row, space| {
-                let id = space.id.clone();
-                // Dreaming's proposals waiting for review show as a count on the button.
-                let pending = self
-                    .app_state
-                    .read(cx)
-                    .spaces
-                    .knowledge_promotions
-                    .ready()
-                    .map_or(0, |items| pending_promotions(items, &space.id));
-                let knowledge_label = if pending > 0 {
-                    format!("Knowledge · {pending}")
-                } else {
-                    "Knowledge".to_owned()
-                };
-                row.when(!self.knowledge_open, |row| {
+                row.when(!self.releases_open, |row| {
                     row.child(Input::new(&self.library_search))
                 })
-                .child(
-                    secondary_button("space-library-tab")
-                        .label("Library")
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.knowledge_open = false;
-                            cx.notify();
-                        })),
-                )
-                .child(
-                    secondary_button("space-knowledge-tab")
-                        .label(knowledge_label)
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.knowledge_open = true;
-                            this.release_history = false;
-                            this.app_state.update(cx, |state, cx| {
-                                state.load_space_knowledge(&id, cx);
-                                state.load_shared_knowledge(cx);
-                                state.load_knowledge_promotions(cx);
-                            });
-                            cx.notify();
-                        })),
-                )
+                .child(self.render_space_menu(space, cx))
             })
             .when(show_actions, |row| {
                 row.child(
@@ -1853,7 +1494,9 @@ impl Render for SpacesView {
                 )
             });
         let body = match space {
-            Some(space) if self.knowledge_open => self.render_knowledge(&space, padding, rush, cx),
+            Some(space) if self.releases_open => {
+                self.render_releases_page(&space, padding, rush, cx)
+            }
             Some(space) if !self.library_search.read(cx).value().trim().is_empty() => {
                 self.render_library_search(&space, padding, rush, cx)
             }

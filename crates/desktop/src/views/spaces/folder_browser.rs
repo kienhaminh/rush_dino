@@ -166,6 +166,11 @@ impl SpacesView {
                 .rsplit_once('.')
                 .is_some_and(|(_, extension)| extension.eq_ignore_ascii_case("txt"));
         let absolute = std::path::Path::new(&space.path).join(&entry.path);
+        let knowledge = if folder {
+            None
+        } else {
+            self.knowledge_file(space, entry, cx)
+        };
         let app_state = self.app_state.clone();
         let entity = cx.entity().downgrade();
         // On a server elsewhere the folder is not on this computer.
@@ -195,7 +200,10 @@ impl SpacesView {
             .context_menu(move |menu, _, _| {
                 let absolute = absolute.clone();
                 let (app_state, id, path) = (app_state.clone(), id.clone(), path.clone());
-                menu.when(can_copy_markdown && available && !mount_root, |menu| {
+                menu.when_some(knowledge.clone(), |menu, file| {
+                    super::knowledge::file_menu(menu, app_state.clone(), file)
+                })
+                .when(can_copy_markdown && available && !mount_root, |menu| {
                     let (state, id, path) = (app_state.clone(), id.clone(), path.clone());
                     menu.item(PopupMenuItem::new("Create Markdown copy").on_click(
                         move |_, _, cx| {
@@ -384,7 +392,7 @@ impl SpacesView {
         rush: RushTheme,
         cx: &Context<Self>,
     ) -> AnyElement {
-        let detail = if self.filter != FileFilter::All && file.parent() != parent {
+        let mut detail = if self.filter != FileFilter::All && file.parent() != parent {
             let folder = file
                 .parent()
                 .strip_prefix(parent)
@@ -394,6 +402,13 @@ impl SpacesView {
         } else {
             entry_detail(file)
         };
+        // A Knowledge page says whether the team reads it and whether it needs a look.
+        if let Some(knowledge) = self.knowledge_file(space, file, cx) {
+            for tag in knowledge.tags() {
+                detail.push_str(" · ");
+                detail.push_str(tag);
+            }
+        }
         let body = h_flex()
             .px_2()
             .h(px(ROW_HEIGHT))
@@ -484,6 +499,8 @@ impl SpacesView {
                     .child(section_heading(
                         if draft.rename_from.is_some() {
                             "Rename"
+                        } else if draft.knowledge {
+                            "New Knowledge page"
                         } else if draft.is_file {
                             "New file"
                         } else {
@@ -600,6 +617,7 @@ impl SpacesView {
         let tree = spaces.trees.get(&space.id);
         let missing = spaces.tree_folder_missing(&space.id);
         let action_error = spaces.action_error.clone();
+        let action_notice = spaces.action_notice.clone();
         let sending = spaces.sending > 0;
         let mount = tree
             .and_then(Load::ready)
@@ -705,6 +723,12 @@ impl SpacesView {
                 self.render_missing_folder(space, rush, cx)
             }
             _ => note("Reading the folder…", rush.text_subtle),
+        };
+        // Dreaming's proposals wait at the top of the Space, above its folders.
+        let proposals = if at_root && !missing {
+            self.render_proposals(space, rush, cx)
+        } else {
+            None
         };
         let id = space.id.clone();
         v_flex()
@@ -869,6 +893,16 @@ impl SpacesView {
                         .child(err),
                 )
             })
+            .when_some(action_notice, |page, notice| {
+                page.child(
+                    div()
+                        .px(padding)
+                        .pb_3()
+                        .text_size(TYPE_SECONDARY)
+                        .text_color(rush.text_subtle)
+                        .child(notice),
+                )
+            })
             .child(
                 div()
                     .id("spaces-body")
@@ -890,6 +924,7 @@ impl SpacesView {
                             .px(padding)
                             .pb(padding)
                             .gap_5()
+                            .when_some(proposals, |body, proposals| body.child(proposals))
                             .child(listing)
                             .when(show_results, |body| {
                                 body.child(
