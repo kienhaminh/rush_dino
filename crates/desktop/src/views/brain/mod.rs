@@ -1,9 +1,8 @@
 //! Brain page (docs/features/memory.md, "The desktop Brain screen"): a collapsible left column
-//! with the Memory, Knowledge, Skills and Learning tabs, the Scope filter and a search that
+//! with the Memory, Skills and Learning tabs, the Scope filter and a search that
 //! shows when wanted; the tab's list under a header row; and an inspector.
 //! Rules live in `crate::models::brain`; data lives on `AppState::brain` (see `load`).
 
-mod knowledge;
 mod learning;
 mod load;
 mod memory;
@@ -81,7 +80,6 @@ pub struct BrainView {
     agenda_scope: Entity<InputState>,
     agenda_query: Entity<InputState>,
     agenda_summary: Entity<InputState>,
-    knowledge_reason: Entity<InputState>,
     focus_handle: FocusHandle,
     tab: BrainTab,
     learning_section: LearningSection,
@@ -113,8 +111,6 @@ impl BrainView {
             cx.new(|cx| InputState::new(window, cx).placeholder("Focused web search query"));
         let agenda_summary =
             cx.new(|cx| InputState::new(window, cx).placeholder("Short gap description"));
-        let knowledge_reason =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Reason for rejecting or undoing"));
         let search_sub = cx.subscribe(&search, |this, input, event: &InputEvent, cx| match event {
             InputEvent::Change => {
                 this.query = input.read(cx).value().to_string();
@@ -154,7 +150,6 @@ impl BrainView {
             agenda_scope,
             agenda_query,
             agenda_summary,
-            knowledge_reason,
             focus_handle: cx.focus_handle(),
             tab: BrainTab::Memory,
             learning_section: LearningSection::default(),
@@ -191,12 +186,6 @@ impl BrainView {
             return;
         }
         self.tab = tab;
-        if tab == BrainTab::Knowledge {
-            self.app_state.update(cx, |state, cx| {
-                state.load_shared_knowledge(cx);
-                state.load_knowledge_promotions(cx);
-            });
-        }
         self.selected = None;
         self.history = false;
         self.agenda_form_open = false;
@@ -209,7 +198,7 @@ impl BrainView {
         cx.notify();
     }
 
-    /// Shows the search field and moves focus into it; Knowledge has nothing to search.
+    /// Shows the search field and moves focus into it.
     fn open_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.search_open = true;
         self.search.update(cx, |s, cx| s.focus(window, cx));
@@ -473,7 +462,6 @@ impl BrainView {
 fn search_label(tab: BrainTab) -> &'static str {
     match tab {
         BrainTab::Memory => "Search memories",
-        BrainTab::Knowledge => "Search knowledge",
         BrainTab::Skills => "Search skills",
         BrainTab::Learning => "Search learning",
     }
@@ -567,23 +555,6 @@ impl Render for BrainView {
 
         let content = match self.tab {
             BrainTab::Memory => memory::render(self, &data, &context, floating, rush, window, cx),
-            BrainTab::Knowledge => v_flex()
-                .size_full()
-                .child(self.header_row(
-                    "brain-knowledge-drag",
-                    Vec::new(),
-                    Vec::new(),
-                    self.collapsed_title(&context.names),
-                    rush,
-                    window,
-                ))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_h_0()
-                        .child(knowledge::render(self, rush, window, cx)),
-                )
-                .into_any_element(),
             BrainTab::Skills => skills::render(self, &data, &context, floating, rush, window, cx),
             BrainTab::Learning => {
                 learning::render(self, &data, &context, floating, rush, window, cx)

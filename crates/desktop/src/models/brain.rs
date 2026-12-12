@@ -393,13 +393,12 @@ impl BrainData {
 pub enum BrainTab {
     #[default]
     Memory,
-    Knowledge,
     Skills,
     Learning,
 }
 
 impl BrainTab {
-    pub const ALL: [Self; 4] = [Self::Memory, Self::Knowledge, Self::Skills, Self::Learning];
+    pub const ALL: [Self; 3] = [Self::Memory, Self::Skills, Self::Learning];
 
     /// The tabs in the sidebar: Learning shows Dreaming's own workings (judge scores, edit
     /// deltas, raw gap scopes), so it is a Developer mode tab.
@@ -407,14 +406,13 @@ impl BrainTab {
         if developer_mode {
             &Self::ALL
         } else {
-            &Self::ALL[..3]
+            &Self::ALL[..2]
         }
     }
 
     pub fn label(self) -> &'static str {
         match self {
             Self::Memory => "Memory",
-            Self::Knowledge => "Knowledge",
             Self::Skills => "Skills",
             Self::Learning => "Learning",
         }
@@ -429,7 +427,7 @@ pub enum LearningSection {
     Research,
 }
 
-/// The tab's count, once its data is loaded. Knowledge has no source yet.
+/// The tab's count, once its data is loaded.
 pub fn tab_count(data: &BrainData, tab: BrainTab) -> Option<usize> {
     match tab {
         BrainTab::Memory => {
@@ -442,7 +440,6 @@ pub fn tab_count(data: &BrainData, tab: BrainTab) -> Option<usize> {
                     .count(),
             )
         }
-        BrainTab::Knowledge => None,
         BrainTab::Skills => data.skills.ready().map(Vec::len),
         BrainTab::Learning => {
             let proposals = data.skill_proposals.ready();

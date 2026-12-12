@@ -18,7 +18,7 @@ impl SpacesView {
         let query = self.search.read(cx).value();
         let content = v_flex()
             .w_full().max_w(px(1000.0))
-            .px(padding).pt_4().pb(padding).gap_6()
+            .px(padding).pt_2().pb(padding).gap_6()
             .when_some(spaces.action_error.clone(), |body, err| body.child(note(&err, rush.danger)))
             .when_some(spaces.list_error.clone(), |body, err| body.child(
                 v_flex().items_start().gap_1()
@@ -36,11 +36,12 @@ impl SpacesView {
                     .child(crate::theme::page_title(div()).child("Create your first Space"))
                     .child(div().max_w(px(440.0)).text_size(TYPE_BODY).text_color(rush.text_muted)
                         .child("Create a Space for a project, a class, or anything you're working on. Your bots can read and write its files."))
-                    .child(primary_button("overview-first-folder")
-                        .icon(Icon::new(KitIcon::Plus).size(px(14.0))).label("New Space")
-                        .on_click(cx.listener(|this, _, window, cx| this.start_new_space(window, cx))))
-                    .child(secondary_button("overview-link-folder").label("Link existing folder")
-                        .on_click(cx.listener(|this, _, window, cx| this.add_space(window, cx)))),
+                    .child(h_flex().gap_2()
+                        .child(primary_button("overview-first-folder")
+                            .icon(Icon::new(KitIcon::Plus).size(px(14.0))).label("New Space")
+                            .on_click(cx.listener(|this, _, window, cx| this.start_new_space(window, cx))))
+                        .child(secondary_button("overview-link-folder").label("Link existing folder")
+                            .on_click(cx.listener(|this, _, window, cx| this.add_space(window, cx))))),
             ))
             .when_some(self.new_space.as_ref(), |body, input| body.child(
                 h_flex().gap_2().items_center()
@@ -60,15 +61,15 @@ impl SpacesView {
                 let empty = files.is_empty() && folders.is_empty();
                 let now = chrono::Utc::now();
                 body.when(!folders.is_empty(), |body| body.child(
-                    v_flex().gap_3()
-                        .child(section_heading(if searching { "Matching spaces" } else { "Your spaces" }, rush))
+                    v_flex().gap(px(SECTION_GAP))
+                        .child(crate::theme::section_label(if searching { "Matching spaces" } else { "Your spaces" }, &rush).px(px(2.0)))
                         .child(h_flex().gap_3().flex_wrap().children(folders.into_iter().map(|space|
                             self.overview_folder(space, spaces.trees.get(&space.id), rush, cx)))),
                 ))
                 .when(!files.is_empty(), |body| body.child(
-                    v_flex().gap_2()
-                        .child(section_heading(if searching { "Matching files" } else { "Recently modified" }, rush))
-                        .children(files.into_iter().map(|(s, f)| self.overview_file(s, f, now, rush, cx)))
+                    v_flex().gap(px(SECTION_GAP))
+                        .child(crate::theme::section_label(if searching { "Matching files" } else { "Recently changed" }, &rush).px(px(2.0)))
+                        .child(crate::theme::grouped_list(files.into_iter().map(|(s, f)| self.overview_file(s, f, now, rush, cx)), &rush))
                         .when(more, |list| list.child(
                             div().child(secondary_button("spaces-more-files").label("Show more files")
                                 .on_click(cx.listener(|this, _, _, cx| {
@@ -83,25 +84,12 @@ impl SpacesView {
                 )))
                 .when(partial, |body| body.child(note("Some space listings are incomplete or unavailable.", rush.text_subtle)))
             });
-        v_flex()
+        div()
+            .id("spaces-overview")
             .size_full()
-            .child(
-                div().flex_shrink_0().px(padding).pt(padding).child(
-                    div()
-                        .w_full()
-                        .max_w(px(220.0))
-                        .child(field_control(Input::new(&self.search)).cleanable(true)),
-                ),
-            )
-            .child(
-                div()
-                    .id("spaces-overview")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .track_scroll(&self.overview_scroll)
-                    .child(content),
-            )
+            .overflow_y_scroll()
+            .track_scroll(&self.overview_scroll)
+            .child(content)
             .into_any_element()
     }
 
@@ -184,6 +172,7 @@ impl SpacesView {
             .into_any_element()
     }
 
+    /// A recently changed file: one line with where it lives, who changed it and when.
     fn overview_file(
         &self,
         space: &FolderSpace,
@@ -198,15 +187,13 @@ impl SpacesView {
         } else {
             format!("{} / {}", space.name, display_local_path(file.parent()))
         };
-        let location = match file
+        let editor = file
             .last_editor
             .as_deref()
             .map(str::trim)
             .filter(|editor| !editor.is_empty())
-        {
-            Some(editor) => format!("{location} · {editor}"),
-            None => location,
-        };
+            .unwrap_or_default()
+            .to_owned();
         let modified = file
             .modified_at
             .as_deref()
@@ -220,13 +207,13 @@ impl SpacesView {
             .border_1()
             .border_color(gpui::transparent_black())
             .focus_visible(move |s| s.border_color(rush.accent))
-            .h(px(48.0))
-            .px_2()
+            .w_full()
+            .h(crate::theme::LIST_ROW_HEIGHT)
+            .px(px(14.0))
             .gap_3()
             .items_center()
-            .rounded(RADIUS_SM)
             .cursor_pointer()
-            .hover(|s| s.bg(rush.fill))
+            .hover(|s| s.bg(rush.item_raised))
             .on_click(cx.listener(move |this, _, _, cx| {
                 if path.starts_with("@local/") {
                     let available = this
@@ -248,23 +235,24 @@ impl SpacesView {
                 this.app_state
                     .update(cx, |state, cx| state.open_file_window(&space_id, &path, cx));
             }))
+            .child(file_icon(kind_icon(file.kind), false, rush))
             .child(
-                Icon::new(kind_icon(file.kind))
-                    .size(px(17.0))
-                    .text_color(rush.icon),
-            )
-            .child(
-                v_flex()
-                    .min_w_0()
+                h_flex()
                     .flex_1()
+                    .min_w_0()
+                    .gap_2()
+                    .items_center()
                     .child(
                         div()
+                            .min_w_0()
                             .truncate()
                             .text_size(TYPE_BODY)
+                            .text_color(rush.text)
                             .child(file.name().to_owned()),
                     )
                     .child(
                         div()
+                            .min_w_0()
                             .truncate()
                             .text_size(TYPE_MICRO)
                             .text_color(rush.text_subtle)
@@ -273,9 +261,21 @@ impl SpacesView {
             )
             .child(
                 div()
+                    .w(px(120.0))
                     .flex_shrink_0()
+                    .truncate()
                     .text_size(TYPE_MICRO)
-                    .text_color(rush.text_muted)
+                    .text_color(rush.text_subtle)
+                    .child(editor),
+            )
+            .child(
+                div()
+                    .w(px(64.0))
+                    .flex_shrink_0()
+                    .flex()
+                    .justify_end()
+                    .text_size(TYPE_MICRO)
+                    .text_color(rush.text_subtle)
                     .child(modified),
             )
             .into_any_element()

@@ -1,10 +1,10 @@
 //! Browse one physical directory at a time. All writes target the directory being shown.
 use super::*;
 use crate::models::spaces::{
-    FolderContents, FolderPreview, TreeEntry, entry_detail, entry_meta, file_name, folder_contents,
+    FolderContents, TreeEntry, ago, entry_detail, file_name, folder_contents, human_size,
     parent_path,
 };
-use crate::theme::ghost_button;
+use crate::theme::{LIST_ROW_HEIGHT, RADIUS_CONTROL_SM, ghost_button, grouped_list};
 use gpui::Div;
 
 pub(super) const FOLDER_PAGE: usize = 12;
@@ -25,7 +25,8 @@ impl SpacesView {
         cx.notify();
     }
 
-    fn location(
+    /// The header's trail: Spaces, the Space, then each folder down to the one shown.
+    pub(super) fn location(
         &self,
         space: &FolderSpace,
         parent: &str,
@@ -61,9 +62,10 @@ impl SpacesView {
         route.push(("", space.name.as_str()));
         route.reverse();
 
-        let mut trail = h_flex().min_w_0().flex_1().items_center().gap_1().child(
+        let mut trail = h_flex().min_w_0().flex_1().items_center().gap_0p5().child(
             ghost_button("spaces-back")
-                .label("All spaces")
+                .px(px(TRAIL_PAD_X))
+                .label("Spaces")
                 .on_click(cx.listener(|this, _, _, cx| this.show_overview(cx))),
         );
         for (index, &(path, name)) in route.iter().enumerate() {
@@ -78,11 +80,10 @@ impl SpacesView {
             );
             if index + 1 == route.len() {
                 trail = trail.child(
-                    div()
+                    crate::theme::toolbar_title(div())
                         .min_w_0()
+                        .px(px(TRAIL_PAD_X))
                         .truncate()
-                        .text_size(TYPE_SECONDARY)
-                        .font_weight(FontWeight::MEDIUM)
                         .text_color(rush.text)
                         .child(name.to_owned()),
                 );
@@ -111,6 +112,7 @@ impl SpacesView {
                 let (id, path) = (space.id.clone(), path.to_owned());
                 trail = trail.child(
                     ghost_button(("spaces-ancestor", index))
+                        .px(px(TRAIL_PAD_X))
                         .max_w(px(136.0))
                         .min_w_0()
                         .child(div().min_w_0().truncate().child(name.to_owned()))
@@ -166,6 +168,11 @@ impl SpacesView {
                 .rsplit_once('.')
                 .is_some_and(|(_, extension)| extension.eq_ignore_ascii_case("txt"));
         let absolute = std::path::Path::new(&space.path).join(&entry.path);
+        let knowledge = if folder {
+            None
+        } else {
+            self.knowledge_file(space, entry, cx)
+        };
         let app_state = self.app_state.clone();
         let entity = cx.entity().downgrade();
         // On a server elsewhere the folder is not on this computer.
@@ -195,7 +202,10 @@ impl SpacesView {
             .context_menu(move |menu, _, _| {
                 let absolute = absolute.clone();
                 let (app_state, id, path) = (app_state.clone(), id.clone(), path.clone());
-                menu.when(can_copy_markdown && available && !mount_root, |menu| {
+                menu.when_some(knowledge.clone(), |menu, file| {
+                    super::knowledge::file_menu(menu, app_state.clone(), file)
+                })
+                .when(can_copy_markdown && available && !mount_root, |menu| {
                     let (state, id, path) = (app_state.clone(), id.clone(), path.clone());
                     menu.item(PopupMenuItem::new("Create Markdown copy").on_click(
                         move |_, _, cx| {
@@ -300,162 +310,213 @@ impl SpacesView {
         );
     }
 
-    fn folder_tile(
+    /// One line per folder or file: icon, name and tags, then who changed it last (or the bot
+    /// at work in it now), its size or item count, and when it changed.
+    #[allow(clippy::too_many_arguments)]
+    fn entry_row(
         &self,
         space: &FolderSpace,
-        folder: &FolderPreview<'_>,
+        entry: &TreeEntry,
+        parent: &str,
+        working: Option<&SpacePresence>,
+        now: chrono::DateTime<chrono::Utc>,
+        columns: Columns,
         rush: RushTheme,
         cx: &Context<Self>,
     ) -> AnyElement {
-        let entry = folder.entry;
-        let body = v_flex()
-            .flex_1()
-            .flex_basis(px(205.0))
-            .min_w_0()
-            .max_w(px(305.0))
-            .p_3()
-            .gap_2()
-            .rounded(RADIUS_LG)
-            .bg(rush.item)
-            .child(
+        let folder = entry.is_folder();
+        let name = if entry.path == "@local" && entry.device_name.is_some() {
+            "Local files"
+        } else {
+            entry.name()
+        }
+        .to_owned();
+        // With a type filter, files from subfolders say which folder they are in.
+        let place =
+            (!folder && self.filter != FileFilter::All && entry.parent() != parent).then(|| {
+                let folder = entry
+                    .parent()
+                    .strip_prefix(parent)
+                    .unwrap_or(entry.parent())
+                    .trim_start_matches('/');
+                display_local_path(folder)
+            });
+        // A Knowledge page says whether the team reads it and whether it needs a look.
+        let tags: Vec<AnyElement> = self
+            .knowledge_file(space, entry, cx)
+            .map(|file| {
+                file.tags()
+                    .map(|(label, needs_look)| tag(label, needs_look, rush))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let size = if folder {
+            entry
+                .child_count
+                .map(|_| entry_detail(entry))
+                .unwrap_or_default()
+        } else {
+            match entry.size {
+                Some(size) if entry.kind != crate::models::spaces::FileKind::Canvas => {
+                    human_size(size)
+                }
+                _ => String::new(),
+            }
+        };
+        let when = entry
+            .modified_at
+            .as_deref()
+            .map(|t| ago(t, now))
+            .unwrap_or_default();
+        let who = match working {
+            Some(p) => Some(
                 h_flex()
                     .min_w_0()
-                    .gap_2()
+                    .gap_1p5()
                     .items_center()
                     .child(
-                        Icon::new(KitIcon::Folder)
-                            .size(px(18.0))
-                            .text_color(rush.icon),
+                        div()
+                            .flex_shrink_0()
+                            .size(px(6.0))
+                            .rounded(RADIUS_PILL)
+                            .bg(rush.accent),
                     )
                     .child(
                         div()
                             .min_w_0()
-                            .flex_1()
+                            .truncate()
+                            .text_color(rush.accent_text)
+                            .child(format!(
+                                "{} is {}",
+                                if p.bot_name.is_empty() {
+                                    &p.bot_id
+                                } else {
+                                    &p.bot_name
+                                },
+                                working_verb(entry.kind)
+                            )),
+                    )
+                    .into_any_element(),
+            ),
+            None if columns.who => Some(
+                div()
+                    .truncate()
+                    .text_color(rush.text_subtle)
+                    .child(entry.last_editor.clone().unwrap_or_default())
+                    .into_any_element(),
+            ),
+            None => None,
+        };
+        let body = h_flex()
+            .w_full()
+            .h(LIST_ROW_HEIGHT)
+            .px(px(ROW_PAD_X))
+            .gap_3()
+            .items_center()
+            .child(file_icon(
+                if folder {
+                    KitIcon::Folder
+                } else {
+                    kind_icon(entry.kind)
+                },
+                false,
+                rush,
+            ))
+            .child(
+                h_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .gap_2()
+                    .items_center()
+                    .child(
+                        div()
+                            .min_w_0()
                             .truncate()
                             .text_size(TYPE_BODY)
-                            .font_weight(FontWeight::MEDIUM)
-                            .child(
-                                if entry.path == "@local" && entry.device_name.is_some() {
-                                    "Local files"
-                                } else {
-                                    entry.name()
-                                }
-                                .to_owned(),
-                            ),
+                            .text_color(rush.text)
+                            .child(name),
                     )
-                    .when(entry.device_name.is_some(), |row| {
-                        row.child(
-                            div()
-                                .text_size(TYPE_MICRO)
-                                .text_color(rush.text_subtle)
-                                .child(entry.device_name.clone().unwrap_or_default()),
-                        )
-                    })
-                    .when(entry.child_count.is_some(), |row| {
+                    .when_some(place, |row, place| {
                         row.child(
                             div()
                                 .flex_shrink_0()
                                 .text_size(TYPE_MICRO)
-                                .text_color(rush.text_muted)
-                                .child(entry_detail(entry)),
+                                .text_color(rush.text_subtle)
+                                .child(place),
                         )
-                    }),
+                    })
+                    .when_some(entry.device_name.clone(), |row, device| {
+                        row.child(tag(device, false, rush))
+                    })
+                    .children(tags),
             )
-            .when(!folder.sample.is_empty(), |tile| {
-                tile.child(
+            .when_some(who, |row, who| {
+                row.child(
                     div()
-                        .truncate()
+                        .w(px(WHO_WIDTH))
+                        .flex_shrink_0()
+                        .min_w_0()
                         .text_size(TYPE_MICRO)
-                        .text_color(rush.text_muted)
-                        .child(folder.sample.join(" · ")),
+                        .child(who),
                 )
-            });
+            })
+            .when(columns.size, |row| {
+                row.child(column(size, SIZE_WIDTH, rush))
+            })
+            .child(column(when, WHEN_WIDTH, rush));
         self.entry_surface(body, space, entry, rush, cx)
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn browser_file(
-        &self,
-        space: &FolderSpace,
-        file: &TreeEntry,
-        parent: &str,
-        working: Option<&SpacePresence>,
-        now: chrono::DateTime<chrono::Utc>,
-        rush: RushTheme,
-        cx: &Context<Self>,
-    ) -> AnyElement {
-        let detail = if self.filter != FileFilter::All && file.parent() != parent {
-            let folder = file
-                .parent()
-                .strip_prefix(parent)
-                .unwrap_or(file.parent())
-                .trim_start_matches('/');
-            format!("{} · {}", entry_detail(file), display_local_path(folder))
-        } else {
-            entry_detail(file)
-        };
-        let body = h_flex()
-            .px_2()
-            .h(px(ROW_HEIGHT))
-            .items_center()
+    /// The inline editor for a new file, folder or Knowledge page, or a rename, atop the list.
+    fn draft_row(&self, draft: &NewEntryDraft, rush: RushTheme) -> AnyElement {
+        h_flex()
+            .w_full()
+            .h(LIST_ROW_HEIGHT)
+            .px(px(ROW_PAD_X))
             .gap_3()
-            .rounded(RADIUS_SM)
-            .child(file_icon(kind_icon(file.kind), false, rush))
-            .when(file.device_name.is_some(), |row| {
-                row.child(
-                    div()
-                        .text_size(TYPE_MICRO)
-                        .text_color(rush.text_subtle)
-                        .child(file.device_name.clone().unwrap_or_default()),
-                )
-            })
+            .items_center()
+            .child(file_icon(
+                if draft.knowledge {
+                    KitIcon::BookOpen
+                } else if draft.is_file {
+                    KitIcon::FileText
+                } else {
+                    KitIcon::Folder
+                },
+                false,
+                rush,
+            ))
             .child(
-                v_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .child(
-                        div()
-                            .truncate()
-                            .text_size(TYPE_BODY)
-                            .child(file.name().to_owned()),
-                    )
-                    .child(
-                        div()
-                            .truncate()
-                            .text_size(TYPE_MICRO)
-                            .text_color(rush.text_subtle)
-                            .child(detail),
-                    ),
+                div()
+                    .w(px(280.0))
+                    .child(field_control(Input::new(&draft.input))),
             )
+            .child(div().flex_1())
             .child(
-                match working {
-                    Some(p) => div().text_color(rush.accent_text).child(format!(
-                        "{} is {}",
-                        if p.bot_name.is_empty() {
-                            &p.bot_id
-                        } else {
-                            &p.bot_name
-                        },
-                        working_verb(file.kind)
-                    )),
-                    None => div()
-                        .text_color(rush.text_subtle)
-                        .child(entry_meta(file, now)),
-                }
-                .min_w_0()
-                .max_w(px(160.0))
-                .truncate()
-                .text_size(TYPE_MICRO),
-            );
-        self.entry_surface(body, space, file, rush, cx)
+                div()
+                    .text_size(TYPE_MICRO)
+                    .text_color(rush.text_subtle)
+                    .child(if draft.rename_from.is_some() {
+                        "Rename"
+                    } else if draft.knowledge {
+                        "New Knowledge page"
+                    } else if draft.is_file {
+                        "New file"
+                    } else {
+                        "New folder"
+                    }),
+            )
+            .into_any_element()
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn listing(
         &self,
         space: &FolderSpace,
         parent: &str,
         contents: &FolderContents<'_>,
         truncated: bool,
+        columns: Columns,
         rush: RushTheme,
         cx: &Context<Self>,
     ) -> AnyElement {
@@ -476,122 +537,120 @@ impl SpacesView {
                 .and_then(Load::ready)
                 .and_then(|tree| tree.entries.iter().find(|entry| entry.path == "@local"))
                 .is_some_and(|entry| entry.local_available && !entry.needs_relink);
-        let mut list = v_flex().w_full().min_w_0().gap_5();
-        if let Some(draft) = draft {
-            list = list.child(
-                v_flex()
-                    .gap_2()
-                    .child(section_heading(
-                        if draft.rename_from.is_some() {
-                            "Rename"
-                        } else if draft.is_file {
-                            "New file"
-                        } else {
-                            "New folder"
-                        },
-                        rush,
-                    ))
-                    .child(
-                        h_flex()
-                            .gap_2()
-                            .items_center()
-                            .child(file_icon(
-                                if draft.is_file {
-                                    KitIcon::FileText
-                                } else {
-                                    KitIcon::Folder
-                                },
-                                !draft.is_file,
-                                rush,
-                            ))
+        if empty && !truncated {
+            return v_flex()
+                .items_start()
+                .gap_2()
+                .px(px(ROW_PAD_X))
+                .py_5()
+                .rounded(RADIUS_LG)
+                .bg(rush.item)
+                .child(section_heading(
+                    if parent.is_empty() {
+                        "This Space is empty"
+                    } else {
+                        "This folder is empty"
+                    },
+                    rush,
+                ))
+                .when(parent.is_empty(), |view| {
+                    view.child(
+                        div()
+                            .text_size(TYPE_SECONDARY)
+                            .text_color(rush.text_muted)
                             .child(
-                                div()
-                                    .w(px(220.0))
-                                    .child(field_control(Input::new(&draft.input))),
+                                "Files you add and work your bots save here appear in this Space.",
                             ),
-                    ),
-            );
-        }
-        if !contents.folders.is_empty() {
-            list = list.child(
-                v_flex()
-                    .gap_2()
-                    .child(section_heading("Folders", rush))
-                    .child(
-                        h_flex().gap_2().flex_wrap().items_stretch().children(
-                            contents
-                                .folders
-                                .iter()
-                                .take(self.folder_limit)
-                                .map(|folder| self.folder_tile(space, folder, rush, cx)),
-                        ),
                     )
-                    .when(contents.folders.len() > self.folder_limit, |group| {
-                        group.child(
-                            div().child(
-                                ghost_button("more-folders")
-                                    .label("Show more folders")
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.folder_limit += FOLDER_PAGE;
-                                        cx.notify();
+                })
+                .when(!local_unavailable, |view| {
+                    view.child(
+                        h_flex()
+                            .pt_1()
+                            .gap_2()
+                            .child(
+                                secondary_button("spaces-empty-file")
+                                    .label("New file")
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.start_new_entry(true, window, cx)
                                     })),
+                            )
+                            .child(
+                                action_icon(
+                                    "spaces-empty-folder",
+                                    KitIcon::FolderPlus,
+                                    "New folder",
+                                )
+                                .on_click(cx.listener(
+                                    |this, _, window, cx| this.start_new_folder(window, cx),
+                                )),
                             ),
-                        )
-                    }),
-            );
+                    )
+                })
+                .into_any_element();
         }
-        if !contents.files.is_empty() {
-            list = list.child(
-                v_flex()
-                    .gap_1()
-                    .child(section_heading("Files", rush))
-                    .children(contents.files.iter().take(self.file_limit).map(|file| {
-                        let working = people.and_then(|people| {
-                            people
-                                .iter()
-                                .find(|p| p.path.as_deref() == Some(file.path.as_str()))
-                        });
-                        self.browser_file(space, file, parent, working, now, rush, cx)
-                    }))
-                    .when(contents.files.len() > self.file_limit, |group| {
-                        group.child(
-                            div().child(
-                                ghost_button("more-files")
-                                    .label("Show more files")
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.file_limit += FILE_PAGE;
-                                        cx.notify();
-                                    })),
-                            ),
-                        )
-                    }),
-            );
+        let mut rows: Vec<AnyElement> = Vec::new();
+        if let Some(draft) = draft {
+            rows.push(self.draft_row(draft, rush));
         }
-        list.when(empty && !truncated, |list| {
-            list.child(
-                v_flex()
-                    .items_start()
-                    .gap_2()
-                    .py_3()
-                    .child(section_heading(if parent.is_empty() { "This Space is empty" } else { "This folder is empty" }, rush))
-                    .when(parent.is_empty(), |view| view.child(
-                        div().text_size(TYPE_SECONDARY).text_color(rush.text_muted)
-                            .child("Files you add and work your bots save here appear in this Space."),
-                    ))
-                    .when(!local_unavailable, |view| view.child(h_flex().gap_2()
-                        .child(secondary_button("spaces-empty-file").label("New file")
-                            .on_click(cx.listener(|this, _, window, cx| this.start_new_entry(true, window, cx))))
-                        .child(action_icon("spaces-empty-folder", KitIcon::FolderPlus, "New folder")
-                            .on_click(cx.listener(|this, _, window, cx| this.start_new_folder(window, cx)))))),
-            )
-        })
-        .into_any_element()
+        rows.extend(
+            contents
+                .folders
+                .iter()
+                .take(self.folder_limit)
+                .map(|folder| {
+                    // A folder says when a bot is at work in a file somewhere inside it.
+                    let inside = format!("{}/", folder.entry.path);
+                    let working = people.and_then(|people| {
+                        people.iter().find(|p| {
+                            p.path
+                                .as_deref()
+                                .is_some_and(|path| path.starts_with(&inside))
+                        })
+                    });
+                    self.entry_row(space, folder.entry, parent, working, now, columns, rush, cx)
+                }),
+        );
+        if contents.folders.len() > self.folder_limit {
+            rows.push(more_row(
+                "more-folders",
+                "Show more folders",
+                cx.listener(|this, _, _, cx| {
+                    this.folder_limit += FOLDER_PAGE;
+                    cx.notify();
+                }),
+                rush,
+            ));
+        }
+        rows.extend(contents.files.iter().take(self.file_limit).map(|file| {
+            let working = people.and_then(|people| {
+                people
+                    .iter()
+                    .find(|p| p.path.as_deref() == Some(file.path.as_str()))
+            });
+            self.entry_row(space, file, parent, working, now, columns, rush, cx)
+        }));
+        if contents.files.len() > self.file_limit {
+            rows.push(more_row(
+                "more-files",
+                "Show more files",
+                cx.listener(|this, _, _, cx| {
+                    this.file_limit += FILE_PAGE;
+                    cx.notify();
+                }),
+                rush,
+            ));
+        }
+        grouped_list(rows, &rush).into_any_element()
     }
 
+    /// The open Space: Dreaming's proposals and the folder's files in the main column, and
+    /// what happens around them in the side panel (or under the files in a narrow window).
     pub(super) fn render_folder(
         &mut self,
         space: &FolderSpace,
         padding: gpui::Pixels,
+        layout: SpaceLayout,
         rush: RushTheme,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -600,27 +659,25 @@ impl SpacesView {
         let tree = spaces.trees.get(&space.id);
         let missing = spaces.tree_folder_missing(&space.id);
         let action_error = spaces.action_error.clone();
+        let action_notice = spaces.action_notice.clone();
         let sending = spaces.sending > 0;
         let mount = tree
             .and_then(Load::ready)
             .and_then(|tree| tree.entries.iter().find(|e| e.path == "@local"));
         let legacy = mount.is_some_and(|e| e.device_name.is_none());
         let mount_available = legacy || mount.is_some_and(|e| e.local_available && !e.needs_relink);
-        let mount_label = mount.map(|e| {
-            if e.needs_relink {
-                "Folder needs relinking".to_owned()
-            } else if !e.local_available {
-                format!(
-                    "{} is unavailable",
-                    e.device_name.as_deref().unwrap_or("Linked computer")
-                )
-            } else {
-                format!(
-                    "Linked to {}",
-                    e.device_name.as_deref().unwrap_or("this computer")
-                )
-            }
-        });
+        let unavailable_label = mount
+            .filter(|e| e.needs_relink || !e.local_available)
+            .map(|e| {
+                if e.needs_relink {
+                    "This folder needs relinking. Relink it from This computer.".to_owned()
+                } else {
+                    format!(
+                        "{} is unavailable.",
+                        e.device_name.as_deref().unwrap_or("The linked computer")
+                    )
+                }
+            });
         let mut parent = self.target(&space.id);
         if let Some(Load::Ready(tree)) = tree {
             // When a directory disappears between refreshes, return to its closest visible ancestor.
@@ -638,26 +695,9 @@ impl SpacesView {
             self.target_folder = Some((space.id.clone(), parent.clone()));
         }
         let at_root = parent.is_empty() || missing;
-        let show_results = at_root
-            && match spaces.results.get(&space.id) {
-                Some(Load::Ready(items)) => !items.is_empty(),
-                Some(Load::Failed(_)) => true,
-                _ => false,
-            };
-        let show_presence = at_root
-            && spaces
-                .presence
-                .get(&space.id)
-                .is_some_and(|p| !p.is_empty());
+        let in_local = parent == "@local" || parent.starts_with("@local/");
 
-        let mut header = h_flex()
-            .flex_shrink_0()
-            .items_center()
-            .gap_2()
-            .px(padding)
-            .pt(padding)
-            .pb_4()
-            .child(self.location(space, if missing { "" } else { &parent }, rush, cx));
+        let mut tools = h_flex().flex_shrink_0().items_center().gap_1();
         let listing = match tree {
             Some(Load::Ready(tree)) => {
                 let mut contents = folder_contents(&tree.entries, &parent, self.filter);
@@ -672,26 +712,33 @@ impl SpacesView {
                     || (!contents.folders.is_empty() && contents.counts.len() > 1)
                     || self.filter != FileFilter::All;
                 if can_filter {
-                    header = header.child(self.render_filter_menu(contents.counts.clone(), cx));
+                    tools = tools.child(self.render_filter_menu(contents.counts.clone(), cx));
                 }
-                let writable =
-                    !(parent == "@local" || parent.starts_with("@local/")) || mount_available;
-                header = header.when(writable, |header| {
-                    header.child(self.render_new_menu(space, cx)).child(
+                if !in_local || mount_available {
+                    tools = tools.child(self.render_new_menu(space, cx)).child(
                         primary_button("spaces-add-files")
+                            .ml_1()
                             .label(if parent.is_empty() {
                                 "Add files"
-                            } else if parent == "@local" || parent.starts_with("@local/") {
+                            } else if in_local {
                                 "Copy files here"
                             } else {
                                 "Add to server"
                             })
                             .on_click(cx.listener(|this, _, window, cx| this.upload(window, cx))),
-                    )
-                });
+                    );
+                }
                 v_flex()
                     .gap_2()
-                    .child(self.listing(space, &parent, &contents, tree.truncated, rush, cx))
+                    .child(self.listing(
+                        space,
+                        &parent,
+                        &contents,
+                        tree.truncated,
+                        layout.columns,
+                        rush,
+                        cx,
+                    ))
                     .when(tree.truncated, |list| {
                         list.child(note(
                             "Only part of this folder could be listed.",
@@ -706,217 +753,191 @@ impl SpacesView {
             }
             _ => note("Reading the folder…", rush.text_subtle),
         };
+        // Dreaming's proposals wait at the top of the Space, above its files.
+        let proposals = if at_root && !missing {
+            self.render_proposals(space, rush, cx)
+        } else {
+            None
+        };
+        let panel = self.panel_sections(space, rush, cx);
+        let (side, stacked) = if layout.docked && !panel.is_empty() {
+            (Some(self.render_panel(panel, rush)), Vec::new())
+        } else {
+            (None, panel)
+        };
         let id = space.id.clone();
-        v_flex()
-            .size_full()
-            .child(header)
-            .when(
-                !at_root
-                    && (parent == "@local" || parent.starts_with("@local/"))
-                    && !mount_available,
-                |page| {
-                    page.child(
-                        div()
-                            .px(padding)
-                            .pb_3()
-                            .text_size(TYPE_SECONDARY)
-                            .text_color(rush.text_subtle)
-                            .child(
-                                mount_label
-                                    .clone()
-                                    .unwrap_or_else(|| "Linked computer is unavailable".into()),
+        let files =
+            v_flex()
+                .gap(px(SECTION_GAP))
+                .child(
+                    h_flex()
+                        .min_h(px(28.0))
+                        .items_center()
+                        .gap_2()
+                        .child(div().flex_1().min_w_0().px(px(2.0)).child(
+                            crate::theme::section_label(
+                                if at_root { "Files" } else { "In this folder" },
+                                &rush,
                             ),
-                    )
-                },
-            )
-            .when(
-                at_root
-                    && !legacy
-                    && !missing
-                    && mount.is_none_or(|m| {
-                        m.local_owner
-                            || m.local_available
-                            || m.needs_relink
-                            || m.pending_check.is_none()
-                    }),
-                |page| {
-                    let id = space.id.clone();
-                    page.child(
-                        h_flex()
-                            .px(padding)
-                            .pb_3()
-                            .gap_2()
-                            .items_center()
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .text_size(TYPE_SECONDARY)
-                                    .text_color(rush.text_subtle)
-                                    .child(mount_label.clone().unwrap_or_else(|| {
-                                        "Link a folder to keep work files on this computer.".into()
-                                    })),
-                            )
-                            .when(mount.is_none_or(|m| m.needs_relink), |row| {
-                                row.child(
-                                    secondary_button("space-link-local")
-                                        .label(if mount.is_some() {
-                                            "Relink folder"
-                                        } else {
-                                            "Link on this computer"
-                                        })
-                                        .on_click(cx.listener(|this, _, window, cx| {
-                                            this.link_local(window, cx)
-                                        })),
-                                )
-                            })
-                            .when(
-                                mount.is_some_and(|m| m.local_owner || m.local_available),
-                                |row| {
-                                    row.child(
-                                        action_icon(
-                                            "space-refresh-local",
-                                            KitIcon::RefreshCw,
-                                            "Refresh files",
-                                        )
-                                        .on_click(
-                                            cx.listener({
-                                                let id = id.clone();
-                                                move |this, _, _, cx| {
-                                                    this.app_state.update(cx, |state, cx| {
-                                                        if let Some(api) = &state.api {
-                                                            api.refresh_local(&id);
-                                                        }
-                                                        state.load_space_tree(&id, cx)
-                                                    })
-                                                }
-                                            }),
-                                        ),
-                                    )
-                                    .child(
-                                        secondary_button("space-disconnect-local")
-                                            .label("Disconnect")
-                                            .on_click(cx.listener(move |this, _, window, cx| {
-                                                let answer = window.prompt(
-                                            gpui::PromptLevel::Warning,
-                                            "Disconnect this folder?",
-                                            Some("The folder and its files stay on the computer."),
-                                            &["Disconnect", "Cancel"],
-                                            cx,
-                                        );
-                                                let state = this.app_state.clone();
-                                                let id = id.clone();
-                                                cx.spawn(async move |_, cx| {
-                                                    if answer.await == Ok(0) {
-                                                        state.update(cx, |state, cx| {
-                                                            state.space_unlink_local(id, cx)
-                                                        });
-                                                    }
-                                                })
-                                                .detach();
-                                            })),
-                                    )
-                                },
-                            ),
-                    )
-                },
-            )
-            .when_some(
-                mount.and_then(|m| m.pending_check.clone()),
-                |page, check| {
-                    let id = space.id.clone();
-                    page.child(
-                        h_flex()
-                            .px(padding)
-                            .pb_3()
-                            .gap_2()
-                            .items_center()
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .truncate()
-                                    .text_size(TYPE_SECONDARY)
-                                    .text_color(rush.text_subtle)
-                                    .child(check.label()),
-                            )
-                            .child(ghost_button("cancel-space-check").label("Cancel").on_click(
-                                cx.listener(move |this, _, _, cx| {
-                                    this.app_state.update(cx, |state, cx| {
-                                        state.cancel_space_check(&id, check.id.clone(), cx)
-                                    });
-                                }),
-                            )),
-                    )
-                },
-            )
-            .when(sending && action_error.is_none(), |page| {
-                page.child(
-                    div()
-                        .px(padding)
-                        .pb_3()
-                        .text_size(TYPE_SECONDARY)
-                        .text_color(rush.text_subtle)
-                        .child("Sending files to the server…"),
+                        ))
+                        .child(tools),
                 )
-            })
-            .when_some(action_error, |page, err| {
-                page.child(
-                    div()
-                        .px(padding)
-                        .pb_3()
-                        .text_size(TYPE_SECONDARY)
-                        .text_color(rush.danger)
-                        .child(err),
-                )
+                .when(in_local && !mount_available && !at_root, |files| {
+                    files.child(note(
+                        &unavailable_label
+                            .clone()
+                            .unwrap_or_else(|| "The linked computer is unavailable.".into()),
+                        rush.text_subtle,
+                    ))
+                })
+                .child(listing);
+        let main = div()
+            .id("spaces-body")
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .overflow_y_scroll()
+            .track_scroll(&self.folder_scroll)
+            .when(matches!(tree, Some(Load::Ready(_))), |body| {
+                body.on_drop(cx.listener(move |this, paths: &ExternalPaths, window, cx| {
+                    if !(parent == "@local" || parent.starts_with("@local/")) || mount_available {
+                        this.import_drop(&id, &parent, paths, window, cx);
+                    }
+                }))
             })
             .child(
-                div()
-                    .id("spaces-body")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .track_scroll(&self.folder_scroll)
-                    .when(matches!(tree, Some(Load::Ready(_))), |body| {
-                        body.on_drop(cx.listener(move |this, paths: &ExternalPaths, window, cx| {
-                            if !(parent == "@local" || parent.starts_with("@local/"))
-                                || mount_available
-                            {
-                                this.import_drop(&id, &parent, paths, window, cx);
-                            }
-                        }))
+                v_flex()
+                    .px(padding)
+                    .pt_2()
+                    .pb(padding)
+                    .gap_6()
+                    .when(sending && action_error.is_none(), |body| {
+                        body.child(note("Sending files to the server…", rush.text_subtle))
                     })
-                    .child(
-                        v_flex()
-                            .px(padding)
-                            .pb(padding)
-                            .gap_5()
-                            .child(listing)
-                            .when(show_results, |body| {
-                                body.child(
-                                    v_flex()
-                                        .gap(px(SECTION_GAP))
-                                        .child(section_heading("Results", rush))
-                                        .child(self.render_results(space, rush, cx)),
-                                )
-                            })
-                            .when(at_root, |body| {
-                                body.child(
-                                    v_flex()
-                                        .gap(px(SECTION_GAP))
-                                        .child(section_heading("Handoffs", rush))
-                                        .child(self.render_handoffs(space, rush, cx)),
-                                )
-                            })
-                            .when(show_presence, |body| {
-                                body.child(
-                                    v_flex()
-                                        .gap(px(SECTION_GAP))
-                                        .child(section_heading("Working here", rush))
-                                        .child(self.render_presence(space, rush, cx)),
-                                )
-                            }),
-                    ),
-            )
+                    .when_some(action_error, |body, err| {
+                        body.child(note(&err, rush.danger))
+                    })
+                    .when_some(action_notice, |body, notice| {
+                        body.child(note(&notice, rush.text_subtle))
+                    })
+                    .when_some(proposals, |body, proposals| body.child(proposals))
+                    .child(files)
+                    .children(stacked),
+            );
+        h_flex()
+            .size_full()
+            .child(main)
+            .when_some(side, |row, side| row.child(side))
             .into_any_element()
     }
+}
+
+/// Side padding of the header trail's links. The header starts the trail this much early, so
+/// its first word lines up with other pages' titles.
+pub(super) const TRAIL_PAD_X: f32 = 6.0;
+/// Side inset of list rows, so icons, names and labels line up down the page.
+const ROW_PAD_X: f32 = 14.0;
+/// Trailing columns of a file row.
+const WHO_WIDTH: f32 = 132.0;
+const SIZE_WIDTH: f32 = 64.0;
+const WHEN_WIDTH: f32 = 64.0;
+/// The files column is wide enough for every trailing column from this width.
+const SIZE_COLUMN_MIN: f32 = 560.0;
+const WHO_COLUMN_MIN: f32 = 440.0;
+
+/// Which trailing columns a file row shows. A bot at work in a file always shows.
+#[derive(Clone, Copy)]
+pub(super) struct Columns {
+    who: bool,
+    size: bool,
+}
+
+/// How the open Space fits the window: the side panel docked or stacked under the files,
+/// and the file rows' trailing columns.
+#[derive(Clone, Copy)]
+pub(super) struct SpaceLayout {
+    pub docked: bool,
+    columns: Columns,
+}
+
+impl SpaceLayout {
+    /// `work` is the page's width beside the rail and sidebar.
+    pub(super) fn for_width(work: f32, padding: f32) -> Self {
+        let docked = work >= super::panel::PANEL_DOCK_MIN;
+        let files = work
+            - 2.0 * padding
+            - if docked {
+                super::panel::PANEL_WIDTH
+            } else {
+                0.0
+            };
+        Self {
+            docked,
+            columns: Columns {
+                who: files >= WHO_COLUMN_MIN,
+                size: files >= SIZE_COLUMN_MIN,
+            },
+        }
+    }
+}
+
+/// A short label beside a file name: shared with the team, a linked computer, or a page that
+/// needs a look (`needs_look`, in the attention color).
+fn tag(label: impl Into<SharedString>, needs_look: bool, rush: RushTheme) -> AnyElement {
+    div()
+        .flex_shrink_0()
+        .h(px(18.0))
+        .px(px(6.0))
+        .flex()
+        .items_center()
+        .rounded(RADIUS_CONTROL_SM)
+        .bg(if needs_look {
+            rush.attention_surface
+        } else {
+            rush.fill
+        })
+        .text_color(if needs_look {
+            rush.attention
+        } else {
+            rush.text_muted
+        })
+        .text_size(TYPE_MICRO)
+        .line_height(px(14.0))
+        .child(label.into())
+        .into_any_element()
+}
+
+/// A right-aligned trailing column of a file row.
+fn column(text: String, width: f32, rush: RushTheme) -> AnyElement {
+    div()
+        .w(px(width))
+        .flex_shrink_0()
+        .flex()
+        .justify_end()
+        .text_size(TYPE_MICRO)
+        .text_color(rush.text_subtle)
+        .child(div().truncate().child(text))
+        .into_any_element()
+}
+
+/// The last row of a long list, showing the next page.
+fn more_row(
+    id: &'static str,
+    label: &'static str,
+    on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
+    rush: RushTheme,
+) -> AnyElement {
+    h_flex()
+        .id(id)
+        .w_full()
+        .h(LIST_ROW_HEIGHT)
+        .px(px(ROW_PAD_X))
+        .items_center()
+        .cursor_pointer()
+        .hover(|s| s.bg(rush.item_raised))
+        .text_size(TYPE_SECONDARY)
+        .text_color(rush.text_muted)
+        .child(label)
+        .on_click(on_click)
+        .into_any_element()
 }

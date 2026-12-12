@@ -67,9 +67,32 @@ impl AppState {
                 let id = id.clone();
                 async move { api.space_tree(&id).await }
             },
-            move |state, result, _| {
+            move |state, result, cx| {
+                let signature = |state: &Self| {
+                    state
+                        .spaces
+                        .trees
+                        .get(&id)
+                        .and_then(Load::ready)
+                        .map(|tree| {
+                            crate::models::spaces::markdown_signature(tree)
+                                .into_iter()
+                                .map(|(path, at, size)| {
+                                    (path.to_owned(), at.map(str::to_owned), size)
+                                })
+                                .collect::<Vec<_>>()
+                        })
+                };
+                let before = signature(state);
                 if let Some(load) = state.spaces.trees.get_mut(&id) {
                     finish_tree_read(load, result);
+                }
+                // A Markdown file changed: the Library's Knowledge pages may have new revisions.
+                if before.is_some()
+                    && before != signature(state)
+                    && state.spaces.knowledge.contains_key(&id)
+                {
+                    state.load_space_knowledge(&id, cx);
                 }
             },
         );
@@ -177,90 +200,41 @@ impl AppState {
             self.spaces.action_error = None;
             self.spaces.action_notice = None;
             self.load_space_tree(id, cx);
-            self.load_space_handoffs(id, cx);
+            // The Library marks Knowledge pages, their sharing and Dreaming's proposals.
+            self.load_space_knowledge(id, cx);
+            self.load_shared_knowledge(cx);
+            self.load_knowledge_promotions(cx);
             self.refresh_space_activity(cx);
             cx.notify();
         }
     }
 
-    pub fn load_space_handoffs(&mut self, id: &str, cx: &mut Context<Self>) {
-        let Some(api) = self.api.clone() else { return };
-        let id = id.to_owned();
-        self.spaces.handoffs.insert(id.clone(), Load::Loading);
-        self.spawn_tokio(
-            cx,
-            {
-                let id = id.clone();
-                async move { api.space_handoffs(&id).await }
-            },
-            move |state, result, _| {
-                state.spaces.handoffs.insert(
-                    id,
-                    match result {
-                        Ok(items) => Load::Ready(items),
-                        Err(err) => Load::Failed(message(err)),
-                    },
-                );
-            },
-        );
-    }
-
-    pub fn open_handoff_history(&mut self, id: String, cx: &mut Context<Self>) {
-        let Some(api) = self.api.clone() else { return };
-        self.spawn_tokio(
-            cx,
-            async move { api.handoff_history(&id).await },
-            |state, result, cx| {
-                match result {
-                    Ok(value) => {
-                        let content = value
-                            .get("history")
-                            .and_then(|v| v.as_array())
-                            .map(|rows| {
-                                rows.iter()
-                                    .map(|row| {
-                                        format!(
-                                            "{} · {}\n{}",
-                                            row["author"].as_str().unwrap_or(""),
-                                            row["created_at"].as_str().unwrap_or(""),
-                                            row["content"].as_str().unwrap_or("")
-                                        )
-                                    })
-                                    .collect::<Vec<_>>()
-                                    .join("\n\n---\n\n")
-                            })
-                            .unwrap_or_default();
-                        crate::views::revision_view::open_text(
-                            "Handoff history".into(),
-                            content,
-                            cx,
-                        );
-                    }
-                    Err(err) => state.spaces.action_error = Some(message(err)),
-                }
-                cx.notify();
-            },
-        );
-    }
-
     pub fn load_space_knowledge(&mut self, id: &str, cx: &mut Context<Self>) {
         let Some(api) = self.api.clone() else { return };
         let id = id.to_owned();
-        self.spaces.knowledge.insert(id.clone(), Load::Loading);
+        // A reload keeps the Library's Knowledge menus until the new list arrives.
+        if !matches!(self.spaces.knowledge.get(&id), Some(Load::Ready(_))) {
+            self.spaces.knowledge.insert(id.clone(), Load::Loading);
+        }
         self.spawn_tokio(
             cx,
             {
                 let id = id.clone();
                 async move { api.space_knowledge(&id).await }
             },
-            move |state, result, _| {
-                state.spaces.knowledge.insert(
-                    id,
-                    match result {
-                        Ok(items) => Load::Ready(items),
-                        Err(err) => Load::Failed(message(err)),
-                    },
-                );
+            move |state, result, _| match result {
+                Ok(items) => {
+                    state.spaces.knowledge.insert(id, Load::Ready(items));
+                }
+                // A failed reread keeps the pages already known.
+                Err(err) => {
+                    if !matches!(state.spaces.knowledge.get(&id), Some(Load::Ready(_))) {
+                        state
+                            .spaces
+                            .knowledge
+                            .insert(id, Load::Failed(message(err)));
+                    }
+                }
             },
         );
     }
@@ -302,7 +276,10 @@ impl AppState {
 
     pub fn load_shared_knowledge(&mut self, cx: &mut Context<Self>) {
         let Some(api) = self.api.clone() else { return };
-        self.spaces.shared_knowledge = Load::Loading;
+        // A reload keeps the rows' Shared tags until the new list arrives.
+        if self.spaces.shared_knowledge.ready().is_none() {
+            self.spaces.shared_knowledge = Load::Loading;
+        }
         self.spawn_tokio(
             cx,
             async move { api.shared_knowledge().await },
@@ -403,7 +380,10 @@ impl AppState {
 
     pub fn load_knowledge_promotions(&mut self, cx: &mut Context<Self>) {
         let Some(api) = self.api.clone() else { return };
-        self.spaces.knowledge_promotions = Load::Loading;
+        // A reload keeps the proposals on screen until the new list arrives.
+        if self.spaces.knowledge_promotions.ready().is_none() {
+            self.spaces.knowledge_promotions = Load::Loading;
+        }
         self.spawn_tokio(
             cx,
             async move { api.knowledge_promotions().await },
@@ -430,14 +410,25 @@ impl AppState {
         }
         let Some(api) = self.api.clone() else { return };
         self.spaces.action_error = None;
+        // Promoting adds a page to the Space and undoing takes it away again.
+        let space = self.spaces.knowledge_promotions.ready().and_then(|items| {
+            items
+                .iter()
+                .find(|item| item.id == id)
+                .map(|item| item.space_id.clone())
+        });
         self.spawn_tokio(
             cx,
             async move { api.knowledge_promotion_action(&id, action, &reason).await },
-            |state, result, cx| {
+            move |state, result, cx| {
                 match result {
                     Ok(_) => {
                         state.load_knowledge_promotions(cx);
                         state.load_shared_knowledge(cx);
+                        if let Some(space) = &space {
+                            state.load_space_knowledge(space, cx);
+                            state.load_space_tree(space, cx);
+                        }
                     }
                     Err(err) => state.spaces.action_error = Some(message(err)),
                 }
