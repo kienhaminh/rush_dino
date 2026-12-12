@@ -291,7 +291,14 @@ pub(crate) fn render_subscriptions_card(
         .text_color(rush.text_subtle)
         .child(format!(
             "{} connected",
-            count_noun(subscriptions.len(), "plan", "plans")
+            count_noun(
+                subscriptions
+                    .iter()
+                    .filter(|s| s.status != "disconnected")
+                    .count(),
+                "plan",
+                "plans"
+            )
         ))
         .into_any_element();
 
@@ -302,6 +309,15 @@ pub(crate) fn render_subscriptions_card(
         .collect();
 
     settings_group(Some("Subscriptions"), Some(trailing), None, rows, rush)
+}
+
+pub(super) fn awaiting_usage(sub: &SubscriptionMetrics) -> bool {
+    sub.status == "unavailable"
+        && sub.observed_at.is_none()
+        && sub
+            .error
+            .as_deref()
+            .is_none_or(|error| error.trim().is_empty())
 }
 
 fn render_subscription_block(
@@ -324,10 +340,18 @@ fn render_subscription_block(
         Some(using_credits_pill(rush))
     } else if sub.status == "available" {
         None
+    } else if awaiting_usage(sub) {
+        Some(neutral_chip("Waiting for usage", false, rush))
+    } else if sub.status == "disconnected" {
+        Some(neutral_chip("Sign in required", false, rush))
     } else if sub.status == "stale" {
         Some(neutral_chip("Out of date", false, rush))
     } else {
-        Some(pill_badge("Unavailable", rush.danger, Some(rush.danger)))
+        Some(pill_badge(
+            "Usage unavailable",
+            rush.danger,
+            Some(rush.danger),
+        ))
     };
 
     let card = v_flex().w_full().py_3().gap_2().child(

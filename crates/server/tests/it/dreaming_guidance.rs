@@ -16,7 +16,10 @@ use rushdino_agent::observations::{
 use serde_json::{json, Value};
 
 use crate::support::{
-    dreaming::{is_stage, labeled_lines, noul, request_text, DreamEnv},
+    dreaming::{
+        is_stage, labeled_lines, noul, request_text, DreamEnv, EDITOR_MODEL, MAIN_MODEL,
+        WRITER_MODEL,
+    },
     server::{open_db, wait_until, write_artifact},
     text_of,
 };
@@ -345,17 +348,17 @@ async fn collective_guidance_waits_for_two_bots_then_reaches_main_and_peer() {
     env.api()
         .post(
             "/api/agents",
-            json!({"name":"main", "profileId":"recorded", "model":"team-main-model"}),
+            json!({"name":"main", "profileId":"recorded", "model":MAIN_MODEL}),
         )
         .await;
-    for name in ["writer", "editor"] {
+    for (name, model) in [("writer", WRITER_MODEL), ("editor", EDITOR_MODEL)] {
         env.api()
             .post(
                 "/api/agents",
                 json!({
                     "name":name, "description":"Reviews drafts", "systemPrompt":"Review drafts.",
                     "inboxEnabled":true, "greet":false, "create":true,
-                    "profileId":"recorded", "model":format!("team-{name}-model")
+                    "profileId":"recorded", "model":model
                 }),
             )
             .await;
@@ -437,7 +440,7 @@ async fn collective_guidance_waits_for_two_bots_then_reaches_main_and_peer() {
                 operations.push(json!({"op":"add", "kind":"guidance", "subject":"user", "attribute":"private report label",
                     "scope":"global", "polarity":"positive", "conditions":"when writing summaries", "target":"team",
                     "text":"When writing summaries, use Alice's private label.", "evidence":private, "near_miss":near_miss}));
-                if body["model"] == "team-editor-model" {
+                if body["model"] == EDITOR_MODEL {
                     operations.push(json!({"op":"add", "kind":"memory", "subject":"reports", "attribute":"label",
                         "scope":"global", "polarity":"positive", "conditions":"", "target":"team",
                         "text":"Reports use a label.", "evidence": private}));
@@ -491,7 +494,7 @@ async fn collective_guidance_waits_for_two_bots_then_reaches_main_and_peer() {
     }
     let requests = env.llm.requests.lock().unwrap().clone();
     for request in requests.iter().filter(|request| {
-        request["model"] == "team-main-model" && request_text(request).contains("[dreaming:")
+        request["model"] == MAIN_MODEL && request_text(request).contains("[dreaming:")
     }) {
         assert!(
             !request_text(request).contains("Editor-only detail: quarterly"),
@@ -509,7 +512,7 @@ async fn collective_guidance_waits_for_two_bots_then_reaches_main_and_peer() {
     assert!(
         synthesis
             .iter()
-            .all(|request| request["model"] == "team-main-model"),
+            .all(|request| request["model"] == MAIN_MODEL),
         "team synthesis used another bot's model: {synthesis:#?}"
     );
     let shared_examples: Vec<_> = requests
@@ -525,7 +528,7 @@ async fn collective_guidance_waits_for_two_bots_then_reaches_main_and_peer() {
         "team examples were not generated: {requests:#?}"
     );
     for request in shared_examples {
-        assert_eq!(request["model"], "team-main-model", "{request}");
+        assert_eq!(request["model"], MAIN_MODEL, "{request}");
         assert_eq!(text_of(&request["messages"][1]), RULE, "{request}");
         assert!(
             !request_text(request).contains("Summarize the second report"),
@@ -674,12 +677,12 @@ async fn one_peers_verified_lesson_enters_shared_context_on_the_same_dream() {
     const PRIVATE_DETAIL: &str = "Internal filename QF447.";
     let home = tempfile::tempdir().unwrap();
     let env = DreamEnv::start(home.path(), |_| {}).await;
-    for bot in ["editor", "writer"] {
+    for (bot, model) in [("editor", EDITOR_MODEL), ("writer", WRITER_MODEL)] {
         env.api()
             .post(
                 "/api/agents",
                 json!({"name":bot,"description":"Handles files",
-            "profileId":"recorded","model":bot,"create":true,"inboxEnabled":true,"greet":false}),
+            "profileId":"recorded","model":model,"create":true,"inboxEnabled":true,"greet":false}),
             )
             .await;
     }
@@ -799,8 +802,8 @@ async fn verify_legacy_case_routing(env: &DreamEnv, home: &std::path::Path, reco
     assert_eq!(
         results,
         vec![
-            ("editor".into(), "team-editor-model".into(), 2),
-            ("main".into(), "team-main-model".into(), 2),
+            ("editor".into(), EDITOR_MODEL.into(), 2),
+            ("main".into(), MAIN_MODEL.into(), 2),
         ]
     );
 }

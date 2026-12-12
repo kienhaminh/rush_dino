@@ -57,7 +57,7 @@ async fn codex_token(config: &ProviderConfig) -> (String, &str) {
 #[tokio::test]
 async fn resolve_profile_override_builds_run_specific_provider_and_model() {
     let credentials_path = temp_credentials_path();
-    let config = AppConfig {
+    let mut config = AppConfig {
         profiles: vec![profile("primary"), profile("secondary")],
         chat_model_choice: choice("secondary", "gpt-6.2-astra"),
         ..AppConfig::default()
@@ -86,6 +86,12 @@ async fn resolve_profile_override_builds_run_specific_provider_and_model() {
         overrides.provider.is_some(),
         "provider override should be built"
     );
+
+    config.chat_model_choice = choice("secondary", "gpt-6.1-terra");
+    let inherited = resolve_profile_override(&config, &credentials_path, "secondary", None, None)
+        .await
+        .unwrap();
+    assert_eq!(inherited.model.as_deref(), Some("gpt-6.3-astra"));
 
     let _ = fs::remove_file(credentials_path);
 }

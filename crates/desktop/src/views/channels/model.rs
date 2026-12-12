@@ -186,7 +186,7 @@ impl Channel {
     }
 
     /// "N new messages" while pending with held messages, else the lead's headline, else the
-    /// platform.
+    /// platform name if the avatar has no platform badge.
     pub fn list_meta(&self) -> ListMeta {
         if self.state == ChannelState::Pending && self.held_count > 0 {
             let n = self.held_count;
@@ -197,7 +197,7 @@ impl Channel {
         }
         let headline = self.headline.trim();
         ListMeta {
-            text: if headline.is_empty() {
+            text: if headline.is_empty() && self.platform != "telegram" {
                 platform_label(&self.platform).to_owned()
             } else {
                 headline.to_owned()
@@ -211,18 +211,6 @@ impl Channel {
             "group" => KindMark::Group,
             "topic" => KindMark::Topic,
             _ => KindMark::Initial(initial(&self.display_title())),
-        }
-    }
-
-    /// The line under the chosen chat's title: the platform, then the kind unless the title
-    /// already is the kind.
-    pub fn header_meta(&self) -> String {
-        let platform = platform_label(&self.platform);
-        let kind = kind_label(&self.kind);
-        if self.display_title() == kind {
-            platform.to_owned()
-        } else {
-            format!("{platform} · {kind}")
         }
     }
 }

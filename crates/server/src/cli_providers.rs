@@ -17,7 +17,8 @@ use rushdino_common::{
 };
 use rushdino_providers::{
     catalog::{
-        context_window_for_model, get_static_models, DEFAULT_ANTHROPIC_MODEL, DEFAULT_MAIN_MODEL,
+        context_window_for_model, get_static_models, is_choosable, DEFAULT_ANTHROPIC_MODEL,
+        DEFAULT_MAIN_MODEL,
     },
     subscription_quota::{QuotaCredits, QuotaWindow, SubscriptionQuotaSnapshot},
     types::{CliBackendKind, ModelInfo, ProviderConfig},
@@ -428,6 +429,9 @@ pub(crate) fn parse_codex_model_list(result: &Value) -> Vec<CliModelEntry> {
                 .map(str::trim)
                 .filter(|id| !id.is_empty())?
                 .to_owned();
+            if !is_choosable(&Provider::OpenAI, &id) {
+                return None;
+            }
             let label = m
                 .get("displayName")
                 .or_else(|| m.get("display_name"))
@@ -1570,7 +1574,8 @@ fn cli_profile_models_for_status(
             name: entry.label.clone(),
             description: None,
             context_window: context_window_for_model(&entry.id),
-            is_reasoning: None,
+            is_reasoning: (cli_id == "codex" && is_choosable(&Provider::OpenAI, &entry.id))
+                .then_some(true),
             openrouter: None,
             is_free: None,
             released_at: None,
@@ -1657,6 +1662,7 @@ fn resolve_from_status(
         }
         None => config
             .chat_model_for(profile_id)
+            .filter(|id| cli_id != "codex" || catalog.iter().any(|m| m.id == *id))
             .map(str::to_owned)
             .or_else(|| default_model_for_cli(cli_id, &catalog))
             .ok_or_else(|| {

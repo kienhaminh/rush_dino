@@ -151,6 +151,7 @@ impl SettingsView {
         let session_id = session.session_id.clone();
         let expected_session = session_id.clone();
         let profile_id = session.profile_id.clone();
+        let profile = profile_id.clone();
         session.busy = true;
         session.error = None;
         self.spawn_api(
@@ -179,10 +180,41 @@ impl SettingsView {
                 match result {
                     Ok(_) => {
                         view.app_state.update(cx, |state, cx| {
+                            state.refresh_health(cx);
                             state.force_refresh_setup_catalog(cx);
                             state.refresh_usage(cx);
                         });
                         view.reload_all(cx);
+                        // A new token has no quota sample until the server's next minute tick.
+
+                        cx.spawn(async move |this, cx| {
+                            for _ in 0..8 {
+                                cx.background_executor()
+                                    .timer(std::time::Duration::from_secs(10))
+                                    .await;
+                                let pending = this.update(cx, |view, cx| {
+                                    let state = view.app_state.read(cx);
+                                    if state.connection_generation != generation
+                                        || state.active_section
+                                            != crate::state::NavSection::Settings
+                                        || state.active_settings_section
+                                            != crate::state::SettingsSectionKind::Providers
+                                        || !state.subscriptions.iter().any(|sub| {
+                                            sub.profile_id == profile
+                                                && super::usage::awaiting_usage(sub)
+                                        })
+                                    {
+                                        return false;
+                                    }
+                                    view.app_state.update(cx, |s, cx| s.refresh_usage(cx));
+                                    true
+                                });
+                                if !matches!(pending, Ok(true)) {
+                                    break;
+                                }
+                            }
+                        })
+                        .detach();
                     }
                     Err(_) => {
                         session.error =
@@ -241,7 +273,18 @@ pub(crate) fn render_subscription_connections(
             if session.error.is_some() {
                 "Sign-in did not finish."
             } else {
-                "Subscription connected to this server."
+                match view
+                    .app_state
+                    .read(cx)
+                    .health
+                    .as_ref()
+                    .and_then(|health| health.chat_ready)
+                {
+                    Some(false) => {
+                        "Signed in. The server could not start chat. Check the provider in General."
+                    }
+                    _ => "Signed in on this server.",
+                }
             }
         } else if session.label == "ChatGPT" {
             "Finish in your browser, then copy the full address from the redirected page and paste it here."

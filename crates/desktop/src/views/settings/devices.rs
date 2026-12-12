@@ -27,8 +27,8 @@ use crate::theme::{
 
 use super::SettingsView;
 use super::components::{
-    DotTone, GROUP_GAP, ROW_MIN_HEIGHT, inline_feedback, page_header, settings_group, settings_row,
-    soft_button, status_line,
+    GROUP_GAP, ROW_MIN_HEIGHT, inline_feedback, page_header, settings_group, settings_row,
+    soft_button,
 };
 
 pub const DEVICES_REFRESH: Duration = Duration::from_secs(5);
@@ -76,7 +76,8 @@ pub struct DevicesState {
     pub list: Option<Result<Vec<DeviceEntry>, String>>,
     pub requests: Vec<PairRequestEntry>,
     pub blocked: Vec<BlockedAddress>,
-    pub loading: bool,
+    loading: bool,
+    list_revision: u64,
     pub busy: bool,
     pub feedback: Option<(String, bool)>,
     pub new_code: Option<NewConnectCode>,
@@ -98,8 +99,9 @@ pub fn parse_devices(value: &Value) -> Result<Vec<DeviceEntry>, String> {
         .cloned()
         .and_then(|list| serde_json::from_value(list).ok())
         .ok_or_else(|| "The server sent an unexpected device list.".to_owned())?;
-    // This desktop first, revoked ones last, otherwise the server's order (oldest first).
-    devices.sort_by_key(|d| (!d.current, d.revoked_at.is_some()));
+    // The server retains revoked keys to prevent re-registration.
+    devices.retain(|device| device.revoked_at.is_none());
+    devices.sort_by_key(|device| !device.current);
     Ok(devices)
 }
 
@@ -119,11 +121,8 @@ pub fn parse_pair_requests(value: &Value) -> Vec<PairRequestEntry> {
         .unwrap_or_default()
 }
 
-/// "Last used 5 min ago", "Not used yet" or "Revoked".
+/// "Last used 5 min ago" or "Not used yet".
 pub fn device_detail(device: &DeviceEntry, now_secs: i64) -> String {
-    if device.revoked_at.is_some() {
-        return "Revoked".to_owned();
-    }
     let Some(seen) = device.last_seen_at else {
         return "Not used yet".to_owned();
     };
@@ -150,6 +149,8 @@ impl SettingsView {
             return;
         }
         self.devices.loading = true;
+        let revision = self.devices.list_revision;
+        let generation = self.last_connection_generation;
         self.spawn_api(
             cx,
             async move {
@@ -158,7 +159,12 @@ impl SettingsView {
                     api.get_json("/api/pair/requests")
                 )
             },
-            |view, (devices, requests), _| {
+            move |view, (devices, requests), _| {
+                if generation != view.last_connection_generation
+                    || revision != view.devices.list_revision
+                {
+                    return;
+                }
                 view.devices.loading = false;
                 view.devices.blocked = devices.as_ref().map(parse_blocked).unwrap_or_default();
                 view.devices.list = Some(
@@ -214,13 +220,28 @@ impl SettingsView {
         }
         self.devices.busy = true;
         self.devices.feedback = None;
+        let generation = self.last_connection_generation;
         self.spawn_api(
             cx,
             async move { api.send_json::<Value>(method, &path, Some(&body)).await },
             move |view, result, cx| {
+                if generation != view.last_connection_generation {
+                    return;
+                }
                 view.devices.busy = false;
                 view.devices.feedback = Some(match result {
-                    Ok(_) => (done.to_owned(), false),
+                    Ok(response) => {
+                        // A poll started before the change must not restore the old list.
+                        view.devices.list_revision = view.devices.list_revision.wrapping_add(1);
+                        view.devices.loading = false;
+                        if let Ok(device) = serde_json::from_value::<DeviceEntry>(response)
+                            && device.revoked_at.is_some()
+                            && let Some(Ok(list)) = &mut view.devices.list
+                        {
+                            list.retain(|entry| entry.id != device.id);
+                        }
+                        (done.to_owned(), false)
+                    }
                     Err(err) => (err.message, true),
                 });
                 view.hide_note_later(|v| Some(&mut v.devices.feedback), cx);
@@ -529,7 +550,6 @@ fn render_device_row(
     // The name alone on the first line; "This device" leads the quieter line under it.
     let label = device.name.clone();
     let mut trailing: Vec<AnyElement> = Vec::new();
-    let revoked = device.revoked_at.is_some();
     let confirming = view.devices.confirm_revoke.as_deref() == Some(device.id.as_str());
     if confirming {
         let id = device.id.clone();
@@ -549,7 +569,7 @@ fn render_device_row(
                 .on_click(cx.listener(move |this, _, _, cx| this.revoke_device(id.clone(), cx)))
                 .into_any_element(),
         );
-    } else if !revoked {
+    } else {
         let (id, name) = (device.id.clone(), device.name.clone());
         trailing.push(
             action_icon(("device-rename", idx), KitIcon::Pencil, "Rename device")
@@ -572,8 +592,6 @@ fn render_device_row(
             );
         }
     }
-    // A revoked device says so with a status line, like other states in Settings.
-    let status = revoked.then(|| status_line(DotTone::Idle, "Revoked", None, false, rush));
     let detail = if confirming {
         Some("Revoke? This computer can't reach the server until it connects again.".to_owned())
     } else {
@@ -592,7 +610,7 @@ fn render_device_row(
             device_detail(device, now)
         ))
     };
-    settings_row(label, status, detail, trailing, rush).into_any_element()
+    settings_row(label, None, detail, trailing, rush).into_any_element()
 }
 
 fn render_blocked(blocked: &[BlockedAddress], rush: &RushTheme) -> AnyElement {
@@ -717,15 +735,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parses_devices_with_this_desktop_first_and_revoked_last() {
+    fn lists_current_desktop_first_and_omits_revoked_keys() {
         let value = json!({ "devices": [
-            { "id": "dev_a", "name": "Old Mac", "publicKey": "k1", "createdAt": 1, "lastSeenAt": null, "revokedAt": 5, "current": false },
+            { "id": "dev_a", "name": "Laptop", "publicKey": "k1", "createdAt": 1, "lastSeenAt": null, "revokedAt": 5, "current": false },
             { "id": "dev_b", "name": "Studio", "publicKey": "k2", "createdAt": 2, "lastSeenAt": 90, "revokedAt": null, "current": false },
             { "id": "dev_c", "name": "Laptop", "publicKey": "k3", "createdAt": 3, "lastSeenAt": 100, "revokedAt": null, "current": true }
         ]});
         let devices = parse_devices(&value).unwrap();
         let ids: Vec<&str> = devices.iter().map(|d| d.id.as_str()).collect();
-        assert_eq!(ids, ["dev_c", "dev_b", "dev_a"]);
+        assert_eq!(ids, ["dev_c", "dev_b"]);
         assert!(parse_devices(&json!({})).is_err());
         assert!(parse_blocked(&value).is_empty());
         let blocked = json!({ "devices": [], "blockedAddresses": [
@@ -749,36 +767,35 @@ mod tests {
 
     #[test]
     fn says_when_a_device_was_last_used() {
-        let device = |last_seen_at, revoked_at| DeviceEntry {
+        let device = |last_seen_at| DeviceEntry {
             id: "dev_a".to_owned(),
             name: "Mac".to_owned(),
             created_at: 0,
             last_seen_at,
-            revoked_at,
+            revoked_at: None,
             current: false,
         };
         let now = 1_000_000;
-        assert_eq!(device_detail(&device(None, None), now), "Not used yet");
+        assert_eq!(device_detail(&device(None), now), "Not used yet");
         assert_eq!(
-            device_detail(&device(Some(now - 30), None), now),
+            device_detail(&device(Some(now - 30)), now),
             "Last used just now"
         );
         assert_eq!(
-            device_detail(&device(Some(now - 600), None), now),
+            device_detail(&device(Some(now - 600)), now),
             "Last used 10 min ago"
         );
         assert_eq!(
-            device_detail(&device(Some(now - 7_200), None), now),
+            device_detail(&device(Some(now - 7_200)), now),
             "Last used 2 h ago"
         );
         assert_eq!(
-            device_detail(&device(Some(now - 90_000), None), now),
+            device_detail(&device(Some(now - 90_000)), now),
             "Last used yesterday"
         );
         assert_eq!(
-            device_detail(&device(Some(now - 400_000), None), now),
+            device_detail(&device(Some(now - 400_000)), now),
             "Last used 4 days ago"
         );
-        assert_eq!(device_detail(&device(Some(now), Some(now)), now), "Revoked");
     }
 }

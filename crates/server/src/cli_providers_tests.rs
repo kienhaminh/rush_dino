@@ -72,8 +72,8 @@ fn dreaming_uses_the_available_codex_default_and_rejects_unavailable_accounts() 
     status.auth_state = CliAuthState::Ready;
     status.auth_method = Some("oauth".into());
     status.models = parse_codex_model_list(&json!({"data": [
-        {"id":"other", "isDefault":false},
-        {"id":"default", "isDefault":true}
+        {"id":"gpt-6.2-astra", "isDefault":false},
+        {"id":"gpt-6.2-sol", "isDefault":true}
     ]}));
     let choose = |status: &CliProviderStatus, preferred| {
         resolve_available_from_status(&config, &probe, status, "codex", "cli:codex", preferred)
@@ -84,16 +84,36 @@ fn dreaming_uses_the_available_codex_default_and_rejects_unavailable_accounts() 
         ProviderConfig::CliHeadless { model, .. } => model,
         _ => panic!("expected CLI provider"),
     };
-    assert_eq!(model(choose(&status, Some("other")).unwrap()), "other");
-    assert_eq!(model(choose(&status, Some("removed")).unwrap()), "default");
+    assert_eq!(
+        model(choose(&status, Some("gpt-6.2-astra")).unwrap()),
+        "gpt-6.2-astra"
+    );
+    assert_eq!(
+        model(choose(&status, Some("removed")).unwrap()),
+        "gpt-6.2-sol"
+    );
     status.models = parse_codex_model_list(&json!({"data": [
-        {"id":"other", "isDefault":true},
+        {"id":"gpt-6.2-astra", "isDefault":true},
         {"id":"gpt-6.3-astra", "isDefault":false}
     ]}));
     assert_eq!(model(choose(&status, None).unwrap()), "gpt-6.3-astra");
-    assert_eq!(model(choose(&status, Some("other")).unwrap()), "other");
+    assert_eq!(
+        model(choose(&status, Some("gpt-6.2-astra")).unwrap()),
+        "gpt-6.2-astra"
+    );
+    let stale = AppConfig {
+        chat_model_choice: Some(rushdino_common::config::ChatModelChoice {
+            profile_id: "cli:codex".into(),
+            model: "gpt-6-luna".into(),
+        }),
+        ..AppConfig::default()
+    };
+    let select =
+        |requested| resolve_from_status(&stale, &probe, &status, "codex", "cli:codex", requested);
+    assert_eq!(model(select(None).unwrap()), "gpt-6.3-astra");
+    assert!(select(Some("gpt-6-luna")).is_err());
     status.auth_state = CliAuthState::NeedsLogin;
-    assert!(choose(&status, Some("other")).is_err());
+    assert!(choose(&status, Some("gpt-6.2-astra")).is_err());
     status.auth_state = CliAuthState::Ready;
     status.models.clear();
     assert!(choose(&status, None).is_err());
@@ -140,7 +160,8 @@ fn parses_codex_model_list_and_rate_limits() {
     let models_json = json!({
         "data": [
             { "id": "gpt-6.2-sol", "model": "gpt-6.2-sol", "displayName": "GPT 6.2 Sol", "hidden": false },
-            { "id": "internal-hidden", "hidden": true }
+            { "id": "gpt-6.1-terra", "hidden": false },
+            { "id": "gpt-6.3-astra", "hidden": true }
         ]
     });
     let models = parse_codex_model_list(&models_json);

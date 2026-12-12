@@ -628,6 +628,38 @@ async fn pair_dm(api: &Signed, tg: &MockTelegramState, bot: &str, update: i64, c
     assert_eq!(paired["allowedChatId"], chat, "{paired}");
 }
 
+#[tokio::test]
+async fn enabling_imported_telegram_keeps_the_chat_and_update_cursor() {
+    let home = tempfile::tempdir().unwrap();
+    let (api, state, tg, _server, _llm, _tg_server) = start_env(home.path()).await;
+    let path = "/api/agents/main/telegram";
+    pair_dm(&api, &tg, "main", 10, 777).await;
+    sqlx::query(
+        "UPDATE bot_telegram_connections SET enabled = 0, state = 'disconnected',
+         last_update_id = 50 WHERE agent_id = 'main'",
+    )
+    .execute(state.pool().as_ref())
+    .await
+    .unwrap();
+    let (_, before) = api.call(Method::GET, path, None).await;
+    assert_eq!(before["connected"], false);
+    assert_eq!(before["tokenConfigured"], true);
+
+    let (code, after) = api.call(Method::PUT, path, Some(json!({}))).await;
+    assert_eq!(code, StatusCode::OK);
+    assert_eq!(after["connected"], true);
+    assert_eq!(after["allowedChatId"], 777);
+    assert!(after["pairingCode"].is_null());
+    let cursor: i64 = sqlx::query_scalar(
+        "SELECT last_update_id FROM bot_telegram_connections WHERE agent_id = 'main'",
+    )
+    .fetch_one(state.pool().as_ref())
+    .await
+    .unwrap();
+    assert_eq!(cursor, 50);
+    exchange(&tg, 51, 777, "hello from telegram", "Hello back from Dino").await;
+}
+
 async fn exchange(tg: &MockTelegramState, update: i64, chat: i64, text: &str, expected: &str) {
     let start = tg.sent_messages.lock().unwrap().len();
     push_dm(tg, update, chat, text);

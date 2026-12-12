@@ -59,9 +59,11 @@ fn reasoning_efforts_are_model_specific() {
         ThinkingLevel::Xhigh,
         ThinkingLevel::Max,
     ];
-    assert_eq!(reasoning_efforts(&Provider::OpenAI, "gpt-6.3-astra"), all);
-    assert_eq!(reasoning_efforts(&Provider::OpenAI, "gpt-6.2-sol"), all);
-    assert_eq!(reasoning_efforts(&Provider::OpenAI, "gpt-6.2-astra"), all);
+    for model in get_static_models(Provider::OpenAI) {
+        assert_eq!(reasoning_efforts(&Provider::OpenAI, &model.id), all);
+        assert!(is_choosable(&Provider::OpenAI, &model.id));
+        assert_eq!(turn_output_tokens(&model.id), LARGE_TURN_OUTPUT_TOKENS);
+    }
     assert_eq!(
         reasoning_efforts(&Provider::Anthropic, "claude-opus-5-5"),
         all
@@ -82,11 +84,22 @@ fn openai_and_anthropic_catalogs_are_curated() {
     };
     assert_eq!(
         ids(Provider::OpenAI),
-        ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.2-astra"]
+        ["gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.2-sol"]
     );
     assert_eq!(ids(Provider::Anthropic), ["claude-opus-5-5"]);
     assert!(is_choosable(&Provider::OpenAI, "gpt-6.2-astra"));
-    assert!(!is_choosable(&Provider::OpenAI, "gpt-6.1-sol"));
+    for retired in [
+        "gpt-6.1-terra",
+        "gpt-6.1-sol",
+        "gpt-6-astra",
+        "gpt-6-sol",
+        "gpt-6-luna",
+        "gpt-5.6-luna",
+    ] {
+        assert!(!is_choosable(&Provider::OpenAI, retired));
+        assert!(reasoning_efforts(&Provider::OpenAI, retired).is_empty());
+        assert_eq!(turn_output_tokens(retired), DEFAULT_TURN_OUTPUT_TOKENS);
+    }
     assert!(!is_choosable(&Provider::Anthropic, "claude-sonnet-5-5"));
     assert!(is_choosable(&Provider::OpenRouter, "openrouter/auto"));
     assert!(is_choosable(&Provider::OpenCode, "unlisted-live-model"));

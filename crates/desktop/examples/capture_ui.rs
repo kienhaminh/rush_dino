@@ -556,6 +556,14 @@ fn scenes() -> Vec<Scene> {
             setup_telegram_disconnected,
             TELEGRAM_CONNECT,
         ),
+        Scene {
+            small: true,
+            ..click_scene(
+                "telegram_dialog_enable",
+                setup_telegram_disabled,
+                TELEGRAM_CONNECT,
+            )
+        },
         click_scene(
             "telegram_dialog_pairing",
             setup_telegram_pairing,
@@ -2595,6 +2603,21 @@ fn setup_telegram_disconnected(_: &mut AppState) {
     telegram_snapshot::set(Some(json!({
         "botId": "main", "connected": false, "state": "disconnected",
         "paired": false, "tokenConfigured": false,
+    })));
+}
+
+fn setup_telegram_disabled(state: &mut AppState) {
+    state.telegram_status.insert(
+        "main".to_owned(),
+        BotTelegramStatus {
+            state: "disconnected".to_owned(),
+            bot_username: Some("rushdino_dino_bot".to_owned()),
+        },
+    );
+    telegram_snapshot::set(Some(json!({
+        "botId": "main", "connected": false, "state": "disconnected",
+        "botUsername": "rushdino_dino_bot", "paired": true,
+        "allowedUsername": "operator", "tokenConfigured": true,
     })));
 }
 

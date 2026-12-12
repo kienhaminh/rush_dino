@@ -1,7 +1,10 @@
 use crate::types::ModelInfo;
 use rushdino_common::config::Provider;
 
-use super::{anthropic::anthropic_models, openai::openai_models};
+use super::{
+    anthropic::anthropic_models,
+    openai::{listed, openai_models},
+};
 
 type ContextWindowResolver = dyn Fn(&str) -> Option<u32> + Send + Sync;
 
@@ -66,7 +69,7 @@ pub const LARGE_TURN_OUTPUT_TOKENS: u32 = 32_000;
 /// unknown model (a gateway's, a local server's) may refuse a larger cap.
 pub fn turn_output_tokens(model: &str) -> u32 {
     let model = model.trim();
-    if super::is_adaptive_anthropic_model(model) || openai_models().iter().any(|m| m.id == model) {
+    if super::is_adaptive_anthropic_model(model) || listed(model) {
         LARGE_TURN_OUTPUT_TOKENS
     } else {
         DEFAULT_TURN_OUTPUT_TOKENS
@@ -85,6 +88,9 @@ pub fn get_static_models(kind: Provider) -> Vec<ModelInfo> {
 /// Whether `model` may be chosen for `kind`: OpenAI and Anthropic run only their curated
 /// catalog; other providers list models live, so their own catalogs decide.
 pub fn is_choosable(kind: &Provider, model: &str) -> bool {
+    if *kind == Provider::OpenAI {
+        return listed(model.trim());
+    }
     !kind.signs_in_only()
         || get_static_models(kind.clone())
             .iter()
@@ -95,10 +101,15 @@ pub fn is_choosable(kind: &Provider, model: &str) -> bool {
 /// A reasoning flag alone does not establish configurable effort support.
 pub fn reasoning_efforts(kind: &Provider, model: &str) -> Vec<crate::types::ThinkingLevel> {
     use crate::types::ThinkingLevel::{High, Low, Max, Medium, Xhigh};
-    match (kind, model) {
-        (Provider::OpenAI, super::DEFAULT_MAIN_MODEL | "gpt-6.2-sol" | "gpt-6.2-astra")
-        | (Provider::Anthropic, "claude-opus-5-5")
-        | (Provider::Antigravity, _) => vec![Low, Medium, High, Xhigh, Max],
-        _ => vec![],
+    let supported = match kind {
+        Provider::OpenAI => listed(model),
+        Provider::Anthropic => model == "claude-opus-5-5",
+        Provider::Antigravity => true,
+        _ => false,
+    };
+    if supported {
+        vec![Low, Medium, High, Xhigh, Max]
+    } else {
+        vec![]
     }
 }

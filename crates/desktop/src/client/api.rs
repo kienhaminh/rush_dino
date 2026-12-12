@@ -712,13 +712,16 @@ impl ApiClient {
         self.get(&Self::telegram_path(agent_id, "")).await
     }
 
-    /// `PUT /api/agents/:id/telegram` with the BotFather token in the body (never the URL).
+    /// `PUT /api/agents/:id/telegram` with a new token or an empty body object to reuse the server’s token.
     pub async fn connect_agent_telegram<T: serde::de::DeserializeOwned>(
         &self,
         agent_id: &str,
-        bot_token: &str,
+        bot_token: Option<&str>,
     ) -> Result<T, ApiError> {
-        let body = serde_json::json!({ "botToken": bot_token });
+        let body = match bot_token {
+            Some(token) => serde_json::json!({ "botToken": token }),
+            None => serde_json::json!({}),
+        };
         self.send_json(Method::PUT, &Self::telegram_path(agent_id, ""), Some(&body))
             .await
     }

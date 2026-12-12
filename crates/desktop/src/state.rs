@@ -252,6 +252,7 @@ pub struct AppState {
     /// presence (`views::spaces` loads it).
     pub spaces: crate::models::spaces::SpacesData,
     pub subscriptions: Vec<SubscriptionMetrics>,
+    usage_request: u64,
     pub capabilities: Option<SystemCapabilitiesResponse>,
 
     pub messages: Arc<Vec<ChatMessage>>,
@@ -669,6 +670,7 @@ impl AppState {
             agents: Vec::new(),
             spaces: Default::default(),
             subscriptions: Vec::new(),
+            usage_request: 0,
             capabilities: None,
             messages: Arc::new(Vec::new()),
             has_older_messages: false,
@@ -1426,7 +1428,10 @@ impl AppState {
                 self.refresh_spaces(cx);
             }
             NavSection::Settings => {
-                self.refresh_usage(cx);
+                // Providers refreshes usage on entry, after local CLI discovery.
+                if self.active_settings_section != SettingsSectionKind::Providers {
+                    self.refresh_usage(cx);
+                }
                 self.refresh_setup_catalog(cx);
             }
             NavSection::Brain | NavSection::Channels => {}
@@ -2005,15 +2010,23 @@ impl AppState {
         let Some(api) = self.api.clone() else {
             return;
         };
+        self.usage_request = self.usage_request.wrapping_add(1);
+        let request = self.usage_request;
+        let generation = self.connection_generation;
         self.spawn_tokio(
             cx,
             async move { api.get_provider_usage().await },
-            |state, result, _| match result {
-                Ok(usage) => state.subscriptions = usage,
-                Err(err) => {
-                    eprintln!("warning: failed to refresh subscription usage: {err}");
-                    if err.status_code != Some(404) && state.last_error.is_none() {
-                        state.last_error = Some(err.message);
+            move |state, result, _| {
+                if generation != state.connection_generation || request != state.usage_request {
+                    return;
+                }
+                match result {
+                    Ok(usage) => state.subscriptions = usage,
+                    Err(err) => {
+                        eprintln!("warning: failed to refresh subscription usage: {err}");
+                        if err.status_code != Some(404) && state.last_error.is_none() {
+                            state.last_error = Some(err.message);
+                        }
                     }
                 }
             },

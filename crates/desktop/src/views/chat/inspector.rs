@@ -101,8 +101,7 @@ pub fn render_inspector(
     } else {
         Some("Loading work…".to_owned())
     };
-    // The row says what it is and opens the dialog, so it carries no hover tooltip.
-    let telegram_line = telegram_summary(app_state.telegram_status.get(&active_bot_id), &bot_name);
+    let telegram_line = telegram_summary(app_state.telegram_status.get(&active_bot_id));
 
     let needs_provider = view.app_state().read(cx).needs_model_provider();
     let setup_rows = setup_rows(
@@ -244,42 +243,24 @@ pub fn render_inspector(
                                         cx,
                                     );
                                 }))
+                                .tooltip(|window, cx| {
+                                    gpui_component::tooltip::Tooltip::new("Telegram")
+                                        .build(window, cx)
+                                })
                                 .child(
-                                    // 28px `fill` icon tile (mock `.ci`).
-                                    div()
-                                        .size(px(28.0))
-                                        .flex_shrink_0()
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .rounded(RADIUS_MD)
-                                        .bg(rush.fill)
-                                        .child(
-                                            Icon::new(KitIcon::Send)
-                                                .size(px(16.0))
-                                                .text_color(rush.icon),
-                                        ),
+                                    crate::brand_logos::render_provider_logo("telegram", 26.0, cx)
+                                        .unwrap_or_else(|| {
+                                            div().child("Telegram").into_any_element()
+                                        }),
                                 )
                                 .child(
-                                    v_flex()
+                                    div()
                                         .flex_1()
                                         .min_w_0()
-                                        .child(
-                                            div()
-                                                .text_size(TYPE_SECONDARY)
-                                                .line_height(px(18.0))
-                                                .text_color(rush.text)
-                                                .truncate()
-                                                .child("Telegram"),
-                                        )
-                                        .child(
-                                            div()
-                                                .text_size(TYPE_MICRO)
-                                                .line_height(px(16.0))
-                                                .text_color(rush.text_subtle)
-                                                .truncate()
-                                                .child(telegram_line),
-                                        ),
+                                        .text_size(TYPE_SECONDARY)
+                                        .text_color(rush.text)
+                                        .truncate()
+                                        .child(telegram_line),
                                 )
                                 .child(
                                     Icon::new(KitIcon::ChevronRight)

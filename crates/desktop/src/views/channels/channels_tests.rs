@@ -58,9 +58,9 @@ fn a_channel_reads_the_server_shape_with_or_without_the_review_fields() {
 }
 
 // Failure cases: a pending chat hides how many messages wait, an active chat shows a stale
-// count instead of its headline, or a blank headline leaves the line empty.
+// count instead of its headline, or a blank headline repeats the platform badge.
 #[test]
-fn the_list_line_counts_waiting_messages_then_shows_the_headline_then_the_platform() {
+fn the_list_line_shows_waiting_messages_or_headline_without_repeating_the_badge() {
     let pending = group();
     let meta = pending.list_meta();
     assert_eq!((meta.text.as_str(), meta.waiting), ("3 new messages", true));
@@ -85,7 +85,9 @@ fn the_list_line_counts_waiting_messages_then_shows_the_headline_then_the_platfo
     assert!(!active.list_meta().waiting, "only a pending chat waits");
 
     active.headline = "   ".into();
-    assert_eq!(active.list_meta().text, "Telegram");
+    assert!(active.list_meta().text.is_empty());
+    active.platform = "other".into();
+    assert_eq!(active.list_meta().text, "other");
 }
 
 #[test]
@@ -532,19 +534,6 @@ fn a_row_names_only_an_unusual_state() {
     assert!(!ChannelState::Active.named_on_row());
     assert!(ChannelState::Paused.named_on_row());
     assert!(ChannelState::Blocked.named_on_row());
-}
-
-#[test]
-fn the_header_names_the_platform_and_the_kind_once() {
-    let mut c = group();
-    c.title = "Acme VIP".into();
-    assert_eq!(c.header_meta(), "Telegram · Group");
-    c.title = String::new();
-    assert_eq!(
-        c.header_meta(),
-        "Telegram",
-        "an untitled group is already called Group"
-    );
 }
 
 // Failure cases: different things merge into one stack (another bot, another sentence, a

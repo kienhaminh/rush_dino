@@ -124,7 +124,7 @@ fn endpoint(profile: &ProviderProfile) -> Result<String> {
         return Ok(url.into());
     }
     match profile.provider_kind {
-        Provider::OpenAI => Ok("https://api.openai.com/v1/models".into()),
+        Provider::OpenAI => Ok(rushdino_providers::CHATGPT_MODELS_URL.into()),
         Provider::Anthropic => Ok("https://api.anthropic.com/v1/models".into()),
         _ => Err(AppError::Provider(
             "Unsupported subscription provider".into(),
@@ -146,7 +146,11 @@ async fn fetch_models(
     let mut cursor: Option<String> = None;
     let mut total_bytes = 0;
     for page in 0..MAX_PAGES {
-        let mut request = client.get(endpoint).bearer_auth(token);
+        let mut request = if profile.provider_kind == Provider::OpenAI && !profile.is_test_mock() {
+            rushdino_providers::chatgpt_models_request(&client, token)?
+        } else {
+            client.get(endpoint).bearer_auth(token)
+        };
         if profile.provider_kind == Provider::Anthropic {
             request = request
                 .header("anthropic-version", "2023-06-01")
@@ -234,6 +238,9 @@ async fn fetch_models(
                             .and_then(|v| v.as_str())
                             .map(str::trim)
                             .filter(|v| !v.is_empty())
+                            .filter(|id| {
+                                rushdino_providers::catalog::is_choosable(&Provider::OpenAI, id)
+                            })
                         {
                             let preferred = model
                                 .get("is_default")
@@ -243,6 +250,14 @@ async fn fetch_models(
                             visible.push((preferred, id));
                         }
                     }
+                }
+                if visible.is_empty() {
+                    let listed = models.iter().filter(|m| m["visibility"] == "list").count();
+                    tracing::warn!(
+                        returned = models.len(),
+                        listed,
+                        "ChatGPT catalog has no selectable RushDino model"
+                    );
                 }
                 visible.sort_by_key(|(preferred, _)| !preferred);
                 for (_, id) in visible {

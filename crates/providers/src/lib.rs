@@ -15,6 +15,7 @@ use types::{ChatChunk, ChatRequest, ChatResponse, ProviderConfig};
 
 pub use anthropic::AnthropicProvider;
 pub use cli_headless::CliHeadlessProvider;
+pub use openai::codex_responses::{chatgpt_models_request, CHATGPT_MODELS_URL};
 pub use openai::completions::CompletionsProvider;
 pub use openai::OpenAIHybridProvider;
 pub use opencode::OpenCodeProvider;
