@@ -20,12 +20,16 @@ pub(super) struct KnowledgeFile {
 }
 
 impl KnowledgeFile {
-    /// What its file row adds after the size: shared with the team, overdue, superseded.
-    pub(super) fn tags(&self) -> impl Iterator<Item = &'static str> {
+    /// The tags its file row shows after the name: shared with the team, superseded, and
+    /// overdue for review, which needs a look (`true`).
+    pub(super) fn tags(&self) -> impl Iterator<Item = (&'static str, bool)> {
         [
-            self.share.label(),
-            self.page.stale.then_some("Review overdue"),
-            self.page.superseded_by.as_ref().map(|_| "Superseded"),
+            self.share.label().map(|label| (label, false)),
+            self.page
+                .superseded_by
+                .as_ref()
+                .map(|_| ("Superseded", false)),
+            self.page.stale.then_some(("Review overdue", true)),
         ]
         .into_iter()
         .flatten()
@@ -213,20 +217,27 @@ impl SpacesView {
             let reject_state = self.app_state.clone();
             let (promote_id, reject_id) = (item.id.clone(), item.id.clone());
             h_flex()
-                .px_3()
-                .py_2()
+                .w_full()
+                .px(px(14.0))
+                .py_2p5()
                 .gap_3()
-                .items_center()
-                .rounded(RADIUS_SM)
-                .bg(rush.item)
+                .items_start()
+                .child(
+                    div().pt(px(1.0)).child(
+                        Icon::new(KitIcon::Sparkles)
+                            .size(px(16.0))
+                            .text_color(rush.icon),
+                    ),
+                )
                 .child(
                     v_flex()
                         .flex_1()
                         .min_w_0()
-                        .gap_1()
+                        .gap_0p5()
                         .child(
                             div()
                                 .text_size(TYPE_BODY)
+                                .line_height(px(20.0))
                                 .text_color(rush.text)
                                 .child(item.text.clone()),
                         )
@@ -253,6 +264,7 @@ impl SpacesView {
                 .when(!item.evidence.is_empty(), |row| {
                     row.child(
                         secondary_button(SharedString::from(format!("promote-{}", item.id)))
+                            .flex_shrink_0()
                             .label("Promote to Knowledge")
                             .on_click(move |_, _, cx| {
                                 promote_state.update(cx, |state, cx| {
@@ -268,6 +280,7 @@ impl SpacesView {
                 })
                 .child(
                     secondary_button(SharedString::from(format!("reject-{}", item.id)))
+                        .flex_shrink_0()
                         .label("Reject")
                         .dropdown_menu(move |menu, _, _| {
                             PROMOTION_REASONS
@@ -291,12 +304,20 @@ impl SpacesView {
                                 })
                         }),
                 )
+                .into_any_element()
         });
         Some(
             v_flex()
                 .gap(px(SECTION_GAP))
-                .child(section_heading("Proposals from Dreaming", rush))
-                .child(v_flex().gap_1().children(rows))
+                .child(
+                    div()
+                        .min_h(px(28.0))
+                        .flex()
+                        .items_center()
+                        .px(px(2.0))
+                        .child(crate::theme::section_label("Proposed by Dreaming", &rush)),
+                )
+                .child(crate::theme::grouped_list(rows, &rush))
                 .into_any_element(),
         )
     }

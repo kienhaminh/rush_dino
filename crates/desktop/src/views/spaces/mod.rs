@@ -5,6 +5,7 @@ mod folder_browser;
 mod knowledge;
 mod load;
 mod overview;
+mod panel;
 mod policies;
 mod releases;
 mod server_folders;
@@ -43,7 +44,6 @@ use crate::theme::{
 use crate::views::chat::avatar::render_bot_avatar;
 use crate::views::composer::kind_icon;
 
-const ROW_HEIGHT: f32 = 47.0;
 const SEARCH_PAGE_SIZE: usize = 20;
 /// Space between a column label and its list.
 const SECTION_GAP: f32 = 6.0;
@@ -75,6 +75,9 @@ pub struct SpacesView {
     search_limit: usize,
     overview_scroll: gpui::ScrollHandle,
     folder_scroll: gpui::ScrollHandle,
+    panel_scroll: gpui::ScrollHandle,
+    /// The side panel lists every Result, not just the newest few.
+    results_expanded: bool,
     folder_limit: usize,
     file_limit: usize,
     focus_handle: FocusHandle,
@@ -116,6 +119,8 @@ impl SpacesView {
             search_limit: SEARCH_PAGE_SIZE,
             overview_scroll: gpui::ScrollHandle::new(),
             folder_scroll: gpui::ScrollHandle::new(),
+            panel_scroll: gpui::ScrollHandle::new(),
+            results_expanded: false,
             folder_limit: folder_browser::FOLDER_PAGE,
             file_limit: folder_browser::FILE_PAGE,
             focus_handle: cx.focus_handle(),
@@ -133,8 +138,10 @@ impl SpacesView {
         self.new_entry = None;
         self.filter = FileFilter::All;
         self.releases_open = false;
+        self.results_expanded = false;
         self.target_folder = None;
         self.reset_listing();
+        self.panel_scroll.set_offset(Default::default());
         self.app_state
             .update(cx, |state, cx| state.select_space(id, cx));
         cx.notify();
@@ -858,186 +865,7 @@ impl SpacesView {
             .into_any_element()
     }
 
-    fn render_results(
-        &self,
-        space: &FolderSpace,
-        rush: RushTheme,
-        cx: &Context<Self>,
-    ) -> AnyElement {
-        let now = chrono::Utc::now();
-        let missing = self
-            .app_state
-            .read(cx)
-            .spaces
-            .tree_folder_missing(&space.id);
-        let results = self
-            .app_state
-            .read(cx)
-            .spaces
-            .results
-            .get(&space.id)
-            .cloned()
-            .unwrap_or_default();
-        let items: Vec<SpaceResult> = match results {
-            Load::Ready(items) => items,
-            Load::Failed(err) => {
-                return note(&err, rush.danger);
-            }
-            _ => return note("Reading results…", rush.text_subtle),
-        };
-        if items.is_empty() {
-            return note(
-                "Nothing yet. Reports, docs and artifacts bots make for you land here.",
-                rush.text_subtle,
-            );
-        }
-        let query = self.library_search.read(cx).value().to_lowercase();
-        let rows = items
-            .into_iter()
-            .filter(|item| {
-                query.is_empty()
-                    || format!(
-                        "{} {} {} {} {} {}",
-                        item.title,
-                        item.summary,
-                        item.path.as_deref().unwrap_or_default(),
-                        item.bot_name.as_deref().unwrap_or_default(),
-                        item.conversation_title.as_deref().unwrap_or_default(),
-                        item.manifest
-                            .as_ref()
-                            .map(|files| files
-                                .iter()
-                                .map(|file| format!("{} {}", file.path, file.source_id))
-                                .collect::<Vec<_>>()
-                                .join(" "))
-                            .unwrap_or_default()
-                    )
-                    .to_lowercase()
-                    .contains(&query)
-            })
-            .enumerate()
-            .map(|(ix, item)| {
-                let mut detail = if item.summary.is_empty() {
-                    item.path
-                        .clone()
-                        .or(item.conversation_title)
-                        .unwrap_or_else(|| item.kind.label().to_owned())
-                } else {
-                    item.summary
-                };
-                if item.source_id.is_some() || item.manifest.is_some() {
-                    detail = format!("Delivered version · {detail}");
-                } else if item.path.is_some() {
-                    detail = format!("Working file only · {detail}");
-                }
-                let when = crate::models::spaces::ago(&item.created_at, now);
-                let who = item.bot_name.clone().unwrap_or_default();
-                let meta = match (who.is_empty(), when.is_empty()) {
-                    (false, false) => format!("{who} · {when}"),
-                    (false, true) => who,
-                    (true, _) => when,
-                };
-                let space_id = space.id.clone();
-                let working_space_id = space_id.clone();
-                let app_state = self.app_state.clone();
-                let title = item.title;
-                let viewer_title = title.clone();
-                let path = item.path.filter(|_| !missing);
-                let working_path = path.clone();
-                let source = item
-                    .source_id
-                    .or_else(|| {
-                        item.manifest
-                            .as_ref()
-                            .filter(|files| files.len() == 1)
-                            .map(|files| files[0].source_id.clone())
-                    })
-                    .map(|id| format!("rushdino://source/{id}"));
-                let project = item.manifest.filter(|files| files.len() != 1);
-                let url = item
-                    .url
-                    .filter(|url| url.starts_with("https://") || url.starts_with("http://"));
-                h_flex()
-                    .id(SharedString::from(format!("space-result-{ix}")))
-                    .h(px(ROW_HEIGHT + 1.0))
-                    .px_3()
-                    .gap_3()
-                    .items_center()
-                    .bg(rush.item)
-                    .when(
-                        source.is_some() || project.is_some() || path.is_some() || url.is_some(),
-                        |s| s.cursor_pointer().hover(|s| s.bg(rush.item_raised)),
-                    )
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        if let Some(source) = &source {
-                            crate::views::links::open_message_link(source, cx);
-                        } else if let Some(files) = &project {
-                            crate::views::revision_view::open_project(
-                                viewer_title.clone(),
-                                files.clone(),
-                                cx,
-                            );
-                        } else if let Some(path) = &path {
-                            this.app_state.update(cx, |state, cx| {
-                                state.open_file_window(&space_id, path, cx)
-                            });
-                        } else if let Some(url) = &url {
-                            let _ = open::that(url);
-                        }
-                    }))
-                    .context_menu(move |menu, _, _| {
-                        let path = working_path.clone();
-                        let space_id = working_space_id.clone();
-                        let app_state = app_state.clone();
-                        menu.when_some(path, |menu, path| {
-                            menu.item(PopupMenuItem::new("Open working file").on_click(
-                                move |_, _, cx| {
-                                    app_state.update(cx, |state, cx| {
-                                        state.open_file_window(&space_id, &path, cx)
-                                    });
-                                },
-                            ))
-                        })
-                    })
-                    .child(file_icon(kind_icon(item.kind), false, rush))
-                    .child(
-                        v_flex()
-                            .flex_1()
-                            .min_w_0()
-                            .child(
-                                div()
-                                    .truncate()
-                                    .text_size(TYPE_BODY)
-                                    .text_color(rush.text)
-                                    .child(title),
-                            )
-                            .child(
-                                div()
-                                    .truncate()
-                                    .text_size(TYPE_MICRO)
-                                    .text_color(rush.text_subtle)
-                                    .child(detail),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .min_w_0()
-                            .max_w(px(140.0))
-                            .truncate()
-                            .text_size(TYPE_MICRO)
-                            .text_color(rush.text_subtle)
-                            .child(meta),
-                    )
-                    .into_any_element()
-            });
-        v_flex()
-            .gap_px()
-            .rounded(RADIUS_LG)
-            .overflow_hidden()
-            .children(rows)
-            .into_any_element()
-    }
-
+    /// The Library search: matching files, Results and handoffs of the open Space.
     fn render_library_search(
         &self,
         space: &FolderSpace,
@@ -1046,7 +874,8 @@ impl SpacesView {
         cx: &Context<Self>,
     ) -> AnyElement {
         let state = self.app_state.read(cx);
-        let query = self.library_search.read(cx).value().to_lowercase();
+        let query = self.library_search.read(cx).value().trim().to_lowercase();
+        let now = chrono::Utc::now();
         let rows: Vec<_> = match state.spaces.trees.get(&space.id) {
             Some(Load::Ready(tree)) => tree
                 .entries
@@ -1066,12 +895,19 @@ impl SpacesView {
                 .map(|entry| {
                     let id = space.id.clone();
                     let path = entry.path.clone();
+                    let folder = entry.parent();
+                    let when = entry
+                        .modified_at
+                        .as_deref()
+                        .map(|t| crate::models::spaces::ago(t, now))
+                        .unwrap_or_default();
                     h_flex()
                         .id(SharedString::from(format!("library-search-{}", entry.path)))
-                        .px_3()
-                        .py_2()
+                        .w_full()
+                        .h(crate::theme::LIST_ROW_HEIGHT)
+                        .px(px(14.0))
                         .gap_3()
-                        .bg(rush.item)
+                        .items_center()
                         .cursor_pointer()
                         .hover(|row| row.bg(rush.item_raised))
                         .on_click(cx.listener(move |this, _, _, cx| {
@@ -1080,177 +916,80 @@ impl SpacesView {
                         }))
                         .child(file_icon(kind_icon(entry.kind), false, rush))
                         .child(
-                            div()
+                            h_flex()
                                 .flex_1()
                                 .min_w_0()
-                                .truncate()
-                                .text_size(TYPE_BODY)
-                                .child(entry.path.clone()),
+                                .gap_2()
+                                .items_center()
+                                .child(
+                                    div()
+                                        .min_w_0()
+                                        .truncate()
+                                        .text_size(TYPE_BODY)
+                                        .text_color(rush.text)
+                                        .child(entry.name().to_owned()),
+                                )
+                                .when(!folder.is_empty(), |row| {
+                                    row.child(
+                                        div()
+                                            .min_w_0()
+                                            .truncate()
+                                            .text_size(TYPE_MICRO)
+                                            .text_color(rush.text_subtle)
+                                            .child(display_local_path(folder)),
+                                    )
+                                }),
                         )
                         .child(
                             div()
+                                .flex_shrink_0()
                                 .text_size(TYPE_MICRO)
                                 .text_color(rush.text_subtle)
-                                .child("Working file"),
+                                .child(when),
                         )
                         .into_any_element()
                 })
                 .collect(),
             _ => Vec::new(),
         };
+        let results = self.render_results(space, &query, rush, cx);
+        let handoffs = self.render_handoffs(space, &query, rush, cx);
+        let nothing = rows.is_empty() && results.is_none() && handoffs.is_none();
+        let section = |label: &'static str, body: AnyElement| {
+            v_flex()
+                .gap(px(SECTION_GAP))
+                .child(crate::theme::section_label(label, &rush).px(px(2.0)))
+                .child(body)
+        };
         div()
             .id("library-search-results")
             .size_full()
             .overflow_y_scroll()
-            .px(padding)
-            .pb(padding)
             .child(
                 v_flex()
-                    .gap_3()
-                    .child(section_heading("Working files", rush))
-                    .when(rows.is_empty(), |v| {
-                        v.child(note("No matching files.", rush.text_subtle))
+                    .w_full()
+                    .max_w(px(840.0))
+                    .px(padding)
+                    .pt_2()
+                    .pb(padding)
+                    .gap_6()
+                    .when(nothing, |v| {
+                        v.child(note(
+                            "Nothing in this Space matches. Try another word.",
+                            rush.text_subtle,
+                        ))
                     })
-                    .children(rows)
-                    .child(section_heading("Deliveries and versions", rush))
-                    .child(self.render_results(space, rush, cx))
-                    .child(section_heading("Handoffs", rush))
-                    .child(self.render_handoffs(space, rush, cx)),
+                    .when(!rows.is_empty(), |v| {
+                        v.child(section(
+                            "Files",
+                            crate::theme::grouped_list(rows, &rush).into_any_element(),
+                        ))
+                    })
+                    .when_some(results, |v, results| v.child(section("Results", results)))
+                    .when_some(handoffs, |v, handoffs| {
+                        v.child(section("Handoffs", handoffs))
+                    }),
             )
-            .into_any_element()
-    }
-
-    fn render_handoffs(
-        &self,
-        space: &FolderSpace,
-        rush: RushTheme,
-        cx: &Context<Self>,
-    ) -> AnyElement {
-        let state = self.app_state.read(cx);
-        let query = self.library_search.read(cx).value().to_lowercase();
-        match state.spaces.handoffs.get(&space.id) {
-            Some(Load::Ready(items)) => {
-                let rows: Vec<_> = items
-                    .iter()
-                    .filter(|item| {
-                        query.is_empty()
-                            || format!("{} {} {}", item.content, item.author, item.recipient)
-                                .to_lowercase()
-                                .contains(&query)
-                    })
-                    .map(|item| {
-                        let id = item.id.clone();
-                        v_flex()
-                            .id(SharedString::from(format!("handoff-{id}")))
-                            .px_3()
-                            .py_2()
-                            .bg(rush.item)
-                            .cursor_pointer()
-                            .hover(|row| row.bg(rush.item_raised))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.app_state.update(cx, |state, cx| {
-                                    state.open_handoff_history(id.clone(), cx)
-                                })
-                            }))
-                            .child(div().text_size(TYPE_BODY).child(item.content.clone()))
-                            .child(
-                                div()
-                                    .text_size(TYPE_MICRO)
-                                    .text_color(rush.text_subtle)
-                                    .child(format!("{} → {}", item.author, item.recipient)),
-                            )
-                            .into_any_element()
-                    })
-                    .collect();
-                if rows.is_empty() {
-                    note("No matching handoffs.", rush.text_subtle)
-                } else {
-                    v_flex().gap_px().children(rows).into_any_element()
-                }
-            }
-            Some(Load::Failed(error)) => note(error, rush.danger),
-            _ => note("Reading handoffs…", rush.text_subtle),
-        }
-    }
-
-    fn render_presence(
-        &self,
-        space: &FolderSpace,
-        rush: RushTheme,
-        cx: &Context<Self>,
-    ) -> AnyElement {
-        let state = self.app_state.read(cx);
-        let presence = state
-            .spaces
-            .presence
-            .get(&space.id)
-            .cloned()
-            .unwrap_or_default();
-        let missing = state.spaces.tree_folder_missing(&space.id);
-        let agents = state.agents.clone();
-        if presence.is_empty() {
-            return note("No bot is working here now.", rush.text_subtle);
-        }
-        let rows = presence.into_iter().enumerate().map(|(ix, p)| {
-            let agent = agents.iter().find(|a| a.id == p.bot_id);
-            let name = agent
-                .map(|a| a.name.clone())
-                .filter(|n| !n.is_empty())
-                .unwrap_or_else(|| {
-                    if p.bot_name.is_empty() {
-                        p.bot_id.clone()
-                    } else {
-                        p.bot_name.clone()
-                    }
-                });
-            let space_id = space.id.clone();
-            let path = p.path.clone().filter(|_| !missing);
-            h_flex()
-                .id(SharedString::from(format!("space-presence-{ix}")))
-                .h(px(ROW_HEIGHT + 1.0))
-                .px_3()
-                .gap_3()
-                .items_center()
-                .bg(rush.item)
-                .when(path.is_some(), |s| {
-                    s.cursor_pointer().hover(|s| s.bg(rush.item_raised))
-                })
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    if let Some(path) = &path {
-                        this.app_state
-                            .update(cx, |state, cx| state.open_file_window(&space_id, path, cx));
-                    }
-                }))
-                .child(render_bot_avatar(agent, &p.bot_id, 22.0, cx))
-                .child(
-                    v_flex()
-                        .flex_1()
-                        .min_w_0()
-                        .child(
-                            div()
-                                .truncate()
-                                .text_size(TYPE_BODY)
-                                .text_color(rush.text)
-                                .child(name),
-                        )
-                        .child(
-                            div()
-                                .truncate()
-                                .text_size(TYPE_MICRO)
-                                .text_color(rush.text_subtle)
-                                .child(presence_line(&p)),
-                        ),
-                )
-                .when(p.path.is_some(), |s| {
-                    s.child(div().size(px(6.0)).rounded(RADIUS_PILL).bg(rush.accent))
-                })
-                .into_any_element()
-        });
-        v_flex()
-            .gap_px()
-            .rounded(RADIUS_LG)
-            .overflow_hidden()
-            .children(rows.collect::<Vec<_>>())
             .into_any_element()
     }
 }
@@ -1431,6 +1170,7 @@ impl Render for SpacesView {
         let collapsed = state.page_sidebars.is_collapsed(NavSection::Spaces);
         let space = state.spaces.selected_space().cloned();
         let show_actions = space.is_none() && !state.spaces.list.is_empty();
+        let searching = !self.search.read(cx).value().is_empty();
         let notch = vec![
             sidebar_toggle("spaces-show-sidebar", true).into_any_element(),
             self.search_button("spaces-notch-search", cx),
@@ -1440,31 +1180,80 @@ impl Render for SpacesView {
         } else {
             padding
         };
-        let title = space
-            .as_ref()
-            .map(|s| s.name.as_str())
-            .unwrap_or("Spaces")
-            .to_owned();
+        // The body first: showing a folder can move the location back to a folder that still
+        // exists, and the header's trail names that location.
+        let work = f32::from(window.viewport_size().width)
+            - f32::from(crate::shell::rail::RAIL_WIDTH)
+            - if collapsed { 0.0 } else { PAGE_SIDEBAR_WIDTH };
+        let layout = folder_browser::SpaceLayout::for_width(work, f32::from(padding));
+        let body = match space.as_ref() {
+            Some(space) if self.releases_open => {
+                self.render_releases_page(space, padding, rush, cx)
+            }
+            Some(space) if !self.library_search.read(cx).value().trim().is_empty() => {
+                self.render_library_search(space, padding, rush, cx)
+            }
+            Some(space) => self.render_folder(space, padding, layout, rush, cx),
+            None => self.render_overview(padding, rush, cx),
+        };
         let header = window_drag(h_flex().id("spaces-header"))
             .h(WINDOW_HEADER_HEIGHT)
             .flex_shrink_0()
             .items_center()
-            .gap_3()
+            .gap_2()
             .pl(header_inset)
             .pr(padding)
-            .child(
-                crate::theme::toolbar_title(div())
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .text_color(rush.text)
-                    .child(title),
-            )
+            .map(|row| match space.as_ref() {
+                Some(space) => {
+                    let parent = if self
+                        .app_state
+                        .read(cx)
+                        .spaces
+                        .tree_folder_missing(&space.id)
+                    {
+                        String::new()
+                    } else {
+                        self.target(&space.id)
+                    };
+                    row.child(self.location(space, &parent, rush, cx))
+                }
+                None => row.child(
+                    crate::theme::toolbar_title(div())
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_color(rush.text)
+                        .child("Spaces"),
+                ),
+            })
             .when_some(space.as_ref(), |row, space| {
                 row.when(!self.releases_open, |row| {
-                    row.child(Input::new(&self.library_search))
+                    row.child(
+                        div().w(px(220.0)).flex_shrink_0().child(
+                            field_control(Input::new(&self.library_search))
+                                .cleanable(true)
+                                .prefix(
+                                    Icon::new(IconName::Search)
+                                        .size(px(14.0))
+                                        .text_color(rush.icon),
+                                ),
+                        ),
+                    )
                 })
                 .child(self.render_space_menu(space, cx))
+            })
+            .when(space.is_none() && (show_actions || searching), |row| {
+                row.child(
+                    div().w(px(220.0)).flex_shrink_0().child(
+                        field_control(Input::new(&self.search))
+                            .cleanable(true)
+                            .prefix(
+                                Icon::new(IconName::Search)
+                                    .size(px(14.0))
+                                    .text_color(rush.icon),
+                            ),
+                    ),
+                )
             })
             .when(show_actions, |row| {
                 row.child(
@@ -1476,7 +1265,7 @@ impl Render for SpacesView {
                 )
                 .when(self.new_space.is_none(), |row| {
                     row.child(
-                        action_icon(
+                        header_icon_button(
                             "overview-link-existing",
                             KitIcon::FolderSymlink,
                             "Link existing folder",
@@ -1486,6 +1275,7 @@ impl Render for SpacesView {
                 })
                 .child(
                     primary_button("overview-add-folder")
+                        .ml_1()
                         .icon(Icon::new(KitIcon::Plus).size(px(14.0)))
                         .label("New Space")
                         .on_click(
@@ -1493,16 +1283,6 @@ impl Render for SpacesView {
                         ),
                 )
             });
-        let body = match space {
-            Some(space) if self.releases_open => {
-                self.render_releases_page(&space, padding, rush, cx)
-            }
-            Some(space) if !self.library_search.read(cx).value().trim().is_empty() => {
-                self.render_library_search(&space, padding, rush, cx)
-            }
-            Some(space) => self.render_folder(&space, padding, rush, cx),
-            None => self.render_overview(padding, rush, cx),
-        };
         let content = v_flex()
             .size_full()
             .child(header)

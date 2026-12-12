@@ -479,10 +479,11 @@ fn scenes() -> Vec<Scene> {
             &[|_, _| (534.0, 23.0), |_, _| (536.0, 164.0)],
             None,
         ),
-        // Spaces: folders on the left, the picked folder's files, results and who is in it.
+        // Spaces: the list of Spaces on the left; the open Space's files, and beside them who works
+        // there, Results, handoffs and this computer's folder.
         Scene {
             small: true,
-            ..click_scene("spaces", setup_spaces_overview, |_, _| (245.0, 192.0))
+            ..click_scene("spaces", setup_spaces_overview, |_, _| (245.0, 118.0))
         },
         scene(
             "spaces_hybrid_online",
@@ -522,24 +523,24 @@ fn scenes() -> Vec<Scene> {
         },
         Scene {
             small: true,
-            ..click_scene("spaces_subfolder", setup_spaces, |_, _| (170.0, 159.0))
+            ..click_scene("spaces_subfolder", setup_spaces, |_, _| (170.0, 108.0))
         },
         steps_scene(
             "spaces_parent_folder",
             setup_spaces,
-            Some(|_, _| (170.0, 159.0)),
-            &[|_, _| (212.0, 82.0)],
+            Some(|_, _| (170.0, 108.0)),
+            &[|_, _| (342.0, 23.0)],
             None,
         ),
         steps_scene(
             "spaces_subfolder_new",
             setup_spaces,
-            Some(|_, _| (170.0, 159.0)),
-            &[|w, _| (w - 116.0, 82.0)],
+            Some(|_, _| (170.0, 108.0)),
+            &[|w, _| (w - 443.0, 68.0)],
             None,
         ),
         // Knowledge in a Space's files: pages shared with the team are tagged, Dreaming's
-        // pending proposals sit above the folders, and the header's More menu holds the
+        // pending proposals sit above the files, and the header's More menu holds the
         // Knowledge bundles and releases.
         Scene {
             tall: true,
@@ -553,19 +554,27 @@ fn scenes() -> Vec<Scene> {
         steps_scene(
             "spaces_new_named",
             setup_spaces_empty,
-            Some(|_, _| (145.0, 285.0)),
+            Some(|_, _| (147.0, 224.0)),
             &[],
             Some("r e s e a r c h"),
         ),
         scene("spaces_missing_folder", setup_spaces_missing_folder, true),
+        // The Library search lists the open Space's matching files, Results and handoffs.
+        steps_scene(
+            "spaces_library_search",
+            setup_spaces,
+            Some(|w, _| (w - 170.0, 23.0)),
+            &[],
+            Some("r e"),
+        ),
         // "New" opens the menu of folder, canvas, song, doc and upload.
-        click_scene("spaces_new_menu", setup_spaces, |w, _| (w - 116.0, 82.0)),
-        click_scene("spaces_all_folders", setup_spaces, |_, _| (110.0, 82.0)),
+        click_scene("spaces_new_menu", setup_spaces, |w, _| (w - 417.0, 68.0)),
+        click_scene("spaces_all_folders", setup_spaces, |_, _| (232.0, 23.0)),
         steps_scene(
             "spaces_filtered",
             setup_spaces,
-            Some(|w, _| (w - 176.0, 82.0)),
-            &[|w, _| (w - 176.0, 173.0)],
+            Some(|w, _| (w - 473.0, 68.0)),
+            &[|w, _| (w - 473.0, 159.0)],
             None,
         ),
         // Bot Info dialogs: Telegram (Connect) and routines (Create a routine).
