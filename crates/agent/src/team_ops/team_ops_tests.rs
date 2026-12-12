@@ -201,14 +201,22 @@ fn new_bots_take_a_color_no_other_bot_shows_and_keep_it() {
     persist_teammate(&manager, main).unwrap();
 
     let mut colors = vec!["amber".to_owned()];
-    for ix in 0..11 {
+    let mut pairs = std::collections::HashSet::from([("circle".to_owned(), "amber".to_owned())]);
+    for ix in 0..200 {
         let bot = persist_teammate(&manager, persist_input(&format!("bot-{ix}"), "Helps")).unwrap();
         let avatar = bot.avatar.expect("a new bot gets an avatar");
+        if ix < 15 {
+            assert!(
+                !colors.contains(&avatar.color),
+                "{} reused {}",
+                bot.name,
+                avatar.color
+            );
+        }
         assert!(
-            !colors.contains(&avatar.color),
-            "{} reused {}",
-            bot.name,
-            avatar.color
+            pairs.insert((avatar.shape.clone(), avatar.color.clone())),
+            "{} reused a pair",
+            bot.name
         );
         assert_eq!(
             crate::agent_manager::validate_avatar(&avatar).unwrap(),
@@ -223,9 +231,9 @@ fn new_bots_take_a_color_no_other_bot_shows_and_keep_it() {
 
     let mut chosen = persist_input("chosen", "Picked its own");
     chosen.avatar = Some(BotAvatarSpec {
-        shape: "cloud".to_owned(),
+        shape: "circle".to_owned(),
         expression: "shy".to_owned(),
-        color: "blue".to_owned(),
+        color: "amber".to_owned(),
     });
     assert_eq!(
         persist_teammate(&manager, chosen)
@@ -233,7 +241,7 @@ fn new_bots_take_a_color_no_other_bot_shows_and_keep_it() {
             .avatar
             .unwrap()
             .color,
-        "blue"
+        "amber"
     );
 
     let _ = std::fs::remove_dir_all(&dir);
@@ -432,4 +440,73 @@ async fn loading_bots_saved_without_avatars_stores_distinct_ones_and_survives_re
     }
 
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn concurrent_managers_allocate_from_the_committed_roster() {
+    let dir = tempfile::tempdir().unwrap();
+    let pool = std::sync::Arc::new(
+        rushdino_common::test_db::file_pool(&dir.path().join("team.db"))
+            .await
+            .unwrap(),
+    );
+    let mut managers = Vec::new();
+    for _ in 0..32 {
+        let manager = AgentManager::with_pool(pool.clone(), dir.path().join("agents"));
+        manager.hydrate().await.unwrap();
+        managers.push(manager);
+    }
+    let barrier = std::sync::Arc::new(tokio::sync::Barrier::new(32));
+    let mut tasks = Vec::new();
+    for (i, manager) in managers.into_iter().enumerate() {
+        let barrier = barrier.clone();
+        tasks.push(tokio::spawn(async move {
+            barrier.wait().await;
+            let mut input = persist_input(&format!("peer-{i}"), "Helps");
+            input.create = true;
+            let saved = persist_teammate_async(&manager, input).await.unwrap();
+            assert_eq!(manager.get(&saved.name).unwrap().avatar, saved.avatar);
+            saved.avatar.unwrap()
+        }));
+    }
+    let mut pairs = std::collections::HashSet::new();
+    for task in tasks {
+        let avatar = task.await.unwrap();
+        assert!(pairs.insert((avatar.shape, avatar.color)));
+    }
+    assert_eq!(pairs.len(), 32);
+    let stored: Vec<String> =
+        sqlx::query_scalar("SELECT avatar_json FROM bots WHERE id LIKE 'peer-%'")
+            .fetch_all(pool.as_ref())
+            .await
+            .unwrap();
+    let stored_pairs: std::collections::HashSet<_> = stored
+        .iter()
+        .map(|json| {
+            let avatar: BotAvatarSpec = serde_json::from_str(json).unwrap();
+            (avatar.shape, avatar.color)
+        })
+        .collect();
+    assert_eq!(stored.len(), 32);
+    assert_eq!(stored_pairs, pairs);
+
+    // A stale manager must neither recolor an existing bot nor accept a duplicate create.
+    let stale = AgentManager::with_pool(pool.clone(), dir.path().join("agents"));
+    let old: String = sqlx::query_scalar("SELECT avatar_json FROM bots WHERE id = 'peer-0'")
+        .fetch_one(pool.as_ref())
+        .await
+        .unwrap();
+    let mut duplicate = persist_input("peer-0", "Duplicate");
+    duplicate.create = true;
+    assert!(matches!(
+        persist_teammate_async(&stale, duplicate).await,
+        Err(rushdino_common::AppError::Conflict(_))
+    ));
+    let updated = persist_teammate_async(&stale, persist_input("peer-0", "Updated"))
+        .await
+        .unwrap();
+    assert_eq!(
+        serde_json::to_string(&updated.avatar.unwrap()).unwrap(),
+        old
+    );
 }

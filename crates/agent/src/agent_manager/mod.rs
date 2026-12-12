@@ -2,9 +2,9 @@ mod store;
 mod template;
 
 pub use template::{
-    default_avatar_for_new_bot, default_main_template, shown_avatar_color, validate_avatar,
-    AgentTemplate, BotAvatarSpec, BOT_AVATAR_COLORS, BOT_AVATAR_EXPRESSIONS, BOT_AVATAR_SHAPES,
-    MAIN_BOT_ID,
+    default_avatar_for_new_bot, default_avatar_for_roster, default_main_template,
+    shown_avatar_color, validate_avatar, AgentTemplate, BotAvatarSpec, BOT_AVATAR_COLORS,
+    BOT_AVATAR_EXPRESSIONS, BOT_AVATAR_SHAPES, MAIN_BOT_ID,
 };
 
 use std::{

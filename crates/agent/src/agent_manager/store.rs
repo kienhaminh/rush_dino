@@ -7,10 +7,64 @@ use rushdino_common::{AppError, Result};
 use super::{
     non_empty_opt,
     template::{
-        default_main_template, spread_peer_avatar_colors, AgentTemplate, BotAvatarSpec, MAIN_BOT_ID,
+        default_avatar_for_roster, default_main_template, spread_peer_avatar_colors, AgentTemplate,
+        BotAvatarSpec, MAIN_BOT_ID,
     },
     AgentManager,
 };
+
+async fn write_bot(
+    connection: &mut sqlx::SqliteConnection,
+    template: &AgentTemplate,
+    avatar_json: Option<&str>,
+) -> Result<()> {
+    let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+    sqlx::query(
+        "INSERT INTO bots (
+            id, display_name, description, system_prompt, rules, icon, skills,
+            color, avatar_json, profile_id, model, model_tier, effort, inbox_enabled, claim_tags,
+            temperament, created_at, updated_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET
+            display_name = excluded.display_name,
+            description = excluded.description,
+            system_prompt = excluded.system_prompt,
+            rules = excluded.rules,
+            icon = excluded.icon,
+            skills = excluded.skills,
+            color = excluded.color,
+            avatar_json = excluded.avatar_json,
+            profile_id = excluded.profile_id,
+            model = excluded.model,
+            model_tier = excluded.model_tier,
+            effort = excluded.effort,
+            inbox_enabled = excluded.inbox_enabled,
+            claim_tags = excluded.claim_tags,
+            temperament = excluded.temperament,
+            updated_at = excluded.updated_at",
+    )
+    .bind(&template.name)
+    .bind(template.display_name.as_deref().unwrap_or(""))
+    .bind(&template.description)
+    .bind(&template.system_prompt)
+    .bind(template.rules.as_deref())
+    .bind(template.icon.as_deref())
+    .bind(template.skills.as_deref())
+    .bind(template.color.as_deref())
+    .bind(avatar_json)
+    .bind(template.profile_id.as_deref())
+    .bind(template.model.as_deref())
+    .bind(template.model_tier.as_deref())
+    .bind(template.effort.as_ref().map(|level| level.as_str()))
+    .bind(i64::from(template.inbox_enabled))
+    .bind(template.claim_tags.as_deref())
+    .bind(template.temperament.as_deref())
+    .bind(&now)
+    .bind(&now)
+    .execute(connection)
+    .await?;
+    Ok(())
+}
 
 impl AgentManager {
     /// Loads all bot definitions from SQLite `bots` into the live in-memory map.
@@ -119,63 +173,93 @@ impl AgentManager {
 
     /// Persists a bot definition to SQLite (`bots` table) and updates the live cache.
     pub async fn save_bot(&self, template: &AgentTemplate) -> Result<()> {
+        self.save_bot_inner(template, false, false).await
+    }
+
+    /// Rechecks the authoritative roster while holding SQLite's write lock before
+    /// assigning an avatar to a new bot. Existing IDs retain their saved avatar.
+    pub(crate) async fn save_bot_with_default_avatar(
+        &self,
+        template: &AgentTemplate,
+        create: bool,
+    ) -> Result<()> {
+        self.save_bot_inner(template, true, create).await
+    }
+
+    async fn save_bot_inner(
+        &self,
+        template: &AgentTemplate,
+        allocate: bool,
+        create: bool,
+    ) -> Result<()> {
         Self::validate_name(&template.name)?;
         let previous = self.get(&template.name);
+        let mut saved = template.clone();
 
         if let Some(pool) = &self.pool {
-            let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
-            let avatar_json = template
-                .avatar
-                .as_ref()
-                .and_then(|avatar| serde_json::to_string(avatar).ok());
-            sqlx::query(
-                "INSERT INTO bots (
-                    id, display_name, description, system_prompt, rules, icon, skills,
-                    color, avatar_json, profile_id, model, model_tier, effort, inbox_enabled, claim_tags,
-                    temperament, created_at, updated_at
-                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                 ON CONFLICT(id) DO UPDATE SET
-                    display_name = excluded.display_name,
-                    description = excluded.description,
-                    system_prompt = excluded.system_prompt,
-                    rules = excluded.rules,
-                    icon = excluded.icon,
-                    skills = excluded.skills,
-                    color = excluded.color,
-                    avatar_json = excluded.avatar_json,
-                    profile_id = excluded.profile_id,
-                    model = excluded.model,
-                    model_tier = excluded.model_tier,
-                    effort = excluded.effort,
-                    inbox_enabled = excluded.inbox_enabled,
-                    claim_tags = excluded.claim_tags,
-                    temperament = excluded.temperament,
-                    updated_at = excluded.updated_at",
-            )
-            .bind(&template.name)
-            .bind(template.display_name.as_deref().unwrap_or(""))
-            .bind(&template.description)
-            .bind(&template.system_prompt)
-            .bind(template.rules.as_deref())
-            .bind(template.icon.as_deref())
-            .bind(template.skills.as_deref())
-            .bind(template.color.as_deref())
-            .bind(avatar_json.as_deref())
-            .bind(template.profile_id.as_deref())
-            .bind(template.model.as_deref())
-            .bind(template.model_tier.as_deref())
-            .bind(template.effort.as_ref().map(|level| level.as_str()))
-            .bind(i64::from(template.inbox_enabled))
-            .bind(template.claim_tags.as_deref())
-            .bind(template.temperament.as_deref())
-            .bind(&now)
-            .bind(&now)
-            .execute(pool.as_ref())
-            .await?;
+            if allocate {
+                let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+                let rows = sqlx::query("SELECT id, avatar_json FROM bots ORDER BY id")
+                    .fetch_all(&mut *tx)
+                    .await?;
+                let roster: Vec<(String, Option<String>)> = rows
+                    .into_iter()
+                    .map(|row| (row.get("id"), row.get("avatar_json")))
+                    .collect();
+                let existing = roster.iter().find(|(id, _)| id == &template.name);
+                if create && existing.is_some() {
+                    return Err(AppError::Conflict(format!(
+                        "a bot with id {:?} already exists",
+                        template.name
+                    )));
+                }
+                let avatar_json = if let Some((_, raw)) = existing {
+                    saved.avatar = raw
+                        .as_deref()
+                        .and_then(|raw| serde_json::from_str(raw).ok());
+                    raw.clone()
+                } else {
+                    let mut avatars: Vec<(String, Option<BotAvatarSpec>)> = roster
+                        .into_iter()
+                        .map(|(id, raw)| {
+                            (
+                                id,
+                                raw.as_deref()
+                                    .and_then(|raw| serde_json::from_str(raw).ok()),
+                            )
+                        })
+                        .collect();
+                    if !avatars.iter().any(|(id, _)| id == MAIN_BOT_ID) {
+                        avatars.push((MAIN_BOT_ID.to_owned(), None));
+                    }
+                    let refs: Vec<_> = avatars
+                        .iter()
+                        .map(|(id, avatar)| (id.as_str(), avatar.as_ref()))
+                        .collect();
+                    saved.avatar = Some(default_avatar_for_roster(&saved.name, &refs));
+                    saved
+                        .avatar
+                        .as_ref()
+                        .map(serde_json::to_string)
+                        .transpose()
+                        .map_err(|e| {
+                            AppError::Agent(format!("avatar json for {}: {e}", saved.name))
+                        })?
+                };
+                write_bot(&mut tx, &saved, avatar_json.as_deref()).await?;
+                tx.commit().await?;
+            } else {
+                let avatar_json = saved
+                    .avatar
+                    .as_ref()
+                    .and_then(|avatar| serde_json::to_string(avatar).ok());
+                let mut connection = pool.acquire().await?;
+                write_bot(&mut connection, &saved, avatar_json.as_deref()).await?;
+            }
 
             if let (Some(prev), Some(new_model)) = (
                 previous,
-                template
+                saved
                     .model
                     .as_deref()
                     .map(str::trim)
@@ -185,16 +269,12 @@ impl AgentManager {
                 if prev_model != Some(new_model) {
                     if let Err(error) = crate::dreaming::sim::mark_bot_model_changed(
                         pool.as_ref(),
-                        &template.name,
+                        &saved.name,
                         new_model,
                     )
                     .await
                     {
-                        tracing::warn!(
-                            bot = %template.name,
-                            %error,
-                            "could not mark SIM entries stale after model change"
-                        );
+                        tracing::warn!(bot = %saved.name, %error, "could not mark SIM entries stale after model change");
                     }
                 }
             }
@@ -203,7 +283,7 @@ impl AgentManager {
         self.bots
             .write()
             .expect("bots lock poisoned")
-            .insert(template.name.clone(), template.clone());
+            .insert(saved.name.clone(), saved);
         Ok(())
     }
 
