@@ -88,7 +88,7 @@ struct McpTool {
 fn map_mcp_error(full_name: &str, err: anyhow::Error) -> AppError {
     if let Some(reason) = err.downcast_ref::<SignInRequired>() {
         return AppError::Agent(format!(
-            "mcp tool '{full_name}' cannot run until the operator signs in again ({reason}); ask them to sign in under Settings › Connectors"
+            "mcp tool '{full_name}' cannot run until the operator signs in again ({reason}); ask them to sign in under Settings › Connectors (or MCP servers, for one added by address)"
         ));
     }
     match err.downcast::<AppError>() {

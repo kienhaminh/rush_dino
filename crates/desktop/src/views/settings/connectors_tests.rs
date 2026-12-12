@@ -1,10 +1,11 @@
 use serde_json::json;
 
 use super::connectors::{
-    ConnectorState, Offer, SEARCH_FROM, client_body, client_form_text, connector_detail,
-    display_name, matches_search, offers, package_of, packages, parse_connectors, parse_presets,
-    row_detail, shown_name, shows_search,
+    ConnectorState, SEARCH_FROM, client_body, client_form_text, connector_detail, display_name,
+    is_ready_made, key_header, matches_search, offers, package_of, packages, parse_connectors,
+    parse_presets, row_detail, shown_name, shows_search,
 };
+use super::mcp_servers::{host, own_servers, server_detail};
 
 #[test]
 fn parses_each_connector_state_from_the_server_tag() {
@@ -142,18 +143,11 @@ fn presets_sharing_a_connector_name_make_one_package() {
 }
 
 #[test]
-fn available_offers_the_packages_not_added_yet_then_any_server() {
+fn available_offers_only_the_ready_made_packages_not_added_yet() {
     let presets = parse_presets(&google_presets());
     let packages = packages(&presets);
     let none = parse_connectors(&json!([])).expect("valid list");
-    assert_eq!(
-        offers(&none, &packages),
-        [
-            Offer::Package("gmail".to_owned()),
-            Offer::Package("drive".to_owned()),
-            Offer::Custom,
-        ]
-    );
+    assert_eq!(offers(&none, &packages), ["gmail", "drive"]);
 
     let list = parse_connectors(&json!([
         { "name": "wiki", "url": "https://wiki.example.com/mcp", "status": { "kind": "connected" } },
@@ -161,10 +155,7 @@ fn available_offers_the_packages_not_added_yet_then_any_server() {
           "status": { "kind": "sign_in_required" } },
     ]))
     .expect("valid list");
-    assert_eq!(
-        offers(&list, &packages),
-        [Offer::Package("gmail".to_owned()), Offer::Custom]
-    );
+    assert_eq!(offers(&list, &packages), ["gmail"]);
     // Logos follow the package a connector was made from, found by its address.
     assert_eq!(package_of(&list[1], &presets), Some("drive"));
     assert_eq!(package_of(&list[0], &presets), None);
@@ -273,4 +264,69 @@ fn a_connector_whose_tools_changed_says_which() {
     assert_eq!(list[1].tools_label(), "9 tools · read and list changed");
     assert_eq!(list[2].tools_label(), "40 tools · a and 3 more changed");
     assert_eq!(row_detail(&list[0], false), "12 tools · search changed");
+}
+
+#[test]
+fn servers_added_by_address_live_apart_from_the_ready_made_connectors() {
+    let presets = parse_presets(&google_presets());
+    let list = parse_connectors(&json!([
+        { "name": "drive", "url": "https://drivemcp.googleapis.com/mcp/v1", "oauth": true,
+          "status": { "kind": "connected" }, "tool_count": 4 },
+        { "name": "wiki", "url": "https://wiki.example.com/mcp", "header": true,
+          "status": { "kind": "connected" }, "tool_count": 3 },
+        { "name": "figma", "url": "http://127.0.0.1:3845/mcp", "status": { "kind": "connecting" } },
+    ]))
+    .expect("valid list");
+    assert!(is_ready_made(&list[0], &presets));
+    assert!(!is_ready_made(&list[1], &presets));
+    let own: Vec<&str> = own_servers(&list, &presets)
+        .into_iter()
+        .map(|server| server.name.as_str())
+        .collect();
+    assert_eq!(own, ["wiki", "figma"]);
+    assert!(list[1].header);
+    assert!(!list[2].header);
+}
+
+#[test]
+fn a_server_row_names_its_tools_and_host_or_what_went_wrong() {
+    assert_eq!(host("https://wiki.example.com/mcp"), "wiki.example.com");
+    assert_eq!(host("http://127.0.0.1:3845/mcp"), "127.0.0.1:3845");
+    assert_eq!(host("not a url"), "not a url");
+    let list = parse_connectors(&json!([
+        { "name": "wiki", "url": "https://wiki.example.com/mcp",
+          "status": { "kind": "connected" }, "tool_count": 3, "tools_changed": ["search"] },
+        { "name": "figma", "url": "http://127.0.0.1:3845/mcp",
+          "status": { "kind": "error", "message": "Connection refused" } },
+        { "name": "notes", "url": "https://notes.example.com/mcp", "oauth": true,
+          "status": { "kind": "sign_in_required", "message": "Sign in." } },
+    ]))
+    .expect("valid list");
+    assert_eq!(
+        server_detail(&list[0], false),
+        "3 tools · search changed · wiki.example.com"
+    );
+    assert_eq!(server_detail(&list[1], false), "Connection refused");
+    assert_eq!(server_detail(&list[2], false), "notes.example.com");
+    assert_eq!(
+        server_detail(&list[2], true),
+        "Finish signing in in your browser."
+    );
+}
+
+#[test]
+fn a_pasted_key_becomes_a_bearer_token_unless_it_names_its_scheme() {
+    assert_eq!(key_header("  sk-123 "), Some("Bearer sk-123".to_owned()));
+    assert_eq!(
+        key_header("Bearer sk-123"),
+        Some("Bearer sk-123".to_owned())
+    );
+    assert_eq!(key_header("token abc"), Some("token abc".to_owned()));
+    assert_eq!(
+        key_header("Basic dXNlcjpwYXNz"),
+        Some("Basic dXNlcjpwYXNz".to_owned())
+    );
+    // A key with a space that is not a scheme is still the key.
+    assert_eq!(key_header("my key"), Some("Bearer my key".to_owned()));
+    assert_eq!(key_header("   "), None);
 }

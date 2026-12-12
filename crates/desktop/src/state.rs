@@ -33,8 +33,10 @@ pub enum SettingsSectionKind {
     #[default]
     #[serde(alias = "models")]
     Providers,
-    /// The MCP servers the bots can use, and signing in to them.
+    /// Ready-made connectors (Gmail, GitHub…) the bots can use, and signing in to them.
     Connectors,
+    /// The MCP servers the operator adds by address, each managed on its own.
+    McpServers,
     /// What the bots used: cost, tokens, runs (once "Metrics").
     #[serde(alias = "metrics")]
     Usage,

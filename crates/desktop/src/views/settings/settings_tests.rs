@@ -712,6 +712,10 @@ fn a_client_request_wins_over_the_open_panel_and_no_state_means_no_dialog() {
         wanted_dialog(Some(&Panel::Package("gmail".to_owned())), None),
         Some(SettingsDialog::Package("gmail".to_owned()))
     );
+    assert_eq!(
+        wanted_dialog(Some(&Panel::Edit("wiki".to_owned())), None),
+        Some(SettingsDialog::Edit("wiki".to_owned()))
+    );
     let client = ClientForm {
         connector: "github".to_owned(),
         setup_url: None,

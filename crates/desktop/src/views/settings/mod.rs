@@ -4,6 +4,7 @@ mod connectors;
 mod desktop_clis;
 mod devices;
 mod dialogs;
+mod mcp_servers;
 pub(crate) use desktop_clis::{DesktopCli, detect_desktop_clis};
 mod move_data;
 mod providers;
@@ -323,6 +324,17 @@ impl SettingsView {
             view.connectors.client_form = fixture
                 .connector_client_form
                 .map(|name| view.connectors.client_form_for(name));
+            if let Some(auth) = fixture.server_auth {
+                view.connectors.custom_auth = auth;
+            }
+            // The edit dialog opens with the server's address filled in.
+            if let Some(connectors::Panel::Edit(name)) = view.connectors.panel.clone()
+                && let Some(url) = view.connectors.connector(&name).map(|c| c.url.clone())
+            {
+                view.connectors
+                    .url_input
+                    .update(cx, |input, cx| input.set_value(url, window, cx));
+            }
             if let Some(clis) = fixture.cli_providers {
                 view.cli_providers = Some(clis);
             }
@@ -1057,6 +1069,15 @@ impl SettingsView {
     }
 
     fn flush_pending_input_syncs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if std::mem::take(&mut self.connectors.clear_server_inputs) {
+            for input in [
+                self.connectors.name_input.clone(),
+                self.connectors.url_input.clone(),
+                self.connectors.key_input.clone(),
+            ] {
+                input.update(cx, |input, cx| input.set_value("", window, cx));
+            }
+        }
         if !self.pending_clear_credential_inputs.is_empty() {
             let fields = std::mem::take(&mut self.pending_clear_credential_inputs);
             for field in fields {
@@ -1111,7 +1132,9 @@ impl Render for SettingsView {
                 })
                 .on_click(cx.listener(move |this, _, _, cx| {
                     match kind {
-                        SettingsSectionKind::Connectors => this.refresh_connectors(cx),
+                        SettingsSectionKind::Connectors | SettingsSectionKind::McpServers => {
+                            this.refresh_connectors(cx)
+                        }
                         SettingsSectionKind::Server
                             if devices::devices_visible(this.app_state.read(cx)) =>
                         {
@@ -1177,6 +1200,13 @@ impl Render for SettingsView {
                 0,
             ))
             .child(nav_row(
+                "settings-nav-mcp-servers",
+                SettingsSectionKind::McpServers,
+                "MCP servers",
+                Icon::new(KitIcon::Blocks),
+                0,
+            ))
+            .child(nav_row(
                 "settings-nav-usage",
                 SettingsSectionKind::Usage,
                 "Usage",
@@ -1221,6 +1251,9 @@ impl Render for SettingsView {
             SettingsSectionKind::Providers => providers::render_providers_section(self, &rush, cx),
             SettingsSectionKind::Connectors => {
                 connectors::render_connectors_section(self, &rush, cx)
+            }
+            SettingsSectionKind::McpServers => {
+                mcp_servers::render_mcp_servers_section(self, &rush, cx)
             }
             SettingsSectionKind::Usage => self.metrics.clone().into_any_element(),
             SettingsSectionKind::Server => server::render_server_section(self, &rush, cx),

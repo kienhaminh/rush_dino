@@ -1,6 +1,6 @@
 //! The small dialogs Settings opens over a page to add or replace something: an API key (a
-//! model provider's or a service's), one way of adding a ready-made
-//! connector, another MCP server, and the OAuth client a sign-in asks for.
+//! model provider's or a service's), one way of adding a ready-made connector, an MCP server
+//! added by its address and changes to one, and the OAuth client a sign-in asks for.
 //!
 //! Which dialog shows follows the page's own state (`connectors.panel`, `connectors.client_form`),
 //! so an answer that arrives later (a save, or a sign-in asking for a client) opens, changes or
@@ -13,20 +13,20 @@ use gpui::{
     StatefulInteractiveElement as _, Styled, Window, div, px,
 };
 use gpui_component::{
-    Disableable as _, Icon, IconName, Sizable as _, WindowExt as _, h_flex, input::Input,
-    switch::Switch, v_flex,
+    Disableable as _, Icon, IconName, WindowExt as _, h_flex, input::Input, v_flex,
 };
 
 use crate::brand_logos::render_provider_logo;
 use crate::theme::{
     ActiveRushTheme as _, RADIUS_MD, RushTheme, TYPE_MICRO, TYPE_SECONDARY, dialog_entrance,
     dialog_surface, field_area, field_control, ghost_button, primary_button, secondary_button,
-    section_heading, toolbar_title,
+    section_heading, segmented, toolbar_title,
 };
 
 use super::SettingsView;
 use super::connectors::{
-    ClientForm, Panel, client_form_text, package_logo, packages, shown_name, text_mark,
+    ClientForm, Panel, ServerAuth, client_form_text, initial, package_logo, packages, shown_name,
+    text_mark,
 };
 use super::providers::{MODEL_KEYS, SERVICE_KEYS};
 
@@ -42,6 +42,8 @@ pub enum SettingsDialog {
     Package(String),
     /// Add a server by its address.
     Custom,
+    /// Change the address or key of the server of this name.
+    Edit(String),
     /// The OAuth client a connector's sign-in asks for.
     Client {
         connector: String,
@@ -63,6 +65,7 @@ pub fn wanted_dialog(panel: Option<&Panel>, client: Option<&ClientForm>) -> Opti
         Panel::Key(field) => SettingsDialog::Key(field),
         Panel::Package(name) => SettingsDialog::Package(name.clone()),
         Panel::Custom => SettingsDialog::Custom,
+        Panel::Edit(name) => SettingsDialog::Edit(name.clone()),
     })
 }
 
@@ -173,6 +176,10 @@ impl SettingsView {
                 let input = self.connectors.name_input.clone();
                 input.update(cx, |input, cx| input.focus(window, cx));
             }
+            Some(SettingsDialog::Edit(_)) => {
+                let input = self.connectors.url_input.clone();
+                input.update(cx, |input, cx| input.focus(window, cx));
+            }
             _ => {}
         }
     }
@@ -180,8 +187,12 @@ impl SettingsView {
     /// × , Escape or the backdrop closed the dialog: forget what it was for and what was typed.
     fn dialog_closed(&mut self, cx: &mut Context<Self>) {
         self.dialog_open = false;
-        if let Some(Panel::Key(field)) = self.connectors.panel {
-            self.pending_clear_credential_inputs.push(field.to_owned());
+        match &self.connectors.panel {
+            Some(Panel::Key(field)) => self
+                .pending_clear_credential_inputs
+                .push((*field).to_owned()),
+            Some(Panel::Custom | Panel::Edit(_)) => self.connectors.clear_server_inputs = true,
+            _ => {}
         }
         self.connectors.panel = None;
         self.connectors.client_form = None;
@@ -224,6 +235,7 @@ impl SettingsView {
             }
             Some(SettingsDialog::Package(name)) => self.add_chosen_preset(&name, cx),
             Some(SettingsDialog::Custom) => self.add_custom(window, cx),
+            Some(SettingsDialog::Edit(name)) => self.save_server_edit(name, false, cx),
             Some(SettingsDialog::Client { .. }) => self.save_client_and_sign_in(window, cx),
             None => {}
         }
@@ -252,6 +264,7 @@ impl SettingsView {
             SettingsDialog::Key(field) => self.key_parts(field, &rush, cx),
             SettingsDialog::Package(name) => self.package_parts(&name, &rush, cx)?,
             SettingsDialog::Custom => self.custom_parts(&rush, cx),
+            SettingsDialog::Edit(name) => self.edit_parts(&name, &rush, cx)?,
             SettingsDialog::Client {
                 connector,
                 setup_url,
@@ -401,7 +414,31 @@ impl SettingsView {
 
     fn custom_parts(&mut self, rush: &RushTheme, cx: &mut Context<Self>) -> Parts {
         let busy = self.connectors.busy;
-        let oauth = self.connectors.custom_oauth;
+        let auth = self.connectors.custom_auth;
+        let settings = cx.entity();
+        let auth_choice = segmented(
+            "dialog-custom-auth",
+            &[
+                (ServerAuth::None, "None"),
+                (ServerAuth::OAuth, "Browser"),
+                (ServerAuth::Key, "API key"),
+            ],
+            auth,
+            rush,
+            move |chosen, _, cx| {
+                settings.update(cx, |this, cx| {
+                    this.connectors.custom_auth = chosen;
+                    cx.notify();
+                });
+            },
+        )
+        .fill(true)
+        .disabled(busy);
+        let auth_note = match auth {
+            ServerAuth::None => "It is open, such as a server on this computer.",
+            ServerAuth::OAuth => "You sign in through your browser once it is added.",
+            ServerAuth::Key => "Sent with every request as a Bearer token.",
+        };
         let body = v_flex()
             .w_full()
             .gap_3()
@@ -422,31 +459,18 @@ impl SettingsView {
                     )),
             )
             .child(
-                h_flex()
-                    .w_full()
-                    .items_center()
-                    .justify_between()
-                    .gap_3()
-                    .child(
-                        v_flex()
-                            .min_w_0()
-                            .child(section_heading(div()).child("Sign in with OAuth"))
-                            .child(note_line(
-                                "Turn on when the server asks you to sign in.".to_owned(),
-                                rush,
-                            )),
-                    )
-                    .child(
-                        Switch::new("dialog-custom-oauth")
-                            .checked(oauth)
-                            .small()
-                            .color(rush.accent)
-                            .disabled(busy)
-                            .on_change(cx.listener(|this, checked: &bool, _, cx| {
-                                this.connectors.custom_oauth = *checked;
-                                cx.notify();
-                            })),
-                    ),
+                v_flex()
+                    .gap_1p5()
+                    .child(section_heading(div()).child("Sign-in"))
+                    .child(auth_choice)
+                    .when(auth == ServerAuth::Key, |this| {
+                        this.child(
+                            field_control(Input::new(&self.connectors.key_input))
+                                .mask_toggle()
+                                .disabled(busy),
+                        )
+                    })
+                    .child(note_line(auth_note.to_owned(), rush)),
             )
             .children(self.connector_error().map(|error| error_line(&error, rush)));
         let footer = h_flex()
@@ -472,6 +496,87 @@ impl SettingsView {
             footer: footer.into_any_element(),
             busy,
         }
+    }
+
+    /// Changes to a server added by its address: its address, and its key unless it signs in
+    /// through the browser.
+    fn edit_parts(
+        &mut self,
+        name: &str,
+        rush: &RushTheme,
+        cx: &mut Context<Self>,
+    ) -> Option<Parts> {
+        let server = self.connectors.connector(name)?.clone();
+        let busy = self.connectors.busy;
+        let address_note = if server.oauth {
+            "A new address asks you to sign in again."
+        } else {
+            "Bots reconnect to the new address."
+        };
+        let mut body = v_flex().w_full().gap_3().child(
+            v_flex()
+                .gap_1p5()
+                .child(section_heading(div()).child("Address"))
+                .child(field_control(Input::new(&self.connectors.url_input)).disabled(busy))
+                .child(note_line(address_note.to_owned(), rush)),
+        );
+        if !server.oauth {
+            body = body.child(
+                v_flex()
+                    .gap_1p5()
+                    .child(section_heading(div()).child("API key"))
+                    .child(
+                        field_control(Input::new(&self.connectors.key_input))
+                            .mask_toggle()
+                            .disabled(busy),
+                    )
+                    .child(note_line(
+                        if server.header {
+                            "A key is saved. Paste a new one to replace it.".to_owned()
+                        } else {
+                            "Only if the server asks for one. Sent as a Bearer token.".to_owned()
+                        },
+                        rush,
+                    )),
+            );
+        }
+        let body = body.children(self.connector_error().map(|error| error_line(&error, rush)));
+        let drop_key = (server.header && !server.oauth).then(|| {
+            let target = server.name.clone();
+            ghost_button("dialog-edit-drop-key")
+                .label("Remove key")
+                .disabled(busy)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.save_server_edit(target.clone(), true, cx);
+                }))
+        });
+        let target = server.name.clone();
+        let footer = h_flex()
+            .w_full()
+            .items_center()
+            .gap_2()
+            .children(drop_key)
+            .child(div().flex_1())
+            .child(self.cancel_button("dialog-edit-cancel", busy, cx))
+            .child(
+                main_button(
+                    "dialog-edit-save",
+                    if busy { "Saving…" } else { "Save" },
+                    busy,
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.save_server_edit(target.clone(), false, cx);
+                })),
+            );
+        Some(Parts {
+            title: dialog_title(
+                text_mark(initial(&server.name), TITLE_LOGO, 0.45, rush),
+                format!("Edit {}", server.name),
+            ),
+            body: body.into_any_element(),
+            footer: footer.into_any_element(),
+            busy,
+        })
     }
 
     fn client_parts(

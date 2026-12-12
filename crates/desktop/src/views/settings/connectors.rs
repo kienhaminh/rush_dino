@@ -1,7 +1,9 @@
-//! Settings › Connectors: two compact lists, each row the service's logo, its name and one line.
-//! Your connectors (`GET /api/mcp/status`) show their state, a Sign in button when one is
-//! needed and a ⋯ menu (Sign out, Remove connector). Available ones (`GET /api/mcp/presets`, grouped into
-//! packages such as Gmail) carry a + to add them. A search field shows once the lists grow.
+//! Settings › Connectors: two compact lists of the ready-made connectors, each row the service's
+//! logo, its name and one line. Your connectors (`GET /api/mcp/status`, those whose address is a
+//! ready-made one's) show their state, a Sign in button when one is needed and a ⋯ menu (Sign
+//! out, Remove connector). Available ones (`GET /api/mcp/presets`, grouped into packages such as
+//! Gmail) carry a + to add them. A search field shows once the lists grow. Servers added by
+//! address are on Settings › MCP servers (`mcp_servers`), which shares this state and actions.
 //! Connected tools are available to every bot. A sign-in comes back to a loopback address on
 //! this computer, and the desktop passes it on to the server, which may run elsewhere.
 
@@ -58,7 +60,7 @@ impl ConnectorState {
         }
     }
 
-    fn tone(&self) -> DotTone {
+    pub(super) fn tone(&self) -> DotTone {
         match self {
             Self::Connecting => DotTone::Live,
             Self::Connected => DotTone::Ok,
@@ -76,6 +78,8 @@ pub struct Connector {
     pub tool_count: u64,
     pub oauth: bool,
     pub signed_in: bool,
+    /// Reached with a fixed header, such as an API key (the server keeps its value).
+    pub header: bool,
     pub scopes: Vec<String>,
     /// Tools that appeared or changed since the connector's first listing, until marked
     /// reviewed: a changed description can steer bots somewhere new.
@@ -167,6 +171,7 @@ pub fn parse_connectors(value: &Value) -> Result<Vec<Connector>, String> {
                     .get("signed_in")
                     .and_then(Value::as_bool)
                     .unwrap_or(false),
+                header: item.get("header").and_then(Value::as_bool).unwrap_or(false),
                 scopes: strings(item.get("scopes")),
                 tools_changed: strings(item.get("tools_changed")),
             }
@@ -245,24 +250,20 @@ pub fn packages(presets: &[Preset]) -> Vec<Package> {
     packages
 }
 
-/// Something the Available list offers to add.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Offer {
-    /// The package of this name, not added yet.
-    Package(String),
-    /// Adds a server by its address.
-    Custom,
-}
-
-/// What can still be added: the packages without a connector of their name, in the server's
-/// order, then a server by its address.
-pub fn offers(list: &[Connector], packages: &[Package]) -> Vec<Offer> {
+/// What Available offers: the packages without a connector of their name, in the server's
+/// order. A server added by its address lives on Settings › MCP servers instead.
+pub fn offers(list: &[Connector], packages: &[Package]) -> Vec<String> {
     packages
         .iter()
         .filter(|p| !list.iter().any(|c| c.name == p.name))
-        .map(|p| Offer::Package(p.name.clone()))
-        .chain(std::iter::once(Offer::Custom))
+        .map(|p| p.name.clone())
         .collect()
+}
+
+/// Whether a connector was made from a ready-made one (found by its address), so it shows on
+/// Connectors; the rest are the operator's own servers.
+pub fn is_ready_made(connector: &Connector, presets: &[Preset]) -> bool {
+    package_of(connector, presets).is_some()
 }
 
 /// Whether a row passes the search: each word of `query` is in one of `words`, case ignored.
@@ -308,8 +309,40 @@ pub enum Panel {
     Package(String),
     /// The form that adds a server by its address.
     Custom,
+    /// The form that changes the address or key of the server of this name.
+    Edit(String),
     /// The dialog for the API key saved under this credentials field (a model's or a service's).
     Key(&'static str),
+}
+
+/// How a server added by its address signs in.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ServerAuth {
+    /// It is open, such as one on this computer.
+    #[default]
+    None,
+    /// Through the browser, after it is added.
+    OAuth,
+    /// With an API key sent as a header.
+    Key,
+}
+
+/// The `Authorization` value for a pasted API key: a key that already names its scheme
+/// (`Bearer …`, `Basic …`, `Token …`) as is, else a Bearer token. `None` when nothing was pasted.
+pub fn key_header(key: &str) -> Option<String> {
+    let key = key.trim();
+    if key.is_empty() {
+        return None;
+    }
+    let named = key.split_once(' ').is_some_and(|(scheme, rest)| {
+        !rest.trim().is_empty()
+            && ["bearer", "basic", "token"].contains(&scheme.to_ascii_lowercase().as_str())
+    });
+    Some(if named {
+        key.to_owned()
+    } else {
+        format!("Bearer {key}")
+    })
 }
 
 /// [`display_name`] in sentence case, so a server named `github` in `config.toml` shows as
@@ -324,7 +357,7 @@ pub fn shown_name(connector: &Connector, presets: &[Preset]) -> String {
 }
 
 /// The uppercase first letter or digit of a name, `?` when it has none.
-fn initial(name: &str) -> String {
+pub(super) fn initial(name: &str) -> String {
     name.chars()
         .find(|c| c.is_alphanumeric())
         .map(|c| c.to_uppercase().collect())
@@ -387,14 +420,21 @@ pub struct ConnectorsState {
     /// `None`: only the lists.
     pub panel: Option<Panel>,
     pub confirm_remove: Option<String>,
-    pub custom_oauth: bool,
+    /// How the server being added signs in.
+    pub custom_auth: ServerAuth,
+    /// The server dialog closed: its fields empty on the next frame.
+    pub(super) clear_server_inputs: bool,
     /// Which way of adding the open package is chosen (its index among the variants).
     pub package_choice: usize,
     pub(super) client_input: Entity<TextareaState>,
     pub(super) name_input: Entity<InputState>,
     pub(super) url_input: Entity<InputState>,
+    /// A server's API key, sent as a header.
+    pub(super) key_input: Entity<InputState>,
     search_input: Entity<InputState>,
+    pub(super) server_search_input: Entity<InputState>,
     _search_change: Subscription,
+    _server_search_change: Subscription,
 }
 
 impl ConnectorsState {
@@ -406,6 +446,14 @@ impl ConnectorsState {
                 cx.notify();
             }
         });
+        let server_search_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Search servers"));
+        let server_search_change =
+            cx.subscribe(&server_search_input, |_, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    cx.notify();
+                }
+            });
         Self {
             list: None,
             presets: Vec::new(),
@@ -417,7 +465,8 @@ impl ConnectorsState {
             client_form: None,
             panel: None,
             confirm_remove: None,
-            custom_oauth: false,
+            custom_auth: ServerAuth::None,
+            clear_server_inputs: false,
             package_choice: 0,
             client_input: cx.new(|cx| {
                 TextareaState::new(window, cx)
@@ -427,8 +476,15 @@ impl ConnectorsState {
             name_input: cx.new(|cx| InputState::new(window, cx).placeholder("e.g. wiki")),
             url_input: cx
                 .new(|cx| InputState::new(window, cx).placeholder("https://example.com/mcp")),
+            key_input: cx.new(|cx| {
+                InputState::new(window, cx)
+                    .masked(true)
+                    .placeholder("Paste the key")
+            }),
             search_input,
+            server_search_input,
             _search_change: search_change,
+            _server_search_change: server_search_change,
         }
     }
 
@@ -452,14 +508,14 @@ impl ConnectorsState {
         self.panel = (self.panel.as_ref() != Some(&panel)).then_some(panel);
     }
 
-    fn cancel_sign_in(&mut self) {
+    pub(super) fn cancel_sign_in(&mut self) {
         self.signing_in = None;
         if let Some(cancel) = self.sign_in_cancel.take() {
             let _ = cancel.send(());
         }
     }
 
-    fn connector(&self, name: &str) -> Option<&Connector> {
+    pub(super) fn connector(&self, name: &str) -> Option<&Connector> {
         self.list
             .as_ref()
             .and_then(|list| list.as_ref().ok())
@@ -514,7 +570,8 @@ impl SettingsView {
         );
     }
 
-    /// Re-polls connectors every [`CONNECTORS_REFRESH`] while Settings › Connectors is open.
+    /// Re-polls connectors every [`CONNECTORS_REFRESH`] while Settings › Connectors or MCP
+    /// servers is open.
     pub(crate) fn start_connectors_refresh(&mut self, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             loop {
@@ -523,7 +580,10 @@ impl SettingsView {
                     let state = view.app_state.read(cx);
                     let visible = state.server_status.is_ready()
                         && state.active_section == NavSection::Settings
-                        && state.active_settings_section == SettingsSectionKind::Connectors;
+                        && matches!(
+                            state.active_settings_section,
+                            SettingsSectionKind::Connectors | SettingsSectionKind::McpServers
+                        );
                     if visible {
                         view.refresh_connectors(cx);
                     }
@@ -599,7 +659,7 @@ impl SettingsView {
         );
     }
 
-    pub(super) fn add_custom(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn add_custom(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         let name = self
             .connectors
             .name_input
@@ -613,25 +673,27 @@ impl SettingsView {
             cx.notify();
             return;
         }
-        let oauth = self.connectors.custom_oauth;
-        let inputs = [
-            self.connectors.name_input.clone(),
-            self.connectors.url_input.clone(),
-        ];
-        let window = window.window_handle();
+        let auth = self.connectors.custom_auth;
+        let header = key_header(&self.connectors.key_input.read(cx).value());
+        if auth == ServerAuth::Key && header.is_none() {
+            self.connectors.feedback = Some(("Paste the key, or choose None.".to_owned(), true));
+            cx.notify();
+            return;
+        }
+        let oauth = auth == ServerAuth::OAuth;
+        let mut body = json!({ "name": name, "url": url, "oauth": oauth });
+        if let (ServerAuth::Key, Some(header)) = (auth, header) {
+            body["auth_header"] = Value::String(header);
+        }
         self.connector_action(
             cx,
             Method::POST,
             "/api/mcp/servers".to_owned(),
-            json!({ "name": name, "url": url, "oauth": oauth }),
+            body,
             (!oauth).then(|| format!("Added {name}.")),
             move |view, cx| {
                 view.connectors.panel = None;
-                let _ = window.update(cx, |_, window, cx| {
-                    for input in inputs {
-                        input.update(cx, |input, cx| input.set_value("", window, cx));
-                    }
-                });
+                view.connectors.clear_server_inputs = true;
                 if oauth {
                     view.sign_in_connector(name, cx);
                 }
@@ -640,7 +702,7 @@ impl SettingsView {
     }
 
     /// Opens the browser to sign in to `name`; the answer comes back to this computer.
-    fn sign_in_connector(&mut self, name: String, cx: &mut Context<Self>) {
+    pub(super) fn sign_in_connector(&mut self, name: String, cx: &mut Context<Self>) {
         let Some(api) = self.app_state.read(cx).api.clone() else {
             return;
         };
@@ -774,7 +836,7 @@ impl SettingsView {
         );
     }
 
-    fn sign_out_connector(&mut self, name: String, cx: &mut Context<Self>) {
+    pub(super) fn sign_out_connector(&mut self, name: String, cx: &mut Context<Self>) {
         self.connector_action(
             cx,
             Method::POST,
@@ -785,7 +847,7 @@ impl SettingsView {
         );
     }
 
-    fn mark_connector_tools_reviewed(&mut self, name: String, cx: &mut Context<Self>) {
+    pub(super) fn mark_connector_tools_reviewed(&mut self, name: String, cx: &mut Context<Self>) {
         self.connector_action(
             cx,
             Method::POST,
@@ -798,14 +860,84 @@ impl SettingsView {
 
     fn remove_connector(&mut self, name: String, cx: &mut Context<Self>) {
         self.connectors.confirm_remove = None;
+        let done = match self.connectors.connector(&name) {
+            Some(found) if !is_ready_made(found, &self.connectors.presets) => "Server removed.",
+            _ => "Connector removed.",
+        };
         let path = format!("/api/mcp/servers/{}", segment(&name));
         self.connector_action(
             cx,
             Method::DELETE,
             path,
             json!({}),
-            Some("Connector removed.".to_owned()),
+            Some(done.to_owned()),
             |_, _| {},
+        );
+    }
+
+    /// Opens the dialog that changes server `name`'s address or key, its address filled in.
+    pub(super) fn open_edit_server(
+        &mut self,
+        name: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(url) = self.connectors.connector(&name).map(|c| c.url.clone()) else {
+            return;
+        };
+        self.connectors.confirm_remove = None;
+        self.connectors.feedback = None;
+        self.connectors
+            .url_input
+            .update(cx, |input, cx| input.set_value(url, window, cx));
+        self.connectors
+            .key_input
+            .update(cx, |input, cx| input.set_value("", window, cx));
+        self.connectors.panel = Some(Panel::Edit(name));
+        cx.notify();
+    }
+
+    /// Saves what the edit dialog changed: a new address, a new key, or (`drop_key`) no key.
+    pub(super) fn save_server_edit(
+        &mut self,
+        name: String,
+        drop_key: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(current) = self.connectors.connector(&name).cloned() else {
+            return;
+        };
+        let url = self.connectors.url_input.read(cx).value().trim().to_owned();
+        let mut body = serde_json::Map::new();
+        if !url.is_empty() && url != current.url {
+            body.insert("url".to_owned(), Value::String(url));
+        }
+        if drop_key {
+            body.insert("auth_header".to_owned(), Value::Null);
+        } else if let Some(header) = key_header(&self.connectors.key_input.read(cx).value()) {
+            body.insert("auth_header".to_owned(), Value::String(header));
+        }
+        if body.is_empty() {
+            self.connectors.panel = None;
+            self.connectors.clear_server_inputs = true;
+            cx.notify();
+            return;
+        }
+        let done = if drop_key {
+            format!("Removed the key of {name}.")
+        } else {
+            format!("Saved {name}.")
+        };
+        self.connector_action(
+            cx,
+            Method::PATCH,
+            format!("/api/mcp/servers/{}", segment(&name)),
+            Value::Object(body),
+            Some(done),
+            |view, _| {
+                view.connectors.panel = None;
+                view.connectors.clear_server_inputs = true;
+            },
         );
     }
 }
@@ -816,12 +948,10 @@ pub(super) const ROW_LOGO: f32 = 32.0;
 const ROW_HEIGHT: f32 = 56.0;
 /// A row's side padding. The lists sit this far outside the page column, so logos line up
 /// with the page title and a hovered row's fill has room around them.
-const ROW_INSET: f32 = 12.0;
+pub(super) const ROW_INSET: f32 = 12.0;
 const SEARCH_WIDTH: f32 = 220.0;
 /// From this many rows on, a search field sits on the page title's line.
 pub const SEARCH_FROM: usize = 9;
-const CUSTOM_TITLE: &str = "Other MCP server";
-const CUSTOM_DETAIL: &str = "Any MCP server over HTTP.";
 
 /// Whether the page shows its search field: once the list is long, or while a search is typed.
 pub fn shows_search(rows: usize, query: &str) -> bool {
@@ -840,8 +970,12 @@ pub fn render_connectors_section(
         .value()
         .trim()
         .to_owned();
+    let presets = &view.connectors.presets;
     let rows = match view.connectors.list.as_ref() {
-        Some(Ok(list)) => list.len() + offers(list, &packages(&view.connectors.presets)).len(),
+        Some(Ok(list)) => {
+            list.iter().filter(|c| is_ready_made(c, presets)).count()
+                + offers(list, &packages(presets)).len()
+        }
         _ => 0,
     };
     let mut title_line = h_flex()
@@ -877,7 +1011,7 @@ pub fn render_connectors_section(
         .into_any_element()
 }
 
-fn note(text: &str, rush: &RushTheme) -> AnyElement {
+pub(super) fn note(text: &str, rush: &RushTheme) -> AnyElement {
     div()
         .py_4()
         .text_size(TYPE_MICRO)
@@ -892,6 +1026,31 @@ pub(super) fn package_logo(name: &str, size: f32, rush: &RushTheme, cx: &App) ->
         .unwrap_or_else(|| text_mark(initial(name), size, 0.45, rush))
 }
 
+/// The loaded list, else what stands in for it: a loading line, or the error with Try again.
+pub(super) fn loaded_list<'a>(
+    view: &'a SettingsView,
+    loading: &str,
+    rush: &RushTheme,
+    cx: &mut Context<SettingsView>,
+) -> Result<&'a [Connector], AnyElement> {
+    match view.connectors.list.as_ref() {
+        None => Err(note(loading, rush)),
+        Some(Err(err)) => Err(v_flex()
+            .py_3()
+            .gap_3()
+            .items_start()
+            .child(inline_feedback(err, true, rush))
+            .child(
+                secondary_button("connectors-retry")
+                    .label("Try again")
+                    .disabled(view.connectors.loading)
+                    .on_click(cx.listener(|this, _, _, cx| this.refresh_connectors(cx))),
+            )
+            .into_any_element()),
+        Some(Ok(list)) => Ok(list),
+    }
+}
+
 /// Your connectors, then what can be added, each followed by the panel of its chosen row.
 fn render_lists(
     view: &SettingsView,
@@ -899,25 +1058,9 @@ fn render_lists(
     rush: &RushTheme,
     cx: &mut Context<SettingsView>,
 ) -> Vec<AnyElement> {
-    let list = match view.connectors.list.as_ref() {
-        None => return vec![note("Loading connectors…", rush)],
-        Some(Err(err)) => {
-            return vec![
-                v_flex()
-                    .py_3()
-                    .gap_3()
-                    .items_start()
-                    .child(inline_feedback(err, true, rush))
-                    .child(
-                        secondary_button("connectors-retry")
-                            .label("Try again")
-                            .disabled(view.connectors.loading)
-                            .on_click(cx.listener(|this, _, _, cx| this.refresh_connectors(cx))),
-                    )
-                    .into_any_element(),
-            ];
-        }
-        Some(Ok(list)) => list,
+    let list = match loaded_list(view, "Loading connectors…", rush, cx) {
+        Ok(list) => list,
+        Err(stand_in) => return vec![stand_in],
     };
     let state = &view.connectors;
     let packages = packages(&state.presets);
@@ -926,6 +1069,7 @@ fn render_lists(
     let added: Vec<AnyElement> = list
         .iter()
         .enumerate()
+        .filter(|(_, c)| is_ready_made(c, &state.presets))
         .filter(|(_, c)| matches_search(query, &[&shown_name(c, &state.presets), &c.name]))
         .map(|(idx, connector)| connector_row(view, idx, connector, rush, cx))
         .collect();
@@ -935,21 +1079,12 @@ fn render_lists(
     }
 
     let mut offered: Vec<AnyElement> = Vec::new();
-    for (idx, offer) in offers(list, &packages).into_iter().enumerate() {
-        match offer {
-            Offer::Package(name) => {
-                let Some(package) = packages.iter().find(|p| p.name == name) else {
-                    continue;
-                };
-                if matches_search(query, &[&package.label, &package.description]) {
-                    offered.push(package_row(view, idx, package, rush, cx));
-                }
-            }
-            Offer::Custom => {
-                if matches_search(query, &[CUSTOM_TITLE, CUSTOM_DETAIL]) {
-                    offered.push(custom_row(view, rush, cx));
-                }
-            }
+    for (idx, name) in offers(list, &packages).into_iter().enumerate() {
+        let Some(package) = packages.iter().find(|p| p.name == name) else {
+            continue;
+        };
+        if matches_search(query, &[&package.label, &package.description]) {
+            offered.push(package_row(view, idx, package, rush, cx));
         }
     }
     if !offered.is_empty() {
@@ -1125,25 +1260,6 @@ fn package_row(
         selected: state.panel.as_ref() == Some(&panel),
     }
     .render(Some(panel), rush, cx)
-}
-
-fn custom_row(view: &SettingsView, rush: &RushTheme, cx: &mut Context<SettingsView>) -> AnyElement {
-    let add = action_icon("connector-add-custom", KitIcon::Plus, "Add an MCP server").on_click(
-        cx.listener(|this, _, _, cx| {
-            this.connectors.panel = Some(Panel::Custom);
-            cx.notify();
-        }),
-    );
-    RowView {
-        id: "connector-offer-custom".into(),
-        logo: text_mark("MCP".to_owned(), ROW_LOGO, 0.3, rush),
-        tone: None,
-        detail: CUSTOM_DETAIL.to_owned(),
-        title: CUSTOM_TITLE.to_owned(),
-        actions: vec![add.into_any_element()],
-        selected: view.connectors.panel == Some(Panel::Custom),
-    }
-    .render(Some(Panel::Custom), rush, cx)
 }
 
 /// The logo of the service a connector was made from, else the first letter of its name.
@@ -1356,7 +1472,7 @@ pub(super) fn panel_line(
 }
 
 /// The panel under Your connectors: the confirmation of a removal.
-fn render_connector_panel(
+pub(super) fn render_connector_panel(
     view: &SettingsView,
     rush: &RushTheme,
     cx: &mut Context<SettingsView>,
@@ -1380,6 +1496,14 @@ fn render_remove_confirm(
     cx: &mut Context<SettingsView>,
 ) -> AnyElement {
     let target = connector.name.clone();
+    let (what, name) = if is_ready_made(connector, &view.connectors.presets) {
+        (
+            "Remove connector",
+            shown_name(connector, &view.connectors.presets),
+        )
+    } else {
+        ("Remove server", connector.name.clone())
+    };
     let cancel = ghost_button("connector-remove-cancel")
         .label("Cancel")
         .on_click(cx.listener(|this, _, _, cx| {
@@ -1387,16 +1511,13 @@ fn render_remove_confirm(
             cx.notify();
         }));
     let remove = destructive_button("connector-remove-confirm")
-        .label("Remove connector")
+        .label(what)
         .disabled(view.connectors.busy)
         .on_click(cx.listener(move |this, _, _, cx| {
             this.remove_connector(target.clone(), cx);
         }));
     panel_line(
-        format!(
-            "Remove {}?",
-            shown_name(connector, &view.connectors.presets)
-        ),
+        format!("Remove {name}?"),
         Some(if connector.signed_in {
             "Its sign-in is revoked and its tools go away.".to_owned()
         } else {

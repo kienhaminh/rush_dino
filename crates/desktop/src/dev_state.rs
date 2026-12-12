@@ -248,6 +248,7 @@ mod tests {
             ("security", SettingsSectionKind::Server),
             ("devices", SettingsSectionKind::Server),
             ("connectors", SettingsSectionKind::Connectors),
+            ("mcp_servers", SettingsSectionKind::McpServers),
             ("app", SettingsSectionKind::App),
         ] {
             let parsed: SettingsSectionKind =

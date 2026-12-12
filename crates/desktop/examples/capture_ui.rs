@@ -40,7 +40,8 @@ use rushdino_desktop::state::{
 };
 use rushdino_desktop::theme::{self, AppearancePreference};
 use rushdino_desktop::views::settings::snapshot::{
-    self as settings_snapshot, ConnectorPanel, MoveDataFixture, MoveDataShown, SettingsFixture,
+    self as settings_snapshot, ConnectorPanel, MoveDataFixture, MoveDataShown, ServerAuth,
+    SettingsFixture,
 };
 use rushdino_desktop::views::{
     channels::snapshot as channels_snapshot, chat::dev::snapshot as dev_snapshot,
@@ -900,11 +901,6 @@ fn scenes() -> Vec<Scene> {
             false,
         ),
         scene(
-            "settings_connectors_add_custom",
-            setup_settings_connectors_add_custom,
-            false,
-        ),
-        scene(
             "settings_connectors_add_github",
             setup_settings_connectors_add_github,
             false,
@@ -922,6 +918,37 @@ fn scenes() -> Vec<Scene> {
         scene(
             "settings_connectors_error",
             setup_settings_connectors_error,
+            false,
+        ),
+        scene("settings_mcp_servers", setup_settings_mcp_servers, true),
+        scene(
+            "settings_mcp_servers_empty",
+            setup_settings_mcp_servers_empty,
+            false,
+        ),
+        scene(
+            "settings_mcp_servers_many",
+            setup_settings_mcp_servers_many,
+            false,
+        ),
+        scene(
+            "settings_mcp_servers_add",
+            setup_settings_mcp_servers_add,
+            false,
+        ),
+        scene(
+            "settings_mcp_servers_add_key",
+            setup_settings_mcp_servers_add_key,
+            false,
+        ),
+        scene(
+            "settings_mcp_servers_edit",
+            setup_settings_mcp_servers_edit,
+            false,
+        ),
+        scene(
+            "settings_mcp_servers_remove",
+            setup_settings_mcp_servers_remove,
             false,
         ),
         scene("settings_server_computers", setup_settings_computers, true),
@@ -3377,8 +3404,8 @@ fn setup_settings_computers_code(state: &mut AppState) {
     }));
 }
 
-/// Settings › Connectors: Gmail signed in for Main and Writer, Drive waiting for a sign-in, a
-/// hand-written server open to every bot and one that failed.
+/// Settings › Connectors: Gmail signed in, Drive waiting for a sign-in and GitHub working. The
+/// fixture's hand-written server (postgres) shows on MCP servers instead.
 fn setup_settings_connectors(state: &mut AppState) {
     setup_settings_server(state);
     state.active_settings_section = SettingsSectionKind::Connectors;
@@ -3390,8 +3417,8 @@ fn setup_settings_connectors(state: &mut AppState) {
     }));
 }
 
-/// No connector yet: Gmail, Google Drive, GitHub, Railway, Vercel, Supabase and any other server
-/// offered, each with a +.
+/// No connector yet: Gmail, Google Drive, GitHub, Railway, Vercel and Supabase offered, each
+/// with a +.
 fn setup_settings_connectors_empty(state: &mut AppState) {
     setup_settings_server(state);
     state.active_settings_section = SettingsSectionKind::Connectors;
@@ -3403,8 +3430,8 @@ fn setup_settings_connectors_empty(state: &mut AppState) {
     }));
 }
 
-/// A dozen connectors, Railway and Supabase (read only) among them: the lists stay two columns of
-/// one-line rows, and a search field shows.
+/// A dozen connectors, Railway and Supabase (read only) among them; the hand-written ones show
+/// on MCP servers, so Connectors keeps its ready-made ones.
 fn setup_settings_connectors_many(state: &mut AppState) {
     setup_settings_server(state);
     state.active_settings_section = SettingsSectionKind::Connectors;
@@ -3461,19 +3488,6 @@ fn setup_settings_connectors_add_gmail(state: &mut AppState) {
     }));
 }
 
-/// The + on Other MCP server: its name, address and whether it signs in.
-fn setup_settings_connectors_add_custom(state: &mut AppState) {
-    setup_settings_server(state);
-    state.active_settings_section = SettingsSectionKind::Connectors;
-    settings_snapshot::set(Some(SettingsFixture {
-        config: Some(settings_config_fixture()),
-        connectors: Some(Ok(json!([]))),
-        connector_presets: Some(connector_presets_fixture()),
-        connector_panel: Some(ConnectorPanel::Custom),
-        ..Default::default()
-    }));
-}
-
 /// The + on GitHub: full access or read only.
 fn setup_settings_connectors_add_github(state: &mut AppState) {
     setup_settings_server(state);
@@ -3515,6 +3529,117 @@ fn setup_settings_connectors_add_supabase(state: &mut AppState) {
         connector_panel: Some(ConnectorPanel::Package("supabase".to_owned())),
         ..Default::default()
     }));
+}
+
+/// The servers added by address on their own page: one working with a key, one on this computer
+/// still connecting, one waiting for a sign-in, one with changed tools and one that failed.
+/// Gmail and Drive stay on Connectors.
+fn mcp_servers_fixture() -> serde_json::Value {
+    let mut list = connectors_fixture();
+    let more = json!([
+        { "name": "wiki", "url": "https://wiki.example.com/mcp", "header": true,
+          "status": { "kind": "connected" }, "tool_count": 6 },
+        { "name": "figma", "url": "http://127.0.0.1:3845/mcp", "status": { "kind": "connecting" }, "tool_count": 0 },
+        { "name": "notes", "url": "https://notes.example.com/mcp", "oauth": true, "signed_in": false,
+          "status": { "kind": "sign_in_required", "message": "Sign in to notes in Settings › MCP servers." }, "tool_count": 0 },
+        { "name": "tracker", "url": "https://mcp.tracker.example.com/v1", "oauth": true, "signed_in": true,
+          "status": { "kind": "connected" }, "tool_count": 23, "tools_changed": ["create_issue"] },
+    ]);
+    if let (Some(list), Some(more)) = (list.as_array_mut(), more.as_array()) {
+        list.extend(more.iter().cloned());
+    }
+    list
+}
+
+fn mcp_servers_scene(
+    state: &mut AppState,
+    connectors: serde_json::Value,
+    fixture: SettingsFixture,
+) {
+    setup_settings_server(state);
+    state.active_settings_section = SettingsSectionKind::McpServers;
+    settings_snapshot::set(Some(SettingsFixture {
+        config: Some(settings_config_fixture()),
+        connectors: Some(Ok(connectors)),
+        connector_presets: Some(connector_presets_fixture()),
+        ..fixture
+    }));
+}
+
+fn setup_settings_mcp_servers(state: &mut AppState) {
+    mcp_servers_scene(state, mcp_servers_fixture(), SettingsFixture::default());
+}
+
+/// Only ready-made connectors so far: the page says how to add a server.
+fn setup_settings_mcp_servers_empty(state: &mut AppState) {
+    let gmail = connectors_fixture()[0].clone();
+    mcp_servers_scene(state, json!([gmail]), SettingsFixture::default());
+}
+
+/// A dozen servers: a search field joins the title.
+fn setup_settings_mcp_servers_many(state: &mut AppState) {
+    let mut list = mcp_servers_fixture();
+    if let Some(items) = list.as_array_mut() {
+        for (idx, name) in ["docs", "crm", "billing", "metrics", "search", "calendar"]
+            .into_iter()
+            .enumerate()
+        {
+            items.push(
+                json!({ "name": name, "url": format!("https://{name}.example.com/mcp"),
+                "status": { "kind": "connected" }, "tool_count": 2 + idx }),
+            );
+        }
+    }
+    mcp_servers_scene(state, list, SettingsFixture::default());
+}
+
+/// Add a server: its name, address and how it signs in.
+fn setup_settings_mcp_servers_add(state: &mut AppState) {
+    mcp_servers_scene(
+        state,
+        mcp_servers_fixture(),
+        SettingsFixture {
+            connector_panel: Some(ConnectorPanel::Custom),
+            ..Default::default()
+        },
+    );
+}
+
+/// Add a server that takes an API key.
+fn setup_settings_mcp_servers_add_key(state: &mut AppState) {
+    mcp_servers_scene(
+        state,
+        mcp_servers_fixture(),
+        SettingsFixture {
+            connector_panel: Some(ConnectorPanel::Custom),
+            server_auth: Some(ServerAuth::Key),
+            ..Default::default()
+        },
+    );
+}
+
+/// Edit… on wiki, which has a key saved: its address, a field to replace the key, Remove key.
+fn setup_settings_mcp_servers_edit(state: &mut AppState) {
+    mcp_servers_scene(
+        state,
+        mcp_servers_fixture(),
+        SettingsFixture {
+            connector_panel: Some(ConnectorPanel::Edit("wiki".to_owned())),
+            ..Default::default()
+        },
+    );
+}
+
+/// Remove server on postgres: the confirmation under the list.
+fn setup_settings_mcp_servers_remove(state: &mut AppState) {
+    mcp_servers_scene(
+        state,
+        mcp_servers_fixture(),
+        SettingsFixture {
+            connector_removing: Some("postgres".to_owned()),
+            ..Default::default()
+        },
+    );
 }
 
 fn setup_settings_connectors_error(state: &mut AppState) {
