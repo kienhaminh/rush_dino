@@ -733,7 +733,9 @@ impl AgentEngine {
             return Err(error.into());
         }
 
-        self.pending_assistant_runs.hold(job).await;
+        self.pending_assistant_runs
+            .hold(job, Some(self.clone()))
+            .await;
         let (snapshot, start_now) = match self
             .runtime
             .enqueue_committed_run_under_guard(&conversation_id, &run_id, &mut guard)
@@ -760,8 +762,7 @@ impl AgentEngine {
     /// Spawns a held run; a run its lane has already taken is left alone.
     pub(crate) async fn launch_held_run(self: &Arc<Self>, run_id: &str) {
         if let Some(job) = self.pending_assistant_runs.take(run_id).await {
-            let engine = self.clone();
-            tokio::spawn(async move { engine.execute_assistant_run(job).await });
+            self.clone().spawn_assistant_run(job);
         }
     }
 
