@@ -241,7 +241,8 @@ mod tests {
     #[test]
     fn settings_pages_saved_under_old_names_open_where_they_moved() {
         for (saved, page) in [
-            ("providers", SettingsSectionKind::Models),
+            ("providers", SettingsSectionKind::Providers),
+            ("models", SettingsSectionKind::Providers),
             ("metrics", SettingsSectionKind::Usage),
             ("general", SettingsSectionKind::Server),
             ("security", SettingsSectionKind::Server),

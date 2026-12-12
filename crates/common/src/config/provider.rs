@@ -40,7 +40,7 @@ impl Provider {
             (Provider::OpenAI | Provider::Anthropic, AuthMethod::OAuth | AuthMethod::Cli) => Ok(()),
             (Provider::OpenAI | Provider::Anthropic, AuthMethod::ApiKey) => Err(format!(
                 "{} connects only by subscription sign-in or local CLI, not an API key. \
-                 Sign in from Settings › Models in the RushDino desktop app.",
+                 Sign in from Settings › Providers in the RushDino desktop app.",
                 self.display_name()
             )),
             (Provider::OpenRouter | Provider::Vercel, AuthMethod::ApiKey) => Ok(()),

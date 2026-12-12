@@ -198,7 +198,7 @@ impl SettingsView {
                                         || state.active_section
                                             != crate::state::NavSection::Settings
                                         || state.active_settings_section
-                                            != crate::state::SettingsSectionKind::Models
+                                            != crate::state::SettingsSectionKind::Providers
                                         || !state.subscriptions.iter().any(|sub| {
                                             sub.profile_id == profile
                                                 && super::usage::awaiting_usage(sub)

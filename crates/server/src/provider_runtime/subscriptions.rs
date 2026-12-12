@@ -152,7 +152,7 @@ fn stored_token_fingerprint(provider: &str, token: &str, profile: &ProviderProfi
 }
 
 /// What the card says when a sign-in profile can't give a token. Sign-in failures are written
-/// for the user ("…has expired. Sign in again in Settings → Models."); anything else stays
+/// for the user ("…has expired. Sign in again in Settings → Providers."); anything else stays
 /// generic so no internal detail reaches the card.
 fn credential_error(error: &AppError) -> String {
     match error {

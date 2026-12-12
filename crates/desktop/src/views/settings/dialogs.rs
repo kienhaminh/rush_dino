@@ -28,7 +28,7 @@ use super::SettingsView;
 use super::connectors::{
     ClientForm, Panel, client_form_text, package_logo, packages, shown_name, text_mark,
 };
-use super::models::{MODEL_KEYS, SERVICE_KEYS};
+use super::providers::{MODEL_KEYS, SERVICE_KEYS};
 
 const DIALOG_WIDTH: f32 = 420.0;
 const TITLE_LOGO: f32 = 20.0;

@@ -128,7 +128,7 @@ fn cli_sets_up_a_headless_server() {
         );
         assert!(!output.status.success(), "{provider} took an API key");
         assert!(
-            String::from_utf8_lossy(&output.stderr).contains("Settings › Models"),
+            String::from_utf8_lossy(&output.stderr).contains("Settings › Providers"),
             "{output:?}"
         );
     }

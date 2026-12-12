@@ -31,7 +31,7 @@ pub struct SettingsFixture {
     pub credentials: Option<Value>,
     /// Seeded `/api/providers` profiles, which hold the model keys.
     pub profiles: Option<Vec<ProviderProfileSummary>>,
-    /// Models rows opened to every quota window, by profile id.
+    /// Providers rows opened to every quota window, by profile id.
     pub expanded_accounts: Vec<String>,
     /// Seeded `/api/version/status` snapshot for `capture_ui`.
     pub update_status: Option<UpdateStatusSnapshot>,

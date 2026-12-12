@@ -8,11 +8,11 @@ use crate::state::ServerStatus;
 
 use super::components::DotTone;
 use super::count_noun;
-use super::models::{
+use super::profile_key_provider;
+use super::providers::{
     account_status, accounts, chat_blocker_copy, credential_is_set, oauth_status_label,
     profile_api_key_set,
 };
-use super::profile_key_provider;
 use super::server::{connection_line, network_label};
 use super::should_reload_on_settings_observe;
 use super::usage::{
@@ -536,7 +536,7 @@ fn models_refreshes_once_per_visit_and_on_server_switch() {
     let mut visit = None;
     let mut state = AppState::new_idle();
     state.active_section = NavSection::Settings;
-    state.active_settings_section = SettingsSectionKind::Models;
+    state.active_settings_section = SettingsSectionKind::Providers;
     assert!(!entered_models(&mut visit, &state));
     state.api = Some(
         crate::client::ApiClient::new("http://127.0.0.1:28847", "0011223344556677")
@@ -552,7 +552,7 @@ fn models_refreshes_once_per_visit_and_on_server_switch() {
     assert!(entered_models(&mut visit, &state));
     state.active_settings_section = SettingsSectionKind::Server;
     assert!(!entered_models(&mut visit, &state));
-    state.active_settings_section = SettingsSectionKind::Models;
+    state.active_settings_section = SettingsSectionKind::Providers;
     assert!(entered_models(&mut visit, &state));
     state.active_section = NavSection::Chat;
     assert!(!entered_models(&mut visit, &state));
@@ -686,13 +686,12 @@ fn a_code_made_here_carries_an_address_another_computer_can_use() {
 fn chat_blocker_reads_the_usual_reason_in_plain_words() {
     let plain = "Chat needs a model. Sign in to ChatGPT or Claude, or add an OpenRouter key.";
     assert_eq!(chat_blocker_copy(None), plain);
-    for usual in [
-        "Connect your ChatGPT or Claude subscription in Settings → Models to enable chat on this server.",
-        // What servers from before the page was renamed say.
-        "Connect your ChatGPT or Claude subscription in Settings → Providers to enable chat on this server.",
-    ] {
-        assert_eq!(chat_blocker_copy(Some(usual)), plain);
-    }
+    assert_eq!(
+        chat_blocker_copy(Some(
+            "Connect your ChatGPT or Claude subscription in Settings → Providers to enable chat on this server."
+        )),
+        plain
+    );
     assert_eq!(
         chat_blocker_copy(Some("model gpt-x is not available")),
         "Chat can't start: model gpt-x is not available"

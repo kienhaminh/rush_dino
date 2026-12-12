@@ -92,12 +92,13 @@ fn credential_errors_show_sign_in_advice_and_hide_internal_detail() {
     let expired = AppError::ProviderFailed(ProviderFailure {
         kind: ProviderErrorKind::Rejected,
         http_status: Some(401),
-        message: "the sign-in for 'Claude Code' has expired. Sign in again in Settings → Models."
-            .into(),
+        message:
+            "the sign-in for 'Claude Code' has expired. Sign in again in Settings → Providers."
+                .into(),
     });
     assert_eq!(
         credential_error(&expired),
-        "the sign-in for 'Claude Code' has expired. Sign in again in Settings → Models."
+        "the sign-in for 'Claude Code' has expired. Sign in again in Settings → Providers."
     );
     let internal = AppError::Agent("configuration lock failed: /secret/path".into());
     assert_eq!(

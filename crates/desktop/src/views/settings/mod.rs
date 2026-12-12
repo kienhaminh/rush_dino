@@ -5,8 +5,8 @@ mod desktop_clis;
 mod devices;
 mod dialogs;
 pub(crate) use desktop_clis::{DesktopCli, detect_desktop_clis};
-mod models;
 mod move_data;
+mod providers;
 mod server;
 #[cfg(feature = "visual-snapshot")]
 pub mod snapshot;
@@ -95,13 +95,13 @@ pub(crate) fn should_reload_on_settings_observe(
         && (!was_on_settings || loaded_for_generation != Some(next_gen))
 }
 
-// A visit ends when Models closes or the connection drops. Record it before
+// A visit ends when Providers closes or the connection drops. Record it before
 // issuing requests so their AppState notifications cannot trigger a refresh loop.
 fn entered_models(previous: &mut Option<u64>, state: &AppState) -> bool {
     let current = (state.api.is_some()
         && state.server_status.is_ready()
         && state.active_section == NavSection::Settings
-        && state.active_settings_section == SettingsSectionKind::Models)
+        && state.active_settings_section == SettingsSectionKind::Providers)
         .then_some(state.connection_generation);
     let last = std::mem::replace(previous, current);
     current.is_some() && last != current
@@ -142,12 +142,12 @@ pub struct SettingsView {
     pub(crate) desktop_update_checked: bool,
     pub(crate) desktop_update_feedback: Option<(String, bool)>,
 
-    // Models -> Auto-detected CLIs (`None` until the first load)
+    // Providers -> Auto-detected CLIs (`None` until the first load)
     pub(crate) cli_providers: Option<Result<Vec<CliProviderStatus>, String>>,
     pub(crate) cli_providers_loading: bool,
     pub(crate) cli_providers_feedback: Option<(String, bool)>,
 
-    // Models and Connectors -> API keys (a key's form opens as `connectors.panel`)
+    // Providers -> API keys (a key's form opens as `connectors.panel`)
     pub(crate) credential_inputs: HashMap<String, Entity<InputState>>,
     pub(crate) pending_clear_credential_inputs: Vec<String>,
     /// Whether the add/replace dialog is open, and what it shows (kept while it fades out).
@@ -155,10 +155,10 @@ pub struct SettingsView {
     dialog_kind: Option<dialogs::SettingsDialog>,
     pub(crate) saving_credentials: bool,
     pub(crate) credentials_feedback: Option<(String, bool)>,
-    /// Models: the accounts opened to every quota window, by [`models::Account::key`].
+    /// Providers: the accounts opened to every quota window, by [`providers::Account::key`].
     pub(crate) expanded_accounts: std::collections::HashSet<String>,
 
-    // Models -> OpenRouter OAuth
+    // Providers -> OpenRouter OAuth
     pub(crate) oauth_session: Option<OAuthSessionState>,
     pub(crate) oauth_busy: bool,
     pub(crate) subscription_sign_in: Option<subscription_oauth::SubscriptionSignIn>,
@@ -1154,7 +1154,7 @@ impl Render for SettingsView {
         };
 
         // Header band with the "Settings" title, then a flat list of nav rows whose labels line
-        // up with the title and whose rows line up with the rail's buttons. Models first: it is
+        // up with the title and whose rows line up with the rail's buttons. Providers first: it is
         // what chat needs.
         let nav_list = v_flex()
             .w_full()
@@ -1163,9 +1163,9 @@ impl Render for SettingsView {
             .pb_3()
             .gap(NAV_ROW_GAP)
             .child(nav_row(
-                "settings-nav-models",
-                SettingsSectionKind::Models,
-                "Models",
+                "settings-nav-providers",
+                SettingsSectionKind::Providers,
+                "Providers",
                 Icon::new(IconName::Cpu),
                 0,
             ))
@@ -1218,7 +1218,7 @@ impl Render for SettingsView {
             .child(nav_list);
 
         let page_content = match active_section {
-            SettingsSectionKind::Models => models::render_models_section(self, &rush, cx),
+            SettingsSectionKind::Providers => providers::render_providers_section(self, &rush, cx),
             SettingsSectionKind::Connectors => {
                 connectors::render_connectors_section(self, &rush, cx)
             }

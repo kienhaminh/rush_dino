@@ -282,7 +282,7 @@ pub fn plan_label(raw: &str) -> Option<String> {
     Some(words.join(" "))
 }
 
-/// The quota window closest to running out, the one a Models row shows at rest. None while the
+/// The quota window closest to running out, the one a Providers row shows at rest. None while the
 /// plan reports no usage it can stand behind.
 pub fn headline_window(sub: &SubscriptionMetrics) -> Option<&QuotaWindow> {
     if !sub.is_available_or_stale() {
@@ -297,10 +297,10 @@ pub fn headline_window(sub: &SubscriptionMetrics) -> Option<&QuotaWindow> {
         })
 }
 
-/// Width of the bar in a Models row's compact quota.
+/// Width of the bar in a Providers row's compact quota.
 const METER_BAR_WIDTH: f32 = 72.0;
 
-/// A Models row's quota at rest: a short bar and the share left of [`headline_window`], in the
+/// A Providers row's quota at rest: a short bar and the share left of [`headline_window`], in the
 /// colors the full lines use.
 pub(crate) fn quota_meter(
     window: &QuotaWindow,
@@ -337,7 +337,7 @@ pub(crate) fn quota_meter(
         .into_any_element()
 }
 
-/// Every quota window of a plan, grouped by model family, then its credits; under a Models row
+/// Every quota window of a plan, grouped by model family, then its credits; under a Providers row
 /// that was opened, starting `indent` in so the lines start where the row's name does.
 pub(crate) fn render_quota_details(
     sub: &SubscriptionMetrics,

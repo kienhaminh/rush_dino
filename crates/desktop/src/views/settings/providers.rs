@@ -1,5 +1,5 @@
-//! Settings › Models: the accounts the bots think with and the services they call with a key.
-//! Each account is one row (a subscription sign-in, a coding CLI signed in on the server's
+//! Settings › Providers: the models the bots think with and the services they call with a key.
+//! Under Models, each account is one row (a subscription sign-in, a coding CLI signed in on the server's
 //! machine, or a model API key): whether it is ready, its plan, and the quota closest to running
 //! out; a row with quota opens to every window. Services (web search, image generation, memory
 //! review) are keys too, so they live here and not on Connectors, which holds MCP servers. What
@@ -78,8 +78,7 @@ fn chat_blocker(view: &SettingsView, cx: &Context<SettingsView>) -> Option<Strin
 /// The note for [`chat_blocker`]: the server's reason, or plain words for its usual one (no
 /// model connected), which points at a page the reader is already on.
 pub(crate) fn chat_blocker_copy(reason: Option<&str>) -> String {
-    const NO_MODEL: [&str; 3] = [
-        "Connect your ChatGPT or Claude subscription in Settings → Models to enable chat on this server.",
+    const NO_MODEL: [&str; 2] = [
         "Connect your ChatGPT or Claude subscription in Settings → Providers to enable chat on this server.",
         "Connect an OpenAI provider, an Anthropic subscription or a signed-in local CLI to use an available model",
     ];
@@ -341,7 +340,7 @@ fn has_usage_details(sub: &SubscriptionMetrics) -> bool {
         || sub.error.as_deref().is_some_and(|e| !e.trim().is_empty())
 }
 
-pub fn render_models_section(
+pub fn render_providers_section(
     view: &SettingsView,
     rush: &RushTheme,
     cx: &mut Context<SettingsView>,
@@ -378,7 +377,7 @@ pub fn render_models_section(
         .w_full()
         .gap_1()
         .child(page_title_row(
-            "Models",
+            "Providers",
             [refresh_btn.into_any_element()],
             rush,
         ))
@@ -386,7 +385,7 @@ pub fn render_models_section(
             div()
                 .text_size(TYPE_SECONDARY)
                 .text_color(rush.text_muted)
-                .child("Accounts your bots think with and services they use with a key."),
+                .child("Models your bots think with and services they use with a key."),
         )
         .when(!notes.is_empty(), |this| {
             this.child(v_flex().pt_2().gap_1().children(notes))
@@ -411,7 +410,7 @@ pub fn render_models_section(
     root.into_any_element()
 }
 
-/// Your accounts: one row each, with its state, the quota closest to running out and what can
+/// Models: one row per account, with its state, the quota closest to running out and what can
 /// be done with it.
 fn render_accounts(
     view: &SettingsView,
@@ -467,7 +466,7 @@ fn render_accounts(
     if rows.is_empty() {
         return None;
     }
-    Some(settings_group(Some("Your accounts"), None, None, rows, rush).into_any_element())
+    Some(settings_group(Some("Models"), None, None, rows, rush).into_any_element())
 }
 
 #[allow(clippy::too_many_arguments)]

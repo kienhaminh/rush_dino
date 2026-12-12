@@ -29,10 +29,10 @@ pub use moves::{OpenedServer, TransferEndpoint, TransferServer};
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SettingsSectionKind {
-    /// The accounts the bots think with and the services they call with a key (once "Providers").
+    /// The models the bots think with and the services they call with a key.
     #[default]
-    #[serde(alias = "providers")]
-    Models,
+    #[serde(alias = "models")]
+    Providers,
     /// The MCP servers the bots can use, and signing in to them.
     Connectors,
     /// What the bots used: cost, tokens, runs (once "Metrics").
@@ -642,7 +642,7 @@ impl AppState {
             composer_session: None,
             feed: None,
             active_section: NavSection::Chat,
-            active_settings_section: SettingsSectionKind::Models,
+            active_settings_section: SettingsSectionKind::Providers,
             appearance: AppearancePreference::System,
             developer_mode: false,
             saved_servers: SavedServers::default(),
@@ -1360,7 +1360,7 @@ impl AppState {
     }
 
     /// The connected server can't chat yet: no subscription or signed-in coding CLI. A fresh
-    /// install starts here, so the chat box gives way to a link to Settings › Models.
+    /// install starts here, so the chat box gives way to a link to Settings › Providers.
     pub fn needs_model_provider(&self) -> bool {
         self.server_status.is_ready()
             && self
@@ -1434,8 +1434,8 @@ impl AppState {
                 self.refresh_spaces(cx);
             }
             NavSection::Settings => {
-                // Models refreshes usage on entry, after local CLI discovery.
-                if self.active_settings_section != SettingsSectionKind::Models {
+                // Providers refreshes usage on entry, after local CLI discovery.
+                if self.active_settings_section != SettingsSectionKind::Providers {
                     self.refresh_usage(cx);
                 }
                 self.refresh_setup_catalog(cx);

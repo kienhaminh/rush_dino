@@ -751,7 +751,7 @@ fn scenes() -> Vec<Scene> {
         scene("settings_server", setup_settings_server, true),
         scene("settings_app", setup_settings_app, true),
         scene("settings_hosted_server", setup_hosted_server, true),
-        scene("settings_hosted_models", setup_hosted_models, true),
+        scene("settings_hosted_providers", setup_hosted_providers, true),
         scene("settings_move_data", setup_settings_move_data, false),
         scene(
             "settings_move_data_merge",
@@ -826,35 +826,39 @@ fn scenes() -> Vec<Scene> {
             setup_settings_server_cant_connect,
             false,
         ),
-        scene("settings_models", setup_settings_models, true),
+        scene("settings_providers", setup_settings_providers, true),
         // Services that take a key: web search saved, the rest offered under Add.
         scene(
-            "settings_models_services",
-            setup_settings_models_services,
+            "settings_providers_services",
+            setup_settings_providers_services,
             true,
         ),
         scene(
-            "settings_models_add_service",
-            setup_settings_models_add_service,
+            "settings_providers_add_service",
+            setup_settings_providers_add_service,
             false,
         ),
         // A row opens to every quota window of its plan.
         scene(
-            "settings_models_expanded",
-            setup_settings_models_expanded,
+            "settings_providers_expanded",
+            setup_settings_providers_expanded,
             false,
         ),
         // OpenRouter's + opens sign-in and the key's field under Add.
         scene(
-            "settings_models_add_openrouter",
-            setup_settings_models_add_openrouter,
+            "settings_providers_add_openrouter",
+            setup_settings_providers_add_openrouter,
             false,
         ),
         // A saved model key is an account; Replace key opens its field under the list.
-        scene("settings_models_keys", setup_settings_models_keys, false),
         scene(
-            "settings_hosted_models_signed_in",
-            setup_hosted_models_signed_in,
+            "settings_providers_keys",
+            setup_settings_providers_keys,
+            false,
+        ),
+        scene(
+            "settings_hosted_providers_signed_in",
+            setup_hosted_providers_signed_in,
             false,
         ),
         scene(
@@ -2366,15 +2370,15 @@ fn setup_hosted_server(state: &mut AppState) {
     if let Some(health) = state.health.as_mut() {
         health.chat_ready = Some(false);
         health.provider = Some("unavailable".into());
-        health.runtime_unavailable_error = Some("provider error: Connect your ChatGPT or Claude subscription in Settings → Models to enable chat on this server.".into());
+        health.runtime_unavailable_error = Some("provider error: Connect your ChatGPT or Claude subscription in Settings → Providers to enable chat on this server.".into());
         state.server_status = ServerStatus::Ready(health.clone());
     }
 }
 
-fn setup_hosted_models(state: &mut AppState) {
+fn setup_hosted_providers(state: &mut AppState) {
     setup_hosted_server(state);
     state.subscriptions.clear();
-    state.active_settings_section = SettingsSectionKind::Models;
+    state.active_settings_section = SettingsSectionKind::Providers;
 }
 
 fn move_servers(state: &mut AppState) -> Vec<TransferServer> {
@@ -2637,9 +2641,9 @@ fn cli_providers_fixture() -> Vec<CliProviderStatus> {
     ]
 }
 
-fn setup_settings_models(state: &mut AppState) {
+fn setup_settings_providers(state: &mut AppState) {
     state.active_section = NavSection::Settings;
-    state.active_settings_section = SettingsSectionKind::Models;
+    state.active_settings_section = SettingsSectionKind::Providers;
     state.subscriptions.push(SubscriptionMetrics {
         profile_id: "cli:antigravity".to_owned(),
         profile_name: "Google Antigravity".to_owned(),
@@ -3220,9 +3224,9 @@ fn setup_settings_server_cant_connect(state: &mut AppState) {
 // 640 px page column.
 const SERVER_ROW_MORE: ClickAt = |w, _| (336.0 + (w - 336.0 + 640.0) / 2.0 - 28.0, 106.0);
 const SERVER_VERSION_MORE: ClickAt = |w, _| (336.0 + (w - 336.0 + 640.0) / 2.0 - 28.0, 163.0);
-/// Settings › Models with Claude's row opened to its session and weekly windows.
-fn setup_settings_models_expanded(state: &mut AppState) {
-    setup_settings_models(state);
+/// Settings › Providers with Claude's row opened to its session and weekly windows.
+fn setup_settings_providers_expanded(state: &mut AppState) {
+    setup_settings_providers(state);
     state.hand_over = None;
     settings_snapshot::set(Some(SettingsFixture {
         cli_providers: Some(Ok(cli_providers_fixture())),
@@ -3231,9 +3235,9 @@ fn setup_settings_models_expanded(state: &mut AppState) {
     }));
 }
 
-/// Settings › Models with OpenRouter's + chosen: sign in, or paste a key.
-fn setup_settings_models_add_openrouter(state: &mut AppState) {
-    setup_settings_models(state);
+/// Settings › Providers with OpenRouter's + chosen: sign in, or paste a key.
+fn setup_settings_providers_add_openrouter(state: &mut AppState) {
+    setup_settings_providers(state);
     state.hand_over = None;
     settings_snapshot::set(Some(SettingsFixture {
         cli_providers: Some(Ok(cli_providers_fixture())),
@@ -3242,9 +3246,9 @@ fn setup_settings_models_add_openrouter(state: &mut AppState) {
     }));
 }
 
-/// Settings › Models with an OpenRouter key saved, its field open to replace it.
-fn setup_settings_models_keys(state: &mut AppState) {
-    setup_settings_models(state);
+/// Settings › Providers with an OpenRouter key saved, its field open to replace it.
+fn setup_settings_providers_keys(state: &mut AppState) {
+    setup_settings_providers(state);
     state.hand_over = None;
     settings_snapshot::set(Some(SettingsFixture {
         cli_providers: Some(Ok(cli_providers_fixture())),
@@ -3262,10 +3266,10 @@ fn setup_settings_models_keys(state: &mut AppState) {
     }));
 }
 
-/// Settings › Models with the web search key saved: a Services group, and image generation and
+/// Settings › Providers with the web search key saved: a Services group, and image generation and
 /// memory review offered under Add.
-fn setup_settings_models_services(state: &mut AppState) {
-    setup_settings_models(state);
+fn setup_settings_providers_services(state: &mut AppState) {
+    setup_settings_providers(state);
     state.hand_over = None;
     settings_snapshot::set(Some(SettingsFixture {
         cli_providers: Some(Ok(cli_providers_fixture())),
@@ -3275,8 +3279,8 @@ fn setup_settings_models_services(state: &mut AppState) {
 }
 
 /// The + on Image generation: its key dialog.
-fn setup_settings_models_add_service(state: &mut AppState) {
-    setup_settings_models(state);
+fn setup_settings_providers_add_service(state: &mut AppState) {
+    setup_settings_providers(state);
     state.hand_over = None;
     settings_snapshot::set(Some(SettingsFixture {
         cli_providers: Some(Ok(cli_providers_fixture())),
@@ -3286,9 +3290,9 @@ fn setup_settings_models_add_service(state: &mut AppState) {
     }));
 }
 
-/// Settings › Models on a server elsewhere, signed in to ChatGPT; Claude lost its sign-in.
-fn setup_hosted_models_signed_in(state: &mut AppState) {
-    setup_hosted_models(state);
+/// Settings › Providers on a server elsewhere, signed in to ChatGPT; Claude lost its sign-in.
+fn setup_hosted_providers_signed_in(state: &mut AppState) {
+    setup_hosted_providers(state);
     for (provider, name, status) in [
         ("openai", "ChatGPT", "available"),
         ("anthropic", "Claude", "disconnected"),
@@ -4332,7 +4336,7 @@ fn apply_base_fixture(state: &mut AppState) {
     state.direct_bot_messages.clear();
     state.feed_error = None;
     state.last_error = None;
-    state.active_settings_section = SettingsSectionKind::Models;
+    state.active_settings_section = SettingsSectionKind::Providers;
     let health = HealthResponse {
         status: "ok".to_owned(),
         version: Some("0.1.3".to_owned()),
