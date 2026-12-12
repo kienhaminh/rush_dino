@@ -45,6 +45,12 @@ impl ChannelState {
             Self::Paused => Tone::Neutral,
         }
     }
+
+    /// Whether a list row names its state: the "To review" stack already says a chat is
+    /// pending, and active is the usual state.
+    pub fn named_on_row(self) -> bool {
+        matches!(self, Self::Paused | Self::Blocked)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -113,6 +119,8 @@ pub struct Channel {
 pub struct ChannelMessage {
     pub id: String,
     pub direction: String,
+    #[serde(default)]
+    pub sender_user_id: Option<String>,
     #[serde(default)]
     pub sender_name: Option<String>,
     #[serde(default)]
@@ -205,6 +213,62 @@ impl Channel {
             _ => KindMark::Initial(initial(&self.display_title())),
         }
     }
+
+    /// The line under the chosen chat's title: the platform, then the kind unless the title
+    /// already is the kind.
+    pub fn header_meta(&self) -> String {
+        let platform = platform_label(&self.platform);
+        let kind = kind_label(&self.kind);
+        if self.display_title() == kind {
+            platform.to_owned()
+        } else {
+            format!("{platform} · {kind}")
+        }
+    }
+}
+
+pub const REVIEW_LABEL: &str = "To review";
+pub const CHATS_LABEL: &str = "Chats";
+
+/// A stack of the channel list under its label; `None` when the list needs no labels.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ListSection<'a> {
+    pub label: Option<&'static str>,
+    pub channels: Vec<&'a Channel>,
+}
+
+/// Pending chats stack under "To review" above the other chats, each in the server's order;
+/// one unlabelled stack when nothing waits.
+pub fn list_sections(channels: &[Channel]) -> Vec<ListSection<'_>> {
+    let (pending, rest): (Vec<&Channel>, Vec<&Channel>) = channels
+        .iter()
+        .partition(|c| c.state == ChannelState::Pending);
+    if pending.is_empty() {
+        return vec![ListSection {
+            label: None,
+            channels: rest,
+        }];
+    }
+    let mut sections = vec![ListSection {
+        label: Some(REVIEW_LABEL),
+        channels: pending,
+    }];
+    if !rest.is_empty() {
+        sections.push(ListSection {
+            label: Some(CHATS_LABEL),
+            channels: rest,
+        });
+    }
+    sections
+}
+
+/// The channel ids in the order the list shows them, which the arrow keys walk.
+pub fn shown_order(channels: &[Channel]) -> Vec<String> {
+    list_sections(channels)
+        .into_iter()
+        .flat_map(|section| section.channels)
+        .map(|c| c.id.clone())
+        .collect()
 }
 
 /// The chosen channel: the one picked if it still exists, else the first.
@@ -237,6 +301,45 @@ impl ChannelMessage {
             .filter(|name| !name.is_empty())
             .unwrap_or("Someone")
     }
+
+    /// Whether `other` came from the same person: their user id when both carry one, else
+    /// the same shown name.
+    fn same_sender(&self, other: &Self) -> bool {
+        let id = |m: &Self| m.sender_user_id.clone().filter(|id| !id.is_empty());
+        match (id(self), id(other)) {
+            (Some(a), Some(b)) => a == b,
+            _ => self.sender() == other.sender(),
+        }
+    }
+}
+
+/// Waiting messages one person sent in a row, under their name and the first one's time.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HeldGroup<'a> {
+    pub sender: &'a str,
+    pub created_at: &'a str,
+    pub texts: Vec<&'a str>,
+}
+
+/// Held messages stacked by sender: consecutive messages from one person share one header.
+pub fn held_groups<'a>(messages: &[&'a ChannelMessage]) -> Vec<HeldGroup<'a>> {
+    let mut groups: Vec<(&'a ChannelMessage, HeldGroup<'a>)> = Vec::new();
+    for message in messages {
+        match groups.last_mut() {
+            Some((first, group)) if first.same_sender(message) => {
+                group.texts.push(message.text.as_str());
+            }
+            _ => groups.push((
+                message,
+                HeldGroup {
+                    sender: message.sender(),
+                    created_at: message.created_at.as_str(),
+                    texts: vec![message.text.as_str()],
+                },
+            )),
+        }
+    }
+    groups.into_iter().map(|(_, group)| group).collect()
 }
 
 // ---- What the bots did
@@ -362,6 +465,62 @@ where
         }
     }
     days
+}
+
+impl ChannelActivity {
+    /// Two rows stack when they say the same thing: the same bot, sentence and failure, and
+    /// neither names a task.
+    fn stacks_with(&self, other: &Self) -> bool {
+        self.detail().is_none()
+            && other.detail().is_none()
+            && self.bot_id == other.bot_id
+            && self.bot_name == other.bot_name
+            && self.text.trim() == other.text.trim()
+            && self.failure() == other.failure()
+    }
+}
+
+/// One row of a day's activity, or a stack of consecutive rows that say the same thing.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ActivityRun<'a> {
+    /// Newest first, each with its time.
+    pub rows: Vec<(&'a ChannelActivity, String)>,
+}
+
+impl<'a> ActivityRun<'a> {
+    /// The newest row, which the stack shows.
+    pub fn first(&self) -> (&'a ChannelActivity, &str) {
+        let (item, time) = &self.rows[0];
+        (item, time.as_str())
+    }
+
+    /// How many rows the stack holds; 1 is a plain row.
+    pub fn count(&self) -> usize {
+        self.rows.len()
+    }
+
+    /// The stack's key while it is open: its oldest row, which stays put as new rows join the
+    /// top.
+    pub fn key(&self) -> &str {
+        self.rows
+            .last()
+            .map(|(item, _)| item.id.as_str())
+            .unwrap_or_default()
+    }
+}
+
+/// A day's rows with consecutive rows that say the same thing stacked.
+pub fn activity_runs<'a>(rows: &[(&'a ChannelActivity, String)]) -> Vec<ActivityRun<'a>> {
+    let mut runs: Vec<ActivityRun<'a>> = Vec::new();
+    for (item, time) in rows {
+        match runs.last_mut() {
+            Some(run) if run.rows[0].0.stacks_with(item) => run.rows.push((item, time.clone())),
+            _ => runs.push(ActivityRun {
+                rows: vec![(item, time.clone())],
+            }),
+        }
+    }
+    runs
 }
 
 // ---- Started from this chat
@@ -598,6 +757,11 @@ pub fn replace_channel(list: &mut [Channel], updated: Channel) {
 /// still about the channel on screen.
 pub fn read_applies(sent: u64, now: u64, about: &str, shown: Option<&str>) -> bool {
     sent == now && shown == Some(about)
+}
+
+/// The notes counter shows once the draft nears the limit.
+pub fn notes_count_shown(count: usize) -> bool {
+    count * 10 >= NOTES_MAX_CHARS * 9
 }
 
 /// The server trims notes, so trailing spaces alone are not an unsaved change.

@@ -728,6 +728,12 @@ fn scenes() -> Vec<Scene> {
             setup_channels_active,
             CHANNEL_FIRST_TASK,
         ),
+        // A stack of replies opens to each one's time.
+        click_scene(
+            "channels_activity_stack_open",
+            setup_channels_active,
+            CHANNEL_ACTIVITY_STACK,
+        ),
         // Settings.
         scene("settings_general", setup_settings_general, true),
         scene("settings_hosted_general", setup_hosted_general, true),
@@ -2646,10 +2652,13 @@ fn channel_header_end(w: f32) -> f32 {
 }
 const CHANNEL_STATE_MENU: ClickAt = |w, _| (channel_header_end(w) - 45.0, 32.0);
 const CHANNEL_STATE_BLOCKED: ClickAt = |w, _| (channel_header_end(w) - 55.0, 146.0);
-/// The first list row, under the sidebar's 46 px header (48 px rail, 8 px inset).
-const CHANNEL_FIRST_ROW: ClickAt = |_, _| (48.0 + 8.0 + 140.0, 72.0);
-/// The first task row under "Started from this chat" in the active chat.
-const CHANNEL_FIRST_TASK: ClickAt = |_, _| (520.0, 642.0);
+/// The first list row, under the sidebar's 46 px header and the 28 px "To review" label (48 px
+/// rail, 8 px inset).
+const CHANNEL_FIRST_ROW: ClickAt = |_, _| (48.0 + 8.0 + 140.0, 100.0);
+/// The task row under "Started from this chat" in the active chat.
+const CHANNEL_FIRST_TASK: ClickAt = |_, _| (520.0, 655.0);
+/// The stack of Dino's three replies, first under "Today" in the active chat.
+const CHANNEL_ACTIVITY_STACK: ClickAt = |_, _| (520.0, 274.0);
 
 /// `hh:mm` today (or `days_ago` days before) in the local zone, as the server's UTC stamp, so
 /// the activity shows the same times on every run.
@@ -2742,6 +2751,9 @@ fn channels_fixture() -> serde_json::Value {
             channel("c5", "topic", "", "blocked", "", "", "", 0, json!([])),
         ],
         "activity": [
+            // Three replies in a row stack into one row.
+            act("out:7", "reply", dino, "replied in the chat", None, None, None, channel_stamp(0, 18, 46)),
+            act("out:6", "reply", dino, "replied in the chat", None, None, None, channel_stamp(0, 18, 43)),
             act("out:4", "reply", dino, "replied in the chat", None, None, None, channel_stamp(0, 18, 40)),
             act("peer:3", "answer", builder, "answered Dino", Some(dino), None, None, channel_stamp(0, 18, 32)),
             act("peer:2", "ask", dino, "asked Builder a question", Some(builder), None, None, channel_stamp(0, 18, 21)),
@@ -2762,6 +2774,9 @@ fn channels_fixture() -> serde_json::Value {
         "messages": [
             { "id": "m1", "direction": "in", "senderUserId": "42", "senderName": "Thao Nguyen", "senderRole": "customer",
               "text": "Hi! We resell in Hanoi and want to stock your tea.\nWho do we talk to about wholesale prices?", "state": "held", "createdAt": "2026-12-04T09:10:00Z" },
+            // Thao's second message joins the first under one name.
+            { "id": "m1b", "direction": "in", "senderUserId": "42", "senderName": "Thao Nguyen", "senderRole": "customer",
+              "text": "Our shop is on Hang Bac street.", "state": "held", "createdAt": "2026-12-04T09:10:30Z" },
             { "id": "m2", "direction": "in", "senderUserId": "77", "senderName": "Spam bot", "text": "buy now", "state": "skipped", "createdAt": "2026-12-04T09:11:00Z" },
             { "id": "m3", "direction": "in", "senderUserId": "43", "senderName": "Bao", "senderRole": "customer",
               "text": "We need 200 boxes before Tet.", "state": "held", "createdAt": "2026-12-04T09:12:00Z" },
