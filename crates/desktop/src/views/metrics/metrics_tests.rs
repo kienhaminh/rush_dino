@@ -111,6 +111,31 @@ fn headline_figures_follow_the_web() {
 }
 
 #[test]
+fn usage_at_rest_shows_cost_tokens_runs_and_conversations() {
+    let data = full();
+    let kpis = data.plain_kpis();
+    let names: Vec<&str> = kpis.iter().map(|k| k.name).collect();
+    assert_eq!(names, ["Est. cost", "Tokens", "Runs", "Conversations"]);
+    assert_eq!(kpis[1].value, "3.6M");
+    assert_eq!(
+        kpis[0].detail, None,
+        "no LLM/tools or unpriced note at rest"
+    );
+    assert_eq!(kpis[1].detail, None, "no in/out split at rest");
+    assert_eq!(kpis[2].detail.as_deref(), Some("4 failed"));
+    assert!(
+        kpis.iter().all(|k| k.values.is_empty()),
+        "no sparklines at rest"
+    );
+    assert!(
+        kpis[3]
+            .detail
+            .as_deref()
+            .is_some_and(|d| d.ends_with("messages"))
+    );
+}
+
+#[test]
 fn sections_show_only_what_was_measured() {
     let data = full();
     assert!(data.has_token_timeline() && data.has_latency_timeline());

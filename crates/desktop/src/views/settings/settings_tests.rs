@@ -8,18 +8,18 @@ use crate::state::ServerStatus;
 
 use super::components::DotTone;
 use super::count_noun;
-use super::general::{connection_line, network_label};
 use super::profile_key_provider;
 use super::providers::{
-    chat_blocker_copy, cli_provider_status_copy, credential_is_set, oauth_status_label,
+    account_status, accounts, chat_blocker_copy, credential_is_set, oauth_status_label,
     profile_api_key_set,
 };
+use super::server::{connection_line, network_label};
 use super::should_reload_on_settings_observe;
-use super::subscription_oauth::subscription_row_state;
 use super::usage::{
     QuotaTone, awaiting_usage, format_credits_summary, format_remaining_percent,
     format_remaining_whole, format_reset_relative, format_reset_timestamp, group_quota_windows,
-    is_using_credits_active, quota_bar_tone, quota_window_label, remaining_credit_label,
+    headline_window, is_using_credits_active, plan_label, quota_bar_tone, quota_window_label,
+    remaining_credit_label,
 };
 
 fn make_window(
@@ -257,101 +257,180 @@ fn reset_timestamp_and_credential_helpers_handle_valid_and_empty_inputs() {
 }
 
 #[test]
-fn connection_line_says_where_and_whether_chat_works() {
+fn connection_line_says_whether_the_server_answers_and_can_chat() {
     let health: HealthResponse = serde_json::from_value(json!({ "status": "ok" })).unwrap();
     let ready = ServerStatus::Ready(health);
-    let (tone, label, detail) = connection_line(&ready, Some("This Mac"), Some(true));
+    let (tone, label, detail) = connection_line(&ready, Some(true));
     assert_eq!((tone, label), (DotTone::Ok, "Connected"));
-    assert_eq!(detail.as_deref(), Some("This Mac · Chat ready"));
+    assert_eq!(detail.as_deref(), Some("Chat ready"));
 
-    let (_, _, detail) = connection_line(&ready, Some("Railway"), Some(false));
-    assert_eq!(detail.as_deref(), Some("Railway · Chat needs a model"));
+    let (_, _, detail) = connection_line(&ready, Some(false));
+    assert_eq!(detail.as_deref(), Some("Chat needs a model"));
 
     let error = ServerStatus::Error("connection refused".to_owned());
-    let (tone, label, detail) = connection_line(&error, Some("Railway"), Some(true));
+    let (tone, label, detail) = connection_line(&error, Some(true));
     assert_eq!((tone, label), (DotTone::Bad, "Can't connect"));
-    assert_eq!(detail.as_deref(), Some("Railway · connection refused"));
+    assert_eq!(detail.as_deref(), Some("connection refused"));
 
-    let (tone, label, detail) = connection_line(&ServerStatus::Unconfigured, None, None);
+    let (tone, label, detail) = connection_line(&ServerStatus::Unconfigured, None);
     assert_eq!((tone, label), (DotTone::Idle, "Not connected"));
     assert_eq!(detail, None);
 }
 
-#[test]
-fn cli_provider_status_copy_covers_all_auth_states() {
-    let base = |id: &str, binary: &str, auth_state: &str, login_command: &str| CliProviderStatus {
+fn cli(id: &str, auth_state: &str, plan: Option<&str>) -> CliProviderStatus {
+    CliProviderStatus {
         id: id.to_owned(),
-        name: id.to_owned(),
-        binary: binary.to_owned(),
+        name: format!("{id} CLI"),
+        binary: id.to_owned(),
         installed: auth_state != "not_installed",
-        path: Some(format!("/usr/local/bin/{binary}")),
+        path: Some(format!("/usr/local/bin/{id}")),
         version: Some("1.0.0".to_owned()),
         auth_state: auth_state.to_owned(),
         auth_method: None,
         account: Some("op@example.com".to_owned()),
-        plan: Some("Max (5x)".to_owned()),
-        login_command: login_command.to_owned(),
+        plan: plan.map(str::to_owned),
+        login_command: format!("{id} login"),
         note: None,
         models: vec![CliModelEntry {
             id: "m1".to_owned(),
             label: None,
         }],
         observed_at: "2026-12-03T06:00:00Z".to_owned(),
-    };
+    }
+}
 
-    let claude = base("claude", "claude", "ready", "claude auth login");
-    let (tone, label, detail) = cli_provider_status_copy(&claude, false, false);
-    assert!(matches!(tone, DotTone::Ok));
-    assert_eq!(label, "Connected");
-    assert_eq!(detail.as_deref(), Some("Max (5x)"));
+fn plan(profile_id: &str, provider: &str, status: &str) -> SubscriptionMetrics {
+    SubscriptionMetrics {
+        profile_id: profile_id.to_owned(),
+        profile_name: format!("{provider} plan"),
+        provider: provider.to_owned(),
+        plan_type: Some("prolite".to_owned()),
+        status: status.to_owned(),
+        observed_at: Some("2026-12-03T06:00:00Z".to_owned()),
+        error: None,
+        windows: Vec::new(),
+        credits: None,
+    }
+}
+
+#[test]
+fn a_cli_and_the_plan_it_reads_are_one_account() {
+    let subs = [
+        plan("cli:antigravity", "antigravity", "available"),
+        plan("codex-oauth", "openai", "available"),
+    ];
+    let clis = [
+        cli("codex", "ready", None),
+        cli("antigravity", "ready", None),
+        cli("opencode", "needs_login", None),
+        cli("claude", "not_installed", None),
+    ];
+    let rows = accounts(&subs, &clis, &["openrouter_api_key"]);
+    let names: Vec<&str> = rows.iter().map(|row| row.name.as_str()).collect();
+    assert_eq!(
+        names,
+        ["Google Antigravity", "ChatGPT", "OpenCode", "OpenRouter"]
+    );
+    // Antigravity joins its own `cli:` plan; Codex the OpenAI plan.
+    assert_eq!(rows[0].cli.map(|c| c.id.as_str()), Some("antigravity"));
+    assert_eq!(rows[1].cli.map(|c| c.id.as_str()), Some("codex"));
+    // A CLI without a plan is its own row; one not installed is offered under Add instead.
+    assert!(rows[2].sub.is_none());
+    assert_eq!(rows[3].key_field, Some("openrouter_api_key"));
+
+    // Two plans of one provider keep their own names.
+    let subs = [
+        plan("a", "anthropic", "available"),
+        plan("b", "anthropic", "available"),
+    ];
+    let rows = accounts(&subs, &[], &[]);
+    assert_eq!(rows[0].name, "anthropic plan");
+}
+
+#[test]
+fn an_account_says_it_is_ready_with_its_plan_or_what_it_needs() {
+    let subs = [plan("claude-max", "anthropic", "available")];
+    let clis = [cli("claude", "ready", Some("Max (5x)"))];
+    let rows = accounts(&subs, &clis, &[]);
+    // The CLI's own plan name reads better than the plan's code.
+    assert_eq!(
+        account_status(&rows[0], false),
+        (DotTone::Ok, "Ready", Some("Max (5x)".to_owned()))
+    );
     // The CLI's version is a Developer mode detail.
-    let (_, _, detail) = cli_provider_status_copy(&claude, false, true);
-    assert_eq!(detail.as_deref(), Some("Max (5x) · 1.0.0"));
-
-    let opencode = base("opencode", "opencode", "needs_login", "opencode auth login");
-    let (tone, label, detail) = cli_provider_status_copy(&opencode, false, false);
-    assert!(matches!(tone, DotTone::Live));
-    assert_eq!(label, "Sign in required");
     assert_eq!(
-        detail.as_deref(),
-        Some("Run `opencode auth login` in your terminal")
+        account_status(&rows[0], true).2.as_deref(),
+        Some("Max (5x) · 1.0.0")
     );
 
-    let (tone, label, detail) = cli_provider_status_copy(
-        &base("codex", "codex", "not_installed", "codex login"),
-        false,
-        false,
-    );
-    assert!(matches!(tone, DotTone::Idle));
-    assert_eq!(label, "Not installed");
-    assert_eq!(detail.as_deref(), Some("codex not found on PATH"));
-
-    // On a server elsewhere the terminal is the server's, and Codex and Claude Code sign in
-    // through the row's button instead.
-    let (_, _, detail) = cli_provider_status_copy(&opencode, true, false);
+    let subs = [plan("codex", "openai", "stale")];
+    let rows = accounts(&subs, &[], &[]);
     assert_eq!(
-        detail.as_deref(),
-        Some("Run `opencode auth login` in a terminal on the server")
+        account_status(&rows[0], false),
+        (
+            DotTone::Ok,
+            "Ready",
+            Some("Pro Lite · Usage out of date".to_owned())
+        )
     );
-    let (_, label, detail) = cli_provider_status_copy(
-        &base("codex", "codex", "needs_login", "codex login"),
-        true,
-        false,
-    );
-    assert_eq!((label, detail), ("Sign in required", None));
-    let (_, _, detail) = cli_provider_status_copy(
-        &base("codex", "codex", "not_installed", "codex login"),
-        true,
-        false,
-    );
-    assert_eq!(detail.as_deref(), Some("codex is not on the server"));
 
-    let mut failed = base("antigravity", "agy", "unknown", "agy");
+    let subs = [plan("codex", "openai", "disconnected")];
+    let rows = accounts(&subs, &[], &[]);
+    assert_eq!(
+        account_status(&rows[0], false),
+        (DotTone::Live, "Sign in required", None)
+    );
+
+    let clis = [cli("opencode", "needs_login", None)];
+    let rows = accounts(&[], &clis, &[]);
+    assert_eq!(
+        account_status(&rows[0], false),
+        (
+            DotTone::Live,
+            "Sign in required",
+            Some("Run `opencode login` in your terminal".to_owned())
+        )
+    );
+
+    let mut failed = cli("antigravity", "unknown", None);
     failed.note = Some("CLI timed out".to_owned());
-    let (tone, label, detail) = cli_provider_status_copy(&failed, false, false);
-    assert!(matches!(tone, DotTone::Bad));
-    assert_eq!(label, "Check failed");
-    assert_eq!(detail.as_deref(), Some("CLI timed out"));
+    let clis = [failed];
+    let rows = accounts(&[], &clis, &[]);
+    assert_eq!(
+        account_status(&rows[0], false),
+        (
+            DotTone::Bad,
+            "Check failed",
+            Some("CLI timed out".to_owned())
+        )
+    );
+
+    let rows = accounts(&[], &[], &["vercel_api_key"]);
+    assert_eq!(rows[0].name, "Vercel AI Gateway");
+    assert_eq!(
+        account_status(&rows[0], false),
+        (DotTone::Ok, "Ready", Some("API key".to_owned()))
+    );
+}
+
+#[test]
+fn a_row_shows_the_quota_closest_to_running_out_and_reads_plans_aloud() {
+    let mut sub = plan("claude-max", "anthropic", "available");
+    sub.windows = vec![
+        make_window("anthropic.five_hour", "Current session", 10.0, Some(300)),
+        make_window("anthropic.seven_day", "Weekly", 65.0, Some(10080)),
+    ];
+    assert_eq!(
+        headline_window(&sub).map(|w| w.label.as_str()),
+        Some("Weekly")
+    );
+    sub.status = "disconnected".to_owned();
+    assert_eq!(headline_window(&sub), None);
+
+    assert_eq!(plan_label("prolite").as_deref(), Some("Pro Lite"));
+    assert_eq!(plan_label("max_5x").as_deref(), Some("Max 5x"));
+    assert_eq!(plan_label("plus").as_deref(), Some("Plus"));
+    assert_eq!(plan_label("  "), None);
 }
 
 #[test]
@@ -451,34 +530,34 @@ fn reset_reads_as_time_today_weekday_this_week_and_date_beyond() {
 }
 
 #[test]
-fn providers_refreshes_once_per_visit_and_on_server_switch() {
-    use super::entered_providers;
+fn models_refreshes_once_per_visit_and_on_server_switch() {
+    use super::entered_models;
     use crate::state::{AppState, NavSection, ServerStatus, SettingsSectionKind};
     let mut visit = None;
     let mut state = AppState::new_idle();
     state.active_section = NavSection::Settings;
     state.active_settings_section = SettingsSectionKind::Providers;
-    assert!(!entered_providers(&mut visit, &state));
+    assert!(!entered_models(&mut visit, &state));
     state.api = Some(
         crate::client::ApiClient::new("http://127.0.0.1:28847", "0011223344556677")
             .unwrap()
             .into(),
     );
-    assert!(!entered_providers(&mut visit, &state));
+    assert!(!entered_models(&mut visit, &state));
     state.server_status =
         ServerStatus::Ready(serde_json::from_value(json!({"status": "ok"})).unwrap());
-    assert!(entered_providers(&mut visit, &state));
-    assert!(!entered_providers(&mut visit, &state));
+    assert!(entered_models(&mut visit, &state));
+    assert!(!entered_models(&mut visit, &state));
     state.connection_generation += 1;
-    assert!(entered_providers(&mut visit, &state));
-    state.active_settings_section = SettingsSectionKind::General;
-    assert!(!entered_providers(&mut visit, &state));
+    assert!(entered_models(&mut visit, &state));
+    state.active_settings_section = SettingsSectionKind::Server;
+    assert!(!entered_models(&mut visit, &state));
     state.active_settings_section = SettingsSectionKind::Providers;
-    assert!(entered_providers(&mut visit, &state));
+    assert!(entered_models(&mut visit, &state));
     state.active_section = NavSection::Chat;
-    assert!(!entered_providers(&mut visit, &state));
+    assert!(!entered_models(&mut visit, &state));
     state.active_section = NavSection::Settings;
-    assert!(entered_providers(&mut visit, &state));
+    assert!(entered_models(&mut visit, &state));
 }
 
 #[test]
@@ -620,40 +699,60 @@ fn chat_blocker_reads_the_usual_reason_in_plain_words() {
 }
 
 #[test]
-fn subscription_rows_say_whether_the_server_is_signed_in() {
-    let plan = |provider: &str, status: &str| SubscriptionMetrics {
-        profile_id: format!("{provider}-{status}"),
-        profile_name: provider.to_owned(),
-        provider: provider.to_owned(),
-        plan_type: None,
-        status: status.to_owned(),
-        observed_at: None,
-        error: None,
-        windows: Vec::new(),
-        credits: None,
+fn a_client_request_wins_over_the_open_panel_and_no_state_means_no_dialog() {
+    use super::connectors::{ClientForm, Panel};
+    use super::dialogs::{SettingsDialog, wanted_dialog};
+
+    assert_eq!(wanted_dialog(None, None), None);
+    assert_eq!(
+        wanted_dialog(Some(&Panel::Key("gemini_api_key")), None),
+        Some(SettingsDialog::Key("gemini_api_key"))
+    );
+    assert_eq!(
+        wanted_dialog(Some(&Panel::Package("gmail".to_owned())), None),
+        Some(SettingsDialog::Package("gmail".to_owned()))
+    );
+    assert_eq!(
+        wanted_dialog(Some(&Panel::Edit("wiki".to_owned())), None),
+        Some(SettingsDialog::Edit("wiki".to_owned()))
+    );
+    let client = ClientForm {
+        connector: "github".to_owned(),
+        setup_url: None,
+        issuer: None,
     };
-    assert_eq!(subscription_row_state(&[], "openai"), None);
-
-    let subs = [
-        plan("openai", "available"),
-        plan("anthropic", "disconnected"),
-    ];
     assert_eq!(
-        subscription_row_state(&subs, "openai"),
-        Some((DotTone::Ok, "Signed in"))
+        wanted_dialog(Some(&Panel::Custom), Some(&client)),
+        Some(SettingsDialog::Client {
+            connector: "github".to_owned(),
+            setup_url: None,
+            issuer: None,
+        })
     );
-    assert_eq!(
-        subscription_row_state(&subs, "anthropic"),
-        Some((DotTone::Live, "Sign in required"))
-    );
+}
 
-    // One working plan is enough, even beside one that lost its sign-in.
-    let subs = [
-        plan("anthropic", "disconnected"),
-        plan("anthropic", "stale"),
-    ];
+#[test]
+fn a_key_dialog_names_what_the_key_does_and_says_when_it_replaces_one() {
+    use super::dialogs::key_text;
+
+    let (title, label, note) = key_text("gemini_api_key", false);
+    assert_eq!(title, "Add Image generation");
+    assert_eq!(label, "Gemini API key");
+    assert_eq!(note, "Bots use it to make and edit images.");
+    let (title, label, note) = key_text("openrouter_api_key", true);
+    assert_eq!(title, "Replace OpenRouter key");
+    assert_eq!(label, "New OpenRouter API key");
+    assert_eq!(note, "It replaces the saved key.");
+}
+
+#[test]
+fn package_options_read_full_access_or_what_their_label_adds() {
+    use super::dialogs::option_title;
+
+    assert_eq!(option_title("Gmail", "Gmail"), "Full access");
+    assert_eq!(option_title("Gmail", "Gmail (read only)"), "Read only");
     assert_eq!(
-        subscription_row_state(&subs, "anthropic"),
-        Some((DotTone::Ok, "Signed in"))
+        option_title("GitHub", "Read-only GitHub"),
+        "Read-only GitHub"
     );
 }

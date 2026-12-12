@@ -2,7 +2,7 @@
 title: "Windows"
 ---
 
-On Windows x64, download **RushDino for Windows** (`RushDino-Windows-x64.exe`) from the desktop release and run it. Connect it to a remote server, or install the CLI below to run a server on this computer. SmartScreen may ask before the first run. From v0.1.4 onward, **Settings › General** checks for desktop updates.
+On Windows x64, download **RushDino for Windows** (`RushDino-Windows-x64.exe`) from the desktop release and run it. Connect it to a remote server, or install the CLI below to run a server on this computer. SmartScreen may ask before the first run. From v0.1.4 onward, **Settings › App** checks for desktop updates.
 
 The native x64 CLI (`rushdino-windows-x86_64.exe` and its SHA-256 checksum, from
 v0.1.3) runs the same server headless. Neither requires WSL. Windows CI builds and

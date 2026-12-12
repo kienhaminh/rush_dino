@@ -50,9 +50,9 @@ Without a linked CLI context, select the project, service and environment explic
 railway ssh --project <project> --service <service> --environment <environment> -- rushdino connect-code --url https://<your-generated-domain>.up.railway.app
 ```
 
-In **RushDino Desktop**, choose **Add server**, paste the code and connect. The code works once within 15 minutes; making a newer code retires an unused older one. A connected desktop can also make a code in Settings › Devices › Make code.
+In **RushDino Desktop**, choose **Add server**, paste the code and connect. The code works once within 15 minutes; making a newer code retires an unused older one. A connected desktop can also make a code in Settings › Server › Add a computer.
 
-The remote port does not take pairing without a code: a desktop that tries is told to use one. Each desktop gets its own key; `railway ssh -- rushdino devices list` shows them and `rushdino devices revoke <id>` stops one at once. An address that fails to sign in 20 times in 5 minutes waits 15 minutes; Settings › Devices lists such addresses while they wait.
+The remote port does not take pairing without a code: a desktop that tries is told to use one. Each desktop gets its own key; `railway ssh -- rushdino devices list` shows them and `rushdino devices revoke <id>` stops one at once. An address that fails to sign in 20 times in 5 minutes waits 15 minutes; Settings › Server lists such addresses in Developer mode while they wait.
 
 To check the setup from inside the service: `railway ssh -- rushdino doctor --remote`.
 

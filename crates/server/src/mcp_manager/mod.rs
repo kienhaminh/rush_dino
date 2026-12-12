@@ -84,6 +84,8 @@ pub struct McpServerStatus {
     pub oauth: bool,
     /// Whether a sign-in is saved for it (OAuth servers only).
     pub signed_in: bool,
+    /// Whether it is reached with a fixed header, such as an API key. The value stays here.
+    pub header: bool,
     pub scopes: Vec<String>,
     /// Tools that appeared or changed after its first listing and that the operator has not
     /// marked reviewed ([`pins`]).
@@ -407,6 +409,7 @@ impl McpManager {
                             .get(&s.config.name)
                             .is_some_and(|grant| grant.url == s.config.url)
                     }),
+                header: s.config.auth_header.is_some(),
                 scopes: s.config.scopes.clone(),
                 tools_changed: s.tools_changed.clone(),
             })

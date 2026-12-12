@@ -3,9 +3,8 @@ use gpui::{
     ParentElement, StatefulInteractiveElement as _, Styled, div, prelude::FluentBuilder as _,
 };
 use gpui_component::{
-    Disableable, Sizable as _,
+    Disableable,
     menu::{DropdownMenu as _, PopupMenuItem},
-    switch::Switch,
     tooltip::Tooltip,
     v_flex,
 };
@@ -16,12 +15,12 @@ use crate::client::ServerKind;
 use crate::fonts::MONO_FONT_FAMILY;
 use crate::models::UpdateMode;
 use crate::state::ServerStatus;
-use crate::theme::{AppearancePreference, RushTheme, TYPE_MICRO, kv_row};
+use crate::theme::{RushTheme, TYPE_MICRO, kv_row};
 
 use super::SettingsView;
 use super::components::{
-    DotTone, GROUP_GAP, inline_feedback, page_header, segmented_control, settings_group,
-    settings_row, soft_button, status_line,
+    DotTone, GROUP_GAP, inline_feedback, page_header, settings_group, settings_row, soft_button,
+    status_line,
 };
 
 /// How this desktop reaches a server elsewhere: its tailnet name, or HTTPS at its own address,
@@ -40,11 +39,11 @@ pub(crate) fn network_label(api_url: Option<&str>, pinned: bool) -> &'static str
     }
 }
 
-/// The Connection row's second line: where the server runs and whether it can chat, or why it
-/// can't be reached. The address, port and network show on hover instead.
+/// The server row's second line: whether the app reaches the server and whether it can chat, or
+/// why it can't be reached. The server's name is the row's label; the address, port and network
+/// show on hover instead.
 pub(crate) fn connection_line(
     status: &ServerStatus,
-    server_name: Option<&str>,
     chat_ready: Option<bool>,
 ) -> (DotTone, &'static str, Option<String>) {
     let (tone, label) = match status {
@@ -54,28 +53,29 @@ pub(crate) fn connection_line(
         ServerStatus::Stopped => (DotTone::Idle, "Stopped"),
         ServerStatus::Unconfigured => (DotTone::Idle, "Not connected"),
     };
-    let mut parts: Vec<&str> = server_name.into_iter().collect();
-    match status {
+    let detail = match status {
         ServerStatus::Ready(_) => match chat_ready {
-            Some(true) => parts.push("Chat ready"),
-            Some(false) => parts.push("Chat needs a model"),
-            None => {}
+            Some(true) => Some("Chat ready".to_owned()),
+            Some(false) => Some("Chat needs a model".to_owned()),
+            None => None,
         },
-        ServerStatus::Error(err) => parts.push(err.as_str()),
-        _ => {}
-    }
-    let detail = (!parts.is_empty()).then(|| parts.join(" · "));
+        ServerStatus::Error(err) if !err.trim().is_empty() => Some(err.clone()),
+        _ => None,
+    };
     (tone, label, detail)
 }
 
-pub fn render_general_section(
+/// Settings › Server: the server this desktop talks to (where it is, whether it can chat, its
+/// version and updates), then on a server elsewhere the computers it lets in. The rare actions
+/// wait in ⋯ menus; tuning details follow in Developer mode.
+pub fn render_server_section(
     view: &SettingsView,
     rush: &RushTheme,
     cx: &mut Context<SettingsView>,
 ) -> AnyElement {
     let update_rows = render_update_rows(view, rush, cx);
+    let computers = super::devices::render_computers(view, rush, cx);
     let state = view.app_state.read(cx);
-    let appearance = state.appearance;
     let developer_mode = state.developer_mode;
     let server_status = state.server_status.clone();
     let chat_ready = state.health.as_ref().and_then(|h| h.chat_ready);
@@ -83,35 +83,14 @@ pub fn render_general_section(
     let api_base_url = state.api.as_ref().map(|a| a.base_url.clone());
     let can_move_data = state.transfer_servers().len() >= 2;
 
-    let app_for_appearance = view.app_state.clone();
-    let theme_row = settings_row(
-        "Theme",
-        None,
-        None,
-        [segmented_control(
-            "settings-appearance",
-            &[
-                (AppearancePreference::System, "System"),
-                (AppearancePreference::Light, "Light"),
-                (AppearancePreference::Dark, "Dark"),
-            ],
-            appearance,
-            rush,
-            move |pref, window, cx| {
-                app_for_appearance.update(cx, |s, cx| s.set_appearance(pref, Some(window), cx));
-            },
-        )],
-        rush,
-    )
-    .into_any_element();
-
-    // Server group: one row says where the server is and whether it can chat; the rare actions
-    // (reconnect, move data, copy the address) wait in its ⋯ menu.
-    let (srv_tone, srv_label, srv_detail) = connection_line(
-        &server_status,
-        active_server.as_ref().map(|info| info.name.as_str()),
-        chat_ready,
-    );
+    // One row names the server and says whether it can chat; the rare actions (reconnect, move
+    // data, copy the address) wait in its ⋯ menu.
+    let (srv_tone, srv_label, srv_detail) = connection_line(&server_status, chat_ready);
+    let server_name = active_server
+        .as_ref()
+        .map(|info| info.name.clone())
+        .filter(|name| !name.trim().is_empty())
+        .unwrap_or_else(|| "Server".to_owned());
     let connection_status = status_line(srv_tone, srv_label, srv_detail.as_deref(), false, rush);
     let remote = active_server
         .as_ref()
@@ -176,7 +155,7 @@ pub fn render_general_section(
         });
     let mut server_rows = vec![
         settings_row(
-            "Connection",
+            server_name,
             Some(connection_status),
             None,
             [
@@ -228,109 +207,19 @@ pub fn render_general_section(
 
     // The installed version and how it updates belong to the server it runs.
     server_rows.extend(update_rows);
-    let server_group = settings_group(Some("Server"), None, None, server_rows, rush);
-
-    let app_for_developer = view.app_state.clone();
-    let developer_row = settings_row(
-        "Developer mode",
-        None,
-        Some("Show technical details, message traces and extra Metrics tabs.".to_owned()),
-        [Switch::new("settings-developer-mode")
-            .checked(developer_mode)
-            .small()
-            .color(rush.accent)
-            .on_change(move |checked: &bool, _, cx| {
-                let on = *checked;
-                app_for_developer.update(cx, |s, cx| s.set_developer_mode(on, cx));
-            })
-            .into_any_element()],
-        rush,
-    )
-    .into_any_element();
-    let desktop_row = render_desktop_update_row(view, rush, cx);
-    let mut app_rows = vec![desktop_row, theme_row, developer_row];
-    if let Some((message, is_error)) = view.desktop_update_feedback.as_ref() {
-        app_rows.push(
-            div()
-                .py_3()
-                .child(inline_feedback(message, *is_error, rush))
-                .into_any_element(),
-        );
-    }
-    let app_group = settings_group(Some("App"), None, None, app_rows, rush);
+    let server_group = settings_group(None, None, None, server_rows, rush);
 
     v_flex()
         .w_full()
         .gap(GROUP_GAP)
-        .child(page_header("General", rush))
+        .child(page_header("Server", rush))
         .child(server_group)
-        .child(app_group)
+        .children(computers)
         // Log level, data directory and the rest are tuning details (Developer mode).
         .when(developer_mode, |this| {
             this.child(render_config_summary_group(view, rush))
         })
         .into_any_element()
-}
-
-fn render_desktop_update_row(
-    view: &SettingsView,
-    rush: &RushTheme,
-    cx: &mut Context<SettingsView>,
-) -> AnyElement {
-    let (tone, status) = if view.desktop_update_busy {
-        (
-            DotTone::Live,
-            if view.desktop_update_downloading {
-                "Preparing update"
-            } else {
-                "Checking for updates"
-            },
-        )
-    } else if view
-        .desktop_update_feedback
-        .as_ref()
-        .is_some_and(|(_, error)| *error)
-    {
-        (DotTone::Bad, "Update unavailable")
-    } else if view.desktop_release.is_some() {
-        (DotTone::Live, "Update available")
-    } else if view.desktop_update_checked {
-        (DotTone::Ok, "Up to date")
-    } else {
-        (DotTone::Idle, "Not checked")
-    };
-    let version = match view.desktop_release.as_ref() {
-        Some(release) => format!("v{} → v{}", env!("CARGO_PKG_VERSION"), release.version),
-        None => format!("v{}", env!("CARGO_PKG_VERSION")),
-    };
-    let check = crate::theme::action_icon(
-        "settings-desktop-update-check",
-        KitIcon::RotateCw,
-        "Check for desktop updates",
-    )
-    .loading(view.desktop_update_busy && !view.desktop_update_downloading)
-    .disabled(view.desktop_update_busy)
-    .on_click(cx.listener(|this, _, _, cx| this.check_desktop_updates(cx)));
-    let mut actions = vec![check.into_any_element()];
-    if view.desktop_release.is_some() {
-        actions.push(
-            soft_button("settings-desktop-update-install", cx, rush)
-                .label("Update desktop app")
-                .disabled(view.desktop_update_busy)
-                .on_click(
-                    cx.listener(|this, _, window, cx| this.download_desktop_update(window, cx)),
-                )
-                .into_any_element(),
-        );
-    }
-    settings_row(
-        "Desktop version",
-        Some(status_line(tone, status, Some(&version), true, rush)),
-        None,
-        actions,
-        rush,
-    )
-    .into_any_element()
 }
 
 /// Read-only summary of the server configuration from GET /api/config.
@@ -505,7 +394,7 @@ fn render_update_rows(
 
     let mut rows = vec![
         settings_row(
-            "Server version",
+            "Version",
             Some(status_line(
                 tone,
                 summary,

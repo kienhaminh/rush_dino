@@ -40,7 +40,8 @@ use rushdino_desktop::state::{
 };
 use rushdino_desktop::theme::{self, AppearancePreference};
 use rushdino_desktop::views::settings::snapshot::{
-    self as settings_snapshot, ConnectorPanel, MoveDataFixture, MoveDataShown, SettingsFixture,
+    self as settings_snapshot, ConnectorPanel, MoveDataFixture, MoveDataShown, ServerAuth,
+    SettingsFixture,
 };
 use rushdino_desktop::views::{
     channels::snapshot as channels_snapshot, chat::dev::snapshot as dev_snapshot,
@@ -179,7 +180,7 @@ fn scenes() -> Vec<Scene> {
         scene(
             "server_connect_from_settings",
             |state| {
-                setup_settings_general(state);
+                setup_settings_server(state);
                 state.show_server_connect = true;
             },
             false,
@@ -748,8 +749,9 @@ fn scenes() -> Vec<Scene> {
             CHANNEL_ACTIVITY_STACK,
         ),
         // Settings.
-        scene("settings_general", setup_settings_general, true),
-        scene("settings_hosted_general", setup_hosted_general, true),
+        scene("settings_server", setup_settings_server, true),
+        scene("settings_app", setup_settings_app, true),
+        scene("settings_hosted_server", setup_hosted_server, true),
         scene("settings_hosted_providers", setup_hosted_providers, true),
         scene("settings_move_data", setup_settings_move_data, false),
         scene(
@@ -803,43 +805,57 @@ fn scenes() -> Vec<Scene> {
             setup_settings_move_data_failed,
             false,
         ),
-        scene(
-            "settings_general_moved",
-            setup_settings_general_moved,
-            false,
-        ),
+        scene("settings_server_moved", setup_settings_server_moved, false),
         // A staged server update waits behind Install update; rare actions sit in ⋯ menus.
         scene(
-            "settings_general_update_ready",
-            setup_settings_general_update_ready,
+            "settings_server_update_ready",
+            setup_settings_server_update_ready,
             true,
         ),
         click_scene(
-            "settings_general_server_menu",
-            setup_settings_general_update_ready,
-            GENERAL_SERVER_MORE,
+            "settings_server_server_menu",
+            setup_settings_server_update_ready,
+            SERVER_ROW_MORE,
         ),
         click_scene(
-            "settings_general_updates_menu",
-            setup_settings_general_update_ready,
-            GENERAL_UPDATES_MORE,
+            "settings_server_updates_menu",
+            setup_settings_server_update_ready,
+            SERVER_VERSION_MORE,
         ),
         scene(
-            "settings_general_cant_connect",
-            setup_settings_general_cant_connect,
+            "settings_server_cant_connect",
+            setup_settings_server_cant_connect,
             false,
         ),
         scene("settings_providers", setup_settings_providers, true),
-        // Keys not saved yet show their fields only after Add a key.
+        // Services that take a key: web search saved, the rest offered under Add.
         scene(
-            "settings_providers_end",
-            setup_settings_providers_end,
+            "settings_providers_services",
+            setup_settings_providers_services,
+            true,
+        ),
+        scene(
+            "settings_providers_add_service",
+            setup_settings_providers_add_service,
             false,
         ),
-        click_scene(
-            "settings_providers_add_key",
-            setup_settings_providers_end,
-            PROVIDERS_ADD_KEY,
+        // A row opens to every quota window of its plan.
+        scene(
+            "settings_providers_expanded",
+            setup_settings_providers_expanded,
+            false,
+        ),
+        // OpenRouter's + opens sign-in and the key's field under Add.
+        scene(
+            "settings_providers_add_openrouter",
+            setup_settings_providers_add_openrouter,
+            false,
+        ),
+        // A saved model key is an account; Replace key opens its field under the list.
+        scene(
+            "settings_providers_keys",
+            setup_settings_providers_keys,
+            false,
         ),
         scene(
             "settings_hosted_providers_signed_in",
@@ -847,18 +863,13 @@ fn scenes() -> Vec<Scene> {
             false,
         ),
         scene(
-            "settings_providers_server_sign_in",
-            setup_settings_providers_server_sign_in,
-            false,
-        ),
-        scene(
-            "settings_general_devmode",
-            setup_settings_general_devmode,
+            "settings_server_devmode",
+            setup_settings_server_devmode,
             true,
         ),
         scene(
-            "settings_general_devmode_end",
-            setup_settings_general_devmode_end,
+            "settings_server_devmode_end",
+            setup_settings_server_devmode_end,
             true,
         ),
         scene("settings_connectors", setup_settings_connectors, true),
@@ -909,50 +920,85 @@ fn scenes() -> Vec<Scene> {
             setup_settings_connectors_error,
             false,
         ),
-        scene("settings_devices", setup_settings_devices, true),
-        scene("settings_devices_code", setup_settings_devices_code, false),
-        scene("settings_metrics", setup_metrics, true),
-        scene("settings_metrics_sparse", setup_metrics_sparse, false),
-        scene("settings_metrics_empty", setup_metrics_empty, false),
-        scene("settings_metrics_error", setup_metrics_error, false),
+        scene("settings_mcp_servers", setup_settings_mcp_servers, true),
         scene(
-            "settings_metrics_refresh_error",
+            "settings_mcp_servers_empty",
+            setup_settings_mcp_servers_empty,
+            false,
+        ),
+        scene(
+            "settings_mcp_servers_many",
+            setup_settings_mcp_servers_many,
+            false,
+        ),
+        scene(
+            "settings_mcp_servers_add",
+            setup_settings_mcp_servers_add,
+            false,
+        ),
+        scene(
+            "settings_mcp_servers_add_key",
+            setup_settings_mcp_servers_add_key,
+            false,
+        ),
+        scene(
+            "settings_mcp_servers_edit",
+            setup_settings_mcp_servers_edit,
+            false,
+        ),
+        scene(
+            "settings_mcp_servers_remove",
+            setup_settings_mcp_servers_remove,
+            false,
+        ),
+        scene("settings_server_computers", setup_settings_computers, true),
+        scene(
+            "settings_server_computers_code",
+            setup_settings_computers_code,
+            false,
+        ),
+        scene("settings_usage", setup_metrics, true),
+        scene("settings_usage_sparse", setup_metrics_sparse, false),
+        scene("settings_usage_empty", setup_metrics_empty, false),
+        scene("settings_usage_error", setup_metrics_error, false),
+        scene(
+            "settings_usage_refresh_error",
             setup_metrics_refresh_error,
             false,
         ),
         steps_scene(
-            "settings_metrics_keyboard_24h",
+            "settings_usage_keyboard_24h",
             setup_metrics,
             Some(METRICS_RANGE_7D),
             &[],
             Some("left"),
         ),
-        scene("settings_metrics_tools", setup_metrics_tools, true),
+        scene("settings_usage_tools", setup_metrics_tools, true),
         scene(
-            "settings_metrics_tools_filtered_error",
+            "settings_usage_tools_filtered_error",
             setup_metrics_tools_error,
             false,
         ),
-        scene("settings_metrics_cache", setup_metrics_cache, true),
-        scene("settings_metrics_breakdown", setup_metrics_breakdown, true),
+        scene("settings_usage_cache", setup_metrics_cache, true),
+        scene("settings_usage_breakdown", setup_metrics_breakdown, true),
         scene(
-            "settings_metrics_breakdown_empty",
+            "settings_usage_breakdown_empty",
             setup_metrics_breakdown_empty,
             false,
         ),
-        scene("settings_metrics_compare", setup_metrics_compare, true),
+        scene("settings_usage_compare", setup_metrics_compare, true),
         scene(
-            "settings_metrics_compare_prompt",
+            "settings_usage_compare_prompt",
             setup_metrics_compare_prompt,
             false,
         ),
         scene(
-            "settings_metrics_bottlenecks",
+            "settings_usage_bottlenecks",
             setup_metrics_bottlenecks,
             true,
         ),
         steps_scene(
-            "settings_metrics_tabs_keyboard",
+            "settings_usage_tabs_keyboard",
             setup_metrics_bottlenecks,
             Some(|_, _| (493.0, 92.0)),
             &[],
@@ -961,30 +1007,30 @@ fn scenes() -> Vec<Scene> {
         Scene {
             final_hover: Some(|_, _| (1095.0, 177.0)),
             ..scene(
-                "settings_metrics_bottlenecks_trace_tooltip",
+                "settings_usage_bottlenecks_trace_tooltip",
                 setup_metrics_bottlenecks,
                 false,
             )
         },
         click_scene(
-            "settings_metrics_bottlenecks_trace",
+            "settings_usage_bottlenecks_trace",
             setup_metrics_bottlenecks,
             |_, _| (1095.0, 177.0),
         ),
         scene(
-            "settings_metrics_bottlenecks_empty",
+            "settings_usage_bottlenecks_empty",
             |state| {
                 metrics_tab(state, "Bottlenecks", json!({ "bottlenecks": {} }));
             },
             false,
         ),
         scene(
-            "settings_metrics_bottlenecks_error",
+            "settings_usage_bottlenecks_error",
             setup_metrics_bottlenecks_error,
             false,
         ),
         scene(
-            "settings_metrics_devmode_off",
+            "settings_usage_devmode_off",
             setup_metrics_devmode_off,
             false,
         ),
@@ -2333,14 +2379,19 @@ fn setup_spaces_empty_folder(state: &mut AppState) {
     state.spaces.presence.clear();
 }
 
-fn setup_settings_general(state: &mut AppState) {
+fn setup_settings_server(state: &mut AppState) {
     state.active_section = NavSection::Settings;
-    state.active_settings_section = SettingsSectionKind::General;
+    state.active_settings_section = SettingsSectionKind::Server;
 }
 
-fn setup_hosted_general(state: &mut AppState) {
-    setup_settings_devices(state);
-    state.active_settings_section = SettingsSectionKind::General;
+fn setup_settings_app(state: &mut AppState) {
+    state.active_section = NavSection::Settings;
+    state.active_settings_section = SettingsSectionKind::App;
+}
+
+fn setup_hosted_server(state: &mut AppState) {
+    setup_settings_computers(state);
+    state.active_settings_section = SettingsSectionKind::Server;
     state.saved_servers = SavedServers::default();
     state.local_data_folder = Some(PathBuf::from("/Users/operator/.rushdino"));
     if let Some(health) = state.health.as_mut() {
@@ -2352,13 +2403,13 @@ fn setup_hosted_general(state: &mut AppState) {
 }
 
 fn setup_hosted_providers(state: &mut AppState) {
-    setup_hosted_general(state);
+    setup_hosted_server(state);
     state.subscriptions.clear();
     state.active_settings_section = SettingsSectionKind::Providers;
 }
 
 fn move_servers(state: &mut AppState) -> Vec<TransferServer> {
-    setup_settings_general(state);
+    setup_settings_server(state);
     state.local_binary_available = true;
     state.saved_servers = SavedServers {
         local_home_id: None,
@@ -2533,7 +2584,7 @@ fn setup_settings_move_data_merge_done(state: &mut AppState) {
     );
 }
 
-fn setup_settings_general_moved(state: &mut AppState) {
+fn setup_settings_server_moved(state: &mut AppState) {
     move_servers(state);
     state.hand_over = Some(HandOver {
         state: HandOverState::Moved,
@@ -2648,46 +2699,6 @@ fn setup_settings_providers(state: &mut AppState) {
     });
     settings_snapshot::set(Some(SettingsFixture {
         cli_providers: Some(Ok(cli_providers_fixture())),
-        ..Default::default()
-    }));
-}
-
-/// Settings › Providers on a server elsewhere: Codex waits for its one-time code, Claude Code is
-/// not installed there yet.
-fn setup_settings_providers_server_sign_in(state: &mut AppState) {
-    setup_settings_providers(state);
-    state.active_server = Some(ActiveServerInfo {
-        profile_id: Some("remote-1".to_owned()),
-        name: "Railway Studio".to_owned(),
-        kind: ServerKind::Remote,
-        api_url: Some("https://rushdino-cloud.tailnet.ts.net".to_owned()),
-        from_env: false,
-    });
-    let mut clis = cli_providers_fixture();
-    for cli in &mut clis {
-        match cli.id.as_str() {
-            "codex" => {
-                cli.auth_state = "needs_login".to_owned();
-                cli.models.clear();
-            }
-            "claude" => {
-                cli.auth_state = "not_installed".to_owned();
-                cli.installed = false;
-                cli.path = None;
-            }
-            _ => {}
-        }
-    }
-    settings_snapshot::set(Some(SettingsFixture {
-        cli_providers: Some(Ok(clis)),
-        cli_setup: Some((
-            serde_json::json!({
-                "id": "s1", "cli": "codex", "kind": "sign_in", "state": "waiting",
-                "url": "https://auth.openai.com/codex/device", "code": "WXYZ-12345",
-                "asksForCode": false
-            }),
-            "OpenAI Codex".to_owned(),
-        )),
         ..Default::default()
     }));
 }
@@ -3221,7 +3232,7 @@ fn update_status_fixture() -> rushdino_desktop::models::UpdateStatusSnapshot {
     .unwrap()
 }
 
-fn setup_settings_general_update_ready(state: &mut AppState) {
+fn setup_settings_server_update_ready(state: &mut AppState) {
     // Two servers, so the Connection menu offers Move data.
     move_servers(state);
     state.hand_over = None;
@@ -3231,26 +3242,77 @@ fn setup_settings_general_update_ready(state: &mut AppState) {
     }));
 }
 
-fn setup_settings_general_cant_connect(state: &mut AppState) {
-    setup_settings_general(state);
+fn setup_settings_server_cant_connect(state: &mut AppState) {
+    setup_settings_server(state);
     state.server_status = ServerStatus::Error("connection refused".to_owned());
 }
 
-// The Connection row's ⋯ and the Server version row's: 24 px buttons 16 px inside the right
-// edge of the 640 px page column.
-const GENERAL_SERVER_MORE: ClickAt = |w, _| (336.0 + (w - 336.0 + 640.0) / 2.0 - 28.0, 132.0);
-const GENERAL_UPDATES_MORE: ClickAt = |w, _| (336.0 + (w - 336.0 + 640.0) / 2.0 - 28.0, 189.0);
-// "Add a key", the API keys group's last row, with the page scrolled to its end.
-const PROVIDERS_ADD_KEY: ClickAt = |w, h| (336.0 + (w - 336.0 - 640.0) / 2.0 + 60.0, h - 45.0);
+// The server row's ⋯ and the Version row's: 24 px buttons 16 px inside the right edge of the
+// 640 px page column.
+const SERVER_ROW_MORE: ClickAt = |w, _| (336.0 + (w - 336.0 + 640.0) / 2.0 - 28.0, 106.0);
+const SERVER_VERSION_MORE: ClickAt = |w, _| (336.0 + (w - 336.0 + 640.0) / 2.0 - 28.0, 163.0);
+/// Settings › Providers with Claude's row opened to its session and weekly windows.
+fn setup_settings_providers_expanded(state: &mut AppState) {
+    setup_settings_providers(state);
+    state.hand_over = None;
+    settings_snapshot::set(Some(SettingsFixture {
+        cli_providers: Some(Ok(cli_providers_fixture())),
+        expanded_accounts: vec!["claude-max".to_owned()],
+        ..Default::default()
+    }));
+}
 
-/// Settings › Providers scrolled to its end: the API keys group, one key saved.
-fn setup_settings_providers_end(state: &mut AppState) {
+/// Settings › Providers with OpenRouter's + chosen: sign in, or paste a key.
+fn setup_settings_providers_add_openrouter(state: &mut AppState) {
+    setup_settings_providers(state);
+    state.hand_over = None;
+    settings_snapshot::set(Some(SettingsFixture {
+        cli_providers: Some(Ok(cli_providers_fixture())),
+        connector_panel: Some(ConnectorPanel::Key("openrouter_api_key")),
+        ..Default::default()
+    }));
+}
+
+/// Settings › Providers with an OpenRouter key saved, its field open to replace it.
+fn setup_settings_providers_keys(state: &mut AppState) {
+    setup_settings_providers(state);
+    state.hand_over = None;
+    settings_snapshot::set(Some(SettingsFixture {
+        cli_providers: Some(Ok(cli_providers_fixture())),
+        profiles: Some(vec![ProviderProfileSummary {
+            id: "openrouter-key".to_owned(),
+            name: "OpenRouter".to_owned(),
+            provider_kind: "openrouter".to_owned(),
+            auth_method: Some("apikey".to_owned()),
+            base_url: None,
+            default_model: String::new(),
+        }]),
+        credentials: Some(json!({ "profiles": { "openrouter-key": { "api_key": "***" } } })),
+        connector_panel: Some(ConnectorPanel::Key("openrouter_api_key")),
+        ..Default::default()
+    }));
+}
+
+/// Settings › Providers with the web search key saved: a Services group, and image generation and
+/// memory review offered under Add.
+fn setup_settings_providers_services(state: &mut AppState) {
     setup_settings_providers(state);
     state.hand_over = None;
     settings_snapshot::set(Some(SettingsFixture {
         cli_providers: Some(Ok(cli_providers_fixture())),
         credentials: Some(json!({ "tinyfish_api_key": "***" })),
-        scroll_to_bottom: true,
+        ..Default::default()
+    }));
+}
+
+/// The + on Image generation: its key dialog.
+fn setup_settings_providers_add_service(state: &mut AppState) {
+    setup_settings_providers(state);
+    state.hand_over = None;
+    settings_snapshot::set(Some(SettingsFixture {
+        cli_providers: Some(Ok(cli_providers_fixture())),
+        credentials: Some(json!({ "tinyfish_api_key": "***" })),
+        connector_panel: Some(ConnectorPanel::Key("gemini_api_key")),
         ..Default::default()
     }));
 }
@@ -3281,8 +3343,8 @@ fn setup_hosted_providers_signed_in(state: &mut AppState) {
     }
 }
 
-fn setup_settings_general_devmode(state: &mut AppState) {
-    setup_settings_general(state);
+fn setup_settings_server_devmode(state: &mut AppState) {
+    setup_settings_server(state);
     state.developer_mode = true;
     settings_snapshot::set(Some(SettingsFixture {
         config: Some(settings_config_fixture()),
@@ -3292,8 +3354,8 @@ fn setup_settings_general_devmode(state: &mut AppState) {
     }));
 }
 
-fn setup_settings_general_devmode_end(state: &mut AppState) {
-    setup_settings_general(state);
+fn setup_settings_server_devmode_end(state: &mut AppState) {
+    setup_settings_server(state);
     state.developer_mode = true;
     settings_snapshot::set(Some(SettingsFixture {
         config: Some(settings_config_fixture()),
@@ -3304,11 +3366,11 @@ fn setup_settings_general_devmode_end(state: &mut AppState) {
     }));
 }
 
-/// Settings › Devices on a remote server: a pairing code waiting, this desktop, another one,
+/// Settings › Server on a remote server: a pairing code waiting, this desktop, another one,
 /// a revoked one and an address shut out for failed signatures.
-fn setup_settings_devices(state: &mut AppState) {
+fn setup_settings_computers(state: &mut AppState) {
     state.active_section = NavSection::Settings;
-    state.active_settings_section = SettingsSectionKind::Devices;
+    state.active_settings_section = SettingsSectionKind::Server;
     state.active_server = Some(ActiveServerInfo {
         profile_id: Some("remote-1".to_owned()),
         name: "Railway Studio".to_owned(),
@@ -3333,8 +3395,8 @@ fn setup_settings_devices(state: &mut AppState) {
     }));
 }
 
-fn setup_settings_devices_code(state: &mut AppState) {
-    setup_settings_devices(state);
+fn setup_settings_computers_code(state: &mut AppState) {
+    setup_settings_computers(state);
     settings_snapshot::set(Some(SettingsFixture {
         devices: Some(serde_json::json!({ "devices": [] })),
         connect_code: Some("rdc1-eyJ1IjoiaHR0cHM6Ly9ydXNoZGluby1jbG91ZC50YWlsbmV0LnRzLm5ldCIsInQiOiJrM2o0aDVnNmY3ZDhzOWEwcTF3MmUzcjR0NSJ9".to_owned()),
@@ -3342,10 +3404,10 @@ fn setup_settings_devices_code(state: &mut AppState) {
     }));
 }
 
-/// Settings › Connectors: Gmail signed in for Main and Writer, Drive waiting for a sign-in, a
-/// hand-written server open to every bot and one that failed.
+/// Settings › Connectors: Gmail signed in, Drive waiting for a sign-in and GitHub working. The
+/// fixture's hand-written server (postgres) shows on MCP servers instead.
 fn setup_settings_connectors(state: &mut AppState) {
-    setup_settings_general(state);
+    setup_settings_server(state);
     state.active_settings_section = SettingsSectionKind::Connectors;
     settings_snapshot::set(Some(SettingsFixture {
         config: Some(settings_config_fixture()),
@@ -3355,10 +3417,10 @@ fn setup_settings_connectors(state: &mut AppState) {
     }));
 }
 
-/// No connector yet: Gmail, Google Drive, GitHub, Railway, Vercel, Supabase and any other server
-/// offered, each with a +.
+/// No connector yet: Gmail, Google Drive, GitHub, Railway, Vercel and Supabase offered, each
+/// with a +.
 fn setup_settings_connectors_empty(state: &mut AppState) {
-    setup_settings_general(state);
+    setup_settings_server(state);
     state.active_settings_section = SettingsSectionKind::Connectors;
     settings_snapshot::set(Some(SettingsFixture {
         config: Some(settings_config_fixture()),
@@ -3368,10 +3430,10 @@ fn setup_settings_connectors_empty(state: &mut AppState) {
     }));
 }
 
-/// A dozen connectors, Railway and Supabase (read only) among them: the lists stay two columns of
-/// one-line rows, and a search field shows.
+/// A dozen connectors, Railway and Supabase (read only) among them; the hand-written ones show
+/// on MCP servers, so Connectors keeps its ready-made ones.
 fn setup_settings_connectors_many(state: &mut AppState) {
-    setup_settings_general(state);
+    setup_settings_server(state);
     state.active_settings_section = SettingsSectionKind::Connectors;
     let mut list = connectors_fixture();
     let more = json!([
@@ -3402,7 +3464,7 @@ fn setup_settings_connectors_many(state: &mut AppState) {
 
 /// Remove on Gmail's menu: the confirmation under Your connectors.
 fn setup_settings_connectors_remove_gmail(state: &mut AppState) {
-    setup_settings_general(state);
+    setup_settings_server(state);
     state.active_settings_section = SettingsSectionKind::Connectors;
     settings_snapshot::set(Some(SettingsFixture {
         config: Some(settings_config_fixture()),
@@ -3415,7 +3477,7 @@ fn setup_settings_connectors_remove_gmail(state: &mut AppState) {
 
 /// The + on Gmail: full access or read only.
 fn setup_settings_connectors_add_gmail(state: &mut AppState) {
-    setup_settings_general(state);
+    setup_settings_server(state);
     state.active_settings_section = SettingsSectionKind::Connectors;
     settings_snapshot::set(Some(SettingsFixture {
         config: Some(settings_config_fixture()),
@@ -3428,7 +3490,7 @@ fn setup_settings_connectors_add_gmail(state: &mut AppState) {
 
 /// The + on GitHub: full access or read only.
 fn setup_settings_connectors_add_github(state: &mut AppState) {
-    setup_settings_general(state);
+    setup_settings_server(state);
     state.active_settings_section = SettingsSectionKind::Connectors;
     settings_snapshot::set(Some(SettingsFixture {
         config: Some(settings_config_fixture()),
@@ -3441,7 +3503,7 @@ fn setup_settings_connectors_add_github(state: &mut AppState) {
 
 /// GitHub just added: its OAuth app is asked for, with GitHub's own help and setup link.
 fn setup_settings_connectors_github_client(state: &mut AppState) {
-    setup_settings_general(state);
+    setup_settings_server(state);
     state.active_settings_section = SettingsSectionKind::Connectors;
     settings_snapshot::set(Some(SettingsFixture {
         config: Some(settings_config_fixture()),
@@ -3458,7 +3520,7 @@ fn setup_settings_connectors_github_client(state: &mut AppState) {
 
 /// The + on Supabase: full access or read only.
 fn setup_settings_connectors_add_supabase(state: &mut AppState) {
-    setup_settings_general(state);
+    setup_settings_server(state);
     state.active_settings_section = SettingsSectionKind::Connectors;
     settings_snapshot::set(Some(SettingsFixture {
         config: Some(settings_config_fixture()),
@@ -3469,8 +3531,119 @@ fn setup_settings_connectors_add_supabase(state: &mut AppState) {
     }));
 }
 
+/// The servers added by address on their own page: one working with a key, one on this computer
+/// still connecting, one waiting for a sign-in, one with changed tools and one that failed.
+/// Gmail and Drive stay on Connectors.
+fn mcp_servers_fixture() -> serde_json::Value {
+    let mut list = connectors_fixture();
+    let more = json!([
+        { "name": "wiki", "url": "https://wiki.example.com/mcp", "header": true,
+          "status": { "kind": "connected" }, "tool_count": 6 },
+        { "name": "figma", "url": "http://127.0.0.1:3845/mcp", "status": { "kind": "connecting" }, "tool_count": 0 },
+        { "name": "notes", "url": "https://notes.example.com/mcp", "oauth": true, "signed_in": false,
+          "status": { "kind": "sign_in_required", "message": "Sign in to notes in Settings › MCP servers." }, "tool_count": 0 },
+        { "name": "tracker", "url": "https://mcp.tracker.example.com/v1", "oauth": true, "signed_in": true,
+          "status": { "kind": "connected" }, "tool_count": 23, "tools_changed": ["create_issue"] },
+    ]);
+    if let (Some(list), Some(more)) = (list.as_array_mut(), more.as_array()) {
+        list.extend(more.iter().cloned());
+    }
+    list
+}
+
+fn mcp_servers_scene(
+    state: &mut AppState,
+    connectors: serde_json::Value,
+    fixture: SettingsFixture,
+) {
+    setup_settings_server(state);
+    state.active_settings_section = SettingsSectionKind::McpServers;
+    settings_snapshot::set(Some(SettingsFixture {
+        config: Some(settings_config_fixture()),
+        connectors: Some(Ok(connectors)),
+        connector_presets: Some(connector_presets_fixture()),
+        ..fixture
+    }));
+}
+
+fn setup_settings_mcp_servers(state: &mut AppState) {
+    mcp_servers_scene(state, mcp_servers_fixture(), SettingsFixture::default());
+}
+
+/// Only ready-made connectors so far: the page says how to add a server.
+fn setup_settings_mcp_servers_empty(state: &mut AppState) {
+    let gmail = connectors_fixture()[0].clone();
+    mcp_servers_scene(state, json!([gmail]), SettingsFixture::default());
+}
+
+/// A dozen servers: a search field joins the title.
+fn setup_settings_mcp_servers_many(state: &mut AppState) {
+    let mut list = mcp_servers_fixture();
+    if let Some(items) = list.as_array_mut() {
+        for (idx, name) in ["docs", "crm", "billing", "metrics", "search", "calendar"]
+            .into_iter()
+            .enumerate()
+        {
+            items.push(
+                json!({ "name": name, "url": format!("https://{name}.example.com/mcp"),
+                "status": { "kind": "connected" }, "tool_count": 2 + idx }),
+            );
+        }
+    }
+    mcp_servers_scene(state, list, SettingsFixture::default());
+}
+
+/// Add a server: its name, address and how it signs in.
+fn setup_settings_mcp_servers_add(state: &mut AppState) {
+    mcp_servers_scene(
+        state,
+        mcp_servers_fixture(),
+        SettingsFixture {
+            connector_panel: Some(ConnectorPanel::Custom),
+            ..Default::default()
+        },
+    );
+}
+
+/// Add a server that takes an API key.
+fn setup_settings_mcp_servers_add_key(state: &mut AppState) {
+    mcp_servers_scene(
+        state,
+        mcp_servers_fixture(),
+        SettingsFixture {
+            connector_panel: Some(ConnectorPanel::Custom),
+            server_auth: Some(ServerAuth::Key),
+            ..Default::default()
+        },
+    );
+}
+
+/// Edit… on wiki, which has a key saved: its address, a field to replace the key, Remove key.
+fn setup_settings_mcp_servers_edit(state: &mut AppState) {
+    mcp_servers_scene(
+        state,
+        mcp_servers_fixture(),
+        SettingsFixture {
+            connector_panel: Some(ConnectorPanel::Edit("wiki".to_owned())),
+            ..Default::default()
+        },
+    );
+}
+
+/// Remove server on postgres: the confirmation under the list.
+fn setup_settings_mcp_servers_remove(state: &mut AppState) {
+    mcp_servers_scene(
+        state,
+        mcp_servers_fixture(),
+        SettingsFixture {
+            connector_removing: Some("postgres".to_owned()),
+            ..Default::default()
+        },
+    );
+}
+
 fn setup_settings_connectors_error(state: &mut AppState) {
-    setup_settings_general(state);
+    setup_settings_server(state);
     state.active_settings_section = SettingsSectionKind::Connectors;
     settings_snapshot::set(Some(SettingsFixture {
         config: Some(settings_config_fixture()),
@@ -3540,7 +3713,7 @@ fn metrics_fixture() -> serde_json::Value {
 
 fn setup_metrics_with(state: &mut AppState, fixture: serde_json::Value) {
     state.active_section = NavSection::Settings;
-    state.active_settings_section = SettingsSectionKind::Metrics;
+    state.active_settings_section = SettingsSectionKind::Usage;
     metrics_snapshot::set(Some(fixture));
 }
 
@@ -4288,7 +4461,7 @@ fn apply_base_fixture(state: &mut AppState) {
     state.direct_bot_messages.clear();
     state.feed_error = None;
     state.last_error = None;
-    state.active_settings_section = SettingsSectionKind::General;
+    state.active_settings_section = SettingsSectionKind::Providers;
     let health = HealthResponse {
         status: "ok".to_owned(),
         version: Some("0.1.3".to_owned()),

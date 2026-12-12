@@ -937,7 +937,7 @@ fn render_waiting_panel(
                     div()
                         .text_size(TYPE_MICRO)
                         .text_color(rush.text_subtle)
-                        .child("Or approve it in Settings › Devices on a desktop that is already connected."),
+                        .child("Or approve it in Settings › Server on a desktop that is already connected."),
                 ),
         )
         .child(

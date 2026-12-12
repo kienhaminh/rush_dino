@@ -1,4 +1,4 @@
-//! Settings › General › Move data: the dialog that moves one server's data to another, in place
+//! Settings › Server › Move data: the dialog that moves one server's data to another, in place
 //! of the target's data or merged into it. It picks the two servers, the mode, what happens to
 //! the source and to each linked Space, then follows the move (`client::state_transfer`) and
 //! reports what arrived and what is left to do.
@@ -261,7 +261,7 @@ impl SettingsView {
                                 view.app_state.update(cx, |state, cx| {
                                     state.show_server_connect = false;
                                     state.navigate_settings(
-                                        crate::state::SettingsSectionKind::General,
+                                        crate::state::SettingsSectionKind::Server,
                                         cx,
                                     );
                                     cx.notify();

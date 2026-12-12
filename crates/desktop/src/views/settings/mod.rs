@@ -1,12 +1,14 @@
-mod cli_setup;
+mod app;
 mod components;
 mod connectors;
 mod desktop_clis;
 mod devices;
-mod general;
+mod dialogs;
+mod mcp_servers;
 pub(crate) use desktop_clis::{DesktopCli, detect_desktop_clis};
 mod move_data;
 mod providers;
+mod server;
 #[cfg(feature = "visual-snapshot")]
 pub mod snapshot;
 mod subscription_oauth;
@@ -96,7 +98,7 @@ pub(crate) fn should_reload_on_settings_observe(
 
 // A visit ends when Providers closes or the connection drops. Record it before
 // issuing requests so their AppState notifications cannot trigger a refresh loop.
-fn entered_providers(previous: &mut Option<u64>, state: &AppState) -> bool {
+fn entered_models(previous: &mut Option<u64>, state: &AppState) -> bool {
     let current = (state.api.is_some()
         && state.server_status.is_ready()
         && state.active_section == NavSection::Settings
@@ -121,13 +123,13 @@ pub struct SettingsView {
     // Connectors: the operator's MCP servers
     pub(crate) connectors: connectors::ConnectorsState,
 
-    // Devices (remote servers only)
+    // Server -> Computers (remote servers only)
     pub(crate) devices: devices::DevicesState,
 
-    // General -> Move data: the dialog, while it is open
+    // Server -> Move data: the dialog, while it is open
     pub(crate) move_data: Option<move_data::MoveData>,
 
-    // General -> Updates
+    // Server -> Version
     pub(crate) update_status: Option<UpdateStatusSnapshot>,
     pub(crate) update_busy: bool,
     /// A check for updates is running (the version row says so).
@@ -145,16 +147,17 @@ pub struct SettingsView {
     pub(crate) cli_providers: Option<Result<Vec<CliProviderStatus>, String>>,
     pub(crate) cli_providers_loading: bool,
     pub(crate) cli_providers_feedback: Option<(String, bool)>,
-    /// An install or sign-in running on a server elsewhere.
-    pub(crate) cli_setup: Option<cli_setup::CliSetupState>,
 
-    // Providers -> API Keys
+    // Providers -> API keys (a key's form opens as `connectors.panel`)
     pub(crate) credential_inputs: HashMap<String, Entity<InputState>>,
     pub(crate) pending_clear_credential_inputs: Vec<String>,
+    /// Whether the add/replace dialog is open, and what it shows (kept while it fades out).
+    dialog_open: bool,
+    dialog_kind: Option<dialogs::SettingsDialog>,
     pub(crate) saving_credentials: bool,
     pub(crate) credentials_feedback: Option<(String, bool)>,
-    /// "Add a key" is open: keys not saved yet show their fields until the page is left.
-    pub(crate) adding_keys: bool,
+    /// Providers: the accounts opened to every quota window, by [`providers::Account::key`].
+    pub(crate) expanded_accounts: std::collections::HashSet<String>,
 
     // Providers -> OpenRouter OAuth
     pub(crate) oauth_session: Option<OAuthSessionState>,
@@ -169,7 +172,7 @@ pub struct SettingsView {
     snapshot_scroll_to_bottom: bool,
 
     was_on_settings: bool,
-    providers_visit: Option<u64>,
+    models_visit: Option<u64>,
     last_connection_generation: u64,
     loaded_for_generation: Option<u64>,
     metrics: Entity<crate::views::metrics::MetricsPanel>,
@@ -189,7 +192,7 @@ impl SettingsView {
         ] {
             let input = cx.new(|cx| {
                 InputState::new(window, cx)
-                    .placeholder("Enter key…")
+                    .placeholder("Paste your key")
                     .masked(true)
             });
             // A key field shows its Save button once something is typed in it.
@@ -238,7 +241,7 @@ impl SettingsView {
                 this.loaded_for_generation = Some(next_gen);
                 this.reload_all(cx);
             }
-            this.refresh_providers_on_entry(cx);
+            this.refresh_models_on_entry(cx);
             if on_settings || next_gen != prev_gen {
                 cx.notify();
             }
@@ -272,21 +275,22 @@ impl SettingsView {
             cli_providers_feedback: None,
             credential_inputs,
             pending_clear_credential_inputs: Vec::new(),
+            dialog_open: false,
+            dialog_kind: None,
             saving_credentials: false,
             credentials_feedback: None,
-            adding_keys: false,
+            expanded_accounts: Default::default(),
             oauth_session: None,
             oauth_busy: false,
             subscription_sign_in: None,
             subscription_sign_in_busy: false,
-            cli_setup: None,
             oauth_task: None,
             oauth_cancel_tx: None,
             page_scroll: gpui::ScrollHandle::new(),
             #[cfg(feature = "visual-snapshot")]
             snapshot_scroll_to_bottom: false,
             was_on_settings: initial_on_settings,
-            providers_visit: None,
+            models_visit: None,
             last_connection_generation: initial_gen,
             loaded_for_generation: None,
             metrics,
@@ -297,7 +301,7 @@ impl SettingsView {
             view.loaded_for_generation = Some(initial_gen);
             view.reload_all(cx);
         }
-        view.refresh_providers_on_entry(cx);
+        view.refresh_models_on_entry(cx);
         view.start_connectors_refresh(cx);
         view.start_devices_refresh(cx);
         view.check_desktop_updates(cx);
@@ -320,12 +324,27 @@ impl SettingsView {
             view.connectors.client_form = fixture
                 .connector_client_form
                 .map(|name| view.connectors.client_form_for(name));
+            if let Some(auth) = fixture.server_auth {
+                view.connectors.custom_auth = auth;
+            }
+            // The edit dialog opens with the server's address filled in.
+            if let Some(connectors::Panel::Edit(name)) = view.connectors.panel.clone()
+                && let Some(url) = view.connectors.connector(&name).map(|c| c.url.clone())
+            {
+                view.connectors
+                    .url_input
+                    .update(cx, |input, cx| input.set_value(url, window, cx));
+            }
             if let Some(clis) = fixture.cli_providers {
                 view.cli_providers = Some(clis);
             }
             if let Some(credentials) = fixture.credentials {
                 view.credentials = Some(credentials);
             }
+            if let Some(profiles) = fixture.profiles {
+                view.profiles = profiles;
+            }
+            view.expanded_accounts = fixture.expanded_accounts.into_iter().collect();
             if let Some(update_status) = fixture.update_status {
                 view.update_status = Some(update_status);
             }
@@ -335,12 +354,6 @@ impl SettingsView {
             }
             if let Some(requests) = fixture.pair_requests {
                 view.devices.requests = devices::parse_pair_requests(&requests);
-            }
-            if let Some((setup, name)) = fixture.cli_setup
-                && let Ok(setup) = serde_json::from_value(setup)
-            {
-                let input = cli_setup::new_code_input(window, cx);
-                view.cli_setup = Some(cli_setup::CliSetupState::new(setup, name, input));
             }
             view.move_data = fixture.move_data.map(move_data::from_fixture);
             view.notify_background_move(window.window_handle(), cx);
@@ -563,7 +576,6 @@ impl SettingsView {
         self.cli_providers = None;
         self.cli_providers_loading = false;
         self.cli_providers_feedback = None;
-        self.cli_setup = None;
         self.saving_credentials = false;
         self.credentials_feedback = None;
         self.oauth_session = None;
@@ -620,13 +632,13 @@ impl SettingsView {
         );
     }
 
-    fn refresh_providers_on_entry(&mut self, cx: &mut Context<Self>) {
-        if entered_providers(&mut self.providers_visit, self.app_state.read(cx)) {
-            self.refresh_providers(cx);
+    fn refresh_models_on_entry(&mut self, cx: &mut Context<Self>) {
+        if entered_models(&mut self.models_visit, self.app_state.read(cx)) {
+            self.refresh_models(cx);
         }
     }
 
-    fn refresh_providers(&mut self, cx: &mut Context<Self>) {
+    fn refresh_models(&mut self, cx: &mut Context<Self>) {
         if self.app_state.read(cx).server_is_remote() {
             self.app_state.update(cx, |state, cx| {
                 state.refresh_health(cx);
@@ -878,6 +890,7 @@ impl SettingsView {
                     match res {
                         Ok(creds) => {
                             view.credentials = Some(creds);
+                            view.close_key_dialog(&field_owned);
                             view.pending_clear_credential_inputs.push(field_owned);
                             view.credentials_feedback =
                                 Some(("Credentials updated.".to_owned(), false));
@@ -908,6 +921,7 @@ impl SettingsView {
                 match res {
                     Ok(creds) => {
                         view.credentials = Some(creds);
+                        view.close_key_dialog(&field_owned);
                         view.pending_clear_credential_inputs.push(field_owned);
                         view.credentials_feedback =
                             Some(("Credentials updated.".to_owned(), false));
@@ -920,6 +934,13 @@ impl SettingsView {
                 }
             },
         );
+    }
+
+    /// A saved key closes the dialog it was typed in.
+    fn close_key_dialog(&mut self, field: &str) {
+        if matches!(self.connectors.panel, Some(connectors::Panel::Key(open)) if open == field) {
+            self.connectors.panel = None;
+        }
     }
 
     pub(crate) fn start_openrouter_oauth(&mut self, cx: &mut Context<Self>) {
@@ -1048,6 +1069,15 @@ impl SettingsView {
     }
 
     fn flush_pending_input_syncs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if std::mem::take(&mut self.connectors.clear_server_inputs) {
+            for input in [
+                self.connectors.name_input.clone(),
+                self.connectors.url_input.clone(),
+                self.connectors.key_input.clone(),
+            ] {
+                input.update(cx, |input, cx| input.set_value("", window, cx));
+            }
+        }
         if !self.pending_clear_credential_inputs.is_empty() {
             let fields = std::mem::take(&mut self.pending_clear_credential_inputs);
             for field in fields {
@@ -1062,57 +1092,93 @@ impl SettingsView {
 impl Render for SettingsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.flush_pending_input_syncs(window, cx);
+        self.sync_dialog(window, cx);
 
         let rush = *cx.rush_theme();
         let active_section = self.app_state.read(cx).active_settings_section;
 
-        let show_devices = devices::devices_visible(self.app_state.read(cx));
-        let nav_row =
-            |id: &'static str, kind: SettingsSectionKind, label: &'static str, icon: Icon| {
-                let selected = active_section == kind;
-                h_flex()
-                    .id(id)
-                    .w_full()
-                    .h(NAV_ROW_HEIGHT)
-                    .px_2p5()
-                    .gap_2p5()
-                    .items_center()
-                    .rounded(RADIUS_SM)
-                    .cursor_pointer()
-                    .text_size(TYPE_SECONDARY)
-                    .line_height(px(18.0))
-                    .when(selected, |this| {
-                        this.bg(rush.selection)
-                            .text_color(rush.text)
-                            .font_weight(gpui::FontWeight::MEDIUM)
-                    })
-                    .when(!selected, |this| {
-                        this.text_color(rush.text_muted)
-                            .hover(|s| s.bg(rush.fill).text_color(rush.text))
-                            .active(|s| s.bg(rush.selection))
-                    })
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        match kind {
-                            SettingsSectionKind::Connectors => this.refresh_connectors(cx),
-                            SettingsSectionKind::Devices => this.refresh_devices(cx),
-                            _ => {}
+        // Pairing codes waiting for an answer show as a count on Server.
+        let waiting_computers = if devices::devices_visible(self.app_state.read(cx)) {
+            self.devices.requests.len()
+        } else {
+            0
+        };
+        let nav_row = |id: &'static str,
+                       kind: SettingsSectionKind,
+                       label: &'static str,
+                       icon: Icon,
+                       count: usize| {
+            let selected = active_section == kind;
+            h_flex()
+                .id(id)
+                .w_full()
+                .h(NAV_ROW_HEIGHT)
+                .px_2p5()
+                .gap_2p5()
+                .items_center()
+                .rounded(RADIUS_SM)
+                .cursor_pointer()
+                .text_size(TYPE_SECONDARY)
+                .line_height(px(18.0))
+                .when(selected, |this| {
+                    this.bg(rush.selection)
+                        .text_color(rush.text)
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                })
+                .when(!selected, |this| {
+                    this.text_color(rush.text_muted)
+                        .hover(|s| s.bg(rush.fill).text_color(rush.text))
+                        .active(|s| s.bg(rush.selection))
+                })
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    match kind {
+                        SettingsSectionKind::Connectors | SettingsSectionKind::McpServers => {
+                            this.refresh_connectors(cx)
                         }
-                        this.adding_keys = false;
-                        this.app_state.update(cx, |s, cx| {
-                            s.navigate_settings(kind, cx);
-                        });
-                        cx.notify();
-                    }))
-                    .child(icon.size(px(16.0)).flex_shrink_0().text_color(if selected {
-                        rush.text
-                    } else {
-                        rush.icon
-                    }))
-                    .child(div().min_w_0().truncate().child(label))
-            };
+                        SettingsSectionKind::Server
+                            if devices::devices_visible(this.app_state.read(cx)) =>
+                        {
+                            this.refresh_devices(cx)
+                        }
+                        _ => {}
+                    }
+                    // A key's form or a connector's panel closes with its page.
+                    this.connectors.panel = None;
+                    this.app_state.update(cx, |s, cx| {
+                        s.navigate_settings(kind, cx);
+                    });
+                    cx.notify();
+                }))
+                .child(icon.size(px(16.0)).flex_shrink_0().text_color(if selected {
+                    rush.text
+                } else {
+                    rush.icon
+                }))
+                .child(div().flex_1().min_w_0().truncate().child(label))
+                .when(count > 0, |this| {
+                    this.child(
+                        div()
+                            .flex_shrink_0()
+                            .min_w(px(18.0))
+                            .h(px(18.0))
+                            .px_1()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded(px(9.0))
+                            .bg(rush.accent)
+                            .text_color(rush.on_accent)
+                            .text_size(TYPE_MICRO)
+                            .line_height(px(18.0))
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .child(count.to_string()),
+                    )
+                })
+        };
 
         // Header band with the "Settings" title, then a flat list of nav rows whose labels line
-        // up with the title and whose rows line up with the rail's buttons.
+        // up with the title and whose rows line up with the rail's buttons. Providers first: it is
+        // what chat needs.
         let nav_list = v_flex()
             .w_full()
             .px_2()
@@ -1120,37 +1186,47 @@ impl Render for SettingsView {
             .pb_3()
             .gap(NAV_ROW_GAP)
             .child(nav_row(
-                "settings-nav-general",
-                SettingsSectionKind::General,
-                "General",
-                Icon::new(KitIcon::SlidersHorizontal),
-            ))
-            .child(nav_row(
                 "settings-nav-providers",
                 SettingsSectionKind::Providers,
                 "Providers",
                 Icon::new(IconName::Cpu),
+                0,
             ))
             .child(nav_row(
                 "settings-nav-connectors",
                 SettingsSectionKind::Connectors,
                 "Connectors",
                 Icon::new(KitIcon::Plug),
+                0,
             ))
             .child(nav_row(
-                "settings-nav-metrics",
-                SettingsSectionKind::Metrics,
-                "Metrics",
-                Icon::new(IconName::ChartPie),
+                "settings-nav-mcp-servers",
+                SettingsSectionKind::McpServers,
+                "MCP servers",
+                Icon::new(KitIcon::Blocks),
+                0,
             ))
-            .when(show_devices, |list| {
-                list.child(nav_row(
-                    "settings-nav-devices",
-                    SettingsSectionKind::Devices,
-                    "Devices",
-                    Icon::new(KitIcon::MonitorSmartphone),
-                ))
-            });
+            .child(nav_row(
+                "settings-nav-usage",
+                SettingsSectionKind::Usage,
+                "Usage",
+                Icon::new(IconName::ChartPie),
+                0,
+            ))
+            .child(nav_row(
+                "settings-nav-server",
+                SettingsSectionKind::Server,
+                "Server",
+                Icon::new(KitIcon::Server),
+                waiting_computers,
+            ))
+            .child(nav_row(
+                "settings-nav-app",
+                SettingsSectionKind::App,
+                "App",
+                Icon::new(KitIcon::SlidersHorizontal),
+                0,
+            ));
 
         let sidebar = v_flex()
             .id("settings-subnav")
@@ -1172,13 +1248,16 @@ impl Render for SettingsView {
             .child(nav_list);
 
         let page_content = match active_section {
-            SettingsSectionKind::General => general::render_general_section(self, &rush, cx),
             SettingsSectionKind::Providers => providers::render_providers_section(self, &rush, cx),
             SettingsSectionKind::Connectors => {
                 connectors::render_connectors_section(self, &rush, cx)
             }
-            SettingsSectionKind::Metrics => self.metrics.clone().into_any_element(),
-            SettingsSectionKind::Devices => devices::render_devices_section(self, &rush, cx),
+            SettingsSectionKind::McpServers => {
+                mcp_servers::render_mcp_servers_section(self, &rush, cx)
+            }
+            SettingsSectionKind::Usage => self.metrics.clone().into_any_element(),
+            SettingsSectionKind::Server => server::render_server_section(self, &rush, cx),
+            SettingsSectionKind::App => app::render_app_section(self, &rush, cx),
         };
 
         #[cfg(feature = "visual-snapshot")]

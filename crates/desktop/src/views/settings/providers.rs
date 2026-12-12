@@ -1,23 +1,37 @@
+//! Settings › Providers: the models the bots think with and the services they call with a key.
+//! Under Models, each account is one row (a subscription sign-in, a coding CLI signed in on the server's
+//! machine, or a model API key): whether it is ready, its plan, and the quota closest to running
+//! out; a row with quota opens to every window. Services (web search, image generation, memory
+//! review) are keys too, so they live here and not on Connectors, which holds MCP servers. What
+//! can still be added follows in two columns, as on Connectors.
+
+use std::collections::HashMap;
+
 use gpui::{
-    AnyElement, ClipboardItem, Context, IntoElement, ParentElement,
-    StatefulInteractiveElement as _, Styled, div, px,
+    Anchor, AnyElement, ClipboardItem, Context, InteractiveElement as _, IntoElement,
+    ParentElement, StatefulInteractiveElement as _, Styled, div, prelude::FluentBuilder as _, px,
 };
-use gpui_component::{Disableable, IconName, h_flex, input::Input, v_flex};
+use gpui_component::{
+    Disableable, Icon,
+    menu::{DropdownMenu as _, PopupMenuItem},
+    v_flex,
+};
 use gpui_kit_assets::IconName as KitIcon;
 use serde_json::Value;
 
 use crate::brand_logos::render_provider_logo;
-use crate::models::CliProviderStatus;
-use crate::theme::{RushTheme, TYPE_MICRO, action_icon, field_control_sm, ghost_button};
+use crate::models::{CliProviderStatus, SubscriptionMetrics};
+use crate::theme::{RushTheme, TYPE_SECONDARY, action_icon};
 
+use super::SettingsView;
 use super::components::{
-    DotTone, GROUP_GAP, inline_feedback, neutral_chip, page_title_row, settings_add_row,
-    settings_group, settings_row, settings_row_with_leading, soft_button, status_line,
+    DotTone, GROUP_GAP, inline_feedback, page_title_row, settings_group, settings_row,
+    settings_row_with_leading, soft_button, status_line,
 };
-
-/// Width of an API key field with its Save or Clear action.
-const KEY_CONTROLS_WIDTH: f32 = 264.0;
-use super::{SettingsView, count_noun};
+use super::connectors::{Panel, ROW_LOGO, RowView, section};
+use super::usage::{
+    awaiting_usage, headline_window, plan_label, quota_meter, render_quota_details,
+};
 
 pub fn credential_is_set(credentials: Option<&Value>, field: &str) -> bool {
     credentials
@@ -44,125 +58,6 @@ pub fn oauth_status_label(status: &str) -> &'static str {
         "expired" => "Sign-in expired",
         _ => "Checking status",
     }
-}
-
-/// Maps an auto-detected CLI provider status to its Settings row dot, label, and detail copy;
-/// `on_server` when the CLIs live on a server on another machine. The CLI's version is a detail
-/// for `developer_mode`.
-pub fn cli_provider_status_copy(
-    cli: &CliProviderStatus,
-    on_server: bool,
-    developer_mode: bool,
-) -> (DotTone, &'static str, Option<String>) {
-    match cli.auth_state.as_str() {
-        "ready" => {
-            let mut details = Vec::new();
-            if let Some(plan) = cli.plan.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-                details.push(plan.to_owned());
-            } else if let Some(account) = cli
-                .account
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-            {
-                details.push(account.to_owned());
-            }
-            if let Some(version) = cli
-                .version
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| developer_mode && !s.is_empty())
-            {
-                details.push(version.to_owned());
-            }
-            let note = if !details.is_empty() {
-                Some(details.join(" · "))
-            } else {
-                cli.note.clone()
-            };
-            (DotTone::Ok, "Connected", note)
-        }
-        "needs_login" if on_server && super::cli_setup::relays_sign_in(&cli.id) => {
-            (DotTone::Live, "Sign in required", None)
-        }
-        "needs_login" if on_server => (
-            DotTone::Live,
-            "Sign in required",
-            Some(format!(
-                "Run `{}` in a terminal on the server",
-                cli.login_command
-            )),
-        ),
-        "needs_login" => (
-            DotTone::Live,
-            "Sign in required",
-            Some(format!("Run `{}` in your terminal", cli.login_command)),
-        ),
-        "not_installed" if on_server => (
-            DotTone::Idle,
-            "Not installed",
-            Some(format!("{} is not on the server", cli.binary)),
-        ),
-        "not_installed" => (
-            DotTone::Idle,
-            "Not installed",
-            Some(format!("{} not found on PATH", cli.binary)),
-        ),
-        _ => (DotTone::Bad, "Check failed", cli.note.clone()),
-    }
-}
-
-pub fn render_providers_section(
-    view: &SettingsView,
-    rush: &RushTheme,
-    cx: &mut Context<SettingsView>,
-) -> AnyElement {
-    let server_ready = view.app_state.read(cx).server_status.is_ready();
-    let remote = view.app_state.read(cx).server_is_remote();
-    // Remote servers need no CLI probe; local mode refreshes CLIs and usage together.
-    let refresh_btn = action_icon(
-        "settings-providers-refresh",
-        KitIcon::RotateCw,
-        if remote {
-            "Refresh subscription usage"
-        } else if view.cli_providers_loading {
-            "Checking providers…"
-        } else {
-            "Check providers and usage again"
-        },
-    )
-    .loading(view.cli_providers_loading)
-    .disabled(view.cli_providers_loading || !server_ready)
-    .on_click(cx.listener(|this, _, _, cx| this.refresh_providers(cx)));
-    let mut root = v_flex().w_full().gap(GROUP_GAP).child(
-        v_flex()
-            .w_full()
-            .gap_2()
-            .child(page_title_row(
-                "Providers",
-                [refresh_btn.into_any_element()],
-                rush,
-            ))
-            .children(chat_blocker(view, cx).map(|note| inline_feedback(&note, true, rush))),
-    );
-
-    if let Some(oauth_card) = render_oauth_card(view, rush, cx) {
-        root = root.child(oauth_card);
-    }
-    if remote {
-        root = root.child(super::subscription_oauth::render_subscription_connections(
-            view, rush, cx,
-        ));
-    } else {
-        if let Some(setup_card) = super::cli_setup::render_cli_setup_card(view, rush, cx) {
-            root = root.child(setup_card);
-        }
-        root = root.child(render_cli_providers_group(view, rush, cx));
-    }
-    root = root.child(super::usage::render_subscriptions_card(view, rush, cx));
-    root = root.child(render_credentials_group(view, rush, cx));
-
-    root.into_any_element()
 }
 
 /// Why chat can't start on this server, when it can't: the one thing this page is for, so it
@@ -195,156 +90,442 @@ pub(crate) fn chat_blocker_copy(reason: Option<&str>) -> String {
     }
 }
 
-fn render_cli_providers_group(
+/// Model keys this page takes, each saved on that provider's profile: the credentials field,
+/// the row's name, and what it brings.
+pub(crate) const MODEL_KEYS: [(&str, &str, &str); 2] = [
+    (
+        "openrouter_api_key",
+        "OpenRouter",
+        "Hundreds of models, one key.",
+    ),
+    (
+        "vercel_api_key",
+        "Vercel AI Gateway",
+        "Models through your Vercel key.",
+    ),
+];
+
+/// Services that take an API key and give bots one more ability, named by that ability: the
+/// credentials field, the row's title, the service that issues the key, and what the key is
+/// for (said in its dialog).
+pub(crate) const SERVICE_KEYS: [(&str, &str, &str, &str); 3] = [
+    (
+        "tinyfish_api_key",
+        "Web search",
+        "TinyFish",
+        "Bots use it to search and read the web.",
+    ),
+    (
+        "gemini_api_key",
+        "Image generation",
+        "Gemini",
+        "Bots use it to make and edit images.",
+    ),
+    (
+        "typesafe_api_key",
+        "Memory review",
+        "TypeSafe",
+        "Dreaming uses it to review what bots remember.",
+    ),
+];
+
+impl SettingsView {
+    /// Whether the server holds a key for `field`: a model key on its provider's profile, a
+    /// tool key in the credentials.
+    pub(crate) fn key_saved(&self, field: &str) -> bool {
+        let creds = self.credentials.as_ref();
+        let on_profile = |kind: &str| {
+            self.profiles
+                .iter()
+                .find(|p| p.provider_kind == kind)
+                .is_some_and(|p| profile_api_key_set(creds, &p.id))
+        };
+        match field {
+            "openrouter_api_key" => on_profile("openrouter"),
+            "vercel_api_key" => on_profile("vercel"),
+            other => credential_is_set(creds, other),
+        }
+    }
+}
+
+/// The provider a coding CLI signs in to, as subscriptions name it.
+fn provider_of_cli(cli_id: &str) -> &str {
+    match cli_id {
+        "codex" => "openai",
+        "claude" => "anthropic",
+        other => other,
+    }
+}
+
+/// What people call the account behind a provider: ChatGPT, not OpenAI Codex.
+fn provider_account_name(provider: &str) -> Option<&'static str> {
+    match provider {
+        "openai" => Some("ChatGPT"),
+        "anthropic" => Some("Claude"),
+        "antigravity" => Some("Google Antigravity"),
+        "opencode" => Some("OpenCode"),
+        _ => None,
+    }
+}
+
+/// One account the bots can think with. A coding CLI and the plan it reads usage from are one
+/// account, not two rows.
+#[derive(Debug, PartialEq)]
+pub(crate) struct Account<'a> {
+    /// Stays the same across reloads: the subscription's profile, else the CLI or key.
+    pub key: String,
+    pub name: String,
+    /// What [`render_provider_logo`] draws.
+    pub logo: String,
+    pub sub: Option<&'a SubscriptionMetrics>,
+    pub cli: Option<&'a CliProviderStatus>,
+    /// A model API key, by its credentials field.
+    pub key_field: Option<&'static str>,
+}
+
+/// Every account, in the order the server reports plans: each plan, with the coding CLI that
+/// reads it (`cli:<id>`, else the first plan of the same provider); then CLIs found without a
+/// plan; then saved model keys. CLIs that are not installed are offered under Add instead.
+pub(crate) fn accounts<'a>(
+    subs: &'a [SubscriptionMetrics],
+    clis: &'a [CliProviderStatus],
+    saved_keys: &[&'static str],
+) -> Vec<Account<'a>> {
+    let mut rows: Vec<Account<'a>> = subs
+        .iter()
+        .map(|sub| Account {
+            key: sub.profile_id.clone(),
+            name: String::new(),
+            logo: sub.provider.clone(),
+            sub: Some(sub),
+            cli: None,
+            key_field: None,
+        })
+        .collect();
+    for cli in clis.iter().filter(|cli| cli.auth_state != "not_installed") {
+        let own = format!("cli:{}", cli.id);
+        let provider = provider_of_cli(&cli.id);
+        let joined = rows
+            .iter()
+            .position(|row| row.cli.is_none() && row.sub.is_some_and(|s| s.profile_id == own))
+            .or_else(|| {
+                rows.iter().position(|row| {
+                    row.cli.is_none() && row.sub.is_some_and(|s| s.provider == provider)
+                })
+            });
+        match joined {
+            Some(index) => rows[index].cli = Some(cli),
+            None => rows.push(Account {
+                key: own,
+                name: String::new(),
+                logo: cli.id.clone(),
+                sub: None,
+                cli: Some(cli),
+                key_field: None,
+            }),
+        }
+    }
+    for (field, name, _) in MODEL_KEYS {
+        if saved_keys.contains(&field) {
+            rows.push(Account {
+                key: field.to_owned(),
+                name: name.to_owned(),
+                logo: field.to_owned(),
+                sub: None,
+                cli: None,
+                key_field: Some(field),
+            });
+        }
+    }
+
+    // Name each by the provider's account (ChatGPT, Claude), unless two share a provider:
+    // then each keeps its own name.
+    let provider_of = |row: &Account| -> Option<String> {
+        row.sub
+            .map(|s| s.provider.clone())
+            .or_else(|| row.cli.map(|c| provider_of_cli(&c.id).to_owned()))
+    };
+    let mut per_provider: HashMap<String, usize> = HashMap::new();
+    for row in &rows {
+        if let Some(provider) = provider_of(row) {
+            *per_provider.entry(provider).or_default() += 1;
+        }
+    }
+    for row in &mut rows {
+        if row.key_field.is_some() {
+            continue;
+        }
+        let provider = provider_of(row).unwrap_or_default();
+        let own_name = row
+            .sub
+            .map(|s| s.profile_name.clone())
+            .or_else(|| row.cli.map(|c| c.name.clone()))
+            .unwrap_or_default();
+        row.name = match provider_account_name(&provider) {
+            Some(name) if per_provider.get(&provider) == Some(&1) => name.to_owned(),
+            _ => own_name,
+        };
+    }
+    rows
+}
+
+/// An account's state line: Ready with its plan and anything odd about its usage, else what
+/// it needs. The CLI's version is a detail for `developer_mode`.
+pub(crate) fn account_status(
+    account: &Account,
+    developer_mode: bool,
+) -> (DotTone, &'static str, Option<String>) {
+    if account.key_field.is_some() {
+        return (DotTone::Ok, "Ready", Some("API key".to_owned()));
+    }
+    let cli_ready = account.cli.is_some_and(|cli| cli.auth_state == "ready");
+    let sub_signed_in = account.sub.is_some_and(|sub| sub.status != "disconnected");
+    if !cli_ready && !sub_signed_in {
+        return match account.cli {
+            Some(cli) if cli.auth_state == "needs_login" => (
+                DotTone::Live,
+                "Sign in required",
+                Some(format!("Run `{}` in your terminal", cli.login_command)),
+            ),
+            Some(cli) if account.sub.is_none() => (DotTone::Bad, "Check failed", cli.note.clone()),
+            _ => (DotTone::Live, "Sign in required", None),
+        };
+    }
+
+    let mut parts: Vec<String> = Vec::new();
+    let plan = account
+        .cli
+        .and_then(|cli| cli.plan.as_deref())
+        .map(str::trim)
+        .filter(|plan| !plan.is_empty())
+        .map(str::to_owned)
+        .or_else(|| {
+            account
+                .sub
+                .and_then(|sub| sub.plan_type.as_deref())
+                .and_then(plan_label)
+        });
+    parts.extend(plan);
+    if let Some(sub) = account.sub {
+        let usage = if sub.is_using_credits() {
+            Some("Using credits")
+        } else if sub.status == "disconnected" {
+            Some("Usage needs a new sign-in")
+        } else if awaiting_usage(sub) {
+            Some("Waiting for usage")
+        } else if sub.status == "stale" {
+            Some("Usage out of date")
+        } else if sub.status == "unavailable" {
+            Some("Usage unavailable")
+        } else {
+            None
+        };
+        parts.extend(usage.map(str::to_owned));
+    }
+    if developer_mode
+        && let Some(cli) = account.cli
+        && let Some(version) = cli.version.as_deref().map(str::trim)
+        && !version.is_empty()
+    {
+        parts.push(version.to_owned());
+    }
+    let detail = (!parts.is_empty()).then(|| parts.join(" · "));
+    (DotTone::Ok, "Ready", detail)
+}
+
+/// Whether an account's row opens to more: its quota windows, credits or a usage error.
+fn has_usage_details(sub: &SubscriptionMetrics) -> bool {
+    !sub.windows.is_empty()
+        || sub.credits.is_some()
+        || sub.error.as_deref().is_some_and(|e| !e.trim().is_empty())
+}
+
+pub fn render_providers_section(
     view: &SettingsView,
     rush: &RushTheme,
     cx: &mut Context<SettingsView>,
-) -> gpui::Div {
+) -> AnyElement {
     let server_ready = view.app_state.read(cx).server_status.is_ready();
-    let on_server = view.app_state.read(cx).server_is_remote();
-    let developer_mode = view.app_state.read(cx).developer_mode;
-    let setup_running = view
-        .cli_setup
-        .as_ref()
-        .is_some_and(|state| !state.setup.finished());
-
-    let (ready_count_label, rows): (Option<String>, Vec<AnyElement>) = match &view.cli_providers {
-        None => (
-            None,
-            vec![
-                settings_row(
-                    "Detecting installed CLIs…",
-                    None,
-                    None,
-                    std::iter::empty::<AnyElement>(),
-                    rush,
-                )
-                .into_any_element(),
-            ],
-        ),
-        Some(Err(err)) => (
-            None,
-            vec![
-                div()
-                    .py_3()
-                    .child(inline_feedback(err, true, rush))
-                    .into_any_element(),
-            ],
-        ),
-        Some(Ok(clis)) => {
-            let ready_count = clis.iter().filter(|c| c.auth_state == "ready").count();
-            let summary =
-                (!clis.is_empty()).then(|| format!("{ready_count} of {} ready", clis.len()));
-            let mut rows = Vec::with_capacity(clis.len() + 1);
-            for (idx, cli) in clis.iter().enumerate() {
-                rows.push(render_cli_provider_row(
-                    idx,
-                    cli,
-                    RowContext {
-                        on_server,
-                        developer_mode,
-                        can_start: server_ready && !setup_running,
-                    },
-                    rush,
-                    cx,
-                ));
-            }
-            if let Some((msg, is_err)) = view.cli_providers_feedback.as_ref() {
-                rows.push(
-                    div()
-                        .py_3()
-                        .child(inline_feedback(msg, *is_err, rush))
-                        .into_any_element(),
-                );
-            }
-            (summary, rows)
-        }
-    };
-
-    let trailing = ready_count_label.map(|label| {
-        div()
-            .text_size(TYPE_MICRO)
-            .text_color(rush.text_subtle)
-            .child(label)
-            .into_any_element()
-    });
-
-    settings_group(
-        Some(if on_server {
-            "Server CLI providers"
+    let remote = view.app_state.read(cx).server_is_remote();
+    // Remote servers need no CLI probe; local mode refreshes CLIs and usage together.
+    let refresh_btn = action_icon(
+        "settings-models-refresh",
+        KitIcon::RotateCw,
+        if remote {
+            "Refresh usage"
+        } else if view.cli_providers_loading {
+            "Checking accounts…"
         } else {
-            "CLI providers"
-        }),
-        trailing,
-        Some(if on_server {
-            "Sign in to Codex for ChatGPT or Claude Code for Claude. This server can then use the subscription while your computer is offline."
-        } else {
-            "Detected on this computer. Sign in through each CLI to use your subscription."
-        }),
-        rows,
-        rush,
+            "Check accounts and usage again"
+        },
     )
+    .loading(view.cli_providers_loading)
+    .disabled(view.cli_providers_loading || !server_ready)
+    .on_click(cx.listener(|this, _, _, cx| this.refresh_models(cx)));
+
+    let mut notes: Vec<AnyElement> = Vec::new();
+    if let Some(note) = chat_blocker(view, cx) {
+        notes.push(inline_feedback(&note, true, rush));
+    }
+    for (message, is_error) in [&view.cli_providers_feedback, &view.credentials_feedback]
+        .into_iter()
+        .flatten()
+    {
+        notes.push(inline_feedback(message, *is_error, rush));
+    }
+    let header = v_flex()
+        .w_full()
+        .gap_1()
+        .child(page_title_row(
+            "Providers",
+            [refresh_btn.into_any_element()],
+            rush,
+        ))
+        .child(
+            div()
+                .text_size(TYPE_SECONDARY)
+                .text_color(rush.text_muted)
+                .child("Models your bots think with and services they use with a key."),
+        )
+        .when(!notes.is_empty(), |this| {
+            this.child(v_flex().pt_2().gap_1().children(notes))
+        });
+    let mut root = v_flex().w_full().gap(GROUP_GAP).child(header);
+
+    if let Some(oauth_card) = render_oauth_card(view, rush, cx) {
+        root = root.child(oauth_card);
+    }
+    if let Some(sign_in) = super::subscription_oauth::render_sign_in_session(view, rush, cx) {
+        root = root.child(sign_in);
+    }
+    if let Some(accounts) = render_accounts(view, rush, cx) {
+        root = root.child(accounts);
+    }
+    if let Some(services) = render_services(view, rush, cx) {
+        root = root.child(services);
+    }
+    if let Some(add) = render_add(view, rush, cx) {
+        root = root.child(add);
+    }
+    root.into_any_element()
 }
 
-#[derive(Clone, Copy)]
-struct RowContext {
-    /// The CLIs live on a server on another machine.
-    on_server: bool,
-    /// Versions and model counts show only in Developer mode.
-    developer_mode: bool,
-    /// No install or sign-in is running, and the server answers.
-    can_start: bool,
+/// Models: one row per account, with its state, the quota closest to running out and what can
+/// be done with it.
+fn render_accounts(
+    view: &SettingsView,
+    rush: &RushTheme,
+    cx: &mut Context<SettingsView>,
+) -> Option<AnyElement> {
+    let state = view.app_state.read(cx);
+    let subs = state.subscriptions.clone();
+    let remote = state.server_is_remote();
+    let developer_mode = state.developer_mode;
+    let clis: Vec<CliProviderStatus> = match &view.cli_providers {
+        Some(Ok(clis)) if !remote => clis.clone(),
+        _ => Vec::new(),
+    };
+    let saved_keys: Vec<&'static str> = MODEL_KEYS
+        .iter()
+        .map(|(field, _, _)| *field)
+        .filter(|field| view.key_saved(field))
+        .collect();
+    let list = accounts(&subs, &clis, &saved_keys);
+
+    let mut rows: Vec<AnyElement> = Vec::new();
+    match &view.cli_providers {
+        None if !remote && list.is_empty() => rows.push(
+            settings_row(
+                "Looking for accounts…",
+                None,
+                None,
+                std::iter::empty::<AnyElement>(),
+                rush,
+            )
+            .into_any_element(),
+        ),
+        Some(Err(err)) if !remote => rows.push(
+            div()
+                .py_3()
+                .child(inline_feedback(err, true, rush))
+                .into_any_element(),
+        ),
+        _ => {}
+    }
+    for (idx, account) in list.iter().enumerate() {
+        rows.push(account_row(
+            view,
+            idx,
+            account,
+            remote,
+            developer_mode,
+            rush,
+            cx,
+        ));
+    }
+    if rows.is_empty() {
+        return None;
+    }
+    Some(settings_group(Some("Models"), None, None, rows, rush).into_any_element())
 }
 
-fn render_cli_provider_row(
+#[allow(clippy::too_many_arguments)]
+fn account_row(
+    view: &SettingsView,
     idx: usize,
-    cli: &CliProviderStatus,
-    row: RowContext,
+    account: &Account,
+    remote: bool,
+    developer_mode: bool,
     rush: &RushTheme,
     cx: &mut Context<SettingsView>,
 ) -> AnyElement {
-    let (tone, label, detail) = cli_provider_status_copy(cli, row.on_server, row.developer_mode);
-    let mut actions: Vec<AnyElement> = Vec::new();
-    if cli.auth_state == "ready" {
-        if row.developer_mode && !cli.models.is_empty() {
-            actions.push(neutral_chip(
-                count_noun(cli.models.len(), "model", "models"),
-                false,
-                rush,
-            ));
-        }
-    } else if row.on_server && cli.auth_state == "not_installed" {
-        let target = cli.clone();
-        actions.push(
-            soft_button(("cli-install-on-server", idx), cx, rush)
-                .label("Install on server")
-                .disabled(!row.can_start)
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.start_cli_setup(&target, true, window, cx);
-                }))
-                .into_any_element(),
-        );
-    } else if row.on_server
-        && cli.auth_state == "needs_login"
-        && super::cli_setup::relays_sign_in(&cli.id)
+    let (tone, label, detail) = account_status(account, developer_mode);
+    let expandable = account.sub.is_some_and(has_usage_details);
+    let expanded = expandable && view.expanded_accounts.contains(&account.key);
+    let busy = !view.app_state.read(cx).server_status.is_ready()
+        || view.subscription_sign_in_busy
+        || view.subscription_sign_in.as_ref().is_some_and(|s| s.busy);
+
+    let mut trailing: Vec<AnyElement> = Vec::new();
+    // At rest, the quota closest to running out; opened, every window shows below instead.
+    if !expanded
+        && let Some(sub) = account.sub
+        && let Some(window) = headline_window(sub)
     {
-        let target = cli.clone();
-        actions.push(
-            soft_button(("cli-sign-in-on-server", idx), cx, rush)
-                .label("Sign in on server")
-                .disabled(!row.can_start)
+        trailing.push(quota_meter(window, sub.is_using_credits(), rush));
+    }
+
+    // A plan on this server that lost its sign-in signs in again from here.
+    let sign_in_kind = account
+        .sub
+        .filter(|_| remote)
+        .and_then(|sub| match sub.provider.as_str() {
+            "openai" => Some(("openai", "ChatGPT")),
+            "anthropic" => Some(("anthropic", "Claude")),
+            _ => None,
+        });
+    let signed_out = account.sub.is_some_and(|sub| sub.status == "disconnected");
+    if let Some((kind, name)) = sign_in_kind
+        && signed_out
+    {
+        trailing.push(
+            soft_button(("account-sign-in", idx), cx, rush)
+                .label("Sign in")
+                .disabled(busy)
                 .on_click(cx.listener(move |this, _, window, cx| {
-                    this.start_cli_setup(&target, false, window, cx);
+                    this.start_subscription_sign_in(kind, name, window, cx)
                 }))
                 .into_any_element(),
         );
-    } else if cli.auth_state == "needs_login" {
+    }
+    // A CLI on this computer signs in from a terminal: copy its command.
+    if let Some(cli) = account.cli.filter(|cli| cli.auth_state == "needs_login") {
         let cmd = cli.login_command.clone();
-        actions.push(
+        trailing.push(
             action_icon(
-                ("cli-copy-login", idx),
+                ("account-copy-login", idx),
                 KitIcon::Copy,
-                format!("Copy {} sign-in command", cli.name),
+                format!("Copy the {} sign-in command", cli.name),
             )
             .on_click(cx.listener(move |this, _, _, cx| {
                 cx.write_to_clipboard(ClipboardItem::new_string(cmd.clone()));
@@ -355,16 +536,306 @@ fn render_cli_provider_row(
             .into_any_element(),
         );
     }
+    if expandable {
+        trailing.push(
+            Icon::new(if expanded {
+                KitIcon::ChevronUp
+            } else {
+                KitIcon::ChevronDown
+            })
+            .size(px(14.0))
+            .text_color(rush.icon)
+            .into_any_element(),
+        );
+    }
 
-    settings_row_with_leading(
-        render_provider_logo(&cli.id, 20.0, cx),
-        cli.name.clone(),
+    // The rare actions wait in a ⋯ menu.
+    let mut menu_items: Vec<MenuItem> = Vec::new();
+    if let Some((kind, name)) = sign_in_kind
+        && !signed_out
+    {
+        menu_items.push(MenuItem::SignInAgain(kind, name));
+    }
+    if let Some(field) = account.key_field {
+        menu_items.push(MenuItem::ReplaceKey(field));
+        menu_items.push(MenuItem::RemoveKey(field));
+    }
+    if !menu_items.is_empty() {
+        let view_entity = cx.entity();
+        let danger = rush.danger;
+        trailing.push(
+            action_icon(
+                ("account-more", idx),
+                KitIcon::Ellipsis,
+                format!("More for {}", account.name),
+            )
+            .disabled(busy || view.saving_credentials)
+            .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+                let mut menu = menu.min_w(px(160.0));
+                for item in &menu_items {
+                    let entity = view_entity.clone();
+                    menu = match *item {
+                        MenuItem::SignInAgain(kind, name) => menu.item(
+                            PopupMenuItem::new("Sign in again").on_click(move |_, window, cx| {
+                                entity.update(cx, |this, cx| {
+                                    this.start_subscription_sign_in(kind, name, window, cx)
+                                });
+                            }),
+                        ),
+                        MenuItem::ReplaceKey(field) => menu.item(
+                            PopupMenuItem::new("Replace key").on_click(move |_, _, cx| {
+                                entity.update(cx, |this, cx| {
+                                    this.connectors.panel = Some(Panel::Key(field));
+                                    cx.notify();
+                                });
+                            }),
+                        ),
+                        MenuItem::RemoveKey(field) => menu.item(
+                            PopupMenuItem::element(move |_, _| {
+                                div().text_color(danger).child("Remove key")
+                            })
+                            .on_click(move |_, window, cx| {
+                                entity.update(cx, |this, cx| {
+                                    this.save_credential_field(field, true, Some(window), cx);
+                                });
+                            }),
+                        ),
+                    };
+                }
+                menu
+            })
+            .into_any_element(),
+        );
+    }
+
+    let row = settings_row_with_leading(
+        render_provider_logo(&account.logo, 20.0, cx),
+        account.name.clone(),
         Some(status_line(tone, label, detail.as_deref(), false, rush)),
         None,
-        actions,
+        trailing,
         rush,
-    )
-    .into_any_element()
+    );
+    let key = account.key.clone();
+    v_flex()
+        .id(("account-row", idx))
+        .w_full()
+        .when(expandable, |this| {
+            this.cursor_pointer()
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if !this.expanded_accounts.remove(&key) {
+                        this.expanded_accounts.insert(key.clone());
+                    }
+                    cx.notify();
+                }))
+        })
+        .child(row)
+        .when_some(account.sub.filter(|_| expanded), |this, sub| {
+            // The lines start where the account's name does: past the logo and its gap.
+            this.child(render_quota_details(sub, 32.0, rush))
+        })
+        .into_any_element()
+}
+
+/// Services: one row per saved service key, named for what it lets bots do, with a ⋯ menu to
+/// replace or remove the key.
+fn render_services(
+    view: &SettingsView,
+    rush: &RushTheme,
+    cx: &mut Context<SettingsView>,
+) -> Option<AnyElement> {
+    let busy = view.saving_credentials || !view.app_state.read(cx).server_status.is_ready();
+    let rows: Vec<AnyElement> = SERVICE_KEYS
+        .into_iter()
+        .enumerate()
+        .filter(|(_, (field, ..))| view.key_saved(field))
+        .map(|(idx, (field, title, service, _))| {
+            let menu = key_menu(("service-more", idx), field, title, busy, rush, cx);
+            settings_row_with_leading(
+                render_provider_logo(field, 20.0, cx),
+                title.to_owned(),
+                Some(status_line(
+                    DotTone::Ok,
+                    "Ready",
+                    Some(service),
+                    false,
+                    rush,
+                )),
+                None,
+                [menu],
+                rush,
+            )
+            .into_any_element()
+        })
+        .collect();
+    (!rows.is_empty())
+        .then(|| settings_group(Some("Services"), None, None, rows, rush).into_any_element())
+}
+
+/// The ⋯ of a saved key: Replace key opens its dialog, Remove key deletes it.
+fn key_menu(
+    id: impl Into<gpui::ElementId>,
+    field: &'static str,
+    name: &str,
+    busy: bool,
+    rush: &RushTheme,
+    cx: &mut Context<SettingsView>,
+) -> AnyElement {
+    let view_entity = cx.entity();
+    let danger = rush.danger;
+    action_icon(id, KitIcon::Ellipsis, format!("More for {name}"))
+        .disabled(busy)
+        .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+            let replace = view_entity.clone();
+            let remove = view_entity.clone();
+            menu.min_w(px(160.0))
+                .item(PopupMenuItem::new("Replace key").on_click(move |_, _, cx| {
+                    replace.update(cx, |this, cx| {
+                        this.connectors.panel = Some(Panel::Key(field));
+                        cx.notify();
+                    });
+                }))
+                .item(
+                    PopupMenuItem::element(move |_, _| {
+                        div().text_color(danger).child("Remove key")
+                    })
+                    .on_click(move |_, window, cx| {
+                        remove.update(cx, |this, cx| {
+                            this.save_credential_field(field, true, Some(window), cx);
+                        });
+                    }),
+                )
+        })
+        .into_any_element()
+}
+
+#[derive(Clone, Copy)]
+enum MenuItem {
+    SignInAgain(&'static str, &'static str),
+    ReplaceKey(&'static str),
+    RemoveKey(&'static str),
+}
+
+/// Add: what can still think for the bots. On a server elsewhere, ChatGPT and Claude sign in
+/// there; a coding CLI not on this computer yet says so; OpenRouter and Vercel take a key.
+fn render_add(
+    view: &SettingsView,
+    rush: &RushTheme,
+    cx: &mut Context<SettingsView>,
+) -> Option<AnyElement> {
+    let state = view.app_state.read(cx);
+    let remote = state.server_is_remote();
+    let server_ready = state.server_status.is_ready();
+    let busy = !server_ready
+        || view.subscription_sign_in_busy
+        || view.subscription_sign_in.as_ref().is_some_and(|s| s.busy);
+    let has_provider = |provider: &str| state.subscriptions.iter().any(|s| s.provider == provider);
+    let missing_plans: Vec<_> = [("openai", "ChatGPT"), ("anthropic", "Claude")]
+        .into_iter()
+        .filter(|(kind, _)| remote && !has_provider(kind))
+        .collect();
+    let missing_clis: Vec<CliProviderStatus> = match &view.cli_providers {
+        Some(Ok(clis)) if !remote => clis
+            .iter()
+            .filter(|cli| cli.auth_state == "not_installed")
+            .cloned()
+            .collect(),
+        _ => Vec::new(),
+    };
+
+    let mut rows: Vec<AnyElement> = Vec::new();
+    for (idx, (kind, name)) in missing_plans.into_iter().enumerate() {
+        let sign_in = soft_button(("add-plan-sign-in", idx), cx, rush)
+            .label("Sign in")
+            .disabled(busy)
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.start_subscription_sign_in(kind, name, window, cx)
+            }));
+        rows.push(
+            RowView {
+                id: ("add-plan", idx).into(),
+                logo: logo_or_blank(kind, cx),
+                title: name.to_owned(),
+                tone: None,
+                detail: format!("Use your {name} plan."),
+                actions: vec![sign_in.into_any_element()],
+                selected: false,
+            }
+            .render(None, rush, cx),
+        );
+    }
+    for (idx, cli) in missing_clis.iter().enumerate() {
+        rows.push(
+            RowView {
+                id: ("add-cli", idx).into(),
+                logo: logo_or_blank(&cli.id, cx),
+                title: provider_account_name(provider_of_cli(&cli.id))
+                    .map_or_else(|| cli.name.clone(), str::to_owned),
+                tone: None,
+                detail: format!("Install {} on this computer to use it.", cli.binary),
+                actions: Vec::new(),
+                selected: false,
+            }
+            .render(None, rush, cx),
+        );
+    }
+    for (idx, (field, name, does)) in MODEL_KEYS.into_iter().enumerate() {
+        if view.key_saved(field) {
+            continue;
+        }
+        let add = action_icon(("add-model-key", idx), KitIcon::Plus, format!("Add {name}"))
+            .disabled(!server_ready)
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.connectors.toggle(Panel::Key(field));
+                cx.notify();
+            }));
+        rows.push(
+            RowView {
+                id: ("add-model-key-row", idx).into(),
+                logo: logo_or_blank(field, cx),
+                title: name.to_owned(),
+                tone: None,
+                detail: does.to_owned(),
+                actions: vec![add.into_any_element()],
+                selected: view.connectors.panel == Some(Panel::Key(field)),
+            }
+            .render(Some(Panel::Key(field)), rush, cx),
+        );
+    }
+    for (idx, (field, title, service, _)) in SERVICE_KEYS.into_iter().enumerate() {
+        if view.key_saved(field) {
+            continue;
+        }
+        let add = action_icon(("add-service", idx), KitIcon::Plus, format!("Add {title}"))
+            .disabled(!server_ready)
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.connectors.toggle(Panel::Key(field));
+                cx.notify();
+            }));
+        rows.push(
+            RowView {
+                id: ("add-service-row", idx).into(),
+                logo: logo_or_blank(field, cx),
+                title: title.to_owned(),
+                tone: None,
+                detail: format!("{service} · needs an API key"),
+                actions: vec![add.into_any_element()],
+                selected: view.connectors.panel == Some(Panel::Key(field)),
+            }
+            .render(Some(Panel::Key(field)), rush, cx),
+        );
+    }
+    if rows.is_empty() {
+        return None;
+    }
+
+    Some(section("Add", rows, None, rush))
+}
+
+/// A provider's logo at the size Add rows use, else a blank of that size.
+fn logo_or_blank(id: &str, cx: &gpui::App) -> AnyElement {
+    render_provider_logo(id, ROW_LOGO, cx)
+        .unwrap_or_else(|| div().size(px(ROW_LOGO)).flex_shrink_0().into_any_element())
 }
 
 fn render_oauth_card(
@@ -426,151 +897,4 @@ fn render_oauth_card(
     .into_any_element();
 
     Some(settings_group(Some("Sign-in"), None, None, [row], rush))
-}
-
-/// The API keys this page takes: the field, the row's name (what the key unlocks, with the
-/// service when the name alone doesn't say it), and the logo id.
-const KEY_DEFS: [(&str, &str, Option<&str>); 5] = [
-    ("openrouter_api_key", "OpenRouter", None),
-    ("vercel_api_key", "Vercel AI Gateway", None),
-    ("gemini_api_key", "Image generation", Some("Gemini")),
-    ("tinyfish_api_key", "Web search", Some("TinyFish")),
-    ("typesafe_api_key", "Memory review", Some("TypeSafe")),
-];
-
-/// Saved keys show as rows that can be removed; a key not saved yet waits behind "Add a key",
-/// so the group stays short until someone means to paste one.
-fn render_credentials_group(
-    view: &SettingsView,
-    rush: &RushTheme,
-    cx: &mut Context<SettingsView>,
-) -> gpui::Div {
-    let creds = view.credentials.as_ref();
-    let profile_key_set = |kind: &str| {
-        view.profiles
-            .iter()
-            .find(|p| p.provider_kind == kind)
-            .is_some_and(|p| profile_api_key_set(creds, &p.id))
-    };
-    let is_set = |field: &str| match field {
-        "openrouter_api_key" => profile_key_set("openrouter"),
-        "vercel_api_key" => profile_key_set("vercel"),
-        other => credential_is_set(creds, other),
-    };
-
-    let server_ready = view.app_state.read(cx).server_status.is_ready();
-    let mut rows: Vec<AnyElement> = Vec::new();
-    let mut unsaved = 0;
-    for (idx, (field, label, service)) in KEY_DEFS.into_iter().enumerate() {
-        let Some(input_state) = view.credential_inputs.get(field) else {
-            continue;
-        };
-        let saved = is_set(field);
-        let typed = !input_state.read(cx).value().trim().is_empty();
-        if !saved {
-            unsaved += 1;
-        }
-        // A key being typed stays in view even if "Add a key" closes.
-        if !saved && !view.adding_keys && !typed {
-            continue;
-        }
-
-        let trailing: Vec<AnyElement> = if saved && !typed {
-            let field_clear = field.to_owned();
-            vec![
-                action_icon(
-                    ("cred-clear", idx),
-                    KitIcon::Trash,
-                    format!("Remove the {label} key"),
-                )
-                .disabled(view.saving_credentials || !server_ready)
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.save_credential_field(&field_clear, true, Some(window), cx);
-                }))
-                .into_any_element(),
-            ]
-        } else {
-            // The field gives the row its room, so every field starts at the same x and every
-            // row ends flush right; Save shows once a key is typed.
-            let field_save = field.to_owned();
-            let save = typed.then(|| {
-                soft_button(("cred-save", idx), cx, rush)
-                    .label("Save")
-                    .disabled(view.saving_credentials || !server_ready)
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.save_credential_field(&field_save, false, Some(window), cx);
-                    }))
-                    .into_any_element()
-            });
-            vec![
-                h_flex()
-                    .w(px(KEY_CONTROLS_WIDTH))
-                    .items_center()
-                    .gap_1()
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .child(field_control_sm(Input::new(input_state)).mask_toggle()),
-                    )
-                    .children(save)
-                    .into_any_element(),
-            ]
-        };
-
-        let status = if saved {
-            Some(status_line(DotTone::Ok, "Saved", service, false, rush))
-        } else {
-            service.map(|service| status_line(DotTone::Idle, service, None, false, rush))
-        };
-        rows.push(
-            settings_row_with_leading(
-                render_provider_logo(field, 20.0, cx),
-                label,
-                status,
-                None,
-                trailing,
-                rush,
-            )
-            .into_any_element(),
-        );
-    }
-
-    if let Some((msg, is_err)) = view.credentials_feedback.as_ref() {
-        rows.push(
-            div()
-                .py_3()
-                .child(inline_feedback(msg, *is_err, rush))
-                .into_any_element(),
-        );
-    }
-
-    // Open until the page is left.
-    if unsaved > 0 && !view.adding_keys {
-        rows.push(
-            settings_add_row("settings-add-key", "Add a key", rush)
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.adding_keys = true;
-                    cx.notify();
-                }))
-                .into_any_element(),
-        );
-    }
-
-    // A quiet header action: the rows below stay the main thing in this group.
-    let openrouter_btn = ghost_button("settings-openrouter-oauth")
-        .icon(IconName::ExternalLink)
-        .label("Connect OpenRouter")
-        .disabled(view.oauth_busy || !server_ready)
-        .on_click(cx.listener(|this, _, _, cx| {
-            this.start_openrouter_oauth(cx);
-        }));
-
-    settings_group(
-        Some("API keys"),
-        Some(openrouter_btn.into_any_element()),
-        None,
-        rows,
-        rush,
-    )
 }

@@ -9,7 +9,7 @@ pub const UNAVAILABLE: &str = "—";
 pub const PRICE_UNAVAILABLE: &str = "Price unavailable";
 pub const NO_SERIES: &str = "Summary available; no time series to show.";
 pub const NO_MEASUREMENTS: &str = "No token or latency measurements in this range.";
-pub const LOAD_ERROR_TITLE: &str = "Unable to load metrics";
+pub const LOAD_ERROR_TITLE: &str = "Unable to load usage";
 pub const SERVER_NOT_READY: &str = "The server is not ready yet. Try again in a moment.";
 const TOP_MODELS: usize = 8;
 
@@ -326,6 +326,44 @@ impl Overview {
                 detail: Some(format!("{} failed", number(t.failed_runs))),
                 values: series(&|b| b.runs),
                 index: 3,
+            },
+        ]
+    }
+
+    /// The four figures Usage shows by default: what it cost, how many tokens, how many runs
+    /// and conversations, each with at most one short line and no sparkline (the token chart
+    /// under them shows the trend). Calls, cache, latency, the token split and unpriced tool
+    /// requests wait for Developer mode.
+    pub fn plain_kpis(&self) -> Vec<Kpi> {
+        let t = &self.totals;
+        vec![
+            Kpi {
+                name: "Est. cost",
+                value: money(t.estimated_cost_usd),
+                detail: None,
+                values: Vec::new(),
+                index: 2,
+            },
+            Kpi {
+                name: "Tokens",
+                value: compact(t.total_tokens),
+                detail: None,
+                values: Vec::new(),
+                index: 1,
+            },
+            Kpi {
+                name: "Runs",
+                value: number(t.runs),
+                detail: Some(format!("{} failed", number(t.failed_runs))),
+                values: Vec::new(),
+                index: 3,
+            },
+            Kpi {
+                name: "Conversations",
+                value: number(t.conversations),
+                detail: Some(format!("{} messages", number(t.messages))),
+                values: Vec::new(),
+                index: 4,
             },
         ]
     }

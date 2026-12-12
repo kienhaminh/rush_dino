@@ -6,10 +6,10 @@ use std::cell::RefCell;
 use serde_json::Value;
 
 use crate::client::state_transfer::{LinkedSpace, MoveFailure, MoveReport, Progress};
-use crate::models::{CliProviderStatus, UpdateStatusSnapshot};
+use crate::models::{CliProviderStatus, ProviderProfileSummary, UpdateStatusSnapshot};
 use crate::state::TransferServer;
 
-pub use super::connectors::Panel as ConnectorPanel;
+pub use super::connectors::{Panel as ConnectorPanel, ServerAuth};
 
 #[derive(Debug, Clone, Default)]
 pub struct SettingsFixture {
@@ -19,16 +19,22 @@ pub struct SettingsFixture {
     pub connectors: Option<Result<Value, String>>,
     /// Raw `/api/mcp/presets` body.
     pub connector_presets: Option<Value>,
-    /// What Settings › Connectors shows under Available.
+    /// The dialog Settings › Connectors or MCP servers has open.
     pub connector_panel: Option<ConnectorPanel>,
     /// The connector whose removal waits to be confirmed.
     pub connector_removing: Option<String>,
     /// The connector whose OAuth client is asked for.
     pub connector_client_form: Option<String>,
+    /// How the server being added signs in.
+    pub server_auth: Option<ServerAuth>,
     /// Seeded `/api/providers/clis` result for `capture_ui`.
     pub cli_providers: Option<Result<Vec<CliProviderStatus>, String>>,
     /// Seeded `/api/credentials` body (secrets masked) for `capture_ui`.
     pub credentials: Option<Value>,
+    /// Seeded `/api/providers` profiles, which hold the model keys.
+    pub profiles: Option<Vec<ProviderProfileSummary>>,
+    /// Providers rows opened to every quota window, by profile id.
+    pub expanded_accounts: Vec<String>,
     /// Seeded `/api/version/status` snapshot for `capture_ui`.
     pub update_status: Option<UpdateStatusSnapshot>,
     /// Keep the page scrolled to its end, to capture what lies below the fold.
@@ -37,9 +43,6 @@ pub struct SettingsFixture {
     pub devices: Option<Value>,
     pub pair_requests: Option<Value>,
     pub connect_code: Option<String>,
-    /// Raw `/api/providers/clis/setup/:id` body with the CLI's name, shown as running on a
-    /// server elsewhere.
-    pub cli_setup: Option<(Value, String)>,
     /// The Move data dialog, open.
     pub move_data: Option<MoveDataFixture>,
 }

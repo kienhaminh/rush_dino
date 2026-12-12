@@ -1,4 +1,5 @@
-//! Settings › Connectors: the operator's MCP servers, their OAuth clients and sign-ins.
+//! Settings › Connectors and MCP servers: the operator's MCP servers, their OAuth clients and
+//! sign-ins.
 use axum::{
     extract::{Path, State},
     http::StatusCode,

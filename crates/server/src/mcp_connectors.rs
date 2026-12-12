@@ -1,4 +1,5 @@
-//! Connectors: the operator's MCP servers as Settings › Connectors manages them. Adding,
+//! Connectors: the operator's MCP servers as Settings › Connectors (ready-made ones) and
+//! Settings › MCP servers (added by address) manage them. Adding,
 //! changing and removing one, the OAuth client of an authorization server, and signing in and
 //! out. Servers live in `config.toml` (`mcp_servers`), sign-ins in `credentials.toml`.
 

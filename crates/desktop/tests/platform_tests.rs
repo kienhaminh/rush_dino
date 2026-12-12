@@ -241,7 +241,7 @@ fn conversation_updates_and_input_requests_deserialize() {
         serde_json::from_str("\"security\"").expect("legacy security section alias");
     assert_eq!(
         legacy_section,
-        rushdino_desktop::state::SettingsSectionKind::General
+        rushdino_desktop::state::SettingsSectionKind::Server
     );
 
     let convs = vec![ConversationSummary {

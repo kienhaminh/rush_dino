@@ -138,7 +138,7 @@ A RushDino management operation whose execution owner retains its intent and unr
 A long-running shell command (a dev server, a watcher, a long test run) the server keeps after the `bash` call that started it. See [Background processes](features/tools-and-commands.md#background-processes).
 
 **Connect code**:
-A one-time `rdc1-…` code carrying a remote server's address, a random token and, for a server's own certificate, that certificate's pin; pasted into the desktop app, it registers that desktop's device key. Made by `rushdino connect-code`, by Settings › Devices, or set as `RUSHDINO_SETUP_CODE`. See [Remote hosting and pairing](features/operations.md#remote-hosting-and-pairing).
+A one-time `rdc1-…` code carrying a remote server's address, a random token and, for a server's own certificate, that certificate's pin; pasted into the desktop app, it registers that desktop's device key. Made by `rushdino connect-code`, by **Add a computer** in Settings › Server, or set as `RUSHDINO_SETUP_CODE`. See [Remote hosting and pairing](features/operations.md#remote-hosting-and-pairing).
 
 **Device key**:
 The Ed25519 key a desktop app makes for one remote server and stores in an owner-only file on Mac or the platform credential store on other release builds; the server knows the desktop by its public half and can revoke it alone.
@@ -220,7 +220,7 @@ A cited, `third_party`-tagged synthesis of multiple web sources produced offline
 An operator-owned declarative evaluation suite covering core paths, failure holdouts, near-miss negatives, and invariant stress cases used to A/B gate Skill/SOP proposals before applying them.
 
 **Context compaction**:
-Summarizing older model context while retaining the full stored chat transcript and the latest exchange. Idle sessions throughout the system use Settings → General's enabled state, inactivity period and context threshold (default: enabled, 45 minutes, no minimum context occupancy); active or waiting work postpones it. See [Context](features/context.md).
+Summarizing older model context while retaining the full stored chat transcript and the latest exchange. Idle sessions throughout the system use `[auto_compaction]` in `config.toml` for the enabled state, inactivity period and context threshold (default: enabled, 45 minutes, no minimum context occupancy); active or waiting work postpones it. See [Context](features/context.md).
 
 **Developer mode**:
 A desktop app setting, off by default, that shows the diagnostic tools: message traces, the context breakdown and sent request, the Activity Monitor, detailed Metrics tabs, Brain's Learning tab and the read-only configuration. It changes only what is shown, never what is recorded. See [Desktop app](features/desktop-app.md#developer-mode).
