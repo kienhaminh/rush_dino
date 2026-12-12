@@ -347,9 +347,6 @@ pub struct ChannelLesson {
     pub learned_at: String,
 }
 
-/// Lessons the section shows before "Show more".
-pub const LESSONS_PREVIEW: usize = 5;
-
 /// Who keeps the chat's context and when they last wrote it: "Kept by Dino · 18:40". The
 /// lead writes the summary; a chat without a lead names only the time.
 pub fn context_note<Tz: TimeZone>(channel: &Channel, now: &DateTime<Tz>) -> Option<String>
@@ -571,8 +568,9 @@ pub fn messages_path(id: &str) -> String {
     format!("{}/messages", channel_path(id))
 }
 
-pub fn lessons_path(id: &str) -> String {
-    format!("{}/lessons", channel_path(id))
+/// The page shows only the newest lesson.
+pub fn latest_lesson_path(id: &str) -> String {
+    format!("{}/lessons?limit=1", channel_path(id))
 }
 
 pub fn tasks_path(id: &str) -> String {

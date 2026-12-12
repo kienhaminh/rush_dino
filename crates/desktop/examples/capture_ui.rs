@@ -752,7 +752,6 @@ fn scenes() -> Vec<Scene> {
             setup_channels_active,
             CHANNEL_FIRST_TASK,
         ),
-        scene("channels_many_lessons", setup_channels_many_lessons, false),
         // Settings.
         scene("settings_server", setup_settings_server, true),
         scene("settings_app", setup_settings_app, true),
@@ -2954,7 +2953,7 @@ fn setup_channels(state: &mut AppState) {
     channels_snapshot::set(Some(fixture));
 }
 
-/// The active group with every section: context, started work, lessons and rules.
+/// The active group with every section: context, started work, the latest lesson and rules.
 fn setup_channels_active(state: &mut AppState) {
     state.active_section = NavSection::Channels;
     let mut fixture = channels_fixture();
@@ -2972,26 +2971,6 @@ fn setup_channels_active(state: &mut AppState) {
         ..Default::default()
     }];
     state.work_loaded = true;
-}
-
-/// A group whose bots learned a lot there: the newest lessons show and the rest wait behind
-/// "Show more", so the rules stay in view.
-fn setup_channels_many_lessons(state: &mut AppState) {
-    setup_channels_active(state);
-    let mut fixture = channels_fixture();
-    fixture["picked"] = json!("c1");
-    let lessons: Vec<serde_json::Value> = (0..8)
-        .map(|day| {
-            json!({
-                "botId": if day % 3 == 2 { "builder" } else { "main" },
-                "botName": if day % 3 == 2 { "Builder" } else { "Dino" },
-                "lesson": format!("Lesson {} the bots took from this chat.", day + 1),
-                "learnedAt": channel_stamp(day, 12, 0),
-            })
-        })
-        .collect();
-    fixture["lessons"] = json!(lessons);
-    channels_snapshot::set(Some(fixture));
 }
 
 /// An active DM the lead has not summarised, where nothing has happened yet.

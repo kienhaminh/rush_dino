@@ -1,8 +1,8 @@
 //! Channels page (rail **Channels**): review the outside chats the bots meet on Telegram
 //! without reading their transcripts (docs/features/channels.md#review). The list sits on the
 //! `chrome` frame, pending chats stacked above the rest; the chosen chat shows its context,
-//! what it started, what the bots learned there and the operator's rules for the bots, beside
-//! who is in it. Page rules live in [`model`].
+//! what it started, the latest lesson the bots learned there and the operator's rules for the
+//! bots, beside who is in it. Page rules live in [`model`].
 
 pub mod model;
 
@@ -68,10 +68,10 @@ use crate::views::inspector_box::{INSPECTOR_ROW_PAD_X, inspector_box, inspector_
 
 use self::model::{
     Channel, ChannelChange, ChannelLesson, ChannelMessage, ChannelPerson, ChannelState,
-    ChannelWork, ChipTone, EMPTY_BODY, EMPTY_TITLE, KindMark, LESSONS_PREVIEW, NOTES_MAX_CHARS,
-    NOTES_PLACEHOLDER, Tone, WorkIcon, WorkLink, held_groups, held_messages, list_sections,
-    notes_body, notes_count_shown, people_rows, selected_channel, state_body,
-    state_needs_confirmation, work_rows,
+    ChannelWork, ChipTone, EMPTY_BODY, EMPTY_TITLE, KindMark, NOTES_MAX_CHARS, NOTES_PLACEHOLDER,
+    Tone, WorkIcon, WorkLink, held_groups, held_messages, list_sections, notes_body,
+    notes_count_shown, people_rows, selected_channel, state_body, state_needs_confirmation,
+    work_rows,
 };
 
 /// The list refreshes every 5 s and the chosen chat's review every 4 s, as the page always has.
@@ -151,8 +151,6 @@ pub struct ChannelsView {
     notes_draft: String,
     saving: bool,
     action_error: Option<String>,
-    /// Whether every lesson shows, past the newest few; reset with each chat.
-    all_lessons: bool,
     /// Bumped by every list read and every change, so an older answer never redraws.
     list_generation: u64,
     /// Bumped by every review read and every channel switch.
@@ -222,7 +220,6 @@ impl ChannelsView {
             notes_draft: String::new(),
             saving: false,
             action_error: None,
-            all_lessons: false,
             list_generation: 0,
             detail_generation: 0,
             list_focus: cx.focus_handle().tab_stop(true),
@@ -409,7 +406,7 @@ impl ChannelsView {
         self.detail_generation += 1;
         let generation = self.detail_generation;
         let paths = (
-            model::lessons_path(&id),
+            model::latest_lesson_path(&id),
             model::tasks_path(&id),
             model::people_path(&id),
             model::messages_path(&id),
@@ -474,7 +471,6 @@ impl ChannelsView {
         }
         self.picked = Some(id);
         self.action_error = None;
-        self.all_lessons = false;
         self.detail = None;
         self.detail_scroll.set_offset(gpui::point(px(0.0), px(0.0)));
         self.reload_detail(cx);
@@ -1184,15 +1180,14 @@ impl ChannelsView {
         })
     }
 
-    /// What the bots learned here: the lessons they took from their exchanges in this chat,
-    /// newest first. Only the newest few show until the operator asks for the rest.
-    fn render_lessons(
+    /// The latest lesson a bot took from its exchanges in this chat.
+    fn render_lesson(
         &self,
         detail: &Detail,
         rush: &RushTheme,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        const LABEL: &str = "What the bots learned here";
+        const LABEL: &str = "Latest lesson";
         let lessons = match &detail.lessons {
             None => return None,
             Some(Err(_)) => {
@@ -1210,29 +1205,17 @@ impl ChannelsView {
             }
             Some(Ok(lessons)) => lessons,
         };
-        if lessons.is_empty() {
+        let Some(lesson) = lessons.first() else {
             return Some(centre_section(
                 LABEL,
                 None,
                 stack_note("Nothing yet.", rush),
                 rush,
             ));
-        }
-        let agents = self.app_state.read(cx).agents.clone();
-        let now = chrono::Local::now();
-        let shown = if self.all_lessons {
-            lessons.len()
-        } else {
-            lessons.len().min(LESSONS_PREVIEW)
         };
-        let mut rows: Vec<AnyElement> = lessons[..shown]
-            .iter()
-            .map(|lesson| lesson_row(lesson, &agents, &now, rush, cx))
-            .collect();
-        if lessons.len() > LESSONS_PREVIEW {
-            rows.push(more_lessons_row(lessons.len() - shown, rush, cx));
-        }
-        Some(centre_section(LABEL, None, grouped_list(rows, rush), rush))
+        let agents = self.app_state.read(cx).agents.clone();
+        let row = lesson_row(lesson, &agents, &chrono::Local::now(), rush, cx);
+        Some(centre_section(LABEL, None, grouped_list([row], rush), rush))
     }
 
     fn render_work(
@@ -1356,11 +1339,11 @@ impl ChannelsView {
                 sections.extend(self.render_work(detail, rush, cx));
             }
             // What the chat is about, then what it started (and what needs the operator),
-            // then what the bots learned there.
+            // then the latest thing the bots learned there.
             Some(detail) => {
                 sections.extend(self.render_context(channel, rush));
                 sections.extend(self.render_work(detail, rush, cx));
-                sections.extend(self.render_lessons(detail, rush, cx));
+                sections.extend(self.render_lesson(detail, rush, cx));
             }
         }
         sections.push(self.render_rules(channel, rush, cx));
@@ -1660,36 +1643,6 @@ where
             &crate::models::brain::format_day(&lesson.learned_at, now),
             rush,
         ))
-        .into_any_element()
-}
-
-/// The last lesson row: "Show N more" while older lessons are cut, else "Show less".
-fn more_lessons_row(hidden: usize, rush: &RushTheme, cx: &mut Context<ChannelsView>) -> AnyElement {
-    let (label, icon) = if hidden > 0 {
-        (format!("Show {hidden} more"), IconName::ChevronDown)
-    } else {
-        ("Show less".to_owned(), IconName::ChevronUp)
-    };
-    h_flex()
-        .id("channel-lessons-more")
-        .w_full()
-        .h(px(36.0))
-        .pl(px(STACK_PAD_X + ROW_MARK + 10.0))
-        .pr(px(STACK_PAD_X))
-        .gap_1()
-        .items_center()
-        .cursor_pointer()
-        .hover(|s| s.bg(rush.fill))
-        .active(|s| s.bg(rush.selection))
-        .text_size(TYPE_SECONDARY)
-        .line_height(px(18.0))
-        .text_color(rush.text_muted)
-        .child(label)
-        .child(Icon::new(icon).size(px(12.0)).text_color(rush.icon))
-        .on_click(cx.listener(|this, _, _, cx| {
-            this.all_lessons = !this.all_lessons;
-            cx.notify();
-        }))
         .into_any_element()
 }
 

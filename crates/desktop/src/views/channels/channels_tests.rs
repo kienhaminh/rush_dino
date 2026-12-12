@@ -280,10 +280,13 @@ fn notes_over_the_limit_are_refused_before_sending() {
 
 #[test]
 fn routes_escape_every_segment() {
-    use super::model::{channel_path, lessons_path, messages_path, people_path, tasks_path};
+    use super::model::{channel_path, latest_lesson_path, messages_path, people_path, tasks_path};
     assert_eq!(channel_path("c/1"), "/api/channels/c%2F1");
     assert_eq!(messages_path("c1"), "/api/channels/c1/messages");
-    assert_eq!(lessons_path("c 1"), "/api/channels/c%201/lessons");
+    assert_eq!(
+        latest_lesson_path("c 1"),
+        "/api/channels/c%201/lessons?limit=1"
+    );
     assert_eq!(tasks_path("c1"), "/api/channels/c1/tasks");
     assert_eq!(people_path("c1"), "/api/channels/c1/people");
 }
