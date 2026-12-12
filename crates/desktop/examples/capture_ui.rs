@@ -752,17 +752,7 @@ fn scenes() -> Vec<Scene> {
             setup_channels_active,
             CHANNEL_FIRST_TASK,
         ),
-        scene(
-            "channels_long_activity",
-            setup_channels_long_activity,
-            false,
-        ),
-        // A stack of replies opens to each one's time.
-        click_scene(
-            "channels_activity_stack_open",
-            setup_channels_active,
-            CHANNEL_ACTIVITY_STACK,
-        ),
+        scene("channels_many_lessons", setup_channels_many_lessons, false),
         // Settings.
         scene("settings_server", setup_settings_server, true),
         scene("settings_app", setup_settings_app, true),
@@ -2841,11 +2831,9 @@ const CHANNEL_STATE_BLOCKED: ClickAt = |w, _| (channel_header_end(w) - 55.0, 146
 const CHANNEL_FIRST_ROW: ClickAt = |_, _| (48.0 + 8.0 + 140.0, 100.0);
 /// The task row under "Started from this chat", right under the summary in the active chat.
 const CHANNEL_FIRST_TASK: ClickAt = |_, _| (520.0, 308.0);
-/// The stack of Dino's three replies, first under "Today" in the active chat.
-const CHANNEL_ACTIVITY_STACK: ClickAt = |_, _| (520.0, 472.0);
 
 /// `hh:mm` today (or `days_ago` days before) in the local zone, as the server's UTC stamp, so
-/// the activity shows the same times on every run.
+/// the page shows the same times on every run.
 fn channel_stamp(days_ago: i64, hour: u32, minute: u32) -> String {
     (chrono::Local::now().date_naive() - chrono::Duration::days(days_ago))
         .and_hms_opt(hour, minute, 0)
@@ -2876,20 +2864,7 @@ fn channels_fixture() -> serde_json::Value {
             "heldCount": held,
         })
     };
-    let act = |id: &str,
-               kind: &str,
-               bot: (&str, &str),
-               text: &str,
-               peer: Option<(&str, &str)>,
-               title: Option<&str>,
-               error: Option<&str>,
-               at: String| {
-        json!({
-            "id": id, "kind": kind, "botId": bot.0, "botName": bot.1, "text": text,
-            "peerBotId": peer.map(|p| p.0), "peerBotName": peer.map(|p| p.1), "taskTitle": title,
-            "failed": error.is_some(), "errorCode": error.map(|_| "rate_limited"), "error": error, "at": at,
-        })
-    };
+    let lesson = |bot: (&str, &str), text: &str, at: String| json!({ "botId": bot.0, "botName": bot.1, "lesson": text, "learnedAt": at });
     let work = |id: &str,
                 kind: &str,
                 title: &str,
@@ -2934,16 +2909,10 @@ fn channels_fixture() -> serde_json::Value {
                 ])),
             channel("c5", "topic", "", "blocked", "", "", "", 0, json!([])),
         ],
-        "activity": [
-            // Three replies in a row stack into one row.
-            act("out:7", "reply", dino, "replied in the chat", None, None, None, channel_stamp(0, 18, 46)),
-            act("out:6", "reply", dino, "replied in the chat", None, None, None, channel_stamp(0, 18, 43)),
-            act("out:4", "reply", dino, "replied in the chat", None, None, None, channel_stamp(0, 18, 40)),
-            act("peer:3", "answer", builder, "answered Dino", Some(dino), None, None, channel_stamp(0, 18, 32)),
-            act("peer:2", "ask", dino, "asked Builder a question", Some(builder), None, None, channel_stamp(0, 18, 21)),
-            act("out:1", "reply", dino, "couldn't send a reply", None, None, Some("Too many requests"), channel_stamp(0, 18, 13)),
-            act("task:t1", "task", dino, "started a task for Builder", Some(builder),
-                Some("Confirm the A-1042 ship date with the warehouse"), None, channel_stamp(1, 16, 5)),
+        "lessons": [
+            lesson(dino, "When a customer asks for a discount, say the operator decides and pass it on; never promise one.", channel_stamp(0, 18, 50)),
+            lesson(dino, "Give a ship date with the day the warehouse confirmed it, so the customer knows how fresh it is.", channel_stamp(1, 20, 5)),
+            lesson(builder, "Check the order number against the warehouse sheet before answering a delivery question.", channel_stamp(3, 9, 30)),
         ],
         "tasks": [
             work("task:t1", "task", "Confirm the A-1042 ship date with the warehouse", Some(builder), "in_progress", Some("t1")),
@@ -2974,7 +2943,7 @@ fn channels_fixture() -> serde_json::Value {
 fn setup_channels(state: &mut AppState) {
     state.active_section = NavSection::Channels;
     let mut fixture = channels_fixture();
-    fixture["activity"] = json!([]);
+    fixture["lessons"] = json!([]);
     fixture["tasks"] = json!([]);
     fixture["people"] = json!([
         { "platform": "telegram", "platformUserId": "42", "displayName": "Thao Nguyen", "username": null,
@@ -2985,7 +2954,7 @@ fn setup_channels(state: &mut AppState) {
     channels_snapshot::set(Some(fixture));
 }
 
-/// The active group with every section: summary, activity over two days, started work.
+/// The active group with every section: context, started work, lessons and rules.
 fn setup_channels_active(state: &mut AppState) {
     state.active_section = NavSection::Channels;
     let mut fixture = channels_fixture();
@@ -3005,75 +2974,23 @@ fn setup_channels_active(state: &mut AppState) {
     state.work_loaded = true;
 }
 
-/// A busy group with days of replies: the newest stacks show and the rest wait behind
-/// "Show earlier", so started work stays in view.
-fn setup_channels_long_activity(state: &mut AppState) {
+/// A group whose bots learned a lot there: the newest lessons show and the rest wait behind
+/// "Show more", so the rules stay in view.
+fn setup_channels_many_lessons(state: &mut AppState) {
     setup_channels_active(state);
     let mut fixture = channels_fixture();
     fixture["picked"] = json!("c1");
-    let row = |id: String, kind: &str, text: &str, peer: Option<&str>, at: String| {
-        json!({
-            "id": id, "kind": kind, "botId": "main", "botName": "Dino", "text": text,
-            "peerBotId": peer.map(|_| "builder"), "peerBotName": peer, "failed": false, "at": at,
+    let lessons: Vec<serde_json::Value> = (0..8)
+        .map(|day| {
+            json!({
+                "botId": if day % 3 == 2 { "builder" } else { "main" },
+                "botName": if day % 3 == 2 { "Builder" } else { "Dino" },
+                "lesson": format!("Lesson {} the bots took from this chat.", day + 1),
+                "learnedAt": channel_stamp(day, 12, 0),
+            })
         })
-    };
-    let mut activity = Vec::new();
-    for minute in [51, 50] {
-        activity.push(row(
-            format!("out:t{minute}"),
-            "reply",
-            "replied in the chat",
-            None,
-            channel_stamp(0, 13, minute),
-        ));
-    }
-    for minute in [5, 2, 1] {
-        activity.push(row(
-            format!("out:y{minute}"),
-            "reply",
-            "replied in the chat",
-            None,
-            channel_stamp(1, 17, minute),
-        ));
-    }
-    activity.push(row(
-        "peer:q".to_owned(),
-        "ask",
-        "asked Builder a question",
-        Some("Builder"),
-        channel_stamp(1, 16, 40),
-    ));
-    activity.push(row(
-        "out:p".to_owned(),
-        "post",
-        "posted a message in the chat",
-        None,
-        channel_stamp(2, 23, 14),
-    ));
-    for minute in (10..27).rev() {
-        activity.push(row(
-            format!("out:d{minute}"),
-            "reply",
-            "replied in the chat",
-            None,
-            channel_stamp(2, 14, minute),
-        ));
-    }
-    for (hour, kind, text) in [
-        (20, "post", "posted a message in the chat"),
-        (18, "reply", "replied in the chat"),
-        (11, "post", "posted a message in the chat"),
-        (9, "reply", "replied in the chat"),
-    ] {
-        activity.push(row(
-            format!("out:o{hour}"),
-            kind,
-            text,
-            None,
-            channel_stamp(3, hour, 0),
-        ));
-    }
-    fixture["activity"] = json!(activity);
+        .collect();
+    fixture["lessons"] = json!(lessons);
     channels_snapshot::set(Some(fixture));
 }
 
@@ -3082,18 +2999,18 @@ fn setup_channels_empty_sections(state: &mut AppState) {
     state.active_section = NavSection::Channels;
     let mut fixture = channels_fixture();
     fixture["picked"] = json!("c3");
-    fixture["activity"] = json!([]);
+    fixture["lessons"] = json!([]);
     fixture["tasks"] = json!([]);
     fixture["people"] = json!([]);
     channels_snapshot::set(Some(fixture));
 }
 
-/// Each review section failed on its own; the page and the notes still work.
+/// Each review section failed on its own; the page and the rules still work.
 fn setup_channels_section_errors(state: &mut AppState) {
     state.active_section = NavSection::Channels;
     let mut fixture = channels_fixture();
     fixture["picked"] = json!("c1");
-    fixture["activityError"] = json!("Server returned HTTP 502");
+    fixture["lessonsError"] = json!("Server returned HTTP 502");
     fixture["tasksError"] = json!("Server returned HTTP 502");
     fixture["peopleError"] = json!("Server returned HTTP 502");
     channels_snapshot::set(Some(fixture));

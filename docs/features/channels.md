@@ -97,12 +97,13 @@ Why: a stranger in a group can talk to the bots but must never be able to promot
 
 The operator reviews a channel without reading its transcript. Messages are still stored for dedupe, the outbox, retries and reply threading.
 
-- **Headline and summary.** Each channel carries the lead's headline and summary and the time it last wrote them. On a reviewed channel, “What it’s about” sits below the channel title and stays visible while the operator scrolls through bot activity. A channel the lead has not summarised has neither.
+- **Headline and summary.** Each channel carries the lead's headline and summary and the time it last wrote them. On a reviewed channel the summary comes first, as its **Context**, with the lead's name and when it last wrote it. A channel the lead has not summarised has neither.
 - **Held messages.** Each channel counts its held incoming messages; a pending channel shows them ("N new messages") so the operator can judge a stranger before activating.
-- **What the bots did.** An activity list, newest first, assembled from stored events with no model call: replies and posts sent or failed in the chat, asks and answers between bots for this chat (inbox messages rooted at its conversation), and board tasks started from it. Each row is a bot, one server-written sentence and a time. A failure adds a short fixed label (for example "Too many requests"), never the raw error. Message text is never part of a sentence; a task title is returned as its own field.
+- **What the bots learned here.** The lessons Dreaming took from the bots' own exchanges in this chat ([Memory](memory.md)), newest first, read from stored records with no model call. An exchange is a teammate's inbox turn for a message in the chat or one of Main's runs for it. Each row is the bot, its lesson and when it learned it; a lesson several exchanges taught shows once. The review shows no message-by-message log of what the bots did.
 - **Started from this chat.** Board tasks whose origin is this channel (with assignee and status), plus what needs the operator. A task's origin is set when it is created during that channel's turn and never from a request.
 - **Needs you.** A question, blocker or review request between bots rooted at this channel, under the same rule as the Attention List (still pending, or sent in the last 24 hours), and any question a bot asked the operator from one of this channel's turns that is still unanswered.
 - **People.** Everyone who wrote in the chat with their platform-wide role, plus the operator; read-only.
+- **Rules for the bots.** The operator's notes for the channel, which every channel card carries; the operator edits them on the review page.
 - **The summary is outside text.** The lead writes it from what people outside said, so it carries no operator authority. It appears only on the operator's review page and to the bots of that channel's own turns: never in the channel card, an operator turn, Main's channel listing or Dreaming.
 
 The lead writes the review summary during an existing turn. Dreaming learns from an attributable exchange and reviews each proposed lesson separately. A channel summary stays in its own channel.
@@ -123,7 +124,7 @@ The lead writes the review summary during an existing turn. Dreaming learns from
 | `crates/common/migrations/20261205090000_initial.sql` | `channels`, `channel_seats`, `channel_participants`, `channel_messages`, outbox retry scheduling, the lead's headline and summary, and a board task's origin channel |
 | `crates/common/migrations/20261210120000_remove_channel_tools.sql` | Retires the former per-channel tool setting for existing installs |
 | `crates/server/src/telegram/` | Telegram account polling, pairing, and the Telegram adapter |
-| `crates/server/src/channels/`, `crates/server/src/channels/platform.rs` | The gateway: platform-decoupled `ChannelPlatform` adapter trait, channel records, routing, the channel card, the outbox, review (activity, started work, people) and what bots may do and change (posting and attachments, history, reactions, summary, roles) |
+| `crates/server/src/channels/`, `crates/server/src/channels/platform.rs` | The gateway: platform-decoupled `ChannelPlatform` adapter trait, channel records, routing, the channel card, the outbox, review (lessons, started work, people) and what bots may do and change (posting and attachments, history, reactions, summary, roles) |
 | `crates/server/src/routes/channels.rs` | Operator-only channel routes |
 | `crates/server/src/agent_tools/channels.rs`, `channel_send.rs`, `channel_profile.rs`, `channel_history.rs`, `channel_react.rs` | The channel tools, adapters over `crates/server/src/channels/` |
 | `crates/agent/src/channel_receipt.rs`, `crates/agent/src/tools/channel_delivery.rs` | Whether a channel turn's receipt still lets its bot speak, the delivery choice, and the `channel_delivery` tool |

@@ -1,6 +1,6 @@
-//! The operator's review of a channel: what the bots did, what was started from it and what needs
-//! the operator, and who wrote there (docs/features/channels.md#review). Everything is assembled
-//! from stored events; nothing here calls a model.
+//! The operator's review of a channel: what the bots learned there, what was started from it and
+//! what needs the operator, and who wrote there (docs/features/channels.md#review). Everything is
+//! assembled from stored records; nothing here calls a model.
 
 use std::collections::{HashMap, HashSet};
 
@@ -16,26 +16,17 @@ use crate::attention_service::{attention_message_cutoff, ATTENTION_MESSAGE_KINDS
 
 const NEEDS_YOU_TITLE_CHARS: usize = 140;
 
-/// One thing a bot did in or for a channel; shown as the bot's name, then `text`, then the time.
+/// A lesson a bot took from one of its exchanges in a channel (personal experience from
+/// Dreaming, docs/features/memory.md).
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct ChannelActivityItem {
-    pub id: String,
-    /// `reply`, `post`, `ask`, `answer` or `task`.
-    pub kind: &'static str,
+pub struct ChannelLesson {
     pub bot_id: String,
     pub bot_name: String,
-    /// A server-written sentence that follows the bot's name; never message text.
-    pub text: String,
-    pub peer_bot_id: Option<String>,
-    pub peer_bot_name: Option<String>,
-    /// The title of a task the bot started, written by a bot in an untrusted turn.
-    pub task_title: Option<String>,
-    pub failed: bool,
-    pub error_code: Option<&'static str>,
-    /// A fixed, readable label for a failure; never the raw error.
-    pub error: Option<&'static str>,
-    pub at: String,
+    /// Written by the Dreamer from an exchange with people outside: plain text.
+    pub lesson: String,
+    /// When the bot last learned it from this channel.
+    pub learned_at: String,
 }
 
 /// A board task started from a channel, or something from it that needs the operator.
@@ -81,59 +72,6 @@ pub(crate) struct PendingQuestion {
     pub conversation_id: String,
     pub title: String,
     pub created_at: String,
-}
-
-/// A failure as a fixed code and label the operator can read. Raw platform or provider text never
-/// reaches the label, so an unknown error reads only "Something went wrong".
-pub(crate) fn friendly_error(raw: &str) -> (&'static str, &'static str) {
-    let lower = raw.to_ascii_lowercase();
-    let has = |needles: &[&str]| needles.iter().any(|needle| lower.contains(needle));
-    if lower.starts_with("output filter ") {
-        ("output_filter", "Blocked by the output filter")
-    } else if has(&["rate limit", "rate_limit", "too many requests", "429"]) {
-        ("rate_limited", "Too many requests")
-    } else if has(&["rejected the bot token"]) {
-        ("account_rejected", "The bot's account was rejected")
-    } else if has(&["provider rejected", "unauthorized", "invalid_api_key"]) {
-        ("provider_refused", "The model provider refused the request")
-    } else if has(&["error 403", "http 403", "forbidden"]) {
-        ("not_allowed", "The bot isn't allowed to post there")
-    } else if has(&["error 400", "http 400"]) {
-        ("message_refused", "The platform refused the message")
-    } else if has(&[" 500", " 502", " 503", " 504", "unavailable"]) {
-        ("unavailable", "The service was unavailable")
-    } else if has(&[
-        "connection failed",
-        "request failed",
-        "connect_failed",
-        "network",
-    ]) {
-        ("unreachable", "Couldn't reach the service")
-    } else if has(&["timeout", "timed out", "stream_stalled"]) {
-        ("timed_out", "Timed out")
-    } else if has(&["channel is "]) {
-        ("chat_inactive", "The chat isn't active")
-    } else if has(&["no longer exists"]) {
-        ("bot_removed", "The bot was removed")
-    } else if has(&[
-        "has no telegram account",
-        "no adapter for platform",
-        "has no account",
-    ]) {
-        ("no_account", "The bot has no account here")
-    } else if has(&["interrupted"]) {
-        ("interrupted", "Interrupted before it was confirmed")
-    } else if has(&["budget"]) {
-        ("budget", "Spend budget reached")
-    } else if has(&["stop a loop", "runaway", "hops"]) {
-        ("loop_stopped", "Stopped to avoid a loop")
-    } else if has(&["tool-call limit", "same tool call"]) {
-        ("work_limit", "Hit the limit for one turn")
-    } else if has(&["paused"]) {
-        ("paused", "The bot is paused")
-    } else {
-        ("failed", "Something went wrong")
-    }
 }
 
 /// The instant a stored timestamp names; stored rows mix RFC 3339 styles and precision.
@@ -194,172 +132,52 @@ async fn require_channel(pool: &SqlitePool, channel_id: &str) -> Result<String> 
         .ok_or_else(|| AppError::NotFound(format!("channel '{channel_id}' not found")))
 }
 
-fn ask_sentence(kind: &str, peer: &str) -> String {
-    match kind {
-        "question" => format!("asked {peer} a question"),
-        "handoff" => format!("handed work to {peer}"),
-        "review_request" => format!("asked {peer} for a review"),
-        "blocker" => format!("told {peer} it is blocked"),
-        "deliverable" => format!("sent {peer} a result"),
-        _ => format!("asked {peer} for help"),
-    }
-}
-
-/// What the bots did in or for a channel, newest first: replies and posts sent or failed, asks
-/// and answers between bots rooted at the channel, and board tasks started from it.
-pub(crate) async fn channel_activity(
+/// What the bots learned from a channel, newest first: each lesson Dreaming took from a bot's
+/// exchange there, once however many exchanges taught it. An exchange is a teammate's inbox
+/// turn for a message in the channel or one of Main's runs for it.
+pub(crate) async fn channel_lessons(
     pool: &SqlitePool,
     channel_id: &str,
     limit: i64,
-) -> Result<Vec<ChannelActivityItem>> {
+) -> Result<Vec<ChannelLesson>> {
     require_channel(pool, channel_id).await?;
     let limit = limit.clamp(1, 200);
     let names = bot_names(pool).await?;
-    let mut items: Vec<(DateTime<Utc>, ChannelActivityItem)> = Vec::new();
-
-    // Outgoing messages that settled. `pending` rows (a retry included) and `skipped` ones
-    // (nothing to say) are not activity.
-    let outgoing = sqlx::query(
-        "SELECT id, bot_id, state, error, source_ref, updated_at FROM channel_messages \
-         WHERE channel_id = ?1 AND direction = 'out' AND state IN ('sent', 'failed') \
-         ORDER BY created_at DESC LIMIT ?2",
+    let rows = sqlx::query(
+        "WITH exchanges AS ( \
+           SELECT t.bot_id, 'inbox:' || t.agent_message_id AS request_id \
+           FROM channel_messages m JOIN channel_message_turns t ON t.inbound_id = m.id \
+           WHERE m.channel_id = ?1 \
+           UNION \
+           SELECT ?3, 'run:' || tr.run_id \
+           FROM channel_messages m JOIN channel_turn_runs tr ON tr.inbound_id = m.id \
+           WHERE m.channel_id = ?1 \
+         ) \
+         SELECT l.bot_id, l.lesson, max(p.processed_at) AS learned_at \
+         FROM exchanges x \
+         JOIN bot_experience_processed p ON p.bot_id = x.bot_id AND p.request_id = x.request_id \
+         JOIN bot_personal_lessons l ON l.bot_id = p.bot_id AND l.lesson = p.lesson \
+         GROUP BY l.bot_id, l.lesson \
+         ORDER BY learned_at DESC, l.bot_id, l.lesson \
+         LIMIT ?2",
     )
     .bind(channel_id)
     .bind(limit)
+    .bind(rushdino_agent::agent_manager::MAIN_BOT_ID)
     .fetch_all(pool)
     .await?;
-    for row in outgoing {
-        let bot_id: Option<String> = row.get("bot_id");
-        let failed = row.get::<String, _>("state") == "failed";
-        let posted = row
-            .get::<Option<String>, _>("source_ref")
-            .is_some_and(|source| source.starts_with("tool:"));
-        let (kind, text) = match (posted, failed) {
-            (false, false) => ("reply", "replied in the chat"),
-            (false, true) => ("reply", "couldn't send a reply"),
-            (true, false) => ("post", "posted a message in the chat"),
-            (true, true) => ("post", "couldn't post a message"),
-        };
-        let error = failed
-            .then(|| friendly_error(&row.get::<Option<String>, _>("error").unwrap_or_default()));
-        let at = instant(&row.get::<String, _>("updated_at"));
-        items.push((
-            at,
-            ChannelActivityItem {
-                id: format!("out:{}", row.get::<String, _>("id")),
-                kind,
-                bot_name: bot_id
-                    .as_deref()
-                    .map(|id| name_of(&names, id))
-                    .unwrap_or_else(|| "A removed bot".to_owned()),
-                bot_id: bot_id.unwrap_or_default(),
-                text: text.to_owned(),
-                peer_bot_id: None,
-                peer_bot_name: None,
-                task_title: None,
-                failed,
-                error_code: error.map(|(code, _)| code),
-                error: error.map(|(_, label)| label),
-                at: stamp(at),
-            },
-        ));
-    }
-
-    // Messages between bots for this chat. The inbound message and the final answer to the chat
-    // (`channel:<id>`) are covered by the outgoing rows above.
-    let peer = sqlx::query(
-        "SELECT id, from_agent, to_agent, kind, state, failure_reason, reply_to_message_id, created_at \
-         FROM agent_messages \
-         WHERE root_chat_conversation_id = ?1 \
-           AND from_agent NOT LIKE 'channel:%' AND to_agent NOT LIKE 'channel:%' \
-         ORDER BY created_at DESC LIMIT ?2",
-    )
-    .bind(channel_conversation_id(channel_id))
-    .bind(limit)
-    .fetch_all(pool)
-    .await?;
-    for row in peer {
-        let from: String = row.get("from_agent");
-        let to: String = row.get("to_agent");
-        let peer_name = name_of(&names, &to);
-        let answered = row
-            .get::<Option<String>, _>("reply_to_message_id")
-            .is_some();
-        let (kind, text) = if answered {
-            ("answer", format!("answered {peer_name}"))
-        } else {
-            (
-                "ask",
-                ask_sentence(&row.get::<String, _>("kind"), &peer_name),
-            )
-        };
-        let failed = row.get::<String, _>("state") == "failed";
-        let error = failed.then(|| {
-            friendly_error(
-                &row.get::<Option<String>, _>("failure_reason")
-                    .unwrap_or_default(),
-            )
-        });
-        let at = instant(&row.get::<String, _>("created_at"));
-        items.push((
-            at,
-            ChannelActivityItem {
-                id: format!("peer:{}", row.get::<String, _>("id")),
-                kind,
-                bot_name: name_of(&names, &from),
-                bot_id: from,
-                text,
-                peer_bot_id: Some(to),
-                peer_bot_name: Some(peer_name),
-                task_title: None,
-                failed,
-                error_code: error.map(|(code, _)| code),
-                error: error.map(|(_, label)| label),
-                at: stamp(at),
-            },
-        ));
-    }
-
-    let tasks = sqlx::query(
-        "SELECT id, title, created_by, assigned_agent, created_at FROM bot_tasks \
-         WHERE origin_channel_id = ?1 ORDER BY created_at DESC LIMIT ?2",
-    )
-    .bind(channel_id)
-    .bind(limit)
-    .fetch_all(pool)
-    .await?;
-    for row in tasks {
-        let by: String = row.get("created_by");
-        let assignee = row
-            .get::<Option<String>, _>("assigned_agent")
-            .filter(|assignee| *assignee != by);
-        let peer_name = assignee.as_deref().map(|id| name_of(&names, id));
-        let at = instant(&row.get::<String, _>("created_at"));
-        items.push((
-            at,
-            ChannelActivityItem {
-                id: format!("task:{}", row.get::<String, _>("id")),
-                kind: "task",
-                bot_name: name_of(&names, &by),
-                bot_id: by,
-                text: match &peer_name {
-                    Some(peer) => format!("started a task for {peer}"),
-                    None => "started a task".to_owned(),
-                },
-                peer_bot_id: assignee,
-                peer_bot_name: peer_name,
-                task_title: Some(one_line(&row.get::<String, _>("title"), 200)),
-                failed: false,
-                error_code: None,
-                error: None,
-                at: stamp(at),
-            },
-        ));
-    }
-
-    items.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.id.cmp(&a.1.id)));
-    items.truncate(usize::try_from(limit).unwrap_or(200));
-    Ok(items.into_iter().map(|(_, item)| item).collect())
+    Ok(rows
+        .into_iter()
+        .map(|row| {
+            let bot_id: String = row.get("bot_id");
+            ChannelLesson {
+                bot_name: name_of(&names, &bot_id),
+                bot_id,
+                lesson: row.get::<String, _>("lesson").trim().to_owned(),
+                learned_at: stamp(instant(&row.get::<String, _>("learned_at"))),
+            }
+        })
+        .collect())
 }
 
 /// The bot whose turn a channel conversation belongs to: a teammate's lane, else Main.

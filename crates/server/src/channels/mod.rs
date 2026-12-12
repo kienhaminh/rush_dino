@@ -37,8 +37,8 @@ pub(crate) use records::{
     ChannelUpdate, ChannelView,
 };
 pub(crate) use review::{
-    channel_activity, channel_operator_ids, channel_people, channel_work, platform_operator_ids,
-    ChannelActivityItem, ChannelPersonView, ChannelWorkItem, PendingQuestion,
+    channel_lessons, channel_operator_ids, channel_people, channel_work, platform_operator_ids,
+    ChannelLesson, ChannelPersonView, ChannelWorkItem, PendingQuestion,
 };
 
 /// The platform registry, filled once the app state exists; engine-built tools read it at call

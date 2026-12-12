@@ -1149,26 +1149,17 @@ async fn a_group_waits_for_review_then_the_lead_bot_answers_it_with_its_own_acco
     );
     assert_eq!(messages[0]["senderRole"], "customer");
 
-    // 5. The review routes: what the bots did, what was started there, and who wrote.
-    let (status, activity) = api
+    // 5. The review routes: what the bots learned there (nothing before a dream), what was
+    // started there, and who wrote.
+    let (status, lessons) = api
         .call(
             Method::GET,
-            &format!("/api/channels/{channel_id}/activity"),
+            &format!("/api/channels/{channel_id}/lessons"),
             None,
         )
         .await;
-    assert_eq!(status, StatusCode::OK, "{activity}");
-    assert!(
-        activity
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|item| item["kind"] == "reply"
-                && item["botId"] == "main"
-                && item["text"] == "replied in the chat"
-                && item["failed"] == false),
-        "{activity}"
-    );
+    assert_eq!(status, StatusCode::OK, "{lessons}");
+    assert_eq!(lessons, json!([]));
     let (status, tasks) = api
         .call(
             Method::GET,
@@ -1207,7 +1198,7 @@ async fn a_group_waits_for_review_then_the_lead_bot_answers_it_with_its_own_acco
         ]
     );
     let (status, _) = api
-        .call(Method::GET, "/api/channels/missing/activity", None)
+        .call(Method::GET, "/api/channels/missing/lessons", None)
         .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 

@@ -10,10 +10,9 @@ use rushdino_common::{AppError, Result};
 
 use crate::{
     channels::{
-        channel_activity, channel_operator_ids, channel_people, channel_work, get_channel,
-        list_channel_messages, list_channels, update_channel, ChannelActivityItem,
-        ChannelMessageView, ChannelPersonView, ChannelUpdate, ChannelView, ChannelWorkItem,
-        PendingQuestion,
+        channel_lessons, channel_operator_ids, channel_people, channel_work, get_channel,
+        list_channel_messages, list_channels, update_channel, ChannelLesson, ChannelMessageView,
+        ChannelPersonView, ChannelUpdate, ChannelView, ChannelWorkItem, PendingQuestion,
     },
     routes::common::LimitQuery,
     state::AppState,
@@ -74,14 +73,14 @@ pub async fn update(
     Ok(Json(view))
 }
 
-/// GET /api/channels/:id/activity — what the bots did in the chat, newest first.
-pub async fn activity(
+/// GET /api/channels/:id/lessons — what the bots learned from the chat, newest first.
+pub async fn lessons(
     Path(id): Path<String>,
     Query(query): Query<LimitQuery>,
     State(state): State<AppState>,
-) -> Result<Json<Vec<ChannelActivityItem>>> {
+) -> Result<Json<Vec<ChannelLesson>>> {
     Ok(Json(
-        channel_activity(state.pool().as_ref(), &id, query.limit.unwrap_or(50)).await?,
+        channel_lessons(state.pool().as_ref(), &id, query.limit.unwrap_or(50)).await?,
     ))
 }
 
