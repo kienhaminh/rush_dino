@@ -1,4 +1,7 @@
-use gpui::{AnyElement, ClipboardItem, Context, IntoElement, ParentElement, Styled, div, px};
+use gpui::{
+    AnyElement, ClipboardItem, Context, IntoElement, ParentElement,
+    StatefulInteractiveElement as _, Styled, div, px,
+};
 use gpui_component::{Disableable, IconName, h_flex, input::Input, v_flex};
 use gpui_kit_assets::IconName as KitIcon;
 use serde_json::Value;
@@ -8,8 +11,8 @@ use crate::models::CliProviderStatus;
 use crate::theme::{RushTheme, TYPE_MICRO, action_icon, field_control_sm, ghost_button};
 
 use super::components::{
-    DotTone, GROUP_GAP, inline_feedback, neutral_chip, page_title_row, settings_group,
-    settings_row, settings_row_with_leading, soft_button, status_line,
+    DotTone, GROUP_GAP, inline_feedback, neutral_chip, page_title_row, settings_add_row,
+    settings_group, settings_row, settings_row_with_leading, soft_button, status_line,
 };
 
 /// Width of an API key field with its Save or Clear action.
@@ -44,10 +47,12 @@ pub fn oauth_status_label(status: &str) -> &'static str {
 }
 
 /// Maps an auto-detected CLI provider status to its Settings row dot, label, and detail copy;
-/// `on_server` when the CLIs live on a server on another machine.
+/// `on_server` when the CLIs live on a server on another machine. The CLI's version is a detail
+/// for `developer_mode`.
 pub fn cli_provider_status_copy(
     cli: &CliProviderStatus,
     on_server: bool,
+    developer_mode: bool,
 ) -> (DotTone, &'static str, Option<String>) {
     match cli.auth_state.as_str() {
         "ready" => {
@@ -66,7 +71,7 @@ pub fn cli_provider_status_copy(
                 .version
                 .as_deref()
                 .map(str::trim)
-                .filter(|s| !s.is_empty())
+                .filter(|s| developer_mode && !s.is_empty())
             {
                 details.push(version.to_owned());
             }
@@ -129,11 +134,17 @@ pub fn render_providers_section(
     .loading(view.cli_providers_loading)
     .disabled(view.cli_providers_loading || !server_ready)
     .on_click(cx.listener(|this, _, _, cx| this.refresh_providers(cx)));
-    let mut root = v_flex().w_full().gap(GROUP_GAP).child(page_title_row(
-        "Providers",
-        [refresh_btn.into_any_element()],
-        rush,
-    ));
+    let mut root = v_flex().w_full().gap(GROUP_GAP).child(
+        v_flex()
+            .w_full()
+            .gap_2()
+            .child(page_title_row(
+                "Providers",
+                [refresh_btn.into_any_element()],
+                rush,
+            ))
+            .children(chat_blocker(view, cx).map(|note| inline_feedback(&note, true, rush))),
+    );
 
     if let Some(oauth_card) = render_oauth_card(view, rush, cx) {
         root = root.child(oauth_card);
@@ -154,6 +165,36 @@ pub fn render_providers_section(
     root.into_any_element()
 }
 
+/// Why chat can't start on this server, when it can't: the one thing this page is for, so it
+/// leads the page. The words of the server's usual "no model" error are made plain.
+fn chat_blocker(view: &SettingsView, cx: &Context<SettingsView>) -> Option<String> {
+    let health = view.app_state.read(cx).health.as_ref()?;
+    if health.chat_ready != Some(false) {
+        return None;
+    }
+    let reason = health
+        .runtime_unavailable_error
+        .as_deref()
+        .map(|err| err.strip_prefix("provider error: ").unwrap_or(err).trim())
+        .filter(|err| !err.is_empty());
+    Some(chat_blocker_copy(reason))
+}
+
+/// The note for [`chat_blocker`]: the server's reason, or plain words for its usual one (no
+/// model connected), which points at a page the reader is already on.
+pub(crate) fn chat_blocker_copy(reason: Option<&str>) -> String {
+    const NO_MODEL: [&str; 2] = [
+        "Connect your ChatGPT or Claude subscription in Settings → Providers to enable chat on this server.",
+        "Connect an OpenAI provider, an Anthropic subscription or a signed-in local CLI to use an available model",
+    ];
+    match reason {
+        Some(reason) if !NO_MODEL.contains(&reason) => format!("Chat can't start: {reason}"),
+        _ => {
+            "Chat needs a model. Sign in to ChatGPT or Claude, or add an OpenRouter key.".to_owned()
+        }
+    }
+}
+
 fn render_cli_providers_group(
     view: &SettingsView,
     rush: &RushTheme,
@@ -161,6 +202,7 @@ fn render_cli_providers_group(
 ) -> gpui::Div {
     let server_ready = view.app_state.read(cx).server_status.is_ready();
     let on_server = view.app_state.read(cx).server_is_remote();
+    let developer_mode = view.app_state.read(cx).developer_mode;
     let setup_running = view
         .cli_setup
         .as_ref()
@@ -200,6 +242,7 @@ fn render_cli_providers_group(
                     cli,
                     RowContext {
                         on_server,
+                        developer_mode,
                         can_start: server_ready && !setup_running,
                     },
                     rush,
@@ -247,6 +290,8 @@ fn render_cli_providers_group(
 struct RowContext {
     /// The CLIs live on a server on another machine.
     on_server: bool,
+    /// Versions and model counts show only in Developer mode.
+    developer_mode: bool,
     /// No install or sign-in is running, and the server answers.
     can_start: bool,
 }
@@ -258,14 +303,16 @@ fn render_cli_provider_row(
     rush: &RushTheme,
     cx: &mut Context<SettingsView>,
 ) -> AnyElement {
-    let (tone, label, detail) = cli_provider_status_copy(cli, row.on_server);
+    let (tone, label, detail) = cli_provider_status_copy(cli, row.on_server, row.developer_mode);
     let mut actions: Vec<AnyElement> = Vec::new();
-    if cli.auth_state == "ready" && !cli.models.is_empty() {
-        actions.push(neutral_chip(
-            count_noun(cli.models.len(), "model", "models"),
-            false,
-            rush,
-        ));
+    if cli.auth_state == "ready" {
+        if row.developer_mode && !cli.models.is_empty() {
+            actions.push(neutral_chip(
+                count_noun(cli.models.len(), "model", "models"),
+                false,
+                rush,
+            ));
+        }
     } else if row.on_server && cli.auth_state == "not_installed" {
         let target = cli.clone();
         actions.push(
@@ -381,6 +428,18 @@ fn render_oauth_card(
     Some(settings_group(Some("Sign-in"), None, None, [row], rush))
 }
 
+/// The API keys this page takes: the field, the row's name (what the key unlocks, with the
+/// service when the name alone doesn't say it), and the logo id.
+const KEY_DEFS: [(&str, &str, Option<&str>); 5] = [
+    ("openrouter_api_key", "OpenRouter", None),
+    ("vercel_api_key", "Vercel AI Gateway", None),
+    ("gemini_api_key", "Image generation", Some("Gemini")),
+    ("tinyfish_api_key", "Web search", Some("TinyFish")),
+    ("typesafe_api_key", "Memory review", Some("TypeSafe")),
+];
+
+/// Saved keys show as rows that can be removed; a key not saved yet waits behind "Add a key",
+/// so the group stays short until someone means to paste one.
 fn render_credentials_group(
     view: &SettingsView,
     rush: &RushTheme,
@@ -393,95 +452,82 @@ fn render_credentials_group(
             .find(|p| p.provider_kind == kind)
             .is_some_and(|p| profile_api_key_set(creds, &p.id))
     };
-
-    let key_defs: [(&str, &str, bool); 5] = [
-        (
-            "openrouter_api_key",
-            "OpenRouter",
-            profile_key_set("openrouter"),
-        ),
-        ("vercel_api_key", "Vercel", profile_key_set("vercel")),
-        (
-            "gemini_api_key",
-            "Gemini",
-            credential_is_set(creds, "gemini_api_key"),
-        ),
-        (
-            "tinyfish_api_key",
-            "TinyFish",
-            credential_is_set(creds, "tinyfish_api_key"),
-        ),
-        (
-            "typesafe_api_key",
-            "TypeSafe",
-            credential_is_set(creds, "typesafe_api_key"),
-        ),
-    ];
+    let is_set = |field: &str| match field {
+        "openrouter_api_key" => profile_key_set("openrouter"),
+        "vercel_api_key" => profile_key_set("vercel"),
+        other => credential_is_set(creds, other),
+    };
 
     let server_ready = view.app_state.read(cx).server_status.is_ready();
     let mut rows: Vec<AnyElement> = Vec::new();
-    for (idx, (field, label, is_set)) in key_defs.into_iter().enumerate() {
+    let mut unsaved = 0;
+    for (idx, (field, label, service)) in KEY_DEFS.into_iter().enumerate() {
         let Some(input_state) = view.credential_inputs.get(field) else {
             continue;
         };
+        let saved = is_set(field);
         let typed = !input_state.read(cx).value().trim().is_empty();
+        if !saved {
+            unsaved += 1;
+        }
+        // A key being typed stays in view even if "Add a key" closes.
+        if !saved && !view.adding_keys && !typed {
+            continue;
+        }
 
-        // At rest a row is its field; Save shows once a key is typed, and a saved key can be
-        // cleared from the same spot. The field gives that spot its room, so every field starts
-        // at the same x and every row ends flush right.
-        let action: Option<AnyElement> = if typed {
-            let field_save = field.to_owned();
-            Some(
-                soft_button(("cred-save", idx), cx, rush)
-                    .label("Save")
-                    .disabled(view.saving_credentials || !server_ready)
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.save_credential_field(&field_save, false, Some(window), cx);
-                    }))
-                    .into_any_element(),
-            )
-        } else if is_set {
+        let trailing: Vec<AnyElement> = if saved && !typed {
             let field_clear = field.to_owned();
-            Some(
+            vec![
                 action_icon(
                     ("cred-clear", idx),
                     KitIcon::Trash,
-                    format!("Clear saved {label} API key"),
+                    format!("Remove the {label} key"),
                 )
                 .disabled(view.saving_credentials || !server_ready)
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.save_credential_field(&field_clear, true, Some(window), cx);
                 }))
                 .into_any_element(),
-            )
+            ]
         } else {
-            None
+            // The field gives the row its room, so every field starts at the same x and every
+            // row ends flush right; Save shows once a key is typed.
+            let field_save = field.to_owned();
+            let save = typed.then(|| {
+                soft_button(("cred-save", idx), cx, rush)
+                    .label("Save")
+                    .disabled(view.saving_credentials || !server_ready)
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.save_credential_field(&field_save, false, Some(window), cx);
+                    }))
+                    .into_any_element()
+            });
+            vec![
+                h_flex()
+                    .w(px(KEY_CONTROLS_WIDTH))
+                    .items_center()
+                    .gap_1()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(field_control_sm(Input::new(input_state)).mask_toggle()),
+                    )
+                    .children(save)
+                    .into_any_element(),
+            ]
         };
 
-        let trailing = [h_flex()
-            .w(px(KEY_CONTROLS_WIDTH))
-            .items_center()
-            .gap_1()
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .child(field_control_sm(Input::new(input_state)).mask_toggle()),
-            )
-            .children(action)
-            .into_any_element()];
-
+        let status = if saved {
+            Some(status_line(DotTone::Ok, "Saved", service, false, rush))
+        } else {
+            service.map(|service| status_line(DotTone::Idle, service, None, false, rush))
+        };
         rows.push(
             settings_row_with_leading(
                 render_provider_logo(field, 20.0, cx),
                 label,
-                Some(status_line(
-                    if is_set { DotTone::Ok } else { DotTone::Idle },
-                    if is_set { "Saved" } else { "Not set" },
-                    None,
-                    false,
-                    rush,
-                )),
+                status,
                 None,
                 trailing,
                 rush,
@@ -499,6 +545,18 @@ fn render_credentials_group(
         );
     }
 
+    // Open until the page is left.
+    if unsaved > 0 && !view.adding_keys {
+        rows.push(
+            settings_add_row("settings-add-key", "Add a key", rush)
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.adding_keys = true;
+                    cx.notify();
+                }))
+                .into_any_element(),
+        );
+    }
+
     // A quiet header action: the rows below stay the main thing in this group.
     let openrouter_btn = ghost_button("settings-openrouter-oauth")
         .icon(IconName::ExternalLink)
@@ -511,7 +569,7 @@ fn render_credentials_group(
     settings_group(
         Some("API keys"),
         Some(openrouter_btn.into_any_element()),
-        Some("Keys are stored locally and stay hidden after saving."),
+        None,
         rows,
         rush,
     )

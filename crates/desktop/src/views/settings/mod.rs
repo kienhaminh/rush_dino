@@ -128,6 +128,8 @@ pub struct SettingsView {
     // General -> Updates
     pub(crate) update_status: Option<UpdateStatusSnapshot>,
     pub(crate) update_busy: bool,
+    /// A check for updates is running (the version row says so).
+    pub(crate) update_checking: bool,
     pub(crate) update_feedback: Option<(String, bool)>,
 
     // Desktop updates are independent of the connected server.
@@ -136,9 +138,6 @@ pub struct SettingsView {
     pub(crate) desktop_update_downloading: bool,
     pub(crate) desktop_update_checked: bool,
     pub(crate) desktop_update_feedback: Option<(String, bool)>,
-
-    // General -> CLI executables on the desktop machine, independent of the server.
-    pub(crate) desktop_clis: Vec<general::DesktopCli>,
 
     // Providers -> Auto-detected CLIs (`None` until the first load)
     pub(crate) cli_providers: Option<Result<Vec<CliProviderStatus>, String>>,
@@ -152,6 +151,8 @@ pub struct SettingsView {
     pub(crate) pending_clear_credential_inputs: Vec<String>,
     pub(crate) saving_credentials: bool,
     pub(crate) credentials_feedback: Option<(String, bool)>,
+    /// "Add a key" is open: keys not saved yet show their fields until the page is left.
+    pub(crate) adding_keys: bool,
 
     // Providers -> OpenRouter OAuth
     pub(crate) oauth_session: Option<OAuthSessionState>,
@@ -257,13 +258,13 @@ impl SettingsView {
             move_data: None,
             update_status: None,
             update_busy: false,
+            update_checking: false,
             update_feedback: None,
             desktop_release: None,
             desktop_update_busy: false,
             desktop_update_downloading: false,
             desktop_update_checked: false,
             desktop_update_feedback: None,
-            desktop_clis: general::detect_desktop_clis(),
             cli_providers: None,
             cli_providers_loading: false,
             cli_providers_feedback: None,
@@ -271,6 +272,7 @@ impl SettingsView {
             pending_clear_credential_inputs: Vec::new(),
             saving_credentials: false,
             credentials_feedback: None,
+            adding_keys: false,
             oauth_session: None,
             oauth_busy: false,
             subscription_sign_in: None,
@@ -318,6 +320,9 @@ impl SettingsView {
                 .map(|name| view.connectors.client_form_for(name));
             if let Some(clis) = fixture.cli_providers {
                 view.cli_providers = Some(clis);
+            }
+            if let Some(credentials) = fixture.credentials {
+                view.credentials = Some(credentials);
             }
             if let Some(update_status) = fixture.update_status {
                 view.update_status = Some(update_status);
@@ -550,6 +555,7 @@ impl SettingsView {
         self.devices = Default::default();
         self.update_status = None;
         self.update_busy = false;
+        self.update_checking = false;
         self.update_feedback = None;
         self.cli_providers = None;
         self.cli_providers_loading = false;
@@ -696,12 +702,14 @@ impl SettingsView {
             return;
         }
         self.update_busy = true;
+        self.update_checking = true;
         self.update_feedback = None;
         self.spawn_api(
             cx,
             async move { api.post_version_check().await },
             |view, res, cx| {
                 view.update_busy = false;
+                view.update_checking = false;
                 match res {
                     Ok(status) => {
                         let msg = if let Some(staged) = status.staged.as_ref() {
@@ -712,6 +720,51 @@ impl SettingsView {
                         view.update_status = Some(status);
                         view.update_feedback = Some((msg, false));
                         view.hide_note_later(|v| Some(&mut v.update_feedback), cx);
+                    }
+                    Err(err) => {
+                        view.update_feedback = Some((err.message, true));
+                    }
+                }
+            },
+        );
+        cx.notify();
+    }
+
+    /// Installs the staged server update: the managed launcher restarts the server on the new
+    /// version and the app reconnects on its own.
+    pub(crate) fn install_server_update(&mut self, cx: &mut Context<Self>) {
+        let Some(api) = self.app_state.read(cx).api.clone() else {
+            return;
+        };
+        if self.update_busy {
+            return;
+        }
+        self.update_busy = true;
+        self.update_feedback = None;
+        self.spawn_api(
+            cx,
+            async move {
+                api.post_version_upgrade().await?;
+                // The server may already be restarting; the request stands either way.
+                Ok::<_, crate::client::ApiError>(api.get_version_status().await.ok())
+            },
+            |view, res, _| {
+                view.update_busy = false;
+                match res {
+                    Ok(status) => {
+                        match status {
+                            Some(status) => view.update_status = Some(status),
+                            None => {
+                                if let Some(status) = view.update_status.as_mut() {
+                                    status.apply_requested = true;
+                                }
+                            }
+                        }
+                        view.update_feedback = Some((
+                            "Installing. The server restarts and RushDino reconnects on its own."
+                                .to_owned(),
+                            false,
+                        ));
                     }
                     Err(err) => {
                         view.update_feedback = Some((err.message, true));
@@ -1039,11 +1092,9 @@ impl Render for SettingsView {
                         match kind {
                             SettingsSectionKind::Connectors => this.refresh_connectors(cx),
                             SettingsSectionKind::Devices => this.refresh_devices(cx),
-                            SettingsSectionKind::General => {
-                                this.desktop_clis = general::detect_desktop_clis();
-                            }
                             _ => {}
                         }
+                        this.adding_keys = false;
                         this.app_state.update(cx, |s, cx| {
                             s.navigate_settings(kind, cx);
                         });

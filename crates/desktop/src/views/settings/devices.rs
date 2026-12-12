@@ -401,7 +401,8 @@ pub fn render_devices_section(
         root = root.child(render_requests(view, rush, cx));
     }
     root = root.child(render_device_list(view, rush, cx));
-    if !view.devices.blocked.is_empty() {
+    // Addresses shut out after failed sign-ins are an operator's detail (Developer mode).
+    if view.app_state.read(cx).developer_mode && !view.devices.blocked.is_empty() {
         root = root.child(render_blocked(&view.devices.blocked, rush));
     }
     root = root.child(render_add_device(view, rush, cx));
@@ -595,20 +596,23 @@ fn render_device_row(
     let detail = if confirming {
         Some("Revoke? This computer can't reach the server until it connects again.".to_owned())
     } else {
-        let suffix = device.id.strip_prefix("dev_").unwrap_or(&device.id);
-        let short_id: String = suffix.chars().take(8).collect();
-        let added = chrono::DateTime::from_timestamp(device.created_at, 0)
-            .map(|date| date.format("%b %-d, %Y").to_string())
-            .unwrap_or_else(|| "Unknown date".to_owned());
         let current = if device.current {
             "This device · "
         } else {
             ""
         };
-        Some(format!(
-            "{current}{} · Added {added} · ID {short_id}",
-            device_detail(device, now)
-        ))
+        // When it was added and its ID tell devices apart only for someone debugging pairing.
+        let extra = if view.app_state.read(cx).developer_mode {
+            let suffix = device.id.strip_prefix("dev_").unwrap_or(&device.id);
+            let short_id: String = suffix.chars().take(8).collect();
+            let added = chrono::DateTime::from_timestamp(device.created_at, 0)
+                .map(|date| date.format("%b %-d, %Y").to_string())
+                .unwrap_or_else(|| "Unknown date".to_owned());
+            format!(" · Added {added} · ID {short_id}")
+        } else {
+            String::new()
+        };
+        Some(format!("{current}{}{extra}", device_detail(device, now)))
     };
     settings_row(label, None, detail, trailing, rush).into_any_element()
 }

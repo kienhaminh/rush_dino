@@ -782,7 +782,44 @@ fn scenes() -> Vec<Scene> {
             setup_settings_general_moved,
             false,
         ),
+        // A staged server update waits behind Install update; rare actions sit in ⋯ menus.
+        scene(
+            "settings_general_update_ready",
+            setup_settings_general_update_ready,
+            true,
+        ),
+        click_scene(
+            "settings_general_server_menu",
+            setup_settings_general_update_ready,
+            GENERAL_SERVER_MORE,
+        ),
+        click_scene(
+            "settings_general_updates_menu",
+            setup_settings_general_update_ready,
+            GENERAL_UPDATES_MORE,
+        ),
+        scene(
+            "settings_general_cant_connect",
+            setup_settings_general_cant_connect,
+            false,
+        ),
         scene("settings_providers", setup_settings_providers, true),
+        // Keys not saved yet show their fields only after Add a key.
+        scene(
+            "settings_providers_end",
+            setup_settings_providers_end,
+            false,
+        ),
+        click_scene(
+            "settings_providers_add_key",
+            setup_settings_providers_end,
+            PROVIDERS_ADD_KEY,
+        ),
+        scene(
+            "settings_hosted_providers_signed_in",
+            setup_hosted_providers_signed_in,
+            false,
+        ),
         scene(
             "settings_providers_server_sign_in",
             setup_settings_providers_server_sign_in,
@@ -3122,6 +3159,66 @@ fn update_status_fixture() -> rushdino_desktop::models::UpdateStatusSnapshot {
         "applyRequested": false
     }))
     .unwrap()
+}
+
+fn setup_settings_general_update_ready(state: &mut AppState) {
+    // Two servers, so the Connection menu offers Move data.
+    move_servers(state);
+    state.hand_over = None;
+    settings_snapshot::set(Some(SettingsFixture {
+        update_status: Some(update_status_fixture()),
+        ..Default::default()
+    }));
+}
+
+fn setup_settings_general_cant_connect(state: &mut AppState) {
+    setup_settings_general(state);
+    state.server_status = ServerStatus::Error("connection refused".to_owned());
+}
+
+// The Connection row's ⋯ and the Server version row's: 24 px buttons 16 px inside the right
+// edge of the 640 px page column.
+const GENERAL_SERVER_MORE: ClickAt = |w, _| (336.0 + (w - 336.0 + 640.0) / 2.0 - 28.0, 132.0);
+const GENERAL_UPDATES_MORE: ClickAt = |w, _| (336.0 + (w - 336.0 + 640.0) / 2.0 - 28.0, 189.0);
+// "Add a key", the API keys group's last row, with the page scrolled to its end.
+const PROVIDERS_ADD_KEY: ClickAt = |w, h| (336.0 + (w - 336.0 - 640.0) / 2.0 + 60.0, h - 45.0);
+
+/// Settings › Providers scrolled to its end: the API keys group, one key saved.
+fn setup_settings_providers_end(state: &mut AppState) {
+    setup_settings_providers(state);
+    state.hand_over = None;
+    settings_snapshot::set(Some(SettingsFixture {
+        cli_providers: Some(Ok(cli_providers_fixture())),
+        credentials: Some(json!({ "tinyfish_api_key": "***" })),
+        scroll_to_bottom: true,
+        ..Default::default()
+    }));
+}
+
+/// Settings › Providers on a server elsewhere, signed in to ChatGPT; Claude lost its sign-in.
+fn setup_hosted_providers_signed_in(state: &mut AppState) {
+    setup_hosted_providers(state);
+    for (provider, name, status) in [
+        ("openai", "ChatGPT", "available"),
+        ("anthropic", "Claude", "disconnected"),
+    ] {
+        state.subscriptions.push(SubscriptionMetrics {
+            profile_id: format!("{provider}-oauth"),
+            profile_name: name.to_owned(),
+            provider: provider.to_owned(),
+            plan_type: None,
+            status: status.to_owned(),
+            observed_at: None,
+            error: None,
+            windows: Vec::new(),
+            credits: None,
+        });
+    }
+    if let Some(health) = state.health.as_mut() {
+        health.chat_ready = Some(true);
+        health.runtime_unavailable_error = None;
+        state.server_status = ServerStatus::Ready(health.clone());
+    }
 }
 
 fn setup_settings_general_devmode(state: &mut AppState) {
