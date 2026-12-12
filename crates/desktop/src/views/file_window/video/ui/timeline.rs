@@ -1,0 +1,388 @@
+use super::*;
+use gpui::{Bounds, ImageSource, ObjectFit, Pixels, StyledImage as _, img, point, size};
+
+/// Seek in output frames even while looking at a zoomed, scrolled interval.
+fn frame_at(x: Pixels, offset: Pixels, padding: Pixels, span: f32, total: u64) -> u64 {
+    let portion = (f32::from(x - padding - offset) / span).clamp(0., 1.);
+    ((total as f64 * portion as f64) as u64).min(total.saturating_sub(1))
+}
+
+impl FileWindow {
+    pub(super) fn video_timeline(
+        &self,
+        p: &Project,
+        rush: RushTheme,
+        width: f32,
+        padding: Pixels,
+        short: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let at = self.video.position;
+        let selected = self.video.selected();
+        let index = selected.unwrap_or_default();
+        let total = p.frames();
+        let frames = total.max(1);
+        let can_split = p.clip_start(index).is_ok_and(|start| start < at);
+        let fraction = |frame| relative(frame as f32 / frames as f32);
+        let mut position = 0;
+        let viewport = (width - 2. * f32::from(padding)).max(1.);
+        let zoom = self.video.zoom;
+        let span = viewport * (1u32 << zoom) as f32;
+        let divisions = ((span / 125.) as u64).max(2).min(frames);
+        let mut lanes = v_flex()
+            .id("video-lanes")
+            .w(px(span))
+            .flex_shrink_0()
+            .gap_1()
+            .relative()
+            .cursor_pointer()
+            .on_mouse_down(
+                gpui::MouseButton::Left,
+                cx.listener(move |this, e: &gpui::MouseDownEvent, window, cx| {
+                    window.focus(&this.focus, cx);
+                    let frame = frame_at(
+                        e.position.x,
+                        this.video.scroll.offset().x,
+                        padding,
+                        span,
+                        total,
+                    );
+                    this.video.player.pause();
+                    this.seek_video(frame, cx);
+                }),
+            )
+            .on_mouse_move(cx.listener(move |this, e: &gpui::MouseMoveEvent, _, cx| {
+                if e.pressed_button == Some(gpui::MouseButton::Left) {
+                    let frame = frame_at(
+                        e.position.x,
+                        this.video.scroll.offset().x,
+                        padding,
+                        span,
+                        total,
+                    );
+                    if frame != this.video.position {
+                        this.seek_video(frame, cx);
+                    }
+                }
+            }))
+            .child(
+                div()
+                    .h(px(24.))
+                    .relative()
+                    .text_color(rush.text_muted)
+                    .font_family(MONO_FONT_FAMILY)
+                    .children((0..divisions).map(|step| {
+                        let start = step as f32 / divisions as f32;
+                        div()
+                            .absolute()
+                            .left(relative(start))
+                            .h_full()
+                            .pl_1()
+                            .child(time(total.saturating_mul(step) / divisions))
+                    }))
+                    .child(
+                        gpui::canvas(
+                            |_, _, _| (),
+                            move |b, _, window, _| {
+                                let count = divisions * 5;
+                                for tick in 0..=count {
+                                    let height = if tick % 5 == 0 { 7. } else { 3. };
+                                    let x = b.left() + b.size.width * (tick as f32 / count as f32);
+                                    window.paint_quad(gpui::fill(
+                                        Bounds::new(
+                                            point(x, b.bottom() - px(height)),
+                                            size(px(1.), px(height)),
+                                        ),
+                                        rush.border_strong,
+                                    ));
+                                }
+                            },
+                        )
+                        .absolute()
+                        .size_full(),
+                    ),
+            );
+        let layer = |start: u64, end: u64, label: String| {
+            div()
+                .absolute()
+                .left(fraction(start))
+                .w(fraction(end - start))
+                .h_full()
+                .overflow_hidden()
+                .rounded(RADIUS_SM)
+                .bg(rush.fill)
+                .px_1()
+                .truncate()
+                .child(label)
+        };
+        if !p.titles.is_empty() || !p.overlays.is_empty() {
+            lanes = lanes.child(
+                div()
+                    .relative()
+                    .h(px(20.))
+                    .children(
+                        p.overlays
+                            .iter()
+                            .map(|o| layer(o.start, o.end, file_name(&o.path).to_owned())),
+                    )
+                    .children(
+                        p.titles
+                            .iter()
+                            .map(|t| layer(t.start, t.end, t.text.clone())),
+                    ),
+            );
+        }
+        if !p.captions.is_empty() {
+            lanes = lanes.child(
+                div().relative().h(px(20.)).children(
+                    p.captions
+                        .iter()
+                        .map(|c| layer(c.start, c.end, c.text.clone())),
+                ),
+            );
+        }
+        let lane_height = if short { 56. } else { 80. };
+        let clip_track = div()
+            .relative()
+            .h(px(lane_height))
+            .bg(rush.sunken)
+            .rounded(RADIUS_SM)
+            .children(p.clips.iter().enumerate().map(|(i, c)| {
+                let start = position;
+                position += c.frames;
+                let selected = Some(i) == selected;
+                let pixels = span * c.frames as f32 / frames as f32;
+                let strip = self.video.media.strip(&c.path);
+                let first = c.source_us as f64 / c.source_duration_us as f64;
+                let portion =
+                    (c.frames as f64 / 30. * c.speed * 1_000_000.) / c.source_duration_us as f64;
+                let muted = c.volume == 0.;
+                let mut cell = v_flex()
+                    .absolute()
+                    .left(fraction(start))
+                    .w(fraction(c.frames))
+                    .h_full()
+                    .border_1()
+                    .overflow_hidden()
+                    .rounded(RADIUS_SM)
+                    .bg(if selected {
+                        rush.accent_surface
+                    } else {
+                        rush.item
+                    })
+                    .border_color(if selected { rush.accent } else { rush.border })
+                    .child(
+                        h_flex()
+                            .h(px(20.))
+                            .px_2()
+                            .gap_2()
+                            .flex_shrink_0()
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .child(file_name(&c.path).to_owned()),
+                            )
+                            .when(pixels > 160., |row| {
+                                row.child(div().text_color(rush.text_muted).child(format!(
+                                    "{}×   ·   {:.2} s",
+                                    c.speed,
+                                    c.frames as f64 / 30.
+                                )))
+                            }),
+                    );
+                if let Some(strip) = strip {
+                    let count = (pixels / 70.).ceil().clamp(1., 64.) as usize;
+                    cell = cell.child(h_flex().flex_1().min_h_0().overflow_hidden().children(
+                        (0..count).filter_map(|n| {
+                            let portion = first + (n as f64 + 0.5) / count as f64 * portion;
+                            let index = ((strip.pictures.len() as f64 * portion) as usize)
+                                .min(strip.pictures.len().saturating_sub(1));
+                            let picture = strip.pictures.get(index)?;
+                            Some(
+                                div().flex_1().min_w_0().h_full().overflow_hidden().child(
+                                    img(ImageSource::Render(picture.clone()))
+                                        .object_fit(ObjectFit::Cover)
+                                        .size_full(),
+                                ),
+                            )
+                        }),
+                    ));
+                    if !strip.peaks.is_empty() {
+                        let peaks = strip.peaks.clone();
+                        cell = cell.child(
+                            gpui::canvas(
+                                |_, _, _| (),
+                                move |b, _, window, _| {
+                                    let bars = (f32::from(b.size.width) / 3.) as usize;
+                                    for n in 0..bars {
+                                        let sample =
+                                            first + (n as f64 + 0.5) / bars as f64 * portion;
+                                        let index = (sample * peaks.len() as f64) as usize;
+                                        let peak = peaks[index.min(peaks.len() - 1)];
+                                        let height = if muted {
+                                            px(1.)
+                                        } else {
+                                            (b.size.height * peak).max(px(1.))
+                                        };
+                                        let origin = point(
+                                            b.left() + px(3. * n as f32),
+                                            b.top() + (b.size.height - height) / 2.,
+                                        );
+                                        window.paint_quad(gpui::fill(
+                                            Bounds::new(origin, size(px(2.), height)),
+                                            if muted || !selected {
+                                                rush.text_subtle
+                                            } else {
+                                                rush.accent
+                                            },
+                                        ));
+                                    }
+                                },
+                            )
+                            .h(px(if short { 10. } else { 18. }))
+                            .w_full()
+                            .flex_shrink_0(),
+                        );
+                    }
+                }
+                cell
+            }));
+        lanes = lanes.child(clip_track).child(
+            div()
+                .absolute()
+                .left(fraction(at))
+                .top_0()
+                .bottom_0()
+                .w(px(2.))
+                .bg(rush.accent)
+                .child(
+                    div()
+                        .ml(px(-3.))
+                        .size(px(8.))
+                        .rounded(RADIUS_SM)
+                        .bg(rush.accent),
+                ),
+        );
+        v_flex()
+            .flex_shrink_0()
+            .border_t_1()
+            .border_color(rush.hair)
+            .px(padding)
+            .pb_3()
+            .gap_1()
+            .child(
+                h_flex()
+                    .h(px(38.))
+                    .gap_2()
+                    .child(section_heading(div()).child("Timeline"))
+                    .child(
+                        self.edit_button("split-video", "Split", Edit::Split { at }, cx)
+                            .disabled(!can_split)
+                            .tooltip("Split at playhead  ⌘B"),
+                    )
+                    .child(
+                        action_icon("video-left", KitIcon::ArrowLeft, "Move clip earlier")
+                            .disabled(index == 0)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.edit_video(
+                                    Edit::Move {
+                                        from: index,
+                                        to: index.saturating_sub(1),
+                                    },
+                                    cx,
+                                )
+                            })),
+                    )
+                    .child(
+                        action_icon("video-right", KitIcon::ArrowRight, "Move clip later")
+                            .disabled(index + 1 >= p.clips.len())
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.edit_video(
+                                    Edit::Move {
+                                        from: index,
+                                        to: index + 1,
+                                    },
+                                    cx,
+                                )
+                            })),
+                    )
+                    .child(
+                        action_icon("video-remove", KitIcon::Trash, "Remove clip and close gap")
+                            .disabled(selected.is_none())
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.edit_video(Edit::Remove { index }, cx)
+                            })),
+                    )
+                    .child(div().flex_1())
+                    .child(
+                        action_icon("video-zoom-out", KitIcon::Minus, "Zoom out")
+                            .disabled(zoom == 0)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.set_zoom(zoom.saturating_sub(1), viewport, cx)
+                            })),
+                    )
+                    .child(
+                        ghost_button("video-zoom-fit")
+                            .label(if zoom == 0 {
+                                "Fit".to_owned()
+                            } else {
+                                format!("{}×", 1 << zoom)
+                            })
+                            .tooltip("Fit timeline")
+                            .on_click(
+                                cx.listener(move |this, _, _, cx| this.set_zoom(0, viewport, cx)),
+                            ),
+                    )
+                    .child(
+                        action_icon("video-zoom-in", KitIcon::Plus, "Zoom in")
+                            .disabled(zoom >= 4 || total == 0)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.set_zoom((zoom + 1).min(4), viewport, cx)
+                            })),
+                    )
+                    .child(div().mx_1().w(px(1.)).h(px(16.)).bg(rush.hair))
+                    .child(div().text_color(rush.text_muted).child(format!(
+                        "{} {}   ·   {} {}",
+                        p.clips.len(),
+                        if p.clips.len() == 1 { "clip" } else { "clips" },
+                        p.captions.len(),
+                        if p.captions.len() == 1 {
+                            "caption"
+                        } else {
+                            "captions"
+                        }
+                    ))),
+            )
+            .child(
+                div()
+                    .id("video-scroll")
+                    .w_full()
+                    .track_scroll(&self.video.scroll)
+                    .overflow_x_scroll()
+                    .child(lanes),
+            )
+            .into_any_element()
+    }
+
+    fn set_zoom(&mut self, zoom: u8, width: f32, cx: &mut Context<Self>) {
+        self.video.zoom = zoom;
+        let frames = self.video.project.as_ref().map_or(1, |p| p.frames().max(1));
+        let span = width * (1u32 << zoom) as f32;
+        let center = span * (self.video.position as f32 / frames as f32);
+        let start = (center - width / 2.).clamp(0., span - width);
+        self.video.scroll.set_offset(point(-px(start), px(0.)));
+        cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn zoomed_seek_uses_scroll_position_and_stays_inside_the_clip() {
+        assert_eq!(frame_at(px(124.), px(-400.), px(24.), 1000., 300), 150);
+        assert_eq!(frame_at(px(10.), px(0.), px(24.), 1000., 300), 0);
+        assert_eq!(frame_at(px(1100.), px(0.), px(24.), 1000., 300), 299);
+    }
+}

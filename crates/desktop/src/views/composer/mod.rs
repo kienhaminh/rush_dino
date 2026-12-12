@@ -1353,6 +1353,7 @@ pub fn kind_icon(kind: FileKind) -> KitIcon {
         FileKind::Folder => KitIcon::Folder,
         FileKind::Canvas => KitIcon::PanelsTopLeft,
         FileKind::Song => KitIcon::Music,
+        FileKind::Video | FileKind::Footage => KitIcon::Play,
         FileKind::Doc | FileKind::Text | FileKind::Pdf => KitIcon::FileText,
         FileKind::Code => KitIcon::FileCode,
         FileKind::Image => KitIcon::Image,

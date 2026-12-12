@@ -579,6 +579,10 @@ impl SpacesView {
                             .on_click(on(|this, _, cx| this.new_file(NewFileKind::Canvas, cx))),
                     )
                     .item(
+                        item("Video", KitIcon::Play, "")
+                            .on_click(on(|this, _, cx| this.new_file(NewFileKind::Video, cx))),
+                    )
+                    .item(
                         item("Song", KitIcon::Music, "")
                             .on_click(on(|this, _, cx| this.new_file(NewFileKind::Song, cx))),
                     )
@@ -1462,6 +1466,7 @@ fn working_verb(kind: crate::models::spaces::FileKind) -> &'static str {
     use crate::models::spaces::FileKind;
     match kind {
         FileKind::Canvas => "drawing",
+        FileKind::Video => "editing",
         FileKind::Song | FileKind::Doc | FileKind::Text => "writing",
         _ => "working",
     }

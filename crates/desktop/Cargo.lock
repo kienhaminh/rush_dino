@@ -6338,6 +6338,7 @@ dependencies = [
  "rand 0.9.5",
  "reqwest",
  "rushdino-dino",
+ "rushdino-video",
  "rustls",
  "rustls-webpki",
  "semver",
@@ -6360,6 +6361,15 @@ version = "0.1.0"
 dependencies = [
  "tiny-skia-path",
  "zeno",
+]
+
+[[package]]
+name = "rushdino-video"
+version = "0.1.4"
+dependencies = [
+ "serde",
+ "serde_json",
+ "uuid",
 ]
 
 [[package]]

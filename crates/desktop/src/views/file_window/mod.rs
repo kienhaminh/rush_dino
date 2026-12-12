@@ -11,6 +11,7 @@ mod song;
 mod text;
 pub(crate) use text::{markdown_body, markdown_link};
 mod vector_paint;
+mod video;
 
 use std::future::Future;
 use std::time::Duration;
@@ -72,6 +73,36 @@ pub mod snapshot {
     use crate::models::canvas_cursors::CursorBoard;
     use crate::models::spaces::{FileDetail, FileKind};
     use crate::state::AppState;
+
+    thread_local! {
+        static VIDEO_OUTPUT: std::cell::RefCell<Option<std::path::PathBuf>> = const { std::cell::RefCell::new(None) };
+    }
+
+    pub fn set_next_video_export(path: std::path::PathBuf) {
+        VIDEO_OUTPUT.with(|dest| dest.replace(Some(path)));
+    }
+
+    pub(super) fn take_video_export() -> Option<std::path::PathBuf> {
+        VIDEO_OUTPUT.with(|dest| dest.take())
+    }
+
+    pub fn video_window(
+        app_state: Entity<AppState>,
+        (space_id, path): (&str, &str),
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Entity<FileWindow> {
+        cx.new(|cx| {
+            FileWindow::new(
+                app_state,
+                space_id.into(),
+                path.into(),
+                FileKind::Video,
+                window,
+                cx,
+            )
+        })
+    }
 
     pub fn song_window(
         app_state: Entity<AppState>,
@@ -256,8 +287,10 @@ impl AppState {
         if !full.starts_with(&root) {
             return;
         }
-        let viewable =
-            matches!(kind, FileKind::Image | FileKind::Pdf | FileKind::Audio) && full.is_file();
+        let viewable = matches!(
+            kind,
+            FileKind::Image | FileKind::Pdf | FileKind::Audio | FileKind::Footage
+        ) && full.is_file();
         let target = if viewable {
             full
         } else {
@@ -370,6 +403,7 @@ pub struct FileWindow {
     /// The bots' cursors on a canvas.
     cursors: CursorBoard,
     song: song::SongState,
+    video: video::VideoState,
     text: text::TextState,
     focus: FocusHandle,
     window_handle: gpui::AnyWindowHandle,
@@ -463,6 +497,7 @@ impl FileWindow {
             inspector: design_inspector::Inspector::new(kind, window, cx),
             cursors: CursorBoard::default(),
             song: song::SongState::default(),
+            video: video::VideoState::new(kind, window, cx),
             text,
             focus: cx.focus_handle(),
             window_handle: window.window_handle(),
@@ -499,12 +534,18 @@ impl FileWindow {
                 let view = this.read(cx);
                 !view.close_confirmed
                     && !view.orphaned(cx)
-                    && (view.text.dirty(cx) || view.song.dirty() || view.design.dirty())
+                    && (view.text.dirty(cx)
+                        || view.song.dirty()
+                        || view.video.dirty
+                        || view.design.dirty())
             };
             if !unsaved {
                 return true;
             }
-            if this.read(cx).song.has_conflict() || this.read(cx).design.conflict() {
+            if this.read(cx).song.has_conflict()
+                || this.read(cx).video.conflict
+                || this.read(cx).design.conflict()
+            {
                 let answer = window.prompt(
                     gpui::PromptLevel::Warning,
                     "Discard the local draft?",
@@ -546,6 +587,8 @@ impl FileWindow {
                                 this.close_after_save = true;
                                 if this.kind == FileKind::Song {
                                     this.save_song(cx);
+                                } else if this.kind == FileKind::Video {
+                                    this.save_video(cx);
                                 } else if this.kind == FileKind::Canvas {
                                     this.save_canvas(cx);
                                 } else {
@@ -607,6 +650,7 @@ impl FileWindow {
         match self.kind {
             FileKind::Canvas => self.load_canvas(cx),
             FileKind::Song => self.load_song(cx),
+            FileKind::Video => self.load_video(cx),
             FileKind::Doc | FileKind::Code | FileKind::Text => self.load_text(cx),
             _ => {}
         }
@@ -704,6 +748,7 @@ impl FileWindow {
         match self.kind {
             FileKind::Canvas => self.canvas.selection_label(),
             FileKind::Song => self.song.selection_label(),
+            FileKind::Video => self.video.selection_label(),
             _ => None,
         }
     }
@@ -727,7 +772,7 @@ impl FileWindow {
             self.send(message.into_text(), request_id, cx);
             return;
         }
-        if self.song.dirty() || self.design.dirty() {
+        if self.song.dirty() || self.video.dirty || self.design.dirty() {
             self.error = Some("Save your edits before sending them to the team.".into());
             self.finish_composer(request_id, false, cx);
             return;
@@ -765,7 +810,7 @@ impl FileWindow {
     }
 
     fn send(&mut self, message: String, request_id: String, cx: &mut Context<Self>) {
-        if self.song.dirty() || self.design.dirty() {
+        if self.song.dirty() || self.video.dirty || self.design.dirty() {
             self.error = Some("Save your edits before sending them to the team.".into());
             self.finish_composer(request_id, false, cx);
             return;
@@ -974,6 +1019,16 @@ impl FileWindow {
                     }),
                 )
             })
+            .when(self.kind == FileKind::Video, |row| {
+                row.child(
+                    action_icon("video-team", KitIcon::MessagesSquare, "Toggle video chat")
+                        .toggled(team_open)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.video.team_open = !team_open;
+                            cx.notify();
+                        })),
+                )
+            })
             .when(self.kind == FileKind::Song, |row| {
                 row.child(
                     action_icon(
@@ -1123,6 +1178,7 @@ impl FileWindow {
         match self.kind {
             FileKind::Canvas => self.render_canvas(rush, window, cx),
             FileKind::Song => self.render_song(rush, width, cx),
+            FileKind::Video => self.render_video(rush, width, window, cx),
             _ => self.render_text(rush, window, cx),
         }
     }
@@ -1156,11 +1212,14 @@ impl Focusable for FileWindow {
 impl Render for FileWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let rush = *cx.rush_theme();
-        let narrow = matches!(self.kind, FileKind::Song | FileKind::Canvas)
-            && window.viewport_size().width < px(1040.0);
+        let narrow = matches!(
+            self.kind,
+            FileKind::Song | FileKind::Video | FileKind::Canvas
+        ) && window.viewport_size().width < px(1040.0);
         self.design.narrow = narrow;
         let team_open = match self.kind {
             FileKind::Song => self.song.team_open.unwrap_or(!narrow),
+            FileKind::Video => self.video.team_open,
             FileKind::Canvas => self.design.open.unwrap_or(!narrow),
             _ => true,
         };
@@ -1207,10 +1266,13 @@ impl Render for FileWindow {
                 if keys.modifiers.platform && keys.key == "s" {
                     match this.kind {
                         FileKind::Song => this.save_song(cx),
+                        FileKind::Video => this.save_video(cx),
                         FileKind::Canvas => this.save_canvas(cx),
                         _ => this.save_text(window, cx),
                     }
                     cx.stop_propagation();
+                } else if this.kind == FileKind::Video && this.focus.is_focused(window) {
+                    this.video_key(keys, cx);
                 } else if this.kind == FileKind::Canvas
                     && this.focus.is_focused(window)
                     && keys.modifiers.platform
@@ -1230,7 +1292,7 @@ impl Render for FileWindow {
                     .items_stretch()
                     .child(div().flex_1().min_w_0().h_full().child(editor))
                     .when_some(team, |row, team| {
-                        if narrow && self.kind == FileKind::Song {
+                        if narrow && matches!(self.kind, FileKind::Song | FileKind::Video) {
                             row.child(
                                 div()
                                     .absolute()

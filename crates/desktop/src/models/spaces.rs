@@ -29,12 +29,14 @@ pub enum FileKind {
     Folder,
     Canvas,
     Song,
+    Video,
     Doc,
     Code,
     Text,
     Image,
     Pdf,
     Audio,
+    Footage,
     #[default]
     #[serde(other)]
     Other,
@@ -50,6 +52,8 @@ impl FileKind {
         match ext.to_ascii_lowercase().as_str() {
             "canvas" => Self::Canvas,
             "song" => Self::Song,
+            "rdvideo" => Self::Video,
+            "mov" | "mp4" | "m4v" | "webm" => Self::Footage,
             "md" | "markdown" | "mdx" => Self::Doc,
             "rs" | "py" | "js" | "ts" | "tsx" | "jsx" | "swift" | "go" | "c" | "h" | "cpp"
             | "java" | "kt" | "rb" | "sh" | "css" | "html" | "json" | "toml" | "yaml" | "yml"
@@ -67,12 +71,14 @@ impl FileKind {
             Self::Folder => "Folder",
             Self::Canvas => "Canvas",
             Self::Song => "Song",
+            Self::Video => "Video",
             Self::Doc => "Doc",
             Self::Code => "Code",
             Self::Text => "Text",
             Self::Image => "Image",
             Self::Pdf => "PDF",
             Self::Audio => "Audio",
+            Self::Footage => "Video source",
             Self::Other => "File",
         }
     }
@@ -81,7 +87,7 @@ impl FileKind {
     pub fn opens_in_window(self) -> bool {
         matches!(
             self,
-            Self::Canvas | Self::Song | Self::Doc | Self::Code | Self::Text
+            Self::Canvas | Self::Song | Self::Video | Self::Doc | Self::Code | Self::Text
         )
     }
 
@@ -92,7 +98,7 @@ impl FileKind {
             Self::Song => FileFilter::Songs,
             Self::Doc | Self::Text | Self::Pdf => FileFilter::Docs,
             Self::Code => FileFilter::Code,
-            Self::Image | Self::Audio => FileFilter::Media,
+            Self::Image | Self::Audio | Self::Video | Self::Footage => FileFilter::Media,
             Self::Folder => FileFilter::All,
             Self::Other => FileFilter::Other,
         }
@@ -108,6 +114,7 @@ pub enum NewFileKind {
     File,
     Canvas,
     Song,
+    Video,
     Doc,
 }
 
@@ -118,6 +125,7 @@ impl NewFileKind {
             Self::File => "File",
             Self::Canvas => "Canvas",
             Self::Song => "Song",
+            Self::Video => "Video",
             Self::Doc => "Doc",
         }
     }
@@ -129,6 +137,7 @@ impl NewFileKind {
             Self::File => "Untitled.txt",
             Self::Canvas => "Untitled.canvas",
             Self::Song => "Untitled.song",
+            Self::Video => "Untitled.rdvideo",
             Self::Doc => "Untitled.md",
         }
     }

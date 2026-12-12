@@ -13,6 +13,7 @@ name = "RushDino"
 path = "src/main.rs"
 
 [dependencies]
+rushdino-video = { path = "../video" }
 usvg = "=0.46.0"
 kurbo = "=0.13.1"
 gpui = { package = "gpui-pre", version = "=0.3.14" }
@@ -63,6 +64,12 @@ visual-snapshot = [
 name = "capture_ui"
 path = "examples/capture_ui.rs"
 required-features = ["visual-snapshot"]
+
+[[test]]
+name = "space_video_editor"
+path = "tests/space_video_editor.rs"
+required-features = ["visual-snapshot"]
+harness = false
 
 [[test]]
 name = "space_rich_editor"
