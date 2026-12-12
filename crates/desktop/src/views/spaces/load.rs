@@ -178,6 +178,8 @@ impl AppState {
             self.spaces.action_notice = None;
             self.load_space_tree(id, cx);
             self.load_space_handoffs(id, cx);
+            // Dreaming's pending proposals count on the Space's Knowledge button.
+            self.load_knowledge_promotions(cx);
             self.refresh_space_activity(cx);
             cx.notify();
         }
@@ -302,7 +304,10 @@ impl AppState {
 
     pub fn load_shared_knowledge(&mut self, cx: &mut Context<Self>) {
         let Some(api) = self.api.clone() else { return };
-        self.spaces.shared_knowledge = Load::Loading;
+        // A reload keeps the rows' Shared tags until the new list arrives.
+        if self.spaces.shared_knowledge.ready().is_none() {
+            self.spaces.shared_knowledge = Load::Loading;
+        }
         self.spawn_tokio(
             cx,
             async move { api.shared_knowledge().await },
@@ -403,7 +408,10 @@ impl AppState {
 
     pub fn load_knowledge_promotions(&mut self, cx: &mut Context<Self>) {
         let Some(api) = self.api.clone() else { return };
-        self.spaces.knowledge_promotions = Load::Loading;
+        // A reload keeps the proposals on screen until the new list arrives.
+        if self.spaces.knowledge_promotions.ready().is_none() {
+            self.spaces.knowledge_promotions = Load::Loading;
+        }
         self.spawn_tokio(
             cx,
             async move { api.knowledge_promotions().await },
@@ -430,14 +438,24 @@ impl AppState {
         }
         let Some(api) = self.api.clone() else { return };
         self.spaces.action_error = None;
+        // Promoting adds a page to the Space and undoing takes it away again.
+        let space = self.spaces.knowledge_promotions.ready().and_then(|items| {
+            items
+                .iter()
+                .find(|item| item.id == id)
+                .map(|item| item.space_id.clone())
+        });
         self.spawn_tokio(
             cx,
             async move { api.knowledge_promotion_action(&id, action, &reason).await },
-            |state, result, cx| {
+            move |state, result, cx| {
                 match result {
                     Ok(_) => {
                         state.load_knowledge_promotions(cx);
                         state.load_shared_knowledge(cx);
+                        if let Some(space) = &space {
+                            state.load_space_knowledge(space, cx);
+                        }
                     }
                     Err(err) => state.spaces.action_error = Some(message(err)),
                 }

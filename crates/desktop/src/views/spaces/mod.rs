@@ -5,6 +5,7 @@ mod folder_browser;
 mod load;
 mod overview;
 mod policies;
+mod promotions;
 mod releases;
 mod server_folders;
 
@@ -26,8 +27,8 @@ use gpui_kit_assets::IconName as KitIcon;
 
 use crate::fonts::MONO_FONT_FAMILY;
 use crate::models::spaces::{
-    FileFilter, FolderSpace, Load, NewFileKind, SpacePresence, SpaceResult, TreeError,
-    presence_line, valid_entry_name,
+    FileFilter, FolderSpace, Load, NewFileKind, ShareState, SpacePresence, SpaceResult, TreeError,
+    pending_promotions, presence_line, share_state, valid_entry_name,
 };
 use crate::shell::page_sidebar::{
     collapsible_page, header_icon_button, notch_width_for, sidebar_header_with, sidebar_toggle,
@@ -65,6 +66,8 @@ pub struct SpacesView {
     release_history: bool,
     knowledge_title: Entity<InputState>,
     knowledge_path: Entity<InputState>,
+    /// Why the operator rejects or undoes one of Dreaming's proposals.
+    knowledge_reason: Entity<InputState>,
     library_search: Entity<InputState>,
     /// The directory currently shown, scoped to its Space.
     target_folder: Option<(String, String)>,
@@ -88,6 +91,8 @@ impl SpacesView {
         let knowledge_title = cx.new(|cx| InputState::new(window, cx).placeholder("Page title"));
         let knowledge_path =
             cx.new(|cx| InputState::new(window, cx).placeholder("Path, e.g. notes/lesson.md"));
+        let knowledge_reason =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Reason for rejecting or undoing"));
         let library_search = cx.new(|cx| InputState::new(window, cx).placeholder("Search Library"));
         let library_search_sub = cx.subscribe(&library_search, |_, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
@@ -114,6 +119,7 @@ impl SpacesView {
             release_history: false,
             knowledge_title,
             knowledge_path,
+            knowledge_reason,
             library_search,
             target_folder: None,
             new_entry: None,
@@ -1163,6 +1169,14 @@ impl SpacesView {
             .cloned()
             .unwrap_or_default();
         let query = self.search.read(cx).value().to_lowercase();
+        let shared = self
+            .app_state
+            .read(cx)
+            .spaces
+            .shared_knowledge
+            .ready()
+            .cloned()
+            .unwrap_or_default();
         let list = match pages {
             Load::Ready(pages) => {
                 let rows: Vec<_> = pages
@@ -1180,6 +1194,7 @@ impl SpacesView {
                             .contains(&query)
                     })
                     .map(|page| {
+                        let share = share_state(&shared, &page);
                         let id = space.id.clone();
                         let path = page.path.clone();
                         let revision = page.revision.clone();
@@ -1226,6 +1241,9 @@ impl SpacesView {
                                 let verify_id = share_id.clone();
                                 let verify_path = share_path.clone();
                                 let verify_revision = share_revision.clone();
+                                let unshare_state = app_state.clone();
+                                let unshare_id = share_id.clone();
+                                let unshare_path = share_path.clone();
                                 let mut menu = menu;
                                 if let Some(page) = policy_page.clone() {
                                     let state = policy_state.clone();
@@ -1235,39 +1253,59 @@ impl SpacesView {
                                         },
                                     ));
                                 }
-                                menu.item(PopupMenuItem::new("Open working file").on_click(
+                                menu = menu.item(PopupMenuItem::new("Open working file").on_click(
                                     move |_, _, cx| {
                                         app_state.update(cx, |state, cx| {
                                             state.open_file_window(&id, &path, cx)
                                         });
                                     },
-                                ))
-                                .item(PopupMenuItem::new("Share with team").on_click(
+                                ));
+                                // The team catalogue pins one revision: share this one, or
+                                // take the page out of it.
+                                let share_label = match share {
+                                    ShareState::NotShared => Some("Share with team"),
+                                    ShareState::SharedEarlier => Some("Share this version"),
+                                    ShareState::Shared => None,
+                                };
+                                if let Some(label) = share_label {
+                                    menu = menu.item(PopupMenuItem::new(label).on_click(
+                                        move |_, _, cx| {
+                                            sharing_state.update(cx, |state, cx| {
+                                                state.share_knowledge(
+                                                    share_id.clone(),
+                                                    share_path.clone(),
+                                                    share_revision.clone(),
+                                                    cx,
+                                                )
+                                            });
+                                        },
+                                    ));
+                                }
+                                if share != ShareState::NotShared {
+                                    menu = menu.item(PopupMenuItem::new("Stop sharing").on_click(
+                                        move |_, _, cx| {
+                                            unshare_state.update(cx, |state, cx| {
+                                                state.unshare_knowledge(
+                                                    unshare_id.clone(),
+                                                    unshare_path.clone(),
+                                                    cx,
+                                                )
+                                            });
+                                        },
+                                    ));
+                                }
+                                menu.item(PopupMenuItem::new("Verify revision").on_click(
                                     move |_, _, cx| {
-                                        sharing_state.update(cx, |state, cx| {
-                                            state.share_knowledge(
-                                                share_id.clone(),
-                                                share_path.clone(),
-                                                share_revision.clone(),
+                                        verify_state.update(cx, |state, cx| {
+                                            state.verify_knowledge(
+                                                verify_id.clone(),
+                                                verify_path.clone(),
+                                                verify_revision.clone(),
                                                 cx,
                                             )
                                         });
                                     },
                                 ))
-                                .item(
-                                    PopupMenuItem::new("Verify revision").on_click(
-                                        move |_, _, cx| {
-                                            verify_state.update(cx, |state, cx| {
-                                                state.verify_knowledge(
-                                                    verify_id.clone(),
-                                                    verify_path.clone(),
-                                                    verify_revision.clone(),
-                                                    cx,
-                                                )
-                                            });
-                                        },
-                                    ),
-                                )
                             })
                             .child(file_icon(KitIcon::FileText, false, rush))
                             .child(
@@ -1289,6 +1327,7 @@ impl SpacesView {
                                             .child(
                                                 [
                                                     Some(page.path.as_str()),
+                                                    share.label(),
                                                     page.page_type.as_deref(),
                                                     page.status.as_deref(),
                                                     page.reviewed_at.as_deref().map(|_| "Verified"),
@@ -1448,7 +1487,11 @@ impl SpacesView {
                     .child(if self.release_history {
                         self.render_releases(&space.id, rush, cx)
                     } else {
-                        list
+                        v_flex()
+                            .gap_4()
+                            .children(promotions::render(self, &space.id, rush, cx))
+                            .child(list)
+                            .into_any_element()
                     }),
             )
             .into_any_element()
@@ -1743,6 +1786,19 @@ impl Render for SpacesView {
             )
             .when_some(space.as_ref(), |row, space| {
                 let id = space.id.clone();
+                // Dreaming's proposals waiting for review show as a count on the button.
+                let pending = self
+                    .app_state
+                    .read(cx)
+                    .spaces
+                    .knowledge_promotions
+                    .ready()
+                    .map_or(0, |items| pending_promotions(items, &space.id));
+                let knowledge_label = if pending > 0 {
+                    format!("Knowledge · {pending}")
+                } else {
+                    "Knowledge".to_owned()
+                };
                 row.when(!self.knowledge_open, |row| {
                     row.child(Input::new(&self.library_search))
                 })
@@ -1756,12 +1812,15 @@ impl Render for SpacesView {
                 )
                 .child(
                     secondary_button("space-knowledge-tab")
-                        .label("Knowledge")
+                        .label(knowledge_label)
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.knowledge_open = true;
                             this.release_history = false;
-                            this.app_state
-                                .update(cx, |state, cx| state.load_space_knowledge(&id, cx));
+                            this.app_state.update(cx, |state, cx| {
+                                state.load_space_knowledge(&id, cx);
+                                state.load_shared_knowledge(cx);
+                                state.load_knowledge_promotions(cx);
+                            });
                             cx.notify();
                         })),
                 )

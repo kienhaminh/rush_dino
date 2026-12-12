@@ -318,7 +318,7 @@ fn scenes() -> Vec<Scene> {
             Some("z z z escape"),
         ),
         // Brain: Memory list, inspector (docked and floating), History with Undo, Skills,
-        // Knowledge, Learning, loading and error. Sidebar tabs sit at y 61/93/125/157; the
+        // Learning, loading and error. Sidebar tabs sit at y 61/93/125; the
         // Memory rows used below are a pin (120), Guidance (230), a bot's (377) and a
         // project's memory with inline code (470).
         scene("brain", setup_brain, true),
@@ -380,25 +380,18 @@ fn scenes() -> Vec<Scene> {
             &[],
             None,
         ),
-        // Every tab names itself in the collapsed header; Knowledge's notch has no Search.
+        // Every tab names itself in the collapsed header.
         steps_scene(
-            "brain_collapsed_knowledge",
+            "brain_collapsed_skills",
             setup_brain,
             Some(|_, _| (140.0, 93.0)),
             &[],
             Some("cmd-\\"),
         ),
         steps_scene(
-            "brain_collapsed_skills",
-            setup_brain,
-            Some(|_, _| (140.0, 125.0)),
-            &[],
-            Some("cmd-\\"),
-        ),
-        steps_scene(
             "brain_collapsed_learning",
             setup_brain_learning,
-            Some(|_, _| (140.0, 157.0)),
+            Some(|_, _| (140.0, 125.0)),
             &[|_, _| (458.0, 23.0)],
             Some("cmd-\\"),
         ),
@@ -427,12 +420,11 @@ fn scenes() -> Vec<Scene> {
             setup_brain_undo_failed,
             |w, _| (w - 56.0, 23.0),
         ),
-        click_scene("brain_skills", setup_brain, |_, _| (140.0, 125.0)),
-        click_scene("brain_knowledge", setup_brain, |_, _| (140.0, 93.0)),
+        click_scene("brain_skills", setup_brain, |_, _| (140.0, 93.0)),
         steps_scene(
             "brain_skill_inspector",
             setup_brain,
-            Some(|_, _| (140.0, 125.0)),
+            Some(|_, _| (140.0, 93.0)),
             &[|_, _| (536.0, 120.0)],
             None,
         ),
@@ -457,33 +449,33 @@ fn scenes() -> Vec<Scene> {
             setup_brain,
             None,
             &[],
-            Some("tab tab tab tab tab tab tab tab tab tab tab tab tab down down"),
+            Some("tab tab tab tab tab tab tab tab tab tab tab tab down down"),
         ),
         steps_scene(
             "brain_skill_proposals",
             setup_brain_skill_proposals,
-            Some(|_, _| (140.0, 125.0)),
+            Some(|_, _| (140.0, 93.0)),
             &[|_, _| (536.0, 120.0)],
             None,
         ),
         steps_scene(
             "brain_learning_health",
             setup_brain_learning,
-            Some(|_, _| (140.0, 157.0)),
+            Some(|_, _| (140.0, 125.0)),
             &[|_, _| (536.0, 254.0)],
             None,
         ),
         steps_scene(
             "brain_learning_agenda",
             setup_brain_learning,
-            Some(|_, _| (140.0, 157.0)),
+            Some(|_, _| (140.0, 125.0)),
             &[|_, _| (458.0, 23.0), |_, _| (536.0, 134.0)],
             None,
         ),
         steps_scene(
             "brain_learning_research",
             setup_brain_learning,
-            Some(|_, _| (140.0, 157.0)),
+            Some(|_, _| (140.0, 125.0)),
             &[|_, _| (534.0, 23.0), |_, _| (536.0, 164.0)],
             None,
         ),
@@ -546,6 +538,14 @@ fn scenes() -> Vec<Scene> {
             &[|w, _| (w - 116.0, 82.0)],
             None,
         ),
+        // A Space's Knowledge: pages shared with the team are tagged, and Dreaming's proposals
+        // for this Space sit above the list.
+        Scene {
+            tall: true,
+            ..click_scene("spaces_knowledge", setup_spaces_knowledge, |w, _| {
+                (w - 70.0, 23.0)
+            })
+        },
         scene("spaces_empty_folder", setup_spaces_empty_folder, false),
         scene("spaces_empty", setup_spaces_empty, false),
         steps_scene(
@@ -2370,6 +2370,47 @@ fn setup_spaces(state: &mut AppState) {
     ]))
     .expect("valid presence");
     state.spaces.presence.insert("s1".to_owned(), presence);
+}
+
+fn setup_spaces_knowledge(state: &mut AppState) {
+    use rushdino_desktop::models::spaces::{KnowledgePage, KnowledgePromotion, Load};
+
+    setup_spaces(state);
+    let page = |path: &str, title: &str, kind: &str, revision: &str| -> KnowledgePage {
+        serde_json::from_value(json!({
+            "spaceId": "s1", "path": path, "title": title, "type": kind, "status": "active",
+            "revision": revision
+        }))
+        .expect("valid page")
+    };
+    state.spaces.knowledge.insert(
+        "s1".to_owned(),
+        Load::Ready(vec![
+            page("knowledge/deploy.md", "Deploy checklist", "procedure", "r2"),
+            page("knowledge/style.md", "Writing style", "policy", "r5"),
+            page("knowledge/glossary.md", "Glossary", "reference", "r1"),
+            page("knowledge-promotion-p2.md", "Promoted Memory", "note", "r9"),
+        ]),
+    );
+    // Deploy is shared as shown; the team still reads an earlier Writing style.
+    state.spaces.shared_knowledge = Load::Ready(vec![
+        page("knowledge/deploy.md", "Deploy checklist", "procedure", "r2"),
+        page("knowledge/style.md", "Writing style", "policy", "r4"),
+    ]);
+    let promotions: Vec<KnowledgePromotion> = serde_json::from_value(json!([
+        { "id": "p1", "spaceId": "s1", "status": "pending",
+          "text": "Release notes go in notes/, one file per version.",
+          "evidence": [{ "content": "Put the v0.3 notes in notes/v0.3.md like last time.", "provenance": "user" }] },
+        { "id": "p2", "spaceId": "s1", "status": "applied",
+          "text": "Screenshots for reviews use the dark theme at 2x.",
+          "evidence": [{ "content": "Dark 2x screenshots please.", "provenance": "user" }] },
+        { "id": "p3", "spaceId": "s1", "status": "rejected", "reason": "Wrong",
+          "text": "Every page needs a summary.", "evidence": [] },
+        { "id": "p4", "spaceId": "s2", "status": "pending",
+          "text": "Mix at -14 LUFS.", "evidence": [] }
+    ]))
+    .expect("valid promotions");
+    state.spaces.knowledge_promotions = Load::Ready(promotions);
 }
 
 fn setup_spaces_missing_folder(state: &mut AppState) {

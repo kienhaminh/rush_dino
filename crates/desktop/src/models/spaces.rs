@@ -383,6 +383,61 @@ pub struct KnowledgePromotion {
     pub evidence: Vec<KnowledgeEvidence>,
 }
 
+/// Where a Space's Knowledge page stands in the team catalogue, the pages bots outside the
+/// Space can read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShareState {
+    NotShared,
+    /// The catalogue holds the revision the list shows.
+    Shared,
+    /// The catalogue holds an earlier revision of the page.
+    SharedEarlier,
+}
+
+impl ShareState {
+    /// The tag on the page's row, if any.
+    pub fn label(self) -> Option<&'static str> {
+        match self {
+            Self::NotShared => None,
+            Self::Shared => Some("Shared"),
+            Self::SharedEarlier => Some("Shared (earlier version)"),
+        }
+    }
+}
+
+/// How `page` stands in the shared catalogue `shared`.
+pub fn share_state(shared: &[KnowledgePage], page: &KnowledgePage) -> ShareState {
+    match shared
+        .iter()
+        .find(|item| item.space_id == page.space_id && item.path == page.path)
+    {
+        None => ShareState::NotShared,
+        Some(item) if item.revision == page.revision => ShareState::Shared,
+        Some(_) => ShareState::SharedEarlier,
+    }
+}
+
+/// Dreaming's proposals for one Space that the operator can still act on: pending ones to
+/// promote or reject, and applied ones to undo. Rejected and undone ones are settled.
+pub fn open_promotions<'a>(
+    items: &'a [KnowledgePromotion],
+    space_id: &str,
+) -> Vec<&'a KnowledgePromotion> {
+    items
+        .iter()
+        .filter(|item| item.space_id == space_id)
+        .filter(|item| matches!(item.status.as_str(), "pending" | "applied"))
+        .collect()
+}
+
+/// How many of a Space's proposals wait for review: the count on its Knowledge button.
+pub fn pending_promotions(items: &[KnowledgePromotion], space_id: &str) -> usize {
+    items
+        .iter()
+        .filter(|item| item.space_id == space_id && item.status == "pending")
+        .count()
+}
+
 #[derive(Debug, Clone, Deserialize)]
 pub struct KnowledgeEvidence {
     pub content: String,

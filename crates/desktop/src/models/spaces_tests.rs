@@ -571,3 +571,49 @@ fn managed_spaces_and_create_requests_are_backward_compatible() {
         serde_json::json!({"parentPath":"nested", "name":"notes.xyz", "kind":"file"})
     );
 }
+
+fn knowledge_page(space: &str, path: &str, revision: &str) -> KnowledgePage {
+    serde_json::from_value(json!({
+        "spaceId": space, "path": path, "title": path, "revision": revision
+    }))
+    .unwrap()
+}
+
+#[test]
+fn a_page_knows_whether_the_team_catalogue_holds_it() {
+    let shared = vec![
+        knowledge_page("s1", "deploy.md", "r2"),
+        knowledge_page("s1", "style.md", "r1"),
+    ];
+    let state =
+        |space, path, revision| share_state(&shared, &knowledge_page(space, path, revision));
+    assert_eq!(state("s1", "deploy.md", "r2"), ShareState::Shared);
+    assert_eq!(state("s1", "style.md", "r3"), ShareState::SharedEarlier);
+    assert_eq!(state("s1", "notes.md", "r1"), ShareState::NotShared);
+    // The same path in another Space is a different page.
+    assert_eq!(state("s2", "deploy.md", "r2"), ShareState::NotShared);
+    assert_eq!(ShareState::NotShared.label(), None);
+    assert_eq!(
+        ShareState::SharedEarlier.label(),
+        Some("Shared (earlier version)")
+    );
+}
+
+#[test]
+fn a_space_shows_its_open_dreaming_proposals_and_counts_the_pending_ones() {
+    let items: Vec<KnowledgePromotion> = serde_json::from_value(json!([
+        { "id": "a", "spaceId": "s1", "text": "Cite sources", "status": "pending" },
+        { "id": "b", "spaceId": "s1", "text": "Use UTC", "status": "applied" },
+        { "id": "c", "spaceId": "s1", "text": "Old", "status": "rejected", "reason": "wrong" },
+        { "id": "d", "spaceId": "s1", "text": "Undone", "status": "undone", "reason": "not now" },
+        { "id": "e", "spaceId": "s2", "text": "Other Space", "status": "pending" }
+    ]))
+    .unwrap();
+    let open: Vec<_> = open_promotions(&items, "s1")
+        .iter()
+        .map(|p| p.id.as_str())
+        .collect();
+    assert_eq!(open, ["a", "b"]);
+    assert_eq!(pending_promotions(&items, "s1"), 1);
+    assert_eq!(pending_promotions(&items, "s3"), 0);
+}
