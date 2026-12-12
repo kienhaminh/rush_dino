@@ -235,6 +235,44 @@ impl ApiClient {
             .await
     }
 
+    /// Opens an authenticated download without buffering its response body.
+    pub(super) async fn download_response(
+        &self,
+        path: &str,
+        timeout: Duration,
+    ) -> Result<reqwest::Response, ApiError> {
+        let url = format!("{}{}", self.base_url, path);
+        let auth = self.authorization(Method::GET.as_str(), path, &[]);
+        let mut request = self.client.get(&url).header("Authorization", auth);
+        // Older servers may otherwise gzip encrypted downloads.
+        if path.starts_with("/api/state/exports/") {
+            request = request.header(reqwest::header::ACCEPT_ENCODING, "identity");
+        }
+        let response = request.timeout(timeout).send().await.map_err(|e| {
+            ApiError::new(
+                format!(
+                    "HTTP request failed: {}",
+                    crate::client::tls::error_text(&e)
+                ),
+                None,
+                None,
+            )
+            .with_retryable(true)
+        })?;
+        let status = response.status();
+        if !status.is_success() {
+            let data = response.bytes().await.unwrap_or_default();
+            let message = ApiError::parse_error_message(&data)
+                .unwrap_or_else(|| format!("Server returned HTTP {}", status.as_u16()));
+            return Err(ApiError::new(
+                message,
+                Some(status.as_u16()),
+                ApiError::parse_error_code(&data),
+            ));
+        }
+        Ok(response)
+    }
+
     /// Streams a GET response into the new file `dest` (owner-only on Unix), calling `progress`
     /// with the bytes written so far, and returns how many were written. Allows `timeout` for
     /// the whole download.
@@ -247,37 +285,7 @@ impl ApiClient {
     ) -> Result<u64, ApiError> {
         use tokio::io::AsyncWriteExt as _;
 
-        let url = format!("{}{}", self.base_url, path);
-        let auth = self.authorization(Method::GET.as_str(), path, &[]);
-        let mut response = self
-            .client
-            .get(&url)
-            .header("Authorization", auth)
-            .timeout(timeout)
-            .send()
-            .await
-            .map_err(|e| {
-                ApiError::new(
-                    format!(
-                        "HTTP request failed: {}",
-                        crate::client::tls::error_text(&e)
-                    ),
-                    None,
-                    None,
-                )
-                .with_retryable(true)
-            })?;
-        let status = response.status();
-        if !status.is_success() {
-            let data = response.bytes().await.unwrap_or_default();
-            let message = ApiError::parse_error_message(&data)
-                .unwrap_or_else(|| format!("Server returned HTTP {}", status.as_u16()));
-            return Err(ApiError::new(
-                message,
-                Some(status.as_u16()),
-                ApiError::parse_error_code(&data),
-            ));
-        }
+        let mut response = self.download_response(path, timeout).await?;
         let local =
             |e: std::io::Error| ApiError::new(format!("{}: {e}", dest.display()), None, None);
         let mut options = tokio::fs::OpenOptions::new();

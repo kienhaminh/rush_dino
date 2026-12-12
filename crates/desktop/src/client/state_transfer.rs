@@ -1,9 +1,9 @@
 //! Moving a server's whole state to another server through this desktop: the source packs an
 //! encrypted bundle, the desktop carries it to the target in signed pieces, the target applies it
 //! and restarts. The one-time key lives only in this process's memory, and the bundle on this
-//! computer only while it is carried.
+//! computer only while it is carried. Known-size exports stream directly through bounded buffers.
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
@@ -156,6 +156,7 @@ pub struct TransferHealth {
     pub version: Option<String>,
     pub schema_version: Option<i64>,
     pub state_format: Option<u32>,
+    pub state_fast_move: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -386,6 +387,30 @@ impl ApiClient {
     }
 }
 
+// Both inventories use a fresh salt independent of the transfer key. Each server only
+// learns which of its own paths match. An unavailable inventory costs bandwidth, not data.
+async fn merge_hints(source: &ApiClient, target: &ApiClient) -> Option<Value> {
+    let salt = new_key();
+    let request = json!({"salt":salt});
+    let route = "/api/state/inventory";
+    let (a, b) = tokio::try_join!(
+        source.post_json::<Vec<String>>(route, Some(&request)),
+        target.post_json::<Vec<String>>(route, Some(&request))
+    )
+    .ok()?;
+    let matches = common_files(a, b);
+    (!matches.is_empty()).then(|| json!({"salt":salt, "matches":matches}))
+}
+
+fn common_files(source: Vec<String>, target: Vec<String>) -> Vec<String> {
+    let target: std::collections::HashSet<_> = target.into_iter().collect();
+    source
+        .into_iter()
+        .filter(|id| id.len() == 43 && target.contains(id))
+        .take(12_000)
+        .collect()
+}
+
 /// Moves `source`'s state onto `target`, replacing the target's data or merging into it (the
 /// target backs its data up first either way). Calls `progress` as it goes.
 pub async fn move_state(
@@ -416,13 +441,22 @@ pub async fn move_state(
 
     progress(Progress::at(Step::Packing));
     let key = new_key();
-    let body = json!({
+    let mut body = json!({
         "key": key,
         "secrets": options.secrets,
         "traces": options.traces,
         "handOver": options.hand_over,
         "linkedSpaces": options.linked,
     });
+    // Older servers reject unknown request fields.
+    if source_health.state_fast_move && target_health.state_fast_move {
+        body["compress"] = json!(true);
+        if options.merge
+            && let Some(hints) = merge_hints(source, target).await
+        {
+            body["mergeHints"] = hints;
+        }
+    }
     let export: Job = source
         .post_json_waiting("/api/state/exports", &body, EXPORT_START_TIMEOUT)
         .await?;
@@ -505,40 +539,45 @@ async fn carry(
     let export_route = format!("/api/state/exports/{}", ApiClient::path_segment(&export.id));
     let total = wait_for_job(source, &export_route, JobStatus::Ready)
         .await?
-        .and_then(|job| job.bytes)
-        .unwrap_or_default();
+        .and_then(|job| job.bytes);
+    let download_route = format!("{export_route}/download");
 
-    let path = bundle_path(&export.id).map_err(|e| MoveFailure::new(e.to_string()))?;
-    let _ = std::fs::remove_file(&path);
-    let carried = Carried(path);
-    progress(Progress {
-        step: Step::Downloading,
-        done: 0,
-        total,
-    });
-    let on_download = |done: u64| {
+    let (upload_id, size) = if let Some(size) = total {
+        let response = source
+            .download_response(&download_route, DOWNLOAD_TIMEOUT)
+            .await?;
+        let reader = BundleReader::Download {
+            response,
+            pending: Default::default(),
+            position: 0,
+        };
+        (send_bundle(target, reader, size, progress).await?, size)
+    } else {
+        // Older servers may omit the size required to start an upload.
+        let path = bundle_path(&export.id).map_err(|e| MoveFailure::new(e.to_string()))?;
+        let _ = std::fs::remove_file(&path);
+        let carried = Carried(path);
         progress(Progress {
             step: Step::Downloading,
-            done,
-            total,
-        })
+            done: 0,
+            total: 0,
+        });
+        let on_download = |done| {
+            progress(Progress {
+                step: Step::Downloading,
+                done,
+                total: 0,
+            })
+        };
+        let size = source
+            .download_to_file(&download_route, &carried.0, DOWNLOAD_TIMEOUT, &on_download)
+            .await?;
+        let file = tokio::fs::File::open(&carried.0)
+            .await
+            .map_err(|e| MoveFailure::new(format!("{}: {e}", carried.0.display())))?;
+        let id = send_bundle(target, BundleReader::File(file), size, progress).await?;
+        (id, size)
     };
-    let size = source
-        .download_to_file(
-            &format!("{export_route}/download"),
-            &carried.0,
-            DOWNLOAD_TIMEOUT,
-            &on_download,
-        )
-        .await?;
-    if total > 0 && size != total {
-        return Err(MoveFailure::new(
-            "The download ended early. Try again.".to_owned(),
-        ));
-    }
-
-    let upload_id = send_bundle(target, &carried.0, size, progress).await?;
-    drop(carried);
 
     progress(Progress::at(Step::Applying));
     let mut body = import.clone();
@@ -573,6 +612,7 @@ async fn wait_for_job(
     done: JobStatus,
 ) -> Result<Option<Job>, MoveFailure> {
     let mut failures = 0;
+    let mut delay = Duration::from_millis(100);
     loop {
         match api.get::<Job>(route).await {
             Ok(job) if job.status == done => return Ok(Some(job)),
@@ -594,7 +634,8 @@ async fn wait_for_job(
                 }
             }
         }
-        tokio::time::sleep(Duration::from_secs(1)).await;
+        tokio::time::sleep(delay).await;
+        delay = (delay * 2).min(Duration::from_secs(1));
     }
 }
 
@@ -640,16 +681,72 @@ async fn wait_for_apply(
     }
 }
 
-/// Sends the bundle at `path` to `target` as a state-import upload and returns the upload's id.
+/// Reads either an authenticated download or the fallback file for an older source.
+enum BundleReader {
+    Download {
+        response: reqwest::Response,
+        pending: axum::body::Bytes,
+        position: usize,
+    },
+    File(tokio::fs::File),
+}
+
+impl BundleReader {
+    async fn fill(&mut self, buffer: &mut [u8]) -> Result<(), MoveFailure> {
+        let mut filled = 0;
+        while filled < buffer.len() {
+            let n = self.read(&mut buffer[filled..]).await?;
+            if n == 0 {
+                return Err(MoveFailure::new("The download ended early. Try again."));
+            }
+            filled += n;
+        }
+        Ok(())
+    }
+
+    async fn read(&mut self, buffer: &mut [u8]) -> Result<usize, MoveFailure> {
+        use tokio::io::AsyncReadExt as _;
+        match self {
+            Self::File(file) => file
+                .read(buffer)
+                .await
+                .map_err(|e| MoveFailure::new(format!("Could not read the bundle: {e}"))),
+            Self::Download {
+                response,
+                pending,
+                position,
+            } => {
+                while *position == pending.len() {
+                    match response
+                        .chunk()
+                        .await
+                        .map_err(|e| MoveFailure::new(format!("Download interrupted: {e}")))?
+                    {
+                        Some(chunk) if !chunk.is_empty() => {
+                            *pending = chunk;
+                            *position = 0;
+                        }
+                        Some(_) => continue,
+                        None => return Ok(0),
+                    }
+                }
+                let n = buffer.len().min(pending.len() - *position);
+                buffer[..n].copy_from_slice(&pending[*position..*position + n]);
+                *position += n;
+                Ok(n)
+            }
+        }
+    }
+}
+
+/// Sends a bundle to `target` as a state-import upload and returns the upload's id.
 /// A piece that fails is tried again; the server takes a piece it already has as done.
 async fn send_bundle(
     target: &ApiClient,
-    path: &Path,
+    mut reader: BundleReader,
     size: u64,
     progress: &(dyn Fn(Progress) + Send + Sync),
 ) -> Result<String, MoveFailure> {
-    use tokio::io::AsyncReadExt as _;
-
     let started: Value = target
         .post_json(
             "/api/uploads",
@@ -667,52 +764,61 @@ async fn send_bundle(
         .as_u64()
         .map_or(MAX_CHUNK, |n| (n as usize).clamp(16 * 1024, MAX_CHUNK));
     let id_segment = ApiClient::path_segment(&id);
-    let local = |e: std::io::Error| MoveFailure::new(format!("{}: {e}", path.display()));
-
     let sent = async {
-        let mut file = tokio::fs::File::open(path).await.map_err(local)?;
-        let mut buffer = vec![0u8; chunk];
+        let mut buffer = vec![0; chunk];
+        let mut next = vec![0; chunk];
         let mut offset = 0u64;
         progress(Progress {
             step: Step::Sending,
             done: 0,
             total: size,
         });
+        let mut last_progress = Instant::now();
+        let mut filled = size.min(chunk as u64) as usize;
+        reader.fill(&mut buffer[..filled]).await?;
         while offset < size {
-            let mut filled = 0;
-            while filled < chunk {
-                let n = file.read(&mut buffer[filled..]).await.map_err(local)?;
-                if n == 0 {
-                    break;
-                }
-                filled += n;
-            }
-            if filled == 0 {
-                return Err(MoveFailure::new("The bundle on this computer ended early."));
-            }
+            // Read one piece ahead while the destination acknowledges the current one.
+            // PUTs stay sequential and retries use exactly the same signed payload.
+            let ahead = (size - offset - filled as u64).min(chunk as u64) as usize;
             let route = format!("/api/uploads/{id_segment}/files/0/{offset}");
-            let mut tries = 0;
-            loop {
-                match target.put_bytes(&route, buffer[..filled].to_vec()).await {
-                    Ok(_) => break,
-                    Err(error) => {
-                        tries += 1;
-                        let transient = error.retryable
-                            || error.status_code.is_none()
-                            || error.status_code.is_some_and(|code| code >= 500);
-                        if !transient || tries >= PIECE_TRIES {
-                            return Err(MoveFailure::from(error));
+            let upload = async {
+                let mut tries = 0;
+                loop {
+                    match target.put_bytes(&route, buffer[..filled].to_vec()).await {
+                        Ok(_) => break,
+                        Err(error) => {
+                            tries += 1;
+                            let transient = error.retryable
+                                || error.status_code.is_none()
+                                || error.status_code.is_some_and(|code| code >= 500);
+                            if !transient || tries >= PIECE_TRIES {
+                                return Err(MoveFailure::from(error));
+                            }
+                            tokio::time::sleep(Duration::from_secs(1 << tries.min(4))).await;
                         }
-                        tokio::time::sleep(Duration::from_secs(1 << tries.min(4))).await;
                     }
                 }
-            }
+                Ok::<_, MoveFailure>(())
+            };
+            let (sent, read) = tokio::join!(upload, reader.fill(&mut next[..ahead]));
+            sent?;
+            read?;
+            std::mem::swap(&mut buffer, &mut next);
             offset += filled as u64;
-            progress(Progress {
-                step: Step::Sending,
-                done: offset,
-                total: size,
-            });
+            filled = ahead;
+            if offset == size || last_progress.elapsed() >= Duration::from_millis(250) {
+                progress(Progress {
+                    step: Step::Sending,
+                    done: offset,
+                    total: size,
+                });
+                last_progress = Instant::now();
+            }
+        }
+        if reader.read(&mut [0u8; 1]).await? != 0 {
+            return Err(MoveFailure::new(
+                "The download was larger than expected. Try again.",
+            ));
         }
         Ok(())
     }
@@ -733,3 +839,132 @@ async fn send_bundle(
 #[cfg(test)]
 #[path = "state_transfer_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod relay_tests {
+    use super::*;
+    use axum::{
+        Router,
+        body::Bytes,
+        extract::State,
+        routing::{delete, post, put},
+    };
+    use std::sync::{Arc, Mutex};
+
+    #[derive(Clone, Default)]
+    struct Received(Arc<Mutex<Vec<String>>>, Arc<tokio::sync::Notify>);
+
+    async fn start(State(received): State<Received>) -> axum::Json<Value> {
+        received.0.lock().unwrap().push("start".into());
+        axum::Json(json!({"id": "test", "chunkBytes": 16384}))
+    }
+    async fn piece(State(received): State<Received>, body: Bytes) -> axum::Json<Value> {
+        received
+            .0
+            .lock()
+            .unwrap()
+            .push(format!("piece:{}", body.len()));
+        received.1.notify_one();
+        axum::Json(json!({}))
+    }
+    async fn remove(State(received): State<Received>) -> axum::Json<Value> {
+        received.0.lock().unwrap().push("delete".into());
+        axum::Json(json!({}))
+    }
+
+    async fn server(received: Received) -> (ApiClient, tokio::task::JoinHandle<()>) {
+        let app = Router::new()
+            .route("/api/uploads", post(start))
+            .route("/api/uploads/:id/files/0/:offset", put(piece))
+            .route("/api/uploads/:id", delete(remove))
+            .with_state(received);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let handle = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        (
+            ApiClient::new(format!("http://{address}"), &"00".repeat(32)).unwrap(),
+            handle,
+        )
+    }
+
+    #[tokio::test]
+    async fn sends_exact_pieces_and_deletes_length_mismatches() {
+        let received = Received::default();
+        let (target, handle) = server(received.clone()).await;
+        for (content, declared, succeeds) in
+            [(20000, 20000, true), (100, 101, false), (101, 100, false)]
+        {
+            let mut file = tempfile::tempfile().unwrap();
+            use std::io::Write as _;
+            file.write_all(&vec![7; content]).unwrap();
+            use std::io::Seek as _;
+            file.rewind().unwrap();
+            let result = send_bundle(
+                &target,
+                BundleReader::File(tokio::fs::File::from_std(file)),
+                declared,
+                &|_| {},
+            )
+            .await;
+            assert_eq!(result.is_ok(), succeeds);
+        }
+        assert_eq!(
+            *received.0.lock().unwrap(),
+            [
+                "start",
+                "piece:16384",
+                "piece:3616",
+                "start",
+                "delete",
+                "start",
+                "piece:100",
+                "delete"
+            ]
+        );
+        handle.abort();
+    }
+    #[tokio::test]
+    async fn uploads_first_piece_before_source_finishes() {
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+        let received = Received::default();
+        let (target, target_task) = server(received.clone()).await;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let notification = received.1.clone();
+        let source_task = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut request = [0; 4096];
+            assert!(socket.read(&mut request).await.unwrap() > 0);
+            socket
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 20000\r\n\r\n")
+                .await
+                .unwrap();
+            socket.write_all(&vec![3; 16384]).await.unwrap();
+            notification.notified().await;
+            socket.write_all(&vec![3; 3616]).await.unwrap();
+        });
+        let source = ApiClient::new(format!("http://{address}"), &"00".repeat(32)).unwrap();
+        let response = source
+            .download_response("/download", Duration::from_secs(5))
+            .await
+            .unwrap();
+        let reader = BundleReader::Download {
+            response,
+            pending: Default::default(),
+            position: 0,
+        };
+        tokio::time::timeout(
+            Duration::from_secs(5),
+            send_bundle(&target, reader, 20000, &|_| {}),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(
+            *received.0.lock().unwrap(),
+            ["start", "piece:16384", "piece:3616"]
+        );
+        source_task.await.unwrap();
+        target_task.abort();
+    }
+}

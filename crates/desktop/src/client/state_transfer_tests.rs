@@ -8,6 +8,7 @@ fn health(format: Option<u32>, schema: Option<i64>, version: &str) -> TransferHe
         version: Some(version.to_owned()),
         schema_version: schema,
         state_format: format,
+        state_fast_move: false,
     }
 }
 
@@ -183,5 +184,19 @@ fn modes_are_sent_as_the_server_reads_them() {
     assert_eq!(
         serde_json::to_value(linked).expect("json"),
         json!({ "a": "clone", "b": "copy", "c": "leave" })
+    );
+}
+
+#[test]
+fn old_servers_default_to_full_legacy_moves_and_only_common_paths_are_disclosed() {
+    let legacy: TransferHealth = serde_json::from_value(json!({"state_format":1})).unwrap();
+    assert!(!legacy.state_fast_move);
+    let shared = "A".repeat(43);
+    assert_eq!(
+        common_files(
+            vec![shared.clone(), "B".repeat(43)],
+            vec!["C".repeat(43), shared.clone()]
+        ),
+        vec![shared]
     );
 }
