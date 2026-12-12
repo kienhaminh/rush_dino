@@ -523,6 +523,39 @@ pub fn activity_runs<'a>(rows: &[(&'a ChannelActivity, String)]) -> Vec<Activity
     runs
 }
 
+/// Stacks the activity section shows before "Show earlier".
+pub const ACTIVITY_PREVIEW: usize = 6;
+
+/// What the activity section shows: each day's stacks under its label, newest first, and how
+/// many entries a cut leaves out.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ActivityView<'a> {
+    pub days: Vec<(String, Vec<ActivityRun<'a>>)>,
+    /// Entries (not stacks) left out; 0 when everything shows.
+    pub hidden: usize,
+}
+
+/// The days' stacks, cut after `limit` stacks when one is given, so a long history does not
+/// push the rest of the page down.
+pub fn activity_view<'a>(days: &[ActivityDay<'a>], limit: Option<usize>) -> ActivityView<'a> {
+    let mut left = limit.unwrap_or(usize::MAX);
+    let mut view = ActivityView {
+        days: Vec::new(),
+        hidden: 0,
+    };
+    for day in days {
+        let mut runs = activity_runs(&day.rows);
+        let shown = runs.len().min(left);
+        view.hidden += runs[shown..].iter().map(ActivityRun::count).sum::<usize>();
+        runs.truncate(shown);
+        left -= shown;
+        if !runs.is_empty() {
+            view.days.push((day.label.clone(), runs));
+        }
+    }
+    view
+}
+
 // ---- Started from this chat
 
 /// A board task started from the chat, or something from it that needs the operator

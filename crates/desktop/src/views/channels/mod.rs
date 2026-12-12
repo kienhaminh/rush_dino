@@ -67,11 +67,11 @@ use crate::views::chat::avatar::render_bot_avatar;
 use crate::views::inspector_box::{INSPECTOR_ROW_PAD_X, inspector_box, inspector_section};
 
 use self::model::{
-    ActivityRun, Channel, ChannelActivity, ChannelChange, ChannelMessage, ChannelPerson,
-    ChannelState, ChannelWork, ChipTone, EMPTY_BODY, EMPTY_TITLE, KindMark, NOTES_MAX_CHARS,
-    NOTES_PLACEHOLDER, Tone, WorkIcon, WorkLink, activity_days, activity_runs, held_groups,
-    held_messages, list_sections, notes_body, notes_count_shown, people_rows, selected_channel,
-    state_body, state_needs_confirmation, work_rows,
+    ACTIVITY_PREVIEW, ActivityRun, Channel, ChannelActivity, ChannelChange, ChannelMessage,
+    ChannelPerson, ChannelState, ChannelWork, ChipTone, EMPTY_BODY, EMPTY_TITLE, KindMark,
+    NOTES_MAX_CHARS, NOTES_PLACEHOLDER, Tone, WorkIcon, WorkLink, activity_days, activity_view,
+    held_groups, held_messages, list_sections, notes_body, notes_count_shown, people_rows,
+    selected_channel, state_body, state_needs_confirmation, work_rows,
 };
 
 /// The list refreshes every 5 s and the chosen chat's review every 4 s, as the page always has.
@@ -152,6 +152,8 @@ pub struct ChannelsView {
     action_error: Option<String>,
     /// Activity stacks the operator opened, by [`ActivityRun::key`]; reset with each chat.
     open_runs: HashSet<String>,
+    /// Whether the activity shows past its first stacks; reset with each chat.
+    all_activity: bool,
     /// Bumped by every list read and every change, so an older answer never redraws.
     list_generation: u64,
     /// Bumped by every review read and every channel switch.
@@ -222,6 +224,7 @@ impl ChannelsView {
             saving: false,
             action_error: None,
             open_runs: HashSet::new(),
+            all_activity: false,
             list_generation: 0,
             detail_generation: 0,
             list_focus: cx.focus_handle().tab_stop(true),
@@ -474,6 +477,7 @@ impl ChannelsView {
         self.picked = Some(id);
         self.action_error = None;
         self.open_runs.clear();
+        self.all_activity = false;
         self.detail = None;
         self.detail_scroll.set_offset(gpui::point(px(0.0), px(0.0)));
         self.reload_detail(cx);
@@ -1229,21 +1233,28 @@ impl ChannelsView {
         let agents = self.app_state.read(cx).agents.clone();
         let days = activity_days(items, &chrono::Local::now());
         // Each day is one stack under its label; rows in a row that say the same thing stack
-        // into one that opens to each one's time.
+        // into one that opens to each one's time. Only the newest stacks show until the
+        // operator asks for the rest, so a long history never pushes the page down.
+        let cut = activity_view(&days, Some(ACTIVITY_PREVIEW)).hidden;
+        let view = activity_view(&days, (!self.all_activity).then_some(ACTIVITY_PREVIEW));
+        let last = view.days.len().saturating_sub(1);
         let mut body = v_flex().w_full().gap_4();
-        for day in &days {
-            let rows: Vec<AnyElement> = activity_runs(&day.rows)
+        for (index, (label, runs)) in view.days.iter().enumerate() {
+            let mut rows: Vec<AnyElement> = runs
                 .iter()
                 .map(|run| {
                     let open = self.open_runs.contains(run.key());
                     activity_run(run, open, &agents, rush, cx)
                 })
                 .collect();
+            if index == last && cut > 0 {
+                rows.push(more_activity_row(view.hidden, rush, cx));
+            }
             body = body.child(
                 v_flex()
                     .w_full()
                     .gap_1p5()
-                    .child(line(day.label.clone(), TYPE_MICRO, rush.text_subtle).px(px(2.0)))
+                    .child(line(label.clone(), TYPE_MICRO, rush.text_subtle).px(px(2.0)))
                     .child(grouped_list(rows, rush)),
             );
         }
@@ -1366,14 +1377,16 @@ impl ChannelsView {
         let detail = self.detail.as_ref().filter(|d| d.channel_id == channel.id);
         match detail {
             None => sections.push(loading_line("Loading…", rush)),
+            // What the chat started (and what needs the operator) is short and actionable, so
+            // it comes before the bots' longer activity.
             Some(detail) if channel.state == ChannelState::Pending => {
                 sections.push(self.render_held(detail, rush, cx));
-                sections.extend(self.render_activity(detail, false, rush, cx));
                 sections.extend(self.render_work(detail, rush, cx));
+                sections.extend(self.render_activity(detail, false, rush, cx));
             }
             Some(detail) => {
-                sections.extend(self.render_activity(detail, true, rush, cx));
                 sections.extend(self.render_work(detail, rush, cx));
+                sections.extend(self.render_activity(detail, true, rush, cx));
             }
         }
         if stacked {
@@ -1670,6 +1683,40 @@ fn stack_count(count: usize, open: bool, rush: &RushTheme) -> AnyElement {
             .size(px(12.0))
             .text_color(rush.icon),
         )
+        .into_any_element()
+}
+
+/// The last row of the activity: "Show N earlier" while older stacks are cut, else "Show less".
+fn more_activity_row(
+    hidden: usize,
+    rush: &RushTheme,
+    cx: &mut Context<ChannelsView>,
+) -> AnyElement {
+    let (label, icon) = if hidden > 0 {
+        (format!("Show {hidden} earlier"), IconName::ChevronDown)
+    } else {
+        ("Show less".to_owned(), IconName::ChevronUp)
+    };
+    h_flex()
+        .id("channel-activity-more")
+        .w_full()
+        .h(px(36.0))
+        .pl(px(STACK_PAD_X + ACTIVITY_AVATAR + 10.0))
+        .pr(px(STACK_PAD_X))
+        .gap_1()
+        .items_center()
+        .cursor_pointer()
+        .hover(|s| s.bg(rush.fill))
+        .active(|s| s.bg(rush.selection))
+        .text_size(TYPE_SECONDARY)
+        .line_height(px(18.0))
+        .text_color(rush.text_muted)
+        .child(label)
+        .child(Icon::new(icon).size(px(12.0)).text_color(rush.icon))
+        .on_click(cx.listener(|this, _, _, cx| {
+            this.all_activity = !this.all_activity;
+            cx.notify();
+        }))
         .into_any_element()
 }
 

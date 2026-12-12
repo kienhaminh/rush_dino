@@ -673,3 +673,71 @@ fn the_notes_count_shows_only_near_the_limit() {
     assert!(notes_count_shown(NOTES_MAX_CHARS * 9 / 10));
     assert!(notes_count_shown(NOTES_MAX_CHARS + 1));
 }
+
+// Failure cases: a long history pushes the page down because nothing is cut, the cut splits a
+// stack or drops a day's label, or "Show earlier" counts stacks instead of entries.
+#[test]
+fn a_long_activity_shows_its_newest_stacks_and_counts_the_rest() {
+    use super::model::activity_view;
+    let at = |id: String, text: &str, at: &str| {
+        activity(
+            json!({ "id": id, "kind": "reply", "botId": "main", "botName": "Dino",
+            "text": text, "failed": false, "at": at }),
+        )
+    };
+    let mut items = Vec::new();
+    // Today: 5 replies (one stack), a post, a question.
+    for n in 0..5 {
+        items.push(at(
+            format!("r{n}"),
+            "replied in the chat",
+            "2026-12-04T18:40:00Z",
+        ));
+    }
+    items.push(at(
+        "p".into(),
+        "posted a message in the chat",
+        "2026-12-04T18:00:00Z",
+    ));
+    items.push(at(
+        "q".into(),
+        "asked Builder a question",
+        "2026-12-04T17:00:00Z",
+    ));
+    // 30 Nov: alternating posts and replies, so none of them stack.
+    for n in 0..4 {
+        let text = if n % 2 == 0 {
+            "posted a message in the chat"
+        } else {
+            "replied in the chat"
+        };
+        items.push(at(format!("o{n}"), text, "2026-11-30T09:00:00Z"));
+    }
+    let now = Utc.with_ymd_and_hms(2026, 12, 4, 20, 0, 0).unwrap();
+    let days = activity_days(&items, &now);
+
+    let cut = activity_view(&days, Some(4));
+    let shape: Vec<(&str, Vec<usize>)> = cut
+        .days
+        .iter()
+        .map(|(label, runs)| (label.as_str(), runs.iter().map(|r| r.count()).collect()))
+        .collect();
+    assert_eq!(shape, [("Today", vec![5, 1, 1]), ("30 Nov", vec![1])]);
+    assert_eq!(
+        cut.hidden, 3,
+        "the three older entries wait behind Show earlier"
+    );
+
+    let all = activity_view(&days, None);
+    assert_eq!(all.days.len(), 2);
+    assert_eq!(all.days[1].1.len(), 4);
+    assert_eq!(all.hidden, 0);
+
+    let short = activity_view(&days, Some(3));
+    assert_eq!(
+        short.days.len(),
+        1,
+        "a day with nothing left to show has no label"
+    );
+    assert_eq!(short.hidden, 4);
+}
