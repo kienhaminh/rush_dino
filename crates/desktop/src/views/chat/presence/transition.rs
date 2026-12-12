@@ -8,15 +8,16 @@ use gpui::{
     Window, div, px,
 };
 
-use super::{BotPresence, Motion, dot_opacity, gaze, rest_pose, smoothstep};
+use super::{BotPresence, Motion, acting, choreography, gaze, pacing, rest_pose, smoothstep};
 use crate::assets::{CIRCLE_QUESTION_FILL, TRIANGLE_ALERT_FILL};
 use crate::models::AgentSummary;
-use crate::theme::{ActiveRushTheme as _, RADIUS_PILL, hex};
+use crate::theme::ActiveRushTheme as _;
 use crate::views::chat::avatar::{
-    AvatarPose, ResolvedBotAvatar, animated_body, animated_eyes, hash_seed, resolve_shown_avatar,
+    AvatarPose, ResolvedBotAvatar, animated_avatar, hash_seed, resolve_shown_avatar,
 };
 
 const FADE: Duration = Duration::from_millis(150);
+const EYE_SETTLE: Duration = Duration::from_millis(110);
 const LEAN_SETTLE: Duration = Duration::from_millis(260);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -24,6 +25,7 @@ struct Look {
     presence: BotPresence,
     motion: Motion,
     faces_operator: bool,
+    species: crate::views::chat::avatar::BotAvatarShape,
 }
 
 #[derive(Clone, Copy)]
@@ -38,30 +40,96 @@ impl Layer {
         self.from_weight * (1.0 - progress) + if self.look == target { progress } else { 0.0 }
     }
 
+    fn eye_seed(self, seed: u32) -> u32 {
+        seed ^ (self.look.species as u32).wrapping_mul(0x9e37_79b9)
+    }
+
     fn gaze(self, now: Instant, seed: u32, reduced: bool) -> Option<gaze::Gaze> {
-        (!reduced && self.look.motion != Motion::Dots).then(|| {
+        (!reduced).then(|| {
             gaze::sample(
                 self.look.presence,
                 self.look.motion,
                 now - self.started,
-                seed,
+                self.eye_seed(seed),
             )
         })
     }
 
+    fn work_prop(
+        self,
+        props: &mut rushdino_dino::Props,
+        weight: f32,
+        now: Instant,
+        seed: u32,
+        reduced: bool,
+    ) {
+        let motion = self.look.motion;
+        let phase = || {
+            if reduced {
+                0.39
+            } else {
+                gaze::work_phase(motion, now - self.started, self.eye_seed(seed))
+            }
+        };
+        match motion {
+            Motion::Glance => props.book(weight, phase()),
+            Motion::Writing => props.pencil(weight, phase()),
+            _ => {}
+        }
+    }
+
+    fn action(self, now: Instant, seed: u32, reduced: bool) -> Option<choreography::Action> {
+        choreography::sample(
+            self.look.species,
+            self.look.motion,
+            now - self.started,
+            seed,
+            reduced,
+        )
+    }
+
     fn placement(self, now: Instant, rest: AvatarPose, seed: u32, reduced: bool) -> Placement {
+        if let Some(mut action) = self.action(now, seed, reduced) {
+            let pose = &mut action.pose;
+            if let Some(eyes) = self.gaze(now, seed, reduced) {
+                pose.eye_dx_tenths = (pose.eye_dx_tenths + 0.22 * eyes.x).clamp(-33., 33.);
+                pose.eye_dy_tenths += 0.16 * eyes.y;
+                pose.yaw += 0.13 * eyes.yaw;
+                pose.pitch += 0.12 * eyes.pitch;
+                pose.lid_closure =
+                    eyes.closure * (1. - smoothstep(((pose.wink - 0.34) / 0.66).clamp(0., 1.)));
+                pose.breath = eyes.breath;
+            }
+            return (action.pose, action.y);
+        }
         let phase = self.phase(now, reduced).0;
+        // Slide the facial features towards the middle on hover.
+        // Keep a small head tilt so the pose stays relaxed.
         let rest = if self.look.faces_operator {
-            AvatarPose::default()
+            AvatarPose {
+                yaw: -16.0,
+                pitch: -1.8,
+                eye_dx_tenths: -9.,
+                eye_dy_tenths: -2.,
+                tilt_tenths: 18.,
+                ..AvatarPose::default()
+            }
         } else {
             rest
         };
         let (mut pose, mut y) = self.look.motion.frame(phase, rest);
         if let Some(eyes) = self.gaze(now, seed, reduced) {
-            let focus = if self.look.faces_operator { 4.0 } else { 1.0 };
-            pose.eye_dx_tenths = (pose.eye_dx_tenths / 2.0 + eyes.x / focus).clamp(-33.0, 33.0);
-            pose.eye_dy_tenths = eyes.y / focus;
+            let focus = if self.look.faces_operator { 7.0 } else { 1.0 };
+            if !self.look.faces_operator {
+                pose.eye_dx_tenths *= 0.5;
+                pose.yaw *= 0.45;
+            }
+            pose.eye_dx_tenths = (pose.eye_dx_tenths + eyes.x / focus).clamp(-33.0, 33.0);
+            pose.eye_dy_tenths += eyes.y / focus;
             pose.lid_closure = eyes.closure;
+            pose.yaw += eyes.yaw / focus;
+            pose.pitch += eyes.pitch / focus;
+            pose.breath = eyes.breath;
             if let Some(lean) = eyes.lean {
                 pose.tilt_tenths = pose.tilt_tenths * 0.25 + lean.tilt_tenths / focus;
                 // Shift the centre with the tilt so the bot leans from its base.
@@ -69,37 +137,49 @@ impl Layer {
                 y += lean.drop_px / focus;
             }
         }
+        if reduced && matches!(self.look.motion, Motion::Glance | Motion::Writing) {
+            pose.eye_dy_tenths = 29.;
+            pose.pitch = 2.;
+        }
+        if !reduced {
+            acting::apply(
+                self.look.species,
+                self.look.motion,
+                now - self.started,
+                seed,
+                &mut pose,
+                &mut y,
+            );
+        }
         (pose, y)
     }
 
     fn phase(self, now: Instant, reduced: bool) -> (f32, bool) {
-        let Some((period, repeats)) = self.look.motion.cycle() else {
+        let Some(period) = self.look.motion.cycle() else {
             return (0.0, false);
         };
         if reduced {
-            return (if repeats { 0.0 } else { 1.0 }, false);
+            return (0.0, false);
         }
         let elapsed = now.duration_since(self.started);
-        if repeats {
-            let fraction =
-                (elapsed.as_nanos() % period.as_nanos()) as f32 / period.as_nanos() as f32;
-            (fraction, true)
-        } else {
-            (
-                (elapsed.as_secs_f32() / period.as_secs_f32()).min(1.0),
-                elapsed < period,
-            )
-        }
+        let fraction = (elapsed.as_nanos() % period.as_nanos()) as f32 / period.as_nanos() as f32;
+        (fraction, true)
     }
 }
 
 type Placement = (AvatarPose, f32);
 
+enum Departure {
+    Moving(Layer),
+    Interrupted(Placement),
+}
+
 struct Crossfade {
     target: Look,
     layers: Vec<Layer>,
     changed_at: Instant,
-    from_pose: Placement,
+    sampled_at: Instant,
+    departure: Departure,
     seed: u32,
     wake: Option<(Instant, gpui::Task<()>)>,
 }
@@ -114,20 +194,27 @@ impl Crossfade {
                 from_weight: 1.0,
             }],
             changed_at: now,
-            from_pose: (rest, 0.0),
+            sampled_at: now,
+            departure: Departure::Interrupted((rest, 0.0)),
             seed,
             wake: None,
         }
     }
 
     // The new expression is readable before the body finishes transferring
-    // its weight. Dots, badges and the celebration keep their own fade timing.
+    // its weight. Bubbles, badges and the celebration keep their own fade timing.
     fn pose_duration(&self) -> Duration {
-        if self
-            .layers
-            .iter()
-            .all(|l| matches!(l.look.motion, Motion::Rest | Motion::Sway))
-        {
+        if self.layers.iter().any(|l| {
+            matches!(
+                l.look.motion,
+                Motion::Rest
+                    | Motion::Glance
+                    | Motion::Writing
+                    | Motion::Sway
+                    | Motion::Celebrate
+                    | Motion::Ponder
+            )
+        }) {
             LEAN_SETTLE
         } else {
             FADE
@@ -154,27 +241,29 @@ impl Crossfade {
         if t == 1.0 {
             return (pose, y);
         }
-        let (from, start_y) = self.from_pose;
-        if target.look.motion == Motion::Dots || t == 0.0 {
+        // Carry the outgoing momentum through a normal hand-off. For a
+        // reversal use the exact mixed pose visible at the interruption.
+        let (from, start_y) = match self.departure {
+            Departure::Moving(layer) => layer.placement(now, rest, self.seed, reduced),
+            Departure::Interrupted(pose) => pose,
+        };
+        if t == 0.0 {
             return (from, start_y);
         }
-        // Choose the arc once at the hand-off. A moving target (especially a resumed
-        // spin) can pass 180° during the fade without making the head turn backwards.
-        let initial_tilt = target
-            .placement(self.changed_at, rest, self.seed, reduced)
-            .0
-            .tilt_tenths;
-        let shortest_arc = |a: f32, b: f32| (b - a + 1800.0).rem_euclid(3600.0) - 1800.0;
-        let arc = shortest_arc(from.tilt_tenths, initial_tilt)
-            + shortest_arc(initial_tilt, pose.tilt_tenths);
         let lerp = |a: f32, b: f32| a + (b - a) * t;
+        let gaze_t = self.progress(now, EYE_SETTLE);
+        let eyes = |a: f32, b: f32| a + (b - a) * gaze_t;
         (
             AvatarPose {
-                tilt_tenths: (from.tilt_tenths + arc * t).rem_euclid(3600.0),
+                tilt_tenths: lerp(from.tilt_tenths, pose.tilt_tenths),
                 body_dx_tenths: lerp(from.body_dx_tenths, pose.body_dx_tenths),
-                eye_dx_tenths: lerp(from.eye_dx_tenths, pose.eye_dx_tenths),
-                eye_dy_tenths: lerp(from.eye_dy_tenths, pose.eye_dy_tenths),
+                pitch: lerp(from.pitch, pose.pitch),
+                yaw: lerp(from.yaw, pose.yaw),
+                breath: lerp(from.breath, pose.breath),
+                eye_dx_tenths: eyes(from.eye_dx_tenths, pose.eye_dx_tenths),
+                eye_dy_tenths: eyes(from.eye_dy_tenths, pose.eye_dy_tenths),
                 lid_closure: lerp(from.lid_closure, pose.lid_closure),
+                wink: lerp(from.wink, pose.wink),
             },
             start_y + (y - start_y) * t,
         )
@@ -189,7 +278,17 @@ impl Crossfade {
         }
         let progress = self.progress(now, FADE);
         if self.target != target {
-            self.from_pose = self.placement(now, rest, false);
+            self.departure = if self.layers.len() == 1 {
+                Departure::Moving(self.layers[0])
+            } else {
+                Departure::Interrupted(self.placement(now, rest, false))
+            };
+            // Hover changes attention without restarting a breath or blink.
+            let started = self
+                .layers
+                .iter()
+                .find(|l| l.look.motion == target.motion && l.look.presence == target.presence)
+                .map_or(now, |l| l.started);
             for layer in &mut self.layers {
                 layer.from_weight = layer.weight(self.target, progress);
             }
@@ -197,7 +296,7 @@ impl Crossfade {
             if !self.layers.iter().any(|l| l.look == target) {
                 self.layers.push(Layer {
                     look: target,
-                    started: now,
+                    started,
                     from_weight: 0.0,
                 });
             }
@@ -227,94 +326,83 @@ impl RenderOnce for PresenceAvatar {
         let handle = window.use_keyed_state(self.bot_id, cx, |_, _| {
             Crossfade::new(self.target, now, rest, seed)
         });
-        handle.update(cx, |s, _| s.advance(self.target, now, rest, reduced));
+        let refresh = reduced
+            || self.target.faces_operator
+            || self.size > 64.
+            || pacing::due(window, cx, handle.entity_id());
+        handle.update(cx, |s, _| {
+            if refresh
+                || s.target != self.target
+                || s.wake.is_some()
+                || now.saturating_duration_since(s.sampled_at) >= Duration::from_millis(140)
+            {
+                s.advance(self.target, now, rest, reduced);
+                s.sampled_at = now;
+            }
+        });
         let state = handle.read(cx);
+        let now = state.sampled_at;
         let theme = cx.rush_theme();
         let progress = state.progress(now, FADE);
-        let (pose, y) = state.placement(now, rest, reduced);
-        // Layout origins snap to device pixels. Both masks stay in the same fixed
-        // box, with fractional motion applied after snapping during paint.
-        let offset = gpui::point(px(pose.body_dx_tenths * self.size / 640.0), px(y));
+        let placement = state.placement(now, rest, reduced);
+        let scale = window.scale_factor();
         let mut body = div().relative().size_full();
         let mut animating = state.layers.len() > 1;
 
-        let dots_weight: f32 = state
-            .layers
-            .iter()
-            .filter(|l| l.look.motion == Motion::Dots)
-            .map(|l| l.weight(state.target, progress))
-            .sum();
-        if dots_weight < 1.0 {
-            body = body.child(
-                animated_body(self.resolved, self.size, theme.is_dark, pose, offset)
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .opacity(1.0 - dots_weight),
-            );
-        }
-        let mut eye_weights = [0.0; super::BotAvatarExpression::ALL.len()];
+        let mut props = rushdino_dino::Props::default();
+        let mut face_weights = [0.0; super::BotAvatarExpression::ALL.len()];
         let mut hold = None;
         for layer in &state.layers {
             let weight = layer.weight(state.target, progress);
             if weight == 0.0 {
                 continue;
             }
-            let (phase, active) = layer.phase(now, reduced);
-            animating |= active;
-            if layer.look.motion == Motion::Dots {
-                let accent = hex(self.resolved.color.paint(theme.is_dark).fill);
-                body = body.child(
-                    gpui_component::h_flex()
-                        .absolute()
-                        .size_full()
-                        .items_center()
-                        .justify_center()
-                        .gap(px((self.size * 0.08).max(1.5)))
-                        .children((0..3).map(|i| {
-                            let side = self.size * if i == 1 { 0.3 } else { 0.2 };
-                            div()
-                                .size(px(side))
-                                .rounded(RADIUS_PILL)
-                                .bg(accent.opacity(weight * dot_opacity(phase, i)))
-                        })),
-                );
+            if let Some(action) = layer.action(now, state.seed, reduced) {
+                animating |= action.active;
+                if layer.look.motion == Motion::Ponder {
+                    props.thought(weight, action.phase);
+                }
+                action.add_face(&mut face_weights, weight);
             } else {
+                layer.work_prop(&mut props, weight, now, state.seed, reduced);
+                animating |= layer.phase(now, reduced).1;
                 let expression = layer
                     .look
                     .motion
                     .expression(layer.look.presence)
                     .unwrap_or(self.resolved.expression);
-                eye_weights[expression as usize] += weight;
-                if layer.look == state.target
-                    && let Some(eyes) = layer.gaze(now, state.seed, reduced)
-                {
-                    animating |= eyes.hold.is_zero();
-                    hold = Some(eyes.hold);
-                }
+                face_weights[expression as usize] += weight;
+            }
+            if layer.look == state.target
+                && let Some(eyes) = layer.gaze(now, state.seed, reduced)
+            {
+                animating |= eyes.hold.is_zero();
+                hold = Some(eyes.hold);
             }
         }
-        for expression in super::BotAvatarExpression::ALL {
-            let weight = eye_weights[expression as usize];
-            if weight > 0.0 {
-                let face = ResolvedBotAvatar {
-                    expression,
-                    ..self.resolved
-                };
-                body = body.child(
-                    animated_eyes(face, self.size, theme.is_dark, pose, offset)
-                        .absolute()
-                        .top_0()
-                        .left_0()
-                        .opacity(weight),
-                );
-            }
-        }
-        let side = (self.size * 0.34).clamp(14.0, 22.0);
+        // One opaque portrait stays in view while the bubble grows or recedes.
+        body = body.child(animated_avatar(
+            self.resolved,
+            self.size,
+            theme.is_dark,
+            placement,
+            rushdino_dino::ExpressionMix::new(face_weights),
+            props,
+            scale,
+        ));
+        let badge = (self.size * 0.29).clamp(14.0, 22.0);
+        let inset = px((self.size * 0.09 - badge * 0.5 - 3.).clamp(-5.5, 0.0));
+        // Pull the triangle's wide base off the horn on compact portraits.
+        // Keep its outer corner fixed so it stays clear of the adjacent label.
+        let alert = if self.size <= 84.0 {
+            (badge - 2.0).max(14.0)
+        } else {
+            badge
+        };
         for layer in &state.layers {
-            let (icon, color) = match layer.look.presence {
-                BotPresence::Waiting => (CIRCLE_QUESTION_FILL, theme.attention),
-                BotPresence::Blocked => (TRIANGLE_ALERT_FILL, theme.danger),
+            let (icon, color, side) = match layer.look.presence {
+                BotPresence::Waiting => (CIRCLE_QUESTION_FILL, theme.attention, badge),
+                BotPresence::Blocked => (TRIANGLE_ALERT_FILL, theme.danger, alert),
                 _ => continue,
             };
             let alpha = layer.weight(state.target, progress);
@@ -323,15 +411,15 @@ impl RenderOnce for PresenceAvatar {
                     gpui::svg()
                         .path(icon)
                         .absolute()
-                        .right(px(0.0))
-                        .top(px(0.0))
+                        .right(inset)
+                        .top(inset)
                         .size(px(side))
                         .text_color(color.opacity(alpha)),
                 );
             }
         }
         if animating {
-            window.request_animation_frame();
+            pacing::request(window, cx, handle.entity_id(), self.size);
             hold = None;
         }
         // A still pose can sleep until the next eye movement. Drop the timer on unmount.
@@ -362,11 +450,12 @@ pub fn render_presence_avatar(
     id_hint: &str,
     size: f32,
     presence: BotPresence,
-    active_tool: Option<&str>,
+    work: super::Work<'_>,
     hovered: bool,
 ) -> AnyElement {
-    let motion = Motion::of(presence, active_tool);
+    let motion = Motion::for_agent(presence, work, agent);
     let bot_id = agent.map_or(id_hint, |a| a.id.as_str());
+    let resolved = resolve_shown_avatar(agent, id_hint);
     div()
         .id(element_id.into())
         .relative()
@@ -374,12 +463,13 @@ pub fn render_presence_avatar(
         .flex_shrink_0()
         .child(PresenceAvatar {
             bot_id: SharedString::from(bot_id.to_owned()),
-            resolved: resolve_shown_avatar(agent, id_hint),
+            resolved,
             size,
             target: Look {
                 presence,
                 motion,
                 faces_operator: motion == Motion::Rest && hovered,
+                species: resolved.shape,
             },
         })
         .into_any_element()
@@ -394,6 +484,7 @@ mod tests {
             presence,
             motion: Motion::of(presence, tool),
             faces_operator: false,
+            species: crate::views::chat::avatar::BotAvatarShape::Rex,
         }
     }
 
@@ -402,6 +493,85 @@ mod tests {
             .iter()
             .map(|l| l.weight(s.target, s.progress(now, FADE)))
             .collect()
+    }
+
+    #[test]
+    fn reduced_motion_freezes_distinct_work_props_and_normal_motion_advances_them() {
+        let started = Instant::now();
+        let prop = |tool, ms, reduced| {
+            let layer = Layer {
+                look: look(BotPresence::Working, Some(tool)),
+                started,
+                from_weight: 1.,
+            };
+            let mut result = rushdino_dino::Props::default();
+            layer.work_prop(
+                &mut result,
+                1.,
+                started + Duration::from_millis(ms),
+                42,
+                reduced,
+            );
+            result
+        };
+        for tool in ["read", "write"] {
+            assert_ne!(prop(tool, 0, true), Default::default());
+            assert_eq!(prop(tool, 0, true), prop(tool, 900, true));
+            assert_ne!(prop(tool, 0, false), prop(tool, 900, false));
+        }
+        assert_ne!(prop("read", 0, true), prop("write", 0, true));
+        assert_eq!(prop("bash", 0, false), Default::default());
+    }
+
+    #[test]
+    fn resolved_species_change_full_placement_smoothly() {
+        use crate::views::chat::avatar::BotAvatarShape;
+        let start = Instant::now();
+        let rest = rest_pose("same-bot");
+        for presence in [
+            BotPresence::Idle,
+            BotPresence::Thinking,
+            BotPresence::Working,
+            BotPresence::Done,
+        ] {
+            let poses: Vec<_> = BotAvatarShape::ALL
+                .into_iter()
+                .map(|species| {
+                    let layer = Layer {
+                        look: Look {
+                            species,
+                            ..look(presence, None)
+                        },
+                        started: start,
+                        from_weight: 1.0,
+                    };
+                    let mut previous = layer.placement(start, rest, 71, false);
+                    for frame in 1..=100 {
+                        let current = layer.placement(
+                            start + Duration::from_millis(frame * 16),
+                            rest,
+                            71,
+                            false,
+                        );
+                        assert!(
+                            (current.0.tilt_tenths - previous.0.tilt_tenths).abs() < 12.0,
+                            "{species:?} {presence:?}"
+                        );
+                        assert!(
+                            (current.1 - previous.1).abs() < 0.7,
+                            "{species:?} {presence:?}"
+                        );
+                        previous = current;
+                    }
+                    layer.placement(start + Duration::from_millis(700), rest, 71, false)
+                })
+                .collect();
+            for i in 0..poses.len() {
+                for j in 0..i {
+                    assert_ne!(poses[i], poses[j], "{presence:?}");
+                }
+            }
+        }
     }
 
     #[test]
@@ -485,37 +655,75 @@ mod tests {
     }
 
     #[test]
-    fn returning_to_an_interrupted_spin_keeps_its_direction_across_half_a_turn() {
+    fn an_interrupted_landing_preserves_the_rendered_pose_on_both_handoffs() {
         let start = Instant::now();
         let rest = rest_pose("main");
         let done = look(BotPresence::Done, None);
         let working = look(BotPresence::Working, None);
         let mut fade = Crossfade::new(done, start, rest, 0);
-        fade.advance(working, start + Duration::from_millis(256), rest, false);
-        let resume = start + Duration::from_millis(346);
-        fade.advance(done, resume, rest, false);
-        let mut previous = fade.placement(resume, rest, false).0.tilt_tenths;
-        for frame in 1..=9 {
-            let now = resume + Duration::from_millis(frame * 16);
-            let angle = fade.placement(now, rest, false).0.tilt_tenths;
-            let step = (angle - previous + 1800.0).rem_euclid(3600.0) - 1800.0;
-            assert!(
-                (0.0..500.0).contains(&step),
-                "spin moved {step} tenths on frame {frame}"
-            );
-            previous = angle;
+        for (ms, next) in [(435, working), (522, done)] {
+            let now = start + Duration::from_millis(ms);
+            let before = fade.placement(now, rest, false);
+            fade.advance(next, now, rest, false);
+            assert_eq!(fade.placement(now, rest, false), before);
+            let after = fade.placement(now + Duration::from_millis(16), rest, false);
+            assert!((after.1 - before.1).abs() < 0.6);
+            assert!((after.0.tilt_tenths - before.0.tilt_tenths).abs() < 12.);
         }
     }
 
     #[test]
-    fn a_third_state_can_interrupt_dots_and_reduce_motion_finishes_immediately() {
+    fn hover_looks_toward_the_viewer_eyes_first_from_either_side() {
+        let start = Instant::now();
+        let idle = look(BotPresence::Idle, None);
+        let hover = Look {
+            faces_operator: true,
+            ..idle
+        };
+        for seed in [0, 1600, 3890, 4210, 5600, 9500] {
+            let rest = rest_pose("main");
+            let mut fade = Crossfade::new(idle, start, rest, seed);
+            let initial = fade.placement(start, rest, false).0;
+            fade.advance(hover, start, rest, false);
+            let early = start + EYE_SETTLE;
+            let mid = fade.placement(early, rest, false).0;
+            let goal = fade.layers[1].placement(early, rest, seed, false).0;
+            assert!((mid.eye_dx_tenths - goal.eye_dx_tenths).abs() < 0.001);
+            let settled = fade.placement(start + LEAN_SETTLE, rest, false).0;
+            assert!(initial.yaw > mid.yaw && mid.yaw > settled.yaw);
+            assert!((settled.yaw + 16.).abs() < 2.);
+        }
+    }
+
+    #[test]
+    fn hovering_does_not_restart_blinks_or_breaths() {
         let start = Instant::now();
         let rest = rest_pose("main");
         let idle = look(BotPresence::Idle, None);
-        let dots = look(BotPresence::Thinking, None);
+        let mut fade = Crossfade::new(idle, start, rest, 0);
+        let hover = Look {
+            faces_operator: true,
+            ..idle
+        };
+        fade.advance(hover, start + Duration::from_millis(3570), rest, false);
+        let blink = start + Duration::from_millis(3720);
+        let pose = fade.placement(blink, rest, false).0;
+        assert_eq!(pose.lid_closure, 100.);
+        assert_eq!(
+            pose.breath,
+            fade.layers[0].placement(blink, rest, 0, false).0.breath
+        );
+    }
+
+    #[test]
+    fn a_third_state_can_interrupt_a_thought_and_reduce_motion_finishes_immediately() {
+        let start = Instant::now();
+        let rest = rest_pose("main");
+        let idle = look(BotPresence::Idle, None);
+        let thought = look(BotPresence::Thinking, None);
         let search = look(BotPresence::Working, Some("web_search"));
         let mut fade = Crossfade::new(idle, start, rest, 0);
-        fade.advance(dots, start, rest, false);
+        fade.advance(thought, start, rest, false);
         let mid = start + Duration::from_millis(50);
         let mut expected = weights(&fade, mid);
         expected.push(0.0);

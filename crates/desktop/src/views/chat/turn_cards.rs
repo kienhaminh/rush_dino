@@ -335,7 +335,7 @@ pub fn render_active_run_bubble(
         bot_id,
         presence,
         run.current_step(),
-        run.active_tool.as_deref(),
+        super::presence::Work::new(run.active_tool.as_deref(), has_live_text),
         cx,
     )
 }
@@ -348,7 +348,7 @@ pub fn render_working_bubble(agent: Option<&AgentSummary>, bot_id: &str, cx: &Ap
         bot_id,
         BotPresence::Working,
         agent.and_then(|a| a.current_step.as_deref()),
-        None,
+        Default::default(),
         cx,
     )
 }

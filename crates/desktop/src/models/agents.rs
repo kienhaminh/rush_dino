@@ -23,6 +23,17 @@ pub enum AgentMood {
     Blocked,
 }
 
+/// Only the two concrete work activities with portrait props need to be
+/// distinguished here. Unknown values from newer servers stay neutral.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentActivity {
+    Reading,
+    Writing,
+    #[serde(other)]
+    Other,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentListResponse {
@@ -80,6 +91,8 @@ pub struct AgentSummary {
     pub mood: AgentMood,
     #[serde(default)]
     pub active_task: Option<String>,
+    #[serde(default)]
+    pub activity: Option<AgentActivity>,
     /// Title of the plan step the bot's running turn is on.
     #[serde(default)]
     pub current_step: Option<String>,
@@ -169,44 +182,40 @@ pub fn team_order<'a>(
     agents: &'a [AgentSummary],
     peers: &[&'a AgentSummary],
 ) -> Vec<(&'a AgentSummary, usize)> {
-    let ids: std::collections::HashSet<&str> = peers.iter().map(|a| a.id.as_str()).collect();
-    let mut out: Vec<(&AgentSummary, usize)> = Vec::new();
-    let mut seen = std::collections::HashSet::new();
-    fn visit<'a>(
-        agents: &'a [AgentSummary],
-        peers: &[&'a AgentSummary],
-        ids: &std::collections::HashSet<&str>,
-        parent: &str,
-        depth: usize,
-        seen: &mut std::collections::HashSet<String>,
-        out: &mut Vec<(&'a AgentSummary, usize)>,
-    ) {
-        let mut kids: Vec<&'a AgentSummary> = peers
-            .iter()
-            .copied()
-            .filter(|a| {
-                let m = manager_in(agents, a);
-                // A bot whose manager is filtered out of `peers` shows at the top level.
-                m == parent || (parent == "main" && !ids.contains(m))
-            })
-            .collect();
-        kids.sort_by(|a, b| {
-            a.name
-                .to_ascii_lowercase()
-                .cmp(&b.name.to_ascii_lowercase())
-                .then_with(|| a.id.cmp(&b.id))
-        });
-        for kid in kids {
-            if seen.insert(kid.id.clone()) {
-                out.push((kid, depth));
-                visit(agents, peers, ids, &kid.id, depth + 1, seen, out);
+    use std::collections::{HashMap, HashSet};
+    // The roster is redrawn during animation. Index reporting lines once per
+    // render so a deep team never scans the entire roster for each child.
+    let ids: HashSet<&str> = peers.iter().map(|a| a.id.as_str()).collect();
+    let mut reports: HashMap<&str, Vec<&AgentSummary>> = HashMap::new();
+    let available: HashSet<&str> = agents.iter().map(|a| a.id.as_str()).collect();
+    for &peer in peers {
+        let parent = peer
+            .reports_to
+            .as_deref()
+            .filter(|m| *m != peer.id && ids.contains(m) && available.contains(m))
+            .unwrap_or("main");
+        reports.entry(parent).or_default().push(peer);
+    }
+    for children in reports.values_mut() {
+        children.sort_by_cached_key(|a| (a.name.to_ascii_lowercase(), &a.id));
+    }
+    let mut seen = HashSet::with_capacity(peers.len());
+    let mut out = Vec::with_capacity(peers.len());
+    let mut pending = Vec::new();
+    if let Some(roots) = reports.remove("main") {
+        pending.extend(roots.into_iter().rev().map(|bot| (bot, 1)));
+    }
+    while let Some((bot, depth)) = pending.pop() {
+        if seen.insert(bot.id.as_str()) {
+            out.push((bot, depth));
+            if let Some(children) = reports.remove(bot.id.as_str()) {
+                pending.extend(children.into_iter().rev().map(|child| (child, depth + 1)));
             }
         }
     }
-    visit(agents, peers, &ids, "main", 1, &mut seen, &mut out);
     // Anything left (a reporting cycle) still shows, at the top level.
     for peer in peers {
-        if seen.insert(peer.id.clone()) {
+        if seen.insert(peer.id.as_str()) {
             out.push((peer, 1));
         }
     }

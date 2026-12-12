@@ -1364,27 +1364,30 @@ fn render_transcript_header(
                     this.toggle_inspector(cx);
                 }))
                 .child({
-                    let raw = if bot_id == "main" {
-                        BotPresence::of_run(
-                            active_run.filter(|r| r.is_active() || r.is_failed()),
-                            false,
+                    let app = view.app_state().read(cx);
+                    let (raw, work) = if bot_id == "main" {
+                        (
+                            BotPresence::of_main(app, agent),
+                            super::presence::Work::main(app),
                         )
                     } else {
-                        BotPresence::Idle
+                        (
+                            agent.map_or(BotPresence::Idle, |a| BotPresence::of_peer(a, false)),
+                            Default::default(),
+                        )
                     };
                     let (presence, wake) = settle_presence(&format!("header:{bot_id}"), raw);
-                    repaint_after(wake, cx);
-                    render_presence_avatar(
+                    let avatar = render_presence_avatar(
                         "chat-header-avatar",
                         agent,
                         bot_id,
                         36.0,
                         presence,
-                        active_run
-                            .and_then(|r| r.active_tool.as_deref())
-                            .filter(|_| bot_id == "main"),
+                        work,
                         false,
-                    )
+                    );
+                    repaint_after(wake, cx);
+                    avatar
                 })
                 .child({
                     let label = crate::theme::toolbar_title(div())
