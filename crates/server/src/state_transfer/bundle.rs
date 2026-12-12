@@ -4,6 +4,8 @@
 //! last-frame flag, a little-endian `u32` length and the sealed bytes. A frame's nonce is a
 //! random prefix, the frame's number and the flag, and the header is the associated data of
 //! every frame, so a changed header, a reordered or missing frame, or a cut file fails to open.
+//! Format 2 prefixes each encrypted plaintext frame with an encoding byte: 0 for raw bytes
+//! or 1 for a complete raw DEFLATE stream. Each stream expands to at most 64 KiB.
 //!
 //! Inside the encryption is a list of entries (a file with its mode and size, or a folder) under
 //! `/`-separated relative paths, then a trailer that counts them and hashes their bytes.
@@ -11,15 +13,17 @@
 use std::io::{self, Read, Write};
 
 use base64::Engine as _;
+use flate2::{Compress, Compression, Decompress, FlushCompress, FlushDecompress, Status};
 use ring::aead::{Aad, LessSafeKey, Nonce, UnboundKey, CHACHA20_POLY1305, NONCE_LEN};
+use ring::digest::{Context, SHA256};
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 
 use super::Manifest;
 
 pub(crate) const MAGIC: &[u8; 8] = b"RDSTATE\0";
 /// The bundle format this build writes and reads.
 pub const FORMAT: u32 = 1;
+pub(super) const COMPRESSED_FORMAT: u32 = 2;
 const CHUNK_BYTES: usize = 64 * 1024;
 const TAG_LEN: usize = 16;
 const PREFIX_LEN: usize = 7;
@@ -75,6 +79,12 @@ pub struct Header {
     pub nonce_prefix: String,
     pub chunk_bytes: u32,
     pub manifest: Manifest,
+}
+
+impl Header {
+    pub(super) fn enable_compression(&mut self) {
+        self.format = COMPRESSED_FORMAT;
+    }
 }
 
 #[derive(Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -158,6 +168,9 @@ pub fn derive(kdf: &Kdf, key: &BundleKey) -> io::Result<[u8; 32]> {
 
 /// The header's nonce prefix, after checking that this version reads its frames.
 fn nonce_prefix(header: &Header) -> io::Result<[u8; PREFIX_LEN]> {
+    if !matches!(header.format, FORMAT | COMPRESSED_FORMAT) {
+        return Err(invalid("the bundle uses an unsupported format"));
+    }
     if header.chunk_bytes as usize != CHUNK_BYTES {
         return Err(invalid(
             "the bundle uses a frame size this version does not read",
@@ -206,6 +219,18 @@ pub fn read_header<R: Read>(input: &mut R) -> io::Result<(Header, Vec<u8>)> {
     Ok((header, raw))
 }
 
+// High diversity in a small sample is a cheap hint to avoid spending CPU on media or ciphertext.
+fn likely_compressible(bytes: &[u8]) -> bool {
+    if bytes.len() < 1024 {
+        return true;
+    }
+    let mut seen = [false; 256];
+    for &byte in bytes.iter().take(4096) {
+        seen[byte as usize] = true;
+    }
+    seen.into_iter().filter(|present| *present).count() < 250
+}
+
 /// Encrypts what is written to it into frames after the header.
 pub struct SealingWriter<W: Write> {
     out: W,
@@ -214,6 +239,10 @@ pub struct SealingWriter<W: Write> {
     prefix: [u8; PREFIX_LEN],
     counter: u32,
     buf: Vec<u8>,
+    frame: Vec<u8>,
+    compression: bool,
+    sensitive: bool,
+    compressor: Compress,
 }
 
 impl<W: Write> SealingWriter<W> {
@@ -231,22 +260,70 @@ impl<W: Write> SealingWriter<W> {
             prefix,
             counter: 0,
             buf: Vec::with_capacity(CHUNK_BYTES),
+            frame: Vec::with_capacity(CHUNK_BYTES + 1 + TAG_LEN),
+            compression: header.format == COMPRESSED_FORMAT,
+            sensitive: false,
+            compressor: Compress::new(Compression::fast(), false),
         })
     }
 
+    /// Flush a frame before changing sensitivity so secrets never share a compression context.
+    pub(super) fn set_sensitive(&mut self, sensitive: bool) -> io::Result<()> {
+        if self.sensitive != sensitive {
+            if !self.buf.is_empty() {
+                self.seal(false)?;
+            }
+            self.sensitive = sensitive;
+        }
+        Ok(())
+    }
+
     fn seal(&mut self, last: bool) -> io::Result<()> {
-        let take = self.buf.len().min(CHUNK_BYTES);
-        let mut frame: Vec<u8> = self.buf.drain(..take).collect();
+        self.frame.clear();
+        if self.compression {
+            // The encoding marker is encrypted and authenticated along with the frame.
+            self.frame.resize(CHUNK_BYTES + 1, 0);
+            let compressed =
+                if !self.sensitive && !self.buf.is_empty() && likely_compressible(&self.buf) {
+                    self.compressor.reset();
+                    let status = self
+                        .compressor
+                        .compress(&self.buf, &mut self.frame[1..], FlushCompress::Finish)
+                        .map_err(|_| io::Error::other("cannot compress the bundle"))?;
+                    if status == Status::StreamEnd
+                        && self.compressor.total_in() as usize == self.buf.len()
+                        && (self.compressor.total_out() as usize) < self.buf.len()
+                    {
+                        Some(self.compressor.total_out() as usize)
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                };
+            if let Some(len) = compressed {
+                self.frame[0] = 1;
+                self.frame.truncate(len + 1);
+            } else {
+                self.frame.clear();
+                self.frame.push(0);
+                self.frame.extend_from_slice(&self.buf);
+            }
+        } else {
+            self.frame.extend_from_slice(&self.buf);
+        }
         self.key
             .seal_in_place_append_tag(
                 nonce(&self.prefix, self.counter, last),
                 Aad::from(&self.aad),
-                &mut frame,
+                &mut self.frame,
             )
             .map_err(|_| io::Error::other("cannot encrypt the bundle"))?;
         self.out.write_all(&[u8::from(last)])?;
-        self.out.write_all(&(frame.len() as u32).to_le_bytes())?;
-        self.out.write_all(&frame)?;
+        self.out
+            .write_all(&(self.frame.len() as u32).to_le_bytes())?;
+        self.out.write_all(&self.frame)?;
+        self.buf.clear();
         self.counter = self
             .counter
             .checked_add(1)
@@ -256,9 +333,6 @@ impl<W: Write> SealingWriter<W> {
 
     /// Seals the last frame and returns the output.
     pub fn finish(mut self) -> io::Result<W> {
-        while self.buf.len() > CHUNK_BYTES {
-            self.seal(false)?;
-        }
         self.seal(true)?;
         self.out.flush()?;
         Ok(self.out)
@@ -267,9 +341,14 @@ impl<W: Write> SealingWriter<W> {
 
 impl<W: Write> Write for SealingWriter<W> {
     fn write(&mut self, data: &[u8]) -> io::Result<usize> {
-        self.buf.extend_from_slice(data);
-        while self.buf.len() > CHUNK_BYTES {
-            self.seal(false)?;
+        let mut remaining = data;
+        while !remaining.is_empty() {
+            if self.buf.len() == CHUNK_BYTES {
+                self.seal(false)?;
+            }
+            let take = remaining.len().min(CHUNK_BYTES - self.buf.len());
+            self.buf.extend_from_slice(&remaining[..take]);
+            remaining = &remaining[take..];
         }
         Ok(data.len())
     }
@@ -290,6 +369,9 @@ pub struct OpeningReader<R: Read> {
     plain: Vec<u8>,
     pos: usize,
     done: bool,
+    compression: bool,
+    frame: Vec<u8>,
+    decoder: Decompress,
 }
 
 impl<R: Read> OpeningReader<R> {
@@ -309,6 +391,9 @@ impl<R: Read> OpeningReader<R> {
             plain: Vec::new(),
             pos: 0,
             done: false,
+            compression: header.format == COMPRESSED_FORMAT,
+            frame: Vec::with_capacity(CHUNK_BYTES + 1 + TAG_LEN),
+            decoder: Decompress::new(false),
         })
     }
 
@@ -323,19 +408,20 @@ impl<R: Read> OpeningReader<R> {
             _ => return Err(invalid("the bundle was changed or is damaged")),
         };
         let len = u32::from_le_bytes([head[1], head[2], head[3], head[4]]) as usize;
-        if !(TAG_LEN..=CHUNK_BYTES + TAG_LEN).contains(&len) {
+        let marker_len = usize::from(self.compression);
+        if !(TAG_LEN + marker_len..=CHUNK_BYTES + TAG_LEN + marker_len).contains(&len) {
             return Err(invalid("the bundle was changed or is damaged"));
         }
-        let mut frame = vec![0u8; len];
+        self.frame.resize(len, 0);
         self.input
-            .read_exact(&mut frame)
+            .read_exact(&mut self.frame)
             .map_err(|_| invalid("the bundle is cut short"))?;
         let opened = self
             .key
             .open_in_place(
                 nonce(&self.prefix, self.counter, last),
                 Aad::from(&self.aad),
-                &mut frame,
+                &mut self.frame,
             )
             .map_err(|_| {
                 invalid(if self.counter == 0 {
@@ -345,8 +431,33 @@ impl<R: Read> OpeningReader<R> {
                 })
             })?
             .len();
-        frame.truncate(opened);
-        self.plain = frame;
+        self.frame.truncate(opened);
+        self.plain.clear();
+        if self.compression {
+            match self.frame[0] {
+                0 => self.plain.extend_from_slice(&self.frame[1..]),
+                1 => {
+                    // One extra byte detects streams that expand beyond the frame limit.
+                    self.plain.resize(CHUNK_BYTES + 1, 0);
+                    self.decoder.reset(false);
+                    let status = self
+                        .decoder
+                        .decompress(&self.frame[1..], &mut self.plain, FlushDecompress::Finish)
+                        .map_err(|_| invalid("the bundle's compressed frame is malformed"))?;
+                    let written = self.decoder.total_out() as usize;
+                    if status != Status::StreamEnd
+                        || written > CHUNK_BYTES
+                        || self.decoder.total_in() as usize != self.frame.len() - 1
+                    {
+                        return Err(invalid("the bundle's compressed frame is malformed"));
+                    }
+                    self.plain.truncate(written);
+                }
+                _ => return Err(invalid("the bundle's frame encoding is unknown")),
+            }
+        } else {
+            self.plain.extend_from_slice(&self.frame);
+        }
         self.pos = 0;
         self.counter = self
             .counter
@@ -383,7 +494,8 @@ pub struct EntryWriter<W: Write> {
     out: W,
     entries: u64,
     bytes: u64,
-    hash: Sha256,
+    hash: Context,
+    scratch: Vec<u8>,
 }
 
 impl<W: Write> EntryWriter<W> {
@@ -392,7 +504,8 @@ impl<W: Write> EntryWriter<W> {
             out,
             entries: 0,
             bytes: 0,
-            hash: Sha256::new(),
+            hash: Context::new(&SHA256),
+            scratch: vec![0; CHUNK_BYTES],
         }
     }
 
@@ -401,7 +514,7 @@ impl<W: Write> EntryWriter<W> {
         self.out.write_all(&[tag])?;
         self.out.write_all(&(path.len() as u16).to_le_bytes())?;
         self.out.write_all(path.as_bytes())?;
-        self.hash.update([tag]);
+        self.hash.update(&[tag]);
         self.hash.update(path.as_bytes());
         self.entries += 1;
         Ok(())
@@ -424,7 +537,7 @@ impl<W: Write> EntryWriter<W> {
         self.out.write_all(&mode.to_le_bytes())?;
         self.out.write_all(&size.to_le_bytes())?;
         let mut left = size;
-        let mut buf = vec![0u8; 64 * 1024];
+        let buf = &mut self.scratch;
         while left > 0 {
             let want = buf.len().min(left as usize);
             let got = content.read(&mut buf[..want])?;
@@ -446,13 +559,19 @@ impl<W: Write> EntryWriter<W> {
         let trailer = Trailer {
             entries: self.entries,
             bytes: self.bytes,
-            sha256: hex::encode(self.hash.finalize()),
+            sha256: hex::encode(self.hash.finish().as_ref()),
         };
         let raw = serde_json::to_vec(&trailer).map_err(io::Error::other)?;
         self.out.write_all(&[ENTRY_END])?;
         self.out.write_all(&(raw.len() as u32).to_le_bytes())?;
         self.out.write_all(&raw)?;
         Ok(self.out)
+    }
+}
+
+impl<W: Write> EntryWriter<SealingWriter<W>> {
+    pub(super) fn set_sensitive(&mut self, sensitive: bool) -> io::Result<()> {
+        self.out.set_sensitive(sensitive)
     }
 }
 
@@ -468,7 +587,8 @@ pub struct EntryReader<R: Read> {
     input: R,
     entries: u64,
     bytes: u64,
-    hash: Sha256,
+    hash: Context,
+    scratch: Vec<u8>,
     pending: u64,
 }
 
@@ -478,7 +598,8 @@ impl<R: Read> EntryReader<R> {
             input,
             entries: 0,
             bytes: 0,
-            hash: Sha256::new(),
+            hash: Context::new(&SHA256),
+            scratch: vec![0; CHUNK_BYTES],
             pending: 0,
         }
     }
@@ -504,7 +625,7 @@ impl<R: Read> EntryReader<R> {
             let expected = Trailer {
                 entries: self.entries,
                 bytes: self.bytes,
-                sha256: hex::encode(std::mem::take(&mut self.hash).finalize()),
+                sha256: hex::encode(self.hash.clone().finish().as_ref()),
             };
             if trailer != expected {
                 return Err(invalid("the bundle's contents do not match its trailer"));
@@ -527,7 +648,7 @@ impl<R: Read> EntryReader<R> {
         let path =
             String::from_utf8(path).map_err(|_| invalid("a path in the bundle is not UTF-8"))?;
         check_path(&path)?;
-        self.hash.update(tag);
+        self.hash.update(&tag);
         self.hash.update(path.as_bytes());
         self.entries += 1;
         if tag[0] == ENTRY_DIR {
@@ -548,7 +669,7 @@ impl<R: Read> EntryReader<R> {
 
     /// Copies the current file's bytes to `out`.
     pub fn copy_file(&mut self, out: &mut dyn Write) -> io::Result<()> {
-        let mut buf = vec![0u8; 64 * 1024];
+        let buf = &mut self.scratch;
         while self.pending > 0 {
             let want = buf.len().min(self.pending as usize);
             self.input.read_exact(&mut buf[..want])?;

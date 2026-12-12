@@ -531,6 +531,9 @@ api_routes! {
     "/api/state" {
         GET routes::state::status => "Whether an import waits for a restart, and what the last one did",
     }
+    "/api/state/inventory" {
+        POST routes::state::inventory [body crate::routes::state::InventoryRequest] => "List temporary path fingerprints for a merge",
+    }
     "/api/state/exports" {
         POST routes::state::start_export [body crate::routes::state::ExportRequest] => "Start writing an encrypted bundle of this server's state",
     }

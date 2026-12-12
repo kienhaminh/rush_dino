@@ -562,8 +562,7 @@ async fn a_bundle_without_secrets_or_traces_leaves_them_out() {
         ExportOptions {
             secrets: false,
             traces: false,
-            hand_over: None,
-            linked: Default::default(),
+            ..Default::default()
         },
     )
     .await;
@@ -1103,4 +1102,97 @@ async fn context_backup_restores_exact_bytes_and_keeps_post_backup_withdrawals()
     .await
     .is_err());
     assert!(!is_pending(&dest.home));
+}
+
+async fn shared_paths(source: &Server, target: &Server) -> MergeHints {
+    use base64::Engine as _;
+    let salt = base64::engine::general_purpose::STANDARD.encode(random_key());
+    let (left, right) = tokio::try_join!(
+        inventory(source.home.clone(), salt.clone()),
+        inventory(target.home.clone(), salt.clone())
+    )
+    .unwrap();
+    let right: std::collections::HashSet<_> = right.into_iter().collect();
+    MergeHints {
+        salt,
+        matches: left.into_iter().filter(|id| right.contains(id)).collect(),
+    }
+}
+
+#[tokio::test]
+async fn merge_hints_require_live_regular_files_and_cannot_replace() {
+    let source = source().await;
+    let target = target().await;
+    let key = random_key();
+    let path = "space-files/s1/already-here.bin";
+    source.write(path, &"A".repeat(65536));
+    target.write(path, &"B".repeat(65536));
+    let hints = shared_paths(&source, &target).await;
+    assert!(!hints.matches.is_empty());
+    let bundle = export(
+        &source,
+        &key,
+        ExportOptions {
+            compress: true,
+            merge_hints: Some(hints),
+            ..Default::default()
+        },
+    )
+    .await;
+    assert!(inspect(&bundle).unwrap().file_bytes < 65536);
+    assert!(stage_import(
+        target.import(ImportMode::Replace),
+        &bundle,
+        BundleKey::Raw(key)
+    )
+    .await
+    .is_err());
+    stage_import(
+        target.import(ImportMode::Merge),
+        &bundle,
+        BundleKey::Raw(key),
+    )
+    .await
+    .unwrap();
+    std::fs::remove_file(target.home.join(path)).unwrap();
+    assert!(matches!(
+        apply_pending(&target.home, &target.database).await.unwrap(),
+        ApplyOutcome::Failed(_)
+    ));
+    assert_eq!(
+        count(
+            &target.pool().await,
+            "SELECT COUNT(*) FROM bots WHERE id='scout'"
+        )
+        .await,
+        0
+    );
+    assert!(stage_import(
+        target.import(ImportMode::Merge),
+        &bundle,
+        BundleKey::Raw(key)
+    )
+    .await
+    .is_err());
+    target.write(path, "updated");
+    stage_import(
+        target.import(ImportMode::Merge),
+        &bundle,
+        BundleKey::Raw(key),
+    )
+    .await
+    .unwrap();
+    assert!(matches!(
+        apply_pending(&target.home, &target.database).await.unwrap(),
+        ApplyOutcome::Imported { .. }
+    ));
+    assert_eq!(target.read(path).as_deref(), Some("updated"));
+    assert_eq!(
+        target.read("space-files/s1/a.txt").as_deref(),
+        Some("space file")
+    );
+    stage_undo(&target.home).unwrap();
+    apply_pending(&target.home, &target.database).await.unwrap();
+    assert_eq!(target.read(path).as_deref(), Some("updated"));
+    assert!(target.read("space-files/s1/a.txt").is_none());
 }

@@ -23,6 +23,9 @@ use super::{
 /// What an export leaves out, and whether the source hands its work over.
 #[derive(Debug, Clone)]
 pub struct ExportOptions {
+    /// Set only after both ends negotiate compressed frames.
+    pub compress: bool,
+    pub merge_hints: Option<super::MergeHints>,
     /// Carry API keys, bot tokens and connector sign-ins.
     pub secrets: bool,
     /// Carry traces and logs.
@@ -37,6 +40,8 @@ pub struct ExportOptions {
 impl Default for ExportOptions {
     fn default() -> Self {
         Self {
+            compress: false,
+            merge_hints: None,
             secrets: true,
             traces: true,
             hand_over: None,
@@ -73,6 +78,8 @@ pub(super) const HOME_PREFIX: &str = "home";
 #[derive(Debug, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Meta {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub kept_files: Vec<String>,
     pub source_homes: Vec<String>,
     pub skipped_links: u64,
     /// The linked Spaces, and whether each is cloned, copied or left out.
@@ -133,6 +140,12 @@ pub async fn export_bundle(
     let out = out.to_path_buf();
     let manifest = tokio::task::spawn_blocking(move || -> Result<Manifest> {
         let (mut files, skipped_links) = carried_files(&home)?;
+        // Only runtime-home paths follow the keep-existing policy. Linked Spaces have
+        // their own placement rules and always use the operator's selected mode.
+        let kept_files = match options.merge_hints {
+            Some(hints) if options.compress => hints.omit_existing(&mut files)?,
+            _ => Vec::new(),
+        };
         files.extend(linked_items);
         let mut source_homes = vec![home.to_string_lossy().into_owned()];
         if let Ok(real) = home.canonicalize() {
@@ -142,6 +155,7 @@ pub async fn export_bundle(
             }
         }
         let meta = serde_json::to_vec(&Meta {
+            kept_files,
             source_homes,
             skipped_links,
             linked,
@@ -161,12 +175,14 @@ pub async fn export_bundle(
             database_bytes,
             counts: prepared.counts,
         };
-        write_bundle(&out, &manifest, &key, |entries| {
+        write_bundle(&out, &manifest, &key, options.compress, |entries| {
             put_bytes(entries, META_PATH, 0o600, &meta)?;
             put_file(entries, DATABASE_PATH, 0o600, &snapshot)?;
             put_bytes(entries, CONFIG_PATH, 0o600, config.as_bytes())?;
             if let Some(credentials) = &credentials {
+                entries.set_sensitive(options.compress)?;
                 put_bytes(entries, CREDENTIALS_PATH, 0o600, credentials.as_bytes())?;
+                entries.set_sensitive(false)?;
             }
             for item in &files {
                 match &item.source {
@@ -204,6 +220,7 @@ fn write_bundle(
     out: &Path,
     manifest: &Manifest,
     key: &BundleKey,
+    compress: bool,
     fill: impl FnOnce(&mut EntryWriter<SealingWriter<io::BufWriter<std::fs::File>>>) -> io::Result<()>,
 ) -> Result<()> {
     if let Some(parent) = out.parent() {
@@ -223,7 +240,10 @@ fn write_bundle(
             options.mode(0o600);
         }
         let file = io::BufWriter::new(options.open(&partial)?);
-        let (header, secret) = bundle::new_header(manifest.clone(), key);
+        let (mut header, secret) = bundle::new_header(manifest.clone(), key);
+        if compress {
+            header.enable_compression();
+        }
         let mut entries = EntryWriter::new(SealingWriter::create(file, &header, &secret)?);
         fill(&mut entries)?;
         let mut file = entries.finish()?.finish()?;
@@ -260,8 +280,8 @@ fn put_file(
 
 /// One entry of a carried folder: a folder (`source` is `None`) or a file.
 pub(super) struct Item {
-    path: String,
-    source: Option<PathBuf>,
+    pub(super) path: String,
+    pub(super) source: Option<PathBuf>,
     mode: u32,
     pub size: u64,
 }
@@ -280,7 +300,7 @@ impl Item {
 
 /// Every folder and file under the carried folders of `home`, and how many symbolic links were
 /// left out (a link could point anywhere on this machine).
-fn carried_files(home: &Path) -> io::Result<(Vec<Item>, u64)> {
+pub(super) fn carried_files(home: &Path) -> io::Result<(Vec<Item>, u64)> {
     let mut items = Vec::new();
     let mut skipped = 0;
     for dir in classify::CARRIED_DIRS {
@@ -417,7 +437,14 @@ pub(super) async fn tables(conn: &mut SqliteConnection) -> Result<Vec<String>> {
 /// source keeps running), counts what is left and compacts it.
 async fn prepare_snapshot(path: &Path, options: &ExportOptions) -> Result<Prepared> {
     let mut conn = open_copy(path).await?;
-    let present = tables(&mut conn).await?;
+    // A failed export discards this copy, so durable commits only add I/O. Keep the
+    // rollback journal on disk to avoid holding a potentially large copy in memory.
+    // Never apply this setting to the live pool.
+    sqlx::query("PRAGMA synchronous = OFF")
+        .execute(&mut conn)
+        .await?;
+    let mut tx = conn.begin().await?;
+    let present = tables(&mut tx).await?;
     for table in &present {
         let drop_rows = match classify::class_of(table) {
             Some(TableClass::ServerIdentity | TableClass::RuntimeOnly) => true,
@@ -426,13 +453,13 @@ async fn prepare_snapshot(path: &Path, options: &ExportOptions) -> Result<Prepar
         };
         if drop_rows {
             sqlx::query(&format!("DELETE FROM \"{table}\""))
-                .execute(&mut conn)
+                .execute(&mut *tx)
                 .await?;
         }
     }
     if let Some(paused) = &options.hand_over {
         // The source stopped this work for the move; the target runs it.
-        hand_over::restore_in_copy(&mut conn, paused).await?;
+        hand_over::restore_in_copy(&mut tx, paused).await?;
     } else {
         // Two servers polling one Telegram bot take each other's updates, and a routine would
         // run twice: a copy starts with both off.
@@ -444,17 +471,17 @@ async fn prepare_snapshot(path: &Path, options: &ExportOptions) -> Result<Prepar
                 "UPDATE bot_telegram_connections SET enabled = 0, state = 'disconnected', \
                  pairing_code = NULL, pairing_expires_at = NULL",
             )
-            .execute(&mut conn)
+            .execute(&mut *tx)
             .await?;
         }
         if present.iter().any(|table| table == "agent_loops") {
             sqlx::query("UPDATE agent_loops SET enabled = 0")
-                .execute(&mut conn)
+                .execute(&mut *tx)
                 .await?;
         }
         if present.iter().any(|table| table == "heartbeat_settings") {
             sqlx::query("UPDATE heartbeat_settings SET enabled=0")
-                .execute(&mut conn)
+                .execute(&mut *tx)
                 .await?;
         }
     }
@@ -462,12 +489,15 @@ async fn prepare_snapshot(path: &Path, options: &ExportOptions) -> Result<Prepar
     for (label, table) in COUNTED {
         if present.iter().any(|name| name == table) {
             let count: i64 = sqlx::query_scalar(&format!("SELECT COUNT(*) FROM \"{table}\""))
-                .fetch_one(&mut conn)
+                .fetch_one(&mut *tx)
                 .await?;
             counts.insert((*label).to_owned(), count);
         }
     }
-    let schema_version = schema_version(&mut conn).await?;
+    let schema_version = schema_version(&mut tx).await?;
+    tx.commit().await?;
+    // Deletes and updates can leave their old content in free pages, so compact again
+    // before the database leaves the scratch directory.
     sqlx::query("VACUUM").execute(&mut conn).await?;
     sqlx::query("PRAGMA journal_mode = DELETE")
         .execute(&mut conn)

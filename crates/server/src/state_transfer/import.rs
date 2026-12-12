@@ -230,9 +230,14 @@ async fn stage_into(
     let merging = target.mode == ImportMode::Merge;
     let source = bundle_path.to_path_buf();
     let dest = incoming.to_path_buf();
-    let (manifest, meta) = tokio::task::spawn_blocking(move || unpack(&source, key, &dest))
-        .await
-        .map_err(|error| AppError::Agent(error.to_string()))??;
+    let check_home = home.to_path_buf();
+    let (manifest, meta) = tokio::task::spawn_blocking(move || {
+        let result = unpack(&source, key, &dest)?;
+        super::inventory::verify(&check_home, &result.1.kept_files, merging)?;
+        Ok::<_, AppError>(result)
+    })
+    .await
+    .map_err(|error| AppError::Agent(error.to_string()))??;
 
     // The settings must load on this server, merged with its own.
     let live = std::fs::read_to_string(home.join("config.toml")).unwrap_or_default();
@@ -389,9 +394,9 @@ async fn live_space_ids(database: &Path) -> Result<HashSet<String>> {
 fn unpack(bundle_path: &Path, key: BundleKey, dest: &Path) -> Result<(Manifest, Meta)> {
     let mut file = BufReader::new(std::fs::File::open(bundle_path)?);
     let (header, raw) = bundle::read_header(&mut file).map_err(invalid)?;
-    if header.format != FORMAT {
+    if !matches!(header.format, FORMAT | bundle::COMPRESSED_FORMAT) {
         return Err(AppError::Validation(format!(
-            "this bundle has format {}; this server reads format {FORMAT}",
+            "this bundle has format {}; this server reads formats 1 and 2",
             header.format
         )));
     }
@@ -925,12 +930,14 @@ async fn merge_state(
         std::fs::rename(&incoming_db, &merged_db)?;
         merge::DatabaseMerge::default()
     };
+    let meta: Meta = read_json(&source.join(META_PATH))?;
+    super::inventory::verify(home, &meta.kept_files, true)?;
     swap_database(db_path, &merged_db, backup, journal)?;
-
-    let files = {
+    let mut files = {
         let mut log = journal.moved_paths(&source.join(HOME_PREFIX), home, backup)?;
         merge_home::merge_files(&source.join(HOME_PREFIX), home, &mut log)?
     };
+    files.kept += meta.kept_files.len() as u64;
     write_json(
         &backup.join(FILES_KEPT),
         &FilesMarker {
