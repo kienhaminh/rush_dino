@@ -480,7 +480,7 @@ fn scenes() -> Vec<Scene> {
             None,
         ),
         // Spaces: the list of Spaces on the left; the open Space's files, and beside them who works
-        // there, Results, handoffs and this computer's folder.
+        // there, Results and this computer's folder.
         Scene {
             small: true,
             ..click_scene("spaces", setup_spaces_overview, |_, _| (245.0, 118.0))
@@ -559,7 +559,7 @@ fn scenes() -> Vec<Scene> {
             Some("r e s e a r c h"),
         ),
         scene("spaces_missing_folder", setup_spaces_missing_folder, true),
-        // The Library search lists the open Space's matching files, Results and handoffs.
+        // The Library search lists the open Space's matching files and Results.
         steps_scene(
             "spaces_library_search",
             setup_spaces,
@@ -2307,10 +2307,6 @@ fn setup_hybrid(state: &mut AppState, available: bool, relink: bool) {
     state.spaces.list[0].name = "Interview".into();
     state.spaces.results.clear();
     state.spaces.presence.clear();
-    state
-        .spaces
-        .handoffs
-        .insert("s1".into(), Load::Ready(vec![]));
     let mut tree:SpaceTree=serde_json::from_value(json!({"entries":[
         {"path":"Script.md","kind":"doc","size":4096},
         {"path":"@local","kind":"folder","deviceName":"Mac","needsRelink":relink},

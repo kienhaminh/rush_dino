@@ -200,7 +200,6 @@ impl AppState {
             self.spaces.action_error = None;
             self.spaces.action_notice = None;
             self.load_space_tree(id, cx);
-            self.load_space_handoffs(id, cx);
             // The Library marks Knowledge pages, their sharing and Dreaming's proposals.
             self.load_space_knowledge(id, cx);
             self.load_shared_knowledge(cx);
@@ -208,66 +207,6 @@ impl AppState {
             self.refresh_space_activity(cx);
             cx.notify();
         }
-    }
-
-    pub fn load_space_handoffs(&mut self, id: &str, cx: &mut Context<Self>) {
-        let Some(api) = self.api.clone() else { return };
-        let id = id.to_owned();
-        self.spaces.handoffs.insert(id.clone(), Load::Loading);
-        self.spawn_tokio(
-            cx,
-            {
-                let id = id.clone();
-                async move { api.space_handoffs(&id).await }
-            },
-            move |state, result, _| {
-                state.spaces.handoffs.insert(
-                    id,
-                    match result {
-                        Ok(items) => Load::Ready(items),
-                        Err(err) => Load::Failed(message(err)),
-                    },
-                );
-            },
-        );
-    }
-
-    pub fn open_handoff_history(&mut self, id: String, cx: &mut Context<Self>) {
-        let Some(api) = self.api.clone() else { return };
-        self.spawn_tokio(
-            cx,
-            async move { api.handoff_history(&id).await },
-            |state, result, cx| {
-                match result {
-                    Ok(value) => {
-                        let content = value
-                            .get("history")
-                            .and_then(|v| v.as_array())
-                            .map(|rows| {
-                                rows.iter()
-                                    .map(|row| {
-                                        format!(
-                                            "{} · {}\n{}",
-                                            row["author"].as_str().unwrap_or(""),
-                                            row["created_at"].as_str().unwrap_or(""),
-                                            row["content"].as_str().unwrap_or("")
-                                        )
-                                    })
-                                    .collect::<Vec<_>>()
-                                    .join("\n\n---\n\n")
-                            })
-                            .unwrap_or_default();
-                        crate::views::revision_view::open_text(
-                            "Handoff history".into(),
-                            content,
-                            cx,
-                        );
-                    }
-                    Err(err) => state.spaces.action_error = Some(message(err)),
-                }
-                cx.notify();
-            },
-        );
     }
 
     pub fn load_space_knowledge(&mut self, id: &str, cx: &mut Context<Self>) {

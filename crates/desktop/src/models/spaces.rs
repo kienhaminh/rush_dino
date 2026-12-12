@@ -493,14 +493,6 @@ pub struct KnowledgeEvidence {
     pub provenance: String,
 }
 
-#[derive(Debug, Clone, Deserialize)]
-pub struct HandoffSummary {
-    pub id: String,
-    pub recipient: String,
-    pub author: String,
-    pub content: String,
-}
-
 /// A bot working in the Space now: in a chat, or in one of its files.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -963,7 +955,6 @@ pub struct SpacesData {
     pub shared_knowledge: Load<Vec<KnowledgePage>>,
     pub releases: std::collections::HashMap<String, Load<ReleaseHistory>>,
     pub knowledge_promotions: Load<Vec<KnowledgePromotion>>,
-    pub handoffs: std::collections::HashMap<String, Load<Vec<HandoffSummary>>>,
     pub presence: std::collections::HashMap<String, Vec<SpacePresence>>,
     /// The last failed action on the Space screen (create, import, move, delete).
     pub action_error: Option<String>,

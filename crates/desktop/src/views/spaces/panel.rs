@@ -1,5 +1,5 @@
-//! The open Space's side panel: the bots working here now, what they delivered, their
-//! handoffs, and this computer's linked folder. Each section shows only when it has something
+//! The open Space's side panel: the bots working here now, what they delivered, and this
+//! computer's linked folder. Each section shows only when it has something
 //! to say. Below `PANEL_DOCK_MIN` the same sections stack under the files.
 
 use gpui_component::tooltip::Tooltip;
@@ -33,8 +33,6 @@ impl SpacesView {
                 .map(|body| inspector_section("Working now", body, rush)),
             self.render_results(space, &query, rush, cx)
                 .map(|body| inspector_section("Results", body, rush)),
-            self.render_handoffs(space, &query, rush, cx)
-                .map(|body| inspector_section("Handoffs", body, rush)),
             self.render_this_computer(space, rush, cx)
                 .map(|body| inspector_section("This computer", body, rush)),
         ]
@@ -344,72 +342,6 @@ impl SpacesView {
                 .into_any_element(),
             );
         }
-        Some(inspector_box(rows, rush).into_any_element())
-    }
-
-    /// Notes bots left each other in this Space. `None` while loading or when there are none.
-    pub(super) fn render_handoffs(
-        &self,
-        space: &FolderSpace,
-        query: &str,
-        rush: RushTheme,
-        cx: &Context<Self>,
-    ) -> Option<AnyElement> {
-        let state = self.app_state.read(cx);
-        let items: Vec<_> = match state.spaces.handoffs.get(&space.id)? {
-            Load::Ready(items) => items
-                .iter()
-                .filter(|item| {
-                    query.is_empty()
-                        || format!("{} {} {}", item.content, item.author, item.recipient)
-                            .to_lowercase()
-                            .contains(query)
-                })
-                .cloned()
-                .collect(),
-            Load::Failed(error) => return Some(note(error, rush.danger)),
-            _ => return None,
-        };
-        if items.is_empty() {
-            return None;
-        }
-        let last = items.len() - 1;
-        let rows = items.into_iter().enumerate().map(|(ix, item)| {
-            let id = item.id.clone();
-            box_row_corners(
-                v_flex()
-                    .id(SharedString::from(format!("handoff-{id}")))
-                    .w_full()
-                    .px(px(INSPECTOR_ROW_PAD_X))
-                    .py_2()
-                    .cursor_pointer()
-                    .hover(|row| row.bg(rush.fill))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.app_state
-                            .update(cx, |state, cx| state.open_handoff_history(id.clone(), cx))
-                    }))
-                    .child(
-                        div()
-                            .text_size(TYPE_SECONDARY)
-                            .line_height(px(18.0))
-                            .text_color(rush.text)
-                            .line_clamp(2)
-                            .text_ellipsis()
-                            .child(item.content),
-                    )
-                    .child(
-                        div()
-                            .truncate()
-                            .text_size(TYPE_MICRO)
-                            .line_height(px(16.0))
-                            .text_color(rush.text_subtle)
-                            .child(format!("{} to {}", item.author, item.recipient)),
-                    ),
-                ix == 0,
-                ix == last,
-            )
-            .into_any_element()
-        });
         Some(inspector_box(rows, rush).into_any_element())
     }
 

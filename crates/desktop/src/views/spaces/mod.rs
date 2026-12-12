@@ -865,7 +865,7 @@ impl SpacesView {
             .into_any_element()
     }
 
-    /// The Library search: matching files, Results and handoffs of the open Space.
+    /// The Library search: matching files and Results of the open Space.
     fn render_library_search(
         &self,
         space: &FolderSpace,
@@ -953,8 +953,7 @@ impl SpacesView {
             _ => Vec::new(),
         };
         let results = self.render_results(space, &query, rush, cx);
-        let handoffs = self.render_handoffs(space, &query, rush, cx);
-        let nothing = rows.is_empty() && results.is_none() && handoffs.is_none();
+        let nothing = rows.is_empty() && results.is_none();
         let section = |label: &'static str, body: AnyElement| {
             v_flex()
                 .gap(px(SECTION_GAP))
@@ -985,10 +984,7 @@ impl SpacesView {
                             crate::theme::grouped_list(rows, &rush).into_any_element(),
                         ))
                     })
-                    .when_some(results, |v, results| v.child(section("Results", results)))
-                    .when_some(handoffs, |v, handoffs| {
-                        v.child(section("Handoffs", handoffs))
-                    }),
+                    .when_some(results, |v, results| v.child(section("Results", results))),
             )
             .into_any_element()
     }
