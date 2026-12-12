@@ -92,6 +92,18 @@ pub(crate) fn should_reload_on_settings_observe(
         && (!was_on_settings || loaded_for_generation != Some(next_gen))
 }
 
+// A visit ends when Providers closes or the connection drops. Record it before
+// issuing requests so their AppState notifications cannot trigger a refresh loop.
+fn entered_providers(previous: &mut Option<u64>, state: &AppState) -> bool {
+    let current = (state.api.is_some()
+        && state.server_status.is_ready()
+        && state.active_section == NavSection::Settings
+        && state.active_settings_section == SettingsSectionKind::Providers)
+        .then_some(state.connection_generation);
+    let last = std::mem::replace(previous, current);
+    current.is_some() && last != current
+}
+
 pub struct SettingsView {
     pub(crate) app_state: Entity<AppState>,
 
@@ -154,6 +166,7 @@ pub struct SettingsView {
     snapshot_scroll_to_bottom: bool,
 
     was_on_settings: bool,
+    providers_visit: Option<u64>,
     last_connection_generation: u64,
     loaded_for_generation: Option<u64>,
     metrics: Entity<crate::views::metrics::MetricsPanel>,
@@ -222,6 +235,7 @@ impl SettingsView {
                 this.loaded_for_generation = Some(next_gen);
                 this.reload_all(cx);
             }
+            this.refresh_providers_on_entry(cx);
             if on_settings || next_gen != prev_gen {
                 cx.notify();
             }
@@ -268,6 +282,7 @@ impl SettingsView {
             #[cfg(feature = "visual-snapshot")]
             snapshot_scroll_to_bottom: false,
             was_on_settings: initial_on_settings,
+            providers_visit: None,
             last_connection_generation: initial_gen,
             loaded_for_generation: None,
             metrics,
@@ -278,6 +293,7 @@ impl SettingsView {
             view.loaded_for_generation = Some(initial_gen);
             view.reload_all(cx);
         }
+        view.refresh_providers_on_entry(cx);
         view.start_connectors_refresh(cx);
         view.start_devices_refresh(cx);
         view.check_desktop_updates(cx);
@@ -553,23 +569,20 @@ impl SettingsView {
         };
         let conn_gen = self.last_connection_generation;
         self.loading_data = true;
-        let remote = self.app_state.read(cx).server_is_remote();
-        self.cli_providers_loading = !remote;
         self.refresh_connectors(cx);
         if devices::devices_visible(self.app_state.read(cx)) {
             self.refresh_devices(cx);
         }
 
-        let fast_api = api.clone();
         self.spawn_api(
             cx,
             async move {
                 tokio::join!(
-                    fast_api.get_config(),
-                    fast_api.get_credentials(),
-                    fast_api.list_profiles(),
-                    fast_api.get_version_status(),
-                    fast_api.get_server_host(),
+                    api.get_config(),
+                    api.get_credentials(),
+                    api.list_profiles(),
+                    api.get_version_status(),
+                    api.get_server_host(),
                 )
             },
             move |view, (config_res, creds_res, profiles_res, update_res, host_res), _| {
@@ -596,33 +609,23 @@ impl SettingsView {
                 view.server_host = host_res.ok();
             },
         );
+    }
 
-        if remote {
-            return;
+    fn refresh_providers_on_entry(&mut self, cx: &mut Context<Self>) {
+        if entered_providers(&mut self.providers_visit, self.app_state.read(cx)) {
+            self.refresh_providers(cx);
         }
-        self.spawn_api(
-            cx,
-            async move { api.get_cli_providers().await },
-            move |view, cli_res, _| {
-                if view.last_connection_generation != conn_gen {
-                    return;
-                }
-                view.cli_providers_loading = false;
-                match cli_res {
-                    Ok(clis) => {
-                        view.cli_providers = Some(Ok(clis));
-                        view.cli_providers_feedback = None;
-                    }
-                    Err(err) => {
-                        if matches!(view.cli_providers, Some(Ok(_))) {
-                            view.cli_providers_feedback = Some((err.message, true));
-                        } else {
-                            view.cli_providers = Some(Err(err.message));
-                        }
-                    }
-                }
-            },
-        );
+    }
+
+    fn refresh_providers(&mut self, cx: &mut Context<Self>) {
+        if self.app_state.read(cx).server_is_remote() {
+            self.app_state.update(cx, |state, cx| {
+                state.refresh_health(cx);
+                state.refresh_usage(cx);
+            });
+        } else {
+            self.refresh_cli_providers_and_usage(cx);
+        }
     }
 
     pub(crate) fn refresh_cli_providers_and_usage(&mut self, cx: &mut Context<Self>) {
@@ -647,7 +650,10 @@ impl SettingsView {
                 view.cli_providers_loading = false;
                 match res {
                     Ok(clis) => view.cli_providers = Some(Ok(clis)),
-                    Err(err) => view.cli_providers_feedback = Some((err.message, true)),
+                    Err(err) if matches!(view.cli_providers, Some(Ok(_))) => {
+                        view.cli_providers_feedback = Some((err.message, true));
+                    }
+                    Err(err) => view.cli_providers = Some(Err(err.message)),
                 }
                 view.app_state.update(cx, |s, cx| s.refresh_usage(cx));
             },
@@ -1040,13 +1046,6 @@ impl Render for SettingsView {
                         }
                         this.app_state.update(cx, |s, cx| {
                             s.navigate_settings(kind, cx);
-                            match kind {
-                                SettingsSectionKind::General => {}
-                                SettingsSectionKind::Providers => s.refresh_usage(cx),
-                                SettingsSectionKind::Connectors
-                                | SettingsSectionKind::Metrics
-                                | SettingsSectionKind::Devices => {}
-                            }
                         });
                         cx.notify();
                     }))

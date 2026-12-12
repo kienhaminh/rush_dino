@@ -13,9 +13,9 @@ use super::providers::{
 };
 use super::should_reload_on_settings_observe;
 use super::usage::{
-    QuotaTone, format_credits_summary, format_remaining_percent, format_remaining_whole,
-    format_reset_relative, format_reset_timestamp, group_quota_windows, is_using_credits_active,
-    quota_bar_tone, quota_window_label, remaining_credit_label,
+    QuotaTone, awaiting_usage, format_credits_summary, format_remaining_percent,
+    format_remaining_whole, format_reset_relative, format_reset_timestamp, group_quota_windows,
+    is_using_credits_active, quota_bar_tone, quota_window_label, remaining_credit_label,
 };
 
 fn make_window(
@@ -48,6 +48,17 @@ fn make_subscription(
         error: None,
         windows,
         credits,
+    }
+}
+
+#[test]
+fn new_sign_in_waits_for_usage_without_masking_errors_or_disconnection() {
+    let mut sub = make_subscription("unavailable", vec![], None);
+    assert!(awaiting_usage(&sub));
+    sub.error = Some("Quota lookup failed".into());
+    assert!(!awaiting_usage(&sub));
+    for status in ["disconnected", "available", "stale"] {
+        assert!(!awaiting_usage(&make_subscription(status, vec![], None)));
     }
 }
 
@@ -409,6 +420,37 @@ fn reset_reads_as_time_today_weekday_this_week_and_date_beyond() {
         format_reset_relative(Some("soon"), now).unwrap(),
         "Resets soon"
     );
+}
+
+#[test]
+fn providers_refreshes_once_per_visit_and_on_server_switch() {
+    use super::entered_providers;
+    use crate::state::{AppState, NavSection, ServerStatus, SettingsSectionKind};
+    let mut visit = None;
+    let mut state = AppState::new_idle();
+    state.active_section = NavSection::Settings;
+    state.active_settings_section = SettingsSectionKind::Providers;
+    assert!(!entered_providers(&mut visit, &state));
+    state.api = Some(
+        crate::client::ApiClient::new("http://127.0.0.1:28847", "0011223344556677")
+            .unwrap()
+            .into(),
+    );
+    assert!(!entered_providers(&mut visit, &state));
+    state.server_status =
+        ServerStatus::Ready(serde_json::from_value(json!({"status": "ok"})).unwrap());
+    assert!(entered_providers(&mut visit, &state));
+    assert!(!entered_providers(&mut visit, &state));
+    state.connection_generation += 1;
+    assert!(entered_providers(&mut visit, &state));
+    state.active_settings_section = SettingsSectionKind::General;
+    assert!(!entered_providers(&mut visit, &state));
+    state.active_settings_section = SettingsSectionKind::Providers;
+    assert!(entered_providers(&mut visit, &state));
+    state.active_section = NavSection::Chat;
+    assert!(!entered_providers(&mut visit, &state));
+    state.active_section = NavSection::Settings;
+    assert!(entered_providers(&mut visit, &state));
 }
 
 #[test]

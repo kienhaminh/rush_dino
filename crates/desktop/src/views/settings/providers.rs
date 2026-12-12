@@ -128,14 +128,7 @@ pub fn render_providers_section(
     )
     .loading(view.cli_providers_loading)
     .disabled(view.cli_providers_loading || !server_ready)
-    .on_click(cx.listener(|this, _, _, cx| {
-        if this.app_state.read(cx).server_is_remote() {
-            this.app_state
-                .update(cx, |state, cx| state.refresh_usage(cx));
-        } else {
-            this.refresh_cli_providers_and_usage(cx);
-        }
-    }));
+    .on_click(cx.listener(|this, _, _, cx| this.refresh_providers(cx)));
     let mut root = v_flex().w_full().gap(GROUP_GAP).child(page_title_row(
         "Providers",
         [refresh_btn.into_any_element()],

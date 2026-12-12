@@ -342,7 +342,6 @@ pub fn render_general_section(
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.app_state.update(cx, |state, cx| {
                             state.navigate_settings(SettingsSectionKind::Providers, cx);
-                            state.refresh_usage(cx);
                         });
                     }))
                     .into_any_element()
