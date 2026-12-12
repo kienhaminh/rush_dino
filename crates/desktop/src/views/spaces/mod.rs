@@ -1201,7 +1201,11 @@ impl Render for SpacesView {
             .flex_shrink_0()
             .items_center()
             .gap_2()
-            .pl(header_inset)
+            .pl(if space.is_some() {
+                header_inset - px(folder_browser::TRAIL_PAD_X)
+            } else {
+                header_inset
+            })
             .pr(padding)
             .map(|row| match space.as_ref() {
                 Some(space) => {

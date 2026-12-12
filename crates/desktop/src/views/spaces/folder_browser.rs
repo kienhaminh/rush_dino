@@ -25,7 +25,7 @@ impl SpacesView {
         cx.notify();
     }
 
-    /// The header's trail: All spaces, the Space, then each folder down to the one shown.
+    /// The header's trail: Spaces, the Space, then each folder down to the one shown.
     pub(super) fn location(
         &self,
         space: &FolderSpace,
@@ -62,9 +62,10 @@ impl SpacesView {
         route.push(("", space.name.as_str()));
         route.reverse();
 
-        let mut trail = h_flex().min_w_0().flex_1().items_center().gap_1().child(
+        let mut trail = h_flex().min_w_0().flex_1().items_center().gap_0p5().child(
             ghost_button("spaces-back")
-                .label("All spaces")
+                .px(px(TRAIL_PAD_X))
+                .label("Spaces")
                 .on_click(cx.listener(|this, _, _, cx| this.show_overview(cx))),
         );
         for (index, &(path, name)) in route.iter().enumerate() {
@@ -81,7 +82,7 @@ impl SpacesView {
                 trail = trail.child(
                     crate::theme::toolbar_title(div())
                         .min_w_0()
-                        .px_1()
+                        .px(px(TRAIL_PAD_X))
                         .truncate()
                         .text_color(rush.text)
                         .child(name.to_owned()),
@@ -111,6 +112,7 @@ impl SpacesView {
                 let (id, path) = (space.id.clone(), path.to_owned());
                 trail = trail.child(
                     ghost_button(("spaces-ancestor", index))
+                        .px(px(TRAIL_PAD_X))
                         .max_w(px(136.0))
                         .min_w_0()
                         .child(div().min_w_0().truncate().child(name.to_owned()))
@@ -830,6 +832,9 @@ impl SpacesView {
     }
 }
 
+/// Side padding of the header trail's links. The header starts the trail this much early, so
+/// its first word lines up with other pages' titles.
+pub(super) const TRAIL_PAD_X: f32 = 6.0;
 /// Side inset of list rows, so icons, names and labels line up down the page.
 const ROW_PAD_X: f32 = 14.0;
 /// Trailing columns of a file row.

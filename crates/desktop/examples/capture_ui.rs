@@ -529,7 +529,7 @@ fn scenes() -> Vec<Scene> {
             "spaces_parent_folder",
             setup_spaces,
             Some(|_, _| (170.0, 108.0)),
-            &[|_, _| (342.0, 23.0)],
+            &[|_, _| (304.0, 23.0)],
             None,
         ),
         steps_scene(
@@ -569,7 +569,7 @@ fn scenes() -> Vec<Scene> {
         ),
         // "New" opens the menu of folder, canvas, song, doc and upload.
         click_scene("spaces_new_menu", setup_spaces, |w, _| (w - 417.0, 68.0)),
-        click_scene("spaces_all_folders", setup_spaces, |_, _| (232.0, 23.0)),
+        click_scene("spaces_all_folders", setup_spaces, |_, _| (214.0, 23.0)),
         steps_scene(
             "spaces_filtered",
             setup_spaces,
