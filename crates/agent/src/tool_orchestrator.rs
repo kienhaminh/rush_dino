@@ -138,7 +138,8 @@ async fn run_guarded(
         .get("action")
         .and_then(serde_json::Value::as_str);
     let publishes_or_delegates = match invocation.tool_name.as_str() {
-        "message_agent" | "channel_react" | "send_user" | "request_user_input" => true,
+        "message_agent" | "channel_react" | "channel_profile" | "send_user"
+        | "request_user_input" => true,
         "channel_send" => ["channel_id", "text", "caption", "media", "buttons"]
             .iter()
             .any(|key| {

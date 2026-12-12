@@ -36,6 +36,7 @@ const BAD_TOKEN: &str = "111222:REJECTED_SECRET_TOKEN_99999";
 #[derive(Default)]
 struct MockTelegramState {
     updates: Mutex<Vec<Value>>,
+    profile_photos: Mutex<Vec<(bool, Bytes)>>,
     sent_messages: Mutex<Vec<(i64, String)>>,
     second_updates: Mutex<Vec<Value>>,
     sent_accounts: Mutex<Vec<String>>,
@@ -243,6 +244,18 @@ async fn mock_answer_callback_query(
     (StatusCode::OK, Json(json!({"ok": true, "result": true})))
 }
 
+async fn mock_set_profile_photo(
+    AxumPath(bot): AxumPath<String>,
+    State(tg): State<Arc<MockTelegramState>>,
+    body: Bytes,
+) -> Json<Value> {
+    tg.profile_photos
+        .lock()
+        .unwrap()
+        .push((bot == format!("bot{VALID_TOKEN}"), body));
+    Json(json!({"ok": true, "result": true}))
+}
+
 async fn mock_set_message_reaction(
     AxumPath(bot_seg): AxumPath<String>,
     State(tg): State<Arc<MockTelegramState>>,
@@ -393,6 +406,7 @@ async fn start_env(
             "/:bot/answerCallbackQuery",
             post(mock_answer_callback_query),
         )
+        .route("/:bot/setMyProfilePhoto", post(mock_set_profile_photo))
         .route("/:bot/setMessageReaction", post(mock_set_message_reaction))
         .with_state(tg_state.clone());
     let tg_server = support::signed::OwnedServer::start(tg_app).await;
@@ -1057,6 +1071,7 @@ async fn a_group_waits_for_review_then_the_lead_bot_answers_it_with_its_own_acco
             );
         }
         for hidden in [
+            "channel_profile",
             "channel_roles",
             "write",
             "edit",
@@ -3592,4 +3607,41 @@ async fn group_member_cannot_run_workspace_command_but_paired_owner_can() {
             .count(),
         2
     );
+}
+
+#[tokio::test]
+async fn own_profile_avatar_updates_silently_from_workspace() {
+    const PROMPT: &str = "refresh your public identity";
+    let home = tempfile::tempdir().unwrap();
+    let (api, state, tg, _server, _llm, _tg_server) = start_env(home.path()).await;
+    pair_dm(&api, &tg, "main", 1, 777).await;
+    wait_for_telegram_cursor(&state, "main", 1).await;
+    tg.sent_messages.lock().unwrap().clear();
+    let work = rushdino_common::init::work_dir(home.path());
+    std::fs::create_dir_all(&work).unwrap();
+    image::RgbImage::new(16, 8)
+        .save(work.join("avatar.png"))
+        .unwrap();
+    *tg.tool_responder.lock().unwrap() = Some(Arc::new(|body| {
+        let last = body["messages"].as_array()?.last()?;
+        support::text_of(last).contains(PROMPT).then(|| {
+            json!({
+                "tool":"channel_profile","args":{"action":"set_avatar","path":"avatar.png"}
+            })
+        })
+    }));
+    desktop_turn(&api, &state, "main", PROMPT).await;
+    assert!(tools_offered(&tg, PROMPT)
+        .iter()
+        .flatten()
+        .any(|t| t == "channel_profile"));
+    let photos = tg.profile_photos.lock().unwrap();
+    assert_eq!(photos.len(), 1);
+    let (own, body) = &photos[0];
+    assert!(own);
+    let start = body.windows(3).position(|w| w == [255, 216, 255]).unwrap();
+    let photo = image::load_from_memory(&body[start..]).unwrap();
+    assert_eq!((photo.width(), photo.height()), (640, 640));
+    assert!(tg.sent_messages.lock().unwrap().is_empty());
+    assert!(tg.sent_photos.lock().unwrap().is_empty());
 }

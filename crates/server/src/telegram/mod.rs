@@ -8,6 +8,7 @@ mod output;
 pub(crate) use media_types::{TelegramMedia, TelegramMediaKind, TelegramMediaSource};
 mod pairing;
 mod polling;
+mod profile;
 mod reconcile;
 mod typing;
 
@@ -375,6 +376,14 @@ impl TelegramManager {
 
 #[async_trait]
 impl ChannelPlatform for TelegramManager {
+    async fn update_profile(
+        &self,
+        bot_id: &str,
+        change: crate::channels::ProfileChange,
+    ) -> Result<()> {
+        self.update_telegram_profile(bot_id, change).await
+    }
+
     fn id(&self) -> &'static str {
         "telegram"
     }
