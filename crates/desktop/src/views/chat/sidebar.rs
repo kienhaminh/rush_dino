@@ -1,10 +1,11 @@
 use gpui::{
     AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
     StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
-    relative,
+    relative, size,
 };
 use gpui_component::{
-    Disableable as _, Icon, IconName, h_flex, input::Input, scroll::ScrollableElement as _, v_flex,
+    Disableable as _, Icon, IconName, VirtualListScrollHandle, h_flex, input::Input,
+    scroll::ScrollableElement as _, v_flex, v_virtual_list,
 };
 
 use crate::models::{AgentSummary, ConversationSummary};
@@ -16,7 +17,7 @@ use crate::theme::{
 };
 use crate::views::chat::helpers::filter_conversations;
 use crate::views::chat::presence::{
-    BotPresence, main_has_pending_question, render_presence_avatar, repaint_after, settle_presence,
+    BotPresence, render_presence_avatar, repaint_after, settle_presence,
 };
 use crate::views::chat::view::ChatView;
 /// Sentence-case label for a conversation source key (`desktop` → `Desktop`).
@@ -32,6 +33,29 @@ fn conversation_source_label(source: &str) -> String {
 pub(super) const PEER_AVATAR_SIZE: f32 = 56.0;
 const MAIN_AVATAR_SIZE: f32 = PEER_AVATAR_SIZE * 1.5;
 
+// Bots and conversation hits share one scroll owner. The list creates
+// elements (and hence animation clocks) only for the visible range.
+enum RosterRow {
+    Peer {
+        id: String,
+        depth: usize,
+        presence: BotPresence,
+    },
+    Message(&'static str),
+    Heading,
+    Conversation(ConversationSummary),
+}
+
+impl RosterRow {
+    fn height(&self) -> f32 {
+        match self {
+            Self::Peer { .. } => PEER_AVATAR_SIZE + 10.,
+            Self::Message(_) => 46.,
+            Self::Heading | Self::Conversation(_) => 38.,
+        }
+    }
+}
+
 pub fn render_sidebar(
     view: &ChatView,
     window: &mut Window,
@@ -39,7 +63,7 @@ pub fn render_sidebar(
 ) -> AnyElement {
     let hover = window.use_keyed_state("roster-hovered-bot", cx, |_, _| None::<SharedString>);
     let hovered = hover.read(cx).clone();
-    let track_hover = |bot_id: SharedString| {
+    let track_hover = move |bot_id: SharedString| {
         let hover = hover.clone();
         move |inside: &bool, _: &mut Window, cx: &mut gpui::App| {
             let current = hover.read(cx).as_ref();
@@ -51,6 +75,8 @@ pub fn render_sidebar(
         }
     };
     let rush = *cx.rush_theme();
+    let scroll = window.use_keyed_state("roster-scroll", cx, |_, _| VirtualListScrollHandle::new());
+    let scroll = scroll.read(cx).clone();
     let app_state = view.app_state().read(cx);
     let active_bot_id = app_state
         .active_bot_id
@@ -81,47 +107,16 @@ pub fn render_sidebar(
         .collect();
     // With no search, bots show in team order: each manager followed by the bots that report
     // to it, indented one step per level. A search lists matches flat, by name.
-    let depth_of: std::collections::HashMap<String, usize> = if query_lower.is_empty() {
-        let ordered = crate::models::team_order(&app_state.agents, &peers);
-        peers = ordered.iter().map(|(a, _)| *a).collect();
-        ordered
-            .into_iter()
-            .map(|(a, d)| (a.id.clone(), d))
-            .collect()
+    let ordered = if query_lower.is_empty() {
+        crate::models::team_order(&app_state.agents, &peers)
     } else {
-        peers.sort_by(|a, b| {
-            a.name
-                .to_ascii_lowercase()
-                .cmp(&b.name.to_ascii_lowercase())
-                .then_with(|| a.id.cmp(&b.id))
-        });
-        Default::default()
+        peers.sort_by_cached_key(|a| (a.name.to_ascii_lowercase(), &a.id));
+        peers.into_iter().map(|agent| (agent, 1)).collect()
     };
 
     // Presence per bot: Main from its live run, peers from messages they are working on.
-    let main_raw = {
-        let state = app_state.conversation_state.as_ref();
-        if state.is_some_and(main_has_pending_question)
-            || main_agent.is_some_and(|a| a.pending_approval_count > 0)
-        {
-            BotPresence::Waiting
-        } else {
-            BotPresence::of_run(
-                state
-                    .and_then(|s| s.active_run.as_ref())
-                    .filter(|r| r.is_active() || r.is_failed()),
-                app_state
-                    .live_draft
-                    .as_ref()
-                    .is_some_and(|d| !d.text.is_empty()),
-            )
-        }
-    };
-    let main_tool: Option<String> = app_state
-        .conversation_state
-        .as_ref()
-        .and_then(|s| s.active_run.as_ref())
-        .and_then(|r| r.active_tool.clone());
+    let main_raw = BotPresence::of_main(app_state, main_agent);
+    let main_work = super::presence::Work::main(app_state);
     let working_peers: std::collections::HashSet<String> = app_state
         .team_activity
         .iter()
@@ -139,23 +134,181 @@ pub fn render_sidebar(
         shown
     };
     let main_presence = settle("main", main_raw);
-    let peer_presence: std::collections::HashMap<String, BotPresence> = peers
+    // Settle presence even for peers outside the viewport. Scrolling back to
+    // a finished bot must not start a new six-second completion interval.
+    let mut rows = Vec::with_capacity(ordered.len());
+    for (agent, depth) in ordered {
+        let raw = BotPresence::of_peer(agent, working_peers.contains(&agent.id));
+        rows.push(RosterRow::Peer {
+            id: agent.id.clone(),
+            depth,
+            presence: settle(&agent.id, raw),
+        });
+    }
+    if rows.is_empty() {
+        rows.push(RosterRow::Message(if waiting_for_roster {
+            "Waiting for the bot list…"
+        } else if query_lower.is_empty() {
+            "No peer bots yet"
+        } else {
+            "No matching bots"
+        }));
+    }
+    if view.search_open() && !query_lower.is_empty() {
+        let matches = filter_conversations(&app_state.conversations, &search_query);
+        if !matches.is_empty() {
+            rows.push(RosterRow::Heading);
+            rows.extend(matches.into_iter().cloned().map(RosterRow::Conversation));
+        }
+    }
+    let sizes = rows
         .iter()
-        .map(|a| {
-            let raw = BotPresence::of_peer(a, working_peers.contains(&a.id));
-            (a.id.clone(), settle(&a.id, raw))
-        })
+        .map(|row| size(px(0.), px(row.height())))
         .collect();
-    drop(settle);
+    let list_hovered = hovered.clone();
+    let peer_hover = track_hover.clone();
+    let selected_id = active_bot_id.clone();
+    let list = v_virtual_list(
+        cx.entity(),
+        "home-bots-scroll",
+        std::rc::Rc::new(sizes),
+        move |view, range, _, cx| {
+            let agents = &view.app_state().read(cx).agents;
+            range
+                .map(|ix| match &rows[ix] {
+                    RosterRow::Message(label) => div()
+                        .px_2()
+                        .py_3()
+                        .text_size(TYPE_SECONDARY)
+                        .text_color(rush.text_subtle)
+                        .child(*label)
+                        .into_any_element(),
+                    RosterRow::Heading => section_label("Conversations", &rush)
+                        .pt_3()
+                        .pb_1()
+                        .px_2()
+                        .into_any_element(),
+                    RosterRow::Peer {
+                        id,
+                        depth,
+                        presence,
+                    } => {
+                        let Some(agent) = agents.iter().find(|agent| agent.id == *id) else {
+                            return div().into_any_element();
+                        };
+                        let selected = id == &selected_id;
+                        let id = id.clone();
+                        let preview = if presence.needs_you() {
+                            presence.status_line(None)
+                        } else if !agent.description.trim().is_empty() {
+                            agent.description.trim().to_owned()
+                        } else {
+                            "Peer bot".to_owned()
+                        };
 
-    let conversations: Vec<ConversationSummary> = if view.search_open() && !query_lower.is_empty() {
-        filter_conversations(&app_state.conversations, &search_query)
-            .into_iter()
-            .cloned()
-            .collect()
-    } else {
-        Vec::new()
-    };
+                        let indent = depth.saturating_sub(1);
+                        let row_group = SharedString::from(format!("peer-bot-row-{id}"));
+                        let avatar_id = SharedString::from(format!("roster-avatar-{id}"));
+                        h_flex()
+                            .id(row_group)
+                            .on_hover(peer_hover(agent.id.clone().into()))
+                            .w_full()
+                            .items_center()
+                            .gap(px(8.0))
+                            .px_2()
+                            .h(px(PEER_AVATAR_SIZE + 8.))
+                            .when(indent > 0, |this| this.pl(px(8.0 + 18.0 * indent as f32)))
+                            .rounded(RADIUS_MD)
+                            .cursor_pointer()
+                            .bg(if selected {
+                                rush.selection
+                            } else {
+                                gpui::transparent_black()
+                            })
+                            .when(!selected, |this| this.hover(move |s| s.bg(rush.fill)))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.select_bot(id.clone(), cx);
+                            }))
+                            .child(render_presence_avatar(
+                                avatar_id,
+                                Some(agent),
+                                &agent.id,
+                                PEER_AVATAR_SIZE,
+                                *presence,
+                                Default::default(),
+                                list_hovered.as_deref() == Some(agent.id.as_str()),
+                            ))
+                            .child(
+                                v_flex()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .child(
+                                        div()
+                                            .truncate()
+                                            .text_size(TYPE_BODY)
+                                            .line_height(px(20.0))
+                                            .font_weight(gpui::FontWeight::MEDIUM)
+                                            .text_color(rush.text)
+                                            .child(agent.name.clone()),
+                                    )
+                                    .child(
+                                        div()
+                                            .truncate()
+                                            .text_size(TYPE_SECONDARY)
+                                            .line_height(px(18.0))
+                                            .text_color(rush.text_muted)
+                                            .child(preview),
+                                    ),
+                            )
+                            .into_any_element()
+                    }
+                    RosterRow::Conversation(conv) => {
+                        let conv_id = conv.id.clone();
+                        let selected = conv_id == active_conv_id;
+                        let title = conv.display_title();
+                        h_flex()
+                            .id(SharedString::from(format!("search-conv-{conv_id}")))
+                            .w_full()
+                            .items_center()
+                            .justify_between()
+                            .gap_2()
+                            .px_2()
+                            .py_2()
+                            .rounded(RADIUS_MD)
+                            .cursor_pointer()
+                            .bg(if selected {
+                                rush.selection
+                            } else {
+                                gpui::transparent_black()
+                            })
+                            .when(!selected, |this| this.hover(|s| s.bg(rush.fill)))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.select_bot("main".to_owned(), cx);
+                                this.select_conversation(conv_id.clone(), cx);
+                            }))
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_size(TYPE_SECONDARY)
+                                    .text_color(rush.text)
+                                    .child(title),
+                            )
+                            .child(
+                                div()
+                                    .flex_shrink_0()
+                                    .text_size(TYPE_MICRO)
+                                    .text_color(rush.text_subtle)
+                                    .child(conversation_source_label(&conv.source)),
+                            )
+                            .into_any_element()
+                    }
+                })
+                .collect()
+        },
+    )
+    .track_scroll(&scroll)
+    .size_full();
 
     // The window frame supplies the same background beneath the rail and the roster.
     let sidebar = v_flex()
@@ -247,7 +400,7 @@ pub fn render_sidebar(
                             "main",
                             MAIN_AVATAR_SIZE,
                             main_presence,
-                            main_tool.as_deref(),
+                            main_work,
                             hovered.as_deref() == Some("main"),
                         ))
                         .child(super::main_name::editable_name(
@@ -265,142 +418,15 @@ pub fn render_sidebar(
                 )
         })
         .child(
-            div().flex_1().min_h_0().w_full().child(
-                v_flex()
-                    .id("home-bots-scroll")
-                    .w_full()
-                    .px_2()
-                    .pt_1()
-                    .pb_3()
-                    .gap_0p5()
-                    .overflow_y_scrollbar()
-                    .when(peers.is_empty(), |this| {
-                        this.child(
-                            div()
-                                .px_2()
-                                .py_3()
-                                .text_size(TYPE_SECONDARY)
-                                .text_color(rush.text_subtle)
-                                .child(if waiting_for_roster {
-                                    "Waiting for the bot list…"
-                                } else if query_lower.is_empty() {
-                                    "No peer bots yet"
-                                } else {
-                                    "No matching bots"
-                                }),
-                        )
-                    })
-                    .children(peers.into_iter().map(|agent| {
-                        let id = agent.id.clone();
-                        let selected = id == active_bot_id;
-                        let presence = peer_presence.get(&id).copied().unwrap_or(BotPresence::Idle);
-                        let preview = if presence.needs_you() {
-                            presence.status_line(None)
-                        } else if !agent.description.trim().is_empty() {
-                            agent.description.trim().to_owned()
-                        } else {
-                            "Peer bot".to_owned()
-                        };
-
-                        let indent = depth_of.get(&id).copied().unwrap_or(1).saturating_sub(1);
-                        let row_group = SharedString::from(format!("peer-bot-row-{id}"));
-                        let avatar_id = SharedString::from(format!("roster-avatar-{id}"));
-                        h_flex()
-                            .id(row_group)
-                            .on_hover(track_hover(agent.id.clone().into()))
-                            .w_full()
-                            .items_center()
-                            .gap(px(8.0))
-                            .px_2()
-                            .py_1()
-                            .when(indent > 0, |this| this.pl(px(8.0 + 18.0 * indent as f32)))
-                            .rounded(RADIUS_MD)
-                            .cursor_pointer()
-                            .bg(if selected {
-                                rush.selection
-                            } else {
-                                gpui::transparent_black()
-                            })
-                            .when(!selected, |this| this.hover(move |s| s.bg(rush.fill)))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.select_bot(id.clone(), cx);
-                            }))
-                            .child(render_presence_avatar(
-                                avatar_id,
-                                Some(agent),
-                                &agent.id,
-                                PEER_AVATAR_SIZE,
-                                presence,
-                                None,
-                                hovered.as_deref() == Some(agent.id.as_str()),
-                            ))
-                            .child(
-                                v_flex()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .child(
-                                        div()
-                                            .truncate()
-                                            .text_size(TYPE_BODY)
-                                            .line_height(px(20.0))
-                                            .font_weight(gpui::FontWeight::MEDIUM)
-                                            .text_color(rush.text)
-                                            .child(agent.name.clone()),
-                                    )
-                                    .child(
-                                        div()
-                                            .truncate()
-                                            .text_size(TYPE_SECONDARY)
-                                            .line_height(px(18.0))
-                                            .text_color(rush.text_muted)
-                                            .child(preview),
-                                    ),
-                            )
-                    }))
-                    .when(!conversations.is_empty(), |this| {
-                        this.child(section_label("Conversations", &rush).pt_3().pb_1().px_2())
-                            .children(conversations.into_iter().map(|conv| {
-                                let conv_id = conv.id.clone();
-                                let selected = conv_id == active_conv_id;
-                                let title = conv.display_title();
-                                h_flex()
-                                    .id(SharedString::from(format!("search-conv-{conv_id}")))
-                                    .w_full()
-                                    .items_center()
-                                    .justify_between()
-                                    .gap_2()
-                                    .px_2()
-                                    .py_2()
-                                    .rounded(RADIUS_MD)
-                                    .cursor_pointer()
-                                    .bg(if selected {
-                                        rush.selection
-                                    } else {
-                                        gpui::transparent_black()
-                                    })
-                                    .when(!selected, |this| this.hover(|s| s.bg(rush.fill)))
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.select_bot("main".to_owned(), cx);
-                                        this.select_conversation(conv_id.clone(), cx);
-                                    }))
-                                    .child(
-                                        div()
-                                            .min_w_0()
-                                            .truncate()
-                                            .text_size(TYPE_SECONDARY)
-                                            .text_color(rush.text)
-                                            .child(title),
-                                    )
-                                    .child(
-                                        div()
-                                            .flex_shrink_0()
-                                            .text_size(TYPE_MICRO)
-                                            .text_color(rush.text_subtle)
-                                            .child(conversation_source_label(&conv.source)),
-                                    )
-                            }))
-                    }),
-            ),
+            div()
+                .relative()
+                .flex_1()
+                .min_h_0()
+                .w_full()
+                .px_2()
+                .pt_1()
+                .child(list)
+                .vertical_scrollbar(&scroll),
         )
         .into_any_element();
     repaint_after(wake, cx);

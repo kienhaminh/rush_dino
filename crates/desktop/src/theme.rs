@@ -161,17 +161,33 @@ pub struct BotAvatarColorSpec {
     pub id: &'static str,
     light: u32,
     dark: u32,
+    skin: u32,
 }
 
 impl BotAvatarColorSpec {
-    const fn new(id: &'static str, light: u32, dark: u32) -> Self {
-        Self { id, light, dark }
+    const fn new(id: &'static str, light: u32, dark: u32, skin: u32) -> Self {
+        Self {
+            id,
+            light,
+            dark,
+            skin,
+        }
+    }
+
+    /// The base material before studio lighting. Lift it slightly on dark surfaces.
+    pub fn skin(self, is_dark: bool) -> u32 {
+        if is_dark {
+            let lift = |channel: u32| channel + (255 - channel) / 10;
+            lift(self.skin >> 16) << 16 | lift(self.skin >> 8 & 255) << 8 | lift(self.skin & 255)
+        } else {
+            self.skin
+        }
     }
 
     pub fn paint(self, is_dark: bool) -> AvatarPaint {
         AvatarPaint {
             fill: if is_dark { self.dark } else { self.light },
-            eye: if is_dark { 0x000000 } else { 0xFFFFFF },
+            on_fill: if is_dark { 0x000000 } else { 0xFFFFFF },
         }
     }
 }
@@ -179,26 +195,30 @@ impl BotAvatarColorSpec {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AvatarPaint {
     pub fill: u32,
-    pub eye: u32,
+    pub on_fill: u32,
 }
 
 const LINEAR_PRIMARY: u32 = 0x5E6AD2;
 const LINEAR_SURFACE_3: u32 = 0x18191A;
 const LINEAR_INVERSE_SURFACE_1: u32 = 0xF5F6F6;
 
-pub const BOT_AVATAR_COLORS: [BotAvatarColorSpec; 12] = [
-    BotAvatarColorSpec::new("ink", 0x343642, 0x787988),
-    BotAvatarColorSpec::new("brown", 0x935F45, 0xCD9476),
-    BotAvatarColorSpec::new("red", 0xC14E55, 0xED7B80),
-    BotAvatarColorSpec::new("orange", 0xAF602E, 0xE99856),
-    BotAvatarColorSpec::new("amber", 0x957014, 0xE1BB55),
-    BotAvatarColorSpec::new("green", 0x3C8356, 0x76C28E),
-    BotAvatarColorSpec::new("turquoise", 0x228284, 0x59BAB9),
-    BotAvatarColorSpec::new("blue", LINEAR_PRIMARY, 0x5F6BD3),
-    BotAvatarColorSpec::new("purple", 0x8659B7, 0xB692D9),
-    BotAvatarColorSpec::new("pink", 0xB65385, 0xE68CB5),
-    BotAvatarColorSpec::new("grey", 0x697689, 0x9BABBD),
-    BotAvatarColorSpec::new("cream", 0x867356, 0xE0CFAA),
+pub const BOT_AVATAR_COLORS: [BotAvatarColorSpec; 16] = [
+    BotAvatarColorSpec::new("ink", 0x343642, 0x787988, 0x646884),
+    BotAvatarColorSpec::new("brown", 0x935F45, 0xCD9476, 0xC38661),
+    BotAvatarColorSpec::new("red", 0xC14E55, 0xED7B80, 0xF36162),
+    BotAvatarColorSpec::new("orange", 0xAF602E, 0xE99856, 0xFA9246),
+    BotAvatarColorSpec::new("amber", 0x957014, 0xE1BB55, 0xF9BB39),
+    BotAvatarColorSpec::new("green", 0x3C8356, 0x76C28E, 0x5DC18C),
+    BotAvatarColorSpec::new("turquoise", 0x228284, 0x59BAB9, 0x39BABD),
+    BotAvatarColorSpec::new("blue", LINEAR_PRIMARY, 0x5F6BD3, 0x6584FF),
+    BotAvatarColorSpec::new("purple", 0x8659B7, 0xB692D9, 0xAC7BE8),
+    BotAvatarColorSpec::new("pink", 0xB65385, 0xE68CB5, 0xED7FAF),
+    BotAvatarColorSpec::new("grey", 0x697689, 0x9BABBD, 0x889BB8),
+    BotAvatarColorSpec::new("cream", 0x867356, 0xE0CFAA, 0xE9C88F),
+    BotAvatarColorSpec::new("lime", 0x627B28, 0xB1CB63, 0xA6CC43),
+    BotAvatarColorSpec::new("sky", 0x2678A1, 0x69BCE8, 0x41B5F1),
+    BotAvatarColorSpec::new("plum", 0x954790, 0xDD83D3, 0xB64CA9),
+    BotAvatarColorSpec::new("coral", 0xB25341, 0xFF967D, 0xFF896E),
 ];
 
 /// RushDino semantic palette (`DESIGN.md`); this file is the only source of design tokens.

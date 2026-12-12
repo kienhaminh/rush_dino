@@ -3,8 +3,7 @@ use uuid::Uuid;
 
 use crate::{
     agent_manager::{
-        default_avatar_for_new_bot, shown_avatar_color, validate_avatar, AgentManager,
-        AgentTemplate, MAIN_BOT_ID,
+        default_avatar_for_roster, validate_avatar, AgentManager, AgentTemplate, MAIN_BOT_ID,
     },
     caller::Caller,
     runtime_context::ToolExecutionContext,
@@ -278,16 +277,13 @@ fn build_teammate_template(
         Some(spec) => Some(validate_avatar(spec)?),
         None if existing.is_none() && !is_main => {
             let others = manager.list();
-            let mut taken: Vec<&str> = others
+            let main = manager.get_main();
+            let roster: Vec<_> = others
                 .iter()
-                .filter(|t| t.name != name)
-                .map(|t| shown_avatar_color(&t.name, t.avatar.as_ref()))
+                .chain(std::iter::once(&main))
+                .map(|t| (t.name.as_str(), t.avatar.as_ref()))
                 .collect();
-            taken.push(shown_avatar_color(
-                MAIN_BOT_ID,
-                manager.get_main().avatar.as_ref(),
-            ));
-            Some(default_avatar_for_new_bot(&name, &taken))
+            Some(default_avatar_for_roster(&name, &roster))
         }
         None => existing.as_ref().and_then(|t| t.avatar.clone()),
     };
@@ -326,9 +322,20 @@ pub async fn persist_teammate_async(
     manager: &AgentManager,
     input: PersistTeammateInput,
 ) -> Result<AgentTemplate> {
+    let slug = normalize_agent_name(input.name.trim());
+    let auto_avatar = input.avatar.is_none()
+        && slug != MAIN_BOT_ID
+        && (slug.is_empty() || manager.get(&slug).is_none());
+    let create = input.create;
     let template = build_teammate_template(manager, input)?;
     let id = template.name.clone();
-    manager.save_bot(&template).await?;
+    if auto_avatar {
+        manager
+            .save_bot_with_default_avatar(&template, create)
+            .await?;
+    } else {
+        manager.save_bot(&template).await?;
+    }
     manager
         .get(&id)
         .ok_or_else(|| AppError::Agent(format!("failed to reload persisted bot {id}")))

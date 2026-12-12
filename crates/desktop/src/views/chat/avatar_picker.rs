@@ -13,14 +13,15 @@ use gpui_kit_assets::IconName as KitIcon;
 use serde_json::json;
 
 use super::avatar::{
-    BotAvatarShape, ResolvedBotAvatar, avatar_silhouette, render_avatar_preview, render_bot_avatar,
-    resolve_bot_avatar, resolve_shown_avatar,
+    BotAvatarShape, ResolvedBotAvatar, render_avatar_preview, resolve_bot_avatar,
+    resolve_shown_avatar,
 };
+use super::presence::{BotPresence, render_presence_avatar, repaint_after, settle_presence};
 use crate::models::AgentSummary;
 use crate::state::AppState;
 use crate::theme::{
     ActiveRushTheme as _, BOT_AVATAR_COLORS, RADIUS_MD, RADIUS_PILL, TYPE_MICRO, TYPE_SECONDARY,
-    floating_surface, ghost_button, hex,
+    floating_surface, ghost_button,
 };
 
 fn save_avatar(state: &Entity<AppState>, bot_id: &str, avatar: ResolvedBotAvatar, cx: &mut App) {
@@ -34,13 +35,33 @@ pub(super) fn avatar_picker(
     agent: Option<&AgentSummary>,
     bot_id: &str,
     size: f32,
-    cx: &App,
+    cx: &mut gpui::Context<super::ChatView>,
 ) -> AnyElement {
+    let app = state.read(cx);
+    let raw = if bot_id == "main" {
+        BotPresence::of_main(app, agent)
+    } else if let Some(agent) = agent {
+        let processing = app
+            .team_activity
+            .iter()
+            .chain(app.direct_bot_messages.iter())
+            .any(|m| m.to_agent == bot_id && matches!(m.state.as_str(), "pending" | "processing"));
+        BotPresence::of_peer(agent, processing)
+    } else {
+        BotPresence::Idle
+    };
+    let (presence, wake) = settle_presence(&format!("inspector:{bot_id}"), raw);
+    let work = if bot_id == "main" {
+        super::presence::Work::main(app)
+    } else {
+        Default::default()
+    };
+    let avatar =
+        render_presence_avatar("inspector-face", agent, bot_id, size, presence, work, false);
+    repaint_after(wake, cx);
     if agent.is_none() {
-        return render_bot_avatar(agent, bot_id, size, cx);
+        return avatar;
     }
-    let face = resolve_shown_avatar(agent, bot_id);
-    let avatar = render_avatar_preview(face, size, cx);
     let trigger = ghost_button("inspector-avatar-edit")
         .custom(ButtonCustomVariant::new(cx))
         .w(px(size))
@@ -57,29 +78,20 @@ pub(super) fn avatar_picker(
                 .child(
                     div()
                         .absolute()
-                        .inset_0()
+                        .bottom_0()
+                        .right_0()
+                        .size(px(26.0))
                         .flex()
                         .items_center()
                         .justify_center()
                         .invisible()
                         .group_hover("avatar-edit", |s| s.visible())
-                        .child(avatar_silhouette(
-                            face.shape,
-                            size,
-                            gpui::black().opacity(0.5),
-                        ))
+                        .rounded(RADIUS_PILL)
+                        .bg(cx.rush_theme().item)
                         .child(
-                            div()
-                                .absolute()
-                                .inset_0()
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .child(
-                                    Icon::new(KitIcon::Pencil)
-                                        .size(px(20.0))
-                                        .text_color(gpui::white()),
-                                ),
+                            Icon::new(KitIcon::Pencil)
+                                .size(px(15.0))
+                                .text_color(cx.rush_theme().text),
                         ),
                 ),
         );
@@ -112,21 +124,21 @@ pub(super) fn avatar_picker(
                 let selected = current.shape == shape;
                 line = line.child(
                     ghost_button(("avatar-shape", row_index * 4 + column))
-                        .w(px(48.0))
-                        .h(px(48.0))
+                        .w(px(72.0))
+                        .h(px(56.0))
                         .px_0()
                         .rounded(RADIUS_MD)
                         .when(selected, |b| b.border_1().border_color(rush.accent))
                         .disabled(saving)
-                        .tooltip(shape.as_str())
+                        .tooltip(shape.name())
                         .on_click(move |_, _, cx| save_avatar(&state, &id, preview, cx))
-                        .child(render_avatar_preview(preview, 34.0, cx)),
+                        .child(render_avatar_preview(preview, 50.0, cx)),
                 );
             }
             shapes = shapes.child(line);
         }
         let mut colors = v_flex().gap_1();
-        for (row_index, row) in BOT_AVATAR_COLORS.chunks(6).enumerate() {
+        for (row_index, row) in BOT_AVATAR_COLORS.chunks(8).enumerate() {
             let mut line = h_flex().gap_1();
             for (column, color) in row.iter().enumerate() {
                 let mut preview = current;
@@ -134,23 +146,18 @@ pub(super) fn avatar_picker(
                 let state = state.clone();
                 let id = bot_id.clone();
                 line = line.child(
-                    ghost_button(("avatar-color", row_index * 6 + column))
-                        .w(px(30.0))
-                        .h(px(30.0))
+                    ghost_button(("avatar-color", row_index * 8 + column))
+                        .w(px(34.0))
+                        .h(px(36.0))
                         .px_0()
-                        .rounded(RADIUS_PILL)
+                        .rounded(RADIUS_MD)
                         .when(current.color.id == color.id, |b| {
                             b.border_1().border_color(rush.accent)
                         })
                         .disabled(saving)
                         .tooltip(color.id)
                         .on_click(move |_, _, cx| save_avatar(&state, &id, preview, cx))
-                        .child(
-                            div()
-                                .size(px(20.0))
-                                .rounded(RADIUS_PILL)
-                                .bg(hex(color.paint(rush.is_dark).fill)),
-                        ),
+                        .child(render_avatar_preview(preview, 30.0, cx)),
                 );
             }
             colors = colors.child(line);
@@ -159,7 +166,7 @@ pub(super) fn avatar_picker(
         reset.expression = current.expression;
         let reset_state = state.clone();
         let reset_id = bot_id.clone();
-        floating_surface(v_flex().w(px(220.0)).p_3().gap_2(), &rush)
+        floating_surface(v_flex().w(px(328.0)).p_3().gap_2(), &rush)
             .child(
                 h_flex()
                     .w_full()
@@ -169,7 +176,7 @@ pub(super) fn avatar_picker(
                         div()
                             .text_size(TYPE_SECONDARY)
                             .text_color(rush.text)
-                            .child("Bot"),
+                            .child(current.shape.name()),
                     )
                     .child(
                         ghost_button("avatar-reset")
@@ -181,6 +188,14 @@ pub(super) fn avatar_picker(
                     ),
             )
             .child(shapes)
+            .child(
+                h_flex()
+                    .justify_between()
+                    .text_size(TYPE_SECONDARY)
+                    .text_color(rush.text)
+                    .child("Skin color")
+                    .child(div().text_color(rush.text_muted).child(current.color.id)),
+            )
             .child(colors)
             .when(saving, |el| {
                 el.child(

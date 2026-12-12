@@ -2533,6 +2533,7 @@ mod tests {
             model_source: None,
             mood: Default::default(),
             active_task: None,
+            activity: None,
             current_step: None,
             pending_inbox_count: 0,
             pending_approval_count: 0,

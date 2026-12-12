@@ -14,9 +14,12 @@ use gpui::{
 };
 use gpui_component::tooltip::Tooltip;
 
+mod acting;
+mod choreography;
 mod gaze;
+mod pacing;
 mod transition;
-use crate::models::{AgentMood, AgentSummary, ConversationRun, ConversationState};
+use crate::models::{AgentActivity, AgentMood, AgentSummary, ConversationRun, ConversationState};
 use crate::theme::{ActiveRushTheme as _, TYPE_SECONDARY};
 use crate::views::chat::avatar::{AvatarPose, BotAvatarExpression};
 pub use transition::render_presence_avatar;
@@ -51,6 +54,25 @@ pub enum BotPresence {
 }
 
 impl BotPresence {
+    pub(super) fn of_main(
+        app_state: &crate::state::AppState,
+        main_agent: Option<&AgentSummary>,
+    ) -> Self {
+        let state = app_state.conversation_state.as_ref();
+        if state.is_some_and(main_has_pending_question)
+            || main_agent.is_some_and(|a| a.pending_approval_count > 0)
+        {
+            BotPresence::Waiting
+        } else {
+            BotPresence::of_run(
+                state
+                    .and_then(|s| s.active_run.as_ref())
+                    .filter(|r| r.is_active() || r.is_failed()),
+                Work::main(app_state).replying,
+            )
+        }
+    }
+
     /// Presence of a run seen from its conversation state.
     pub fn of_run(run: Option<&ConversationRun>, has_live_text: bool) -> Self {
         let Some(run) = run else {
@@ -243,44 +265,100 @@ pub fn repaint_after<V: 'static>(wake: Option<Duration>, cx: &mut gpui::Context<
     }
 }
 
-/// How a presence moves. Grok-style: thinking turns the body into three dots, searching
-/// glances around, working sways with tall eyes, done spins and hops, idle rests tilted.
+/// The action that accompanies each expression in the roster and conversation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Motion {
     /// Idle: tilted to one side, looking off; faces the operator on hover.
     Rest,
-    /// Thinking: the body becomes three dots, lit one after another.
-    Dots,
-    /// Working with a search/read tool: arched eyes glance around.
+    /// Play the species’ thinking loop beneath a thought bubble.
+    Ponder,
+    /// Scanning an open book with two passes and a page turn.
     Glance,
-    /// Working otherwise (or writing): tall eyes, a gentle sway.
+    /// The eyes follow the tip of a pencil as it writes on a sheet of paper.
+    Writing,
+    /// Other work keeps a gentle sway, with no misleading tool icon.
     Sway,
-    /// Waiting or blocked: still and facing the operator, blinking now and then.
+    /// Waiting or blocked: face the operator, with only a small breath and tilt.
     Still,
-    /// Done: one spin and a hop, then the happy face holds.
+    /// Play the species’ celebration once, then hold its final expression.
     Celebrate,
 }
 
-const SEARCH_WORDS: [&str; 9] = [
-    "search", "fetch", "browse", "web", "read", "grep", "find", "lookup", "research",
-];
+/// Activity observed in the live run. Only a real tool name is shown in the tooltip.
+#[derive(Clone, Copy, Default)]
+pub struct Work<'a> {
+    tool: Option<&'a str>,
+    replying: bool,
+}
 
-/// A tool that looks things up rather than changes them.
-pub fn is_search_tool(tool: Option<&str>) -> bool {
-    tool.map(str::to_ascii_lowercase)
-        .is_some_and(|t| SEARCH_WORDS.iter().any(|w| t.contains(w)))
+impl<'a> Work<'a> {
+    pub fn new(tool: Option<&'a str>, replying: bool) -> Self {
+        Self {
+            tool: tool.map(str::trim).filter(|name| !name.is_empty()),
+            replying,
+        }
+    }
+
+    pub(super) fn main(app: &'a crate::state::AppState) -> Self {
+        let tool = app
+            .conversation_state
+            .as_ref()
+            .and_then(|state| state.active_run.as_ref())
+            .and_then(|run| run.active_tool.as_deref());
+        Self::new(
+            tool,
+            app.live_draft.as_ref().is_some_and(|d| !d.text.is_empty()),
+        )
+    }
+
+    fn activity(self, agent: Option<&AgentSummary>) -> Option<AgentActivity> {
+        // A running tool takes precedence over partial text and the slower roster feed.
+        if let Some(name) = self.tool {
+            let contains = |words: &[&str]| {
+                name.split(|c: char| !c.is_ascii_alphanumeric())
+                    .any(|part| words.iter().any(|w| part.eq_ignore_ascii_case(w)))
+            };
+            return Some(if contains(&["write", "edit", "patch"]) {
+                AgentActivity::Writing
+            } else if name.eq_ignore_ascii_case("skill_load")
+                || contains(&[
+                    "search", "fetch", "browse", "read", "grep", "find", "lookup", "research",
+                    "glob",
+                ])
+            {
+                AgentActivity::Reading
+            } else {
+                AgentActivity::Other
+            });
+        }
+        if self.replying {
+            return Some(AgentActivity::Writing);
+        }
+        let agent = agent?;
+        agent
+            .activity
+            .or_else(|| (agent.mood == AgentMood::Researching).then_some(AgentActivity::Reading))
+    }
 }
 
 impl Motion {
-    pub fn of(presence: BotPresence, active_tool: Option<&str>) -> Self {
+    fn for_agent(presence: BotPresence, work: Work<'_>, agent: Option<&AgentSummary>) -> Self {
         match presence {
             BotPresence::Idle => Self::Rest,
-            BotPresence::Thinking => Self::Dots,
-            BotPresence::Working if is_search_tool(active_tool) => Self::Glance,
-            BotPresence::Working => Self::Sway,
+            BotPresence::Thinking => Self::Ponder,
+            BotPresence::Working => match work.activity(agent) {
+                Some(AgentActivity::Reading) => Self::Glance,
+                Some(AgentActivity::Writing) => Self::Writing,
+                _ => Self::Sway,
+            },
             BotPresence::Waiting | BotPresence::Blocked => Self::Still,
             BotPresence::Done => Self::Celebrate,
         }
+    }
+
+    #[cfg(test)]
+    fn of(presence: BotPresence, tool: Option<&str>) -> Self {
+        Self::for_agent(presence, Work::new(tool, false), None)
     }
 
     /// The face the motion wears over the presence's own (glancing uses arched eyes,
@@ -288,35 +366,32 @@ impl Motion {
     fn expression(self, presence: BotPresence) -> Option<BotAvatarExpression> {
         match self {
             Self::Glance => Some(BotAvatarExpression::Excited),
-            Self::Sway => Some(BotAvatarExpression::Focused),
+            Self::Writing | Self::Sway => Some(BotAvatarExpression::Focused),
             _ => presence.expression(),
         }
     }
 
-    /// Body (or dots) cycle and repetition. The gaze runs on its own clock.
-    fn cycle(self) -> Option<(Duration, bool)> {
+    /// Repeating background motion. Thinking and completion have their own timelines.
+    fn cycle(self) -> Option<Duration> {
         match self {
-            Self::Rest => None,
-            Self::Dots => Some((Duration::from_millis(1200), true)),
-            Self::Glance => Some((Duration::from_millis(3200), true)),
-            Self::Sway => Some((Duration::from_millis(4400), true)),
-            Self::Still => Some((Duration::from_millis(5200), true)),
-            Self::Celebrate => Some((Duration::from_millis(1200), false)),
+            Self::Rest | Self::Ponder | Self::Celebrate => None,
+            Self::Glance => Some(Duration::from_millis(3200)),
+            Self::Writing | Self::Sway => Some(Duration::from_millis(4400)),
+            Self::Still => Some(Duration::from_millis(5200)),
         }
     }
 
     /// The pose and vertical offset (px, negative = up) at `phase` in `0.0..1.0`. Poses move
     /// continuously with eased starts and stops.
     pub fn frame(self, phase: f32, rest: AvatarPose) -> (AvatarPose, f32) {
-        use std::f32::consts::{PI, TAU};
+        use std::f32::consts::TAU;
         let straight = AvatarPose::default();
         // A slow breath: the body rises a little and settles, twice a cycle.
         let breath = |cycles: f32| -0.8 * (0.5 - 0.5 * (phase * cycles * TAU).cos());
         match self {
             Self::Rest => (rest, 0.0),
-            Self::Dots => (straight, 0.0),
             Self::Glance | Self::Still => (straight, breath(1.0)),
-            Self::Sway => {
+            Self::Writing | Self::Sway => {
                 let wave = (phase * 2.0 * TAU).sin();
                 let pose = AvatarPose {
                     tilt_tenths: wave * 40.0,
@@ -324,22 +399,8 @@ impl Motion {
                 };
                 (pose, breath(2.0))
             }
-            Self::Celebrate => {
-                const SPIN: f32 = 0.55;
-                if phase < SPIN {
-                    let turn = smoothstep(phase / SPIN) * 3600.0;
-                    (
-                        AvatarPose {
-                            tilt_tenths: turn,
-                            ..straight
-                        },
-                        0.0,
-                    )
-                } else {
-                    let hop = ((phase - SPIN) / (1.0 - SPIN) * PI).sin();
-                    (straight, -5.0 * hop)
-                }
-            }
+            // Species-specific timelines are sampled by the transition layer.
+            Self::Ponder | Self::Celebrate => (straight, 0.0),
         }
     }
 }
@@ -355,20 +416,9 @@ pub fn rest_pose(bot_id: &str) -> AvatarPose {
     let right = crate::views::chat::avatar::hash_seed(bot_id) & 1 == 1;
     AvatarPose {
         tilt_tenths: if right { 70.0 } else { -70.0 },
-        body_dx_tenths: 0.0,
+        yaw: if right { 4.0 } else { -4.0 },
         eye_dx_tenths: if right { 20.0 } else { -20.0 },
-        eye_dy_tenths: 0.0,
-        lid_closure: 0.0,
-    }
-}
-
-/// Opacity (`0.3..=1.0`) of thinking dot `index` (`0..3`) at `phase`: lit one after another.
-pub fn dot_opacity(phase: f32, index: usize) -> f32 {
-    let local = (phase - index as f32 * 0.18).rem_euclid(1.0);
-    if local < 0.45 {
-        0.3 + 0.7 * (local / 0.45 * std::f32::consts::PI).sin()
-    } else {
-        0.3
+        ..AvatarPose::default()
     }
 }
 
@@ -390,14 +440,14 @@ pub fn render_presence_row(
     id_hint: &str,
     presence: BotPresence,
     step: Option<&str>,
-    active_tool: Option<&str>,
+    work: Work<'_>,
     cx: &App,
 ) -> AnyElement {
     let rush = *cx.rush_theme();
     let element_id: SharedString = element_id.into();
     let bot_name = agent.map_or("Bot", |a| a.name.as_str()).to_owned();
     let (presence, _) = settle_presence(&element_id, presence);
-    let hover_line = SharedString::from(presence.describe(&bot_name, active_tool));
+    let hover_line = SharedString::from(presence.describe(&bot_name, work.tool));
     let status = SharedString::from(presence.status_line(step));
     let avatar = render_presence_avatar(
         SharedString::from(format!("{element_id}-avatar")),
@@ -405,7 +455,7 @@ pub fn render_presence_row(
         id_hint,
         36.0,
         presence,
-        active_tool,
+        work,
         false,
     );
 
@@ -666,7 +716,7 @@ mod tests {
     #[test]
     fn each_presence_moves_its_own_way() {
         assert_eq!(Motion::of(BotPresence::Idle, None), Motion::Rest);
-        assert_eq!(Motion::of(BotPresence::Thinking, None), Motion::Dots);
+        assert_eq!(Motion::of(BotPresence::Thinking, None), Motion::Ponder);
         assert_eq!(
             Motion::of(BotPresence::Working, Some("web_search")),
             Motion::Glance
@@ -682,6 +732,68 @@ mod tests {
         assert_eq!(Motion::of(BotPresence::Working, None), Motion::Sway);
         assert_eq!(Motion::of(BotPresence::Waiting, None), Motion::Still);
         assert_eq!(Motion::of(BotPresence::Done, None), Motion::Celebrate);
+    }
+
+    #[test]
+    fn work_props_follow_the_live_tool_then_text_then_peer_activity() {
+        for name in [
+            "read",
+            "glob",
+            "grep",
+            "web_fetch",
+            "skill_load",
+            "fs.Read_file",
+        ] {
+            assert_eq!(Motion::of(BotPresence::Working, Some(name)), Motion::Glance);
+        }
+        for name in ["write", "edit", "fs.write_file", "apply_patch"] {
+            assert_eq!(
+                Motion::of(BotPresence::Working, Some(name)),
+                Motion::Writing
+            );
+        }
+        for name in ["thread", "web_publish", "bash", "message_agent"] {
+            assert_eq!(Motion::of(BotPresence::Working, Some(name)), Motion::Sway);
+        }
+        for (activity, expected) in [
+            ("reading", Motion::Glance),
+            ("writing", Motion::Writing),
+            ("running", Motion::Sway),
+            ("talking", Motion::Sway),
+            ("future_activity", Motion::Sway),
+        ] {
+            let agent: AgentSummary = serde_json::from_value(serde_json::json!({
+                "id": "peer", "name": "Peer", "mood": "focused", "activity": activity
+            }))
+            .unwrap();
+            let motion =
+                |p, tool, replying| Motion::for_agent(p, Work::new(tool, replying), Some(&agent));
+            assert_eq!(
+                motion(BotPresence::of_peer(&agent, false), None, false),
+                expected
+            );
+            assert_eq!(
+                motion(BotPresence::Working, Some("  "), true),
+                Motion::Writing
+            );
+            assert_eq!(
+                motion(BotPresence::Working, Some("read"), true),
+                Motion::Glance
+            );
+            assert_eq!(
+                motion(BotPresence::Working, Some("bash"), true),
+                Motion::Sway
+            );
+            assert_eq!(motion(BotPresence::Waiting, None, true), Motion::Still);
+        }
+        let legacy: AgentSummary = serde_json::from_value(serde_json::json!({
+            "id": "peer", "name": "Peer", "mood": "researching"
+        }))
+        .unwrap();
+        assert_eq!(
+            Motion::for_agent(BotPresence::Working, Work::default(), Some(&legacy)),
+            Motion::Glance
+        );
     }
 
     #[test]
@@ -712,25 +824,31 @@ mod tests {
     }
 
     #[test]
-    fn done_spins_a_full_turn_then_hops_and_lands_still() {
-        let rest = AvatarPose::default();
-        assert_eq!(Motion::Celebrate.frame(0.0, rest).0.tilt_tenths, 0.0);
-        assert!(Motion::Celebrate.frame(0.54, rest).0.tilt_tenths > 3500.0);
-        assert!(
-            Motion::Celebrate.frame(0.78, rest).1 < -4.0,
-            "mid-hop is up"
-        );
-        let (end, offset) = Motion::Celebrate.frame(0.999, rest);
-        assert_eq!(end, AvatarPose::default());
-        assert!(offset.abs() < 0.1);
+    fn rex_celebration_anticipates_rebounds_and_settles() {
+        let at = |ms| {
+            let action = choreography::sample(
+                crate::views::chat::avatar::BotAvatarShape::Rex,
+                Motion::Celebrate,
+                Duration::from_millis(ms),
+                0,
+                false,
+            )
+            .unwrap();
+            (action.pose, action.y)
+        };
+        assert_eq!(at(0), (AvatarPose::default(), 0.0));
+        assert!(at(320).1 > 0.0 && at(320).0.pitch > 0.0);
+        assert!(at(750).1 < -3.0 && at(750).0.pitch < 0.0);
+        assert!(at(1130).1 > 0.0 && at(1450).1 < 0.0);
+        assert_eq!(at(2000), (AvatarPose::default(), 0.0));
     }
 
     #[test]
     fn motion_steps_finely_and_eases_so_it_reads_smooth() {
         let rest = rest_pose("reviewer");
         // Between two neighbouring 60 fps frames no pose jumps more than a small step.
-        for motion in [Motion::Glance, Motion::Sway, Motion::Celebrate] {
-            let frames = (motion.cycle().unwrap().0.as_secs_f32() * 60.0) as usize;
+        for motion in [Motion::Glance, Motion::Sway] {
+            let frames = (motion.cycle().unwrap().as_secs_f32() * 60.0) as usize;
             for i in 1..frames {
                 let a = motion.frame((i - 1) as f32 / frames as f32, rest).0;
                 let b = motion.frame(i as f32 / frames as f32, rest).0;
@@ -738,7 +856,7 @@ mod tests {
                     .rem_euclid(3600.0)
                     .min((a.tilt_tenths - b.tilt_tenths).rem_euclid(3600.0));
                 assert!(
-                    turn <= 200.0,
+                    turn <= 16.0,
                     "{motion:?} frame {i}: tilt {} -> {}",
                     a.tilt_tenths,
                     b.tilt_tenths
@@ -747,18 +865,6 @@ mod tests {
                     (b.eye_dx_tenths - a.eye_dx_tenths).abs() <= 10.0,
                     "{motion:?} frame {i}"
                 );
-            }
-        }
-    }
-
-    #[test]
-    fn thinking_dots_light_up_one_after_another() {
-        let at = |phase: f32| (0..3).map(|i| dot_opacity(phase, i)).collect::<Vec<_>>();
-        let early = at(0.2);
-        assert!(early[0] > early[1] && early[1] > early[2]);
-        for step in 0..100 {
-            for o in at(step as f32 / 100.0) {
-                assert!((0.3..=1.0001).contains(&o));
             }
         }
     }

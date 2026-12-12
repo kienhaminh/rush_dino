@@ -3,8 +3,23 @@ use serde::{Deserialize, Serialize};
 use rushdino_common::{AppError, Result};
 
 /// Supported procedural avatar shapes matching the GrokBot avatar system.
-pub const BOT_AVATAR_SHAPES: [&str; 8] = [
-    "circle", "pebble", "squircle", "capsule", "triangle", "hexagon", "cloud", "droplet",
+pub const BOT_AVATAR_SHAPES: [&str; 16] = [
+    "circle",
+    "pebble",
+    "squircle",
+    "capsule",
+    "triangle",
+    "hexagon",
+    "cloud",
+    "droplet",
+    "spinosaurus",
+    "dilophosaurus",
+    "pachycephalosaurus",
+    "styracosaurus",
+    "oviraptor",
+    "amargasaurus",
+    "therizinosaurus",
+    "corythosaurus",
 ];
 
 /// Supported procedural avatar facial expressions.
@@ -28,7 +43,7 @@ pub const BOT_AVATAR_EXPRESSIONS: [&str; 16] = [
 ];
 
 /// Supported avatar palette colors.
-pub const BOT_AVATAR_COLORS: [&str; 12] = [
+pub const BOT_AVATAR_COLORS: [&str; 16] = [
     "ink",
     "brown",
     "red",
@@ -41,6 +56,10 @@ pub const BOT_AVATAR_COLORS: [&str; 12] = [
     "pink",
     "grey",
     "cream",
+    "lime",
+    "sky",
+    "plum",
+    "coral",
 ];
 
 /// Resting faces a bot gets by default (the desktop's `BotAvatarExpression::CALM`, same order).
@@ -67,23 +86,92 @@ pub fn shown_avatar_color(id: &str, avatar: Option<&BotAvatarSpec>) -> &'static 
     if id == MAIN_BOT_ID {
         return "blue";
     }
-    BOT_AVATAR_COLORS[((avatar_seed(id) >> 8) as usize) % BOT_AVATAR_COLORS.len()]
+    BOT_AVATAR_COLORS[((avatar_seed(id) >> 8) as usize) % 12]
 }
 
-/// A new bot's avatar: the shape and face its id hashes to, and the first palette color no
-/// other bot shows, starting from its hashed one, so the roster stays easy to tell apart.
-/// When all colors are taken it keeps the hashed one.
+/// The historical default, used for missing avatars and the one-time color migration.
 pub fn default_avatar_for_new_bot(id: &str, taken: &[&str]) -> BotAvatarSpec {
     let seed = avatar_seed(id);
-    let start = ((seed >> 8) as usize) % BOT_AVATAR_COLORS.len();
-    let color = (0..BOT_AVATAR_COLORS.len())
-        .map(|step| BOT_AVATAR_COLORS[(start + step) % BOT_AVATAR_COLORS.len()])
+    let start = ((seed >> 8) as usize) % 12;
+    let color = (0..12)
+        .map(|step| BOT_AVATAR_COLORS[(start + step) % 12])
         .find(|c| !taken.contains(c))
         .unwrap_or(BOT_AVATAR_COLORS[start]);
     BotAvatarSpec {
-        shape: BOT_AVATAR_SHAPES[(seed as usize) % BOT_AVATAR_SHAPES.len()].to_owned(),
+        shape: BOT_AVATAR_SHAPES[(seed as usize) % 8].to_owned(),
         expression: CALM_EXPRESSIONS[((seed >> 4) as usize) % CALM_EXPRESSIONS.len()].to_owned(),
         color: color.to_owned(),
+    }
+}
+
+/// Allocate an unused shape/color pair, balancing colors and shapes. Ties are
+/// resolved from the bot's seed, independently of roster iteration order.
+pub fn default_avatar_for_roster(
+    id: &str,
+    roster: &[(&str, Option<&BotAvatarSpec>)],
+) -> BotAvatarSpec {
+    let mut pairs = [[0usize; 16]; 16];
+    let mut shapes = [0usize; 16];
+    let mut colors = [0usize; 16];
+    for &(other_id, avatar) in roster {
+        let fallback = if other_id == MAIN_BOT_ID {
+            BotAvatarSpec {
+                shape: "circle".into(),
+                expression: "happy".into(),
+                color: "blue".into(),
+            }
+        } else {
+            default_avatar_for_new_bot(other_id, &[])
+        };
+        let avatar = avatar.unwrap_or(&fallback);
+        let shape = BOT_AVATAR_SHAPES
+            .iter()
+            .position(|s| s.eq_ignore_ascii_case(avatar.shape.trim()))
+            .unwrap_or_else(|| {
+                BOT_AVATAR_SHAPES
+                    .iter()
+                    .position(|s| *s == fallback.shape)
+                    .unwrap()
+            });
+        let color = BOT_AVATAR_COLORS
+            .iter()
+            .position(|c| c.eq_ignore_ascii_case(avatar.color.trim()))
+            .unwrap_or_else(|| {
+                BOT_AVATAR_COLORS
+                    .iter()
+                    .position(|c| *c == fallback.color)
+                    .unwrap()
+            });
+        pairs[shape][color] += 1;
+        shapes[shape] += 1;
+        colors[color] += 1;
+    }
+    let seed = avatar_seed(id);
+    let shape_start = seed as usize % 16;
+    let color_start = (seed >> 8) as usize % 16;
+    let mut best = (usize::MAX, usize::MAX, usize::MAX, usize::MAX, usize::MAX);
+    let mut selected = (0, 0);
+    for shape_step in 0..16 {
+        let shape = (shape_start + shape_step) % 16;
+        for color_step in 0..16 {
+            let color = (color_start + color_step) % 16;
+            let score = (
+                pairs[shape][color],
+                colors[color],
+                shapes[shape],
+                shape_step,
+                color_step,
+            );
+            if score < best {
+                best = score;
+                selected = (shape, color);
+            }
+        }
+    }
+    BotAvatarSpec {
+        shape: BOT_AVATAR_SHAPES[selected.0].to_owned(),
+        expression: CALM_EXPRESSIONS[((seed >> 4) as usize) % CALM_EXPRESSIONS.len()].to_owned(),
+        color: BOT_AVATAR_COLORS[selected.1].to_owned(),
     }
 }
 
@@ -328,20 +416,63 @@ mod avatar_default_tests {
     }
 
     #[test]
-    fn a_free_hashed_color_is_kept_so_the_bot_looks_as_it_did() {
-        let spec = default_avatar_for_new_bot("architect", &[]);
-        assert_eq!(spec.color, shown_avatar_color("architect", None));
-        assert!(validate_avatar(&spec).is_ok());
+    fn legacy_fallback_keeps_original_hash_and_palette() {
+        let legacy = default_avatar_for_new_bot("architect", &[]);
+        assert_eq!(legacy.color, shown_avatar_color("architect", None));
+        assert_eq!(legacy.shape, "triangle");
+        assert_eq!(legacy.color, "pink");
     }
 
     #[test]
-    fn a_taken_color_moves_to_the_next_free_one_and_a_full_palette_keeps_the_hash() {
-        let hashed = shown_avatar_color("architect", None);
-        let spec = default_avatar_for_new_bot("architect", &[hashed]);
-        assert_ne!(spec.color, hashed);
-        assert_eq!(
-            default_avatar_for_new_bot("architect", &BOT_AVATAR_COLORS).color,
-            hashed
-        );
+    fn every_supported_shape_and_color_validates() {
+        for shape in BOT_AVATAR_SHAPES {
+            for color in BOT_AVATAR_COLORS {
+                let avatar = BotAvatarSpec {
+                    shape: shape.into(),
+                    color: color.into(),
+                    expression: "neutral".into(),
+                };
+                assert_eq!(validate_avatar(&avatar).unwrap(), avatar);
+            }
+        }
+    }
+
+    #[test]
+    fn allocation_stays_unique_and_balanced_through_capacity() {
+        use std::collections::HashSet;
+        let mut bots: Vec<(String, BotAvatarSpec)> = Vec::new();
+        for i in 0..257 {
+            let roster: Vec<_> = bots
+                .iter()
+                .map(|(id, avatar)| (id.as_str(), Some(avatar)))
+                .collect();
+            let avatar = default_avatar_for_roster(&format!("bot-{i}"), &roster);
+            assert_eq!(
+                avatar,
+                default_avatar_for_roster(&format!("bot-{i}"), &roster)
+            );
+            if i < 256 {
+                assert!(!bots
+                    .iter()
+                    .any(|(_, a)| a.shape == avatar.shape && a.color == avatar.color));
+            }
+            bots.push((format!("bot-{i}"), avatar));
+            if [16, 100, 200, 256].contains(&(i + 1)) {
+                let unique: HashSet<_> = bots.iter().map(|(_, a)| (&a.shape, &a.color)).collect();
+                assert_eq!(unique.len(), i + 1);
+                for dimension in [&BOT_AVATAR_SHAPES, &BOT_AVATAR_COLORS] {
+                    let counts: Vec<_> = dimension
+                        .iter()
+                        .map(|value| {
+                            bots.iter()
+                                .filter(|(_, a)| &a.shape == value || &a.color == value)
+                                .count()
+                        })
+                        .collect();
+                    assert!(counts.iter().max().unwrap() - counts.iter().min().unwrap() <= 1);
+                }
+            }
+        }
+        assert_eq!(bots.len(), 257);
     }
 }
