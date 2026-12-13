@@ -23,10 +23,9 @@ use crate::views::{
 };
 
 /// Root GPUI window shell: the `chrome` frame holding the 256px app sidebar (the traffic
-/// lights sit in its header row) and the flush `canvas` work area. Page sidebars (until
-/// they move into their pages) show the same `chrome` frame and run on from the app
-/// sidebar without a divider. With the app sidebar hidden the work area takes the width
-/// and a notch at its top left holds the "Show sidebar" button.
+/// lights sit in its header row) and the flush `canvas` work area. With the app sidebar
+/// hidden the page fills the window edge to edge, and the "Show sidebar" button sits beside
+/// the lights on the page's own header row.
 pub struct RootShell {
     app_state: Entity<AppState>,
     connect_view: Option<Entity<ServerConnectView>>,
@@ -166,9 +165,8 @@ impl RootShell {
     }
 }
 
-/// Pages that paint their own `canvas` work panel (Home through `shell::work_area`; the
-/// others beside their own sidebar on the `chrome` frame). The shell paints it for any other
-/// view, such as the server connection page.
+/// Pages that paint their own `canvas` work panel (through `shell::work_area`). The shell
+/// paints it for any other view, such as the server connection page.
 fn paints_own_panel(section: NavSection) -> bool {
     matches!(
         section,
