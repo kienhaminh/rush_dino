@@ -1136,7 +1136,6 @@ impl MetricsPanel {
                     "metrics-cohort-{side}-{}",
                     d.as_str()
                 )))
-                .small()
                 .label(shown)
                 .icon(IconName::ChevronDown)
                 .disabled(empty)
