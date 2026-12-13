@@ -15,7 +15,6 @@ use gpui_component::{
     Disableable as _, IconName, Sizable as _, WindowExt as _, h_flex,
     menu::{DropdownMenu as _, PopupMenuItem},
     scroll::ScrollableElement as _,
-    spinner::Spinner,
     v_flex,
 };
 use gpui_kit_assets::IconName as KitIcon;
@@ -35,8 +34,7 @@ use crate::theme::{
 };
 use crate::views::metrics::model::Slot;
 
-const LOAD_TITLE: &str = "Unable to load trace";
-const LOAD_HINT: &str = "Check your connection and try again.";
+const LOAD_TITLE: &str = "Couldn't load the trace";
 
 pub struct TraceBrowser {
     app_state: Entity<AppState>,
@@ -860,12 +858,8 @@ fn mono(text: impl Into<SharedString>, rush: &RushTheme) -> AnyElement {
 }
 
 fn loading_state(rush: &RushTheme) -> AnyElement {
-    h_flex()
+    crate::theme::loading_line("Loading trace…", rush)
         .p_3()
-        .gap_2()
-        .items_center()
-        .child(Spinner::new().small())
-        .child(muted("Loading trace…", rush))
         .into_any_element()
 }
 
@@ -876,29 +870,13 @@ fn error_state(
     cx: &mut Context<TraceBrowser>,
     retry: fn(&mut TraceBrowser, &mut Context<TraceBrowser>),
 ) -> AnyElement {
-    v_flex()
-        .p_3()
-        .gap_1()
-        .child(
-            div()
-                .text_size(TYPE_SECONDARY)
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(rush.text)
-                .child(LOAD_TITLE),
-        )
-        .child(muted(LOAD_HINT, rush))
-        .child(
-            div()
-                .text_size(TYPE_MICRO)
-                .text_color(rush.danger)
-                .child(err),
-        )
-        .child(
-            h_flex().pt_1().child(
-                secondary_button(id)
-                    .label("Try again")
-                    .on_click(cx.listener(move |b, _, _, cx| retry(b, cx))),
-            ),
-        )
-        .into_any_element()
+    crate::theme::load_failed(
+        id,
+        LOAD_TITLE,
+        &err,
+        cx.listener(move |b, _, _, cx| retry(b, cx)),
+        rush,
+    )
+    .p_6()
+    .into_any_element()
 }

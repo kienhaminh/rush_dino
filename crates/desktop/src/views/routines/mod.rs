@@ -50,10 +50,11 @@ use serde_json::Value;
 
 use crate::client::{ApiClient, ApiError};
 use crate::state::AppState;
+use crate::theme::error_line;
 use crate::theme::{
-    ActiveRushTheme, RushTheme, TYPE_MICRO, TYPE_SECONDARY, action_icon, destructive_button,
-    dialog_entrance, dialog_surface, field_area, field_control, ghost_button, grouped_list,
-    list_row, primary_button, secondary_button, section_label, toolbar_title,
+    ActiveRushTheme, RushTheme, TYPE_MICRO, TYPE_SECONDARY, action_icon, dialog_entrance,
+    dialog_surface, field_area, field_control, ghost_button, grouped_list, list_row,
+    primary_button, secondary_button, section_label, toolbar_title,
 };
 
 use self::model::{
@@ -96,7 +97,6 @@ pub struct RoutinesDialog {
     form_generation: u64,
     runs_loading: std::collections::HashSet<String>,
     action_error: Option<String>,
-    confirm_delete: Option<String>,
     history_open: Option<String>,
     runs: HashMap<String, Result<Vec<RoutineRun>, String>>,
     _poll: Option<Task<()>>,
@@ -165,7 +165,6 @@ impl RoutinesDialog {
             form_generation: 0,
             runs_loading: std::collections::HashSet::new(),
             action_error: None,
-            confirm_delete: None,
             history_open: None,
             runs: HashMap::new(),
             _poll: None,
@@ -424,9 +423,6 @@ impl RoutinesDialog {
             async move { api.send_json::<Value>(method, &path, body.as_ref()).await },
             move |view, result, cx| {
                 view.busy_id = None;
-                if view.confirm_delete.as_deref() == Some(id.as_str()) {
-                    view.confirm_delete = None;
-                }
                 if let Err(err) = result {
                     view.action_error = Some(err.message);
                 }
@@ -442,19 +438,6 @@ fn text(value: impl Into<SharedString>, size: gpui::Pixels, color: gpui::Hsla) -
         .line_height(px(if size == TYPE_MICRO { 16.0 } else { 18.0 }))
         .text_color(color)
         .child(value.into())
-}
-
-fn error_line(message: &str, rush: &RushTheme) -> AnyElement {
-    h_flex()
-        .gap_1p5()
-        .items_start()
-        .child(
-            Icon::new(IconName::CircleX)
-                .size(px(14.0))
-                .text_color(rush.danger),
-        )
-        .child(text(message.to_owned(), TYPE_MICRO, rush.danger))
-        .into_any_element()
 }
 
 /// Fits the longest form label ("Prompt") with the bot form's spacing.
@@ -708,7 +691,6 @@ impl RoutinesDialog {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let busy = self.busy_id.is_some();
-        let confirming = self.confirm_delete.as_deref() == Some(routine.id.as_str());
         let history = self.history_open.as_deref() == Some(routine.id.as_str());
         let id = routine.id.clone();
         let enabled = routine.enabled;
@@ -748,30 +730,7 @@ impl RoutinesDialog {
             );
         }
 
-        let trailing: AnyElement = if confirming {
-            h_flex()
-                .flex_shrink_0()
-                .gap_1()
-                .items_center()
-                .child(
-                    ghost_button(("routine-delete-cancel", ix))
-                        .label("Keep it")
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.confirm_delete = None;
-                            cx.notify();
-                        })),
-                )
-                .child(
-                    destructive_button(("routine-delete-confirm", ix))
-                        .label("Delete routine")
-                        .disabled(busy)
-                        .on_click(cx.listener({
-                            let id = id.clone();
-                            move |this, _, _, cx| this.act(id.clone(), Method::DELETE, "", None, cx)
-                        })),
-                )
-                .into_any_element()
-        } else {
+        let trailing: AnyElement = {
             let entity = cx.entity();
             let danger = rush.danger;
             h_flex()
@@ -831,11 +790,24 @@ impl RoutinesDialog {
                                         div().text_color(danger).child("Delete routine")
                                     })
                                     .on_click(
-                                        move |_, _, cx| {
-                                            hide.update(cx, |this, cx| {
-                                                this.confirm_delete = Some(delete_id.clone());
-                                                cx.notify();
-                                            });
+                                        move |_, window, cx| {
+                                            let (view, id) = (hide.clone(), delete_id.clone());
+                                            crate::theme::confirm_dialog(
+                                                crate::theme::Confirm {
+                                                    title: "Delete this routine?".into(),
+                                                    body: "It won't run again.".into(),
+                                                    action: "Delete routine".into(),
+                                                    destructive: true,
+                                                },
+                                                move |_, cx| {
+                                                    let id = id.clone();
+                                                    view.update(cx, |this, cx| {
+                                                        this.act(id, Method::DELETE, "", None, cx)
+                                                    });
+                                                },
+                                                window,
+                                                cx,
+                                            );
                                         },
                                     ),
                                 )
@@ -874,7 +846,7 @@ impl RoutinesDialog {
 
         let runs: Option<AnyElement> = history.then(|| match self.runs.get(&routine.id) {
             None => text("Loading run history…", TYPE_MICRO, rush.text_muted).into_any_element(),
-            Some(Err(err)) => error_line(err, rush),
+            Some(Err(err)) => error_line(err, rush).into_any_element(),
             Some(Ok(runs)) if runs.is_empty() => {
                 text("No runs yet.", TYPE_MICRO, rush.text_muted).into_any_element()
             }
@@ -977,8 +949,7 @@ impl Render for RoutinesDialog {
                     &rush,
                 ))
                 .child(
-                    secondary_button("routine-retry")
-                        .label("Try again")
+                    crate::theme::retry_button("routine-retry")
                         .on_click(cx.listener(|this, _, _, cx| this.reload(cx))),
                 )
                 .into_any_element(),

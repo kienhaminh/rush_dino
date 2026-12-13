@@ -283,12 +283,12 @@ pub(crate) fn account_status(
     if !cli_ready && !sub_signed_in {
         return match account.cli {
             Some(cli) if cli.auth_state == "needs_login" => (
-                DotTone::Live,
+                DotTone::Attention,
                 "Sign in required",
                 Some(format!("Run `{}` in your terminal", cli.login_command)),
             ),
             Some(cli) if account.sub.is_none() => (DotTone::Bad, "Check failed", cli.note.clone()),
-            _ => (DotTone::Live, "Sign in required", None),
+            _ => (DotTone::Attention, "Sign in required", None),
         };
     }
 
@@ -447,7 +447,11 @@ fn render_accounts(
         Some(Err(err)) if !remote => rows.push(
             div()
                 .py_3()
-                .child(inline_feedback(err, true, rush))
+                .child(inline_feedback(
+                    &crate::theme::plain_reason(err),
+                    true,
+                    rush,
+                ))
                 .into_any_element(),
         ),
         _ => {}

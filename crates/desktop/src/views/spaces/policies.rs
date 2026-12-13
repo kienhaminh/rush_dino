@@ -370,7 +370,11 @@ impl Render for PolicyEditor {
             )
             .child(rows)
             .when_some(self.error.clone(), |body, error| {
-                body.child(note(&error, rush.danger))
+                body.child(
+                    crate::theme::error_line(&error, &rush)
+                        .py_2()
+                        .into_any_element(),
+                )
             })
             .when(
                 (!self.ready || self.error.is_some()) && !self.busy,

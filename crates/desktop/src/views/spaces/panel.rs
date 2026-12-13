@@ -458,23 +458,26 @@ impl SpacesView {
                                 secondary_button("space-disconnect-local")
                                     .label("Disconnect")
                                     .on_click(cx.listener(move |this, _, window, cx| {
-                                        let answer = window.prompt(
-                                            gpui::PromptLevel::Warning,
-                                            "Disconnect this folder?",
-                                            Some("The folder and its files stay on the computer."),
-                                            &["Disconnect", "Cancel"],
-                                            cx,
-                                        );
                                         let state = this.app_state.clone();
                                         let id = disconnect_id.clone();
-                                        cx.spawn(async move |_, cx| {
-                                            if answer.await == Ok(0) {
+                                        crate::theme::confirm_dialog(
+                                            crate::theme::Confirm {
+                                                title: "Disconnect this folder?".into(),
+                                                body: "The folder and its files stay on the \
+                                                       computer."
+                                                    .into(),
+                                                action: "Disconnect".into(),
+                                                destructive: true,
+                                            },
+                                            move |_, cx| {
+                                                let id = id.clone();
                                                 state.update(cx, |state, cx| {
                                                     state.space_unlink_local(id, cx)
                                                 });
-                                            }
-                                        })
-                                        .detach();
+                                            },
+                                            window,
+                                            cx,
+                                        );
                                     })),
                             )
                             .child(

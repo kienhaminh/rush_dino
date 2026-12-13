@@ -32,10 +32,11 @@ use std::time::Duration;
 use crate::client::{ApiClient, ApiError};
 use crate::fonts::MONO_FONT_FAMILY;
 use crate::state::AppState;
+use crate::theme::error_line;
 use crate::theme::{
-    ActiveRushTheme, NOTE_HIDE_AFTER, RADIUS_MD, RushTheme, TYPE_MICRO, TYPE_SECONDARY,
-    action_icon, destructive_button, dialog_entrance, dialog_surface, field_control, ghost_button,
-    primary_button, secondary_button, section_heading, toolbar_title,
+    ActiveRushTheme, NOTE_HIDE_AFTER, RADIUS_MD, RushTheme, TYPE_SECONDARY, action_icon,
+    destructive_button, dialog_entrance, dialog_surface, field_control, ghost_button,
+    primary_button, section_heading, toolbar_title,
 };
 use gpui::{
     App, AppContext as _, ClipboardItem, Context, Div, Entity, InteractiveElement as _,
@@ -43,7 +44,7 @@ use gpui::{
     Subscription, Task, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
-    Disableable, Icon, IconName, WindowExt as _,
+    Disableable, IconName, WindowExt as _,
     button::Button,
     h_flex,
     input::{Input, InputEvent, InputState},
@@ -385,29 +386,7 @@ impl TelegramDialog {
 }
 
 fn note(text: impl Into<SharedString>, rush: &RushTheme) -> gpui::Div {
-    div()
-        .text_size(TYPE_MICRO)
-        .line_height(px(16.0))
-        .text_color(rush.text_muted)
-        .child(text.into())
-}
-
-fn error_line(text: &str, rush: &RushTheme) -> gpui::Div {
-    h_flex()
-        .gap_1p5()
-        .items_start()
-        .child(
-            Icon::new(IconName::CircleX)
-                .size(px(14.0))
-                .text_color(rush.danger),
-        )
-        .child(
-            div()
-                .text_size(TYPE_MICRO)
-                .line_height(px(16.0))
-                .text_color(rush.danger)
-                .child(text.to_owned()),
-        )
+    crate::theme::note(text, rush)
 }
 
 impl TelegramDialog {
@@ -479,8 +458,7 @@ impl TelegramDialog {
         let Some(status) = self.status.as_ref() else {
             return self.load_error.as_ref().map(|_| {
                 row.justify_end().child(
-                    secondary_button("telegram-retry")
-                        .label("Try again")
+                    crate::theme::retry_button("telegram-retry")
                         .disabled(!ready)
                         .on_click(cx.listener(|view, _, _, cx| {
                             view.load_error = None;

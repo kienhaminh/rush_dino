@@ -7,7 +7,7 @@ use gpui::{
     prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
-    Disableable, Icon, IconName, Sizable as _, h_flex,
+    Disableable, Sizable as _, h_flex,
     input::{Input, InputEvent, InputState},
     scroll::ScrollableElement as _,
     spinner::Spinner,
@@ -23,6 +23,7 @@ use crate::client::pairing::{self, ActivePairing, ConnectedServer, PairingPollRe
 use crate::client::profiles::{ServerKind, ServerProfile, normalize_server_url};
 use crate::fonts::MONO_FONT_FAMILY;
 use crate::state::{AppState, ServerStatus};
+use crate::theme::error_line;
 use crate::theme::{
     ActiveRushTheme, NOTE_HIDE_AFTER, RADIUS_PILL, RushTheme, TYPE_MICRO, TYPE_SECONDARY,
     TYPE_TITLE, field_control, ghost_button, grouped_list, primary_button, secondary_button,
@@ -812,25 +813,6 @@ fn error_block(
             )
         })
         .into_any_element()
-}
-
-fn error_line(msg: &str, rush: &RushTheme) -> gpui::Div {
-    h_flex()
-        .items_center()
-        .gap_1p5()
-        .child(
-            Icon::new(IconName::CircleAlert)
-                .small()
-                .text_color(rush.danger),
-        )
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .text_size(TYPE_MICRO)
-                .text_color(rush.danger)
-                .child(msg.to_owned()),
-        )
 }
 
 /// What looking on the tailnet found: each server fills in the address when picked.

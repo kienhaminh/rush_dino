@@ -642,8 +642,7 @@ pub(crate) fn render_move_overlay(
                         .on_click(cx.listener(|this, _, _, cx| this.close_move_data(cx))),
                 )
                 .child(
-                    secondary_button("move-data-retry")
-                        .label("Try again")
+                    crate::theme::retry_button("move-data-retry")
                         .on_click(cx.listener(|this, _, _, cx| this.retry_move(cx))),
                 )
                 .into_any_element(),

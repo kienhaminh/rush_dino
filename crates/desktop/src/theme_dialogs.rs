@@ -1,0 +1,120 @@
+//! The one dialog build: every dialog is the shared gpui-component `Dialog`, centred, at one of
+//! three widths, on the raised surface, with a 15px title and a footer whose Cancel is ghost
+//! and whose action sits on the right. A confirmation is that dialog with a sentence and a red
+//! action.
+
+use gpui::{
+    App, Div, ParentElement, Pixels, SharedString, Styled, Window, div,
+    prelude::FluentBuilder as _, px,
+};
+use gpui_component::{WindowExt as _, dialog::Dialog, h_flex};
+
+use super::{
+    ActiveRushTheme as _, TYPE_SECONDARY, destructive_button, dialog_entrance, dialog_surface,
+    ghost_button, primary_button, toolbar_title,
+};
+
+/// A confirmation or a one-field form.
+pub const DIALOG_WIDTH_SM: Pixels = px(360.0);
+/// A short form or a panel of a few rows.
+pub const DIALOG_WIDTH_MD: Pixels = px(440.0);
+/// A form with a long text field or a list beside its form.
+pub const DIALOG_WIDTH_LG: Pixels = px(560.0);
+
+/// How wide a dialog is. Viewers of long data (a trace, a context) pass their own width.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum DialogWidth {
+    Small,
+    Medium,
+    Large,
+    Viewer(Pixels),
+}
+
+impl DialogWidth {
+    pub fn px(self) -> Pixels {
+        match self {
+            Self::Small => DIALOG_WIDTH_SM,
+            Self::Medium => DIALOG_WIDTH_MD,
+            Self::Large => DIALOG_WIDTH_LG,
+            Self::Viewer(width) => width,
+        }
+    }
+}
+
+/// Frames a shared `Dialog` the one way: centred in the window, at `width`, 20px side and 16px
+/// top/bottom padding, on `raised`, entering with [`dialog_entrance`].
+pub fn dialog_frame(dialog: Dialog, width: DialogWidth, cx: &App) -> Dialog {
+    dialog
+        .w(width.px())
+        .centered()
+        .px_5()
+        .py_4()
+        .entrance(dialog_entrance())
+        .map(|d| dialog_surface(d, cx.rush_theme()))
+}
+
+/// A dialog's title: 15px medium, one line that truncates.
+pub fn dialog_title(text: impl Into<SharedString>) -> Div {
+    toolbar_title(div()).min_w_0().truncate().child(text.into())
+}
+
+/// A dialog's footer row: what it holds sits at the right end, 8px apart. Put Cancel (ghost)
+/// before the action.
+pub fn dialog_footer() -> Div {
+    h_flex().w_full().items_center().justify_end().gap_2()
+}
+
+/// The question a confirmation asks before a change that is hard to take back.
+pub struct Confirm {
+    pub title: SharedString,
+    pub body: SharedString,
+    /// The action's label: a specific verb ("Remove", "Block chat"), never "OK".
+    pub action: SharedString,
+    /// Red for a removal or anything that loses work; else the indigo primary.
+    pub destructive: bool,
+}
+
+/// Asks [`Confirm`] in a small centred dialog. Only the action button runs `on_confirm`;
+/// Cancel, Escape and the backdrop keep things as they are.
+pub fn confirm_dialog(
+    confirm: Confirm,
+    on_confirm: impl Fn(&mut Window, &mut App) + Clone + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    window.open_dialog(cx, move |dialog, _, cx| {
+        let on_confirm = on_confirm.clone();
+        let action = if confirm.destructive {
+            destructive_button("confirm-action")
+        } else {
+            primary_button("confirm-action")
+        };
+        dialog_frame(
+            dialog.title(dialog_title(confirm.title.clone())),
+            DialogWidth::Medium,
+            cx,
+        )
+        .child(
+            div()
+                .text_size(TYPE_SECONDARY)
+                .line_height(px(20.0))
+                .child(confirm.body.clone()),
+        )
+        .footer(
+            dialog_footer()
+                .child(
+                    ghost_button("confirm-cancel")
+                        .label("Cancel")
+                        .on_click(|_, window, cx| window.close_dialog(cx)),
+                )
+                .child(
+                    action
+                        .label(confirm.action.clone())
+                        .on_click(move |_, window, cx| {
+                            window.close_dialog(cx);
+                            on_confirm(window, cx);
+                        }),
+                ),
+        )
+    });
+}

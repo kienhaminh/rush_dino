@@ -23,8 +23,7 @@ use crate::client::{ApiClient, ServerKind, connect_code::ConnectCode};
 use crate::fonts::MONO_FONT_FAMILY;
 use crate::state::{AppState, NavSection};
 use crate::theme::{
-    RushTheme, TYPE_MICRO, action_icon, destructive_button, field_control_sm, ghost_button,
-    secondary_button,
+    RushTheme, TYPE_MICRO, action_icon, field_control_sm, ghost_button, secondary_button,
 };
 
 use super::SettingsView;
@@ -84,7 +83,6 @@ pub struct DevicesState {
     pub feedback: Option<(String, bool)>,
     pub new_code: Option<NewConnectCode>,
     pub renaming: Option<(String, Entity<InputState>)>,
-    pub confirm_revoke: Option<String>,
 }
 
 /// Whether Settings lists Devices: only a remote server has other computers to manage.
@@ -327,7 +325,6 @@ impl SettingsView {
             }
         })
         .detach();
-        self.devices.confirm_revoke = None;
         self.devices.renaming = Some((id, input));
         cx.notify();
     }
@@ -350,7 +347,6 @@ impl SettingsView {
     }
 
     fn revoke_device(&mut self, id: String, cx: &mut Context<Self>) {
-        self.devices.confirm_revoke = None;
         self.device_action(
             cx,
             Method::POST,
@@ -409,11 +405,8 @@ pub fn render_computers(
 }
 
 fn note(text: &str, rush: &RushTheme) -> AnyElement {
-    div()
+    crate::theme::note(text.to_owned(), rush)
         .py_3()
-        .text_size(TYPE_MICRO)
-        .text_color(rush.text_muted)
-        .child(text.to_owned())
         .into_any_element()
 }
 
@@ -562,26 +555,7 @@ fn render_device_row(
     // The name alone on the first line; "This computer" leads the quieter line under it.
     let label = device.name.clone();
     let mut trailing: Vec<AnyElement> = Vec::new();
-    let confirming = view.devices.confirm_revoke.as_deref() == Some(device.id.as_str());
-    if confirming {
-        let id = device.id.clone();
-        trailing.push(
-            ghost_button(("device-revoke-cancel", idx))
-                .label("Cancel")
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.devices.confirm_revoke = None;
-                    cx.notify();
-                }))
-                .into_any_element(),
-        );
-        trailing.push(
-            destructive_button(("device-revoke-confirm", idx))
-                .label("Revoke")
-                .disabled(busy)
-                .on_click(cx.listener(move |this, _, _, cx| this.revoke_device(id.clone(), cx)))
-                .into_any_element(),
-        );
-    } else {
+    {
         // Renaming and revoking are rare: both wait in the row's ⋯ menu. This desktop can't
         // revoke itself here: it would lose the server at once.
         let view_entity = cx.entity();
@@ -606,18 +580,33 @@ fn render_device_row(
                         }),
                     );
                 if !current {
-                    let (entity, revoke_id) = (view_entity.clone(), id.clone());
+                    let (entity, revoke_id, revoke_name) =
+                        (view_entity.clone(), id.clone(), name.clone());
                     menu = menu.item(
                         PopupMenuItem::element(move |_, _| {
                             div().text_color(danger).child("Revoke…")
                         })
-                        .on_click(move |_, _, cx| {
-                            let id = revoke_id.clone();
+                        .on_click(move |_, window, cx| {
                             entity.update(cx, |this, cx| {
                                 this.devices.renaming = None;
-                                this.devices.confirm_revoke = Some(id);
                                 cx.notify();
                             });
+                            let (entity, id) = (entity.clone(), revoke_id.clone());
+                            crate::theme::confirm_dialog(
+                                crate::theme::Confirm {
+                                    title: format!("Revoke {revoke_name}?").into(),
+                                    body: "It can't reach the server until it connects again."
+                                        .into(),
+                                    action: "Revoke".into(),
+                                    destructive: true,
+                                },
+                                move |_, cx| {
+                                    let id = id.clone();
+                                    entity.update(cx, |this, cx| this.revoke_device(id, cx));
+                                },
+                                window,
+                                cx,
+                            );
                         }),
                     );
                 }
@@ -626,9 +615,7 @@ fn render_device_row(
             .into_any_element(),
         );
     }
-    let detail = if confirming {
-        "Revoke? This computer can't reach the server until it connects again.".to_owned()
-    } else {
+    let detail = {
         let current = if device.current {
             "This computer · "
         } else {

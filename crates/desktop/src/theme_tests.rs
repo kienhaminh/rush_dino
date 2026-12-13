@@ -7,6 +7,10 @@ use super::{
     TYPE_TITLE, dialog_entrance, dialog_surface, field_control, field_control_sm, field_disabled,
     floating_surface, motion_tokens, style_field_area,
 };
+use super::{
+    DIALOG_WIDTH_LG, DIALOG_WIDTH_MD, DIALOG_WIDTH_SM, DialogWidth, DotTone, TRY_AGAIN,
+    plain_reason,
+};
 
 fn hsla_to_srgb(color: Hsla) -> (f64, f64, f64) {
     let rgba = gpui::Rgba::from(color);
@@ -366,4 +370,59 @@ fn segmented_chosen_segment_sits_above_its_track_on_every_surface() {
             );
         }
     }
+}
+
+#[test]
+fn needs_you_has_its_own_dot_apart_from_running_and_failed() {
+    for rush in [RushTheme::dark(), RushTheme::light()] {
+        let attention = DotTone::Attention.color(&rush);
+        assert_eq!(attention, rush.attention_fill);
+        for other in [DotTone::Ok, DotTone::Live, DotTone::Bad] {
+            assert_ne!(attention, other.color(&rush), "{other:?}");
+        }
+        // A 6px dot is a graphic: it needs 3:1 on the surfaces rows sit on.
+        for surface in [rush.canvas, rush.item, rush.raised] {
+            assert!(contrast_ratio(attention, surface) >= 3.0);
+        }
+    }
+}
+
+#[test]
+fn a_failed_request_reads_as_what_happened() {
+    assert_eq!(
+        plain_reason("error sending request for url (http://127.0.0.1:4100/api/tasks)"),
+        "The server didn't respond. Check that it's running."
+    );
+    assert_eq!(
+        plain_reason("Server returned HTTP 502"),
+        "The server ran into a problem (HTTP 502)."
+    );
+    assert_eq!(
+        plain_reason("Server returned HTTP 404"),
+        "The server doesn't offer this yet (HTTP 404). It may need an update."
+    );
+    assert_eq!(
+        plain_reason("Server returned HTTP 403"),
+        "The server refused the request (HTTP 403)."
+    );
+    assert_eq!(
+        plain_reason("operation timed out"),
+        "The server took too long to answer."
+    );
+    // A sentence the server wrote passes through; only its first line shows.
+    assert_eq!(
+        plain_reason("The bot is paused.\ndetail"),
+        "The bot is paused."
+    );
+    assert_eq!(plain_reason("  "), "Something went wrong.");
+    assert_eq!(TRY_AGAIN, "Try again");
+}
+
+#[test]
+fn dialogs_come_in_three_widths() {
+    assert!(DIALOG_WIDTH_SM < DIALOG_WIDTH_MD && DIALOG_WIDTH_MD < DIALOG_WIDTH_LG);
+    assert_eq!(DialogWidth::Small.px(), px(360.0));
+    assert_eq!(DialogWidth::Medium.px(), px(440.0));
+    assert_eq!(DialogWidth::Large.px(), px(560.0));
+    assert_eq!(DialogWidth::Viewer(px(900.0)).px(), px(900.0));
 }

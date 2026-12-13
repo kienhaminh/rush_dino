@@ -29,8 +29,8 @@ use crate::brand_logos::render_provider_logo;
 use crate::client::{ApiClient, ApiError, loopback_redirect::LoopbackRedirect};
 use crate::state::{NavSection, SettingsSectionKind};
 use crate::theme::{
-    RADIUS_MD, RADIUS_PILL, RADIUS_SM, RushTheme, TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY,
-    action_icon, destructive_button, field_control, ghost_button, secondary_button, section_label,
+    self, RADIUS_MD, RADIUS_SM, RushTheme, TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY, action_icon,
+    field_control, secondary_button, section_label,
 };
 
 use super::components::{DotTone, inline_feedback, page_header};
@@ -55,7 +55,7 @@ impl ConnectorState {
         match self {
             Self::Connecting => "Connecting…",
             Self::Connected => "Connected",
-            Self::SignInRequired(_) => "Sign-in needed",
+            Self::SignInRequired(_) => "Sign in required",
             Self::Error(_) => "Unavailable",
         }
     }
@@ -64,7 +64,7 @@ impl ConnectorState {
         match self {
             Self::Connecting => DotTone::Live,
             Self::Connected => DotTone::Ok,
-            Self::SignInRequired(_) => DotTone::Idle,
+            Self::SignInRequired(_) => DotTone::Attention,
             Self::Error(_) => DotTone::Bad,
         }
     }
@@ -858,7 +858,7 @@ impl SettingsView {
         );
     }
 
-    fn remove_connector(&mut self, name: String, cx: &mut Context<Self>) {
+    pub(super) fn remove_connector(&mut self, name: String, cx: &mut Context<Self>) {
         self.connectors.confirm_remove = None;
         let done = match self.connectors.connector(&name) {
             Some(found) if !is_ready_made(found, &self.connectors.presets) => "Server removed.",
@@ -1012,11 +1012,8 @@ pub fn render_connectors_section(
 }
 
 pub(super) fn note(text: &str, rush: &RushTheme) -> AnyElement {
-    div()
+    crate::theme::note(text.to_owned(), rush)
         .py_4()
-        .text_size(TYPE_MICRO)
-        .text_color(rush.text_muted)
-        .child(text.to_owned())
         .into_any_element()
 }
 
@@ -1035,17 +1032,15 @@ pub(super) fn loaded_list<'a>(
 ) -> Result<&'a [Connector], AnyElement> {
     match view.connectors.list.as_ref() {
         None => Err(note(loading, rush)),
-        Some(Err(err)) => Err(v_flex()
+        Some(Err(err)) => Err(div()
             .py_3()
-            .gap_3()
-            .items_start()
-            .child(inline_feedback(err, true, rush))
-            .child(
-                secondary_button("connectors-retry")
-                    .label("Try again")
+            .child(theme::section_error(
+                &theme::plain_reason(err),
+                theme::retry_button("connectors-retry")
                     .disabled(view.connectors.loading)
                     .on_click(cx.listener(|this, _, _, cx| this.refresh_connectors(cx))),
-            )
+                rush,
+            ))
             .into_any_element()),
         Some(Ok(list)) => Ok(list),
     }
@@ -1074,8 +1069,7 @@ fn render_lists(
         .map(|(idx, connector)| connector_row(view, idx, connector, rush, cx))
         .collect();
     if !added.is_empty() {
-        let panel = render_connector_panel(view, rush, cx);
-        sections.push(section("Your connectors", added, panel, rush));
+        sections.push(section("Your connectors", added, None, rush));
     }
 
     let mut offered: Vec<AnyElement> = Vec::new();
@@ -1301,17 +1295,6 @@ pub(super) fn text_mark(text: String, size: f32, scale: f32, rush: &RushTheme) -
         .into_any_element()
 }
 
-/// A connector's state as a small dot: filled, or a ring while it waits for a sign-in.
-fn state_dot(tone: DotTone, rush: &RushTheme) -> AnyElement {
-    let dot = div().size(px(6.0)).flex_shrink_0().rounded(RADIUS_PILL);
-    if tone == DotTone::Idle {
-        dot.border_1().border_color(rush.text_subtle)
-    } else {
-        dot.bg(tone.color(rush))
-    }
-    .into_any_element()
-}
-
 /// One row of a list: the logo, the name with one line under it (an added connector's state,
 /// else what it does), and actions at the end. Choosing an Available row opens its panel
 /// under the list; an added connector's row is only its actions.
@@ -1386,7 +1369,7 @@ impl RowView {
                             .min_w_0()
                             .items_center()
                             .gap_1p5()
-                            .children(self.tone.map(|tone| state_dot(tone, rush)))
+                            .children(self.tone.map(|tone| theme::status_dot(tone, rush)))
                             .child(
                                 div()
                                     .flex_1()
@@ -1408,122 +1391,4 @@ impl RowView {
             )
             .into_any_element()
     }
-}
-
-/// The panel under a list: an `item` fill as wide as the rows, with their inset, so its text
-/// lines up with the rows' logos. Parts are split by a hairline.
-pub(super) fn panel_box(parts: Vec<AnyElement>, rush: &RushTheme) -> AnyElement {
-    let mut panel = v_flex()
-        .mx(px(-ROW_INSET))
-        .px(px(ROW_INSET + 1.0))
-        .rounded(RADIUS_MD)
-        .bg(rush.item);
-    for (idx, part) in parts.into_iter().enumerate() {
-        if idx > 0 {
-            panel = panel.child(div().w_full().h(px(1.0)).bg(rush.hair));
-        }
-        panel = panel.child(part);
-    }
-    panel.into_any_element()
-}
-
-/// One line of a panel: a title, a line under it, and controls at the end.
-pub(super) fn panel_line(
-    title: String,
-    detail: Option<String>,
-    trailing: Vec<AnyElement>,
-    rush: &RushTheme,
-) -> AnyElement {
-    h_flex()
-        .w_full()
-        .min_h(px(52.0))
-        .py_2p5()
-        .gap_3()
-        .items_center()
-        .child(
-            v_flex()
-                .flex_1()
-                .min_w_0()
-                .gap_0p5()
-                .child(
-                    div()
-                        .truncate()
-                        .text_size(TYPE_SECONDARY)
-                        .line_height(px(18.0))
-                        .text_color(rush.text)
-                        .child(title),
-                )
-                .children(detail.map(|detail| {
-                    div()
-                        .text_size(TYPE_MICRO)
-                        .line_height(px(16.0))
-                        .text_color(rush.text_muted)
-                        .child(detail)
-                })),
-        )
-        .child(
-            h_flex()
-                .flex_shrink_0()
-                .items_center()
-                .gap_1()
-                .children(trailing),
-        )
-        .into_any_element()
-}
-
-/// The panel under Your connectors: the confirmation of a removal.
-pub(super) fn render_connector_panel(
-    view: &SettingsView,
-    rush: &RushTheme,
-    cx: &mut Context<SettingsView>,
-) -> Option<AnyElement> {
-    let state = &view.connectors;
-    let list = state.list.as_ref()?.as_ref().ok()?;
-    let connector = state
-        .confirm_remove
-        .as_deref()
-        .and_then(|name| list.iter().find(|c| c.name == name))?;
-    Some(panel_box(
-        vec![render_remove_confirm(view, connector, rush, cx)],
-        rush,
-    ))
-}
-
-fn render_remove_confirm(
-    view: &SettingsView,
-    connector: &Connector,
-    rush: &RushTheme,
-    cx: &mut Context<SettingsView>,
-) -> AnyElement {
-    let target = connector.name.clone();
-    let (what, name) = if is_ready_made(connector, &view.connectors.presets) {
-        (
-            "Remove connector",
-            shown_name(connector, &view.connectors.presets),
-        )
-    } else {
-        ("Remove server", connector.name.clone())
-    };
-    let cancel = ghost_button("connector-remove-cancel")
-        .label("Cancel")
-        .on_click(cx.listener(|this, _, _, cx| {
-            this.connectors.confirm_remove = None;
-            cx.notify();
-        }));
-    let remove = destructive_button("connector-remove-confirm")
-        .label(what)
-        .disabled(view.connectors.busy)
-        .on_click(cx.listener(move |this, _, _, cx| {
-            this.remove_connector(target.clone(), cx);
-        }));
-    panel_line(
-        format!("Remove {name}?"),
-        Some(if connector.signed_in {
-            "Its sign-in is revoked and its tools go away.".to_owned()
-        } else {
-            "Its tools go away.".to_owned()
-        }),
-        vec![cancel.into_any_element(), remove.into_any_element()],
-        rush,
-    )
 }

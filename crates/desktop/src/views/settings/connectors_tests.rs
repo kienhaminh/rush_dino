@@ -32,7 +32,7 @@ fn state_labels_match_the_web() {
     assert_eq!(ConnectorState::Connected.label(), "Connected");
     assert_eq!(
         ConnectorState::SignInRequired(String::new()).label(),
-        "Sign-in needed"
+        "Sign in required"
     );
     assert_eq!(ConnectorState::Error(String::new()).label(), "Unavailable");
 }

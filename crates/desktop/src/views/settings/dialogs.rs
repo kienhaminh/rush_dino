@@ -12,25 +12,22 @@ use gpui::{
     AnyElement, App, Context, Entity, InteractiveElement as _, IntoElement, ParentElement,
     StatefulInteractiveElement as _, Styled, Window, div, px,
 };
-use gpui_component::{
-    Disableable as _, Icon, IconName, WindowExt as _, h_flex, input::Input, v_flex,
-};
+use gpui_component::{Disableable as _, IconName, WindowExt as _, h_flex, input::Input, v_flex};
 
 use crate::brand_logos::render_provider_logo;
 use crate::theme::{
-    ActiveRushTheme as _, RADIUS_MD, RushTheme, TYPE_MICRO, TYPE_SECONDARY, dialog_entrance,
-    dialog_surface, field_area, field_control, ghost_button, primary_button, section_heading,
-    segmented, toolbar_title,
+    ActiveRushTheme as _, DialogWidth, RADIUS_MD, RushTheme, TYPE_MICRO, TYPE_SECONDARY,
+    destructive_button, dialog_footer, dialog_frame, error_line, field_area, field_control,
+    ghost_button, primary_button, section_heading, segmented, toolbar_title,
 };
 
 use super::SettingsView;
 use super::connectors::{
-    ClientForm, Panel, ServerAuth, client_form_text, initial, package_logo, packages, shown_name,
-    text_mark,
+    ClientForm, Panel, ServerAuth, client_form_text, initial, is_ready_made, package_logo,
+    packages, shown_name, text_mark,
 };
 use super::providers::{MODEL_KEYS, SERVICE_KEYS};
 
-const DIALOG_WIDTH: f32 = 420.0;
 const TITLE_LOGO: f32 = 20.0;
 
 /// A dialog Settings can show.
@@ -44,6 +41,10 @@ pub enum SettingsDialog {
     Custom,
     /// Change the address or key of the server of this name.
     Edit(String),
+    /// Confirm removing the connector or server of this name.
+    Remove(String),
+    /// Confirm undoing the bot run of this checkpoint.
+    UndoRun(String),
     /// The OAuth client a connector's sign-in asks for.
     Client {
         connector: String,
@@ -136,10 +137,24 @@ impl SettingsView {
     /// Opens, changes or closes the dialog to match the page's state. Runs every render;
     /// opening and closing wait until the frame is drawn.
     pub(super) fn sync_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        match wanted_dialog(
-            self.connectors.panel.as_ref(),
-            self.connectors.client_form.as_ref(),
-        ) {
+        let wanted = self
+            .connectors
+            .confirm_remove
+            .clone()
+            .map(SettingsDialog::Remove)
+            .or_else(|| {
+                self.sandbox
+                    .confirm_undo
+                    .clone()
+                    .map(SettingsDialog::UndoRun)
+            })
+            .or_else(|| {
+                wanted_dialog(
+                    self.connectors.panel.as_ref(),
+                    self.connectors.client_form.as_ref(),
+                )
+            });
+        match wanted {
             Some(kind) => {
                 let opening = !self.dialog_open;
                 let changed = self.dialog_kind.as_ref() != Some(&kind);
@@ -196,6 +211,8 @@ impl SettingsView {
         }
         self.connectors.panel = None;
         self.connectors.client_form = None;
+        self.connectors.confirm_remove = None;
+        self.sandbox.confirm_undo = None;
         if self
             .connectors
             .feedback
@@ -217,6 +234,7 @@ impl SettingsView {
     fn dialog_busy(&self) -> bool {
         match self.dialog_kind {
             Some(SettingsDialog::Key(_)) => self.saving_credentials,
+            Some(SettingsDialog::UndoRun(_)) => self.sandbox.busy,
             Some(_) => self.connectors.busy,
             None => false,
         }
@@ -237,7 +255,8 @@ impl SettingsView {
             Some(SettingsDialog::Custom) => self.add_custom(window, cx),
             Some(SettingsDialog::Edit(name)) => self.save_server_edit(name, false, cx),
             Some(SettingsDialog::Client { .. }) => self.save_client_and_sign_in(window, cx),
-            None => {}
+            // Enter never removes: only the red button does.
+            Some(SettingsDialog::Remove(_) | SettingsDialog::UndoRun(_)) | None => {}
         }
     }
 
@@ -265,6 +284,8 @@ impl SettingsView {
             SettingsDialog::Package(name) => self.package_parts(&name, &rush, cx)?,
             SettingsDialog::Custom => self.custom_parts(&rush, cx),
             SettingsDialog::Edit(name) => self.edit_parts(&name, &rush, cx)?,
+            SettingsDialog::Remove(name) => self.remove_parts(&name, &rush, cx)?,
+            SettingsDialog::UndoRun(id) => self.undo_run_parts(&id, &rush, cx)?,
             SettingsDialog::Client {
                 connector,
                 setup_url,
@@ -579,6 +600,106 @@ impl SettingsView {
         })
     }
 
+    /// The confirmation before a connector or server goes: what goes with it, Cancel, and the
+    /// red action.
+    fn remove_parts(
+        &mut self,
+        name: &str,
+        rush: &RushTheme,
+        cx: &mut Context<Self>,
+    ) -> Option<Parts> {
+        let connector = self.connectors.connector(name)?;
+        let ready_made = is_ready_made(connector, &self.connectors.presets);
+        let (action, shown) = if ready_made {
+            (
+                "Remove connector",
+                shown_name(connector, &self.connectors.presets),
+            )
+        } else {
+            ("Remove server", connector.name.clone())
+        };
+        let what_goes = if connector.signed_in {
+            "Its sign-in is revoked and its tools go away."
+        } else {
+            "Its tools go away."
+        };
+        let busy = self.connectors.busy;
+        let target = name.to_owned();
+        let body = v_flex()
+            .w_full()
+            .gap_3()
+            .child(
+                div()
+                    .text_size(TYPE_SECONDARY)
+                    .line_height(px(20.0))
+                    .child(what_goes),
+            )
+            .children(self.connector_error().map(|error| error_line(&error, rush)));
+        let footer = dialog_footer()
+            .child(self.cancel_button("dialog-remove-cancel", busy, cx))
+            .child(
+                destructive_button("dialog-remove-confirm")
+                    .label(action)
+                    .disabled(busy)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.remove_connector(target.clone(), cx);
+                    })),
+            );
+        Some(Parts {
+            title: dialog_title(
+                package_logo(name, TITLE_LOGO, rush, cx),
+                format!("Remove {shown}?"),
+            ),
+            body: body.into_any_element(),
+            footer: footer.into_any_element(),
+            busy,
+        })
+    }
+
+    /// The confirmation before a run is undone: what changes, Cancel, and the red action.
+    fn undo_run_parts(
+        &mut self,
+        id: &str,
+        _rush: &RushTheme,
+        cx: &mut Context<Self>,
+    ) -> Option<Parts> {
+        let checkpoint = self
+            .sandbox
+            .checkpoints
+            .as_ref()
+            .and_then(|list| list.as_ref().ok())
+            .and_then(|list| list.iter().find(|c| c.id == id))?;
+        let bot = checkpoint.bot_id.clone();
+        let repo = super::sandbox::repo_name(&checkpoint.repo).to_owned();
+        let busy = self.sandbox.busy;
+        let target = id.to_owned();
+        let body = div()
+            .text_size(TYPE_SECONDARY)
+            .line_height(px(20.0))
+            .child(format!(
+                "The files in {repo} go back to how they were before {bot}'s run. Files it \
+                 added are removed; its commits stay."
+            ));
+        let footer = dialog_footer()
+            .child(self.cancel_button("dialog-undo-cancel", busy, cx))
+            .child(
+                destructive_button("dialog-undo-confirm")
+                    .label("Undo run")
+                    .disabled(busy)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.undo_checkpoint(target.clone(), cx);
+                    })),
+            );
+        Some(Parts {
+            title: crate::theme::dialog_title(format!("Undo {bot}'s run?"))
+                .mr_6()
+                .into_any_element(),
+            body: body.into_any_element(),
+            footer: footer.into_any_element(),
+            busy,
+        })
+    }
+
     fn client_parts(
         &mut self,
         connector: &str,
@@ -677,12 +798,7 @@ fn open_dialog(settings: Entity<SettingsView>, window: &mut Window, cx: &mut App
         let guard = settings.clone();
         let ok = settings.clone();
         let closed = settings.clone();
-        dialog
-            .title(parts.title)
-            .w(px(DIALOG_WIDTH))
-            .centered()
-            .px_5()
-            .py_4()
+        dialog_frame(dialog.title(parts.title), DialogWidth::Medium, cx)
             .child(parts.body)
             .footer(parts.footer)
             .close_button(!parts.busy)
@@ -693,8 +809,6 @@ fn open_dialog(settings: Entity<SettingsView>, window: &mut Window, cx: &mut App
                 false
             })
             .on_close(move |_, _, cx| closed.update(cx, |view, cx| view.dialog_closed(cx)))
-            .entrance(dialog_entrance())
-            .map(|dialog| dialog_surface(dialog, cx.rush_theme()))
     });
 }
 
@@ -729,24 +843,6 @@ fn note_line(text: String, rush: &RushTheme) -> gpui::Div {
         .line_height(px(16.0))
         .text_color(rush.text_muted)
         .child(text)
-}
-
-fn error_line(text: &str, rush: &RushTheme) -> gpui::Div {
-    h_flex()
-        .gap_1p5()
-        .items_start()
-        .child(
-            Icon::new(IconName::CircleX)
-                .size(px(14.0))
-                .text_color(rush.danger),
-        )
-        .child(
-            div()
-                .text_size(TYPE_MICRO)
-                .line_height(px(16.0))
-                .text_color(rush.danger)
-                .child(text.to_owned()),
-        )
 }
 
 /// One way of adding a package: a radio mark, its name and what it lets bots do.

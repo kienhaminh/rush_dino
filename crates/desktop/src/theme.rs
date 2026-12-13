@@ -22,6 +22,13 @@ use serde::{Deserialize, Serialize};
 
 use crate::fonts::{MONO_FONT_FAMILY, UI_FONT_FAMILY};
 
+#[path = "theme_dialogs.rs"]
+mod dialogs;
+#[path = "theme_states.rs"]
+mod states;
+pub use dialogs::*;
+pub use states::*;
+
 /// User-selectable appearance preference (`docs/design.md` §5.4).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
