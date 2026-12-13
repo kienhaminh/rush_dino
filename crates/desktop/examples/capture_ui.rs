@@ -73,7 +73,6 @@ fn side_width(w: f32) -> f32 {
     if w < 1000.0 { 0.0 } else { 256.0 }
 }
 
-/// How far a point right of the old 48 px icon rail moved with the app sidebar.
 /// Where Settings' work area starts: right after the app sidebar (it has no sidebar of its own).
 fn page_x0(w: f32) -> f32 {
     side_width(w)
@@ -95,6 +94,7 @@ fn sub_x(w: f32, index: usize) -> f32 {
     side_width(w) + 52.0 + [0.0, 58.0, 124.0][index]
 }
 
+/// How far a point right of the old 48 px icon rail moved with the app sidebar.
 fn shift(w: f32) -> f32 {
     side_width(w) - 48.0
 }
@@ -3105,9 +3105,10 @@ fn setup_telegram_connected(state: &mut AppState) {
 }
 
 /// The chosen chat's header (64 px) ends 20 px before the 300 px panel, or before the window's
-/// edge once the panel stacks under the chat (below 1100 px); the state select sits at its end.
+/// edge once the panel stacks under the chat (less than 760 px beside the sidebar and the 280 px
+/// list); the state select sits at its end.
 fn channel_header_end(w: f32) -> f32 {
-    if w < 1100.0 {
+    if w - side_width(w) - 280.0 < 760.0 {
         w - 20.0
     } else {
         w - 300.0 - 20.0

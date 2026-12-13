@@ -81,8 +81,9 @@ const DETAIL_REFRESH: Duration = Duration::from_secs(4);
 const CENTRE_MAX_WIDTH: f32 = 620.0;
 /// The panel of who is in the chat (mock `.ins`).
 const PANEL_WIDTH: f32 = 300.0;
-/// Below this window width the panel moves under the chosen chat, in its scroll.
-const PANEL_DOCK_MIN: f32 = 1100.0;
+/// Below this width beside the list (the window less the app sidebar and the list column), the
+/// panel moves under the chosen chat, in its scroll: the chat keeps about 460px beside it.
+const PANEL_DOCK_MIN: f32 = 760.0;
 /// The chosen chat's header row (mock `.ch-hd`): platform logo beside the title, state on the right.
 const HEADER_HEIGHT: f32 = 64.0;
 const LIST_AVATAR: f32 = 32.0;
@@ -1761,7 +1762,10 @@ impl Render for ChannelsView {
             cx,
         );
         let padding = crate::theme::page_content_padding(window);
-        let stacked = f32::from(window.viewport_size().width) < PANEL_DOCK_MIN;
+        let beside_list = f32::from(window.viewport_size().width)
+            - f32::from(crate::shell::app_sidebar_width(self.app_state.read(cx)))
+            - LIST_WIDTH;
+        let stacked = beside_list < PANEL_DOCK_MIN;
         let content = match (self.render_status(padding, &rush, cx), selected) {
             (Some(status), _) => status,
             (None, Some(channel)) => h_flex()
