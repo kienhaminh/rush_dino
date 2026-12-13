@@ -54,15 +54,6 @@ pub fn github_desktop_checker() -> DesktopChecker {
     })
 }
 
-/// A checker that answers with `release` and never touches the network.
-#[cfg(any(test, feature = "visual-snapshot"))]
-pub fn fixed_desktop_checker(release: Option<DesktopRelease>) -> DesktopChecker {
-    Arc::new(move || {
-        let release = release.clone();
-        Box::pin(async move { Ok(release) })
-    })
-}
-
 /// What `AppState` knows about updates.
 pub struct UpdatesState {
     /// The footer popover is open.
