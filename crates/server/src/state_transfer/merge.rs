@@ -151,6 +151,7 @@ pub(super) const MATCHES: &[Match] = &[
                 WHERE m.id <> s.id AND s.id NOT IN (SELECT id FROM main.channels) GROUP BY s.id",
         refs: &[
             ("bot_tasks", "origin_channel_id"),
+            ("channel_memory_items", "channel_id"),
             ("channel_messages", "channel_id"),
             ("channel_seats", "channel_id"),
         ],
@@ -182,6 +183,7 @@ pub(super) const MATCHES: &[Match] = &[
                 GROUP BY s.id",
         refs: &[
             ("context_channel_accounts", "inbound_id"),
+            ("channel_memory_items", "source_message_id"),
             ("channel_message_turns", "inbound_id"),
             ("channel_messages", "discussion_root_id"),
             ("channel_turn_runs", "inbound_id"),

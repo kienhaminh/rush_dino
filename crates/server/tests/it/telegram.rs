@@ -1006,8 +1006,7 @@ async fn a_group_waits_for_review_then_the_lead_bot_answers_it_with_its_own_acco
     assert_eq!(channel["kind"], "group");
     assert_eq!(channel["title"], "VIP customers");
     assert_eq!(channel["headline"], "");
-    assert_eq!(channel["summary"], "");
-    assert_eq!(channel["summaryUpdatedAt"], Value::Null);
+    assert!(channel.get("summary").is_none(), "{channel}");
     assert_eq!(channel["seats"][0]["botId"], "main");
     assert_eq!(channel["seats"][0]["role"], "lead");
     let channel_id = channel["id"].as_str().unwrap().to_owned();
@@ -1059,7 +1058,7 @@ async fn a_group_waits_for_review_then_the_lead_bot_answers_it_with_its_own_acco
         for expected in [
             "channel_send",
             "channel_history",
-            "channel_summary",
+            "channel_memory",
             "channel_delivery",
             "channel_react",
             "bash",
@@ -1149,26 +1148,17 @@ async fn a_group_waits_for_review_then_the_lead_bot_answers_it_with_its_own_acco
     );
     assert_eq!(messages[0]["senderRole"], "customer");
 
-    // 5. The review routes: what the bots did, what was started there, and who wrote.
-    let (status, activity) = api
+    // 5. The review routes: the chat's memory (empty until a bot writes), what was started
+    // there, and who wrote.
+    let (status, memory) = api
         .call(
             Method::GET,
-            &format!("/api/channels/{channel_id}/activity"),
+            &format!("/api/channels/{channel_id}/memory"),
             None,
         )
         .await;
-    assert_eq!(status, StatusCode::OK, "{activity}");
-    assert!(
-        activity
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|item| item["kind"] == "reply"
-                && item["botId"] == "main"
-                && item["text"] == "replied in the chat"
-                && item["failed"] == false),
-        "{activity}"
-    );
+    assert_eq!(status, StatusCode::OK, "{memory}");
+    assert_eq!(memory["items"], json!([]), "{memory}");
     let (status, tasks) = api
         .call(
             Method::GET,
@@ -1207,7 +1197,7 @@ async fn a_group_waits_for_review_then_the_lead_bot_answers_it_with_its_own_acco
         ]
     );
     let (status, _) = api
-        .call(Method::GET, "/api/channels/missing/activity", None)
+        .call(Method::GET, "/api/channels/missing/memory", None)
         .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 

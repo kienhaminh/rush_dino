@@ -36,6 +36,7 @@ pub(crate) const TABLES: &[(&str, TableClass)] = &[
     ("bot_telegram_connections", TableClass::Carry),
     ("bots", TableClass::Carry),
     ("channel_delivery_choices", TableClass::Carry),
+    ("channel_memory_items", TableClass::Carry),
     ("channel_message_turns", TableClass::Carry),
     ("channel_messages", TableClass::Carry),
     ("channel_participants", TableClass::Carry),

@@ -1826,3 +1826,56 @@ async fn channel_tools_removal_preserves_history_and_current_channels() {
         .unwrap();
     assert!(!columns.iter().any(|name| name == "tools"));
 }
+
+#[tokio::test]
+async fn channel_memory_upgrade_keeps_each_leads_summary_as_an_about_item() {
+    let home = tempfile::tempdir().unwrap();
+    let pool = init_pool(&home.path().join("data.db")).await.unwrap();
+    let previous = sqlx::migrate::Migrator {
+        migrations: MIGRATOR
+            .iter()
+            .filter(|m| m.version < 20261214100000)
+            .cloned()
+            .collect(),
+        ..sqlx::migrate::Migrator::DEFAULT
+    };
+    previous.run(&pool).await.unwrap();
+    sqlx::query("INSERT INTO channels (id, platform, external_chat_id, kind, conversation_id, headline, summary, summary_updated_at, updated_at) VALUES \
+        ('kept', 'telegram', '1', 'group', 'conv-1', 'Chairs', '  Anna wants four chairs. ', '2026-12-01T10:00:00Z', '2026-12-02T10:00:00Z'), \
+        ('blank', 'telegram', '2', 'group', 'conv-2', '', '   ', NULL, '2026-12-02T10:00:00Z')")
+        .execute(&pool).await.unwrap();
+    sqlx::query(
+        "INSERT INTO channel_seats (channel_id, bot_id, role) VALUES ('kept', 'main', 'lead')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    run_migrations(&pool).await.unwrap();
+    let items: Vec<(String, String, String, Option<String>, String)> = sqlx::query_as(
+        "SELECT channel_id, kind, text, written_by, updated_at FROM channel_memory_items",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        items,
+        vec![(
+            "kept".into(),
+            "about".into(),
+            "Anna wants four chairs.".into(),
+            Some("main".into()),
+            "2026-12-01T10:00:00Z".into()
+        )]
+    );
+    let headline: String = sqlx::query_scalar("SELECT headline FROM channels WHERE id = 'kept'")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(headline, "Chairs");
+    let columns: Vec<String> = sqlx::query_scalar("SELECT name FROM pragma_table_info('channels')")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    assert!(!columns.iter().any(|name| name.starts_with("summary")));
+}

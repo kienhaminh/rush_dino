@@ -1,7 +1,6 @@
 //! Rules of the Channels page: labels, what each channel and its review sections show, and the
 //! request bodies for the operator-only channel routes (docs/features/channels.md#review).
 
-use chrono::{DateTime, TimeZone};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -102,12 +101,9 @@ pub struct Channel {
     pub notes: String,
     #[serde(default)]
     pub seats: Vec<ChannelSeat>,
-    /// The lead's one-line headline, `""` when it has written none.
+    /// The one-line headline the chat's bots keep, `""` when none has written it.
     #[serde(default)]
     pub headline: String,
-    /// The lead's short summary, `""` when it has written none.
-    #[serde(default)]
-    pub summary: String,
     /// Incoming messages held while the chat is not active.
     #[serde(default)]
     pub held_count: u64,
@@ -330,218 +326,77 @@ pub fn held_groups<'a>(messages: &[&'a ChannelMessage]) -> Vec<HeldGroup<'a>> {
     groups.into_iter().map(|(_, group)| group).collect()
 }
 
-// ---- What the bots did
+// ---- What the bots remember
 
-/// One thing a bot did in or for the chat (`GET /api/channels/:id/activity`).
+/// What a memory item records; the page shows one section per kind.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MemoryKind {
+    About,
+    Decided,
+    Open,
+    Instruction,
+    Lesson,
+    /// A kind a newer server added.
+    #[serde(other)]
+    Other,
+}
+
+impl MemoryKind {
+    /// The page's order: what the chat is about, then what holds, then how to work there.
+    pub const SHOWN: [Self; 6] = [
+        Self::About,
+        Self::Decided,
+        Self::Open,
+        Self::Instruction,
+        Self::Lesson,
+        Self::Other,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::About => "About this chat",
+            Self::Decided => "Decided",
+            Self::Open => "Still open",
+            Self::Instruction => "Instructions",
+            Self::Lesson => "Lessons",
+            Self::Other => "Other notes",
+        }
+    }
+}
+
+/// One thing the chat's bots keep in mind (`GET /api/channels/:id/memory`).
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct ChannelActivity {
+pub struct MemoryItem {
     pub id: String,
-    #[serde(default)]
-    pub bot_id: String,
-    pub bot_name: String,
-    /// A server-written sentence that follows the bot's name; it already names the peer.
+    pub kind: MemoryKind,
     pub text: String,
     #[serde(default)]
-    pub peer_bot_name: Option<String>,
+    pub written_by: Option<String>,
     #[serde(default)]
-    pub task_title: Option<String>,
+    pub written_by_name: Option<String>,
+    pub updated_at: String,
+}
+
+/// The chat's shared memory, kept by its speaking bots during the conversation.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChannelMemory {
     #[serde(default)]
-    pub failed: bool,
-    #[serde(default)]
-    pub error: Option<String>,
-    pub at: String,
+    pub items: Vec<MemoryItem>,
 }
 
-/// A run of sentence text, `strong` for a bot's name.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Span {
-    pub text: String,
-    pub strong: bool,
-}
-
-fn span(text: impl Into<String>, strong: bool) -> Span {
-    Span {
-        text: text.into(),
-        strong,
-    }
-}
-
-/// Where `name` sits in `text` as a whole word (not inside a longer word).
-fn whole_word(text: &str, name: &str) -> Option<usize> {
-    if name.is_empty() {
-        return None;
-    }
-    text.match_indices(name).map(|(at, _)| at).find(|&at| {
-        let before = text[..at].chars().next_back();
-        let after = text[at + name.len()..].chars().next();
-        !before.is_some_and(char::is_alphanumeric) && !after.is_some_and(char::is_alphanumeric)
-    })
-}
-
-impl ChannelActivity {
-    /// The bot's name, then the server's sentence with the peer's name in it marked; the
-    /// sentence stays verbatim when the peer's name is not a whole word in it.
-    pub fn sentence(&self) -> Vec<Span> {
-        let mut spans = vec![span(self.bot_name.clone(), true)];
-        let text = self.text.trim();
-        let peer = self.peer_bot_name.as_deref().map(str::trim).unwrap_or("");
-        match whole_word(text, peer) {
-            Some(at) => {
-                spans.push(span(format!(" {}", &text[..at]), false));
-                spans.push(span(peer, true));
-                let rest = &text[at + peer.len()..];
-                if !rest.is_empty() {
-                    spans.push(span(rest, false));
-                }
-            }
-            None => spans.push(span(format!(" {text}"), false)),
-        }
-        spans
-    }
-
-    /// A failure's fixed label.
-    pub fn failure(&self) -> Option<&str> {
-        self.failed.then(|| {
-            self.error
-                .as_deref()
-                .map(str::trim)
-                .filter(|e| !e.is_empty())
-                .unwrap_or("Something went wrong")
+/// The memory's items by kind, in the page's order, skipping kinds with none.
+pub fn memory_sections(items: &[MemoryItem]) -> Vec<(MemoryKind, Vec<&MemoryItem>)> {
+    MemoryKind::SHOWN
+        .into_iter()
+        .map(|kind| {
+            let shown: Vec<&MemoryItem> = items.iter().filter(|item| item.kind == kind).collect();
+            (kind, shown)
         })
-    }
-
-    /// The title of the task a bot started.
-    pub fn detail(&self) -> Option<&str> {
-        self.task_title
-            .as_deref()
-            .map(str::trim)
-            .filter(|t| !t.is_empty())
-    }
-}
-
-/// One day of activity: its label ("Today", "30 Nov") and each row with its time.
-#[derive(Debug, Clone, PartialEq)]
-pub struct ActivityDay<'a> {
-    pub label: String,
-    pub rows: Vec<(&'a ChannelActivity, String)>,
-}
-
-/// Activity (newest first) in runs of one local day each.
-pub fn activity_days<'a, Tz: TimeZone>(
-    items: &'a [ChannelActivity],
-    now: &DateTime<Tz>,
-) -> Vec<ActivityDay<'a>>
-where
-    Tz::Offset: std::fmt::Display,
-{
-    let mut days: Vec<ActivityDay<'a>> = Vec::new();
-    for item in items {
-        let at = DateTime::parse_from_rfc3339(&item.at)
-            .ok()
-            .map(|at| at.with_timezone(&now.timezone()));
-        let label = crate::models::brain::format_day(&item.at, now);
-        let time = at
-            .map(|at| at.format("%H:%M").to_string())
-            .unwrap_or_default();
-        match days.last_mut() {
-            Some(day) if day.label == label => day.rows.push((item, time)),
-            _ => days.push(ActivityDay {
-                label,
-                rows: vec![(item, time)],
-            }),
-        }
-    }
-    days
-}
-
-impl ChannelActivity {
-    /// Two rows stack when they say the same thing: the same bot, sentence and failure, and
-    /// neither names a task.
-    fn stacks_with(&self, other: &Self) -> bool {
-        self.detail().is_none()
-            && other.detail().is_none()
-            && self.bot_id == other.bot_id
-            && self.bot_name == other.bot_name
-            && self.text.trim() == other.text.trim()
-            && self.failure() == other.failure()
-    }
-}
-
-/// One row of a day's activity, or a stack of consecutive rows that say the same thing.
-#[derive(Debug, Clone, PartialEq)]
-pub struct ActivityRun<'a> {
-    /// Newest first, each with its time.
-    pub rows: Vec<(&'a ChannelActivity, String)>,
-}
-
-impl<'a> ActivityRun<'a> {
-    /// The newest row, which the stack shows.
-    pub fn first(&self) -> (&'a ChannelActivity, &str) {
-        let (item, time) = &self.rows[0];
-        (item, time.as_str())
-    }
-
-    /// How many rows the stack holds; 1 is a plain row.
-    pub fn count(&self) -> usize {
-        self.rows.len()
-    }
-
-    /// The stack's key while it is open: its oldest row, which stays put as new rows join the
-    /// top.
-    pub fn key(&self) -> &str {
-        self.rows
-            .last()
-            .map(|(item, _)| item.id.as_str())
-            .unwrap_or_default()
-    }
-}
-
-/// A day's rows with consecutive rows that say the same thing stacked.
-pub fn activity_runs<'a>(rows: &[(&'a ChannelActivity, String)]) -> Vec<ActivityRun<'a>> {
-    let mut runs: Vec<ActivityRun<'a>> = Vec::new();
-    for (item, time) in rows {
-        match runs.last_mut() {
-            Some(run) if run.rows[0].0.stacks_with(item) => run.rows.push((item, time.clone())),
-            _ => runs.push(ActivityRun {
-                rows: vec![(item, time.clone())],
-            }),
-        }
-    }
-    runs
-}
-
-/// Stacks the activity section shows before "Show earlier".
-pub const ACTIVITY_PREVIEW: usize = 6;
-
-/// What the activity section shows: each day's stacks under its label, newest first, and how
-/// many entries a cut leaves out.
-#[derive(Debug, Clone, PartialEq)]
-pub struct ActivityView<'a> {
-    pub days: Vec<(String, Vec<ActivityRun<'a>>)>,
-    /// Entries (not stacks) left out; 0 when everything shows.
-    pub hidden: usize,
-}
-
-/// The days' stacks, cut after `limit` stacks when one is given, so a long history does not
-/// push the rest of the page down.
-pub fn activity_view<'a>(days: &[ActivityDay<'a>], limit: Option<usize>) -> ActivityView<'a> {
-    let mut left = limit.unwrap_or(usize::MAX);
-    let mut view = ActivityView {
-        days: Vec::new(),
-        hidden: 0,
-    };
-    for day in days {
-        let mut runs = activity_runs(&day.rows);
-        let shown = runs.len().min(left);
-        view.hidden += runs[shown..].iter().map(ActivityRun::count).sum::<usize>();
-        runs.truncate(shown);
-        left -= shown;
-        if !runs.is_empty() {
-            view.days.push((day.label.clone(), runs));
-        }
-    }
-    view
+        .filter(|(_, shown)| !shown.is_empty())
+        .collect()
 }
 
 // ---- Started from this chat
@@ -740,8 +595,9 @@ pub fn messages_path(id: &str) -> String {
     format!("{}/messages", channel_path(id))
 }
 
-pub fn activity_path(id: &str) -> String {
-    format!("{}/activity", channel_path(id))
+/// The page shows only the newest lesson.
+pub fn memory_path(id: &str) -> String {
+    format!("{}/memory", channel_path(id))
 }
 
 pub fn tasks_path(id: &str) -> String {

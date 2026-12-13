@@ -986,7 +986,7 @@ async fn runtime_view_reports_full_deduped_tools_and_migration_unrestricts_legac
         "send_user",
         "channel_send",
         "channel_history",
-        "channel_summary",
+        "channel_memory",
         "channel_roles",
         "channel_react",
         "channel_delivery",

@@ -155,6 +155,10 @@ impl AgentEngine {
             origin,
             crate::channel_turn::channel_of_conversation(conversation_id),
         ) {
+            if let Some(memory) = crate::channel_memory::chat_memory(&self.pool, channel_id).await?
+            {
+                prior_history.push(memory);
+            }
             if let Some(discussion) = crate::channel_discussion::recent_discussion(
                 &self.pool,
                 channel_id,

@@ -198,6 +198,27 @@ fn revision(m: &fs::Metadata) -> String {
     DateTime::<Utc>::from(m.modified().unwrap_or(std::time::UNIX_EPOCH))
         .to_rfc3339_opts(SecondsFormat::Nanos, true)
 }
+/// Sets `f`'s modification time one nanosecond after `before`'s, leaving its access time.
+fn past(f: &File, before: &fs::Metadata) -> Result<(), String> {
+    let (sec, nsec) = match before.mtime_nsec() {
+        n if n >= 999_999_999 => (before.mtime() + 1, 0),
+        n => (before.mtime(), n + 1),
+    };
+    let times = [
+        libc::timespec {
+            tv_sec: 0,
+            tv_nsec: libc::UTIME_OMIT,
+        },
+        libc::timespec {
+            tv_sec: sec as libc::time_t,
+            tv_nsec: nsec as _,
+        },
+    ];
+    if unsafe { libc::futimens(f.as_raw_fd(), times.as_ptr()) } != 0 {
+        return Err(err(std::io::Error::last_os_error()));
+    }
+    Ok(())
+}
 fn kind(path: &str, m: &fs::Metadata) -> FileKind {
     if m.is_dir() {
         if path.to_ascii_lowercase().ends_with(".canvas") {
@@ -567,6 +588,11 @@ pub(super) fn write(
         }
         f.write_all(content.as_bytes()).map_err(err)?;
         f.sync_all().map_err(err)?;
+        // A save in the same clock tick as the change it replaces would keep that revision,
+        // so a later save from the old revision would pass the check; move it one tick on.
+        if revision(&f.metadata().map_err(err)?) == expected {
+            past(&f, &before)?;
+        }
         let current = open_at(&d, leaf, libc::O_RDONLY)?.metadata().map_err(err)?;
         if current.ino() != before.ino()
             || current.dev() != before.dev()

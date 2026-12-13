@@ -311,8 +311,8 @@ api_routes! {
     "/api/channels/:id/messages" {
         GET routes::channels::messages => "Read an outside chat's recent messages in and out",
     }
-    "/api/channels/:id/activity" {
-        GET routes::channels::activity => "Read what the bots did in an outside chat, newest first",
+    "/api/channels/:id/memory" {
+        GET routes::channels::memory => "Read the memory an outside chat's bots keep: its headline and items",
     }
     "/api/channels/:id/tasks" {
         GET routes::channels::tasks => "Read board tasks started from an outside chat and what from it needs the operator",

@@ -17,6 +17,7 @@ mod bot_self;
 mod bot_tasks;
 pub mod caller;
 mod channel_discussion;
+mod channel_memory;
 pub mod channel_receipt;
 pub mod channel_turn;
 mod command_output;

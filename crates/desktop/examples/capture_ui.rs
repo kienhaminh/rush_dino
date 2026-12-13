@@ -763,17 +763,6 @@ fn scenes() -> Vec<Scene> {
             setup_channels_active,
             CHANNEL_FIRST_TASK,
         ),
-        scene(
-            "channels_long_activity",
-            setup_channels_long_activity,
-            false,
-        ),
-        // A stack of replies opens to each one's time.
-        click_scene(
-            "channels_activity_stack_open",
-            setup_channels_active,
-            CHANNEL_ACTIVITY_STACK,
-        ),
         // Settings.
         scene("settings_server", setup_settings_server, true),
         scene("settings_app", setup_settings_app, true),
@@ -2908,11 +2897,9 @@ const CHANNEL_STATE_BLOCKED: ClickAt = |w, _| (channel_header_end(w) - 55.0, 146
 const CHANNEL_FIRST_ROW: ClickAt = |_, _| (48.0 + 8.0 + 140.0, 100.0);
 /// The task row under "Started from this chat", right under the summary in the active chat.
 const CHANNEL_FIRST_TASK: ClickAt = |_, _| (520.0, 308.0);
-/// The stack of Dino's three replies, first under "Today" in the active chat.
-const CHANNEL_ACTIVITY_STACK: ClickAt = |_, _| (520.0, 472.0);
 
 /// `hh:mm` today (or `days_ago` days before) in the local zone, as the server's UTC stamp, so
-/// the activity shows the same times on every run.
+/// the page shows the same times on every run.
 fn channel_stamp(days_ago: i64, hour: u32, minute: u32) -> String {
     (chrono::Local::now().date_naive() - chrono::Duration::days(days_ago))
         .and_hms_opt(hour, minute, 0)
@@ -2930,7 +2917,6 @@ fn channels_fixture() -> serde_json::Value {
                    state: &str,
                    notes: &str,
                    headline: &str,
-                   summary: &str,
                    held: u64,
                    seats: serde_json::Value| {
         json!({
@@ -2938,24 +2924,13 @@ fn channels_fixture() -> serde_json::Value {
             "kind": kind, "title": title, "state": state, "notes": notes,
             "conversationId": format!("channel-{id}"), "createdAt": "2026-11-30T08:00:00Z",
             "updatedAt": "2026-11-30T09:00:00Z", "messageCount": 4, "seats": seats,
-            "headline": headline, "summary": summary,
-            "summaryUpdatedAt": if summary.is_empty() { serde_json::Value::Null } else { json!("2026-12-04T18:40:00Z") },
+            "headline": headline,
             "heldCount": held,
         })
     };
-    let act = |id: &str,
-               kind: &str,
-               bot: (&str, &str),
-               text: &str,
-               peer: Option<(&str, &str)>,
-               title: Option<&str>,
-               error: Option<&str>,
-               at: String| {
-        json!({
-            "id": id, "kind": kind, "botId": bot.0, "botName": bot.1, "text": text,
-            "peerBotId": peer.map(|p| p.0), "peerBotName": peer.map(|p| p.1), "taskTitle": title,
-            "failed": error.is_some(), "errorCode": error.map(|_| "rate_limited"), "error": error, "at": at,
-        })
+    let item = |id: &str, kind: &str, bot: (&str, &str), text: &str, at: String| {
+        json!({ "id": id, "kind": kind, "text": text, "writtenBy": bot.0, "writtenByName": bot.1,
+                "sourceMessageId": null, "updatedAt": at })
     };
     let work = |id: &str,
                 kind: &str,
@@ -2981,37 +2956,37 @@ fn channels_fixture() -> serde_json::Value {
     json!({
         // The server lists pending chats first.
         "channels": [
-            channel("c2", "group", "Hanoi resellers", "pending", "", "", "", 4, json!([
+            channel("c2", "group", "Hanoi resellers", "pending", "", "", 4, json!([
                 seat("main", "Dino", "lead", Some("rushdino_dino_bot")),
             ])),
             channel("c1", "group", "Acme VIP customers", "active",
                 "Reply in English and keep it short. Never quote prices; pricing questions go to Minh.",
                 "Chasing when order A-1042 ships",
-                "Acme’s VIP buyers are chasing order A-1042. Ana Pereira needs it before Friday; the warehouse says it ships Thursday, and Dino has told her so.",
                 0, json!([
                     seat("main", "Dino", "lead", Some("rushdino_dino_bot")),
                     seat("builder", "Builder", "observer", Some("rushdino_builder_bot")),
                 ])),
-            channel("c3", "dm", "Linh Tran", "active", "", "Wants the November invoice resent", "", 0, json!([
+            channel("c3", "dm", "Linh Tran", "active", "", "Wants the November invoice resent", 0, json!([
                 seat("main", "Dino", "lead", Some("rushdino_dino_bot")),
             ])),
             channel("c4", "group", "Weekend volunteers with a really long group title", "paused", "",
-                "Planning Saturday’s beach cleanup", "", 0, json!([
+                "Planning Saturday’s beach cleanup", 0, json!([
                     seat("linh-nguyen", "Linh Nguyễn", "lead", None),
                 ])),
-            channel("c5", "topic", "", "blocked", "", "", "", 0, json!([])),
+            channel("c5", "topic", "", "blocked", "", "", 0, json!([])),
         ],
-        "activity": [
-            // Three replies in a row stack into one row.
-            act("out:7", "reply", dino, "replied in the chat", None, None, None, channel_stamp(0, 18, 46)),
-            act("out:6", "reply", dino, "replied in the chat", None, None, None, channel_stamp(0, 18, 43)),
-            act("out:4", "reply", dino, "replied in the chat", None, None, None, channel_stamp(0, 18, 40)),
-            act("peer:3", "answer", builder, "answered Dino", Some(dino), None, None, channel_stamp(0, 18, 32)),
-            act("peer:2", "ask", dino, "asked Builder a question", Some(builder), None, None, channel_stamp(0, 18, 21)),
-            act("out:1", "reply", dino, "couldn't send a reply", None, None, Some("Too many requests"), channel_stamp(0, 18, 13)),
-            act("task:t1", "task", dino, "started a task for Builder", Some(builder),
-                Some("Confirm the A-1042 ship date with the warehouse"), None, channel_stamp(1, 16, 5)),
-        ],
+        "memory": {
+            "channelId": "c1", "headline": "Chasing when order A-1042 ships", "itemsLeft": 23,
+            "items": [
+                item("m1", "about", dino, "Acme’s VIP buyers are chasing order A-1042; Ana Pereira needs it before Friday.", channel_stamp(2, 10, 15)),
+                item("m2", "about", dino, "Minh is Acme’s staff contact and answers anything about pricing.", channel_stamp(2, 10, 20)),
+                item("m3", "decided", dino, "The warehouse ships A-1042 on Thursday; Ana has been told.", channel_stamp(0, 18, 40)),
+                item("m4", "open", dino, "Ana asked for 10% off her next order; waiting for Kien.", channel_stamp(0, 18, 50)),
+                item("m5", "instruction", dino, "Send tracking links only after the warehouse confirms pickup.", channel_stamp(1, 9, 5)),
+                item("m6", "lesson", dino, "Give a ship date with the day the warehouse confirmed it, so the customer knows how fresh it is.", channel_stamp(1, 20, 5)),
+                item("m7", "lesson", dino, "Check the order number against the warehouse sheet before answering a delivery question.", channel_stamp(3, 9, 30)),
+            ],
+        },
         "tasks": [
             work("task:t1", "task", "Confirm the A-1042 ship date with the warehouse", Some(builder), "in_progress", Some("t1")),
             work("input:req-1", "question", "Ana asks for 10% off her next order", Some(dino), "needs_you", None),
@@ -3041,7 +3016,7 @@ fn channels_fixture() -> serde_json::Value {
 fn setup_channels(state: &mut AppState) {
     state.active_section = NavSection::Channels;
     let mut fixture = channels_fixture();
-    fixture["activity"] = json!([]);
+    fixture["memory"] = json!({ "items": [] });
     fixture["tasks"] = json!([]);
     fixture["people"] = json!([
         { "platform": "telegram", "platformUserId": "42", "displayName": "Thao Nguyen", "username": null,
@@ -3052,7 +3027,7 @@ fn setup_channels(state: &mut AppState) {
     channels_snapshot::set(Some(fixture));
 }
 
-/// The active group with every section: summary, activity over two days, started work.
+/// The active group with every section: what the bots remember, started work and rules.
 fn setup_channels_active(state: &mut AppState) {
     state.active_section = NavSection::Channels;
     let mut fixture = channels_fixture();
@@ -3072,95 +3047,23 @@ fn setup_channels_active(state: &mut AppState) {
     state.work_loaded = true;
 }
 
-/// A busy group with days of replies: the newest stacks show and the rest wait behind
-/// "Show earlier", so started work stays in view.
-fn setup_channels_long_activity(state: &mut AppState) {
-    setup_channels_active(state);
-    let mut fixture = channels_fixture();
-    fixture["picked"] = json!("c1");
-    let row = |id: String, kind: &str, text: &str, peer: Option<&str>, at: String| {
-        json!({
-            "id": id, "kind": kind, "botId": "main", "botName": "Dino", "text": text,
-            "peerBotId": peer.map(|_| "builder"), "peerBotName": peer, "failed": false, "at": at,
-        })
-    };
-    let mut activity = Vec::new();
-    for minute in [51, 50] {
-        activity.push(row(
-            format!("out:t{minute}"),
-            "reply",
-            "replied in the chat",
-            None,
-            channel_stamp(0, 13, minute),
-        ));
-    }
-    for minute in [5, 2, 1] {
-        activity.push(row(
-            format!("out:y{minute}"),
-            "reply",
-            "replied in the chat",
-            None,
-            channel_stamp(1, 17, minute),
-        ));
-    }
-    activity.push(row(
-        "peer:q".to_owned(),
-        "ask",
-        "asked Builder a question",
-        Some("Builder"),
-        channel_stamp(1, 16, 40),
-    ));
-    activity.push(row(
-        "out:p".to_owned(),
-        "post",
-        "posted a message in the chat",
-        None,
-        channel_stamp(2, 23, 14),
-    ));
-    for minute in (10..27).rev() {
-        activity.push(row(
-            format!("out:d{minute}"),
-            "reply",
-            "replied in the chat",
-            None,
-            channel_stamp(2, 14, minute),
-        ));
-    }
-    for (hour, kind, text) in [
-        (20, "post", "posted a message in the chat"),
-        (18, "reply", "replied in the chat"),
-        (11, "post", "posted a message in the chat"),
-        (9, "reply", "replied in the chat"),
-    ] {
-        activity.push(row(
-            format!("out:o{hour}"),
-            kind,
-            text,
-            None,
-            channel_stamp(3, hour, 0),
-        ));
-    }
-    fixture["activity"] = json!(activity);
-    channels_snapshot::set(Some(fixture));
-}
-
-/// An active DM the lead has not summarised, where nothing has happened yet.
+/// An active DM where the bots remember nothing yet and nothing has happened.
 fn setup_channels_empty_sections(state: &mut AppState) {
     state.active_section = NavSection::Channels;
     let mut fixture = channels_fixture();
     fixture["picked"] = json!("c3");
-    fixture["activity"] = json!([]);
+    fixture["memory"] = json!({ "items": [] });
     fixture["tasks"] = json!([]);
     fixture["people"] = json!([]);
     channels_snapshot::set(Some(fixture));
 }
 
-/// Each review section failed on its own; the page and the notes still work.
+/// Each review section failed on its own; the page and the rules still work.
 fn setup_channels_section_errors(state: &mut AppState) {
     state.active_section = NavSection::Channels;
     let mut fixture = channels_fixture();
     fixture["picked"] = json!("c1");
-    fixture["activityError"] = json!("Server returned HTTP 502");
+    fixture["memoryError"] = json!("Server returned HTTP 502");
     fixture["tasksError"] = json!("Server returned HTTP 502");
     fixture["peopleError"] = json!("Server returned HTTP 502");
     channels_snapshot::set(Some(fixture));

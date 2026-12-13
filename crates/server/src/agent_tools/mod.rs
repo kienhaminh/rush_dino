@@ -54,7 +54,10 @@ impl ToolContributor for ServerCoreToolContributor {
                 self.effective_profile_id.clone(),
                 self.effective_provider_kind.clone(),
             )),
-            Arc::new(channels::ChannelSummaryTool::new(self.pool.clone())),
+            Arc::new(channels::ChannelMemoryTool::new(
+                self.pool.clone(),
+                self.channel_platforms.clone(),
+            )),
             Arc::new(channel_history::ChannelHistoryTool::new(self.pool.clone())),
             Arc::new(channel_send::ChannelSendTool::new(
                 self.pool.clone(),
