@@ -58,9 +58,9 @@ use crate::models::AgentSummary;
 use crate::shell::{WINDOW_HEADER_HEIGHT, row_start, window_drag};
 use crate::state::{AppState, NavSection};
 use crate::theme::{
-    ActiveRushTheme as _, PAGE_SIDEBAR_WIDTH, RADIUS_MD, RushTheme, TYPE_BODY, TYPE_MICRO,
-    TYPE_SECONDARY, destructive_button, dialog_entrance, dialog_surface, field_area, ghost_button,
-    grouped_list, primary_button, secondary_button, section_label,
+    ActiveRushTheme as _, RADIUS_MD, RushTheme, TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY,
+    destructive_button, dialog_entrance, dialog_surface, field_area, ghost_button, grouped_list,
+    primary_button, secondary_button, section_label,
 };
 use crate::views::board::status_dot;
 use crate::views::chat::avatar::render_bot_avatar;
@@ -86,6 +86,8 @@ const PANEL_DOCK_MIN: f32 = 1100.0;
 /// The chosen chat's header row (mock `.ch-hd`): platform logo beside the title, state on the right.
 const HEADER_HEIGHT: f32 = 64.0;
 const LIST_AVATAR: f32 = 32.0;
+/// Width of the list column at the left of the work panel.
+const LIST_WIDTH: f32 = 280.0;
 /// The face or icon at the start of a row in the chosen chat's stacks.
 const ROW_MARK: f32 = 20.0;
 const PANEL_AVATAR: f32 = 24.0;
@@ -865,7 +867,7 @@ fn list_label(label: &'static str, rush: &RushTheme) -> AnyElement {
 }
 
 impl ChannelsView {
-    fn render_sidebar(
+    fn render_list(
         &self,
         selected: Option<&str>,
         focused: bool,
@@ -889,7 +891,7 @@ impl ChannelsView {
             }
         }
 
-        let header = window_drag(h_flex().id("channels-sidebar-header"))
+        let header = window_drag(h_flex().id("channels-list-header"))
             .w_full()
             .h(WINDOW_HEADER_HEIGHT)
             .flex_shrink_0()
@@ -912,9 +914,11 @@ impl ChannelsView {
 
         // One tab stop for the whole list; ↑/↓/Home/End open the previous/next channel.
         v_flex()
-            .w(px(PAGE_SIDEBAR_WIDTH))
+            .w(px(LIST_WIDTH))
             .h_full()
             .flex_shrink_0()
+            .border_r_1()
+            .border_color(rush.hair)
             .child(header)
             .child(
                 div()
@@ -1749,7 +1753,7 @@ impl Render for ChannelsView {
                 .update(cx, |input, cx| input.set_value(notes, window, cx));
         }
 
-        let sidebar = self.render_sidebar(
+        let list = self.render_list(
             selected.as_ref().map(|c| c.id.as_str()),
             self.list_focus.is_focused(window),
             &rush,
@@ -1770,13 +1774,19 @@ impl Render for ChannelsView {
             (None, None) => div().into_any_element(),
         };
 
-        h_flex().id("channels").size_full().child(sidebar).child(
-            rush.work_panel(div())
-                .relative()
-                .flex_1()
-                .min_w_0()
-                .h_full()
-                .child(content),
-        )
+        let body = h_flex()
+            .size_full()
+            .child(list)
+            .child(div().relative().flex_1().min_w_0().h_full().child(content))
+            .into_any_element();
+        h_flex()
+            .id("channels")
+            .size_full()
+            .child(crate::shell::work_area(
+                body,
+                rush,
+                self.app_state.read(cx),
+                window,
+            ))
     }
 }

@@ -186,6 +186,20 @@ impl SpacesView {
             _ => "Loading files…".to_owned(),
         };
         let id = space.id.clone();
+        let state = self.app_state.read(cx);
+        let active = state
+            .spaces
+            .presence
+            .get(&space.id)
+            .is_some_and(|p| !p.is_empty());
+        let remove_id = space.id.clone();
+        let space_name = space.name.clone();
+        let folder = space.path.clone();
+        let missing = state.spaces.tree_folder_missing(&space.id);
+        let managed = space.managed;
+        // A Space on a server elsewhere has no folder on this computer to show.
+        let remote = state.server_is_remote();
+        let app_state = self.app_state.clone();
         h_flex()
             .id(SharedString::from(format!("overview-folder-{id}")))
             .tab_index(0)
@@ -232,6 +246,35 @@ impl SpacesView {
                             .child(status),
                     ),
             )
+            .when(active, |s| {
+                s.child(div().size(px(6.0)).rounded(RADIUS_PILL).bg(rush.accent))
+            })
+            .context_menu(move |menu, _, _| {
+                let folder = folder.clone();
+                let app_state = app_state.clone();
+                let remove_id = remove_id.clone();
+                let name = space_name.clone();
+                menu.when(!missing && !managed && !remote, |menu| {
+                    menu.item(
+                        PopupMenuItem::new("Show in Finder").on_click(move |_, _, _| {
+                            let _ = open::that(&folder);
+                        }),
+                    )
+                    .separator()
+                })
+                .item(
+                    PopupMenuItem::new("Remove from RushDino").on_click(move |_, window, cx| {
+                        confirm_remove_space(
+                            app_state.clone(),
+                            remove_id.clone(),
+                            &name,
+                            managed,
+                            window,
+                            cx,
+                        );
+                    }),
+                )
+            })
             .into_any_element()
     }
 

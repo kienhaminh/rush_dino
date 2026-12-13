@@ -532,12 +532,12 @@ fn scenes() -> Vec<Scene> {
             &[|w, _| (sub_x(w, 2), 66.0), |_, _| (536.0, 164.0)],
             None,
         ),
-        // Spaces: sources and quick access on the left; the open Space's files, and beside them who works
+        // Spaces: My Space's overview lists every folder; the open Space's files, and beside them who works
         // there, Results and this computer's folder.
         Scene {
             small: true,
             ..click_scene("spaces", setup_spaces_overview, |w, _| {
-                (140.0 + shift(w), 164.0)
+                (side_width(w) + 180.0, 118.0)
             })
         },
         scene(
@@ -556,17 +556,12 @@ fn scenes() -> Vec<Scene> {
             true,
         ),
         scene("spaces_overview", setup_spaces_overview, true),
-        click_scene("spaces_my_space", setup_spaces, |w, _| {
-            (130.0 + shift(w), 91.0)
-        }),
-        click_scene("spaces_hide_sidebar", setup_spaces_overview, |_, _| {
-            (HIDE_SIDEBAR, 23.0)
-        }),
+        click_scene("spaces_my_space", setup_spaces, SPACES_CRUMB_HOME),
         steps_scene(
             "spaces_find_folder",
             setup_spaces,
-            Some(|w, _| (314.0 + shift(w), 23.0)),
-            &[],
+            Some(SPACES_CRUMB_HOME),
+            &[SPACES_OVERVIEW_SEARCH],
             Some("a l b u m"),
         ),
         Scene {
@@ -574,7 +569,7 @@ fn scenes() -> Vec<Scene> {
             ..steps_scene(
                 "spaces_find_file",
                 setup_spaces_overview,
-                Some(|w, _| (314.0 + shift(w), 23.0)),
+                Some(SPACES_OVERVIEW_SEARCH),
                 &[],
                 Some("s o n g"),
             )
@@ -589,7 +584,7 @@ fn scenes() -> Vec<Scene> {
             "spaces_parent_folder",
             setup_spaces,
             Some(|w, _| (426.0 + shift(w), 108.0)),
-            &[|w, _| (490.0 + shift(w), 23.0)],
+            &[|w, _| (side_width(w) + 150.0, 23.0)],
             None,
         ),
         steps_scene(
@@ -635,15 +630,13 @@ fn scenes() -> Vec<Scene> {
             Some("r e"),
         ),
         // "New" opens the menu of folder, canvas, song, doc and upload.
-        click_scene("spaces_new_menu", setup_spaces, |w, _| (w - 116.0, 68.0)),
-        click_scene("spaces_all_folders", setup_spaces, |w, _| {
-            (392.0 + shift(w), 23.0)
-        }),
+        click_scene("spaces_new_menu", setup_spaces, |w, _| (w - 417.0, 68.0)),
+        click_scene("spaces_all_folders", setup_spaces, SPACES_CRUMB_HOME),
         steps_scene(
             "spaces_filtered",
             setup_spaces,
-            Some(|w, _| (w - 172.0, 68.0)),
-            &[|w, _| (w - 172.0, 159.0)],
+            Some(|w, _| (w - 473.0, 68.0)),
+            &[|w, _| (w - 473.0, 159.0)],
             None,
         ),
         // Bot Info dialogs: Telegram (Connect) and routines (Create a routine).
@@ -3002,9 +2995,11 @@ fn channel_header_end(w: f32) -> f32 {
 }
 const CHANNEL_STATE_MENU: ClickAt = |w, _| (channel_header_end(w) - 45.0, 32.0);
 const CHANNEL_STATE_BLOCKED: ClickAt = |w, _| (channel_header_end(w) - 55.0, 146.0);
-/// The first list row, under the sidebar's 46 px header and the 28 px "To review" label (the
-/// app sidebar, 8 px inset).
-const CHANNEL_FIRST_ROW: ClickAt = |w, _| (side_width(w) + 8.0 + 140.0, 100.0);
+/// The first list row of the list column, under its 46 px header and the 28 px "To review" label.
+const CHANNEL_FIRST_ROW: ClickAt = |w, _| (side_width(w) + 140.0, 100.0);
+/// The "My Space" crumb at the left of an open Space's trail, and the overview's search field.
+const SPACES_CRUMB_HOME: ClickAt = |w, _| (side_width(w) + 56.0, 23.0);
+const SPACES_OVERVIEW_SEARCH: ClickAt = |w, _| (w - 245.0, 23.0);
 /// The task row under "Started from this chat", right under the summary in the active chat.
 const CHANNEL_FIRST_TASK: ClickAt = |w, _| (520.0 + shift(w), 308.0);
 
