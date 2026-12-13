@@ -389,16 +389,6 @@ impl RunStore {
         .await?;
         Ok(updated.rows_affected() > 0)
     }
-
-    /// Stores the short title that describes what a finished run did.
-    pub async fn set_summary(&self, run_id: &str, summary: &str) -> Result<()> {
-        sqlx::query("UPDATE runtime_runs SET summary = ?1 WHERE id = ?2")
-            .bind(summary)
-            .bind(run_id)
-            .execute(self.pool.as_ref())
-            .await?;
-        Ok(())
-    }
 }
 
 pub(crate) fn map_run_row(row: sqlx::sqlite::SqliteRow) -> Result<RunSnapshot> {

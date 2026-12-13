@@ -1,37 +1,5 @@
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum ProviderKind {
-    Anthropic,
-    OpenAI,
-    OpenRouter,
-    OpenCode,
-    Vercel,
-}
-
-impl ProviderKind {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Anthropic => "anthropic",
-            Self::OpenAI => "openai",
-            Self::OpenRouter => "openrouter",
-            Self::OpenCode => "opencode",
-            Self::Vercel => "vercel",
-        }
-    }
-
-    pub fn title(self) -> &'static str {
-        match self {
-            Self::Anthropic => "Anthropic",
-            Self::OpenAI => "OpenAI",
-            Self::OpenRouter => "OpenRouter",
-            Self::OpenCode => "OpenCode",
-            Self::Vercel => "Vercel AI Gateway",
-        }
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct ProviderProfileSummary {
     pub id: String,
@@ -43,20 +11,6 @@ pub struct ProviderProfileSummary {
     pub base_url: Option<String>,
     #[serde(default)]
     pub default_model: String,
-}
-
-impl ProviderProfileSummary {
-    pub fn provider_title(&self) -> String {
-        match self.provider_kind.as_str() {
-            "anthropic" => "Anthropic".to_owned(),
-            "openai" => "OpenAI".to_owned(),
-            "antigravity" => "Antigravity".to_owned(),
-            "openrouter" => "OpenRouter".to_owned(),
-            "opencode" => "OpenCode".to_owned(),
-            "vercel" => "Vercel AI Gateway".to_owned(),
-            other => other.to_owned(),
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

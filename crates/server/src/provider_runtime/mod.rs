@@ -83,12 +83,6 @@ pub async fn refresh_runtime_from_disk(
                 .map(str::trim)
                 .filter(|key| !key.is_empty())
                 .and_then(|key| {
-                    #[cfg(feature = "test-support")]
-                    if let Some(client) = runtime.test_jev.load_full() {
-                        return Some(Arc::new(
-                            (*client).clone().with_usage_store(service_usage.clone()),
-                        ));
-                    }
                     JevClient::new(key)
                         .inspect_err(|_| tracing::warn!("could not initialize Jev for Dreaming"))
                         .ok()

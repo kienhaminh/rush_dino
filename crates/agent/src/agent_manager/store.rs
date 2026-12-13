@@ -317,12 +317,6 @@ impl AgentManager {
         self.remove_cached_and_workspace(name)
     }
 
-    /// Removes a bot from the live in-memory map and cleans up its workspace folder.
-    pub fn delete(&self, name: &str) -> Result<()> {
-        self.validate_deletable(name)?;
-        self.remove_cached_and_workspace(name)
-    }
-
     fn validate_deletable(&self, name: &str) -> Result<()> {
         Self::validate_name(name)?;
         if name == MAIN_BOT_ID {

@@ -454,11 +454,6 @@ impl SessionToolContext {
         )
     }
 
-    /// Returns the tools available in this context.
-    pub fn pool_tools(&self) -> &[Arc<dyn Tool>] {
-        &self.tools
-    }
-
     /// Snapshot visibility once per run. Keep dispatch independent of the prompt:
     /// stale calls, even from an earlier turn, must still pass live action review.
     pub(crate) async fn for_audience(mut self, ctx: &ToolContext) -> Self {

@@ -249,15 +249,6 @@ impl InputRequestGate {
         pending
     }
 
-    pub fn find_pending_for_run(&self, run_id: &str) -> Option<InputRequest> {
-        self.lock_pending()
-            .entries
-            .values()
-            .filter(|entry| entry.request.run_id.as_deref() == Some(run_id))
-            .max_by(|a, b| a.request.created_at.cmp(&b.request.created_at))
-            .map(|entry| entry.request.clone())
-    }
-
     /// Cancels every still-pending input request for `run_id` atomically without aborting on
     /// entries concurrently resolved by the operator.
     pub fn discard_for_run(&self, run_id: &str) {

@@ -195,9 +195,7 @@ pub(crate) fn require_non_empty(value: Option<String>, key: &str) -> Result<Stri
 }
 
 /// Deserializes a present JSON value strictly as `u64` (`null` fails), while `#[serde(default)]` leaves omitted fields as `None`.
-pub(crate) fn deserialize_present_u64<'de, D>(
-    deserializer: D,
-) -> std::result::Result<Option<u64>, D::Error>
+fn deserialize_present_u64<'de, D>(deserializer: D) -> std::result::Result<Option<u64>, D::Error>
 where
     D: serde::Deserializer<'de>,
 {
@@ -205,7 +203,7 @@ where
 }
 
 /// Deserializes a tri-state patch field (`None` = omitted, `Some(None)` = explicit `null`, `Some(Some(T))` = value).
-pub(crate) fn deserialize_double_option<'de, T, D>(
+fn deserialize_double_option<'de, T, D>(
     deserializer: D,
 ) -> std::result::Result<Option<Option<T>>, D::Error>
 where

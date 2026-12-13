@@ -123,17 +123,6 @@ pub async fn load_retired(pool: &SqlitePool) -> Result<()> {
     Ok(())
 }
 
-/// Whether `mission_id` was retired, read from the database: for a shell worker that runs in its
-/// own process, outside this server's memory.
-pub async fn is_retired_in(pool: &SqlitePool, mission_id: &str) -> Result<bool> {
-    Ok(sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM mission_folders WHERE mission_id = ?1 AND folder = '')",
-    )
-    .bind(mission_id)
-    .fetch_one(pool)
-    .await?)
-}
-
 /// Runs `work` until it finishes or `mission_id` is retired, checking every 250 ms. Dropping the
 /// work kills a shell's process group, so a command already running stops with its mission.
 pub async fn until_retired<T>(

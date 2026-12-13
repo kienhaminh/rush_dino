@@ -36,33 +36,6 @@ pub async fn publish_progress(
     Ok(id)
 }
 
-/// Inserts an idempotent runtime notice keyed by `user_message_id` when a detected follow-up
-/// pinned instruction exceeds or crowds out the active pin budget.
-pub async fn publish_pin_budget_notice(
-    pool: &sqlx::SqlitePool,
-    conversation_id: &str,
-    run_id: &str,
-    user_message_id: &str,
-    text: &str,
-) -> Result<bool> {
-    let text = text.trim();
-    if text.is_empty() {
-        return Ok(false);
-    }
-    let id = format!("pin_budget:{user_message_id}");
-    let inserted = sqlx::query(
-        "INSERT OR IGNORE INTO user_notifications(id,conversation_id,run_id,kind,text,created_at) VALUES(?1,?2,?3,'progress',?4,?5)",
-    )
-    .bind(id)
-    .bind(conversation_id)
-    .bind(run_id)
-    .bind(text)
-    .bind(Utc::now().to_rfc3339())
-    .execute(pool)
-    .await?;
-    Ok(inserted.rows_affected() > 0)
-}
-
 pub async fn record_outcome(connection: &mut SqliteConnection, message_id: &str) -> Result<()> {
     sqlx::query("INSERT OR IGNORE INTO user_notifications(id,conversation_id,message_id,kind,text,created_at) SELECT 'outcome:'||id,conversation_id,id,'outcome',content,created_at FROM messages WHERE id=? AND role='assistant' AND trim(content)<>''")
         .bind(message_id).execute(connection).await?;

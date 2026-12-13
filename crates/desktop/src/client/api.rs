@@ -904,11 +904,6 @@ impl ApiClient {
         self.get("/api/config").await
     }
 
-    pub async fn patch_config(&self, patch: Value) -> Result<Value, ApiError> {
-        self.send_json(Method::PATCH, "/api/config", Some(&patch))
-            .await
-    }
-
     pub async fn get_credentials(&self) -> Result<Value, ApiError> {
         self.get("/api/credentials").await
     }

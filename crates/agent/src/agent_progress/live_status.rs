@@ -12,7 +12,7 @@ use crate::{
 };
 
 use super::{
-    lanes::humanize_agent_name,
+    humanize_agent_name,
     types::{
         ActiveMessageSignal, ActiveRunSignal, AgentActivity, AgentLiveStatus, AgentMood,
         AgentOutcome,

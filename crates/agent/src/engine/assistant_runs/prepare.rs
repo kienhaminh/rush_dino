@@ -21,10 +21,7 @@ pub(super) fn resolve_turn(
     background: Option<BackgroundKind>,
     conversation_source: Option<&str>,
 ) -> Turn {
-    if background.is_some()
-        || conversation_source == Some("background")
-        || origin == AdmissionOrigin::Background
-    {
+    if background.is_some() || conversation_source == Some("background") {
         return Turn::Background;
     }
     match (origin, conversation_source) {
@@ -39,7 +36,6 @@ pub(super) fn resolve_turn(
             | AdmissionOrigin::ChannelMessage(_),
             _,
         ) => Turn::Agent,
-        (AdmissionOrigin::Background, _) => Turn::Background,
     }
 }
 

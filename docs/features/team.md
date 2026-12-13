@@ -111,7 +111,7 @@ Why: forwarded reports read as several voices and bury the answer. Work that wen
 | --- | --- |
 | `crates/common/migrations/` | SQLite `bots` table schema and the seeded `main` row |
 | `crates/agent/src/agent_manager/` | DB-backed bot definitions and workspace isolation |
-| `crates/agent/src/agent_progress/` | Live working mood derivation and progress lanes |
+| `crates/agent/src/agent_progress/` | Live working moods, activity and outcomes |
 | `crates/agent/src/agent_loops/` | Recurring agent loop store, schedule parser, and dispatcher |
 | `crates/agent/src/tools/message_agent.rs` | The `message_agent` tool |
 | `crates/agent/src/agent_message_store/` | Durable mission and message store |

@@ -132,24 +132,6 @@ impl Series {
             grey: s8,
         }
     }
-
-    pub fn all(&self) -> [Hsla; 8] {
-        [
-            self.indigo,
-            self.teal,
-            self.sky,
-            self.purple,
-            self.green,
-            self.amber,
-            self.pink,
-            self.grey,
-        ]
-    }
-
-    pub fn at(&self, index: usize) -> Hsla {
-        let all = self.all();
-        all[index % all.len()]
-    }
 }
 
 /// Stored IDs keep their original order for seeded bot identities. Their visual
@@ -1106,18 +1088,6 @@ pub fn destructive_button(id: impl Into<ElementId>) -> Button {
     sm_button(Button::new(id).danger())
 }
 
-/// Square destructive icon button (`sm`, 24px). [`sm_button`]'s side padding would squeeze an
-/// icon-only face to nothing, so this one has none. Add `.icon(..)` and `.tooltip(..)`.
-pub fn destructive_icon_button(id: impl Into<ElementId>) -> Button {
-    Button::new(id)
-        .danger()
-        .xsmall()
-        .w(px(24.0))
-        .h(px(24.0))
-        .px_0()
-        .rounded(RADIUS_CONTROL_SM)
-}
-
 /// Square ghost icon button, 24px with 5px corners and a 14px icon. Add `.icon(..)` and,
 /// since it has no label, `.tooltip(..)`.
 pub fn icon_button(id: impl Into<ElementId>) -> Button {
@@ -1197,17 +1167,6 @@ pub fn kv_row(label: impl Into<SharedString>, value: impl IntoElement, rush: &Ru
                 .text_color(rush.text)
                 .child(value),
         )
-}
-
-/// Gate/alert eyebrow (11/16 medium mono uppercase), plain text: approval gates and alerts only.
-pub fn eyebrow(text: &str, color: Hsla) -> Div {
-    div()
-        .text_size(TYPE_EYEBROW)
-        .line_height(px(16.0))
-        .font_weight(gpui::FontWeight::MEDIUM)
-        .font_family(MONO_FONT_FAMILY)
-        .text_color(color)
-        .child(text.to_uppercase())
 }
 
 /// Segmented control: `7px` `fill` track with 2px padding, `5px` 24px segments; the chosen one

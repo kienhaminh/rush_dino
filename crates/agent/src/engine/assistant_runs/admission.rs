@@ -1,5 +1,4 @@
 use std::sync::Arc;
-use std::time::Duration;
 
 use tokio::sync::oneshot;
 use uuid::Uuid;
@@ -18,8 +17,7 @@ use crate::{
         AssistantRunOverrides,
     },
     runtime::{
-        AgentRuntime, AssistantRunParams, RunCounts, RunDetail, RunListFilter, RunOriginMetadata,
-        RunSnapshot,
+        AgentRuntime, AssistantRunParams, RunDetail, RunListFilter, RunOriginMetadata, RunSnapshot,
     },
 };
 
@@ -68,7 +66,7 @@ impl AgentEngine {
                 ));
             }
         }
-        if !accepts_new_work(&conversation.source, &conversation.id, session_id, false) {
+        if !accepts_new_work(&conversation.source, &conversation.id) {
             return Err(AppError::Validation(
                 "Historical chats are read-only; send work through Main".into(),
             ));
@@ -194,43 +192,6 @@ impl AgentEngine {
         .await
     }
 
-    /// The harness default provider and model for an unattended run.
-    pub async fn background_overrides(&self) -> AssistantRunOverrides {
-        let choice = self.background.runtime().await;
-        AssistantRunOverrides {
-            provider: Some(choice.provider),
-            provider_name: Some(choice.provider_name),
-            model: Some(choice.model),
-            profile_id: choice.profile_id,
-            thinking_level: None,
-            selected_skills: Vec::new(),
-            mission_id: None,
-            operator_source: None,
-            recovery_attempt: 0,
-            outside_sources: Vec::new(),
-        }
-    }
-
-    pub(crate) async fn submit_background_run(
-        self: &Arc<Self>,
-        session_id: &str,
-        conversation_id: &str,
-        user_input: &str,
-    ) -> Result<(
-        RunSnapshot,
-        oneshot::Receiver<std::result::Result<AssistantRunOutput, String>>,
-    )> {
-        let overrides = self.background_overrides().await;
-        self.submit_http_run_selected(
-            session_id,
-            conversation_id,
-            user_input,
-            AdmissionOrigin::Background,
-            overrides,
-        )
-        .await
-    }
-
     pub async fn submit_http_run_with_overrides(
         self: &Arc<Self>,
         session_id: &str,
@@ -249,50 +210,6 @@ impl AgentEngine {
             overrides,
         )
         .await
-    }
-
-    /// Starts a turn in the conversation's lane, retaining the caller's authority.
-    pub async fn start_run(
-        self: &Arc<Self>,
-        caller: Option<&Caller>,
-        start: RunStart<'_>,
-    ) -> Result<RunSnapshot> {
-        let RunStart {
-            session_id,
-            conversation_id,
-            message,
-            mut overrides,
-        } = start;
-        if let Some(caller) = caller {
-            // A turn started from a Space file's pinned turn stays on its mission, and so in
-            // its Space folder.
-            if caller.workspace_fenced {
-                let mission = caller.mission_id.clone().ok_or_else(|| {
-                    rushdino_common::AppError::Validation(
-                        "a fenced turn without a mission cannot start another turn".into(),
-                    )
-                })?;
-                overrides.mission_id = Some(mission);
-            }
-        }
-        self.conversation
-            .get_owned_conversation(LOCAL_CONVERSATION_OWNER_ID, conversation_id)
-            .await?;
-        caller::may_start_turn(caller)?;
-        let input = caller::turn_input(caller, message);
-        self.submit_http_run_selected(
-            session_id,
-            conversation_id,
-            &input,
-            if caller.is_none() {
-                AdmissionOrigin::DirectOperator
-            } else {
-                AdmissionOrigin::Untrusted
-            },
-            overrides,
-        )
-        .await
-        .map(|(run, _)| run)
     }
 
     /// Coalesced entry point that wakes Main once for one or more peer messages in the same
@@ -552,7 +469,6 @@ impl AgentEngine {
         self.safety.check_spend_budget().await?;
         let (completion_tx, result_rx) = oneshot::channel();
         let mission_id = overrides.mission_id.clone();
-        let background = matches!(origin, AdmissionOrigin::Background);
         let conversation = if matches!(origin, AdmissionOrigin::Routine(_)) {
             let record = self
                 .conversation
@@ -573,12 +489,7 @@ impl AgentEngine {
                 .get_owned_conversation("local", conversation_id)
                 .await?
         };
-        if !accepts_new_work(
-            &conversation.source,
-            &conversation.id,
-            session_id,
-            background,
-        ) {
+        if !accepts_new_work(&conversation.source, &conversation.id) {
             return Err(rushdino_common::AppError::Validation(
                 "Historical chats are read-only; send work through Main".into(),
             ));
@@ -595,8 +506,6 @@ impl AgentEngine {
         let thinking_level_override = overrides.thinking_level;
         let source: Option<String> = if matches!(origin, AdmissionOrigin::Routine(_)) {
             Some("routine".into())
-        } else if background {
-            Some("ui_action".into())
         } else if overrides.recovery_attempt > 0 {
             Some("recovery".into())
         } else {
@@ -616,11 +525,8 @@ impl AgentEngine {
                     return Err(error.into());
                 }
             };
-            let title = if background {
-                conversation.title.as_str()
-            } else {
-                title_from(caller::agent_turn(user_input).map_or(user_input, |(_, words)| words))
-            };
+            let title =
+                title_from(caller::agent_turn(user_input).map_or(user_input, |(_, words)| words));
             let params = AssistantRunParams {
                 session_id,
                 conversation_id,
@@ -792,20 +698,6 @@ impl AgentEngine {
         self.runtime.get_run(run_id).await
     }
 
-    /// Waits for a run to change or finish; a run `caller` does not see is not found.
-    pub async fn wait_for_run(
-        &self,
-        run_id: &str,
-        timeout: Duration,
-        require_terminal: bool,
-        caller: Option<&Caller>,
-    ) -> Result<RunSnapshot> {
-        self.ensure_sees_run(run_id, caller).await?;
-        self.runtime
-            .wait_for_run(run_id, timeout, require_terminal)
-            .await
-    }
-
     pub async fn abort_run(&self, run_id: &str) -> Result<RunSnapshot> {
         let outcome = self.runtime.abort_run(run_id).await?;
         if outcome.removed_from_queue {
@@ -824,10 +716,6 @@ impl AgentEngine {
         limit: i64,
     ) -> Result<Vec<RunSnapshot>> {
         self.runtime.list_session_runs(conversation_id, limit).await
-    }
-
-    pub async fn run_counts(&self) -> Result<RunCounts> {
-        self.runtime.counts().await
     }
 }
 

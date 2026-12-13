@@ -8,10 +8,7 @@ use crate::{
     },
     agent_manager::AgentTemplate,
     agent_message_store::AgentMessage,
-    agent_progress::{
-        build_lanes_from_conversation_store, derive_agent_statuses, AgentLiveStatus,
-        AgentProgressLane, AgentProgressWindow,
-    },
+    agent_progress::{derive_agent_statuses, AgentLiveStatus},
     system_broker::InputRequest,
 };
 
@@ -42,36 +39,6 @@ impl super::AgentEngine {
                 exclude_root_source,
             )
             .await
-    }
-
-    pub async fn list_team_activity_messages(
-        &self,
-        limit: i64,
-        before: Option<(&str, &str)>,
-        agent: Option<&str>,
-        state: Option<crate::agent_message_store::AgentMessageState>,
-        since: Option<&str>,
-    ) -> Result<Vec<crate::agent_message_store::AgentMessage>> {
-        self.message_store
-            .list_page(limit, before, agent, state, since)
-            .await
-    }
-
-    pub async fn get_team_activity_message(
-        &self,
-        message_id: &str,
-    ) -> Result<
-        Option<(
-            crate::agent_message_store::AgentMessage,
-            Vec<crate::agent_message_store::AgentMessage>,
-            bool,
-        )>,
-    > {
-        let Some(message) = self.message_store.get(message_id).await? else {
-            return Ok(None);
-        };
-        let (replies, replies_truncated) = self.message_store.replies(message_id).await?;
-        Ok(Some((message, replies, replies_truncated)))
     }
 
     pub fn list_agent_templates(&self) -> Vec<AgentTemplate> {
@@ -231,29 +198,6 @@ impl super::AgentEngine {
 
     pub async fn delete_agent_template(&self, name: &str) -> Result<()> {
         self.agent_manager.delete_bot(name).await
-    }
-
-    pub async fn build_agent_progress_lanes(
-        &self,
-        lookback_minutes: u32,
-        per_column: usize,
-        active_window_seconds: u32,
-        pending_input_requests: &[InputRequest],
-    ) -> Result<Vec<AgentProgressLane>> {
-        let templates = self.agent_manager.list();
-        build_lanes_from_conversation_store(
-            self.conversation.as_ref(),
-            self.inbox_dispatcher.safety.auto_pause.as_ref(),
-            pending_input_requests,
-            templates,
-            AgentProgressWindow {
-                lookback_minutes,
-                per_column,
-                active_window_seconds,
-                now: chrono::Utc::now(),
-            },
-        )
-        .await
     }
 
     pub async fn derive_agent_statuses(

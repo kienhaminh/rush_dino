@@ -62,25 +62,6 @@ impl ConversationManager {
         .await
     }
 
-    /// The conversation of a general UI action, which keeps its kind of action.
-    pub async fn create_background_conversation(
-        &self,
-        title: &str,
-        background_kind: &str,
-    ) -> Result<Conversation> {
-        self.create_conversation_record(
-            &Uuid::new_v4().to_string(),
-            title,
-            ConversationIdentity {
-                owner_id: rushdino_common::models::LOCAL_CONVERSATION_OWNER_ID,
-                source: "background",
-                kind: ConversationKind::User,
-                background_kind: Some(background_kind),
-            },
-        )
-        .await
-    }
-
     async fn create_conversation_record(
         &self,
         id: &str,
@@ -149,17 +130,6 @@ impl ConversationManager {
         .fetch_all(self.pool.as_ref())
         .await?;
 
-        rows.into_iter().map(map_conversation).collect()
-    }
-
-    pub async fn list_agent_conversations(&self) -> Result<Vec<Conversation>> {
-        let rows = sqlx::query(
-            "SELECT id, title, created_at, updated_at, owner_id, source, kind FROM conversations \
-             WHERE kind = 'agent' \
-             ORDER BY updated_at DESC LIMIT 50",
-        )
-        .fetch_all(self.pool.as_ref())
-        .await?;
         rows.into_iter().map(map_conversation).collect()
     }
 
@@ -256,19 +226,5 @@ impl ConversationManager {
         tx.commit().await?;
         self.notify_commit(id);
         Ok(())
-    }
-
-    pub async fn archive_conversation(&self, id: &str) -> Result<ConversationRecord> {
-        let archived_at = Utc::now().to_rfc3339();
-        let result =
-            sqlx::query("UPDATE conversations SET archived_at = ?1, updated_at = ?1 WHERE id = ?2")
-                .bind(&archived_at)
-                .bind(id)
-                .execute(self.pool.as_ref())
-                .await?;
-        if result.rows_affected() == 0 {
-            return Err(AppError::NotFound(format!("conversation {id} not found")));
-        }
-        self.get_conversation_record(id).await
     }
 }

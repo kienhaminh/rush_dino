@@ -42,15 +42,6 @@ pub struct AssistantRunParams<'a> {
 }
 
 #[derive(Debug, Clone)]
-pub struct RunCounts {
-    pub total: usize,
-    pub active: usize,
-    pub queued: usize,
-    pub blocked: usize,
-    pub failed: usize,
-}
-
-#[derive(Debug, Clone)]
 pub struct AbortRunOutcome {
     pub snapshot: RunSnapshot,
     pub removed_from_queue: bool,

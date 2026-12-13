@@ -138,13 +138,6 @@ impl AppState {
         self
     }
 
-    /// Keeps the fixture evaluator local to this runtime, including engine refreshes.
-    #[cfg(feature = "test-support")]
-    pub async fn set_jev_for_tests(&self, client: rushdino_agent::jev::JevClient) -> Result<()> {
-        self.runtime.test_jev.store(Some(Arc::new(client)));
-        crate::refresh_engine_provider(self).await
-    }
-
     #[cfg(feature = "test-support")]
     pub fn set_codex_image_scratch_in_for_tests(&self, parent: Option<std::path::PathBuf>) {
         self.runtime

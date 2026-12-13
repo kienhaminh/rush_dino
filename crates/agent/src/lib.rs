@@ -66,7 +66,6 @@ pub mod recall;
 pub mod reply_surface;
 pub mod repo_context;
 mod run_recovery;
-mod run_titles;
 pub mod runtime;
 pub mod runtime_context;
 pub mod safety;
@@ -110,8 +109,7 @@ pub use agent_manager::{
 pub use agent_message_store::{AgentMessage, AgentMessageState, AgentMessageStore};
 pub use agent_progress::{
     derive_agent_statuses, humanize_agent_name, AgentActivity, AgentLiveStatus, AgentMood,
-    AgentOutcome, AgentProgressAgentIdentity, AgentProgressCard, AgentProgressCardStatus,
-    AgentProgressColumns, AgentProgressEvent, AgentProgressLane, AgentProgressSummary,
+    AgentOutcome,
 };
 pub use background_scope::BackgroundKind;
 pub use bot_tasks::{
@@ -127,7 +125,7 @@ pub use event_triggers::{
     FireEventTriggerInput, FireEventTriggerOutcome, UpdateEventTriggerInput,
 };
 pub use runtime::{
-    AbortRunOutcome, AgentRuntime, RunCounts, RunDetail, RunEventRecord, RunKind, RunListFilter,
+    AbortRunOutcome, AgentRuntime, RunDetail, RunEventRecord, RunKind, RunListFilter,
     RunOriginMetadata, RunPolicySnapshot, RunSnapshot, RunState,
 };
 pub use runtime_context::{RootChat, ToolExecutionContext};

@@ -2,7 +2,7 @@ pub(crate) mod service;
 pub(crate) mod store;
 mod types;
 
-pub use service::{AbortRunOutcome, AgentRuntime, AssistantRunParams, NewRunRecord, RunCounts};
+pub use service::{AbortRunOutcome, AgentRuntime, AssistantRunParams, NewRunRecord};
 pub use types::{
     current_plan_step, RunDetail, RunEventRecord, RunKind, RunListFilter, RunOriginMetadata,
     RunPlanStep, RunPlanStepStatus, RunPolicySnapshot, RunSnapshot, RunState,

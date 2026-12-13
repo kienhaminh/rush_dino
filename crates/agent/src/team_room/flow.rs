@@ -690,16 +690,6 @@ impl Rooms {
         Ok(())
     }
 
-    /// A room wake's turn failed or was stopped. Member steps go on without that bot; a failed
-    /// lead step ends the room and tells whoever asked.
-    pub async fn wake_failed(&self, message_id: &str, error: &str, cancelled: bool) -> Result<()> {
-        let _guard = ROOM_GUARD.lock().await;
-        let Some(wake) = store::get_wake(self.pool(), message_id).await? else {
-            return Ok(());
-        };
-        self.fail_wake(&wake, error, cancelled).await
-    }
-
     /// The heartbeat: picks up turns that ended without the room hearing of it, moves analysis
     /// and critique on without bots that take longer than [`BARRIER_TIMEOUT_MINUTES`], and
     /// re-checks working rooms so board edits made elsewhere (a task moved or reassigned) count.

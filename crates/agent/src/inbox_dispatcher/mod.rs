@@ -106,10 +106,6 @@ impl InboxDispatcher {
         }
     }
 
-    pub(crate) fn notify(&self) {
-        self.message_notify.notify_one();
-    }
-
     pub(super) fn upgrade_engine(&self) -> Option<Arc<crate::engine::AgentEngine>> {
         self.main_wake
             .lock()

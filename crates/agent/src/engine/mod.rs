@@ -347,11 +347,6 @@ impl AgentEngine {
         &self.session_ctx
     }
 
-    /// Wakes the background inter-agent inbox dispatcher so pending bot messages start promptly.
-    pub fn notify_inbox(&self) {
-        self.inbox_dispatcher.notify();
-    }
-
     pub fn set_live_stream_bus(&self, bus: Arc<live_stream::LiveStreamBus>) {
         *self
             .live_stream

@@ -200,10 +200,6 @@ impl ConfigStore {
 }
 
 impl ConfigWriteGuard<'_> {
-    pub fn config_path(&self) -> &Path {
-        self.store.config_path()
-    }
-
     pub fn credentials_path(&self) -> &Path {
         self.store.credentials_path()
     }

@@ -11,7 +11,6 @@ pub enum Purpose {
     Inbox,
     Heartbeat,
     Dreaming,
-    RunTitle,
 }
 
 impl Purpose {
@@ -25,7 +24,6 @@ impl Purpose {
             Self::Inbox => "inbox",
             Self::Heartbeat => "heartbeat",
             Self::Dreaming => "dreaming",
-            Self::RunTitle => "run_title",
         }
     }
 
@@ -33,7 +31,7 @@ impl Purpose {
     pub fn shares_prefix(self) -> bool {
         !matches!(
             self,
-            Self::Compaction | Self::WebFetch | Self::Dreaming | Self::Heartbeat | Self::RunTitle
+            Self::Compaction | Self::WebFetch | Self::Dreaming | Self::Heartbeat
         )
     }
 }
