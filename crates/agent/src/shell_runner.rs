@@ -385,7 +385,8 @@ pub(crate) fn check_server_coding_cli(command: &str) -> Result<()> {
         match name {
             "codex" | "claude" | "agy" | "opencode" => {
                 return Err(AppError::Validation(
-                    "Coding CLIs run only on the client. Use target=client for local Codex or work directly with server tools for server files.".into(),
+                    "Work on server files directly. Do not retry a coding CLI through a script. \
+                     For local review, request desktop Codex with target=client and operator approval.".into(),
                 ));
             }
             "env" | "command" | "exec" | "nohup" | "sudo" | "npx" | "time" | "!" | "if"

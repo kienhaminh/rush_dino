@@ -9,7 +9,7 @@ allowed-tools: bash read
 
 # CLI Delegation
 
-Use server tools to inspect, edit and test server files.
+Inspect, edit and test server files yourself. Never run coding CLIs on the server, even through scripts.
 
 In a direct desktop chat, call `bash` with `target=client` and `command=capabilities`. If Codex is available, request `codex exec <plain text task>` on the same target. Each request requires operator approval. Never inspect or copy credentials.
 

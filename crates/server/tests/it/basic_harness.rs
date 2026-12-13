@@ -102,15 +102,22 @@ async fn main_turns_send_the_basic_tools() {
         names,
         ["bash", "memory", "read", "send_user", "tool_search"]
     );
-    let search = request["tools"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|tool| tool["function"]["name"] == "tool_search")
-        .unwrap();
-    let description = search["function"]["description"].as_str().unwrap();
-    assert!(description.contains("exact name") && !description.contains("English"));
+    let description = |name: &str| {
+        let tool = request["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|tool| tool["function"]["name"] == name)
+            .unwrap();
+        tool["function"]["description"].as_str().unwrap()
+    };
+    let search = description("tool_search");
+    assert!(search.contains("exact name") && !search.contains("English"));
+    let bash = description("bash");
+    assert!(bash.contains("Never run coding CLIs") && bash.contains("through scripts"));
+    assert!(bash.contains("target=client") && bash.contains("approval"));
     let system = system_text(&request);
+    assert!(!system.contains("target=client"), "{system}");
     assert!(
         system.contains("Reply in the user's language")
             && system.contains("Use English for internal work")

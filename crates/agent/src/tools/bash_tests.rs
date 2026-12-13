@@ -359,6 +359,36 @@ mod lifting_the_guard {
             .collect()
     }
 
+    #[tokio::test]
+    async fn declined_desktop_codex_never_runs_in_the_server_shell() {
+        let shell = Arc::new(NestedShell::default());
+        let operator = Operator::answering(&[None]);
+        let tool = tool(&shell, &operator);
+        let ctx = ToolExecutionContext {
+            turn: Turn::Main,
+            desktop_turn: true,
+            ..chat_turn()
+        };
+        let command = "codex exec review the changes";
+        let declined = tool
+            .execute_with_context(&ctx, json!({"target":"client", "command":command}))
+            .await
+            .unwrap_err();
+        assert!(declined.to_string().contains("declined"), "{declined}");
+
+        // A mistaken retry without a target must also stop before launch.
+        tool.execute_with_context(&ctx, json!({"command":command}))
+            .await
+            .unwrap_err();
+        let asked = operator.asked.lock().unwrap();
+        assert_eq!(asked.len(), 1);
+        assert!(matches!(
+            asked[0].computer,
+            Some(crate::ClientTask::Codex { .. })
+        ));
+        assert!(shell.runs.lock().unwrap().is_empty());
+    }
+
     // Failure cases: the command reruns without the guard on its own, reruns a different
     // command, or the operator cannot see what would run.
     #[tokio::test]

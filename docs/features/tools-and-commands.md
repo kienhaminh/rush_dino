@@ -79,7 +79,8 @@ Use `local_job_status` or `cancel_local_job` with the same operation ID. Content
 
 ### Local CLI capabilities
 
-- `read` and `bash` default to `target=server`. The bot works on server files directly with its configured model and server tools. Bot shell tools reject direct coding CLI commands (`codex`, `claude`, `agy`, `opencode`) before foreground, asynchronous or background launch, including the internal `background_process` tool. The check catches direct routing mistakes. It does not interpret arbitrary scripts.
+- `read` and `bash` default to `target=server`. The initial `bash` schema tells the bot to work on server files directly and never invoke coding CLIs on the server, even through scripts.
+- Independently, the runtime rejects direct coding CLI commands (`codex`, `claude`, `agy`, `opencode`) before foreground, asynchronous or background launch, including the internal `background_process` tool. This check does not interpret arbitrary scripts.
 - In direct desktop chat, `bash` with `target=client` and `command=capabilities` requests approval to share only whether Codex is installed. Running `codex exec <task>` on the same target needs a separate approval. Codex receives plain text on stdin and runs in an empty temporary directory. Only a pinned Space with a verified link on that desktop gets read-only MCP tools for its local folder. A missing or revoked link stops the task. Never retry on another host.
 - `read` with `target=client` suggests a file. The operator selects the actual file. Client responses are outside content, limited to 4,096 characters.
 - The bot’s `capabilities` tool explains routing. Operator diagnostics at `GET /api/system/capabilities` still report server installations and provider transports. [Model connections](models.md) are configured separately.

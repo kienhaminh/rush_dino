@@ -31,7 +31,7 @@ pub struct ShellExecArgs {
     )]
     #[schemars(range(min = 1, max = 3600))]
     pub timeout_seconds: Option<u64>,
-    /// Server (default), or the operator's client for capabilities and approved `codex exec <task>`.
+    /// Defaults to server. Omit cwd, process and async_after_ms for client requests.
     #[serde(default)]
     pub target: super::computer::ComputerTarget,
     /// Supervised server process operation. For start, the top-level command and cwd are used.
@@ -105,11 +105,10 @@ impl TypedTool for ShellExecTool {
     }
 
     fn description(&self) -> &str {
-        "Run a command in the server workspace. Search, edit, build and test here. Check files before and after edits. \
-         For long jobs use async_after_ms or process: {action: 'start'}, then process with list, status, logs, wait or stop. \
-         In direct desktop chat only, target=client requests operator approval for capabilities or codex exec <task>. \
-         Coding CLI tasks must use target=client; do not retry on the server or elsewhere if unavailable, declined, or failed. \
-         Client Codex can access only the linked client folder. Work on server Spaces directly with server tools."
+        "Work on server files directly. Never run coding CLIs on the server, even through scripts. \
+         Inspect files before editing and verify changes. For long jobs use async_after_ms or process: {action: 'start'}, then list, status, logs, wait or stop. \
+         In direct desktop chat only, use target=client for command=capabilities, then codex exec <plain text task> if available. \
+         Each request needs approval. Codex can only read the pinned Space's verified local folder. Never retry on another host."
     }
 
     fn returns_outside_content(&self, args: &serde_json::Value) -> bool {
