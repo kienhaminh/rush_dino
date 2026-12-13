@@ -139,6 +139,20 @@ impl AgentEngine {
         let desktop_turn = turn == Turn::Main
             && speaks_for_user
             && matches!(source.as_deref(), Some("desktop" | "session"));
+        if origin == AdmissionOrigin::DirectOperator
+            && turn == Turn::Main
+            && speaks_for_user
+            && conversation_id == rushdino_common::models::DESKTOP_CONVERSATION_ID
+            && crate::fresh_bootstrap::is_pending(&self.pool).await?
+        {
+            let mut bootstrap = Message::new(
+                format!("bootstrap:{run_id}"),
+                Role::User,
+                crate::fresh_bootstrap::handoff_prompt(),
+            );
+            bootstrap.is_ephemeral = Some(true);
+            prior_history.push(bootstrap);
+        }
         let service = match source.as_deref() {
             Some("channel") => crate::channel_turn::channel_of_conversation(conversation_id)
                 .map_or(TurnService::Internal, TurnService::Channel),

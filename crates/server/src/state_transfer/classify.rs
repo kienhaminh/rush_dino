@@ -108,6 +108,7 @@ pub(crate) const TABLES: &[(&str, TableClass)] = &[
     ("peer_assignment_receipts", TableClass::Carry),
     ("event_triggers", TableClass::Carry),
     ("file_read_state", TableClass::RuntimeOnly),
+    ("fresh_install_bootstrap", TableClass::Carry),
     ("guidance_measurements", TableClass::Carry),
     ("memory_file_import", TableClass::Carry),
     ("messages", TableClass::Carry),

@@ -43,6 +43,7 @@ pub mod context_policy;
 mod file_edit_ops;
 mod file_search;
 pub mod file_state;
+pub mod fresh_bootstrap;
 pub mod images;
 mod inbox_dispatcher;
 pub mod input_validation;

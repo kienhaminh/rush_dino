@@ -129,6 +129,19 @@ async fn a_new_home_starts_with_main_alone() {
         Vec::<Value>::new(),
         "startup must not seed teammates"
     );
+
+    // A fresh home shows a default English welcome message before any LLM call.
+    let (status, body) = request(&app, "GET", "/api/conversations/desktop").await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    let before_chat: Value = serde_json::from_slice(&body).unwrap();
+    let initial_messages = before_chat["messages"].as_array().expect("messages");
+    assert_eq!(initial_messages.len(), 1, "{before_chat}");
+    assert_eq!(initial_messages[0]["role"], "assistant");
+    assert_eq!(
+        initial_messages[0]["content"],
+        rushdino_agent::fresh_bootstrap::DEFAULT_WELCOME_MESSAGE
+    );
+
     let (status, body) = send(&app, "POST", "/api/chat", Some(json!({"message":"Hello"}))).await;
     assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
     let reply: Value = serde_json::from_slice(&body).unwrap();
@@ -148,6 +161,19 @@ async fn a_new_home_starts_with_main_alone() {
             .unwrap()
             .count(),
         0
+    );
+    let (status, body) = request(&restarted, "GET", "/api/conversations/desktop").await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    let after_restart: Value = serde_json::from_slice(&body).unwrap();
+    let welcome_count = after_restart["messages"]
+        .as_array()
+        .expect("messages")
+        .iter()
+        .filter(|m| m["content"] == rushdino_agent::fresh_bootstrap::DEFAULT_WELCOME_MESSAGE)
+        .count();
+    assert_eq!(
+        welcome_count, 1,
+        "restart must not duplicate the welcome message"
     );
     support::server::write_artifact(
         "core_chat_bootstrap.json",

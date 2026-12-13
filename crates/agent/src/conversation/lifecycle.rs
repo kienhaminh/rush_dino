@@ -233,6 +233,16 @@ impl ConversationManager {
             .bind(id)
             .execute(&mut *tx)
             .await?;
+        if id == rushdino_common::models::DESKTOP_CONVERSATION_ID {
+            sqlx::query(
+                "INSERT INTO fresh_install_bootstrap (singleton, state, turns_used, updated_at) \
+                 VALUES (1, 'completed', 0, ?1) \
+                 ON CONFLICT(singleton) DO UPDATE SET state = 'completed', updated_at = excluded.updated_at",
+            )
+            .bind(&updated)
+            .execute(&mut *tx)
+            .await?;
+        }
         let result = sqlx::query(
             "UPDATE conversations SET updated_at = ?1, context_compacted_at = ?1, context_start_id = NULL, context_summary = NULL WHERE id = ?2",
         )

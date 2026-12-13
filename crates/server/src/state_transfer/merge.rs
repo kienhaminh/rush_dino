@@ -23,6 +23,7 @@ pub(super) const KEPT_AS_IS: &[&str] = &[
     "dream_checkpoints",
     "dream_skill_checkpoints",
     "epoch_retention_state",
+    "fresh_install_bootstrap",
     "heartbeat_settings",
     "memory_file_import",
     "operator",
