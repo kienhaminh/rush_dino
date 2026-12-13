@@ -322,3 +322,39 @@ fn motion_follows_the_design_ladder() {
     );
     assert_eq!(motion.spring_move.epsilon(), 0.1);
 }
+
+/// `top` painted over `base` (an opaque colour), as the screen shows it.
+fn over(top: Hsla, base: Hsla) -> Hsla {
+    let (tr, tg, tb) = hsla_to_srgb(top);
+    let (br, bg, bb) = hsla_to_srgb(base);
+    let a = f64::from(top.a);
+    let mix = |t: f64, b: f64| (t * a + b * (1.0 - a)) as f32;
+    gpui::Rgba {
+        r: mix(tr, br),
+        g: mix(tg, bg),
+        b: mix(tb, bb),
+        a: 1.0,
+    }
+    .into()
+}
+
+#[test]
+fn segmented_chosen_segment_sits_above_its_track_on_every_surface() {
+    for theme in [RushTheme::light(), RushTheme::dark()] {
+        for surface in [
+            theme.canvas,
+            theme.surface,
+            theme.item,
+            theme.raised,
+            theme.fill,
+        ] {
+            let track = over(theme.tonal, surface);
+            let chip = over(theme.segment_selected, track);
+            assert!(
+                relative_luminance(chip) > relative_luminance(track) * 1.08,
+                "dark={} chip {chip:?} does not lift above track {track:?}",
+                theme.is_dark
+            );
+        }
+    }
+}

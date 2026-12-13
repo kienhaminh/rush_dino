@@ -219,6 +219,10 @@ pub struct RushTheme {
     pub tonal: Hsla,
     pub tonal_hover: Hsla,
     pub tonal_press: Hsla,
+    /// The chosen segment of a segmented control, drawn over the `tonal` track: it must read a step
+    /// above the track. Light: opaque `raised`. Dark: a stronger tint of `text`, so it lifts above
+    /// the track on any surface (an opaque `raised` sank below the track on cards and dialogs).
+    pub segment_selected: Hsla,
     pub border: Hsla,
     pub border_strong: Hsla,
 
@@ -325,6 +329,7 @@ impl RushTheme {
             tonal: text.alpha(0.08),
             tonal_hover: text.alpha(0.12),
             tonal_press: text.alpha(0.16),
+            segment_selected: text.alpha(0.14),
             border: hex(0x2E2E2E),
             border_strong: hex(0x444444),
 
@@ -393,6 +398,7 @@ impl RushTheme {
             tonal: text.alpha(0.06),
             tonal_hover: text.alpha(0.1),
             tonal_press: text.alpha(0.14),
+            segment_selected: hex(0xFFFFFF),
             border: hex(0xE1E1E1),
             border_strong: hex(0xC6C6C6),
 
@@ -1185,7 +1191,7 @@ pub fn kv_row(label: impl Into<SharedString>, value: impl IntoElement, rush: &Ru
 }
 
 /// Segmented control: `7px` `tonal` track with 2px padding, `5px` 24px segments; the chosen one
-/// sits on `raised` with a `hair` ring and `shadowControl`. One tab stop; arrows, Home and End
+/// sits on `segment_selected` with a `hair` ring and `shadowControl`. One tab stop; arrows, Home and End
 /// choose a segment.
 pub fn segmented_control<T: Copy + PartialEq + 'static, L: Clone + Into<SharedString>>(
     id_prefix: impl Into<SharedString>,
@@ -1339,7 +1345,7 @@ impl<T: Copy + PartialEq + 'static> gpui::RenderOnce for SegmentedControl<T> {
                     .text_size(TYPE_MICRO)
                     .font_weight(gpui::FontWeight::MEDIUM)
                     .when(is_selected, |this| {
-                        this.bg(rush.raised)
+                        this.bg(rush.segment_selected)
                             .text_color(rush.text)
                             .border_color(rush.hair)
                             .shadow(rush.shadow_control())
