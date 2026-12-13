@@ -163,6 +163,7 @@ fn scenes() -> Vec<Scene> {
         scene("home_empty", setup_home_empty, false),
         scene("home_tools", setup_home_tools, false),
         scene("home_team_replies", setup_home_team_replies, false),
+        scene("home_table", setup_home_table, false),
         scene("home_team_room", setup_team_room, true),
         click_scene("home_team_room_details", setup_team_room, |_, _| {
             (788.0, 690.0)
@@ -1903,6 +1904,37 @@ fn setup_home_tools(state: &mut AppState) {
         "2026-11-29T18:00:11Z",
         "delivered",
     ));
+}
+
+/// A bot reply with Markdown tables: rounded frame corners on the bubble fill, a header row
+/// that reads apart from the body, and a wide table that has to fit the bubble.
+fn setup_home_table(state: &mut AppState) {
+    state.messages = Arc::new(vec![
+        message(
+            "t1",
+            ChatRole::User,
+            "kiểm tra sức khỏe server giúp anh",
+            "2026-12-13T05:40:00Z",
+        ),
+        message(
+            "t2",
+            ChatRole::Assistant,
+            "Server đang chạy ổn, chỉ còn lỗi xác thực qua CLI.\n\n\
+| Hạng mục | Kết quả | Trạng thái |\n\
+| --- | --- | --- |\n\
+| RushDino Server | Healthy | Ổn |\n\
+| Uptime | 25 phút | Mới khởi động |\n\
+| CPU | Giới hạn tương đương 8 core, chưa bị throttling | Ổn |\n\
+| RAM | 318 MB / 8 GB (4%) | Ổn |\n\
+| API xác thực qua CLI | `401 Invalid signature` | Lỗi |\n\n\
+Các bot đang chạy:\n\n\
+| Bot | Model | Phiên | Bắt đầu | Token vào | Token ra | Chi phí |\n\
+| --- | --- | ---: | --- | ---: | ---: | ---: |\n\
+| Architect | claude-opus-5-5 | 3 | 05:12 | 182,340 | 12,904 | $4.21 |\n\
+| Builder | gpt-5.5-codex | 7 | 05:20 | 96,118 | 30,552 | $1.87 |",
+            "2026-12-13T05:40:20Z",
+        ),
+    ]);
 }
 
 /// Bots' replies that woke Dino read as "Message from …" notes, never as the operator's words.
