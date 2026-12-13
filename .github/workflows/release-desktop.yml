@@ -1,0 +1,177 @@
+name: Release Desktop
+
+# Build and publish RushDino Desktop when a desktop-vX.Y.Z tag on main is pushed.
+# Desktop versions are tracked independently in crates/desktop/Cargo.toml and
+# crates/desktop/assets/macos/Info.plist.
+on:
+  push:
+    tags:
+      - "desktop-v*"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-desktop-${{ github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+      display_version: ${{ steps.check.outputs.display_version }}
+      prerelease: ${{ steps.check.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - name: Verify tag and desktop versions
+        id: check
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$TAG" =~ ^desktop-v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-([0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*))?$ ]]; then
+            echo "Invalid desktop release tag: $TAG" >&2
+            exit 1
+          fi
+          base_version="${BASH_REMATCH[1]}.${BASH_REMATCH[2]}.${BASH_REMATCH[3]}"
+          display_version="${TAG#desktop-}"
+          prerelease="false"
+          if [[ -n "${BASH_REMATCH[4]:-}" ]]; then
+            prerelease="true"
+          fi
+
+          git fetch --no-tags origin main
+          if ! git merge-base --is-ancestor HEAD origin/main; then
+            echo "Tag $TAG does not point to a commit on origin/main" >&2
+            exit 1
+          fi
+
+          python3 - "$base_version" <<'PY'
+          import pathlib, plistlib, re, sys
+          expected = sys.argv[1]
+          cargo_text = pathlib.Path("crates/desktop/Cargo.toml").read_text(encoding="utf-8")
+          match = re.search(r'(?ms)^\[package\]\s*\n(.*?)(?=^\[|\Z)', cargo_text)
+          cargo_version = re.search(r'^version\s*=\s*"([^"]+)"', match.group(1), re.M).group(1) if match else None
+          with pathlib.Path("crates/desktop/assets/macos/Info.plist").open("rb") as fh:
+              plist_version = plistlib.load(fh).get("CFBundleShortVersionString")
+          if cargo_version != expected or plist_version != expected:
+              raise SystemExit(
+                  f"Version mismatch: tag expects {expected}, "
+                  f"crates/desktop/Cargo.toml={cargo_version}, Info.plist={plist_version}"
+              )
+          PY
+
+          echo "version=$base_version" >> "$GITHUB_OUTPUT"
+          echo "display_version=$display_version" >> "$GITHUB_OUTPUT"
+          echo "prerelease=$prerelease" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: verify
+    runs-on: ${{ matrix.runner }}
+    defaults:
+      run:
+        shell: bash
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: aarch64-apple-darwin
+            artifact_group: desktop-macos-aarch64
+            runner: macos-15
+          # To build more desktop platforms in the same run, add entries here:
+          # - target: x86_64-apple-darwin
+          #   artifact_group: desktop-macos-x86_64
+          #   runner: macos-15-intel
+          # - target: x86_64-unknown-linux-gnu
+          #   artifact_group: desktop-linux-x86_64
+          #   runner: ubuntu-22.04
+          # - target: x86_64-pc-windows-msvc
+          #   artifact_group: desktop-windows-x86_64
+          #   runner: windows-2022
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.1
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "crates/desktop -> target"
+          key: release-desktop-${{ matrix.target }}
+          cache-on-failure: true
+      - name: Build desktop
+        run: |
+          (cd crates/desktop && cargo build --locked --release --target "${{ matrix.target }}")
+      - name: Package desktop
+        run: |
+          ./scripts/package-desktop.sh \
+            --target "${{ matrix.target }}" \
+            --binary "crates/desktop/target/${{ matrix.target }}/release/RushDino" \
+            --version "${{ needs.verify.outputs.version }}" \
+            --dmg \
+            --output-dir dist
+      - name: Verify macOS bundle
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          ditto -x -k dist/rushdino-desktop-macos-aarch64.zip "$tmp"
+          if [[ -e "$tmp/RushDino.app/Contents/Resources/rushdino" ]]; then
+            echo "macOS desktop package must not include the server binary" >&2
+            exit 1
+          fi
+          lipo -verify_arch arm64 "$tmp/RushDino.app/Contents/MacOS/RushDino"
+          codesign --verify --strict "$tmp/RushDino.app/Contents/MacOS/RushDino"
+          codesign --verify --strict "$tmp/RushDino.app"
+          hdiutil verify dist/rushdino-desktop-macos-aarch64.dmg >/dev/null
+      - uses: actions/upload-artifact@v6
+        with:
+          name: ${{ matrix.artifact_group }}
+          path: dist/*
+          retention-days: 14
+
+  publish:
+    needs: [verify, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v5
+        with:
+          path: dist
+          pattern: desktop-*
+          merge-multiple: true
+      - name: Verify checksums
+        run: |
+          cd dist
+          for f in *.sha256; do
+            sha256sum -c "$f"
+          done
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+          DISPLAY_VERSION: ${{ needs.verify.outputs.display_version }}
+          PRERELEASE: ${{ needs.verify.outputs.prerelease }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
+          else
+            # Always keep --latest=false so desktop releases never hijack /releases/latest from CLI v* tags.
+            extra_args=(--latest=false)
+            if [[ "$PRERELEASE" == "true" ]]; then
+              extra_args+=(--prerelease)
+            fi
+            notes=$'Download RushDino Desktop for macOS (Apple silicon):\n\n- Installer: `RushDino-Mac-Apple-Silicon.dmg`\n- In-app updater archive: `rushdino-desktop-macos-aarch64.zip`\n\nSHA-256 checksums are attached alongside each file.'
+            gh release create "$TAG" dist/* \
+              --verify-tag \
+              --title "RushDino Desktop $DISPLAY_VERSION" \
+              --notes "$notes" \
+              --generate-notes \
+              "${extra_args[@]}"
+          fi
