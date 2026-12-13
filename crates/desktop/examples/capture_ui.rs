@@ -200,6 +200,13 @@ fn scenes() -> Vec<Scene> {
         // Footer quota rings in each tone: fine, pace, low, exhausted. Windows are placed
         // relative to the wall clock so each ring's tone is stable whenever it is rendered.
         scene("quota_footer_states", setup_quota_states, false),
+        // One provider exhausted: Dino (on the default connection) and a pinned bot carry the
+        // clock badge on their roster avatars; the Claude-pinned bot and API-key bots do not.
+        scene(
+            "quota_footer_exhausted_bots",
+            setup_quota_exhausted_bots,
+            false,
+        ),
         Scene {
             // The second ring (running out before the reset): card with the run-out line.
             final_hover: Some(|_, h| (56.0, h - 22.0)),
@@ -1729,6 +1736,49 @@ fn setup_quota_states(state: &mut AppState) {
         ),
         quota_sub("q-out", "Codex out", "openai", (100.0, 60.0), (60.0, 50.0)),
     ];
+}
+
+fn setup_quota_exhausted_bots(state: &mut AppState) {
+    setup_home(state);
+    state.subscriptions = vec![
+        quota_sub(
+            "cli:claude",
+            "Claude Code",
+            "anthropic",
+            (20.0, 50.0),
+            (30.0, 40.0),
+        ),
+        quota_sub(
+            "cli:codex",
+            "OpenAI Codex",
+            "openai",
+            (100.0, 60.0),
+            (60.0, 50.0),
+        ),
+    ];
+    state.capabilities = Some(
+        serde_json::from_value(
+            json!({"activeProvider": "openai", "effectiveProfileId": "cli:codex"}),
+        )
+        .expect("capabilities fixture"),
+    );
+    let pin = |agent: &mut AgentSummary, profile: &str| {
+        agent.profile_id = Some(profile.to_owned());
+        agent.model = agent.resolved_model.clone();
+        agent.model_source = Some("pinned".to_owned());
+    };
+    for agent in &mut state.agents {
+        match agent.id.as_str() {
+            // Dino stays unpinned: it follows the default connection (Codex).
+            "main" => {}
+            "builder" => pin(agent, "cli:codex"),
+            "architect" => pin(agent, "cli:claude"),
+            _ => {
+                agent.resolved_model = Some("deepseek/deepseek-v4".to_owned());
+                pin(agent, "openrouter-key");
+            }
+        }
+    }
 }
 
 fn setup_team_room(state: &mut AppState) {

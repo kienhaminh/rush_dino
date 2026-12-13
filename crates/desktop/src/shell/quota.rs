@@ -20,14 +20,14 @@ use std::f32::consts::TAU;
 use std::rc::Rc;
 
 use crate::brand_logos::render_provider_logo;
-use crate::models::{QuotaWindow, SubscriptionMetrics};
+use crate::models::{AgentSummary, QuotaWindow, SubscriptionMetrics};
 use crate::state::{AppState, SettingsSectionKind};
 use crate::theme::{
     ActiveRushTheme, RADIUS_MD, RADIUS_PILL, RushTheme, TYPE_MICRO, TYPE_SECONDARY,
 };
 use crate::views::settings::usage::{
-    QuotaTone, format_remaining_whole, format_reset_timestamp, group_quota_windows, quota_bar_tone,
-    remaining_credit_label,
+    QuotaTone, format_remaining_whole, format_reset_relative, format_reset_timestamp,
+    group_quota_windows, quota_bar_tone, remaining_credit_label,
 };
 
 /// The ring's diameter; the button around it is [`QUOTA_BUTTON_SIZE`].
@@ -151,6 +151,85 @@ pub(crate) fn ring_state(sub: &SubscriptionMetrics, now: DateTime<Utc>) -> RingS
         value: remaining as f32,
         reset_progress,
     }
+}
+
+/// A provider whose ring is [`RingTone::Exhausted`]: what the roster needs to mark the bots
+/// that are stuck on it until the reset.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ExhaustedQuota {
+    /// The subscription's profile id, as the ring and a bot's connection name it.
+    pub profile_id: String,
+    pub name: String,
+    /// When the window that frees last resets (RFC 3339), if the server said.
+    pub resets_at: Option<String>,
+}
+
+impl ExhaustedQuota {
+    /// `Claude Code limit reached · resets 20:02`, with the weekday or date when the reset is
+    /// not today (the hover card's reset format, lower-cased to read mid-sentence).
+    pub(crate) fn tooltip(&self, now: DateTime<Local>) -> String {
+        let reset = format_reset_relative(self.resets_at.as_deref(), now).map(|text| {
+            let mut chars = text.chars();
+            chars.next().map_or_else(String::new, |first| {
+                first.to_lowercase().chain(chars).collect()
+            })
+        });
+        match reset {
+            Some(reset) => format!("{} limit reached · {reset}", self.name),
+            None => format!("{} limit reached", self.name),
+        }
+    }
+}
+
+/// The subscriptions whose ring shows [`RingTone::Exhausted`] at `now`. A provider on paid
+/// credits has [`RingTone::Credits`] and is not listed: its bots can still run.
+pub(crate) fn exhausted_quotas(
+    subs: &[SubscriptionMetrics],
+    now: DateTime<Utc>,
+) -> Vec<ExhaustedQuota> {
+    subs.iter()
+        .filter(|sub| sub.is_available_or_stale())
+        .filter(|sub| ring_state(sub, now).tone == RingTone::Exhausted)
+        .filter_map(|sub| {
+            let last = sub
+                .windows
+                .iter()
+                .filter(|w| w.remaining_percent().is_some_and(|r| r <= 0.0))
+                .max_by_key(|w| window_end(w))?;
+            Some(ExhaustedQuota {
+                profile_id: sub.profile_id.clone(),
+                name: sub.profile_name.clone(),
+                resets_at: last.resets_at.clone(),
+            })
+        })
+        .collect()
+}
+
+/// The connection a bot's turns run on, by the profile id a quota ring carries (`cli:claude`,
+/// `cli:codex`, an OAuth profile id). A bot pinned to a connection and a model (as the server
+/// treats it, `modelSource` "pinned") uses its own `profile_id`; any other bot, including one
+/// on a model tier, follows the server's default connection (`effective_profile_id`).
+/// `None` when that is unknown. Whether the profile has a ring is for the caller to check:
+/// an API-key connection (OpenRouter, Vercel, an Anthropic key) never has one.
+pub(crate) fn bot_quota_profile<'a>(
+    agent: Option<&'a AgentSummary>,
+    default_profile: Option<&'a str>,
+) -> Option<&'a str> {
+    let set = |value: Option<&'a str>| value.map(str::trim).filter(|v| !v.is_empty());
+    agent
+        .filter(|a| set(a.model.as_deref()).is_some())
+        .and_then(|a| set(a.profile_id.as_deref()))
+        .or_else(|| set(default_profile))
+}
+
+/// The exhausted provider a bot is stuck on, if any.
+pub(crate) fn bot_exhausted_quota<'a>(
+    agent: Option<&AgentSummary>,
+    default_profile: Option<&str>,
+    exhausted: &'a [ExhaustedQuota],
+) -> Option<&'a ExhaustedQuota> {
+    let profile = bot_quota_profile(agent, default_profile)?;
+    exhausted.iter().find(|e| e.profile_id == profile)
 }
 
 /// What a ring shows, ready to paint: the share it fills, its arc colour, the mark's fallback
@@ -725,5 +804,132 @@ mod tests {
         let mut w = win(60.0, 150);
         w.window_duration_mins = None;
         assert!(run_out_time(&w, now()).is_some());
+    }
+
+    fn agent(profile: Option<&str>, model: Option<&str>) -> AgentSummary {
+        serde_json::from_value(serde_json::json!({
+            "id": "a", "name": "A", "profileId": profile, "model": model,
+            "resolvedModel": model.unwrap_or("gpt-6.2-astra"), "modelSource": "default",
+        }))
+        .expect("agent fixture parses")
+    }
+
+    #[test]
+    fn pinned_bot_uses_its_own_connection() {
+        let pinned = agent(Some("cli:claude"), Some("claude-opus-4-6"));
+        assert_eq!(
+            bot_quota_profile(Some(&pinned), Some("cli:codex")),
+            Some("cli:claude")
+        );
+        let oauth = agent(Some("openai-sub"), Some("gpt-5.3-codex"));
+        assert_eq!(bot_quota_profile(Some(&oauth), None), Some("openai-sub"));
+    }
+
+    #[test]
+    fn unpinned_bot_follows_the_default_connection() {
+        // No model (a tier or nothing set): the server resolves it on the default connection.
+        let plain = agent(None, None);
+        assert_eq!(
+            bot_quota_profile(Some(&plain), Some("cli:codex")),
+            Some("cli:codex")
+        );
+        // A profile without a model is not pinned either.
+        let half = agent(Some("cli:claude"), None);
+        assert_eq!(
+            bot_quota_profile(Some(&half), Some("cli:codex")),
+            Some("cli:codex")
+        );
+        assert_eq!(
+            bot_quota_profile(None, Some("cli:codex")),
+            Some("cli:codex")
+        );
+        // Unknown default: no answer.
+        assert_eq!(bot_quota_profile(Some(&plain), None), None);
+        assert_eq!(bot_quota_profile(Some(&plain), Some("  ")), None);
+    }
+
+    #[test]
+    fn exhausted_lists_only_exhausted_providers_with_the_last_reset() {
+        let weekly = QuotaWindow {
+            id: "anthropic.seven_day".into(),
+            label: "Weekly".into(),
+            used_percent: 100.0,
+            window_duration_mins: None,
+            resets_at: Some((now() + chrono::Duration::minutes(5040)).to_rfc3339()),
+        };
+        let mut out = sub(vec![win(100.0, 75), weekly.clone()]);
+        out.profile_id = "cli:codex".into();
+        out.profile_name = "OpenAI Codex".into();
+        let mut fine = sub(vec![win(20.0, 150)]);
+        fine.profile_id = "cli:claude".into();
+        let list = exhausted_quotas(&[out, fine], now());
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].profile_id, "cli:codex");
+        assert_eq!(list[0].resets_at, weekly.resets_at);
+    }
+
+    #[test]
+    fn credits_and_missing_windows_are_not_exhausted() {
+        let weekly = QuotaWindow {
+            id: "codex.secondary".into(),
+            label: "Weekly".into(),
+            used_percent: 100.0,
+            window_duration_mins: Some(10080),
+            resets_at: None,
+        };
+        let mut credits = sub(vec![weekly]);
+        credits.credits = Some(QuotaCredits {
+            has_credits: true,
+            unlimited: false,
+            balance: Some(5.0),
+            used: None,
+            limit: Some(10.0),
+            unit: None,
+        });
+        assert!(exhausted_quotas(&[credits], now()).is_empty());
+        assert!(exhausted_quotas(&[sub(vec![])], now()).is_empty());
+    }
+
+    #[test]
+    fn bot_maps_to_its_exhausted_provider() {
+        let mut out = sub(vec![win(100.0, 75)]);
+        out.profile_id = "cli:codex".into();
+        let exhausted = exhausted_quotas(&[out], now());
+        let dino = agent(None, None);
+        let codex_bot = agent(Some("cli:codex"), Some("gpt-5.3-codex"));
+        let claude_bot = agent(Some("cli:claude"), Some("claude-opus-4-6"));
+        let api_bot = agent(Some("openrouter-key"), Some("deepseek/deepseek-v4"));
+        let on = |a: &AgentSummary| bot_exhausted_quota(Some(a), Some("cli:codex"), &exhausted);
+        assert!(on(&dino).is_some());
+        assert!(on(&codex_bot).is_some());
+        assert!(on(&claude_bot).is_none());
+        assert!(on(&api_bot).is_none());
+        assert!(bot_exhausted_quota(Some(&dino), None, &exhausted).is_none());
+    }
+
+    #[test]
+    fn tooltip_names_the_provider_and_the_reset() {
+        use chrono::TimeZone as _;
+        let local_now = Local.with_ymd_and_hms(2026, 12, 13, 12, 0, 0).unwrap();
+        let at = |dt: DateTime<Local>| ExhaustedQuota {
+            profile_id: "cli:codex".into(),
+            name: "Codex".into(),
+            resets_at: Some(dt.to_rfc3339()),
+        };
+        let today = Local.with_ymd_and_hms(2026, 12, 13, 20, 2, 0).unwrap();
+        assert_eq!(
+            at(today).tooltip(local_now),
+            "Codex limit reached · resets 20:02"
+        );
+        let later = Local.with_ymd_and_hms(2026, 12, 15, 15, 4, 0).unwrap();
+        assert_eq!(
+            at(later).tooltip(local_now),
+            format!("Codex limit reached · resets {}", later.format("%a 15:04"))
+        );
+        let unknown = ExhaustedQuota {
+            resets_at: None,
+            ..at(today)
+        };
+        assert_eq!(unknown.tooltip(local_now), "Codex limit reached");
     }
 }
