@@ -40,6 +40,7 @@ pub struct RootShell {
     /// has focus.
     focus_handle: FocusHandle,
     chat_sub: Option<Subscription>,
+    settings_sub: Option<Subscription>,
     window_title: String,
     _subscriptions: Vec<Subscription>,
 }
@@ -87,6 +88,7 @@ impl RootShell {
             settings_view: None,
             focus_handle,
             chat_sub: None,
+            settings_sub: None,
             window_title: String::new(),
             _subscriptions: vec![state_sub, appearance_sub, activation_sub, bounds_sub],
         }
@@ -106,6 +108,23 @@ impl RootShell {
         self.chat_sub = Some(cx.observe(&chat_view, |_, _, cx| cx.notify()));
         self.chat_view = Some(chat_view.clone());
         chat_view
+    }
+
+    /// The Settings view, made on first use. Its sidebar list is drawn by the shell (the
+    /// "N waiting" count on Server is the view's), so the shell repaints when it changes.
+    fn ensure_settings_view(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<SettingsView> {
+        if let Some(view) = &self.settings_view {
+            return view.clone();
+        }
+        let app_state = self.app_state.clone();
+        let view = cx.new(|cx| SettingsView::new(app_state, window, cx));
+        self.settings_sub = Some(cx.observe(&view, |_, _, cx| cx.notify()));
+        self.settings_view = Some(view.clone());
+        view
     }
 
     /// ⌘1…⌘5: a page from the Go menu.
@@ -142,11 +161,7 @@ impl RootShell {
                 .get_or_insert_with(|| cx.new(|cx| SpacesView::new(app_state, window, cx)))
                 .clone()
                 .into_any_element(),
-            NavSection::Settings => self
-                .settings_view
-                .get_or_insert_with(|| cx.new(|cx| SettingsView::new(app_state, window, cx)))
-                .clone()
-                .into_any_element(),
+            NavSection::Settings => self.ensure_settings_view(window, cx).into_any_element(),
         }
     }
 }
@@ -195,8 +210,18 @@ impl Render for RootShell {
         };
         // The chat view always exists: the app sidebar's roster is rendered through it.
         let chat_view = self.ensure_chat_view(window, cx);
-        let sidebar_el = (!is_unconfigured && sidebar_visible)
-            .then(|| app_sidebar::render(&self.app_state, &chat_view, window, cx));
+        // Settings lists its own pages in the sidebar, in place of the app's.
+        let settings_view = (active_section == NavSection::Settings && !show_connect)
+            .then(|| self.ensure_settings_view(window, cx));
+        let sidebar_el = (!is_unconfigured && sidebar_visible).then(|| {
+            app_sidebar::render(
+                &self.app_state,
+                &chat_view,
+                settings_view.as_ref(),
+                window,
+                cx,
+            )
+        });
         let notch_el =
             (!is_unconfigured && !sidebar_visible).then(|| notch::show_sidebar_notch(window));
         let active_view = if show_connect {

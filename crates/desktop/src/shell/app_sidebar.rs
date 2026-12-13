@@ -1,6 +1,7 @@
 //! The app sidebar: the one 256px column on the `chrome` frame, left of every page. Top to
 //! bottom: the header row (hide, search, new chat), the page navigation, the Bots roster
-//! (scrolls) and the footer (quota rings, the update button, Settings).
+//! (scrolls) and the footer (quota rings, the update button, Settings). While Settings shows,
+//! the column lists Settings' own pages instead (see [`crate::views::SettingsView`]).
 //!
 //! The roster belongs to the chat view (search input, selection, presence animation); the
 //! shell always owns that view and renders the roster through it, see
@@ -22,8 +23,8 @@ use crate::app_menu::NewConversation;
 use crate::models::ConversationRun;
 use crate::state::{AppState, NavSection, ServerStatus};
 use crate::theme::{ActiveRushTheme as _, RADIUS_PILL, RADIUS_SM, TYPE_BODY, icon_button};
-use crate::views::ChatView;
 use crate::views::chat::roster;
+use crate::views::{ChatView, SettingsView};
 
 const NAV_ROW_HEIGHT: f32 = 30.0;
 const FOOTER_HEIGHT: f32 = 44.0;
@@ -75,9 +76,21 @@ struct NavItem {
 pub fn render(
     app_state: &Entity<AppState>,
     chat_view: &Entity<ChatView>,
+    settings_view: Option<&Entity<SettingsView>>,
     window: &mut Window,
     cx: &mut Context<RootShell>,
 ) -> AnyElement {
+    if let Some(settings_view) = settings_view {
+        let nav = settings_view.update(cx, |view, cx| view.render_sidebar_nav(cx));
+        return v_flex()
+            .id("app-sidebar")
+            .w(APP_SIDEBAR_WIDTH)
+            .h_full()
+            .flex_shrink_0()
+            .child(settings_header(window))
+            .child(nav)
+            .into_any_element();
+    }
     let roster = chat_view.update(cx, |view, cx| roster::render(view, window, cx));
     v_flex()
         .id("app-sidebar")
@@ -119,6 +132,21 @@ fn header(chat_view: &Entity<ChatView>, window: &Window) -> AnyElement {
                 },
             ),
         )
+        .into_any_element()
+}
+
+/// Settings' header row: drags the window, clears the traffic lights, and ends with Hide
+/// sidebar (search and new chat belong to the app's pages).
+fn settings_header(window: &Window) -> AnyElement {
+    window_drag(h_flex().id("app-sidebar-header"))
+        .w_full()
+        .h(WINDOW_HEADER_HEIGHT)
+        .flex_shrink_0()
+        .pl(lights_padding(px(12.0), px(0.0), window.is_fullscreen()))
+        .pr_2()
+        .items_center()
+        .child(div().flex_1())
+        .child(sidebar_toggle("sidebar-hide", true))
         .into_any_element()
 }
 

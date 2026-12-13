@@ -222,6 +222,8 @@ pub struct AppState {
 
     pub active_section: NavSection,
     pub active_settings_section: SettingsSectionKind,
+    /// The page Settings' "Back to app" returns to: the one shown before Settings opened.
+    pub settings_return: NavSection,
     pub appearance: AppearancePreference,
     /// Developer mode: shows debugging and tuning tools; off by default, kept like the theme.
     pub developer_mode: bool,
@@ -651,6 +653,7 @@ impl AppState {
             feed: None,
             active_section: NavSection::Chat,
             active_settings_section: SettingsSectionKind::Providers,
+            settings_return: NavSection::Chat,
             appearance: AppearancePreference::System,
             developer_mode: false,
             saved_servers: SavedServers::default(),
@@ -1419,6 +1422,9 @@ impl AppState {
                 self.spaces.selected = None;
                 self.spaces.action_error = None;
             }
+            if section == NavSection::Settings {
+                self.settings_return = self.active_section;
+            }
             self.active_section = section;
             #[cfg(target_os = "macos")]
             if section != NavSection::Settings
@@ -1475,6 +1481,15 @@ impl AppState {
         self.navigate(NavSection::Board, cx);
         self.board_task_id = task_id;
         cx.notify();
+    }
+
+    /// Settings' "Back to app": the page shown before Settings opened.
+    pub fn leave_settings(&mut self, cx: &mut Context<Self>) {
+        let back = match self.settings_return {
+            NavSection::Settings => NavSection::Chat,
+            other => other,
+        };
+        self.navigate(back, cx);
     }
 
     pub fn navigate_settings(&mut self, section: SettingsSectionKind, cx: &mut Context<Self>) {

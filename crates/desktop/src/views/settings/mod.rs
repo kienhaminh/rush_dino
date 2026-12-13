@@ -22,11 +22,12 @@ mod settings_tests;
 use std::collections::HashMap;
 
 use gpui::{
-    AppContext as _, Context, Entity, InteractiveElement, IntoElement, ParentElement, Render,
-    StatefulInteractiveElement, Styled, Subscription, Window, div, prelude::FluentBuilder as _, px,
+    AnyElement, AppContext as _, Context, Entity, InteractiveElement, IntoElement, ParentElement,
+    Render, StatefulInteractiveElement, Styled, Subscription, Window, div,
+    prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
-    h_flex,
+    Icon, IconName, h_flex,
     input::{InputEvent, InputState},
     scroll::ScrollableElement as _,
     v_flex,
@@ -37,7 +38,11 @@ use serde_json::{Value, json};
 use crate::client::openrouter_oauth::OpenRouterCallbackListener;
 use crate::models::{CliProviderStatus, ProviderProfileSummary};
 use crate::state::{AppState, NavSection, SettingsSectionKind};
-use crate::theme::{ActiveRushTheme, NOTE_HIDE_AFTER, TYPE_MICRO};
+use crate::theme::{ActiveRushTheme, NOTE_HIDE_AFTER, RADIUS_SM, TYPE_BODY, TYPE_MICRO};
+use gpui_kit_assets::IconName as KitIcon;
+
+/// A row in the Settings sidebar, the same height as the app sidebar's page rows.
+const SIDEBAR_ROW_HEIGHT: gpui::Pixels = px(30.0);
 
 /// One `(message, is_error)` note on a Settings page, such as `credentials_feedback`.
 pub(crate) type NoteSlot = fn(&mut SettingsView) -> Option<&mut Option<(String, bool)>>;
@@ -797,6 +802,165 @@ impl SettingsView {
     }
 }
 
+impl SettingsView {
+    /// Opens one of the six pages. Choosing one closes a connector's panel and refreshes what
+    /// the page lists.
+    fn select_section(&mut self, kind: SettingsSectionKind, cx: &mut Context<Self>) {
+        match kind {
+            SettingsSectionKind::Connectors | SettingsSectionKind::McpServers => {
+                self.refresh_connectors(cx)
+            }
+            SettingsSectionKind::Server if devices::devices_visible(self.app_state.read(cx)) => {
+                self.refresh_devices(cx)
+            }
+            _ => {}
+        }
+        self.connectors.panel = None;
+        self.app_state
+            .update(cx, |s, cx| s.navigate_settings(kind, cx));
+        cx.notify();
+    }
+
+    /// The app sidebar's body while Settings shows: "Back to app", then the six pages, Providers
+    /// first (it is what chat needs). Pairing codes waiting for an answer count on Server.
+    pub fn render_sidebar_nav(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let rush = *cx.rush_theme();
+        let state = self.app_state.read(cx);
+        let active = state.active_settings_section;
+        let waiting_computers = if devices::devices_visible(state) {
+            self.devices.requests.len()
+        } else {
+            0
+        };
+        let pages: [(SettingsSectionKind, &str, &str, Icon, usize); 6] = [
+            (
+                SettingsSectionKind::Providers,
+                "settings-nav-providers",
+                "Providers",
+                Icon::new(IconName::Cpu),
+                0,
+            ),
+            (
+                SettingsSectionKind::Connectors,
+                "settings-nav-connectors",
+                "Connectors",
+                Icon::new(KitIcon::Plug),
+                0,
+            ),
+            (
+                SettingsSectionKind::McpServers,
+                "settings-nav-mcp-servers",
+                "MCP servers",
+                Icon::new(KitIcon::Blocks),
+                0,
+            ),
+            (
+                SettingsSectionKind::Usage,
+                "settings-nav-usage",
+                "Usage",
+                Icon::new(IconName::ChartPie),
+                0,
+            ),
+            (
+                SettingsSectionKind::Server,
+                "settings-nav-server",
+                "Server",
+                Icon::new(KitIcon::Server),
+                waiting_computers,
+            ),
+            (
+                SettingsSectionKind::App,
+                "settings-nav-app",
+                "App",
+                Icon::new(KitIcon::SlidersHorizontal),
+                0,
+            ),
+        ];
+        let app_state = self.app_state.clone();
+        let back = h_flex()
+            .id("settings-nav-back")
+            .w_full()
+            .h(SIDEBAR_ROW_HEIGHT)
+            .px_2()
+            .gap_2()
+            .items_center()
+            .rounded(RADIUS_SM)
+            .cursor_pointer()
+            .text_size(TYPE_BODY)
+            .text_color(rush.text_muted)
+            .hover(move |s| s.bg(rush.fill))
+            .on_click(move |_, _, cx| {
+                app_state.update(cx, |s, cx| s.leave_settings(cx));
+            })
+            .child(Icon::new(IconName::ChevronLeft).size(px(16.0)))
+            .child("Back to app");
+        let rows = pages.into_iter().map(|(kind, id, label, icon, count)| {
+            let selected = kind == active;
+            h_flex()
+                .id(id)
+                .w_full()
+                .h(SIDEBAR_ROW_HEIGHT)
+                .px_2()
+                .gap_2()
+                .items_center()
+                .rounded(RADIUS_SM)
+                .cursor_pointer()
+                .text_size(TYPE_BODY)
+                .text_color(if selected { rush.text } else { rush.text_muted })
+                .when(selected, |row| {
+                    row.bg(rush.selection).font_weight(gpui::FontWeight::MEDIUM)
+                })
+                .when(!selected, |row| row.hover(move |s| s.bg(rush.fill)))
+                .on_click(cx.listener(move |this, _, _, cx| this.select_section(kind, cx)))
+                .child(icon.size(px(16.0)).flex_shrink_0().text_color(if selected {
+                    rush.text
+                } else {
+                    rush.icon
+                }))
+                .child(div().flex_1().min_w_0().truncate().child(label))
+                .when(count > 0, |row| {
+                    row.child(
+                        div()
+                            .flex_shrink_0()
+                            .min_w(px(18.0))
+                            .h(px(18.0))
+                            .px_1()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded(px(9.0))
+                            .bg(rush.accent)
+                            .text_color(rush.on_accent)
+                            .text_size(TYPE_MICRO)
+                            .line_height(px(18.0))
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .child(count.to_string()),
+                    )
+                })
+                .into_any_element()
+        });
+        v_flex()
+            .id("settings-nav")
+            .w_full()
+            .flex_1()
+            .min_h_0()
+            .px_2()
+            .gap(px(2.0))
+            .child(back)
+            .child(
+                div()
+                    .px_2()
+                    .pt_3()
+                    .pb_1()
+                    .text_size(TYPE_MICRO)
+                    .text_color(rush.text_subtle)
+                    .child("Settings"),
+            )
+            .children(rows)
+            .into_any_element()
+    }
+}
+
 impl Render for SettingsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.flush_pending_input_syncs(window, cx);
@@ -805,91 +969,12 @@ impl Render for SettingsView {
         let rush = *cx.rush_theme();
         let active_section = self.app_state.read(cx).active_settings_section;
 
-        // Pairing codes waiting for an answer show as a count on Server.
-        let waiting_computers = if devices::devices_visible(self.app_state.read(cx)) {
-            self.devices.requests.len()
-        } else {
-            0
-        };
-        // Six pages as tabs in the header row. Choosing one closes a key's form or a
-        // connector's panel and refreshes what the page lists.
-        let entity = cx.entity();
-        let tabs = crate::theme::segmented_control(
-            "settings-tab",
-            &[
-                (SettingsSectionKind::Providers, "Providers"),
-                (SettingsSectionKind::Connectors, "Connectors"),
-                (SettingsSectionKind::McpServers, "MCP servers"),
-                (SettingsSectionKind::Usage, "Usage"),
-                (SettingsSectionKind::Server, "Server"),
-                (SettingsSectionKind::App, "App"),
-            ],
-            active_section,
-            &rush,
-            move |kind, _, cx| {
-                entity.update(cx, |this, cx| {
-                    match kind {
-                        SettingsSectionKind::Connectors | SettingsSectionKind::McpServers => {
-                            this.refresh_connectors(cx)
-                        }
-                        SettingsSectionKind::Server
-                            if devices::devices_visible(this.app_state.read(cx)) =>
-                        {
-                            this.refresh_devices(cx)
-                        }
-                        _ => {}
-                    }
-                    this.connectors.panel = None;
-                    this.app_state.update(cx, |s, cx| {
-                        s.navigate_settings(kind, cx);
-                    });
-                    cx.notify();
-                });
-            },
-        );
-
-        let header =
-            crate::theme::toolbar_title(crate::shell::window_drag(h_flex().id("settings-header")))
-                .w_full()
-                .h(crate::shell::WINDOW_HEADER_HEIGHT)
-                .flex_shrink_0()
-                .pl({
-                    let state = self.app_state.read(cx);
-                    // Clear the notch with a little air; shown, line up with the page.
-                    let air = if crate::shell::header_inset(state, window) > px(0.0) {
-                        px(8.0)
-                    } else {
-                        px(0.0)
-                    };
-                    crate::shell::row_start(
-                        crate::theme::page_content_padding(window),
-                        state,
-                        window,
-                    ) + air
-                })
-                .pr_4()
-                .gap_4()
-                .items_center()
-                .text_color(rush.text)
-                .child("Settings")
-                .child(tabs)
-                .when(waiting_computers > 0, |this| {
-                    // Pairing requests wait on Server; say so wherever the operator is.
-                    this.child(
-                        div()
-                            .flex_shrink_0()
-                            .px_2()
-                            .h(px(20.0))
-                            .flex()
-                            .items_center()
-                            .rounded(px(10.0))
-                            .bg(rush.accent)
-                            .text_color(rush.on_accent)
-                            .text_size(TYPE_MICRO)
-                            .font_weight(gpui::FontWeight::MEDIUM)
-                            .child(format!("{waiting_computers} waiting")),
-                    )
-                });
+        // The header row only drags the window (and clears the notch while the sidebar is
+        // hidden); the six pages are listed in the sidebar, see `render_sidebar_nav`.
+        let header = crate::shell::window_drag(h_flex().id("settings-header"))
+            .w_full()
+            .h(crate::shell::WINDOW_HEADER_HEIGHT)
+            .flex_shrink_0();
 
         let page_content = match active_section {
             SettingsSectionKind::Providers => providers::render_providers_section(self, &rush, cx),
