@@ -571,6 +571,9 @@ api_routes! {
     "/api/spaces/browse" {
         GET routes::spaces::browse_folders => "Browse folders on the machine when adding a Space",
     }
+    "/api/spaces/personal" {
+        PUT routes::spaces::personal_space => "Ensure the personal Space",
+    }
     "/api/spaces/:id" {
         GET routes::spaces::get_space => "Get a Space",
         PATCH routes::spaces::rename_space [body crate::routes::spaces::RenameSpaceRequest] => "Rename a Space",

@@ -61,13 +61,9 @@ impl ApiClient {
         self.post_json("/api/spaces", Some(&body(&request)?)).await
     }
 
-    pub async fn create_space(&self, name: &str) -> Result<FolderSpace, ApiError> {
-        let request = AddSpaceRequest {
-            path: None,
-            name: Some(name.to_owned()),
-            git_url: None,
-        };
-        self.post_json("/api/spaces", Some(&body(&request)?)).await
+    pub async fn personal_space(&self) -> Result<FolderSpace, ApiError> {
+        self.send_json(Method::PUT, "/api/spaces/personal", None)
+            .await
     }
 
     /// The folders in `path` on the server's disk (its user's home when `None`).

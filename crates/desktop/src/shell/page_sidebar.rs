@@ -25,17 +25,9 @@ const NOTCH_GAP: Pixels = px(4.0);
 const NOTCH_TRAIL: Pixels = px(12.0);
 
 /// Which pages have their sidebar hidden. Kept for the session only, like other panel state.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PageSidebars {
     collapsed: Vec<NavSection>,
-}
-
-impl Default for PageSidebars {
-    fn default() -> Self {
-        Self {
-            collapsed: vec![NavSection::Spaces],
-        }
-    }
 }
 
 impl PageSidebars {
@@ -251,6 +243,8 @@ mod tests {
     #[test]
     fn each_page_keeps_its_own_collapsed_sidebar() {
         let mut sidebars = PageSidebars::default();
+        assert!(!sidebars.is_collapsed(NavSection::Spaces));
+        assert!(sidebars.toggle(NavSection::Spaces));
         assert!(sidebars.is_collapsed(NavSection::Spaces));
         assert!(sidebars.toggle(NavSection::Spaces));
         assert!(!sidebars.is_collapsed(NavSection::Spaces));

@@ -32,22 +32,51 @@ impl AppState {
         let Some(api) = self.api.clone() else {
             return;
         };
+        let had_root = self.spaces.space(FolderSpace::PERSONAL_ID).is_some();
+        let client = api.clone();
         self.spawn_tokio(
             cx,
             async move { api.list_spaces().await },
-            |state, result, cx| match result {
-                Ok(list) => {
-                    state.spaces.list = list;
-                    state.spaces.loaded = true;
-                    state.spaces.list_error = None;
-                    let ids: Vec<String> = state.spaces.list.iter().map(|s| s.id.clone()).collect();
-                    state.spaces.trees.retain(|id, _| ids.contains(id));
-                    for id in ids {
-                        state.load_space_tree(&id, cx);
-                    }
-                    state.refresh_space_activity(cx);
+            move |state, result, cx| {
+                if !state
+                    .api
+                    .as_ref()
+                    .is_some_and(|current| std::sync::Arc::ptr_eq(current, &client))
+                {
+                    return;
                 }
-                Err(err) => state.spaces.list_error = Some(message(err)),
+                match result {
+                    Ok(mut list) => {
+                        // A list read started before the first + New can arrive after creation.
+                        if !had_root
+                            && !list.iter().any(FolderSpace::is_personal)
+                            && let Some(root) = state.spaces.space(FolderSpace::PERSONAL_ID)
+                        {
+                            list.push(root.clone());
+                        }
+                        state.spaces.list = list;
+                        state.spaces.loaded = true;
+                        state.spaces.list_error = None;
+                        let ids: Vec<String> =
+                            state.spaces.list.iter().map(|s| s.id.clone()).collect();
+                        state.spaces.trees.retain(|id, _| ids.contains(id));
+                        for id in ids {
+                            state.load_space_tree(&id, cx);
+                        }
+                        if state.active_section == crate::state::NavSection::Spaces
+                            && state
+                                .spaces
+                                .current_folder()
+                                .is_some_and(FolderSpace::is_personal)
+                        {
+                            state.load_space_knowledge(FolderSpace::PERSONAL_ID, cx);
+                            state.load_shared_knowledge(cx);
+                            state.load_knowledge_promotions(cx);
+                        }
+                        state.refresh_space_activity(cx);
+                    }
+                    Err(err) => state.spaces.list_error = Some(message(err)),
+                }
             },
         );
     }
@@ -102,7 +131,7 @@ impl AppState {
     pub fn refresh_space_activity(&mut self, cx: &mut Context<Self>) {
         let (Some(api), Some(id)) = (
             self.api.clone(),
-            self.spaces.selected_space().map(|s| s.id.clone()),
+            self.spaces.current_folder().map(|s| s.id.clone()),
         ) else {
             return;
         };
@@ -170,7 +199,7 @@ impl AppState {
             );
         }
         let shown = (self.active_section == crate::state::NavSection::Spaces)
-            .then(|| self.spaces.selected_space().map(|s| s.id.clone()))
+            .then(|| self.spaces.current_folder().map(|s| s.id.clone()))
             .flatten();
         let mut ids: Vec<String> = self
             .file_windows
@@ -496,27 +525,6 @@ impl AppState {
                     state.load_shared_knowledge(cx);
                 }
                 cx.notify();
-            },
-        );
-    }
-
-    pub fn create_space(&mut self, name: String, cx: &mut Context<Self>) {
-        let Some(api) = self.api.clone() else { return };
-        self.spawn_tokio(
-            cx,
-            async move { api.create_space(&name).await },
-            |state, result, cx| match result {
-                Ok(space) => {
-                    let id = space.id.clone();
-                    state.spaces.list.push(space);
-                    state.spaces.selected = None;
-                    state.select_space(&id, cx);
-                    state.refresh_spaces(cx);
-                }
-                Err(err) => {
-                    state.spaces.action_error = Some(message(err));
-                    cx.notify();
-                }
             },
         );
     }
