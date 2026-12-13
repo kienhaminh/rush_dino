@@ -364,7 +364,7 @@ pub fn render_inspector(
 /// (the header's top room plus half of the 46px row, less half the button).
 const CLOSE_INSET: f32 = super::transcript::HEADER_PILL_TOP + (46.0 - 28.0) / 2.0;
 
-const INSPECTOR_AVATAR_SIZE: f32 = super::sidebar::PEER_AVATAR_SIZE * 2.0;
+const INSPECTOR_AVATAR_SIZE: f32 = 112.0;
 
 /// "Suggested" shortcuts with a Hide/Show toggle (mock `.sg`): the bot's routines dialog.
 fn suggested_section(

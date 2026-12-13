@@ -32,19 +32,13 @@ pub(super) fn render(
 ) -> AnyElement {
     let padding = crate::theme::page_content_padding(window);
     let main_name = context.main_name.as_str();
-    let with_header = |body: AnyElement| {
+    let top_row = view.top_row(data, rush, window, cx);
+    let with_header = move |body: AnyElement| {
         v_flex()
             .flex_1()
             .min_w_0()
             .h_full()
-            .child(view.header_row(
-                "brain-skills-drag",
-                Vec::new(),
-                Vec::new(),
-                view.collapsed_title(&context.names),
-                rush,
-                window,
-            ))
+            .child(top_row)
             .child(div().flex_1().min_h_0().child(body))
             .into_any_element()
     };

@@ -48,9 +48,7 @@ pub const RADIUS_SM: Pixels = px(6.0);
 pub const RADIUS_TRACK: Pixels = px(7.0);
 pub const RADIUS_MD: Pixels = px(10.0);
 pub const RADIUS_LG: Pixels = px(14.0);
-/// Standard page sidebar width and minimum width of the Home bot list.
-pub const PAGE_SIDEBAR_WIDTH: f32 = 288.0;
-/// Left corners of the `canvas` work area where it meets `chrome` (rail or page sidebar).
+/// Left corners of the `canvas` work area where it meets `chrome` (the app sidebar).
 pub const RADIUS_WORK: Pixels = px(12.0);
 pub const RADIUS_PILL: Pixels = px(999.0);
 
@@ -501,7 +499,7 @@ impl RushTheme {
         }
     }
 
-    /// Fill of the window frame (header row, rail, page sidebars): `chrome`, or its tint when
+    /// Fill of the window frame (header row, app sidebar): `chrome`, or its tint when
     /// macOS vibrancy is on. Only the shell root paints it, once.
     pub fn chrome_frame(&self) -> Hsla {
         if self.chrome_vibrant {
@@ -1233,9 +1231,26 @@ pub fn segmented<T: Copy + PartialEq + 'static>(
     rush: &RushTheme,
     on_select: impl Fn(T, &mut Window, &mut App) + Clone + 'static,
 ) -> SegmentedControl<T> {
+    segmented_labeled(
+        id_prefix,
+        options.iter().map(|&(v, l)| (v, l.into())).collect(),
+        selected,
+        rush,
+        on_select,
+    )
+}
+
+/// [`segmented`] with labels built at run time (for example a name and its count).
+pub fn segmented_labeled<T: Copy + PartialEq + 'static>(
+    id_prefix: &'static str,
+    options: Vec<(T, SharedString)>,
+    selected: T,
+    rush: &RushTheme,
+    on_select: impl Fn(T, &mut Window, &mut App) + Clone + 'static,
+) -> SegmentedControl<T> {
     SegmentedControl {
         id_prefix,
-        options: options.to_vec(),
+        options,
         selected,
         rush: *rush,
         disabled: false,
@@ -1266,7 +1281,7 @@ type SegmentHandler<T> = std::rc::Rc<dyn Fn(T, &mut Window, &mut App)>;
 #[derive(IntoElement)]
 pub struct SegmentedControl<T: Copy + PartialEq + 'static> {
     id_prefix: &'static str,
-    options: Vec<(T, &'static str)>,
+    options: Vec<(T, SharedString)>,
     selected: T,
     rush: RushTheme,
     disabled: bool,

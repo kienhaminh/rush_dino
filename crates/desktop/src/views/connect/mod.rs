@@ -538,6 +538,7 @@ impl Render for ServerConnectView {
             #[cfg(target_os = "macos")]
             local_folder.as_deref(),
             local_error.as_deref(),
+            compat_action(&self.app_state, local_error.as_deref(), cx),
             &rush,
         );
 
@@ -558,7 +559,7 @@ impl Render for ServerConnectView {
                     app_for_esc.update(cx, |s, cx| s.close_server_connect(cx));
                 }
             }))
-            // The page's blank top drags the window (the first-run screen has no rail); it
+            // The page's blank top drags the window (the first-run screen has no sidebar); it
             // scrolls away with the page.
             .child(crate::shell::window_drag(div().id("server-connect-top")).w_full().h(padding))
             .child(
@@ -737,7 +738,10 @@ fn render_form_panel(
             field_control(Input::new(&view.device_name_input)),
             rush,
         ))
-        .when_some(error, |this, msg| this.child(error_line(msg, rush)))
+        .when_some(error, |this, msg| {
+            let action = compat_action(&view.app_state, Some(msg), cx);
+            this.child(error_block(&view.app_state, msg, action, rush))
+        })
         .child(
             h_flex()
                 .w_full()
@@ -763,6 +767,42 @@ fn render_form_panel(
                 )
                 .child(pair_btn),
         )
+        .into_any_element()
+}
+
+/// The update button for an error message `check_server_compat` wrote, if it is one.
+fn compat_action(
+    app_state: &Entity<AppState>,
+    msg: Option<&str>,
+    cx: &gpui::App,
+) -> Option<crate::updates::decide::ButtonSpec> {
+    let issue = crate::client::backend::CompatIssue::from_message(msg?)?;
+    app_state.read(cx).compat_button(issue)
+}
+
+/// The error line; for a message `check_server_compat` wrote it adds the same button the
+/// footer's update popover offers (update the app, or copy the server's update command).
+fn error_block(
+    app_state: &Entity<AppState>,
+    msg: &str,
+    action: Option<crate::updates::decide::ButtonSpec>,
+    rush: &RushTheme,
+) -> gpui::AnyElement {
+    v_flex()
+        .w_full()
+        .gap_1p5()
+        .child(error_line(msg, rush))
+        .when_some(action, |this, spec| {
+            this.child(
+                h_flex()
+                    .pl(px(20.0))
+                    .child(crate::shell::updates::action_button(
+                        app_state,
+                        SharedString::from("server-connect-update"),
+                        &spec,
+                    )),
+            )
+        })
         .into_any_element()
 }
 
@@ -1082,6 +1122,7 @@ fn render_local_group(
     local_busy: bool,
     #[cfg(target_os = "macos")] folder: Option<&std::path::Path>,
     error: Option<&str>,
+    error_action: Option<crate::updates::decide::ButtonSpec>,
     rush: &RushTheme,
 ) -> gpui::Div {
     #[cfg(target_os = "macos")]
@@ -1138,8 +1179,11 @@ fn render_local_group(
             secondary_button("server-use-local")
                 .label("Use local server")
                 .disabled(!local_available || local_busy)
-                .on_click(move |_, _, cx| {
-                    app_state.update(cx, |s, cx| s.use_local_server(cx));
+                .on_click({
+                    let app_state = app_state.clone();
+                    move |_, _, cx| {
+                        app_state.update(cx, |s, cx| s.use_local_server(cx));
+                    }
                 }),
         )
         .into_any_element();
@@ -1153,7 +1197,9 @@ fn render_local_group(
                 .child(section_label("This computer", rush)),
         )
         .child(grouped_list([row], rush))
-        .when_some(error, |this, msg| this.child(error_line(msg, rush)))
+        .when_some(error, |this, msg| {
+            this.child(error_block(&app_state, msg, error_action, rush))
+        })
 }
 
 fn field_row(

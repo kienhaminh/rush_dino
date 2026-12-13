@@ -1,4 +1,4 @@
-//! Channels page (rail **Channels**): review the outside chats the bots meet on Telegram
+//! Channels page (sidebar **Channels**): review the outside chats the bots meet on Telegram
 //! without reading their transcripts (docs/features/channels.md#review). The list sits on the
 //! `chrome` frame, pending chats stacked above the rest; the chosen chat shows its context,
 //! what it started, the latest lesson the bots learned there and the operator's rules for the
@@ -55,12 +55,12 @@ use serde_json::Value;
 
 use crate::client::ApiError;
 use crate::models::AgentSummary;
-use crate::shell::{WINDOW_HEADER_HEIGHT, clear_lights_beside_rail, window_drag};
+use crate::shell::{WINDOW_HEADER_HEIGHT, row_start, window_drag};
 use crate::state::{AppState, NavSection};
 use crate::theme::{
-    ActiveRushTheme as _, PAGE_SIDEBAR_WIDTH, RADIUS_MD, RushTheme, TYPE_BODY, TYPE_MICRO,
-    TYPE_SECONDARY, destructive_button, dialog_entrance, dialog_surface, field_area, ghost_button,
-    grouped_list, primary_button, secondary_button, section_label,
+    ActiveRushTheme as _, RADIUS_MD, RushTheme, TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY,
+    destructive_button, dialog_entrance, dialog_surface, field_area, ghost_button, grouped_list,
+    primary_button, secondary_button, section_label,
 };
 use crate::views::board::status_dot;
 use crate::views::chat::avatar::render_bot_avatar;
@@ -81,11 +81,14 @@ const DETAIL_REFRESH: Duration = Duration::from_secs(4);
 const CENTRE_MAX_WIDTH: f32 = 620.0;
 /// The panel of who is in the chat (mock `.ins`).
 const PANEL_WIDTH: f32 = 300.0;
-/// Below this window width the panel moves under the chosen chat, in its scroll.
-const PANEL_DOCK_MIN: f32 = 1100.0;
+/// Below this width beside the list (the window less the app sidebar and the list column), the
+/// panel moves under the chosen chat, in its scroll: the chat keeps about 460px beside it.
+const PANEL_DOCK_MIN: f32 = 760.0;
 /// The chosen chat's header row (mock `.ch-hd`): platform logo beside the title, state on the right.
 const HEADER_HEIGHT: f32 = 64.0;
 const LIST_AVATAR: f32 = 32.0;
+/// Width of the list column at the left of the work panel.
+const LIST_WIDTH: f32 = 280.0;
 /// The face or icon at the start of a row in the chosen chat's stacks.
 const ROW_MARK: f32 = 20.0;
 const PANEL_AVATAR: f32 = 24.0;
@@ -865,7 +868,7 @@ fn list_label(label: &'static str, rush: &RushTheme) -> AnyElement {
 }
 
 impl ChannelsView {
-    fn render_sidebar(
+    fn render_list(
         &self,
         selected: Option<&str>,
         focused: bool,
@@ -889,11 +892,11 @@ impl ChannelsView {
             }
         }
 
-        let header = window_drag(h_flex().id("channels-sidebar-header"))
+        let header = window_drag(h_flex().id("channels-list-header"))
             .w_full()
             .h(WINDOW_HEADER_HEIGHT)
             .flex_shrink_0()
-            .pl(clear_lights_beside_rail(px(16.0), window))
+            .pl(row_start(px(16.0), self.app_state.read(cx), window))
             .pr_4()
             .gap_2()
             .items_center()
@@ -912,9 +915,11 @@ impl ChannelsView {
 
         // One tab stop for the whole list; ↑/↓/Home/End open the previous/next channel.
         v_flex()
-            .w(px(PAGE_SIDEBAR_WIDTH))
+            .w(px(LIST_WIDTH))
             .h_full()
             .flex_shrink_0()
+            .border_r_1()
+            .border_color(rush.hair)
             .child(header)
             .child(
                 div()
@@ -1749,7 +1754,7 @@ impl Render for ChannelsView {
                 .update(cx, |input, cx| input.set_value(notes, window, cx));
         }
 
-        let sidebar = self.render_sidebar(
+        let list = self.render_list(
             selected.as_ref().map(|c| c.id.as_str()),
             self.list_focus.is_focused(window),
             &rush,
@@ -1757,7 +1762,10 @@ impl Render for ChannelsView {
             cx,
         );
         let padding = crate::theme::page_content_padding(window);
-        let stacked = f32::from(window.viewport_size().width) < PANEL_DOCK_MIN;
+        let beside_list = f32::from(window.viewport_size().width)
+            - f32::from(crate::shell::app_sidebar_width(self.app_state.read(cx)))
+            - LIST_WIDTH;
+        let stacked = beside_list < PANEL_DOCK_MIN;
         let content = match (self.render_status(padding, &rush, cx), selected) {
             (Some(status), _) => status,
             (None, Some(channel)) => h_flex()
@@ -1770,13 +1778,19 @@ impl Render for ChannelsView {
             (None, None) => div().into_any_element(),
         };
 
-        h_flex().id("channels").size_full().child(sidebar).child(
-            rush.work_panel(div())
-                .relative()
-                .flex_1()
-                .min_w_0()
-                .h_full()
-                .child(content),
-        )
+        let body = h_flex()
+            .size_full()
+            .child(list)
+            .child(div().relative().flex_1().min_w_0().h_full().child(content))
+            .into_any_element();
+        h_flex()
+            .id("channels")
+            .size_full()
+            .child(crate::shell::work_area(
+                body,
+                rush,
+                self.app_state.read(cx),
+                window,
+            ))
     }
 }

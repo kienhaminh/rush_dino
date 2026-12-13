@@ -1,5 +1,6 @@
 pub(crate) mod avatar;
 mod avatar_picker;
+mod bot_editor;
 mod bot_form;
 pub(crate) mod client_request;
 pub mod dev;
@@ -12,7 +13,7 @@ mod model_picker;
 mod motion;
 mod personality;
 pub(crate) mod presence;
-mod sidebar;
+pub(crate) mod roster;
 mod team_room_card;
 mod transcript;
 mod turn_cards;

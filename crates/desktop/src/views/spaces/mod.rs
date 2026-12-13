@@ -12,8 +12,6 @@ mod policies;
 mod releases;
 mod server_folders;
 
-use std::collections::HashSet;
-
 use gpui::{
     AnyElement, AppContext as _, Context, Entity, ExternalPaths, FocusHandle, FontWeight,
     InteractiveElement as _, IntoElement, ParentElement as _, PathPromptOptions, Render,
@@ -33,15 +31,11 @@ use crate::models::spaces::{
     FileFilter, FolderSpace, Load, NewFileKind, SpacePresence, SpaceResult, TreeError,
     presence_line, valid_entry_name,
 };
-use crate::shell::page_sidebar::{
-    collapsible_page, header_icon_button, notch_width_for, sidebar_header_with, sidebar_toggle,
-};
-use crate::shell::{WINDOW_HEADER_HEIGHT, window_drag};
+use crate::shell::{WINDOW_HEADER_HEIGHT, header_icon_button, row_start, window_drag};
 use crate::state::{AppState, NavSection};
 use crate::theme::{
-    ActiveRushTheme as _, PAGE_SIDEBAR_WIDTH, RADIUS_LG, RADIUS_PILL, RADIUS_SM, RushTheme,
-    TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY, action_icon, field_control, primary_button,
-    secondary_button,
+    ActiveRushTheme as _, RADIUS_LG, RADIUS_PILL, RushTheme, TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY,
+    action_icon, field_control, primary_button, secondary_button,
 };
 use crate::views::chat::avatar::render_bot_avatar;
 use crate::views::composer::kind_icon;
@@ -483,200 +477,6 @@ impl SpacesView {
             self.create_here(HomeAction::Upload, window, cx);
             cx.stop_propagation();
         }
-    }
-
-    fn search_button(&self, id: &'static str, cx: &Context<Self>) -> AnyElement {
-        header_icon_button(id, KitIcon::Search, "Search folders and files")
-            .on_click(cx.listener(|this, _, window, cx| {
-                if this.app_state.read(cx).spaces.selected_space().is_some() {
-                    this.show_overview(cx);
-                }
-                this.search.update(cx, |input, cx| input.focus(window, cx));
-            }))
-            .into_any_element()
-    }
-
-    fn render_sidebar(&self, rush: RushTheme, window: &Window, cx: &Context<Self>) -> AnyElement {
-        let state = self.app_state.read(cx);
-        let selected_id = state
-            .spaces
-            .selected_space()
-            .filter(|s| !s.is_personal())
-            .map(|s| s.id.clone());
-        let busy: HashSet<String> = state
-            .spaces
-            .presence
-            .iter()
-            .filter(|(_, p)| !p.is_empty())
-            .map(|(id, _)| id.clone())
-            .collect();
-        let list_error = state.spaces.list_error.clone();
-
-        let trailing = vec![
-            self.home_menu(
-                header_icon_button("spaces-add", KitIcon::Plus, "New in My Space"),
-                cx,
-            ),
-            self.search_button("spaces-search", cx),
-        ];
-
-        let heading = |label: &'static str| {
-            div()
-                .h(px(28.0))
-                .pt_2()
-                .px(px(10.0))
-                .text_size(TYPE_SECONDARY)
-                .text_color(rush.text_subtle)
-                .child(label)
-        };
-        let my_space = h_flex()
-            .id("spaces-source-home")
-            .h(px(32.0))
-            .px_2()
-            .gap_2()
-            .items_center()
-            .rounded(RADIUS_SM)
-            .cursor_pointer()
-            .when(selected_id.is_none(), |row| row.bg(rush.selection))
-            .when(selected_id.is_some(), |row| {
-                row.hover(|row| row.bg(rush.fill))
-            })
-            .on_click(cx.listener(|this, _, window, cx| {
-                this.search
-                    .update(cx, |input, cx| input.set_value("", window, cx));
-                this.overview_scroll.set_offset(Default::default());
-                this.show_overview(cx);
-            }))
-            .child(
-                Icon::new(KitIcon::House)
-                    .size(px(16.0))
-                    .text_color(rush.icon),
-            )
-            .child(
-                div()
-                    .text_size(TYPE_BODY)
-                    .text_color(rush.text)
-                    .child(MY_SPACE),
-            );
-
-        let rows: Vec<AnyElement> = state
-            .spaces
-            .list
-            .iter()
-            .filter(|space| !space.is_personal())
-            .map(|space| {
-                let selected = selected_id.as_deref() == Some(space.id.as_str());
-                let active = busy.contains(&space.id);
-                let id = space.id.clone();
-                let remove_id = space.id.clone();
-                let space_name = space.name.clone();
-                let folder = space.path.clone();
-                let missing = state.spaces.tree_folder_missing(&space.id);
-                let managed = space.managed;
-                // A Space on a server elsewhere has no folder on this computer to show.
-                let remote = state.server_is_remote();
-                let app_state = self.app_state.clone();
-                h_flex()
-                    .id(SharedString::from(format!("space-row-{}", space.id)))
-                    .h(px(30.0))
-                    .px_2()
-                    .gap_2()
-                    .items_center()
-                    .rounded(RADIUS_SM)
-                    .cursor_pointer()
-                    .when(selected, |s| s.bg(rush.selection))
-                    .when(!selected, |s| s.hover(|s| s.bg(rush.fill)))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.open_space(&id, cx);
-                    }))
-                    .child(
-                        Icon::new(KitIcon::Folder)
-                            .size(px(16.0))
-                            .text_color(rush.icon),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .text_size(TYPE_BODY)
-                            .text_color(rush.text)
-                            .child(space.name.clone()),
-                    )
-                    .when(active, |s| {
-                        s.child(div().size(px(6.0)).rounded(RADIUS_PILL).bg(rush.accent))
-                    })
-                    .context_menu(move |menu, _, _| {
-                        let folder = folder.clone();
-                        let app_state = app_state.clone();
-                        let remove_id = remove_id.clone();
-                        let name = space_name.clone();
-                        menu.when(!missing && !managed && !remote, |menu| {
-                            menu.item(PopupMenuItem::new("Show in Finder").on_click(
-                                move |_, _, _| {
-                                    let _ = open::that(&folder);
-                                },
-                            ))
-                            .separator()
-                        })
-                        .item(
-                            PopupMenuItem::new("Remove from RushDino").on_click(
-                                move |_, window, cx| {
-                                    confirm_remove_space(
-                                        app_state.clone(),
-                                        remove_id.clone(),
-                                        &name,
-                                        managed,
-                                        window,
-                                        cx,
-                                    );
-                                },
-                            ),
-                        )
-                    })
-                    .into_any_element()
-            })
-            .collect();
-
-        v_flex()
-            .w(px(PAGE_SIDEBAR_WIDTH))
-            .h_full()
-            .flex_shrink_0()
-            .child(sidebar_header_with(
-                "spaces-sidebar-header",
-                trailing,
-                window,
-            ))
-            .child(
-                div()
-                    .id("spaces-list")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .child(
-                        v_flex()
-                            .px_2()
-                            .pb_3()
-                            .gap_px()
-                            .child(heading("Sources"))
-                            .child(my_space)
-                            .when(!rows.is_empty(), |view| {
-                                view.child(heading("Quick access").mt_3())
-                            })
-                            .children(rows)
-                            .when_some(list_error, |this, err| {
-                                this.child(
-                                    div()
-                                        .px(px(10.0))
-                                        .py_2()
-                                        .text_size(TYPE_SECONDARY)
-                                        .text_color(rush.danger)
-                                        .child(err),
-                                )
-                            }),
-                    ),
-            )
-            .into_any_element()
     }
 
     fn render_new_menu(&self, space: &FolderSpace, cx: &Context<Self>) -> AnyElement {
@@ -1161,7 +961,6 @@ impl Render for SpacesView {
         let rush = *cx.rush_theme();
         let padding = crate::theme::page_content_padding(window);
         let state = self.app_state.read(cx);
-        let collapsed = state.page_sidebars.is_collapsed(NavSection::Spaces);
         let space = state.spaces.selected_space().cloned();
         let show_actions = space.is_none();
         let personal = state
@@ -1170,20 +969,10 @@ impl Render for SpacesView {
             .filter(|s| s.is_personal())
             .cloned();
         let searching = !self.search.read(cx).value().trim().is_empty();
-        let notch = vec![
-            sidebar_toggle("spaces-show-sidebar", true).into_any_element(),
-            self.search_button("spaces-notch-search", cx),
-        ];
-        let header_inset = if collapsed {
-            notch_width_for(notch.len(), window.is_fullscreen()) + px(28.0)
-        } else {
-            padding
-        };
         // The body first: showing a folder can move the location back to a folder that still
         // exists, and the header's trail names that location.
         let work = f32::from(window.viewport_size().width)
-            - f32::from(crate::shell::rail::RAIL_WIDTH)
-            - if collapsed { 0.0 } else { PAGE_SIDEBAR_WIDTH };
+            - f32::from(crate::shell::app_sidebar_width(self.app_state.read(cx)));
         let layout = folder_browser::SpaceLayout::for_width(work, f32::from(padding));
         let folder = space.as_ref().or_else(|| {
             personal
@@ -1207,11 +996,15 @@ impl Render for SpacesView {
             .flex_shrink_0()
             .items_center()
             .gap_2()
-            .pl(if space.is_some() {
-                header_inset - px(folder_browser::TRAIL_PAD_X)
-            } else {
-                header_inset
-            })
+            .pl(row_start(
+                if space.is_some() {
+                    padding - px(folder_browser::TRAIL_PAD_X)
+                } else {
+                    padding
+                },
+                self.app_state.read(cx),
+                window,
+            ))
             .pr(padding)
             .map(|row| match space.as_ref() {
                 Some(space) => {
@@ -1296,13 +1089,10 @@ impl Render for SpacesView {
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(Self::on_key))
             .size_full()
-            .child(collapsible_page(
-                "spaces-notch",
-                collapsed,
-                || self.render_sidebar(rush, window, cx),
-                notch,
+            .child(crate::shell::work_area(
                 content,
                 rush,
+                self.app_state.read(cx),
                 window,
             ))
     }

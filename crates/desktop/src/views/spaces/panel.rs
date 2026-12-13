@@ -11,7 +11,7 @@ use crate::views::inspector_box::{
     INSPECTOR_ROW_PAD_X, box_row_corners, inspector_box, inspector_section,
 };
 
-/// The panel docks beside the files once the page (beside the rail and sidebar) is this wide;
+/// The panel docks beside the files once the page (beside the app sidebar) is this wide;
 /// narrower, it stacks below them.
 pub(super) const PANEL_DOCK_MIN: f32 = 860.0;
 pub(super) const PANEL_WIDTH: f32 = 300.0;
