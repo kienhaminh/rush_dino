@@ -105,6 +105,10 @@ pub async fn list_spaces(State(state): State<AppState>) -> Result<Json<Value>> {
     Ok(Json(json!({ "items": store(&state).list().await? })))
 }
 
+pub async fn personal_space(State(state): State<AppState>) -> Result<Json<Space>> {
+    Ok(Json(store(&state).personal().await?))
+}
+
 pub async fn add_space(
     State(state): State<AppState>,
     Json(payload): Json<AddSpaceRequest>,
