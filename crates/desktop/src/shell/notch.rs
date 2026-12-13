@@ -25,7 +25,8 @@ pub fn work_area(
     state: &AppState,
     _window: &Window,
 ) -> AnyElement {
-    let panel = if state.sidebar.visible() {
+    // Framed while any of the sidebar is on screen, so the frame leaves with the slide's end.
+    let panel = if state.sidebar.shown(std::time::Instant::now()) > 0.0 {
         rush.work_panel(div())
     } else {
         div().bg(rush.canvas)

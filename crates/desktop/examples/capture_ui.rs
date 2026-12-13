@@ -2578,7 +2578,7 @@ fn setup_board(state: &mut AppState) {
 
 fn setup_board_collapsed(state: &mut AppState) {
     setup_board(state);
-    state.sidebar.toggle();
+    state.sidebar.toggle(None);
 }
 
 fn setup_board_collapsed_task(state: &mut AppState) {
@@ -4761,7 +4761,7 @@ fn setup_brain(state: &mut AppState) {
 
 fn setup_brain_collapsed(state: &mut AppState) {
     setup_brain(state);
-    state.sidebar.toggle();
+    state.sidebar.toggle(None);
 }
 
 fn setup_brain_undo_failed(state: &mut AppState) {

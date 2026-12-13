@@ -1,11 +1,11 @@
 use gpui::{Hsla, Pixels, Styled, px};
 
 use super::{
-    BUBBLE_MAX_SHARE, DISABLED_OPACITY, FieldControl, MOTION_FAST, RADIUS_CONTROL_SM, RADIUS_LG,
-    RADIUS_MD, RADIUS_PILL, RADIUS_SM, RADIUS_TRACK, RADIUS_XS, RushTheme, TYPE_BODY, TYPE_EYEBROW,
-    TYPE_HEADING, TYPE_HEADLINE, TYPE_MICRO, TYPE_SECONDARY, TYPE_TITLE, dialog_surface,
-    field_control, field_control_sm, field_disabled, floating_surface, motion_tokens,
-    style_field_area,
+    BUBBLE_MAX_SHARE, DIALOG_TRAVEL, DISABLED_OPACITY, FieldControl, MOTION_FAST,
+    RADIUS_CONTROL_SM, RADIUS_LG, RADIUS_MD, RADIUS_PILL, RADIUS_SM, RADIUS_TRACK, RADIUS_XS,
+    RushTheme, TYPE_BODY, TYPE_EYEBROW, TYPE_HEADING, TYPE_HEADLINE, TYPE_MICRO, TYPE_SECONDARY,
+    TYPE_TITLE, dialog_entrance, dialog_surface, field_control, field_control_sm, field_disabled,
+    floating_surface, motion_tokens, style_field_area,
 };
 
 fn hsla_to_srgb(color: Hsla) -> (f64, f64, f64) {
@@ -321,6 +321,15 @@ fn motion_follows_the_design_ladder() {
         whole(gpui_base::Spring::new(MOTION_FAST).with_epsilon(0.1))
     );
     assert_eq!(motion.spring_move.epsilon(), 0.1);
+    // Dialogs settle a travel the eye catches (the crate's 4px did not), kept short and calm.
+    let travel = motion.distance_short.to_pixels(px(16.0));
+    assert_eq!(travel, DIALOG_TRAVEL);
+    assert!(travel >= px(8.0) && travel <= px(16.0), "{travel:?}");
+    assert!(motion.distance_short.0 < motion.distance_medium.0);
+    assert_eq!(
+        dialog_entrance(),
+        gpui_component::dialog::DialogEntrance::FadeSlide
+    );
 }
 
 /// `top` painted over `base` (an opaque colour), as the screen shows it.

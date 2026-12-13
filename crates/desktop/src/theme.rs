@@ -2,9 +2,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, App, BoxShadow, Div, ElementId, Entity, Global, Hsla, InteractiveElement,
-    IntoElement, ParentElement, Pixels, SharedString, StatefulInteractiveElement, Styled, Window,
-    WindowAppearance, div, prelude::FluentBuilder as _, px, rgb,
+    AnimationExt as _, AnyElement, App, BoxShadow, Div, ElementId, Entity, Global, Hsla,
+    InteractiveElement, IntoElement, ParentElement, Pixels, SharedString,
+    StatefulInteractiveElement, Styled, Window, WindowAppearance, div, prelude::FluentBuilder as _,
+    px, rgb,
 };
 use gpui_base::{Easing, Spring};
 use gpui_component::{
@@ -61,6 +62,11 @@ const FIELD_INSET: Pixels = px(8.0);
 pub const MOTION_FAST: Duration = Duration::from_millis(150);
 pub const MOTION_PANEL: Duration = Duration::from_millis(200);
 pub const MOTION_SHEET: Duration = Duration::from_millis(300);
+/// How far a dialog settles while it fades in (and rises back while it fades out): enough to
+/// read as the layer arriving, short enough to stay calm.
+pub const DIALOG_TRAVEL: Pixels = px(12.0);
+/// The window's rem: `gpui_component::Root` sets it from `theme.font_size`.
+const ROOT_REM: Pixels = px(16.0);
 /// How long a success note ("Signed in", "Copied") stays before it hides itself. Errors stay
 /// until the next action, because they ask the user to do something.
 pub const NOTE_HIDE_AFTER: Duration = Duration::from_secs(4);
@@ -760,7 +766,7 @@ pub fn apply_appearance(
         theme.mono_font_family = MONO_FONT_FAMILY.into();
         // `gpui_component::Root` sets `window.set_rem_size(theme.font_size)`; keep the standard
         // 16px rem scale so all `rem`-based icons, buttons, and spacing render at natural size.
-        theme.font_size = px(16.0);
+        theme.font_size = ROOT_REM;
         theme.mono_font_size = TYPE_SECONDARY;
         theme.radius = RADIUS_SM;
         theme.radius_lg = RADIUS_LG;
@@ -784,11 +790,81 @@ pub fn motion_tokens() -> MotionTokens {
     motion.spring_control = Spring::new(MOTION_FAST);
     // Switch thumbs and tab indicators travel in pixels; the default spring here overshoots.
     motion.spring_move = Spring::new(MOTION_FAST).with_epsilon(0.1);
+    // `distance_short` is the dialog's settle; the crate's 4px read as no motion at all.
+    let travel = f32::from(DIALOG_TRAVEL) / f32::from(ROOT_REM);
+    motion.distance_short = gpui::rems(travel);
+    motion.distance_medium = gpui::rems(travel * 2.0);
     motion
 }
 
-/// How dialogs enter: a 200ms ease-out fade and short settle (`MOTION_PANEL`); none in
-/// screenshot builds, so captures never catch a dialog mid-entrance.
+/// Whether decorative motion runs: never in screenshot builds (a capture must not catch a
+/// layer mid-way) and never while the system asks to reduce motion.
+pub fn motion_allowed(cx: &App) -> bool {
+    !cfg!(feature = "visual-snapshot") && !cx.reduce_motion()
+}
+
+/// Follows the system's Reduce Motion setting: GPUI animations, dialogs and the sidebar read
+/// `cx.reduce_motion()`. macOS sends no change event GPUI forwards, so the app window re-reads
+/// it with Reduce transparency (`vibrancy::refresh`) on every activation.
+pub fn sync_reduce_motion(cx: &mut App) {
+    cx.set_reduce_motion(system_reduces_motion());
+}
+
+#[cfg(target_os = "macos")]
+fn system_reduces_motion() -> bool {
+    objc2_app_kit::NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion()
+}
+
+#[cfg(not(target_os = "macos"))]
+fn system_reduces_motion() -> bool {
+    false
+}
+
+/// The ease-out curve every layer enters on (the dialog's own).
+fn enter_curve() -> impl Fn(f32) -> f32 + 'static {
+    let easing = motion_tokens().easing_enter;
+    move |t| easing.sample(t).clamp(0.0, 1.0)
+}
+
+/// The backdrop of a hand-built modal overlay fades in like a [`dialog_entrance`] dialog's.
+/// GPUI shows the end state under Reduce Motion; screenshot builds skip the motion.
+pub fn backdrop_entrance<E: Styled + IntoElement + 'static>(
+    id: impl Into<ElementId>,
+    backdrop: E,
+) -> AnyElement {
+    if cfg!(feature = "visual-snapshot") {
+        return backdrop.into_any_element();
+    }
+    backdrop
+        .with_animation(
+            id,
+            gpui::Animation::new(MOTION_PANEL).with_easing(enter_curve()),
+            |backdrop, delta| backdrop.opacity(delta),
+        )
+        .into_any_element()
+}
+
+/// The surface of a hand-built modal overlay settles [`DIALOG_TRAVEL`] down into place
+/// while its [`backdrop_entrance`] fades it in, matching a [`dialog_entrance`] dialog.
+pub fn surface_entrance<E: Styled + IntoElement + 'static>(
+    id: impl Into<ElementId>,
+    surface: E,
+) -> AnyElement {
+    if cfg!(feature = "visual-snapshot") {
+        return surface.into_any_element();
+    }
+    surface
+        .with_animation(
+            id,
+            gpui::Animation::new(MOTION_PANEL).with_easing(enter_curve()),
+            |surface, delta| surface.relative().top(-DIALOG_TRAVEL * (1.0 - delta)),
+        )
+        .into_any_element()
+}
+
+/// How dialogs enter and leave: a 200ms ease-out fade with a [`DIALOG_TRAVEL`] settle
+/// (`MOTION_PANEL`), skipped under Reduce Motion; none in screenshot builds, so captures never
+/// catch a dialog mid-entrance.
 pub fn dialog_entrance() -> DialogEntrance {
     if cfg!(feature = "visual-snapshot") {
         DialogEntrance::None
