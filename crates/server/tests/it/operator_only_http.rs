@@ -27,6 +27,12 @@ async fn http_api_rejects_caller_tokens_browser_sessions_and_removed_routes_whil
     // 1. Both fake caller tokens and unauthenticated requests are refused with 401 on HTTP API routes.
     for (method, path) in [
         (reqwest::Method::GET, "/api/sessions"),
+        (reqwest::Method::GET, "/api/metrics/dreaming"),
+        (reqwest::Method::GET, "/api/metrics/dreaming/proposals"),
+        (
+            reqwest::Method::GET,
+            "/api/metrics/dreaming/proposals/example",
+        ),
         (reqwest::Method::GET, "/api/tasks"),
         (reqwest::Method::GET, "/api/system/capabilities"),
         (reqwest::Method::POST, "/api/chat"),
