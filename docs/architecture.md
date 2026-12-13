@@ -85,7 +85,8 @@ Rules: [One conversation](features/chat.md#one-conversation) (steering and cance
 `AppState::start_background_workers` starts inbox dispatch and Dreaming once across state clones,
 and provider replacement preserves that activation, including when a provider becomes
 unavailable and reconnects.
-A single Dreaming run routes personal learning by bot and shares one budget across the team. Main synthesizes collective rules from nominations checked by the source bot. A single nomination can qualify in the same dream.
+Task diagnostics share the wake intervals in Usage. A persistent queue connects completed traces to [Dreaming investigations](features/memory.md#task-diagnostics-and-impact) and subsequent measurements. A single Dreaming run routes personal learning by bot and shares one budget across the team. Main synthesizes collective rules from nominations checked by the source bot. A single nomination can qualify in the same dream.
+The [proposal history](features/memory.md#proposal-history) persists initial snapshots and subsequent decisions separately from expiring request traces. Skill installation records both images in a SQLite journal before replacing the file. Model trials run with simulated actions and no host tools. Runtime exposures bind later measurements to the exact revision used during each task.
 Dreaming and idle maintenance operate silently on durable SQLite state without waking sleeping bots,
 sending inbox messages, or invalidating hot prompt caches.
 Event triggers, recurring routines and Main's Board follow-ups wake bots through the durable inbox.

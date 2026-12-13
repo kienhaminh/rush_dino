@@ -22,12 +22,7 @@ use sqlx::{sqlite::SqliteRow, Row, SqlitePool};
 use uuid::Uuid;
 
 use super::{runs, skill_proposals};
-use crate::{
-    safety::Safety,
-    tool_contract::ToolContext,
-    tool_registry::ToolRegistry,
-    tracing::{traced, Purpose},
-};
+use crate::{safety::Safety, tool_contract::ToolContext, tool_registry::ToolRegistry};
 
 const MAX_QUEUED_AGENDA: i64 = 50;
 const MAX_SKILL_BYTES: usize = 32_768;
@@ -686,7 +681,8 @@ impl Researcher<'_> {
             cli_sandbox: Default::default(),
         };
         let response =
-            traced::chat(&route.choice.provider, request, Purpose::Dreaming, None).await?;
+            crate::dreaming::telemetry::chat(&route.choice.provider, request, "research", None)
+                .await?;
         let tokens = super::gather::tokens_of(&response, &[sys_prompt.to_owned(), user_prompt]);
         *remaining_tokens = remaining_tokens.saturating_sub(tokens);
 

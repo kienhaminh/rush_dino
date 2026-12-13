@@ -110,6 +110,23 @@ pub struct CacheUsage {
     pub hit_rate: Option<f64>,
 }
 
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BotUsage {
+    pub agent_id: String,
+    pub total_tokens: f64,
+    pub turns: Option<u64>,
+    pub cost_usd: Option<f64>,
+}
+
+impl BotUsage {
+    pub fn tokens_per_turn(&self) -> Option<f64> {
+        self.turns
+            .filter(|&n| n > 0)
+            .map(|n| self.total_tokens / n as f64)
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Overview {
@@ -118,6 +135,7 @@ pub struct Overview {
     pub totals: Totals,
     pub timeline: Vec<Bucket>,
     pub models: Vec<ModelUsage>,
+    pub bots: Vec<BotUsage>,
     pub services: Vec<ServiceUsage>,
     pub run_states: Vec<LabelCount>,
     pub log_levels: Vec<LabelCount>,
@@ -330,42 +348,75 @@ impl Overview {
         ]
     }
 
-    /// The four figures Usage shows by default: what it cost, how many tokens, how many runs
-    /// and conversations, each with at most one short line and no sparkline (the token chart
-    /// under them shows the trend). Calls, cache, latency, the token split and unpriced tool
-    /// requests wait for Developer mode.
+    /// A turn belongs to each bot that worked on it. Weight by bot turns, not by bots.
     pub fn plain_kpis(&self) -> Vec<Kpi> {
         let t = &self.totals;
+        let turns = self
+            .bots
+            .iter()
+            .try_fold(0_u64, |sum, b| sum.checked_add(b.turns?));
+        let bot_tokens: f64 = self.bots.iter().map(|b| b.total_tokens).sum();
+        let avg = turns.filter(|&n| n > 0).map(|n| bot_tokens / n as f64);
+        let count = self.bots.iter().filter(|b| !b.agent_id.is_empty()).count();
+        let incomplete = self.bots.iter().any(|b| b.cost_usd.is_none())
+            || t.unpriced_service_requests.unwrap_or_default() > 0.0;
+        let cost = t.estimated_cost_usd.filter(|&v| v > 0.0 || !incomplete);
+        let figure = |name, value, detail| Kpi {
+            name,
+            value,
+            detail,
+            values: Vec::new(),
+            index: 1,
+        };
         vec![
-            Kpi {
-                name: "Est. cost",
-                value: money(t.estimated_cost_usd),
-                detail: None,
-                values: Vec::new(),
-                index: 2,
-            },
-            Kpi {
-                name: "Tokens",
-                value: compact(t.total_tokens),
-                detail: None,
-                values: Vec::new(),
-                index: 1,
-            },
-            Kpi {
-                name: "Runs",
-                value: number(t.runs),
-                detail: Some(format!("{} failed", number(t.failed_runs))),
-                values: Vec::new(),
-                index: 3,
-            },
-            Kpi {
-                name: "Conversations",
-                value: number(t.conversations),
-                detail: Some(format!("{} messages", number(t.messages))),
-                values: Vec::new(),
-                index: 4,
-            },
+            figure(
+                "Total tokens",
+                compact(t.total_tokens),
+                match count {
+                    0 => None,
+                    1 => Some("1 active bot".into()),
+                    _ => Some(format!("{count} active bots")),
+                },
+            ),
+            figure(
+                "Tokens / turn",
+                compact(avg),
+                match turns {
+                    Some(0) => None,
+                    Some(1) => Some("1 turn".into()),
+                    Some(n) => Some(format!("{} turns", grouped(n))),
+                    None => Some("Turn count unavailable".into()),
+                },
+            ),
+            figure(
+                "Est. cost",
+                money(cost),
+                Some(
+                    if incomplete && t.service_cost_usd.unwrap_or_default() > 0.0 {
+                        "Includes tools · partial"
+                    } else if incomplete {
+                        "Partial pricing"
+                    } else if t.service_cost_usd.unwrap_or_default() > 0.0 {
+                        "Includes tools"
+                    } else if cost.is_none() {
+                        "Price unavailable"
+                    } else {
+                        "Model usage"
+                    }
+                    .to_owned(),
+                ),
+            ),
         ]
+    }
+
+    pub fn by_consumption(&self) -> Vec<&BotUsage> {
+        let mut bots: Vec<_> = self.bots.iter().collect();
+        bots.sort_by(|a, b| {
+            b.total_tokens
+                .total_cmp(&a.total_tokens)
+                .then_with(|| a.agent_id.cmp(&b.agent_id))
+        });
+        bots
     }
 
     /// The smaller figures under the headline row.

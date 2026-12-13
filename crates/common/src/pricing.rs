@@ -95,6 +95,11 @@ fn lookup(provider: &str, model: &str) -> Option<ModelPrice> {
         .copied()
 }
 
+/// Distinguish an unknown rate from a known price that rounds to zero.
+pub fn has_price(provider: &str, model: &str) -> bool {
+    lookup(provider, model).is_some()
+}
+
 /// Cost of one usage record in micro-USD, or zero for unknown models.
 pub fn estimate_cost_micro_usd(
     provider: &str,

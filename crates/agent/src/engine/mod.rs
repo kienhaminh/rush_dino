@@ -310,6 +310,7 @@ impl AgentEngine {
             self.config.pinned_instructions_max_chars,
             self.safety.clone(),
             self.tool_registry.clone(),
+            self.skill_manager.clone(),
         ))
     }
 

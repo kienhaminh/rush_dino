@@ -113,6 +113,18 @@ api_routes! {
     "/api/metrics" {
         GET routes::metrics::get_metrics => "Usage and cost metrics",
     }
+    "/api/metrics/dreaming" {
+        GET routes::metrics::get_dreaming => "Dream learning outcomes and cost",
+    }
+    "/api/metrics/dreaming/proposals" {
+        GET routes::metrics::dreaming_proposals => "Page through Dream proposal history",
+    }
+    "/api/metrics/dreaming/proposals/:id" {
+        GET routes::metrics::dreaming_proposal => "Read a Dream proposal and its history",
+    }
+    "/api/metrics/tasks" {
+        GET routes::metrics::recent_tasks => "Recent wake-to-idle tasks for one bot",
+    }
     "/api/metrics/prompt-cache" {
         GET routes::metrics::get_prompt_cache => "Prompt cache metrics",
     }

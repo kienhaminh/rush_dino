@@ -182,7 +182,7 @@ impl ToolContributor for BuiltinToolContributor {
             Arc::new(BackgroundProcessTool::new(self.process_launcher.clone())),
             Arc::new(GenerateImageTool::new(self.images.clone())),
             Arc::new(SkillSearchTool::new(self.skills.clone())),
-            Arc::new(SkillLoadTool::new(self.skills.clone())),
+            Arc::new(SkillLoadTool::new(self.skills.clone()).with_pool(self.pool.clone())),
         ]
     }
 }

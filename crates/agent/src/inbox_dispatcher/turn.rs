@@ -307,7 +307,7 @@ impl InboxDispatcher {
                 }
             }
         }
-        let user_msg = Message::new(user_msg_id, Role::User, user_content.clone());
+        let user_msg = Message::new(user_msg_id.clone(), Role::User, user_content.clone());
         self.turn
             .conversation
             .save_message_idempotent(&conv_id, &user_msg)
@@ -389,7 +389,7 @@ impl InboxDispatcher {
         let (tracked_run_id, event_tx, forwarder) = if let Some(runtime) = self.runtime.as_ref() {
             let run_id = Uuid::new_v4().to_string();
             let registered = runtime
-                .insert_assistant_run(
+                .insert_traced_assistant_run(
                     &run_id,
                     crate::runtime::AssistantRunParams {
                         session_id: &conv_id,
@@ -413,6 +413,7 @@ impl InboxDispatcher {
                         parent_run_id: message.root_run_id.as_deref(),
                         selected_skills: &[],
                     },
+                    trace.trace_id.clone(),
                 )
                 .await
                 .is_ok();
@@ -558,10 +559,12 @@ impl InboxDispatcher {
             opening_ids: &opening,
             usage_metrics: &usage_metrics,
             metrics_identity: &metrics_identity,
-            tracer: None,
+            // Preserve the exact inbox receipt and reply for later, owner-scoped attribution.
+            tracer: (!outside && !from_trigger && message.outside_sources.is_empty())
+                .then_some(trace.store.as_ref()),
             trace: &trace,
             trace_purpose: Some(crate::tracing::Purpose::Inbox),
-            user_msg_id_to_link: None,
+            user_msg_id_to_link: Some(&user_msg_id),
         })
         .await;
         process_guard.finish().await;

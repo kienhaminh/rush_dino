@@ -20,11 +20,17 @@ pub struct SkillLoadArgs {
 
 pub struct SkillLoadTool {
     skills: Arc<SkillManager>,
+    pool: Option<Arc<sqlx::SqlitePool>>,
 }
 
 impl SkillLoadTool {
     pub fn new(skills: Arc<SkillManager>) -> Self {
-        Self { skills }
+        Self { skills, pool: None }
+    }
+
+    pub fn with_pool(mut self, pool: Arc<sqlx::SqlitePool>) -> Self {
+        self.pool = Some(pool);
+        self
     }
 }
 
@@ -48,6 +54,16 @@ impl TypedTool for SkillLoadTool {
     async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Self::Output> {
         let skill = self.skills.snapshot(&args.name)?;
         ctx.source_reads.record_skill(&skill.name, &skill.hash);
+        if let Some(pool) = &self.pool {
+            crate::dreaming::exposure::record(
+                pool,
+                ctx.actor_or_main(),
+                "skill",
+                &skill.name,
+                &skill.hash,
+            )
+            .await;
+        }
         Ok(json!(skill).to_string())
     }
 }

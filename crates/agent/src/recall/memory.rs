@@ -133,6 +133,10 @@ impl MemoryRecall {
             .await,
             &mut errors,
         );
+        for item in &guidance {
+            let hash = rushdino_common::digest::sha256_hex(item.text.as_bytes());
+            crate::dreaming::exposure::record(pool, actor, "guidance", &item.id, &hash).await;
+        }
         let lessons = part(
             "lessons",
             self.lessons(actor, query, limit, personal).await,

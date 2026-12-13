@@ -19,10 +19,7 @@ use super::{
     gather::{tokens_of, user_speaker},
     idle_gate, records, runs, sim,
 };
-use crate::{
-    observations::ObservationStore,
-    tracing::{traced, Purpose},
-};
+use crate::observations::ObservationStore;
 
 const MAX_REPHRASES: usize = 2;
 const COMPREHEND_MAX_TOKENS: u32 = 300;
@@ -574,9 +571,12 @@ impl Consolidator<'_> {
             mcp_bridge: None,
             cli_sandbox: Default::default(),
         };
-        let response = traced::chat(&route.choice.provider, request, Purpose::Dreaming, None)
-            .await
-            .map_err(|error| Stop::Defer(format!("comprehension model unavailable: {error}")))?;
+        let response =
+            crate::dreaming::telemetry::chat(&route.choice.provider, request, "comprehend", None)
+                .await
+                .map_err(|error| {
+                    Stop::Defer(format!("comprehension model unavailable: {error}"))
+                })?;
         plan.tokens += tokens_of(&response, &prompt);
         if !response.tool_calls.is_empty()
             || matches!(

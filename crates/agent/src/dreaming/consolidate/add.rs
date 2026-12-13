@@ -155,6 +155,30 @@ impl Consolidator<'_> {
                     "SIM recorded this exact failed diff for \"{issue}\""
                 )));
             }
+            let route = self
+                .routes
+                .get(self.scope_bot)
+                .map_err(|error| Stop::Defer(error.to_string()))?;
+            let key = json!([
+                route.choice.provider_name,
+                route.choice.profile_id,
+                route.choice.model
+            ])
+            .to_string();
+            let calibration = crate::dreaming::calibration::check(
+                self.pool,
+                &key,
+                &route.judge,
+                self.dream_id,
+                self.token_budget,
+            )
+            .await?;
+            if !calibration.admission_allowed {
+                return Err(Stop::Defer(format!(
+                    "judge calibration {}: Guidance admission paused",
+                    calibration.status
+                )));
+            }
             if let Some(retired) = records::retired_of_issue(self.pool, issue, target_scope).await?
             {
                 if team_ready && !self.misread_now(&retired.id).await? {
