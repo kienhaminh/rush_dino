@@ -218,6 +218,11 @@ pub struct RushTheme {
     pub item_raised: Hsla,
     pub fill: Hsla,
     pub selection: Hsla,
+    /// Tonal face of neutral controls (Secondary buttons, segmented tracks): a tint of `text`,
+    /// so it reads one step darker (lighter in dark mode) than whatever surface it sits on.
+    pub tonal: Hsla,
+    pub tonal_hover: Hsla,
+    pub tonal_press: Hsla,
     pub border: Hsla,
     pub border_strong: Hsla,
 
@@ -312,13 +317,16 @@ impl RushTheme {
             chrome: hex(0x0E0E0E),
             canvas: hex(0x141414),
             surface: hex(0x1F1F1F),
-            raised: hex(0x1F1F1F),
+            raised: hex(0x262626),
             sunken: hex(0x0E0E0E),
             item: hex(0x1F1F1F),
             item_raised: hex(0x292929),
             fill: hex(0x2A2A2A),
             selection: hex(0x2C2C2C),
-            border: hex(0x292929),
+            tonal: text.alpha(0.08),
+            tonal_hover: text.alpha(0.12),
+            tonal_press: text.alpha(0.16),
+            border: hex(0x2E2E2E),
             border_strong: hex(0x444444),
 
             text,
@@ -379,7 +387,10 @@ impl RushTheme {
             item: hex(0xF3F3F3),
             item_raised: hex(0xFFFFFF),
             fill: hex(0xECECEC),
-            selection: hex(0xE9E9E9),
+            selection: hex(0xE3E3E3),
+            tonal: text.alpha(0.06),
+            tonal_hover: text.alpha(0.1),
+            tonal_press: text.alpha(0.14),
             border: hex(0xE1E1E1),
             border_strong: hex(0xC6C6C6),
 
@@ -509,7 +520,7 @@ impl RushTheme {
         c.muted = self.fill;
         c.muted_foreground = self.text_muted;
         c.border = self.border;
-        // Field and Secondary-button ring is `hairStrong` (web `border-hair-strong`).
+        // Field ring is `hairStrong` (web `border-hair-strong`).
         c.input = self.hair2;
         c.ring = self.border_strong;
         c.caret = self.primary;
@@ -538,7 +549,7 @@ impl RushTheme {
         c.secondary_hover = self.selection;
         c.secondary_active = self.selection;
 
-        // Default button = RushDino Secondary (`surface` face, `hairStrong` ring via `input`).
+        // Default button: `surface` face, `hairStrong` ring via `input` (plain `Button::new` only).
         c.button = self.surface;
         c.button_foreground = self.text;
         c.button_hover = self.fill;
@@ -549,10 +560,11 @@ impl RushTheme {
         c.button_primary_hover = self.primary_hover;
         c.button_primary_active = self.primary_hover;
 
-        c.button_secondary = self.fill;
+        // RushDino Secondary: a tonal face with no ring, so every button kind is a solid shape.
+        c.button_secondary = self.tonal;
         c.button_secondary_foreground = self.text;
-        c.button_secondary_hover = self.selection;
-        c.button_secondary_active = self.selection;
+        c.button_secondary_hover = self.tonal_hover;
+        c.button_secondary_active = self.tonal_press;
 
         // Semantic statuses & tinted buttons.
         c.info = self.accent;
@@ -1070,9 +1082,10 @@ pub fn primary_button(id: impl Into<ElementId>) -> Button {
     sm_button(Button::new(id).primary())
 }
 
-/// Secondary button (`sm`): `surface` face, `hairStrong` ring, `fill` hover, `selection` press.
+/// Secondary button (`sm`): `tonal` face, no ring, `tonal_hover` hover, `tonal_press` press.
+/// Like every button kind it is a solid shape; only its colour sets it below Primary.
 pub fn secondary_button(id: impl Into<ElementId>) -> Button {
-    sm_button(Button::new(id))
+    sm_button(Button::new(id).secondary())
 }
 
 /// Ghost button (`sm`, labelled): `textMuted`, `fill` hover, `selection` press.
@@ -1169,12 +1182,12 @@ pub fn kv_row(label: impl Into<SharedString>, value: impl IntoElement, rush: &Ru
         )
 }
 
-/// Segmented control: `7px` `fill` track with 2px padding, `5px` 24px segments; the chosen one
+/// Segmented control: `7px` `tonal` track with 2px padding, `5px` 24px segments; the chosen one
 /// sits on `raised` with a `hair` ring and `shadowControl`. One tab stop; arrows, Home and End
 /// choose a segment.
-pub fn segmented_control<T: Copy + PartialEq + 'static>(
-    id_prefix: &'static str,
-    options: &[(T, &'static str)],
+pub fn segmented_control<T: Copy + PartialEq + 'static, L: Clone + Into<SharedString>>(
+    id_prefix: impl Into<SharedString>,
+    options: &[(T, L)],
     selected: T,
     rush: &RushTheme,
     on_select: impl Fn(T, &mut Window, &mut App) + Clone + 'static,
@@ -1183,16 +1196,19 @@ pub fn segmented_control<T: Copy + PartialEq + 'static>(
 }
 
 /// [`segmented_control`] as a builder, for a control that can be disabled.
-pub fn segmented<T: Copy + PartialEq + 'static>(
-    id_prefix: &'static str,
-    options: &[(T, &'static str)],
+pub fn segmented<T: Copy + PartialEq + 'static, L: Clone + Into<SharedString>>(
+    id_prefix: impl Into<SharedString>,
+    options: &[(T, L)],
     selected: T,
     rush: &RushTheme,
     on_select: impl Fn(T, &mut Window, &mut App) + Clone + 'static,
 ) -> SegmentedControl<T> {
     segmented_labeled(
         id_prefix,
-        options.iter().map(|&(v, l)| (v, l.into())).collect(),
+        options
+            .iter()
+            .map(|(v, l)| (*v, l.clone().into()))
+            .collect(),
         selected,
         rush,
         on_select,
@@ -1201,14 +1217,14 @@ pub fn segmented<T: Copy + PartialEq + 'static>(
 
 /// [`segmented`] with labels built at run time (for example a name and its count).
 pub fn segmented_labeled<T: Copy + PartialEq + 'static>(
-    id_prefix: &'static str,
+    id_prefix: impl Into<SharedString>,
     options: Vec<(T, SharedString)>,
     selected: T,
     rush: &RushTheme,
     on_select: impl Fn(T, &mut Window, &mut App) + Clone + 'static,
 ) -> SegmentedControl<T> {
     SegmentedControl {
-        id_prefix,
+        id_prefix: id_prefix.into(),
         options,
         selected,
         rush: *rush,
@@ -1239,7 +1255,7 @@ type SegmentHandler<T> = std::rc::Rc<dyn Fn(T, &mut Window, &mut App)>;
 
 #[derive(IntoElement)]
 pub struct SegmentedControl<T: Copy + PartialEq + 'static> {
-    id_prefix: &'static str,
+    id_prefix: SharedString,
     options: Vec<(T, SharedString)>,
     selected: T,
     rush: RushTheme,
@@ -1270,7 +1286,7 @@ impl<T: Copy + PartialEq + 'static> gpui::RenderOnce for SegmentedControl<T> {
         let disabled = self.disabled;
         let fill = self.fill;
         let focus = window
-            .use_keyed_state(ElementId::from(self.id_prefix), cx, |_, cx| {
+            .use_keyed_state(ElementId::from(self.id_prefix.clone()), cx, |_, cx| {
                 cx.focus_handle()
             })
             .read(cx)
@@ -1280,12 +1296,12 @@ impl<T: Copy + PartialEq + 'static> gpui::RenderOnce for SegmentedControl<T> {
         let current = values.iter().position(|v| *v == self.selected);
 
         let mut track = h_flex()
-            .id((self.id_prefix, usize::MAX))
+            .id((self.id_prefix.clone(), usize::MAX))
             .items_center()
             .p(px(2.0))
             .gap(px(2.0))
             .rounded(RADIUS_TRACK)
-            .bg(rush.fill)
+            .bg(rush.tonal)
             .when(fill, |this| this.w_full())
             .when(disabled, |this| this.opacity(DISABLED_OPACITY))
             .when(!disabled, |this| {
@@ -1309,7 +1325,7 @@ impl<T: Copy + PartialEq + 'static> gpui::RenderOnce for SegmentedControl<T> {
             let focus = focus.clone();
             track = track.child(
                 h_flex()
-                    .id((self.id_prefix, idx))
+                    .id((self.id_prefix.clone(), idx))
                     .items_center()
                     .justify_center()
                     .h(px(24.0))

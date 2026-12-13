@@ -5,13 +5,13 @@ use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, div};
 use gpui_component::{Disableable, Sizable as _, switch::Switch, v_flex};
 use gpui_kit_assets::IconName as KitIcon;
 
-use crate::theme::{AppearancePreference, RushTheme};
+use crate::theme::{AppearancePreference, RushTheme, secondary_button};
 use crate::updates::AppPhase;
 
 use super::SettingsView;
 use super::components::{
     DotTone, GROUP_GAP, inline_feedback, page_header, segmented_control, settings_group,
-    settings_row, soft_button, status_line,
+    settings_row, status_line,
 };
 
 pub fn render_app_section(
@@ -137,7 +137,7 @@ fn render_version_row(
     if release {
         let app_state = view.app_state.clone();
         actions.push(
-            soft_button("settings-desktop-update-install", cx, rush)
+            secondary_button("settings-desktop-update-install")
                 .label("Update desktop app")
                 .disabled(busy)
                 .on_click(move |_, _, cx| {

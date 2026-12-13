@@ -12,12 +12,12 @@ use gpui_component::{Disableable as _, Icon, input::Input, menu::DropdownMenu as
 use gpui_kit_assets::IconName as KitIcon;
 use reqwest::Url;
 
-use crate::theme::{RushTheme, TYPE_SECONDARY, action_icon, field_control};
+use crate::theme::{RushTheme, TYPE_SECONDARY, action_icon, field_control, secondary_button};
 
 use super::SettingsView;
 use super::components::{
     DotTone, inline_feedback, page_title_row, settings_add_row, settings_group,
-    settings_row_with_leading, soft_button, status_line,
+    settings_row_with_leading, status_line,
 };
 use super::connectors::{
     Connector, ConnectorState, Panel, ROW_INSET, ServerAuth, initial, is_ready_made, loaded_list,
@@ -197,7 +197,7 @@ fn server_row(
     } else if server.oauth && !server.signed_in {
         let target = server.name.clone();
         trailing.push(
-            soft_button(("mcp-server-sign-in", idx), cx, rush)
+            secondary_button(("mcp-server-sign-in", idx))
                 .label("Sign in")
                 .disabled(state.busy)
                 .on_click(cx.listener(move |this, _, _, cx| {

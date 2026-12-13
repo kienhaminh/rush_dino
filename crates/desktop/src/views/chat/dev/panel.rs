@@ -490,7 +490,6 @@ impl DevPanel {
                 this.child(
                     h_flex().child(
                         ghost_button("context-retry-breakdown")
-                            .small()
                             .label("Retry breakdown")
                             .on_click(cx.listener(|p, _, _, cx| p.ensure_trace(true, cx))),
                     ),
@@ -534,7 +533,6 @@ impl DevPanel {
                     .gap_2()
                     .child(
                         secondary_button("context-compact")
-                            .small()
                             .label(label)
                             .loading(self.compacting)
                             .disabled(blocked.is_some() || self.compacting || done || compacted)
@@ -639,7 +637,6 @@ impl DevPanel {
             )
             .child(
                 secondary_button("host-retry")
-                    .small()
                     .label("Retry")
                     .disabled(self.host.loading)
                     .on_click(cx.listener(|p, _, _, cx| p.read_host(cx))),
@@ -925,7 +922,6 @@ impl Render for ContextDetails {
                 .child(
                     h_flex().child(
                         secondary_button("context-details-retry")
-                            .small()
                             .label("Try again")
                             .disabled(self.snapshot.loading)
                             .on_click(cx.listener(|d, _, _, cx| d.load(cx))),
@@ -961,7 +957,6 @@ impl Render for ContextDetails {
                     .cloned()
                     .unwrap_or_default();
                 let picker = secondary_button("context-section")
-                    .small()
                     .label(label)
                     .icon(IconName::ChevronDown)
                     .dropdown_menu(move |menu, _, _| {

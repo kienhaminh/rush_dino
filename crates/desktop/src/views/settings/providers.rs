@@ -21,12 +21,12 @@ use serde_json::Value;
 
 use crate::brand_logos::render_provider_logo;
 use crate::models::{CliProviderStatus, SubscriptionMetrics};
-use crate::theme::{RushTheme, TYPE_SECONDARY, action_icon};
+use crate::theme::{RushTheme, TYPE_SECONDARY, action_icon, secondary_button};
 
 use super::SettingsView;
 use super::components::{
     DotTone, GROUP_GAP, inline_feedback, page_title_row, settings_group, settings_row,
-    settings_row_with_leading, soft_button, status_line,
+    settings_row_with_leading, status_line,
 };
 use super::connectors::{Panel, ROW_LOGO, RowView, section};
 use super::usage::{
@@ -509,7 +509,7 @@ fn account_row(
         && signed_out
     {
         trailing.push(
-            soft_button(("account-sign-in", idx), cx, rush)
+            secondary_button(("account-sign-in", idx))
                 .label("Sign in")
                 .disabled(busy)
                 .on_click(cx.listener(move |this, _, window, cx| {
@@ -745,7 +745,7 @@ fn render_add(
 
     let mut rows: Vec<AnyElement> = Vec::new();
     for (idx, (kind, name)) in missing_plans.into_iter().enumerate() {
-        let sign_in = soft_button(("add-plan-sign-in", idx), cx, rush)
+        let sign_in = secondary_button(("add-plan-sign-in", idx))
             .label("Sign in")
             .disabled(busy)
             .on_click(cx.listener(move |this, _, window, cx| {

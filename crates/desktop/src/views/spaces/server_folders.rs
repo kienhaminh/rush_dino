@@ -90,7 +90,7 @@ pub(super) fn open_server_folder_picker(
                     .justify_end()
                     .gap_2()
                     .child(
-                        secondary_button("server-folder-cancel")
+                        ghost_button("server-folder-cancel")
                             .label("Cancel")
                             .disabled(cloning)
                             .on_click(|_, window, cx| window.close_dialog(cx)),

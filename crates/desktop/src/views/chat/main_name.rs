@@ -13,8 +13,8 @@ use gpui_kit_assets::IconName;
 use crate::models::agent_display_name;
 use crate::state::AppState;
 use crate::theme::{
-    ActiveRushTheme as _, TYPE_MICRO, dialog_entrance, dialog_surface, field_control, icon_button,
-    primary_button, secondary_button, toolbar_title,
+    ActiveRushTheme as _, TYPE_MICRO, dialog_entrance, dialog_surface, field_control, ghost_button,
+    icon_button, primary_button, toolbar_title,
 };
 
 /// Leave the name centered at rest. Reveal a separate button so clicking the surrounding
@@ -114,7 +114,7 @@ fn open(app: Entity<AppState>, window: &mut Window, cx: &mut App) {
                     .justify_end()
                     .gap_2()
                     .child(
-                        secondary_button("cancel-rename")
+                        ghost_button("cancel-rename")
                             .label("Cancel")
                             .disabled(saving)
                             .on_click(|_, window, cx| window.close_dialog(cx)),

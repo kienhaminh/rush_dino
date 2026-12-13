@@ -1,8 +1,8 @@
 use gpui::{
-    AnyElement, App, Div, ElementId, Hsla, InteractiveElement as _, IntoElement, ParentElement,
+    AnyElement, Div, ElementId, Hsla, InteractiveElement as _, IntoElement, ParentElement,
     SharedString, Stateful, Styled, div, prelude::FluentBuilder as _, px,
 };
-use gpui_component::{Icon, IconName, Sizable, button::Button, h_flex, v_flex};
+use gpui_component::{Icon, IconName, Sizable, h_flex, v_flex};
 use gpui_kit_assets::IconName as KitIcon;
 
 use crate::fonts::MONO_FONT_FAMILY;
@@ -286,11 +286,6 @@ pub fn inline_feedback(message: &str, is_error: bool, rush: &RushTheme) -> AnyEl
                 .child(message.to_owned()),
         )
         .into_any_element()
-}
-
-/// Secondary button. See [`crate::theme::secondary_button`].
-pub fn soft_button(id: impl Into<ElementId>, _cx: &App, _rush: &RushTheme) -> Button {
-    theme::secondary_button(id)
 }
 
 pub use crate::theme::segmented_control;

@@ -340,7 +340,6 @@ impl TraceBrowser {
         let entity = cx.entity();
         let options = options.to_vec();
         secondary_button(id)
-            .small()
             .label(label(chosen))
             .icon(IconName::ChevronDown)
             .dropdown_menu(move |menu, _, _| {
@@ -897,7 +896,6 @@ fn error_state(
         .child(
             h_flex().pt_1().child(
                 secondary_button(id)
-                    .small()
                     .label("Try again")
                     .on_click(cx.listener(move |b, _, _, cx| retry(b, cx))),
             ),

@@ -360,7 +360,6 @@ impl MetricsPanel {
                 .child(
                     h_flex().child(
                         secondary_button(id)
-                            .small()
                             .label("Try again")
                             .disabled(slot.loading)
                             .on_click(cx.listener(|this, _, _, cx| this.ensure_tab(true, cx))),
@@ -389,7 +388,6 @@ impl MetricsPanel {
         let base = data.tool_activity.clone().unwrap_or_default();
         let options = tool_options(&base.tools, &tool);
         let picker = secondary_button("metrics-tool-picker")
-            .small()
             .label(if tool.is_empty() {
                 "All tools".to_owned()
             } else {
@@ -438,7 +436,6 @@ impl MetricsPanel {
                 .child(muted(err, rush))
                 .child(
                     secondary_button("metrics-tool-retry")
-                        .small()
                         .label("Retry")
                         .on_click(cx.listener(|this, _, _, cx| this.ensure_tab(true, cx))),
                 )
@@ -571,7 +568,6 @@ impl MetricsPanel {
         let min = self.tabs.min_calls.max(1.0);
         let filtered = filter_tools(&opt.tools, group, min);
         let group_menu = secondary_button("metrics-tool-group")
-            .small()
             .label(group.label())
             .icon(IconName::ChevronDown)
             .dropdown_menu({
@@ -594,7 +590,6 @@ impl MetricsPanel {
                 }
             });
         let min_menu = secondary_button("metrics-tool-min")
-            .small()
             .label(
                 MIN_CALLS
                     .iter()
@@ -870,7 +865,6 @@ impl MetricsPanel {
                     .unwrap_or_else(|| "Select conversation".to_owned());
                 let list = r.conversations.clone();
                 secondary_button("metrics-cache-conversation")
-                    .small()
                     .label(title)
                     .icon(IconName::ChevronDown)
                     .dropdown_menu(move |menu, _, _| {
@@ -1196,7 +1190,6 @@ impl MetricsPanel {
                 ))
                 .child(
                     secondary_button("metrics-catalog-retry")
-                        .small()
                         .label("Retry options")
                         .on_click(cx.listener(|this, _, _, cx| this.ensure_tab(true, cx))),
                 )

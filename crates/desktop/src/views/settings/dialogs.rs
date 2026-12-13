@@ -19,8 +19,8 @@ use gpui_component::{
 use crate::brand_logos::render_provider_logo;
 use crate::theme::{
     ActiveRushTheme as _, RADIUS_MD, RushTheme, TYPE_MICRO, TYPE_SECONDARY, dialog_entrance,
-    dialog_surface, field_area, field_control, ghost_button, primary_button, secondary_button,
-    section_heading, segmented, toolbar_title,
+    dialog_surface, field_area, field_control, ghost_button, primary_button, section_heading,
+    segmented, toolbar_title,
 };
 
 use super::SettingsView;
@@ -320,7 +320,7 @@ impl SettingsView {
             .children(sign_in_instead)
             .child(div().flex_1())
             .child(
-                secondary_button("dialog-key-cancel")
+                ghost_button("dialog-key-cancel")
                     .label("Cancel")
                     .disabled(saving)
                     .on_click(cx.listener(|this, _, window, cx| {
@@ -650,7 +650,7 @@ impl SettingsView {
         busy: bool,
         cx: &mut Context<Self>,
     ) -> gpui_component::button::Button {
-        secondary_button(id)
+        ghost_button(id)
             .label("Cancel")
             .disabled(busy)
             .on_click(cx.listener(|this, _, window, cx| {

@@ -239,6 +239,8 @@ fn scenes() -> Vec<Scene> {
         scene("home_failed", setup_home_failed, false),
         scene("home_question", setup_home_question, false),
         scene("home_form", setup_home_form, false),
+        // A single choice too long for a segmented control falls back to radio rows.
+        scene("home_form_long_choice", setup_home_form_long_choice, false),
         scene("home_bot", setup_home_bot, false),
         click_scene("home_bot_personality", setup_home_bot, |w, _| {
             (w - 40.0, 305.0)
@@ -2305,6 +2307,53 @@ fn setup_home_form(state: &mut AppState) {
                             "label": "Keep the branch",
                             "type": "boolean",
                             "defaultValue": true
+                        }
+                    ]
+                }
+            },
+            "createdAt": "2026-11-29T18:02:00Z"
+        }),
+    );
+}
+
+fn setup_home_form_long_choice(state: &mut AppState) {
+    short_transcript(state);
+    set_run(state, run("awaiting_input", None, None));
+    set_requests(
+        state,
+        json!({
+            "requestId": "req-form-long",
+            "conversationId": "desktop",
+            "runId": "run-1",
+            "payload": {
+                "spec": {
+                    "kind": "form",
+                    "version": 1,
+                    "title": "Release plan",
+                    "submitLabel": "Start release",
+                    "fields": [
+                        {
+                            "name": "channel",
+                            "label": "Channel",
+                            "type": "radio",
+                            "required": true,
+                            "options": [
+                                { "label": "Beta testers only", "value": "beta" },
+                                { "label": "Everyone on the stable channel", "value": "stable" },
+                                { "label": "Hold until Reviewer signs off", "value": "hold" }
+                            ],
+                            "defaultValue": "beta"
+                        },
+                        {
+                            "name": "notes",
+                            "label": "Release notes",
+                            "type": "select",
+                            "options": [
+                                { "label": "Short", "value": "short" },
+                                { "label": "Full", "value": "full" },
+                                { "label": "None", "value": "none" }
+                            ],
+                            "defaultValue": "short"
                         }
                     ]
                 }
