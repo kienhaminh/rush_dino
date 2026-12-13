@@ -364,7 +364,7 @@ impl Drain {
 /// This routing check does not interpret shell expansions or scripts.
 pub(crate) fn check_server_coding_cli(command: &str) -> Result<()> {
     static TOKENS: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-        regex::Regex::new(r#"(?m)[;&|\n()]|#[^\n]*|(?:'[^']*'|"[^"]*"|\\.|[^\s;&|()'"\\])+"#)
+        regex::Regex::new(r#"(?m)[;&|\n()]|#[^\n]*|(?:'[^']*'|"[^"]*"|\\.|[^\s;&|()<>'"\\])+"#)
             .unwrap()
     });
     let mut at_command = true;
@@ -388,7 +388,8 @@ pub(crate) fn check_server_coding_cli(command: &str) -> Result<()> {
                     "Coding CLIs run only on the client. Use target=client for local Codex or work directly with server tools for server files.".into(),
                 ));
             }
-            "env" | "command" | "exec" | "nohup" | "sudo" | "npx" | "time" | "!" => {}
+            "env" | "command" | "exec" | "nohup" | "sudo" | "npx" | "time" | "!" | "if"
+            | "then" | "elif" | "else" | "while" | "until" | "do" | "{" => {}
             _ => at_command = false,
         }
     }

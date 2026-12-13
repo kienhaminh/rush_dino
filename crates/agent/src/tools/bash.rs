@@ -155,7 +155,10 @@ impl TypedTool for ShellExecTool {
             )
             .await;
         }
-        crate::shell_runner::check_server_coding_cli(&args.command)?;
+        // Explicit process starts share the guard in BackgroundProcessTool.
+        if args.process.is_none() {
+            crate::shell_runner::check_server_coding_cli(&args.command)?;
+        }
         if args.process.is_some() || args.async_after_ms.is_some() {
             if !ctx.background_process_allowed {
                 return Err(AppError::Validation(
