@@ -13,6 +13,35 @@ use serde_json::{json, Value};
 
 use super::Eval;
 
+pub(crate) fn fixture_source(base: &str) -> tempfile::TempDir {
+    let source = tempfile::tempdir().unwrap();
+    rushdino_common::init::ensure_rushdino_dir_at(source.path()).unwrap();
+    let mut config = AppConfig::load_from_path(&source.path().join("config.toml")).unwrap();
+    config.profiles = vec![ProviderProfile {
+        id: "eval-mock".into(),
+        name: "OpenAI Codex".into(),
+        provider_kind: Provider::OpenAI,
+        auth_method: AuthMethod::OAuth,
+        base_url: Some(format!("{}/v1", base)),
+    }];
+    config.chat_model_choice = Some(crate::support::chat_on("eval-mock", "gpt-6.2-astra"));
+    config
+        .save_to_path(&source.path().join("config.toml"))
+        .unwrap();
+    let mut credentials = CredentialsConfig::default();
+    credentials.profiles.insert(
+        "eval-mock".into(),
+        ProfileSecrets {
+            access_token: Some("mock-key".into()),
+            ..Default::default()
+        },
+    );
+    credentials
+        .save_to_path(&source.path().join("credentials.toml"))
+        .unwrap();
+    source
+}
+
 #[tokio::test]
 async fn turns_wait_for_completion_with_multiple_bubbles_or_no_bubble() {
     for bubbles in [true, false] {
@@ -36,31 +65,7 @@ async fn turns_wait_for_completion_with_multiple_bubbles_or_no_bubble() {
                 }
             })),
         )).await;
-        let source = tempfile::tempdir().unwrap();
-        rushdino_common::init::ensure_rushdino_dir_at(source.path()).unwrap();
-        let mut config = AppConfig::load_from_path(&source.path().join("config.toml")).unwrap();
-        config.profiles = vec![ProviderProfile {
-            id: "eval-mock".into(),
-            name: "OpenAI Codex".into(),
-            provider_kind: Provider::OpenAI,
-            auth_method: AuthMethod::OAuth,
-            base_url: Some(format!("{}/v1", upstream.base)),
-        }];
-        config.chat_model_choice = Some(crate::support::chat_on("eval-mock", "gpt-6.1-terra"));
-        config
-            .save_to_path(&source.path().join("config.toml"))
-            .unwrap();
-        let mut credentials = CredentialsConfig::default();
-        credentials.profiles.insert(
-            "eval-mock".into(),
-            ProfileSecrets {
-                access_token: Some("mock-key".into()),
-                ..Default::default()
-            },
-        );
-        credentials
-            .save_to_path(&source.path().join("credentials.toml"))
-            .unwrap();
+        let source = fixture_source(&upstream.base);
         let (eval, _) = Eval::start(source.path()).await;
         let result =
             tokio::time::timeout(Duration::from_secs(10), eval.desktop_turn("Hello")).await;

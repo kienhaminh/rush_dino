@@ -22,6 +22,7 @@ use crate::{
 #[cfg(test)]
 #[path = "harness_tests.rs"]
 mod tests;
+pub(crate) use tests::fixture_source;
 
 /// How long one turn may run before it fails, by the scenario's level.
 fn turn_timeout(level: Level) -> Duration {
@@ -29,6 +30,13 @@ fn turn_timeout(level: Level) -> Duration {
         Level::Hard => Duration::from_secs(600),
         Level::Easy | Level::Medium => Duration::from_secs(240),
     }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    Standard,
+    Impact,
+    Fixture,
 }
 
 pub struct Eval {
@@ -56,6 +64,19 @@ pub struct Eval {
     _root: tempfile::TempDir,
 }
 
+async fn launch(
+    home: &Path,
+    secret: &str,
+    user_home: &Path,
+    telegram_port: Option<&str>,
+) -> ServerProcess {
+    let mut env = vec![("HOME", user_home.to_str().unwrap())];
+    if let Some(port) = telegram_port {
+        env.push(("RUSHDINO_TEST_TELEGRAM_PORT", port));
+    }
+    start_server_with_env(home, 0, secret, &env).await
+}
+
 impl Eval {
     /// Starts a server on a fresh copy of `source`'s configuration.
     pub async fn start(source: &Path) -> (Self, String) {
@@ -64,27 +85,57 @@ impl Eval {
 
     /// Like `start`, with `disabled_skills` left out of every bot's skills.
     pub async fn start_with(source: &Path, disabled_skills: &[&str]) -> (Self, String) {
+        Self::start_in(source, disabled_skills, Mode::Standard).await
+    }
+
+    pub async fn start_in(source: &Path, disabled_skills: &[&str], mode: Mode) -> (Self, String) {
+        Self::start_with_transport(source, disabled_skills, mode, None).await
+    }
+
+    pub async fn start_with_transport(
+        source: &Path,
+        disabled_skills: &[&str],
+        mode: Mode,
+        telegram_port: Option<&str>,
+    ) -> (Self, String) {
+        Self::start_configured(source, disabled_skills, mode, telegram_port, None).await
+    }
+
+    pub(crate) async fn start_configured(
+        source: &Path,
+        disabled_skills: &[&str],
+        mode: Mode,
+        telegram_port: Option<&str>,
+        fixture_connector: Option<rushdino_common::config::McpServerConfig>,
+    ) -> (Self, String) {
         let root = tempfile::tempdir().expect("eval root");
         let home = root.path().join("rushdino");
         let user_home = root.path().join("user-home");
         std::fs::create_dir_all(&user_home).unwrap();
-        let port = free_port();
         let secret = uuid::Uuid::new_v4().to_string();
-        let (profile, secrets, oauth) = write_home(source, &home, port, &secret, disabled_skills);
-        let server = start_server_with_env(
-            &home,
-            port,
-            &secret,
-            &[("HOME", user_home.to_str().unwrap())],
-        )
-        .await;
+        let (profile, secrets, oauth) = write_home(source, &home, &secret, disabled_skills, mode);
+        if let Some(connector) = fixture_connector {
+            // Keep the inherited connector list disabled. Only the test's local
+            // double can be installed after write_home has scrubbed the source.
+            assert!(mode == Mode::Fixture && connector.url.starts_with("http://127.0.0.1:"));
+            let path = home.join("config.toml");
+            let mut config = AppConfig::load_from_path(&path).unwrap();
+            config.mcp_servers = vec![connector];
+            config.save_to_path(&path).unwrap();
+        }
+        let server = launch(&home, &secret, &user_home, telegram_port).await;
         let pool = open_db(&home).await;
         let memory = memory_files(&home)
             .into_iter()
             .filter_map(|path| std::fs::read(&path).ok().map(|bytes| (path, bytes)))
             .collect();
         // Inside the workspace, where the file tools may write.
-        let scratch = home.join("eval-scratch");
+        let scratch = match mode {
+            Mode::Standard => home.join("eval-scratch"),
+            Mode::Impact | Mode::Fixture => {
+                rushdino_common::init::work_dir(&home).join("eval-scratch")
+            }
+        };
         let eval = Self {
             server,
             scratch,
@@ -97,10 +148,27 @@ impl Eval {
             runs: Mutex::default(),
             memory,
             level: Mutex::new(Level::Medium),
-            judge: Judge::from_source(source),
+            judge: (mode == Mode::Standard)
+                .then(|| Judge::from_source(source))
+                .flatten(),
             _root: root,
         };
         (eval, profile)
+    }
+
+    pub async fn restart_telegram(&mut self, port: &str) {
+        self.server.crash().await;
+        let secret = CredentialsConfig::load_from_path(&self.home.join("credentials.toml"))
+            .unwrap()
+            .api_secret
+            .unwrap();
+        self.server = launch(
+            &self.home,
+            &secret,
+            &self._root.path().join("user-home"),
+            Some(port),
+        )
+        .await;
     }
 
     pub fn secrets(&self) -> Vec<String> {
@@ -857,7 +925,7 @@ fn memory_files(home: &Path) -> Vec<PathBuf> {
     top.chain(nested).collect()
 }
 
-/// Copies the source configuration into `home`, bound to `port` with the eval
+/// Copies the source configuration into `home`, on a free port with the eval
 /// secret and no external channels; returns the chat profile's name, the
 /// credentials the copy holds, and the profile's id when it uses OAuth.
 /// The profile the eval runs on unless `RUSHDINO_EVAL_PROFILE` names another.
@@ -866,9 +934,9 @@ const DEFAULT_PROFILE: &str = "OpenAI Codex";
 fn write_home(
     source: &Path,
     home: &Path,
-    port: u16,
     secret: &str,
     disabled_skills: &[&str],
+    mode: Mode,
 ) -> (String, Vec<String>, Option<String>) {
     rushdino_common::init::ensure_rushdino_dir_at(home).expect("initialize eval home");
     let fresh = AppConfig::load_from_path(&home.join("config.toml")).expect("load default config");
@@ -876,13 +944,27 @@ fn write_home(
         AppConfig::load_from_path(&source.join("config.toml")).expect("load source config");
     // Settings that reach outside the home (MCP servers, write roots, CLI paths) start from defaults.
     config.mcp_servers = fresh.mcp_servers;
+    config.remote = fresh.remote;
     config.local_clis = fresh.local_clis;
+    if mode != Mode::Standard {
+        // No implicit sign-in, background learning or external evaluators between probes.
+        config.local_clis.discover_system_paths = false;
+        config.browser.enabled = false;
+        config.dreaming.scheduled = false;
+        config.dreaming.idle_commit_cooldown_minutes = 0;
+        config.dreaming.web_research_enabled = false;
+        config.agent.jev = false;
+    }
     config.host = "127.0.0.1".to_owned();
-    config.port = port;
+    config.port = 0;
     config.data_dir = home.to_path_buf();
     config.db_path = home.join("data.db");
-    let wanted = std::env::var("RUSHDINO_EVAL_PROFILE")
-        .ok()
+    let override_var = |name| {
+        (mode != Mode::Fixture)
+            .then(|| std::env::var(name).ok())
+            .flatten()
+    };
+    let wanted = override_var("RUSHDINO_EVAL_PROFILE")
         .or_else(|| {
             config
                 .profiles
@@ -905,8 +987,7 @@ fn write_home(
         .clone();
     // Only the chosen profile stays, so no other profile's secrets are copied.
     config.profiles.retain(|p| p.id == profile.id);
-    let model = std::env::var("RUSHDINO_EVAL_MODEL")
-        .ok()
+    let model = override_var("RUSHDINO_EVAL_MODEL")
         .or_else(|| config.chat_model_for(&profile.id).map(str::to_owned))
         .unwrap_or_else(|| {
             panic!(
@@ -952,7 +1033,11 @@ fn write_home(
     };
     let mut credentials = CredentialsConfig {
         api_secret: Some(secret.to_owned()),
-        typesafe_api_key: source_credentials.typesafe_api_key.clone(),
+        typesafe_api_key: if mode == Mode::Standard {
+            source_credentials.typesafe_api_key.clone()
+        } else {
+            None
+        },
         ..CredentialsConfig::default()
     };
     credentials
@@ -981,14 +1066,6 @@ fn write_home(
         secrets,
         oauth,
     )
-}
-
-fn free_port() -> u16 {
-    std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port()
 }
 
 pub fn find_file(root: &Path, name: &str) -> Option<PathBuf> {

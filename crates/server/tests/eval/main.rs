@@ -8,8 +8,9 @@
 //! rubric. The suite needs a provider configuration, so it is ignored by default:
 //!
 //! ```text
-//! RUSHDINO_EVAL_HOME=/path/to/home cargo test -p rushdino-server --test eval -- --ignored --nocapture
+//! RUSHDINO_EVAL_HOME=/path/to/home cargo test -p rushdino-server --test eval -- --ignored --exact main_agent --nocapture
 //! ```
+//! For offline Telegram checks, use `python3 scripts/eval.py demo --suite telegram`.
 //!
 //! `RUSHDINO_EVAL_HOME` holds the `config.toml` and `credentials.toml` to copy
 //! into disposable homes; the source home is never written. The chat profile
@@ -46,6 +47,8 @@ mod knowledge_retrieval;
 mod oauth;
 mod scenarios;
 mod skill_ablation;
+mod telegram;
+mod telegram_security;
 
 use std::{
     collections::{BTreeMap, VecDeque},
