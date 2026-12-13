@@ -15,7 +15,7 @@ pub use notch::work_area;
 pub use root::RootShell;
 pub use sidebar_state::{
     APP_SIDEBAR_WIDTH, SidebarState, app_sidebar_width, header_inset, header_inset_for,
-    notch_width, row_start,
+    notch_shows, notch_width, row_start, sidebar_width_for,
 };
 
 /// Height of the header rows at the window's top edge (the app sidebar's header, page titles,

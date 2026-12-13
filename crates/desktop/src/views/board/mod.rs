@@ -726,8 +726,8 @@ impl Render for BoardView {
     }
 }
 
-/// The chosen card's 1.5px `accent` ring; keyboard focus adds a soft blue halo.
-#[allow(clippy::disallowed_methods)] // Selection ring & soft blue focus halo exception.
+/// The chosen card's 1.5px `accent` ring; keyboard focus adds a soft accent halo.
+#[allow(clippy::disallowed_methods)] // Selection ring & soft accent focus halo exception.
 fn card_ring(rush: RushTheme, halo: bool) -> Vec<BoxShadow> {
     let mut ring = vec![BoxShadow::new(px(0.0), px(0.0), rush.accent).spread_radius(px(1.5))];
     if halo {
@@ -736,8 +736,8 @@ fn card_ring(rush: RushTheme, halo: bool) -> Vec<BoxShadow> {
     ring
 }
 
-/// The soft blue keyboard-focus halo.
-#[allow(clippy::disallowed_methods)] // Soft blue focus halo exception.
+/// The soft accent keyboard-focus halo.
+#[allow(clippy::disallowed_methods)] // Soft accent focus halo exception.
 fn focus_halo(rush: RushTheme) -> Vec<BoxShadow> {
     vec![BoxShadow::new(px(0.0), px(0.0), rush.accent.opacity(0.14)).spread_radius(px(4.0))]
 }

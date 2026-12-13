@@ -17,7 +17,7 @@ use crate::models::brain::{
 };
 use crate::theme::{
     ActiveRushTheme as _, RADIUS_MD, RushTheme, TYPE_MICRO, TYPE_SECONDARY, field_control,
-    ghost_button, primary_button, secondary_button, segmented_control,
+    ghost_button, primary_button, secondary_button, section_label, segmented_control,
 };
 
 use super::parts;
@@ -452,18 +452,11 @@ fn render_agenda(
             Some(UndoState::Failed(msg)) => Some(msg.clone()),
             _ => None,
         };
+        // On the page surface: fields never go inside an `item` card.
         v_flex()
             .w_full()
-            .p_3()
             .gap_2()
-            .rounded(RADIUS_MD)
-            .bg(rush.item)
-            .child(
-                div()
-                    .text_size(TYPE_SECONDARY)
-                    .text_color(rush.text)
-                    .child("Queue a gap for offline web research"),
-            )
+            .child(section_label("Queue a gap for offline web research", &rush))
             .child(field_control(Input::new(&view.agenda_scope)))
             .child(field_control(Input::new(&view.agenda_query)))
             .child(field_control(Input::new(&view.agenda_summary)))

@@ -1465,9 +1465,11 @@ impl AppState {
         }
     }
 
-    /// Hides or shows the app sidebar (⌘\, the sidebar and notch buttons, View menu).
+    /// Hides or shows the app sidebar (⌘\, the sidebar and notch buttons, View menu). It slides
+    /// unless motion is off (Reduce Motion, screenshots).
     pub fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
-        self.sidebar.toggle();
+        let slide_from = crate::theme::motion_allowed(cx).then(std::time::Instant::now);
+        self.sidebar.toggle(slide_from);
         cx.notify();
     }
 

@@ -7,8 +7,8 @@ use gpui_component::{
 };
 
 use crate::theme::{
-    ActiveRushTheme as _, RADIUS_LG, RushTheme, TYPE_MICRO, TYPE_SECONDARY, field_area,
-    field_control, icon_button, primary_button, toolbar_title,
+    ActiveRushTheme as _, RADIUS_LG, RushTheme, TYPE_MICRO, TYPE_SECONDARY, backdrop_entrance,
+    field_area, field_control, icon_button, primary_button, surface_entrance, toolbar_title,
 };
 use crate::views::chat::view::ChatView;
 
@@ -100,7 +100,8 @@ pub fn render_bot_editor_overlay(
                 })),
         );
 
-    Some(
+    Some(backdrop_entrance(
+        "bot-editor-backdrop-enter",
         div()
             .id("bot-editor-backdrop")
             .absolute()
@@ -118,7 +119,8 @@ pub fn render_bot_editor_overlay(
                     this.close_bot_editor(cx);
                 }
             }))
-            .child(
+            .child(surface_entrance(
+                "bot-editor-modal-enter",
                 v_flex()
                     .id("bot-editor-modal")
                     .w(px(BOT_EDITOR_WIDTH))
@@ -133,9 +135,8 @@ pub fn render_bot_editor_overlay(
                     .child(header)
                     .child(form)
                     .child(footer),
-            )
-            .into_any_element(),
-    )
+            )),
+    ))
 }
 
 /// Same width as the app's other small dialogs (Telegram).

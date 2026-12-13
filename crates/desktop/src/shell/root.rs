@@ -50,7 +50,8 @@ impl RootShell {
         let appearance_sub = window.observe_window_appearance(|window, cx| {
             sync_system_appearance(Some(window), cx);
         });
-        // Reduce transparency has no change event GPUI forwards; re-read it on activation.
+        // Reduce transparency and Reduce Motion have no change event GPUI forwards; re-read
+        // them on activation.
         let activation_sub = cx.observe_window_activation(window, |_, window, cx| {
             crate::vibrancy::refresh(window, cx);
         });
@@ -182,16 +183,21 @@ fn paints_own_panel(section: NavSection) -> bool {
 impl Render for RootShell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let rush = *cx.rush_theme();
-        let (active_section, active_space, server_status, show_server_connect, sidebar_visible) = {
+        let now = std::time::Instant::now();
+        let (active_section, active_space, server_status, show_server_connect, shown, sliding) = {
             let s = self.app_state.read(cx);
             (
                 s.active_section,
                 s.spaces.selected_space().map(|space| space.name.clone()),
                 s.server_status.clone(),
                 s.show_server_connect,
-                s.sidebar.visible(),
+                s.sidebar.shown(now),
+                s.sidebar.sliding(now),
             )
         };
+        if sliding {
+            window.request_animation_frame();
+        }
         let is_unconfigured = matches!(server_status, ServerStatus::Unconfigured);
         let show_connect =
             show_server_connect || (is_unconfigured && active_section != NavSection::Settings);
@@ -211,17 +217,24 @@ impl Render for RootShell {
         // Settings lists its own pages in the sidebar, in place of the app's.
         let settings_view = (active_section == NavSection::Settings && !show_connect)
             .then(|| self.ensure_settings_view(window, cx));
-        let sidebar_el = (!is_unconfigured && sidebar_visible).then(|| {
-            app_sidebar::render(
-                &self.app_state,
-                &chat_view,
-                settings_view.as_ref(),
-                window,
-                cx,
-            )
+        // While it slides, the sidebar keeps its full layout and the edge clips it, so its
+        // header row (lights, Hide sidebar) stays put as the page follows the edge.
+        let sidebar_el = (!is_unconfigured && shown > 0.0).then(|| {
+            div()
+                .flex_none()
+                .h_full()
+                .w(super::sidebar_width_for(shown))
+                .overflow_hidden()
+                .child(app_sidebar::render(
+                    &self.app_state,
+                    &chat_view,
+                    settings_view.as_ref(),
+                    window,
+                    cx,
+                ))
         });
-        let notch_el =
-            (!is_unconfigured && !sidebar_visible).then(|| notch::show_sidebar_notch(window));
+        let notch_el = (!is_unconfigured && super::notch_shows(shown, window.is_fullscreen()))
+            .then(|| notch::show_sidebar_notch(window));
         let active_view = if show_connect {
             let app_state = self.app_state.clone();
             self.connect_view

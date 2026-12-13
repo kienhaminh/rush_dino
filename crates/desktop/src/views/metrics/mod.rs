@@ -279,10 +279,10 @@ pub(crate) fn series(rush: &RushTheme, index: usize) -> Hsla {
 
 fn series_color(rush: &RushTheme, index: usize) -> Hsla {
     match index {
-        1 => rush.series.indigo,
-        2 => rush.series.teal,
-        3 => rush.series.sky,
-        4 => rush.series.purple,
+        1 => rush.series.slate,
+        2 => rush.series.mist,
+        3 => rush.series.indigo,
+        4 => rush.series.magenta,
         5 => rush.series.green,
         6 => rush.series.amber,
         7 => rush.series.pink,
@@ -428,9 +428,9 @@ fn plot(axis: AnyElement, body: AnyElement, labels: &[String], rush: &RushTheme)
 
 fn token_chart(data: &Overview, developer: bool, rush: &RushTheme) -> AnyElement {
     let colors = [
-        rush.series.purple.opacity(0.55),
-        rush.series.teal,
-        rush.series.sky,
+        rush.series.magenta.opacity(0.55),
+        rush.series.mist,
+        rush.series.indigo,
     ];
     let labels = data.bucket_labels();
     let stacks: Vec<[f64; 3]> = data.timeline.iter().map(token_stack).collect();
@@ -507,7 +507,7 @@ fn token_chart(data: &Overview, developer: bool, rush: &RushTheme) -> AnyElement
 
 /// Latency as two lines (web `MetricChart lines`); an unmeasured bucket breaks the line.
 fn latency_chart(data: &Overview, rush: &RushTheme) -> AnyElement {
-    let colors = [rush.series.indigo, rush.series.teal];
+    let colors = [rush.series.slate, rush.series.mist];
     let labels = data.bucket_labels();
     let series: [Vec<Option<f64>>; 2] = [
         data.timeline.iter().map(|b| b.avg_latency_ms).collect(),
@@ -726,7 +726,7 @@ fn bot_usage(
                                             .h_full()
                                             .rounded(RADIUS_PILL)
                                             .w(relative(fraction as f32))
-                                            .bg(rush.series.teal),
+                                            .bg(rush.series.mist),
                                     ),
                             )
                         })

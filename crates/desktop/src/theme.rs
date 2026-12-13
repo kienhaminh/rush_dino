@@ -2,9 +2,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, App, BoxShadow, Div, ElementId, Entity, Global, Hsla, InteractiveElement,
-    IntoElement, ParentElement, Pixels, SharedString, StatefulInteractiveElement, Styled, Window,
-    WindowAppearance, div, prelude::FluentBuilder as _, px, rgb,
+    AnimationExt as _, AnyElement, App, BoxShadow, Div, ElementId, Entity, Global, Hsla,
+    InteractiveElement, IntoElement, ParentElement, Pixels, SharedString,
+    StatefulInteractiveElement, Styled, Window, WindowAppearance, div, prelude::FluentBuilder as _,
+    px, rgb,
 };
 use gpui_base::{Easing, Spring};
 use gpui_component::{
@@ -61,6 +62,11 @@ const FIELD_INSET: Pixels = px(8.0);
 pub const MOTION_FAST: Duration = Duration::from_millis(150);
 pub const MOTION_PANEL: Duration = Duration::from_millis(200);
 pub const MOTION_SHEET: Duration = Duration::from_millis(300);
+/// How far a dialog settles while it fades in (and rises back while it fades out): enough to
+/// read as the layer arriving, short enough to stay calm.
+pub const DIALOG_TRAVEL: Pixels = px(12.0);
+/// The window's rem: `gpui_component::Root` sets it from `theme.font_size`.
+const ROOT_REM: Pixels = px(16.0);
 /// How long a success note ("Signed in", "Copied") stays before it hides itself. Errors stay
 /// until the next action, because they ask the user to do something.
 pub const NOTE_HIDE_AFTER: Duration = Duration::from_secs(4);
@@ -79,13 +85,15 @@ pub const COLUMN_MAX_WIDTH: Pixels = px(768.0);
 /// Maximum width of a chat bubble: `80%` of the column it sits in, however narrow.
 pub const BUBBLE_MAX_SHARE: f32 = 0.8;
 
-/// 8-color chart palette (`DESIGN.md` §2.1).
+/// 8-color chart palette. Fields are named for their hue; `indigo` matches the app accent.
+/// Adjacent slots slate, mist, indigo, magenta and green pass the dataviz validator
+/// (CVD ΔE >= 8, normal-vision ΔE >= 15) on `surface` in both themes.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Series {
+    pub slate: Hsla,
+    pub mist: Hsla,
     pub indigo: Hsla,
-    pub teal: Hsla,
-    pub sky: Hsla,
-    pub purple: Hsla,
+    pub magenta: Hsla,
     pub green: Hsla,
     pub amber: Hsla,
     pub pink: Hsla,
@@ -95,41 +103,35 @@ pub struct Series {
 impl Series {
     pub const fn dark_hex() -> [u32; 8] {
         [
-            0x8FAAD0, 0x50627A, 0x4D9BFF, 0xA582FF, 0x00BA69, 0xE28600, 0xFF6463, 0x8D8D8D,
+            0x8FAAD0, 0x50627A, 0x858DFF, 0xD96BC2, 0x00BA69, 0xE28600, 0xFF6463, 0x8D8D8D,
         ]
     }
 
     pub const fn light_hex() -> [u32; 8] {
         [
-            0x4C6D96, 0x93A7BF, 0x0B6DD3, 0x7547D0, 0x00854A, 0xAA6300, 0xCD2834, 0x7E7E7E,
+            0x4C6D96, 0x93A7BF, 0x4F46E5, 0xB4379A, 0x00854A, 0xAA6300, 0xCD2834, 0x7E7E7E,
         ]
     }
 
     pub fn dark() -> Self {
-        let [s1, s2, s3, s4, s5, s6, s7, s8] = Self::dark_hex().map(hex);
-        Self {
-            indigo: s1,
-            teal: s2,
-            sky: s3,
-            purple: s4,
-            green: s5,
-            amber: s6,
-            pink: s7,
-            grey: s8,
-        }
+        Self::from_hex(Self::dark_hex())
     }
 
     pub fn light() -> Self {
-        let [s1, s2, s3, s4, s5, s6, s7, s8] = Self::light_hex().map(hex);
+        Self::from_hex(Self::light_hex())
+    }
+
+    fn from_hex(values: [u32; 8]) -> Self {
+        let [slate, mist, indigo, magenta, green, amber, pink, grey] = values.map(hex);
         Self {
-            indigo: s1,
-            teal: s2,
-            sky: s3,
-            purple: s4,
-            green: s5,
-            amber: s6,
-            pink: s7,
-            grey: s8,
+            slate,
+            mist,
+            indigo,
+            magenta,
+            green,
+            amber,
+            pink,
+            grey,
         }
     }
 }
@@ -223,6 +225,10 @@ pub struct RushTheme {
     pub tonal: Hsla,
     pub tonal_hover: Hsla,
     pub tonal_press: Hsla,
+    /// The chosen segment of a segmented control, drawn over the `tonal` track: it must read a step
+    /// above the track. Light: opaque `raised`. Dark: a stronger tint of `text`, so it lifts above
+    /// the track on any surface (an opaque `raised` sank below the track on cards and dialogs).
+    pub segment_selected: Hsla,
     pub border: Hsla,
     pub border_strong: Hsla,
 
@@ -307,6 +313,9 @@ impl RushTheme {
 
     pub fn dark() -> Self {
         let text = hex(0xF5F5F5);
+        // Indigo: primary actions and the state/focus accent share it.
+        let indigo = hex(0x5B5BD6);
+        let indigo_hover = hex(0x6461DE);
         let attention = hex(0xE28600);
         let success = hex(0x00BA69);
         Self {
@@ -326,6 +335,7 @@ impl RushTheme {
             tonal: text.alpha(0.08),
             tonal_hover: text.alpha(0.12),
             tonal_press: text.alpha(0.16),
+            segment_selected: text.alpha(0.14),
             border: hex(0x2E2E2E),
             border_strong: hex(0x444444),
 
@@ -337,17 +347,17 @@ impl RushTheme {
             hair: text.alpha(0.09),
             hair2: text.alpha(0.15),
 
-            primary: hex(0xF5F5F5),
-            on_primary: hex(0x141414),
-            primary_hover: hex(0xDBDBDB),
+            primary: indigo,
+            on_primary: hex(0xFFFFFF),
+            primary_hover: indigo_hover,
 
-            accent: hex(0x116DD2),
+            accent: indigo,
             on_accent: hex(0xFFFFFF),
-            accent_hover: hex(0x1784FB),
-            accent_text: hex(0x4D9BFF),
-            accent_surface: hex(0x122131),
+            accent_hover: indigo_hover,
+            accent_text: hex(0x8B93FF),
+            accent_surface: hex(0x1D1E3D),
 
-            user_bubble: hex(0x1C3046),
+            user_bubble: hex(0x292A52),
             on_user_bubble: text,
 
             attention,
@@ -372,6 +382,9 @@ impl RushTheme {
 
     pub fn light() -> Self {
         let text = hex(0x1C1C1C);
+        // Indigo: primary actions and the state/focus accent share it.
+        let indigo = hex(0x4F46E5);
+        let indigo_hover = hex(0x4338CA);
         let attention = hex(0xAA6300);
         let success = hex(0x00854A);
         Self {
@@ -391,6 +404,7 @@ impl RushTheme {
             tonal: text.alpha(0.06),
             tonal_hover: text.alpha(0.1),
             tonal_press: text.alpha(0.14),
+            segment_selected: hex(0xFFFFFF),
             border: hex(0xE1E1E1),
             border_strong: hex(0xC6C6C6),
 
@@ -402,17 +416,17 @@ impl RushTheme {
             hair: text.alpha(0.09),
             hair2: text.alpha(0.15),
 
-            primary: hex(0x1C1C1C),
-            on_primary: hex(0xFCFCFC),
-            primary_hover: hex(0x363636),
+            primary: indigo,
+            on_primary: hex(0xFFFFFF),
+            primary_hover: indigo_hover,
 
-            accent: hex(0x126FD4),
+            accent: indigo,
             on_accent: hex(0xFFFFFF),
-            accent_hover: hex(0x0E5CB5),
-            accent_text: hex(0x0B6DD3),
-            accent_surface: hex(0xE5F0FB),
+            accent_hover: indigo_hover,
+            accent_text: indigo,
+            accent_surface: hex(0xEEF0FE),
 
-            user_bubble: hex(0x126FD4),
+            user_bubble: indigo,
             on_user_bubble: hex(0xFFFFFF),
 
             attention,
@@ -512,7 +526,7 @@ impl RushTheme {
     /// Projects RushDino tokens onto `gpui_component::ThemeColor`.
     ///
     /// Note: in `gpui_component`, `ThemeColor::accent` is used for neutral hover fills
-    /// (MenuItem, ListItem, Ghost buttons), whereas RushDino's blue signal maps to
+    /// (MenuItem, ListItem, Ghost buttons), whereas RushDino's indigo signal maps to
     /// `info`, `progress_bar`, and `link`.
     pub fn apply_to_component_colors(&self, c: &mut ThemeColor) {
         c.background = self.canvas;
@@ -536,7 +550,7 @@ impl RushTheme {
         c.description_list_label = self.item;
         c.description_list_label_foreground = self.text_muted;
 
-        // Primary inverse action.
+        // Primary action: indigo fill, white label.
         c.primary = self.primary;
         c.primary_foreground = self.on_primary;
         c.primary_hover = self.primary_hover;
@@ -667,10 +681,10 @@ impl RushTheme {
         c.scrollbar_thumb = self.border;
         c.scrollbar_thumb_hover = self.border_strong;
 
-        c.chart_1 = self.series.indigo;
-        c.chart_2 = self.series.teal;
-        c.chart_3 = self.series.sky;
-        c.chart_4 = self.series.purple;
+        c.chart_1 = self.series.slate;
+        c.chart_2 = self.series.mist;
+        c.chart_3 = self.series.indigo;
+        c.chart_4 = self.series.magenta;
         c.chart_5 = self.series.green;
         c.chart_bullish = self.success;
         c.chart_bearish = self.danger;
@@ -684,10 +698,10 @@ impl RushTheme {
         c.blue_light = self.accent_surface;
         c.yellow = self.attention;
         c.yellow_light = self.attention_surface;
-        c.magenta = self.series.purple;
-        c.magenta_light = self.series.purple.alpha(0.2);
-        c.cyan = self.series.teal;
-        c.cyan_light = self.series.teal.alpha(0.2);
+        c.magenta = self.series.magenta;
+        c.magenta_light = self.series.magenta.alpha(0.2);
+        c.cyan = self.series.mist;
+        c.cyan_light = self.series.mist.alpha(0.2);
     }
 }
 
@@ -752,7 +766,7 @@ pub fn apply_appearance(
         theme.mono_font_family = MONO_FONT_FAMILY.into();
         // `gpui_component::Root` sets `window.set_rem_size(theme.font_size)`; keep the standard
         // 16px rem scale so all `rem`-based icons, buttons, and spacing render at natural size.
-        theme.font_size = px(16.0);
+        theme.font_size = ROOT_REM;
         theme.mono_font_size = TYPE_SECONDARY;
         theme.radius = RADIUS_SM;
         theme.radius_lg = RADIUS_LG;
@@ -776,11 +790,81 @@ pub fn motion_tokens() -> MotionTokens {
     motion.spring_control = Spring::new(MOTION_FAST);
     // Switch thumbs and tab indicators travel in pixels; the default spring here overshoots.
     motion.spring_move = Spring::new(MOTION_FAST).with_epsilon(0.1);
+    // `distance_short` is the dialog's settle; the crate's 4px read as no motion at all.
+    let travel = f32::from(DIALOG_TRAVEL) / f32::from(ROOT_REM);
+    motion.distance_short = gpui::rems(travel);
+    motion.distance_medium = gpui::rems(travel * 2.0);
     motion
 }
 
-/// How dialogs enter: a 200ms ease-out fade and short settle (`MOTION_PANEL`); none in
-/// screenshot builds, so captures never catch a dialog mid-entrance.
+/// Whether decorative motion runs: never in screenshot builds (a capture must not catch a
+/// layer mid-way) and never while the system asks to reduce motion.
+pub fn motion_allowed(cx: &App) -> bool {
+    !cfg!(feature = "visual-snapshot") && !cx.reduce_motion()
+}
+
+/// Follows the system's Reduce Motion setting: GPUI animations, dialogs and the sidebar read
+/// `cx.reduce_motion()`. macOS sends no change event GPUI forwards, so the app window re-reads
+/// it with Reduce transparency (`vibrancy::refresh`) on every activation.
+pub fn sync_reduce_motion(cx: &mut App) {
+    cx.set_reduce_motion(system_reduces_motion());
+}
+
+#[cfg(target_os = "macos")]
+fn system_reduces_motion() -> bool {
+    objc2_app_kit::NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion()
+}
+
+#[cfg(not(target_os = "macos"))]
+fn system_reduces_motion() -> bool {
+    false
+}
+
+/// The ease-out curve every layer enters on (the dialog's own).
+fn enter_curve() -> impl Fn(f32) -> f32 + 'static {
+    let easing = motion_tokens().easing_enter;
+    move |t| easing.sample(t).clamp(0.0, 1.0)
+}
+
+/// The backdrop of a hand-built modal overlay fades in like a [`dialog_entrance`] dialog's.
+/// GPUI shows the end state under Reduce Motion; screenshot builds skip the motion.
+pub fn backdrop_entrance<E: Styled + IntoElement + 'static>(
+    id: impl Into<ElementId>,
+    backdrop: E,
+) -> AnyElement {
+    if cfg!(feature = "visual-snapshot") {
+        return backdrop.into_any_element();
+    }
+    backdrop
+        .with_animation(
+            id,
+            gpui::Animation::new(MOTION_PANEL).with_easing(enter_curve()),
+            |backdrop, delta| backdrop.opacity(delta),
+        )
+        .into_any_element()
+}
+
+/// The surface of a hand-built modal overlay settles [`DIALOG_TRAVEL`] down into place
+/// while its [`backdrop_entrance`] fades it in, matching a [`dialog_entrance`] dialog.
+pub fn surface_entrance<E: Styled + IntoElement + 'static>(
+    id: impl Into<ElementId>,
+    surface: E,
+) -> AnyElement {
+    if cfg!(feature = "visual-snapshot") {
+        return surface.into_any_element();
+    }
+    surface
+        .with_animation(
+            id,
+            gpui::Animation::new(MOTION_PANEL).with_easing(enter_curve()),
+            |surface, delta| surface.relative().top(-DIALOG_TRAVEL * (1.0 - delta)),
+        )
+        .into_any_element()
+}
+
+/// How dialogs enter and leave: a 200ms ease-out fade with a [`DIALOG_TRAVEL`] settle
+/// (`MOTION_PANEL`), skipped under Reduce Motion; none in screenshot builds, so captures never
+/// catch a dialog mid-entrance.
 pub fn dialog_entrance() -> DialogEntrance {
     if cfg!(feature = "visual-snapshot") {
         DialogEntrance::None
@@ -856,7 +940,7 @@ fn build_highlight_theme(
         &mut s.attribute,
         &mut s.label,
     ] {
-        set_color(slot, rush.series.indigo);
+        set_color(slot, rush.series.slate);
     }
     for slot in [&mut s.property, &mut s.variable, &mut s.primary] {
         set_color(slot, rush.text);
@@ -1077,7 +1161,7 @@ fn sm_button(button: Button) -> Button {
         .rounded(RADIUS_CONTROL_SM)
 }
 
-/// Inverse Primary button (`sm`). At most one per view.
+/// Indigo Primary button (`sm`). At most one per view.
 pub fn primary_button(id: impl Into<ElementId>) -> Button {
     sm_button(Button::new(id).primary())
 }
@@ -1183,7 +1267,7 @@ pub fn kv_row(label: impl Into<SharedString>, value: impl IntoElement, rush: &Ru
 }
 
 /// Segmented control: `7px` `tonal` track with 2px padding, `5px` 24px segments; the chosen one
-/// sits on `raised` with a `hair` ring and `shadowControl`. One tab stop; arrows, Home and End
+/// sits on `segment_selected` with a `hair` ring and `shadowControl`. One tab stop; arrows, Home and End
 /// choose a segment.
 pub fn segmented_control<T: Copy + PartialEq + 'static, L: Clone + Into<SharedString>>(
     id_prefix: impl Into<SharedString>,
@@ -1337,7 +1421,7 @@ impl<T: Copy + PartialEq + 'static> gpui::RenderOnce for SegmentedControl<T> {
                     .text_size(TYPE_MICRO)
                     .font_weight(gpui::FontWeight::MEDIUM)
                     .when(is_selected, |this| {
-                        this.bg(rush.raised)
+                        this.bg(rush.segment_selected)
                             .text_color(rush.text)
                             .border_color(rush.hair)
                             .shadow(rush.shadow_control())
@@ -1355,7 +1439,12 @@ impl<T: Copy + PartialEq + 'static> gpui::RenderOnce for SegmentedControl<T> {
             );
         }
 
-        track
+        if fill {
+            return track.into_any_element();
+        }
+        // A column stretches its children across, which would spread the track over the full
+        // width. The row around it keeps the track as wide as its segments wherever it sits.
+        h_flex().child(track).into_any_element()
     }
 }
 

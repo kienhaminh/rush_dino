@@ -90,6 +90,33 @@ fn has_generic_button_label(text: &str) -> bool {
     false
 }
 
+/// A `.label("Cancel")` whose nearest button constructor before it is not `ghost_button`: Cancel
+/// is always the ghost button (DESIGN_RULES).
+fn has_non_ghost_cancel(text: &str) -> bool {
+    const KINDS: [&str; 5] = [
+        "ghost_button(",
+        "secondary_button(",
+        "primary_button(",
+        "destructive_button(",
+        "Button::new(",
+    ];
+    let needle = ".label(\"Cancel\")";
+    let mut from = 0;
+    while let Some(idx) = text[from..].find(needle) {
+        let at = from + idx;
+        let before = &text[..at];
+        let nearest = KINDS
+            .iter()
+            .filter_map(|kind| before.rfind(kind).map(|pos| (pos, *kind)))
+            .max_by_key(|(pos, _)| *pos);
+        if nearest.is_some_and(|(_, kind)| kind != "ghost_button(") {
+            return true;
+        }
+        from = at + needle.len();
+    }
+    false
+}
+
 fn check_desktop_design_rules(desktop_root: &Path) -> Vec<String> {
     let mut errors = Vec::new();
     let mut files = Vec::new();
@@ -127,6 +154,12 @@ fn check_desktop_design_rules(desktop_root: &Path) -> Vec<String> {
             ));
         }
 
+        if !rel.ends_with("_tests.rs") && has_non_ghost_cancel(&text) {
+            errors.push(format!(
+                "{rel}: Cancel must be a ghost_button(); secondary is for actions that do something"
+            ));
+        }
+
         if rel.starts_with("crates/desktop/src/views/")
             && !rel.ends_with("_tests.rs")
             && !PRIMARY_BUTTON_MULTI_ALLOWLIST.contains(&rel.as_str())
@@ -159,7 +192,7 @@ fn rejects_bold_generic_labels_and_multiple_primary_buttons() {
     fs::create_dir_all(view.parent().unwrap()).unwrap();
     fs::write(
         &view,
-        "fn ui() {\n  div().font_weight(FontWeight::BOLD);\n  primary_button(\"a\").label(\"OK\");\n  primary_button(\"b\").label(\"Save\");\n}\n",
+        "fn ui() {\n  div().font_weight(FontWeight::BOLD);\n  primary_button(\"a\").label(\"OK\");\n  primary_button(\"b\").label(\"Save\");\n  secondary_button(\"c\").label(\"Cancel\");\n}\n",
     )
     .unwrap();
 
@@ -176,4 +209,20 @@ fn rejects_bold_generic_labels_and_multiple_primary_buttons() {
         errors.iter().any(|e| e.contains("primary_button()")),
         "{errors:?}"
     );
+    assert!(
+        errors
+            .iter()
+            .any(|e| e.contains("Cancel must be a ghost_button()")),
+        "{errors:?}"
+    );
+}
+
+#[test]
+fn ghost_cancel_passes() {
+    assert!(!has_non_ghost_cancel(
+        "ghost_button(\"x\").label(\"Cancel\"); primary_button(\"y\").label(\"Save\");"
+    ));
+    assert!(has_non_ghost_cancel(
+        "secondary_button(\"x\").label(\"Cancel\");"
+    ));
 }

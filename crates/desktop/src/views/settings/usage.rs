@@ -64,7 +64,7 @@ pub fn format_remaining_percent(remaining: f64) -> String {
 /// Determines the semantic color for a quota bar:
 /// - `Attention` (`attention_fill` amber) when `Using credits` is active and the window is weekly or exhausted.
 /// - `Danger` (`danger` red) when exhausted (or below 15% remaining) without credits.
-/// - `Normal` (`accent` blue) otherwise.
+/// - `Normal` (`accent` indigo) otherwise.
 pub fn quota_bar_tone(window: &QuotaWindow, using_credits: bool) -> QuotaTone {
     let remaining = window.remaining_percent().unwrap_or(0.0);
     if using_credits && (window.is_weekly() || remaining <= 0.0) {

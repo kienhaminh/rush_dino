@@ -49,7 +49,8 @@ pub fn enable(window: &mut Window, cx: &mut App) {
 }
 
 /// Re-reads Reduce transparency (on window activation) and switches between blurred and
-/// opaque. A window that never opted in is left alone.
+/// opaque, and follows Reduce Motion. A window that never opted in (screenshot windows, which
+/// set their own motion) is left alone.
 pub fn refresh(window: &mut Window, cx: &mut App) {
     let Some(current) = cx.try_global::<ChromeVibrancy>().copied() else {
         return;
@@ -57,6 +58,7 @@ pub fn refresh(window: &mut Window, cx: &mut App) {
     if !current.allowed {
         return;
     }
+    crate::theme::sync_reduce_motion(cx);
     let on = chrome_vibrancy(cfg!(target_os = "macos"), system_reduces_transparency());
     if on == current.on {
         return;

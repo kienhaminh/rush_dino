@@ -603,7 +603,7 @@ impl DevPanel {
                                         .h_full()
                                         .w(relative(frac))
                                         .rounded(RADIUS_PILL)
-                                        .bg(rush.series.indigo),
+                                        .bg(rush.series.slate),
                                 ),
                         )
                     })
@@ -718,7 +718,7 @@ impl Render for DevPanel {
                                     .h_full()
                                     .w(relative((p / 100.0).clamp(0.0, 1.0) as f32))
                                     .rounded(RADIUS_PILL)
-                                    .bg(rush.series.indigo),
+                                    .bg(rush.series.slate),
                             ),
                     )
                     .child(muted(format!("{p:.1}%"), &rush))

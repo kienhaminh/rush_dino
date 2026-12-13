@@ -53,7 +53,7 @@ use crate::state::AppState;
 use crate::theme::{
     ActiveRushTheme, RushTheme, TYPE_MICRO, TYPE_SECONDARY, action_icon, destructive_button,
     dialog_entrance, dialog_surface, field_area, field_control, ghost_button, grouped_list,
-    list_row, primary_button, secondary_button, toolbar_title,
+    list_row, primary_button, secondary_button, section_label, toolbar_title,
 };
 
 use self::model::{
@@ -639,11 +639,19 @@ impl RoutinesDialog {
                 cx.notify();
             }));
 
+        // The form takes the list's place on the dialog surface: fields never sit inside the
+        // list's `item` fill (a card inside the dialog card).
         v_flex()
             .w_full()
-            .px_4()
-            .py_3()
             .gap_3()
+            .child(section_label(
+                if editing {
+                    "Edit routine"
+                } else {
+                    "New routine"
+                },
+                rush,
+            ))
             .child(form_row(
                 "Name",
                 field_control(Input::new(&self.name_input)),
@@ -982,24 +990,16 @@ impl Render for RoutinesDialog {
                         rush.text_muted,
                     ));
                 }
-                let editing = match &self.form {
-                    Form::Edit(id) => Some(id.clone()),
-                    _ => None,
-                };
-                let mut rows: Vec<AnyElement> = Vec::with_capacity(list.len() + 1);
-                for (ix, routine) in list.iter().enumerate() {
-                    rows.push(if editing.as_deref() == Some(routine.id.as_str()) {
-                        self.render_form(&rush, cx)
-                    } else {
-                        self.render_routine(routine, ix, &rush, cx)
-                    });
-                }
-                rows.push(if matches!(self.form, Form::New) {
-                    self.render_form(&rush, cx)
+                if matches!(self.form, Form::Closed) {
+                    let mut rows: Vec<AnyElement> = Vec::with_capacity(list.len() + 1);
+                    for (ix, routine) in list.iter().enumerate() {
+                        rows.push(self.render_routine(routine, ix, &rush, cx));
+                    }
+                    rows.push(self.render_add_row(&rush, cx));
+                    grouped_list(rows, &rush).into_any_element()
                 } else {
-                    self.render_add_row(&rush, cx)
-                });
-                grouped_list(rows, &rush).into_any_element()
+                    self.render_form(&rush, cx)
+                }
             }
         };
         body.child(list)

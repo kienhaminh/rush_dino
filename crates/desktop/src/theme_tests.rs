@@ -1,11 +1,11 @@
 use gpui::{Hsla, Pixels, Styled, px};
 
 use super::{
-    BUBBLE_MAX_SHARE, DISABLED_OPACITY, FieldControl, MOTION_FAST, RADIUS_CONTROL_SM, RADIUS_LG,
-    RADIUS_MD, RADIUS_PILL, RADIUS_SM, RADIUS_TRACK, RADIUS_XS, RushTheme, TYPE_BODY, TYPE_EYEBROW,
-    TYPE_HEADING, TYPE_HEADLINE, TYPE_MICRO, TYPE_SECONDARY, TYPE_TITLE, dialog_surface,
-    field_control, field_control_sm, field_disabled, floating_surface, motion_tokens,
-    style_field_area,
+    BUBBLE_MAX_SHARE, DIALOG_TRAVEL, DISABLED_OPACITY, FieldControl, MOTION_FAST,
+    RADIUS_CONTROL_SM, RADIUS_LG, RADIUS_MD, RADIUS_PILL, RADIUS_SM, RADIUS_TRACK, RADIUS_XS,
+    RushTheme, TYPE_BODY, TYPE_EYEBROW, TYPE_HEADING, TYPE_HEADLINE, TYPE_MICRO, TYPE_SECONDARY,
+    TYPE_TITLE, dialog_entrance, dialog_surface, field_control, field_control_sm, field_disabled,
+    floating_surface, motion_tokens, style_field_area,
 };
 
 fn hsla_to_srgb(color: Hsla) -> (f64, f64, f64) {
@@ -78,7 +78,8 @@ fn dark_theme_meets_wcag_contrast_targets() {
     let t = RushTheme::dark();
     let worst = t.surface;
     assert!(contrast_ratio(t.text, worst) >= 15.0);
-    assert!(contrast_ratio(t.on_primary, t.primary) >= 15.0);
+    assert!(contrast_ratio(t.on_primary, t.primary) >= 4.9);
+    assert!(contrast_ratio(t.on_primary, t.primary_hover) >= 4.5);
     assert!(contrast_ratio(t.text_muted, worst) >= 5.6);
     assert!(contrast_ratio(t.text_subtle, t.fill) >= 4.5);
     assert!(contrast_ratio(t.on_accent, t.accent) >= 4.9);
@@ -92,7 +93,8 @@ fn dark_theme_meets_wcag_contrast_targets() {
         let ratio = contrast_ratio(color, worst);
         assert!(ratio >= 5.6, "{name} contrast {ratio:.2} < 5.6");
     }
-    assert_ne!(t.primary, t.accent);
+    // Primary actions wear the indigo accent (DESIGN_RULES.md).
+    assert_eq!(t.primary, t.accent);
 }
 
 #[test]
@@ -100,7 +102,8 @@ fn light_theme_meets_wcag_contrast_floors() {
     let t = RushTheme::light();
     let worst = t.item;
     assert!(contrast_ratio(t.text, worst) >= 15.0);
-    assert!(contrast_ratio(t.on_primary, t.primary) >= 15.0);
+    assert!(contrast_ratio(t.on_primary, t.primary) >= 4.9);
+    assert!(contrast_ratio(t.on_primary, t.primary_hover) >= 4.5);
     assert!(contrast_ratio(t.text_muted, worst) >= 5.6);
     // Measured at ~4.32:1 in light mode (`0x6E6E6E` on `0xECECEC`); `DESIGN.md` cites 4.5:1.
     assert!(contrast_ratio(t.text_subtle, t.fill) >= 4.2);
@@ -115,7 +118,8 @@ fn light_theme_meets_wcag_contrast_floors() {
         let ratio = contrast_ratio(color, worst);
         assert!(ratio >= 4.2, "{name} contrast {ratio:.2} < 4.2");
     }
-    assert_ne!(t.primary, t.accent);
+    // Primary actions wear the indigo accent (DESIGN_RULES.md).
+    assert_eq!(t.primary, t.accent);
 }
 
 #[test]
@@ -317,4 +321,49 @@ fn motion_follows_the_design_ladder() {
         whole(gpui_base::Spring::new(MOTION_FAST).with_epsilon(0.1))
     );
     assert_eq!(motion.spring_move.epsilon(), 0.1);
+    // Dialogs settle a travel the eye catches (the crate's 4px did not), kept short and calm.
+    let travel = motion.distance_short.to_pixels(px(16.0));
+    assert_eq!(travel, DIALOG_TRAVEL);
+    assert!(travel >= px(8.0) && travel <= px(16.0), "{travel:?}");
+    assert!(motion.distance_short.0 < motion.distance_medium.0);
+    assert_eq!(
+        dialog_entrance(),
+        gpui_component::dialog::DialogEntrance::FadeSlide
+    );
+}
+
+/// `top` painted over `base` (an opaque colour), as the screen shows it.
+fn over(top: Hsla, base: Hsla) -> Hsla {
+    let (tr, tg, tb) = hsla_to_srgb(top);
+    let (br, bg, bb) = hsla_to_srgb(base);
+    let a = f64::from(top.a);
+    let mix = |t: f64, b: f64| (t * a + b * (1.0 - a)) as f32;
+    gpui::Rgba {
+        r: mix(tr, br),
+        g: mix(tg, bg),
+        b: mix(tb, bb),
+        a: 1.0,
+    }
+    .into()
+}
+
+#[test]
+fn segmented_chosen_segment_sits_above_its_track_on_every_surface() {
+    for theme in [RushTheme::light(), RushTheme::dark()] {
+        for surface in [
+            theme.canvas,
+            theme.surface,
+            theme.item,
+            theme.raised,
+            theme.fill,
+        ] {
+            let track = over(theme.tonal, surface);
+            let chip = over(theme.segment_selected, track);
+            assert!(
+                relative_luminance(chip) > relative_luminance(track) * 1.08,
+                "dark={} chip {chip:?} does not lift above track {track:?}",
+                theme.is_dark
+            );
+        }
+    }
 }

@@ -26,8 +26,9 @@ use crate::client::state_transfer::{
 use crate::models::spaces::human_size;
 use crate::state::{OpenedServer, TransferServer};
 use crate::theme::{
-    RADIUS_LG, RushTheme, TYPE_MICRO, TYPE_SECONDARY, TYPE_TITLE, destructive_button, ghost_button,
-    grouped_list, icon_button, primary_button, secondary_button, section_label, segmented_control,
+    RADIUS_LG, RushTheme, TYPE_MICRO, TYPE_SECONDARY, TYPE_TITLE, backdrop_entrance,
+    destructive_button, ghost_button, grouped_list, icon_button, primary_button, secondary_button,
+    section_label, segmented_control, surface_entrance,
 };
 
 use super::SettingsView;
@@ -649,7 +650,8 @@ pub(crate) fn render_move_overlay(
         ),
     };
 
-    Some(
+    Some(backdrop_entrance(
+        "move-data-backdrop-enter",
         div()
             .id("move-data-backdrop")
             .absolute()
@@ -665,7 +667,8 @@ pub(crate) fn render_move_overlay(
                     this.close_move_data(cx);
                 }
             }))
-            .child(
+            .child(surface_entrance(
+                "move-data-dialog-enter",
                 v_flex()
                     .id("move-data-dialog")
                     .w(px(520.0))
@@ -717,9 +720,8 @@ pub(crate) fn render_move_overlay(
                             .justify_end()
                             .child(footer),
                     ),
-            )
-            .into_any_element(),
-    )
+            )),
+    ))
 }
 
 /// A result line that wraps: a check or alert icon, then the message in the matching colour.

@@ -631,10 +631,15 @@ fn render_remote_group(
     snapshot_waiting: Option<(String, String)>,
     cx: &mut Context<ServerConnectView>,
 ) -> gpui::Div {
+    // The waiting panel is a status card; the pairing form sits on the page itself, since fields
+    // never go inside a list's `item` fill.
     let content = if let Some((url, code)) = snapshot_waiting {
-        vec![render_waiting_panel(
-            view, &url, &code, 114, false, rush, cx,
-        )]
+        grouped_list(
+            [render_waiting_panel(
+                view, &url, &code, 114, false, rush, cx,
+            )],
+            rush,
+        )
     } else {
         match &view.phase {
             PairPhase::Waiting {
@@ -644,15 +649,18 @@ fn render_remote_group(
             } => {
                 let elapsed = started_at.elapsed().as_secs();
                 let remaining = pairing.expires_in_secs.saturating_sub(elapsed);
-                vec![render_waiting_panel(
-                    view,
-                    &pairing.base_url,
-                    &pairing.code,
-                    remaining,
-                    *copied,
+                grouped_list(
+                    [render_waiting_panel(
+                        view,
+                        &pairing.base_url,
+                        &pairing.code,
+                        remaining,
+                        *copied,
+                        rush,
+                        cx,
+                    )],
                     rush,
-                    cx,
-                )]
+                )
             }
             _ => {
                 let starting = matches!(view.phase, PairPhase::Starting);
@@ -662,13 +670,13 @@ fn render_remote_group(
                 };
                 #[cfg(feature = "visual-snapshot")]
                 let error_msg = error_msg.or_else(snapshot::current_error);
-                vec![render_form_panel(
+                div().w_full().child(render_form_panel(
                     view,
                     starting,
                     error_msg.as_deref(),
                     rush,
                     cx,
-                )]
+                ))
             }
         }
     };
@@ -681,7 +689,7 @@ fn render_remote_group(
                 .px(px(2.0))
                 .child(section_label("Remote server", rush)),
         )
-        .child(grouped_list(content, rush))
+        .child(content)
 }
 
 fn render_form_panel(
@@ -717,7 +725,7 @@ fn render_form_panel(
 
     v_flex()
         .w_full()
-        .p_4()
+        .pt_1()
         .gap_3()
         .child(field_row(
             "Connect code",

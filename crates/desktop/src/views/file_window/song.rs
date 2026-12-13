@@ -149,9 +149,9 @@ fn midi(pitch: &str) -> Option<i32> {
 fn track_color(part: &str, rush: &RushTheme) -> Hsla {
     let s = &rush.series;
     match part {
-        "melody" => s.indigo,
-        "chords" => s.purple,
-        "bass" => s.sky,
+        "melody" => s.slate,
+        "chords" => s.magenta,
+        "bass" => s.indigo,
         "drums" => s.amber,
         "vocal" | "vocals" => s.green,
         _ => s.grey,
