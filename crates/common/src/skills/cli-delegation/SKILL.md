@@ -1,6 +1,6 @@
 ---
 name: cli-delegation
-description: Request a read-only Codex review on the operator's desktop.
+description: Request a read-only review from the Codex coding agent on the operator's desktop.
 metadata:
   category: coding
   tags: cli, delegation, codex, capabilities
