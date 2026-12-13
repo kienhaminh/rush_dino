@@ -89,11 +89,9 @@ pub fn sidebar_toggle(id: &'static str, visible: bool) -> gpui_component::button
     } else {
         "Show sidebar"
     };
-    super::page_sidebar::header_icon_button(id, KitIcon::PanelLeft, tooltip).on_click(
-        |_, window, cx| {
-            window.dispatch_action(Box::new(ToggleSidebar), cx);
-        },
-    )
+    super::header_icon_button(id, KitIcon::PanelLeft, tooltip).on_click(|_, window, cx| {
+        window.dispatch_action(Box::new(ToggleSidebar), cx);
+    })
 }
 
 /// The work area's `canvas` with the notch cut out of its top left: rounded where the work

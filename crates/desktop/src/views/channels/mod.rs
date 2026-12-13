@@ -1,4 +1,4 @@
-//! Channels page (rail **Channels**): review the outside chats the bots meet on Telegram
+//! Channels page (sidebar **Channels**): review the outside chats the bots meet on Telegram
 //! without reading their transcripts (docs/features/channels.md#review). The list sits on the
 //! `chrome` frame, pending chats stacked above the rest; the chosen chat shows its context,
 //! what it started, the latest lesson the bots learned there and the operator's rules for the

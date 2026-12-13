@@ -31,29 +31,14 @@ use crate::models::spaces::{
     FileFilter, FolderSpace, Load, NewFileKind, SpacePresence, SpaceResult, TreeError,
     presence_line, valid_entry_name,
 };
-use crate::shell::{WINDOW_HEADER_HEIGHT, row_start, window_drag};
+use crate::shell::{WINDOW_HEADER_HEIGHT, header_icon_button, row_start, window_drag};
 use crate::state::{AppState, NavSection};
 use crate::theme::{
-    ActiveRushTheme as _, RADIUS_LG, RADIUS_PILL, RADIUS_SM, RushTheme, TYPE_BODY, TYPE_MICRO,
-    TYPE_SECONDARY, action_icon, field_control, primary_button, secondary_button,
+    ActiveRushTheme as _, RADIUS_LG, RADIUS_PILL, RushTheme, TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY,
+    action_icon, field_control, primary_button, secondary_button,
 };
 use crate::views::chat::avatar::render_bot_avatar;
 use crate::views::composer::kind_icon;
-
-/// A 28px header icon button, like the page header rows' actions.
-fn header_icon_button(
-    id: impl Into<gpui::ElementId>,
-    icon: KitIcon,
-    tooltip: impl Into<SharedString>,
-) -> gpui_component::button::Button {
-    crate::theme::icon_button(id)
-        .w(crate::shell::sidebar_state::NOTCH_BUTTON)
-        .h(crate::shell::sidebar_state::NOTCH_BUTTON)
-        .p_0()
-        .rounded(RADIUS_SM)
-        .tooltip(tooltip)
-        .child(Icon::new(icon).size(px(16.0)))
-}
 
 const MY_SPACE: &str = "My Space";
 const SEARCH_PAGE_SIZE: usize = 20;

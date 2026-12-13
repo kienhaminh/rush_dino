@@ -870,7 +870,7 @@ pub(super) struct SpaceLayout {
 }
 
 impl SpaceLayout {
-    /// `work` is the page's width beside the rail and sidebar.
+    /// `work` is the page's width beside the app sidebar.
     pub(super) fn for_width(work: f32, padding: f32) -> Self {
         let docked = work >= super::panel::PANEL_DOCK_MIN;
         let files = work

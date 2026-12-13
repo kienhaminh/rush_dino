@@ -559,7 +559,7 @@ impl Render for ServerConnectView {
                     app_for_esc.update(cx, |s, cx| s.close_server_connect(cx));
                 }
             }))
-            // The page's blank top drags the window (the first-run screen has no rail); it
+            // The page's blank top drags the window (the first-run screen has no sidebar); it
             // scrolls away with the page.
             .child(crate::shell::window_drag(div().id("server-connect-top")).w_full().h(padding))
             .child(

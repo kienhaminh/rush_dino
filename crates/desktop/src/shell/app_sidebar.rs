@@ -14,8 +14,8 @@ use gpui::{
 use gpui_component::{Icon, h_flex, v_flex};
 use gpui_kit_assets::IconName as KitIcon;
 
+use super::header_icon_button;
 use super::notch::sidebar_toggle;
-use super::page_sidebar::header_icon_button;
 use super::sidebar_state::APP_SIDEBAR_WIDTH;
 use super::{RootShell, WINDOW_HEADER_HEIGHT, lights_padding, quota, updates, window_drag};
 use crate::app_menu::NewConversation;

@@ -48,9 +48,7 @@ pub const RADIUS_SM: Pixels = px(6.0);
 pub const RADIUS_TRACK: Pixels = px(7.0);
 pub const RADIUS_MD: Pixels = px(10.0);
 pub const RADIUS_LG: Pixels = px(14.0);
-/// Standard page sidebar width and minimum width of the Home bot list.
-pub const PAGE_SIDEBAR_WIDTH: f32 = 288.0;
-/// Left corners of the `canvas` work area where it meets `chrome` (rail or page sidebar).
+/// Left corners of the `canvas` work area where it meets `chrome` (the app sidebar).
 pub const RADIUS_WORK: Pixels = px(12.0);
 pub const RADIUS_PILL: Pixels = px(999.0);
 
@@ -501,7 +499,7 @@ impl RushTheme {
         }
     }
 
-    /// Fill of the window frame (header row, rail, page sidebars): `chrome`, or its tint when
+    /// Fill of the window frame (header row, app sidebar): `chrome`, or its tint when
     /// macOS vibrancy is on. Only the shell root paints it, once.
     pub fn chrome_frame(&self) -> Hsla {
         if self.chrome_vibrant {

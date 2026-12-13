@@ -1,6 +1,5 @@
 pub mod app_sidebar;
 pub mod notch;
-pub mod page_sidebar;
 pub mod quota;
 pub mod root;
 pub mod sidebar_state;
@@ -276,6 +275,23 @@ mod native_window {
     pub fn move_to(_: ScreenPoint, window: &mut gpui::Window) {
         window.start_window_move();
     }
+}
+
+/// A 28px header icon button: the app sidebar header's, the notch's and the page header rows'
+/// actions.
+pub fn header_icon_button(
+    id: impl Into<gpui::ElementId>,
+    icon: gpui_kit_assets::IconName,
+    tooltip: impl Into<gpui::SharedString>,
+) -> gpui_component::button::Button {
+    use gpui::{ParentElement as _, Styled as _};
+    crate::theme::icon_button(id)
+        .w(sidebar_state::NOTCH_BUTTON)
+        .h(sidebar_state::NOTCH_BUTTON)
+        .p_0()
+        .rounded(crate::theme::RADIUS_SM)
+        .tooltip(tooltip)
+        .child(gpui_component::Icon::new(icon).size(gpui::px(16.0)))
 }
 
 #[cfg(test)]
