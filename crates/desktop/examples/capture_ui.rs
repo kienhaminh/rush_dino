@@ -74,9 +74,9 @@ fn side_width(w: f32) -> f32 {
 }
 
 /// How far a point right of the old 48 px icon rail moved with the app sidebar.
-/// Where a page's work area starts: after the app sidebar and a 288 px page sidebar.
+/// Where Settings' work area starts: right after the app sidebar (it has no sidebar of its own).
 fn page_x0(w: f32) -> f32 {
-    side_width(w) + 288.0
+    side_width(w)
 }
 
 /// Centre of Brain's tab `index` (Memory, Skills, Learning) in the header row: after the app
@@ -196,6 +196,14 @@ fn scenes() -> Vec<Scene> {
                 },
                 false,
             )
+        },
+        // Footer quota rings in each tone: fine, pace, low, exhausted. Windows are placed
+        // relative to the wall clock so each ring's tone is stable whenever it is rendered.
+        scene("quota_footer_states", setup_quota_states, false),
+        Scene {
+            // The second ring (running out before the reset): card with the run-out line.
+            final_hover: Some(|_, h| (56.0, h - 22.0)),
+            ..scene("quota_footer_pace_card", setup_quota_states, false)
         },
         scene("home_empty", setup_home_empty, false),
         scene("home_tools", setup_home_tools, false),
@@ -1077,12 +1085,12 @@ fn scenes() -> Vec<Scene> {
         steps_scene(
             "settings_usage_tabs_keyboard",
             setup_metrics_bottlenecks,
-            Some(|w, _| (493.0 + shift(w) / 2.0, 92.0)),
+            Some(|w, _| (349.0 + shift(w) / 2.0, 122.0)),
             &[],
             Some("right enter"),
         ),
         Scene {
-            final_hover: Some(|w, _| (1095.0 + shift(w) / 2.0, 177.0)),
+            final_hover: Some(|w, _| (951.0 + shift(w) / 2.0, 207.0)),
             ..scene(
                 "settings_usage_bottlenecks_trace_tooltip",
                 setup_metrics_bottlenecks,
@@ -1092,7 +1100,7 @@ fn scenes() -> Vec<Scene> {
         click_scene(
             "settings_usage_bottlenecks_trace",
             setup_metrics_bottlenecks,
-            |w, _| (1095.0 + shift(w) / 2.0, 177.0),
+            |w, _| (951.0 + shift(w) / 2.0, 207.0),
         ),
         scene(
             "settings_usage_bottlenecks_empty",
@@ -1662,6 +1670,57 @@ fn settle(cx: &mut VisualTestAppContext) {
 // ---------------------------------------------------------------------------------------------
 
 fn setup_home(_: &mut AppState) {}
+
+/// A subscription whose 5-hour and weekly windows have `used` percent used and `elapsed`
+/// percent of their time passed now (resets_at placed from the wall clock).
+fn quota_sub(
+    id: &str,
+    name: &str,
+    provider: &str,
+    five_hour: (f64, f64),
+    weekly: (f64, f64),
+) -> SubscriptionMetrics {
+    let window = |id: &str, label: &str, mins: i64, (used, elapsed): (f64, f64)| QuotaWindow {
+        id: id.to_owned(),
+        label: label.to_owned(),
+        used_percent: used,
+        window_duration_mins: Some(mins),
+        resets_at: Some(
+            (chrono::Utc::now()
+                + chrono::Duration::seconds((mins as f64 * 60.0 * (1.0 - elapsed / 100.0)) as i64))
+            .to_rfc3339(),
+        ),
+    };
+    SubscriptionMetrics {
+        profile_id: id.to_owned(),
+        profile_name: name.to_owned(),
+        provider: provider.to_owned(),
+        plan_type: None,
+        status: "available".to_owned(),
+        observed_at: None,
+        error: None,
+        windows: vec![
+            window("anthropic.five_hour", "Current session", 300, five_hour),
+            window("anthropic.seven_day", "Weekly", 10080, weekly),
+        ],
+        credits: None,
+    }
+}
+
+fn setup_quota_states(state: &mut AppState) {
+    state.subscriptions = vec![
+        quota_sub("q-fine", "Claude", "anthropic", (20.0, 50.0), (30.0, 40.0)),
+        quota_sub("q-pace", "Codex", "openai", (45.0, 40.0), (28.0, 60.0)),
+        quota_sub(
+            "q-low",
+            "Claude low",
+            "anthropic",
+            (92.0, 60.0),
+            (50.0, 50.0),
+        ),
+        quota_sub("q-out", "Codex out", "openai", (100.0, 60.0), (60.0, 50.0)),
+    ];
+}
 
 fn setup_team_room(state: &mut AppState) {
     state.messages = Arc::new(vec![
@@ -3372,9 +3431,9 @@ fn setup_settings_server_cant_connect(state: &mut AppState) {
 
 // The server row's ⋯ and the Version row's: 24 px buttons 16 px inside the right edge of the
 // 640 px page column.
-const SERVER_ROW_MORE: ClickAt = |w, _| (page_x0(w) + (w - page_x0(w) + 640.0) / 2.0 - 28.0, 106.0);
+const SERVER_ROW_MORE: ClickAt = |w, _| (page_x0(w) + (w - page_x0(w) + 640.0) / 2.0 - 28.0, 136.0);
 const SERVER_VERSION_MORE: ClickAt =
-    |w, _| (page_x0(w) + (w - page_x0(w) + 640.0) / 2.0 - 28.0, 163.0);
+    |w, _| (page_x0(w) + (w - page_x0(w) + 640.0) / 2.0 - 28.0, 193.0);
 /// Settings › Providers with Claude's row opened to its session and weekly windows.
 fn setup_settings_providers_expanded(state: &mut AppState) {
     setup_settings_providers(state);
@@ -3782,7 +3841,7 @@ fn setup_settings_connectors_error(state: &mut AppState) {
 const CONNECTORS_GMAIL_MORE: ClickAt = |w, _| {
     (
         page_x0(w) + (w - page_x0(w) + 688.0) / 2.0 - 24.0 - 640.0 + 291.0,
-        151.0,
+        181.0,
     )
 };
 
@@ -3790,7 +3849,7 @@ const CONNECTORS_GMAIL_MORE: ClickAt = |w, _| {
 const METRICS_RANGE_7D: ClickAt = |w, _| {
     (
         page_x0(w) + (w - page_x0(w) + 688.0) / 2.0 - 24.0 - 169.0,
-        37.0,
+        67.0,
     )
 };
 
