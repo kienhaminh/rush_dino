@@ -19,7 +19,8 @@ pub(crate) fn profile_supports_oauth_connect(profile: &ProviderProfile) -> bool 
         && rushdino_auth::supports_sign_in(&profile.provider_kind)
 }
 
-/// Reuse the selected subscription when possible. Serialize first-time creation across desktops.
+/// Reuse the selected subscription when possible, never a leftover one. Serialize first-time
+/// creation across desktops.
 pub(crate) async fn ensure_profile(state: &AppState, provider_kind: Provider) -> Result<String> {
     let name = match provider_kind {
         Provider::OpenAI => "ChatGPT",
@@ -28,6 +29,7 @@ pub(crate) async fn ensure_profile(state: &AppState, provider_kind: Provider) ->
     };
     let guard = state.config_store().lock_write().await?;
     let mut config = guard.load_config()?;
+    let leftovers = super::leftover_sign_ins(&config.profiles, &guard.load_credentials()?);
     let selected = config
         .chat_model_choice
         .as_ref()
@@ -39,6 +41,7 @@ pub(crate) async fn ensure_profile(state: &AppState, provider_kind: Provider) ->
             p.provider_kind == provider_kind
                 && profile_supports_oauth_connect(p)
                 && p.require_usable().is_ok()
+                && !leftovers.contains(&p.id)
         })
         .min_by_key(|p| Some(p.id.as_str()) != selected);
     if let Some(profile) = existing {

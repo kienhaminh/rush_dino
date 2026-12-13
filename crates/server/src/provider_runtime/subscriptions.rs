@@ -6,7 +6,7 @@ use std::{
 use chrono::{DateTime, Utc};
 use futures::{stream, StreamExt};
 use rushdino_common::{
-    config::{AuthMethod, CredentialsConfig, Provider, ProviderProfile, RemoteMode},
+    config::{AuthMethod, Provider, ProviderProfile, RemoteMode},
     digest::sha256_null_delimited,
     AppError, Result,
 };
@@ -22,6 +22,7 @@ use crate::{
         check_ready_for_quota, fetch_antigravity_quota, fetch_claude_quota, fetch_codex_quota,
     },
     local_cli::LocalCliProbe,
+    provider_profiles::{leftover_sign_ins, saved_access_token},
     provider_runtime::provider_config_from_profile_with_cache,
     runtime_state::RuntimeState,
     state::AppState,
@@ -84,18 +85,6 @@ fn entry_for_profile(profile: &ProviderProfile) -> SubscriptionMetrics {
         windows: Vec::new(),
         credits: None,
     }
-}
-
-fn non_empty_access_token<'a>(
-    credentials: &'a CredentialsConfig,
-    profile_id: &str,
-) -> Option<&'a str> {
-    credentials
-        .profiles
-        .get(profile_id)
-        .and_then(|secrets| secrets.access_token.as_deref())
-        .map(str::trim)
-        .filter(|token| !token.is_empty())
 }
 
 struct CachedQuotaRow {
@@ -254,13 +243,14 @@ pub(crate) async fn read_cached(runtime: &RuntimeState) -> Result<Vec<Subscripti
     };
 
     let now = Utc::now();
+    let leftovers = leftover_sign_ins(&config.profiles, &credentials);
     let mut output = Vec::new();
     for profile in &config.profiles {
-        if profile.auth_method != AuthMethod::OAuth {
+        if profile.auth_method != AuthMethod::OAuth || leftovers.contains(&profile.id) {
             continue;
         }
         let mut entry = entry_for_profile(profile);
-        let Some(token) = non_empty_access_token(&credentials, &profile.id) else {
+        let Some(token) = saved_access_token(&credentials, &profile.id) else {
             output.push(entry);
             continue;
         };
@@ -301,6 +291,7 @@ pub(crate) async fn collect_for_runtime(
     let credentials_path = runtime.credentials_path();
     let credentials = runtime.config_store().load_credentials_cached()?;
     let pool = runtime.pool();
+    let leftovers = leftover_sign_ins(&config.profiles, &credentials);
     let mut pending = Vec::new();
     let mut output = Vec::new();
     for profile in &config.profiles {
@@ -308,12 +299,14 @@ pub(crate) async fn collect_for_runtime(
             continue;
         }
         let entry = entry_for_profile(profile);
-        let Some(token) = non_empty_access_token(&credentials, &profile.id) else {
+        let Some(token) = saved_access_token(&credentials, &profile.id) else {
             sqlx::query("DELETE FROM subscription_quota_cache WHERE profile_id = ?")
                 .bind(&profile.id)
                 .execute(pool.as_ref())
                 .await?;
-            output.push(entry);
+            if !leftovers.contains(&profile.id) {
+                output.push(entry);
+            }
             continue;
         };
         let stored_fingerprint = stored_token_fingerprint(&entry.provider, token, profile);

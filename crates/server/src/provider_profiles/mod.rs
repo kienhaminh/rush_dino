@@ -3,7 +3,7 @@
 pub(crate) mod openrouter_oauth;
 pub(crate) mod subscription_oauth;
 
-use std::sync::Arc;
+use std::{collections::HashSet, sync::Arc};
 
 use axum::http::header::HeaderName;
 use rushdino_common::{
@@ -167,8 +167,48 @@ pub struct UpdateProfileRequest {
     pub api_key: Option<String>,
 }
 
+/// The saved profiles, without [`leftover_sign_ins`].
 pub(crate) fn list_profiles(state: &AppState) -> Result<Vec<ProviderProfile>> {
-    Ok(state.config_store().load_config()?.profiles)
+    let mut profiles = state.config_store().load_config()?.profiles;
+    let credentials = state.config_store().load_credentials_cached()?;
+    let leftovers = leftover_sign_ins(&profiles, &credentials);
+    profiles.retain(|p| !leftovers.contains(&p.id));
+    Ok(profiles)
+}
+
+/// The access token a sign-in profile holds, if it was ever signed in.
+pub(crate) fn saved_access_token<'a>(
+    credentials: &'a CredentialsConfig,
+    profile_id: &str,
+) -> Option<&'a str> {
+    credentials
+        .profiles
+        .get(profile_id)
+        .and_then(|secrets| secrets.access_token.as_deref())
+        .map(str::trim)
+        .filter(|token| !token.is_empty())
+}
+
+/// Sign-in profiles never signed in while another profile of the same provider is: a leftover,
+/// such as one carried over from another machine, and not a second account. Lists leave them
+/// out, and a new sign-in never lands on one.
+pub(crate) fn leftover_sign_ins(
+    profiles: &[ProviderProfile],
+    credentials: &CredentialsConfig,
+) -> HashSet<String> {
+    let signed_in = |p: &ProviderProfile| {
+        p.auth_method == AuthMethod::OAuth && saved_access_token(credentials, &p.id).is_some()
+    };
+    profiles
+        .iter()
+        .filter(|p| p.auth_method == AuthMethod::OAuth && !signed_in(p))
+        .filter(|p| {
+            profiles
+                .iter()
+                .any(|other| other.provider_kind == p.provider_kind && signed_in(other))
+        })
+        .map(|p| p.id.clone())
+        .collect()
 }
 
 pub(crate) async fn create_profile(
