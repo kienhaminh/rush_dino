@@ -405,7 +405,10 @@ pub fn render_failed_run_notice(error: Option<&str>, rush: RushTheme) -> AnyElem
             ),
         )
         .child(
+            // Takes the rest of the row so a long reason wraps instead of running off the column.
             v_flex()
+                .flex_1()
+                .min_w_0()
                 .gap_0p5()
                 .child(
                     div()
