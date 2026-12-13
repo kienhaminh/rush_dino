@@ -185,6 +185,12 @@ fn scenes() -> Vec<Scene> {
     vec![
         // Home (chat): bot list, transcript, inspector, composer.
         scene("home", setup_home, true),
+        // Keep all 16 peers visible even on displays that cap offscreen window height.
+        scene("avatar_roster", setup_avatar_roster::<0>, false),
+        scene("avatar_roster_more", setup_avatar_roster::<8>, false),
+        click_scene("avatar_picker", setup_avatar_roster::<0>, |w, _| {
+            (w - 200.0, 155.0)
+        }),
         Scene {
             // The first quota ring in the sidebar footer (scene name kept from the rail).
             final_hover: Some(|_, h| (24.0, h - 22.0)),
@@ -1691,6 +1697,30 @@ fn settle(cx: &mut VisualTestAppContext) {
 // ---------------------------------------------------------------------------------------------
 
 fn setup_home(_: &mut AppState) {}
+
+// Cover every persisted shape and palette color in the actual home roster. Dino retains
+// its default avatar; idle peers show their stored expressions rather than presence faces.
+fn setup_avatar_roster<const OFFSET: usize>(state: &mut AppState) {
+    use rushdino_dino::{Expression, Species};
+
+    state.agents.truncate(1);
+    let expressions = Expression::ALL
+        .into_iter()
+        .filter(|e| *e != Expression::Happy);
+    for ((shape, color), expression) in Species::ALL
+        .into_iter()
+        .zip(theme::BOT_AVATAR_COLORS)
+        .zip(expressions)
+        .skip(OFFSET)
+        .take(8)
+    {
+        let mut agent = fixture_agent(shape.as_str(), shape.name(), "", None, None);
+        agent.avatar = Some(json!({
+            "shape": shape.as_str(), "color": color.id, "expression": expression.as_str()
+        }));
+        state.agents.push(agent);
+    }
+}
 
 /// A subscription whose 5-hour and weekly windows have `used` percent used and `elapsed`
 /// percent of their time passed now (resets_at placed from the wall clock).
