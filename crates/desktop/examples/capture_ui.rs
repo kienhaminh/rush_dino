@@ -985,6 +985,11 @@ fn scenes() -> Vec<Scene> {
             false,
         ),
         scene("settings_usage", setup_metrics, true),
+        scene("settings_usage_dreaming", setup_usage_dreaming, true),
+        scene("settings_usage_tasks", setup_usage_tasks, true),
+        click_scene("settings_usage_tasks_trace", setup_usage_tasks, |_, _| {
+            (1064.0, 284.0)
+        }),
         scene("settings_usage_sparse", setup_metrics_sparse, false),
         scene("settings_usage_empty", setup_metrics_empty, false),
         scene("settings_usage_error", setup_metrics_error, false),
@@ -1059,7 +1064,7 @@ fn scenes() -> Vec<Scene> {
         scene(
             "settings_usage_devmode_off",
             setup_metrics_devmode_off,
-            false,
+            true,
         ),
     ]
 }
@@ -3770,6 +3775,12 @@ fn metrics_fixture() -> serde_json::Value {
             "toolCalls": 2140, "toolErrors": 61, "logErrors": 2
         },
         "timeline": timeline,
+        "bots": [
+            { "agentId": "builder", "totalTokens": 1_800_000, "turns": 30, "costUsd": 19.02 },
+            { "agentId": "main", "totalTokens": 3_200_000, "turns": 50, "costUsd": 18.70 },
+            { "agentId": "architect", "totalTokens": 880_000, "turns": 16, "costUsd": 9.50 },
+            { "agentId": "linh-nguyen", "totalTokens": 342_000, "turns": 12, "costUsd": 2.20 }
+        ],
         "models": [
             { "provider": "codex", "model": "gpt-6.2-sol", "totalTokens": 3_900_000 },
             { "provider": "claude", "model": "claude-opus-5-5", "totalTokens": 1_800_000 },
@@ -3987,6 +3998,66 @@ fn setup_metrics_bottlenecks_error(state: &mut AppState) {
         state,
         "Bottlenecks",
         json!({ "tabError": "Server returned HTTP 500" }),
+    );
+}
+
+fn setup_usage_dreaming(state: &mut AppState) {
+    state.developer_mode = false;
+    setup_metrics_with(
+        state,
+        json!({
+            "overview": metrics_fixture(), "showDream": true, "expandedProposal":"proposal-applied",
+            "proposalDetail": {
+              "proposal":{"id":"proposal-applied","kind":"skill","subject":"File reading","status":"applied","createdAt":"2026-11-30T18:05:00Z","reason":"Checks passed","costUsd":0.041,"tokens":12500,"observedTasks":10,"savingsUsd":0.14},
+              "before":"Read the file before editing.","after":"Reuse a recent read if the file is unchanged.","diff":null,"evidenceIds":["e1","e2"],"redacted":false,
+              "events":[{"status":"tested","reason":"Both checks passed","createdAt":"2026-11-30T18:04:00Z","dreamId":"cycle","data":{"cases":[{"id":"case-1","baseline":{"status":"fail","reason":"Repeated the read"},"candidate":{"status":"pass","reason":"Reused the read"}}]}},
+                {"status":"applied","reason":"Checks passed","createdAt":"2026-11-30T18:05:00Z","dreamId":"cycle","data":{}}]
+            },
+            "dreaming":{
+              "summary":{"cycles":2,"tokens":43920,"costUsd":0.118,"improved":1,"measuring":0,"reopened":0},
+              "learning":{"confirmed":1,"estimatedSavingsUsd":0.14,"netSavingsUsd":0.022,"calibration":"Limited evidence"},
+              "proposals":[{"id":"proposal-applied","kind":"skill","subject":"File reading","status":"applied","createdAt":"2026-11-30T18:05:00Z","reason":"Checks passed","costUsd":0.041,"tokens":12500,"observedTasks":10,"savingsUsd":0.14},
+                {"id":"proposal-rejected","kind":"skill","subject":"Search shortcuts","status":"rejected","createdAt":"2026-11-29T18:05:00Z","reason":"A safety check failed","costUsd":0.02,"tokens":4500,"observedTasks":0,"savingsUsd":null}],
+              "issues":[{"id":"review","agentId":"main","detector":"repeated_read","priority":1,"status":"improved",
+                "tasks":8,"occurrences":23,"finding":"The same file was read several times before an edit.",
+                "action":"Check the previous read before opening an unchanged file again.",
+                "traceIds":["task-1","task-2"],"checks":["inspect_trace","compare_outcomes"],"costUsd":0.041,
+                "before":{"tasks":10,"tokens":12500,"costUsd":0.042,"correctionRate":null,"signalRate":0.6,"durationMs":39700},
+                "after":{"tasks":10,"tokens":8500,"costUsd":0.028,"correctionRate":null,"signalRate":0.2,"durationMs":25600},
+                "savingsUsd":0.014,"breakEvenTasks":3}],
+              "runs":[{"id":"cycle","startedAt":"2026-11-30T18:05:00Z","durationMs":23100,"status":"completed","tokens":21400,
+                "traceId":"trace","costUsd":0.056,"stages":[{"stage":"investigate","model":"gpt-6.2-sol","calls":3,
+                "issueId":"review","tokens":12500,"promptTokens":9000,"cacheReadTokens":4500,"cacheWriteTokens":null,"costUsd":0.041},
+                {"stage":"gather","model":"gpt-6.2-sol","calls":2,"tokens":8900,"promptTokens":7800,
+                "cacheReadTokens":2100,"cacheWriteTokens":null,"costUsd":0.015}]},
+                {"id":"earlier","startedAt":"2026-11-29T18:00:00Z","status":"completed","tokens":22520,
+                  "traceId":"earlier","costUsd":0.062,"stages":[]}],
+              "detectors":[{"detector":"repeated_read","reviewed":5,"dismissed":2}]
+            }
+        }),
+    );
+}
+
+fn setup_usage_tasks(state: &mut AppState) {
+    dev_snapshot::set(Some(json!({ "trace": dev_trace() })));
+    state.developer_mode = false;
+    setup_metrics_with(
+        state,
+        json!({
+            "overview": metrics_fixture(), "taskBot": "main", "expandedTrace": "request-a",
+            "tasks": [
+                {"title": "Review the weekly sales report", "startedAt": "2026-11-30T06:20:00Z",
+                 "durationMs": 84000, "status": "completed", "totalTokens": 39450, "costUsd": 0.19,
+                 "traces": [{"title": "Review the weekly sales report", "traceId": "request-a"},
+                            {"title": "Include a regional breakdown", "traceId": "request-b"}]},
+                {"title": "Update the release notes", "startedAt": "2026-11-30T04:02:00Z",
+                 "durationMs": 9100, "status": "failed", "totalTokens": 5400, "costUsd": null,
+                 "traces": [{"title": "Update the release notes", "traceId": "request-c"}]},
+                {"title": "Check inventory", "startedAt": "2026-11-29T00:10:00Z",
+                 "durationMs": 24600, "status": "completed", "totalTokens": 27800, "costUsd": 0.12,
+                 "traces": [{"title": "Check inventory", "traceId": "request-d"}]}
+            ]
+        }),
     );
 }
 

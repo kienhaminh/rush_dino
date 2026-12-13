@@ -2,10 +2,14 @@
 //! and cost for a range, read from `/api/metrics`. By default four figures, tokens over time and
 //! tokens by model; Developer mode adds calls, cache, latency, the server log and the tabs. Rules live in [`model`]; this view only loads and draws.
 
+//! Settings › Usage. Show bot consumption first and keep detailed diagnostics in Developer mode.
+
 pub mod analysis;
+mod dreaming;
 pub mod model;
 mod tabs;
 pub mod tools;
+mod work_log;
 
 #[cfg(test)]
 mod analysis_tests;
@@ -45,16 +49,18 @@ use gpui_component::{
 };
 use gpui_kit_assets::IconName as KitIcon;
 
+use crate::models::{AgentSummary, agent_display_name};
 use crate::state::{AppState, NavSection, SettingsSectionKind};
 use crate::theme::{
     ActiveRushTheme as _, RADIUS_PILL, RADIUS_XS, RushTheme, TYPE_BODY, TYPE_MICRO, TYPE_TITLE,
     secondary_button, segmented,
 };
+use crate::views::chat::avatar::render_bot_avatar;
 
 use self::model::{
     Kpi, LOAD_ERROR_TITLE, LoadState, MetricsRange, NO_MEASUREMENTS, NO_SERIES, Overview,
-    SERVER_NOT_READY, compact, duration, label, latency_tooltip, metrics_path, nice_max, number,
-    percent, token_stack, token_tooltip, tz_offset_minutes,
+    SERVER_NOT_READY, compact, duration, label, latency_tooltip, metrics_path, money, nice_max,
+    number, percent, token_stack, token_tooltip, tz_offset_minutes,
 };
 
 const CHART_HEIGHT: f32 = 132.0;
@@ -83,6 +89,9 @@ pub struct MetricsPanel {
     was_visible: bool,
     /// The Developer-mode tabs, each loaded only while it is shown.
     tabs: tabs::TabsState,
+    log: work_log::Log,
+    dream: dreaming::DreamState,
+    show_dream: bool,
     last_connection_generation: u64,
     _subscriptions: Vec<Subscription>,
 }
@@ -102,6 +111,8 @@ impl MetricsPanel {
                 this.load = LoadState::default();
                 this.needs_load = true;
                 this.tabs = tabs::TabsState::default();
+                this.log.reset();
+                this.dream.reset();
             }
             let visible = this.visible(cx);
             let should_reload = should_reload_on_metrics_observe(
@@ -127,6 +138,9 @@ impl MetricsPanel {
             needs_load: true,
             was_visible: false,
             tabs: tabs::TabsState::default(),
+            log: work_log::Log::default(),
+            dream: dreaming::DreamState::default(),
+            show_dream: false,
             last_connection_generation: initial_gen,
             _subscriptions: vec![sub],
         };
@@ -155,6 +169,9 @@ impl MetricsPanel {
             Some("30d") => MetricsRange::Month,
             _ => MetricsRange::Week,
         };
+        self.log.apply_snapshot(&fixture);
+        self.dream.apply_snapshot(&fixture);
+        self.show_dream = fixture["showDream"].as_bool().unwrap_or(false);
         self.load.data = fixture
             .get("overview")
             .and_then(|v| serde_json::from_value(v.clone()).ok());
@@ -197,6 +214,13 @@ impl MetricsPanel {
         let rt = state.runtime().clone();
         self.needs_load = false;
         self.tabs.mark_stale();
+        self.dream.mark_stale();
+        if self.show_dream {
+            self.load_dream(true, cx);
+        }
+        if let Some(id) = self.log.agent.clone() {
+            self.show_tasks(id, cx);
+        }
         let sent = self.load.start();
         let offset = tz_offset_minutes(chrono::Local::now().offset().local_minus_utc());
         let path = metrics_path(self.range, offset);
@@ -333,6 +357,16 @@ fn legend(items: &[(&str, Hsla)], rush: &RushTheme) -> AnyElement {
 }
 
 fn x_axis(labels: &[String], rush: &RushTheme) -> AnyElement {
+    if labels.len() == 7 {
+        return h_flex()
+            .children(labels.iter().map(|label| {
+                div()
+                    .flex_1()
+                    .text_center()
+                    .child(muted(label.clone(), rush))
+            }))
+            .into_any_element();
+    }
     h_flex()
         .justify_between()
         .when_some(labels.first(), |this, first| {
@@ -392,7 +426,7 @@ fn plot(axis: AnyElement, body: AnyElement, labels: &[String], rush: &RushTheme)
         .into_any_element()
 }
 
-fn token_chart(data: &Overview, rush: &RushTheme) -> AnyElement {
+fn token_chart(data: &Overview, developer: bool, rush: &RushTheme) -> AnyElement {
     let colors = [
         rush.series.purple.opacity(0.55),
         rush.series.teal,
@@ -419,7 +453,13 @@ fn token_chart(data: &Overview, rush: &RushTheme) -> AnyElement {
                 .map(|(i, (bucket, stack))| {
                     let total: f64 = stack.iter().sum();
                     let label = labels.get(i).cloned().unwrap_or_default();
-                    hover_column(format!("metrics-token-{i}"), token_tooltip(&label, bucket))
+                    let tip = if developer {
+                        token_tooltip(&label, bucket)
+                    } else {
+                        format!("{label} · {} tokens", number(Some(total)))
+                    };
+                    let stack = if developer { stack } else { [0., total, 0.] };
+                    hover_column(format!("metrics-token-{i}"), tip)
                         .flex()
                         .flex_col()
                         .justify_end()
@@ -446,14 +486,16 @@ fn token_chart(data: &Overview, rush: &RushTheme) -> AnyElement {
         );
     v_flex()
         .gap_1p5()
-        .child(legend(
-            &[
-                ("Cached input", colors[0]),
-                ("Input", colors[1]),
-                ("Output", colors[2]),
-            ],
-            rush,
-        ))
+        .when(developer, |this| {
+            this.child(legend(
+                &[
+                    ("Cached input", colors[0]),
+                    ("Input", colors[1]),
+                    ("Output", colors[2]),
+                ],
+                rush,
+            ))
+        })
         .child(plot(
             y_axis(top, compact, rush),
             columns.into_any_element(),
@@ -583,7 +625,136 @@ fn chart_section(title: &'static str, chart: Option<AnyElement>, rush: &RushThem
         .into_any_element()
 }
 
-fn overview(data: &Overview, developer: bool, rush: &RushTheme) -> AnyElement {
+fn bot_usage(
+    data: &Overview,
+    agents: &[AgentSummary],
+    rush: &RushTheme,
+    cx: &Context<MetricsPanel>,
+) -> AnyElement {
+    let total = data.totals.total_tokens.unwrap_or_default();
+    let cell = |text: String, header: bool| {
+        div()
+            .w(px(94.))
+            .flex_shrink_0()
+            .text_right()
+            .text_size(if header { TYPE_MICRO } else { TYPE_BODY })
+            .text_color(if header { rush.text_muted } else { rush.text })
+            .truncate()
+            .child(text)
+    };
+    v_flex()
+        .w_full()
+        .child(
+            h_flex()
+                .items_center()
+                .pb_2()
+                .child(div().flex_1().child(heading("Model usage by bot", rush)))
+                .children(["Tokens", "Tokens / turn", "Est. cost"].map(|s| cell(s.into(), true)))
+                .child(div().w(px(28.)).flex_shrink_0()),
+        )
+        .children(
+            data.by_consumption()
+                .into_iter()
+                .enumerate()
+                .map(|(i, bot)| {
+                    let id = &bot.agent_id;
+                    let agent = agents.iter().find(|a| a.id == *id);
+                    let name = if id.is_empty() {
+                        "Unassigned"
+                    } else {
+                        agent_display_name(id, agents)
+                    };
+                    let share = (total > 0.).then(|| (bot.total_tokens / total).clamp(0., 1.));
+                    let mut tip = format!("{name} · {} tokens", number(Some(bot.total_tokens)));
+                    if share.is_some() {
+                        tip.push_str(&format!(" ({})", percent(share)));
+                    }
+                    if let Some(turns) = bot.turns {
+                        tip.push_str(&format!(
+                            " · {turns} {}",
+                            if turns == 1 { "turn" } else { "turns" }
+                        ));
+                    } else {
+                        tip.push_str(" · Turn count unavailable");
+                    }
+                    if bot.cost_usd.is_none() {
+                        tip.push_str(" · Incomplete pricing");
+                    }
+                    let selected = id.clone();
+                    h_flex()
+                        .id(SharedString::from(format!("usage-bot-{i}")))
+                        .when(!id.is_empty(), |row| {
+                            row.cursor_pointer()
+                                .hover(|s| s.bg(rush.item))
+                                .on_click(cx.listener(move |panel, _, _, cx| {
+                                    panel.show_tasks(selected.clone(), cx)
+                                }))
+                        })
+                        .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+                        .w_full()
+                        .items_center()
+                        .py_2()
+                        .border_t_1()
+                        .border_color(rush.hair)
+                        .child(
+                            h_flex()
+                                .flex_1()
+                                .min_w_0()
+                                .gap_2()
+                                .items_center()
+                                .when(!id.is_empty(), |row| {
+                                    row.child(render_bot_avatar(agent, id, 24., cx))
+                                })
+                                .child(
+                                    div()
+                                        .truncate()
+                                        .text_size(TYPE_BODY)
+                                        .text_color(rush.text)
+                                        .child(name.to_owned()),
+                                ),
+                        )
+                        .when_some(share, |row, fraction| {
+                            row.child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .h(px(6.))
+                                    .rounded(RADIUS_PILL)
+                                    .bg(rush.fill)
+                                    .child(
+                                        div()
+                                            .h_full()
+                                            .rounded(RADIUS_PILL)
+                                            .w(relative(fraction as f32))
+                                            .bg(rush.series.teal),
+                                    ),
+                            )
+                        })
+                        .child(cell(compact(Some(bot.total_tokens)), false))
+                        .child(cell(compact(bot.tokens_per_turn()), false))
+                        .child(cell(money(bot.cost_usd), false))
+                        .child(div().w(px(28.)).flex_shrink_0().flex().justify_end().when(
+                            !id.is_empty(),
+                            |row| {
+                                row.child(
+                                    gpui_component::Icon::new(KitIcon::ChevronRight)
+                                        .size(px(14.))
+                                        .text_color(rush.icon),
+                                )
+                            },
+                        ))
+                }),
+        )
+        .into_any_element()
+}
+
+fn overview(
+    data: &Overview,
+    developer: bool,
+    agents: &[AgentSummary],
+    rush: &RushTheme,
+    cx: &Context<MetricsPanel>,
+) -> AnyElement {
     let kpis = if developer {
         data.kpis()
     } else {
@@ -598,7 +769,11 @@ fn overview(data: &Overview, developer: bool, rush: &RushTheme) -> AnyElement {
         data.has_token_measurements(),
         developer && data.has_latency_measurements(),
     );
-    let top = data.top_models();
+    let top = if developer || data.bots.is_empty() {
+        data.top_models()
+    } else {
+        Vec::new()
+    };
     let groups = if developer {
         data.state_groups()
     } else {
@@ -612,7 +787,8 @@ fn overview(data: &Overview, developer: bool, rush: &RushTheme) -> AnyElement {
             .when(tokens, |this| {
                 this.child(chart_section(
                     "Token usage",
-                    data.has_token_timeline().then(|| token_chart(data, rush)),
+                    data.has_token_timeline()
+                        .then(|| token_chart(data, developer, rush)),
                     rush,
                 ))
             })
@@ -640,6 +816,9 @@ fn overview(data: &Overview, developer: bool, rush: &RushTheme) -> AnyElement {
                 .items_start()
                 .children(kpis.iter().map(|k| kpi_card(k, rush))),
         )
+        .when(!data.bots.is_empty(), |this| {
+            this.child(bot_usage(data, agents, rush, cx))
+        })
         .when(!secondary.is_empty(), |this| {
             this.child(
                 h_flex()
@@ -819,9 +998,33 @@ impl Render for MetricsPanel {
             (Some(data), err) => v_flex()
                 .gap_4()
                 .when_some(err, |this, e| this.child(error_block(e, false, cx)))
-                .when(developer, |this| this.child(self.tab_bar(tab, cx)))
-                .child(if tab == analysis::MetricsTab::Overview {
-                    overview(data, developer, &rush)
+                .child({
+                    let entity = cx.entity();
+                    segmented(
+                        "usage-section",
+                        &[(false, "Overview"), (true, "Dreaming")],
+                        self.show_dream,
+                        &rush,
+                        move |next, _, cx| {
+                            entity.update(cx, |panel, cx| {
+                                panel.show_dream = next;
+                                if next {
+                                    panel.load_dream(false, cx);
+                                }
+                                cx.notify();
+                            })
+                        },
+                    )
+                })
+                .when(developer && !self.show_dream, |this| {
+                    this.child(self.tab_bar(tab, cx))
+                })
+                .child(if self.show_dream {
+                    self.dream_view(&rush, cx)
+                } else if tab == analysis::MetricsTab::Overview && self.log.agent.is_some() {
+                    self.task_history(&rush, cx)
+                } else if tab == analysis::MetricsTab::Overview {
+                    overview(data, developer, &self.app_state.read(cx).agents, &rush, cx)
                 } else {
                     self.render_tab(tab, data, &rush, cx)
                 })

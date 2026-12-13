@@ -111,28 +111,40 @@ fn headline_figures_follow_the_web() {
 }
 
 #[test]
-fn usage_at_rest_shows_cost_tokens_runs_and_conversations() {
-    let data = full();
-    let kpis = data.plain_kpis();
-    let names: Vec<&str> = kpis.iter().map(|k| k.name).collect();
-    assert_eq!(names, ["Est. cost", "Tokens", "Runs", "Conversations"]);
-    assert_eq!(kpis[1].value, "3.6M");
+fn usage_weights_by_turn_and_keeps_service_cost_out_of_bot_rows() {
+    let data = overview(json!({
+        "totals": {"totalTokens": 1600, "estimatedCostUsd": 2.8, "serviceCostUsd": 0.3},
+        "bots": [
+            {"agentId": "a", "totalTokens": 400, "turns": 1, "costUsd": 1.5},
+            {"agentId": "b", "totalTokens": 1200, "turns": 6, "costUsd": 1.0}
+        ]
+    }));
+    let rows = data.by_consumption();
+    assert_eq!(rows[0].agent_id, "b");
+    assert_eq!(rows[0].tokens_per_turn(), Some(200.0));
+    assert_eq!(rows[0].cost_usd, Some(1.0));
+    let figures = data.plain_kpis();
     assert_eq!(
-        kpis[0].detail, None,
-        "no LLM/tools or unpriced note at rest"
+        figures.iter().map(|k| k.value.as_str()).collect::<Vec<_>>(),
+        ["1.6K", "228.6", "$2.80"]
     );
-    assert_eq!(kpis[1].detail, None, "no in/out split at rest");
-    assert_eq!(kpis[2].detail.as_deref(), Some("4 failed"));
-    assert!(
-        kpis.iter().all(|k| k.values.is_empty()),
-        "no sparklines at rest"
-    );
-    assert!(
-        kpis[3]
-            .detail
-            .as_deref()
-            .is_some_and(|d| d.ends_with("messages"))
-    );
+    assert_eq!(figures[2].detail.as_deref(), Some("Includes tools"));
+}
+
+#[test]
+fn missing_bot_coverage_never_becomes_free_usage_or_a_partial_average() {
+    let legacy = full();
+    assert_eq!(legacy.plain_kpis()[1].value, UNAVAILABLE);
+    for turns in [None, Some(0)] {
+        let data = overview(json!({
+            "totals": {"totalTokens": 100, "estimatedCostUsd": 0},
+            "bots": [{"agentId": "", "totalTokens": 100, "turns": turns, "costUsd": null}]
+        }));
+        assert_eq!(data.bots[0].tokens_per_turn(), None);
+        let figures = data.plain_kpis();
+        assert_eq!(figures[1].value, UNAVAILABLE);
+        assert_eq!(figures[2].value, UNAVAILABLE);
+    }
 }
 
 #[test]
