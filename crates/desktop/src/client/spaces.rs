@@ -10,10 +10,9 @@ use crate::client::{ApiClient, ApiError};
 use crate::models::canvas::CanvasDetail;
 use crate::models::canvas_cursors::FileCursor;
 use crate::models::spaces::{
-    AddSpaceRequest, FileContent, FileDetail, FileMessageRequest, FolderSpace, HandoffSummary,
-    ImportFilesRequest, KnowledgePage, KnowledgePromotion, NewFileKind, NewFileRequest,
-    NewFolderRequest, ServerFolders, SpacePresence, SpaceResult, SpaceTree, TreeEntry,
-    WriteFileRequest,
+    AddSpaceRequest, FileContent, FileDetail, FileMessageRequest, FolderSpace, ImportFilesRequest,
+    KnowledgePage, KnowledgePromotion, NewFileKind, NewFileRequest, NewFolderRequest,
+    ServerFolders, SpacePresence, SpaceResult, SpaceTree, TreeEntry, WriteFileRequest,
 };
 
 #[derive(Deserialize)]
@@ -226,13 +225,6 @@ impl ApiClient {
         .await
     }
 
-    pub async fn space_handoffs(&self, id: &str) -> Result<Vec<HandoffSummary>, ApiError> {
-        Ok(self
-            .get::<ListOf<HandoffSummary>>(&format!("/api/context-handoffs?spaceId={}", seg(id)))
-            .await?
-            .into_vec())
-    }
-
     pub async fn knowledge_reference(
         &self,
         space: &str,
@@ -337,11 +329,6 @@ impl ApiClient {
             return Err(ApiError::new("Bundle exceeds 32 MiB", None, None));
         }
         self.post_zip("/api/knowledge/import", bytes).await
-    }
-
-    pub async fn handoff_history(&self, id: &str) -> Result<Value, ApiError> {
-        self.get(&format!("/api/context-handoffs/{}", seg(id)))
-            .await
     }
 
     pub async fn knowledge_promotions(&self) -> Result<Vec<KnowledgePromotion>, ApiError> {

@@ -381,20 +381,116 @@ pub struct KnowledgePromotion {
     pub reason: Option<String>,
     #[serde(default)]
     pub evidence: Vec<KnowledgeEvidence>,
+    /// The Knowledge page an applied proposal wrote.
+    #[serde(default)]
+    pub page_id: Option<String>,
+}
+
+/// Where a Space's Knowledge page stands in the team catalogue, the pages bots outside the
+/// Space can read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShareState {
+    NotShared,
+    /// The catalogue holds the revision the list shows.
+    Shared,
+    /// The catalogue holds an earlier revision of the page.
+    SharedEarlier,
+}
+
+impl ShareState {
+    /// The tag on the page's row, if any.
+    pub fn label(self) -> Option<&'static str> {
+        match self {
+            Self::NotShared => None,
+            Self::Shared => Some("Shared"),
+            Self::SharedEarlier => Some("Shared (earlier version)"),
+        }
+    }
+}
+
+/// How `page` stands in the shared catalogue `shared`.
+pub fn share_state(shared: &[KnowledgePage], page: &KnowledgePage) -> ShareState {
+    match shared
+        .iter()
+        .find(|item| item.space_id == page.space_id && item.path == page.path)
+    {
+        None => ShareState::NotShared,
+        Some(item) if item.revision == page.revision => ShareState::Shared,
+        Some(_) => ShareState::SharedEarlier,
+    }
+}
+
+/// A new Knowledge page typed as `name` in folder `parent`: its title, and its Markdown path
+/// named after the title.
+pub fn knowledge_page_path(parent: &str, name: &str) -> (String, String) {
+    let name = name.trim();
+    let title = name.strip_suffix(".md").unwrap_or(name).trim().to_owned();
+    let file = format!("{}.md", title.replace(['/', '\\'], "-"));
+    (title, join_path(parent, &file))
+}
+
+/// The Markdown files of a tree as they stand (path, time, size): when this changes, the
+/// Space's Knowledge pages may have new revisions.
+pub fn markdown_signature(tree: &SpaceTree) -> Vec<(&str, Option<&str>, Option<u64>)> {
+    tree.entries
+        .iter()
+        .filter(|entry| entry.path.to_ascii_lowercase().ends_with(".md"))
+        .map(|entry| {
+            (
+                entry.path.as_str(),
+                entry.modified_at.as_deref(),
+                entry.size,
+            )
+        })
+        .collect()
+}
+
+/// Dreaming's proposals for one Space that wait for the operator to promote or reject them.
+pub fn pending_promotions<'a>(
+    items: &'a [KnowledgePromotion],
+    space_id: &str,
+) -> Vec<&'a KnowledgePromotion> {
+    items
+        .iter()
+        .filter(|item| item.space_id == space_id && item.status == "pending")
+        .collect()
+}
+
+/// The applied proposal that wrote the Knowledge page at `path`, which the operator can undo.
+pub fn applied_promotion<'a>(
+    items: &'a [KnowledgePromotion],
+    space_id: &str,
+    path: &str,
+) -> Option<&'a KnowledgePromotion> {
+    items.iter().find(|item| {
+        item.space_id == space_id
+            && item.status == "applied"
+            && item.page_id.as_deref() == Some(path)
+    })
+}
+
+/// The reasons offered for rejecting or undoing a proposal: what the server stores, and the
+/// words after the action in its menu.
+pub const PROMOTION_REASONS: [(&str, &str); 3] = [
+    ("Wrong", "it is wrong"),
+    ("Unclear", "it is unclear"),
+    ("Not now", "not now"),
+];
+
+/// Who a proposal's evidence came from, for the line under it.
+pub fn evidence_source(provenance: &str) -> &'static str {
+    match provenance {
+        "user" => "You said",
+        "agent" => "A bot said",
+        "third_party" => "From the web",
+        _ => "System",
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct KnowledgeEvidence {
     pub content: String,
     pub provenance: String,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-pub struct HandoffSummary {
-    pub id: String,
-    pub recipient: String,
-    pub author: String,
-    pub content: String,
 }
 
 /// A bot working in the Space now: in a chat, or in one of its files.
@@ -859,7 +955,6 @@ pub struct SpacesData {
     pub shared_knowledge: Load<Vec<KnowledgePage>>,
     pub releases: std::collections::HashMap<String, Load<ReleaseHistory>>,
     pub knowledge_promotions: Load<Vec<KnowledgePromotion>>,
-    pub handoffs: std::collections::HashMap<String, Load<Vec<HandoffSummary>>>,
     pub presence: std::collections::HashMap<String, Vec<SpacePresence>>,
     /// The last failed action on the Space screen (create, import, move, delete).
     pub action_error: Option<String>,

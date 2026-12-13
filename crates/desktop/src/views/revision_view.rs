@@ -9,7 +9,6 @@ use gpui::{
 use gpui_component::{Root, TitleBar, v_flex};
 
 enum Contents {
-    Text(String),
     Knowledge(Box<KnowledgePage>),
     Files(Vec<ResultFile>),
 }
@@ -22,10 +21,6 @@ impl Render for RevisionView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let rush = *cx.rush_theme();
         let body = match &self.contents {
-            Contents::Text(text) => div()
-                .text_size(TYPE_BODY)
-                .child(text.clone())
-                .into_any_element(),
             Contents::Knowledge(page) => {
                 use gpui_component::{
                     highlighter::HighlightTheme,
@@ -138,9 +133,6 @@ fn open(title: String, contents: Contents, cx: &mut gpui::App) {
     });
 }
 
-pub fn open_text(title: String, text: String, cx: &mut gpui::App) {
-    open(title, Contents::Text(text), cx);
-}
 pub fn open_project(title: String, files: Vec<ResultFile>, cx: &mut gpui::App) {
     open(title, Contents::Files(files), cx);
 }
