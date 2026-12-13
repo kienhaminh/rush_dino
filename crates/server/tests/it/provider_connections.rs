@@ -196,3 +196,70 @@ async fn sign_in_profiles_save_only_the_official_host() {
         "{saved}"
     );
 }
+
+// Failure cases: a sign-in profile never signed in, beside a signed-in one of the same provider
+// (carried over from another machine), shows as a second account in Providers, Usage or the
+// model picker, or takes the next sign-in; or a lone unsigned profile disappearing with it.
+#[tokio::test]
+async fn a_leftover_sign_in_beside_a_signed_in_one_is_left_out() {
+    use rushdino_common::config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile};
+
+    let home = tempfile::tempdir().expect("create fixture home");
+    let sign_in = |id: &str, name: &str, provider_kind: Provider| ProviderProfile {
+        id: id.to_owned(),
+        name: name.to_owned(),
+        provider_kind,
+        auth_method: AuthMethod::OAuth,
+        base_url: None,
+    };
+    let config = AppConfig {
+        // The leftover comes first, so a pick by order alone would land on it.
+        profiles: vec![
+            sign_in("leftover", "OpenAI Codex", Provider::OpenAI),
+            sign_in("chatgpt", "ChatGPT", Provider::OpenAI),
+            sign_in("claude", "Claude", Provider::Anthropic),
+        ],
+        ..Default::default()
+    };
+    let mut credentials = CredentialsConfig::default();
+    credentials.profiles.insert(
+        "chatgpt".to_owned(),
+        ProfileSecrets {
+            access_token: Some("fixture-token".to_owned()),
+            ..Default::default()
+        },
+    );
+    let (app, _state) = support::build_test_app_with_state(home.path(), config, credentials).await;
+
+    let ids = |body: &Value, key: &str| -> Vec<String> {
+        body.as_array()
+            .expect("a list")
+            .iter()
+            .filter_map(|item| item[key].as_str().map(str::to_owned))
+            .collect()
+    };
+    let (status, usage) = send(&app, Method::GET, "/api/providers/usage", None).await;
+    assert_eq!(status, StatusCode::OK, "{usage}");
+    assert_eq!(ids(&usage, "profileId"), ["chatgpt", "claude"], "{usage}");
+    assert_eq!(
+        usage[1]["status"], "disconnected",
+        "a lone Claude still asks to sign in"
+    );
+
+    let (status, profiles) = send(&app, Method::GET, "/api/profiles", None).await;
+    assert_eq!(status, StatusCode::OK, "{profiles}");
+    let listed = ids(&profiles, "id");
+    assert!(!listed.contains(&"leftover".to_owned()), "{profiles}");
+    assert!(listed.contains(&"chatgpt".to_owned()), "{profiles}");
+    assert!(listed.contains(&"claude".to_owned()), "{profiles}");
+
+    let (status, picked) = send(
+        &app,
+        Method::POST,
+        "/api/providers/subscriptions/openai/profile",
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{picked}");
+    assert_eq!(picked["id"], "chatgpt");
+}
