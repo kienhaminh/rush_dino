@@ -475,6 +475,18 @@ fn scenes() -> Vec<Scene> {
             &[|_, _| (458.0, 23.0), |_, _| (536.0, 134.0)],
             None,
         ),
+        // Add gap opens the queue form on the page surface, not inside a card.
+        steps_scene(
+            "brain_learning_add_gap",
+            setup_brain_learning,
+            Some(|_, _| (140.0, 125.0)),
+            &[
+                |_, _| (458.0, 23.0),
+                |_, _| (536.0, 134.0),
+                |_, _| (854.0, 22.0),
+            ],
+            None,
+        ),
         steps_scene(
             "brain_learning_research",
             setup_brain_learning,
