@@ -197,7 +197,7 @@ async fn blocked_paused_or_long_streak_stops_the_pull() {
 }
 
 #[tokio::test]
-async fn board_context_shows_manager_notes_once_and_the_rest_of_the_team() {
+async fn only_the_assigned_turn_reads_its_manager_notes() {
     let f = fixture(TEAM).await;
     let mine = f
         .task("Build login", "dev", "medium", &["desktop/auth"])
@@ -215,7 +215,11 @@ async fn board_context_shows_manager_notes_once_and_the_rest_of_the_team() {
         .await
         .unwrap();
 
-    let ctx = board_context(f.pool.clone(), &f.messages, "dev", &msg.id)
+    assert!(board_context(f.pool.clone(), "dev", "unrelated")
+        .await
+        .unwrap()
+        .is_none());
+    let ctx = board_context(f.pool.clone(), "dev", &msg.id)
         .await
         .unwrap()
         .unwrap();
@@ -226,14 +230,16 @@ async fn board_context_shows_manager_notes_once_and_the_rest_of_the_team() {
     );
     assert!(ctx.contains("pm: Use the new token API"));
     assert!(!ctx.contains("my own progress note"));
-    assert!(ctx.contains("\"Write tests\" (high"));
-    assert!(ctx.contains("- writer: in progress \"Release notes\""));
+    assert!(!ctx.contains("Write tests"));
+    assert!(!ctx.contains("Release notes"));
+    let team = team_now_lines(&f.tasks, &f.messages).await.unwrap();
+    assert!(team.iter().any(|line| line.contains("Release notes")));
     assert!(
         !ctx.contains("- dev: in progress"),
         "own work is not listed as team work"
     );
 
-    let again = board_context(f.pool.clone(), &f.messages, "dev", &msg.id)
+    let again = board_context(f.pool.clone(), "dev", &msg.id)
         .await
         .unwrap()
         .unwrap();

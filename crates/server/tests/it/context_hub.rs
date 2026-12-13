@@ -224,9 +224,17 @@ async fn source_tool_delivers_content_only_in_its_conversation_and_survives_rest
         .call(Method::POST, &format!("{ROOT}/{id}/finish"), None)
         .await;
     assert!(status.is_success(), "{body}");
-    let (result, request) = h
-        .tool_request("desktop", "context_source", json!({"source_id": id}))
+    let results = h
+        .steps(
+            "desktop",
+            vec![
+                vec![("tool_search", json!({"query":"context_source"}))],
+                vec![("context_source", json!({"source_id":id}))],
+            ],
+        )
         .await;
+    let result = results[1]["content"].as_str().unwrap();
+    let request = h.requests.lock().unwrap().last().unwrap().clone();
     assert!(result.contains("37 blue widgets"), "{result}");
     assert!(
         result.contains(&id),

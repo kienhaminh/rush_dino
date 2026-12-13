@@ -149,6 +149,7 @@ impl ServerServices {
         rushdino_agent::conversation::ConversationManager::new(runtime_state.pool())
             .create_user_conversation_with_id("desktop", "Desktop", "local", "desktop")
             .await?;
+        rushdino_agent::fresh_bootstrap::seed_if_fresh(runtime_state.pool().as_ref()).await?;
 
         let rate_limiters = Some(Arc::new(EndpointLimiters::new()));
 

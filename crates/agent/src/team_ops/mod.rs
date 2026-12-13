@@ -40,8 +40,8 @@ pub struct PersistTeammateInput {
     pub display_name: Option<String>,
     /// Omitted (`None`) preserves the existing bot's description on update or defaults to `""` on create.
     pub description: Option<String>,
-    #[serde(default)]
-    pub system_prompt: String,
+    /// Editable personality text. Omit to preserve it, send an empty string to clear it.
+    pub system_prompt: Option<String>,
     pub rules: Option<String>,
     pub icon: Option<String>,
     pub skills: Option<String>,

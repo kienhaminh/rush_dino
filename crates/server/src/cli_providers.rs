@@ -5,7 +5,7 @@ use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     process::{Output, Stdio},
-    sync::{Arc, OnceLock},
+    sync::OnceLock,
     time::{Duration, Instant},
 };
 
@@ -1496,12 +1496,6 @@ pub(crate) async fn check_ready_for_quota(probe: &LocalCliProbe) -> (bool, bool,
     )
     .await;
     (codex, claude, agy)
-}
-
-/// Keeps `Arc` import used only by tests/runtime callers cleanly scoped.
-#[allow(dead_code)]
-pub(crate) fn new_cache() -> Arc<CliProvidersCache> {
-    Arc::new(CliProvidersCache::default())
 }
 
 pub(crate) fn cli_id_from_profile_id(profile_id: &str) -> Option<&str> {

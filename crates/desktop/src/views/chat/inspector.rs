@@ -172,6 +172,52 @@ pub fn render_inspector(
                                 }
                             }),
                     )
+                    .when_some(agent.clone(), |this, agent| {
+                        let app = view.app_state().clone();
+                        let summary = if agent.system_prompt.trim().is_empty() {
+                            "Add personality".to_owned()
+                        } else {
+                            agent.system_prompt.clone()
+                        };
+                        this.child(inspector_section(
+                            "Personality",
+                            h_flex()
+                                .id("inspector-personality")
+                                .w_full()
+                                .px(px(INSPECTOR_ROW_PAD_X))
+                                .py(px(10.0))
+                                .gap_2()
+                                .items_center()
+                                .rounded(px(INSPECTOR_BOX_RADIUS))
+                                .border_1()
+                                .border_color(rush.hair)
+                                .cursor_pointer()
+                                .hover(|s| s.bg(rush.fill))
+                                .on_click(move |_, window, cx| {
+                                    super::personality::open(
+                                        app.clone(),
+                                        agent.clone(),
+                                        window,
+                                        cx,
+                                    );
+                                })
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .truncate()
+                                        .text_size(TYPE_SECONDARY)
+                                        .text_color(rush.text_muted)
+                                        .child(summary),
+                                )
+                                .child(
+                                    Icon::new(KitIcon::Pencil)
+                                        .size(px(16.0))
+                                        .text_color(rush.icon),
+                                ),
+                            rush,
+                        ))
+                    })
                     .child(inspector_section(
                         "Work",
                         inspector_box(Vec::<AnyElement>::new(), rush)
@@ -318,7 +364,7 @@ pub fn render_inspector(
 /// (the header's top room plus half of the 46px row, less half the button).
 const CLOSE_INSET: f32 = super::transcript::HEADER_PILL_TOP + (46.0 - 28.0) / 2.0;
 
-const INSPECTOR_AVATAR_SIZE: f32 = super::sidebar::PEER_AVATAR_SIZE * 2.0;
+const INSPECTOR_AVATAR_SIZE: f32 = 112.0;
 
 /// "Suggested" shortcuts with a Hide/Show toggle (mock `.sg`): the bot's routines dialog.
 fn suggested_section(

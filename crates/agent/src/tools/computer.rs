@@ -225,7 +225,14 @@ mod tests {
                 .await
                 .is_err());
         }
-        for cmd in ["ls", "codex exec --help", "codex exec "] {
+        for cmd in [
+            "ls",
+            "codex exec --help",
+            "codex exec ",
+            "claude -p review",
+            "opencode run review",
+            "agy -p review",
+        ] {
             assert!(client_command(Some(&broker), &desktop(), cmd, None, 30)
                 .await
                 .is_err());

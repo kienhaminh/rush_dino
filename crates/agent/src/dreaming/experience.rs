@@ -9,7 +9,6 @@ use sqlx::SqlitePool;
 use uuid::Uuid;
 
 use super::{experience_sources, gather::tokens_of, runs};
-use crate::tracing::{traced, Purpose};
 
 const PAGE: i64 = 100;
 const INPUT_CHARS: usize = 1200;
@@ -28,12 +27,6 @@ struct Draft {
 #[serde(deny_unknown_fields)]
 struct Review {
     approved: bool,
-}
-
-/// Recent distinct experiences for this bot, always presented as untrusted reference material.
-pub(crate) async fn for_bot(pool: &SqlitePool, bot_id: &str) -> Result<Vec<String>> {
-    Ok(sqlx::query_scalar("SELECT lesson FROM bot_personal_lessons WHERE bot_id=?1 ORDER BY created_at DESC, rowid DESC LIMIT 6")
-        .bind(bot_id).fetch_all(pool).await?)
 }
 
 /// Search this bot's older untrusted lessons using literal query terms.
@@ -174,7 +167,8 @@ impl Distiller<'_> {
             cli_sandbox: Default::default(),
         };
         let response =
-            traced::chat(&route.choice.provider, request, Purpose::Dreaming, None).await?;
+            crate::dreaming::telemetry::chat(&route.choice.provider, request, "experience", None)
+                .await?;
         let tokens = tokens_of(&response, &[system.to_owned(), input.to_owned()]);
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         runs::count_operations(

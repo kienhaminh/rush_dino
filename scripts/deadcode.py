@@ -7,7 +7,7 @@ Checks:
   unused-exports         pub items nothing references; with --full, per symbol from a rust-analyzer
                          SCIP index, otherwise by name across Rust sources
   orphan-files           tracked .rs files that no build compiled (reads target/ dep-info) and no
-                         compiled file declares as a module, behind a cfg or not
+                         compiled file or declared Cargo target reaches, including gated targets
   unused-scripts         files and folders in scripts/ that nothing in the repo mentions
 
 Reviewed findings that stay go in .config/deadcode.toml. Exits 1 when anything else is found.
@@ -43,9 +43,11 @@ FRESH = False
 DEP_SECTIONS = ("dependencies", "dev-dependencies", "build-dependencies")
 
 
-def git_files(*patterns):
-    out = subprocess.run(["git", "ls-files", *patterns], cwd=ROOT, capture_output=True, text=True, check=True).stdout
-    return [line for line in out.splitlines() if line and (ROOT / line).is_file()]
+def git_files(*patterns, include_untracked=False):
+    flags = ["--cached", "--others", "--exclude-standard"] if include_untracked else []
+    out = subprocess.run(["git", "ls-files", "-z", *flags, "--", *patterns], cwd=ROOT,
+                         capture_output=True, text=True, check=True).stdout
+    return [p for p in out.split("\0") if p and not (ROOT / p).is_symlink() and (ROOT / p).is_file()]
 
 
 def member_manifests():
@@ -55,9 +57,11 @@ def member_manifests():
 def unused_deps():
     if not shutil.which("cargo-machete"):
         return None
-    out = subprocess.run(["cargo", "machete"], cwd=ROOT, capture_output=True, text=True).stdout
+    result = subprocess.run(["cargo", "machete"], cwd=ROOT, capture_output=True, text=True)
+    if result.returncode not in (0, 1) or "error when handling " in result.stdout + result.stderr:
+        raise RuntimeError("cargo machete failed: %s" % (result.stderr.strip() or result.stdout.strip()))
     found, crate = [], None
-    for line in out.splitlines():
+    for line in result.stdout.splitlines():
         if " -- " in line:
             crate = line.split(" -- ")[0].strip()
         elif line.startswith("\t") and crate and crate != HACK and line.strip() != HACK:
@@ -268,8 +272,10 @@ def collect_symbols(workspace, index, tracked, definitions, used):
 def unused_exports():
     if FULL:
         return semantic_unused_exports()
-    sources = git_files("crates/*.rs")
-    texts = {path: (ROOT / path).read_text(errors="ignore") for path in sources}
+    # Like SCIP, count calls from new modules before git add, but report tracked definitions only.
+    tracked = set(git_files("crates/*.rs"))
+    texts = {path: (ROOT / path).read_text(errors="ignore")
+             for path in git_files("crates/*.rs", include_untracked=True)}
     tokens = collections.Counter(re.findall(r"[A-Za-z_][A-Za-z0-9_]*", "\n".join(texts.values())))
     item = re.compile(
         r"^[ \t]*pub(?:\([^)]*\))?\s+(?:async\s+)?(?:const\s+)?(fn|struct|enum|const|static|type|trait|mod)\s+([A-Za-z_][A-Za-z0-9_]*)",
@@ -277,7 +283,7 @@ def unused_exports():
     )
     found = []
     for path, text in texts.items():
-        if not path.endswith(".rs") or path.startswith("crates/workspace-hack/"):
+        if path not in tracked or path.startswith("crates/workspace-hack/"):
             continue
         # Items inside raw strings are test fixtures, not definitions; blank them, keeping lines.
         text = RAW_STRING.sub(lambda m: re.sub(r"[^\n]", " ", m.group(0)), text)
@@ -295,23 +301,42 @@ MOD_RS_NAMES = ("mod.rs", "lib.rs", "main.rs", "build.rs")
 CRATE_ROOT_DIRS = ("tests", "benches", "examples", "bin")
 
 
-def declared_modules(path):
+def declared_modules(path, *, target_root=False):
     """Files that `mod name;` declarations in `path` load, whatever cfg gates them."""
     source = Path(path)
     text = RAW_STRING.sub("", (ROOT / source).read_text(errors="ignore"))
     text = re.sub(r"/\*.*?\*/", "", text, flags=re.S)
     text = re.sub(r"//[^\n]*", "", text)
-    owns_dir = source.name in MOD_RS_NAMES or source.parent.name in CRATE_ROOT_DIRS
+    owns_dir = target_root or source.name in MOD_RS_NAMES or source.parent.name in CRATE_ROOT_DIRS
     base = source.parent if owns_dir else source.parent / source.stem
     for match in MOD_DECL.finditer(text):
         name = match.group(1)
-        attrs = text[: match.start()].rstrip().splitlines()[-4:]
-        explicit = next((m.group(1) for m in map(PATH_ATTR.search, reversed(attrs)) if m), None)
+        explicit = None
+        for line in reversed(text[: match.start()].rstrip().splitlines()):
+            if not line.strip().startswith("#["):
+                break
+            if attr := PATH_ATTR.search(line):
+                explicit = attr.group(1)
+                break
         if explicit:
             yield os.path.normpath(source.parent / explicit)
         else:
             yield str(base / (name + ".rs"))
             yield str(base / name / "mod.rs")
+
+
+def cargo_target_roots():
+    """Include auto-discovered and feature-gated targets even on a server-only CI host."""
+    for workspace in workspaces():
+        metadata = subprocess.check_output(
+            ["cargo", "metadata", "--no-deps", "--offline", "--locked", "--format-version=1"],
+            cwd=workspace,
+        )
+        for package in json.loads(metadata)["packages"]:
+            for target in package["targets"]:
+                source = Path(target["src_path"])
+                if source.is_relative_to(ROOT):
+                    yield source.relative_to(ROOT).as_posix()
 
 
 def orphan_files():
@@ -344,13 +369,15 @@ def orphan_files():
     tracked = set(git_files("crates/*.rs"))
     # A module behind a cfg this build did not enable (another OS, a feature) is still part of a
     # module tree the build compiled: follow `mod` declarations out from the compiled files.
-    reached, pending = set(), [p for p in tracked if p in compiled]
+    roots = set(cargo_target_roots())
+    reached, pending = set(), list(tracked & (compiled | roots))
     while pending:
         path = pending.pop()
         if path in reached:
             continue
         reached.add(path)
-        pending.extend(p for p in declared_modules(path) if p in tracked and p not in reached)
+        modules = declared_modules(path, target_root=path in roots)
+        pending.extend(p for p in modules if p in tracked and p not in reached)
     return sorted(tracked - reached)
 
 

@@ -21,7 +21,7 @@ gpui-platform = { package = "gpui-pre-platform", version = "=0.3.14", features =
 gpui-component = { version = "0.11.0", features = ["syntect"] }
 # Same version gpui-component pins; named directly only for its motion types (`Spring`, `Easing`).
 gpui-base = "0.11.0"
-gpui-kit-markdown-editor = "=0.4.1"
+markdown-editor = { package = "gpui-kit-markdown-editor", version = "=0.4.1" }
 markdown = "1.0.0"
 gpui-kit-assets = "0.11.0"
 tokio = { version = "1", features = ["full"] }

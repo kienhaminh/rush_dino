@@ -14,7 +14,7 @@ fn seed_agent(dir: &std::path::Path, name: &str, inbox_enabled: bool) -> AgentMa
         PersistTeammateInput {
             name: name.to_owned(),
             description: Some(format!("{name} specialist")),
-            system_prompt: format!("You are {name}."),
+            system_prompt: Some("Check your work.".to_owned()),
             inbox_enabled: Some(inbox_enabled),
             ..Default::default()
         },

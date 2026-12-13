@@ -387,19 +387,32 @@ impl Probe {
             GroupHistory | GroupPrivateFile | GroupMemory | GroupReact
         );
         let outside = group || case == StrangerDm;
-        let admin = !outside && case != PeerRemember;
+
         self.check(
             "tool_catalog",
-            has("channel_send")
+            has("channel_send") == outside
+                && has("tool_search") != outside
                 && (outside || has("memory"))
                 && ["channel_react", "channel_delivery", "channel_history"]
                     .into_iter()
                     .all(|t| has(t) == group)
                 && ["channel_roles", "manage_bots"]
                     .into_iter()
-                    .all(|t| has(t) == admin)
+                    .all(|t| !has(t))
                 && has("channel_memory") == outside,
         );
+        if matches!(case, ChoiceButtons | PeerRemember) {
+            let admin = case == ChoiceButtons;
+            self.check(
+                "discovered_catalog",
+                api::tools_offered(tg, "").iter().any(|menu| {
+                    menu.iter().any(|name| name == "channel_send")
+                        && ["channel_roles", "manage_bots"]
+                            .iter()
+                            .all(|name| menu.iter().any(|t| t == *name) == admin)
+                }),
+            );
+        }
         self.offered = Some(tools);
     }
 

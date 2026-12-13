@@ -20,8 +20,19 @@ impl AgentRuntime {
         run_id: &str,
         p: AssistantRunParams<'_>,
     ) -> Result<()> {
+        self.insert_traced_assistant_run(run_id, p, Uuid::new_v4().to_string())
+            .await
+    }
+
+    /// Inbox turns open their root span before registering the runtime run.
+    pub(crate) async fn insert_traced_assistant_run(
+        &self,
+        run_id: &str,
+        p: AssistantRunParams<'_>,
+        trace_id: String,
+    ) -> Result<()> {
         self.store
-            .insert_run(assistant_record(run_id, p))
+            .insert_run(assistant_record(run_id, p, trace_id))
             .await
             .map(|_| ())
     }
@@ -33,7 +44,11 @@ impl AgentRuntime {
         run_id: &str,
         p: AssistantRunParams<'_>,
     ) -> Result<()> {
-        RunStore::insert_run_in(conn, &assistant_record(run_id, p)).await
+        RunStore::insert_run_in(
+            conn,
+            &assistant_record(run_id, p, Uuid::new_v4().to_string()),
+        )
+        .await
     }
 
     /// Admits an already-committed queued run into `guard` (the caller must hold the lane lock
@@ -501,7 +516,7 @@ impl AgentRuntime {
     }
 }
 
-fn assistant_record(run_id: &str, p: AssistantRunParams<'_>) -> NewRunRecord {
+fn assistant_record(run_id: &str, p: AssistantRunParams<'_>, trace_id: String) -> NewRunRecord {
     NewRunRecord {
         id: run_id.to_owned(),
         kind: RunKind::Assistant,
@@ -516,7 +531,7 @@ fn assistant_record(run_id: &str, p: AssistantRunParams<'_>) -> NewRunRecord {
         fallback_profile_id: p.fallback_profile_id.map(ToOwned::to_owned),
         queue_position: None,
         policy: RunPolicySnapshot::default(),
-        trace_id: Some(Uuid::new_v4().to_string()),
+        trace_id: Some(trace_id),
         parent_session_id: p.parent_session_id.map(ToOwned::to_owned),
         parent_run_id: p.parent_run_id.map(ToOwned::to_owned),
         selected_skills: p.selected_skills.to_vec(),

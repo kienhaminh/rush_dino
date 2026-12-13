@@ -35,6 +35,7 @@ pub(super) fn render(
     let padding = crate::theme::page_content_padding(window);
     let now = chrono::Local::now();
 
+    let top_row = view.top_row(data, rush, window, cx);
     let header = render_header(view, context, rush, window, cx);
     let body = match view.learning_section {
         LearningSection::Health => {
@@ -51,6 +52,7 @@ pub(super) fn render(
         .flex_1()
         .min_w_0()
         .h_full()
+        .child(top_row)
         .child(header)
         .child(div().flex_1().min_h_0().child(body));
 
@@ -97,7 +99,7 @@ pub(super) fn render(
 
 fn render_header(
     view: &BrainView,
-    context: &BrainContext,
+    _context: &BrainContext,
     rush: RushTheme,
     window: &Window,
     cx: &mut Context<BrainView>,
@@ -137,12 +139,10 @@ fn render_header(
                 .into_any_element(),
         );
     }
-    view.header_row(
+    view.sub_row(
         "brain-learning-drag",
         vec![controls.into_any_element()],
         trailing,
-        view.collapsed_title(&context.names),
-        rush,
         window,
     )
 }

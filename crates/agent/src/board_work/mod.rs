@@ -525,7 +525,7 @@ impl BoardTurn<'_> {
 
     /// What every bot is doing now, and requests waiting between bots.
     pub(crate) async fn team_now(&self) -> Result<Vec<String>> {
-        team_board::team_now_lines(&self.work.tasks, &self.work.messages, None).await
+        team_board::team_now_lines(&self.work.tasks, &self.work.messages).await
     }
 
     /// Asks for work on another branch: the request goes to the target bot's manager.

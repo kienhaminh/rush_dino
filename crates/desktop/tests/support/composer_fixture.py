@@ -43,7 +43,7 @@ class LLM(benchmark.MockUpstreamHandler):
     def do_GET(self):
         if self.path.split("?")[0] == "/v1/models":
             data = {
-                "models": [{"slug": "benchmark", "visibility": "list"}],
+                "models": [{"slug": "gpt-6.3-astra", "visibility": "list"}],
                 "data": [
                     {
                         "id": "benchmark",

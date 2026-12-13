@@ -50,6 +50,7 @@ SQLite owns durable run, conversation, team, and mission state; workspace files 
 instructions. Derived indexes and trace projections never
 replace those sources of truth. A terminal assistant run settles an unfinished request-root
 status and timer when the trace/run identity is unambiguous; child evidence stays intact.
+The [workspace harness](features/tools-and-commands.md#harness) selects model-facing schemas from the permitted catalog for each turn. Dispatch checks calls independently.
 Model-context inspection reads a bounded, redacted
 request snapshot owned by its trace span, fetched only on demand; it does not
 reconstruct historical model input from the current conversation or workspace.
@@ -84,7 +85,8 @@ Rules: [One conversation](features/chat.md#one-conversation) (steering and cance
 `AppState::start_background_workers` starts inbox dispatch and Dreaming once across state clones,
 and provider replacement preserves that activation, including when a provider becomes
 unavailable and reconnects.
-A single Dreaming run routes personal learning by bot and shares one budget across the team. Main synthesizes collective rules from nominations checked by the source bot. A single nomination can qualify in the same dream.
+Task diagnostics share the wake intervals in Usage. A persistent queue connects completed traces to [Dreaming investigations](features/memory.md#task-diagnostics-and-impact) and subsequent measurements. A single Dreaming run routes personal learning by bot and shares one budget across the team. Main synthesizes collective rules from nominations checked by the source bot. A single nomination can qualify in the same dream.
+The [proposal history](features/memory.md#proposal-history) persists initial snapshots and subsequent decisions separately from expiring request traces. Skill installation records both images in a SQLite journal before replacing the file. Model trials run with simulated actions and no host tools. Runtime exposures bind later measurements to the exact revision used during each task.
 Dreaming and idle maintenance operate silently on durable SQLite state without waking sleeping bots,
 sending inbox messages, or invalidating hot prompt caches.
 Event triggers, recurring routines and Main's Board follow-ups wake bots through the durable inbox.
@@ -94,7 +96,7 @@ Rules: [The core](#the-core), [Dreaming](features/memory.md#dreaming), [Sleep, w
 
 ### Context maintenance
 
-Main and peers share a deterministic prompt builder. Provider adapters own model-specific request fields. Tool schemas describe actions and the runtime enforces permissions. The bot chooses how to accomplish the task within those limits.
+Main and peers share a deterministic prompt builder. Provider adapters own model-specific request fields. Tool schemas describe actions and the runtime enforces permissions. Explicit operator instructions and scoped policies remain in context; learned material, skills and the team roster are discovered on demand. The bot chooses how to accomplish the task within those limits.
 
 The server schedules system-wide idle context maintenance; the agent runtime owns
 eligibility, conversation serialization and atomic context persistence. Reusable context owners share a runtime-owned context lock with maintenance.
@@ -105,7 +107,7 @@ Rules: [Live deterministic system prompt](features/context.md#live-deterministic
 
 ### Runtime guardrails
 
-Bots run autonomously without per-command confirmation prompts, shell danger scoring, or OS shell sandboxes; on macOS a deny-only Seatbelt profile, and on Linux a Landlock ruleset, only keep bot shells out of the runtime home's secrets and database. Instead, the Runtime Server acts as the verification and containment fence at execution boundaries:
+Bots run routine commands autonomously. On supported hosts, Seatbelt on macOS and Landlock on Linux restrict writes by bot shells and protect private runtime state. The server checks outbound proxy traffic against known and granted hosts, reviews requests to widen access, and brokers Git and GitHub commands. Pinned Space missions keep their own stricter write scope. See [Safety](features/safety.md) for platform limits and exceptions.
 
 - **Execution boundaries**: In-process domain tools enforce their domain and path rules directly in Rust (`ToolExecutionContext`, Space safe file readers). When a mission is workspace-fenced, shell execution binds `cwd` inside the mission workspace and `mission_folders::until_retired` cancels active runs and stops registered background processes when a mission is deleted.
 - **Data & secret hygiene**: Prompt-injection scanning and request size/rate/HMAC limits guard inbound entrypoints; `SecretRedactor` and `PatternRegistry` scrub credentials from trace excerpts and command outputs before persistence or display.

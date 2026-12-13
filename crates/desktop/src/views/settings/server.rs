@@ -280,10 +280,14 @@ fn render_update_rows(
     let has_api = state.api.is_some();
     let developer_mode = state.developer_mode;
     let health_version = state.health.as_ref().and_then(|h| h.version.clone());
-    let status = view.update_status.as_ref();
+    let updates = &state.updates;
+    let status_owned = updates.server_status.clone();
+    let status = status_owned.as_ref();
+    let (update_busy, update_checking) = (updates.server_busy, updates.checking);
+    let update_feedback = updates.feedback.clone();
 
     let (tone, summary) = match status {
-        _ if view.update_checking => (DotTone::Live, "Checking for updates"),
+        _ if update_checking => (DotTone::Live, "Checking for updates"),
         Some(s) if s.interrupted_install.is_some() => (DotTone::Bad, "Repair required"),
         Some(s) if s.failure.is_some() => (DotTone::Bad, "Update failed"),
         Some(s) if s.apply_requested => (DotTone::Live, "Installing update"),
@@ -341,33 +345,38 @@ fn render_update_rows(
             actions.push(
                 secondary_button("settings-updates-retry")
                     .label("Retry update")
-                    .disabled(view.update_busy || !has_api)
-                    .on_click(cx.listener(|this, _, _, cx| this.retry_update(cx)))
+                    .disabled(update_busy || !has_api)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.app_state.update(cx, |s, cx| s.retry_server_update(cx))
+                    }))
                     .into_any_element(),
             );
         } else if s.staged.is_some() && !s.apply_requested {
             actions.push(
                 secondary_button("settings-updates-install")
                     .label("Install update")
-                    .disabled(view.update_busy || !has_api)
-                    .on_click(cx.listener(|this, _, _, cx| this.install_server_update(cx)))
+                    .disabled(update_busy || !has_api)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.app_state
+                            .update(cx, |s, cx| s.install_server_update(false, cx))
+                    }))
                     .into_any_element(),
             );
         }
     }
 
-    let view_entity = cx.entity();
+    let app_state = view.app_state.clone();
     let active_mode = status.map(|s| s.mode.unwrap_or(s.effective_mode));
-    let can_check = has_api && !view.update_busy;
+    let can_check = has_api && !update_busy && !update_checking;
     actions.push(
         crate::theme::action_icon("settings-updates-more", KitIcon::Ellipsis, "Updates")
             .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
-                let entity = view_entity.clone();
+                let state = app_state.clone();
                 let mut menu = menu.min_w(gpui::px(200.0)).item(
                     PopupMenuItem::new("Check for updates")
                         .disabled(!can_check)
                         .on_click(move |_, _, cx| {
-                            entity.update(cx, |this, cx| this.check_updates(cx));
+                            state.update(cx, |s, cx| s.check_for_updates(false, cx));
                         }),
                 );
                 if let Some(active) = active_mode {
@@ -377,11 +386,11 @@ fn render_update_rows(
                         (UpdateMode::Download, "Download only"),
                         (UpdateMode::Off, "Off"),
                     ] {
-                        let entity = view_entity.clone();
+                        let state = app_state.clone();
                         menu =
                             menu.item(PopupMenuItem::new(label).checked(mode == active).on_click(
                                 move |_, _, cx| {
-                                    entity.update(cx, |this, cx| this.set_update_mode(mode, cx));
+                                    state.update(cx, |s, cx| s.set_server_update_mode(mode, cx));
                                 },
                             ));
                     }
@@ -437,7 +446,7 @@ fn render_update_rows(
         }
     }
 
-    if let Some((msg, is_err)) = view.update_feedback.as_ref() {
+    if let Some((msg, is_err)) = update_feedback.as_ref() {
         rows.push(
             div()
                 .py_3()

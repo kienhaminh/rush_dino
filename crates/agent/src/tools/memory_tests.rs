@@ -176,7 +176,7 @@ async fn memory_tool_self_manages_rules_and_notes_per_actor() {
             display_name: Some("Builder".to_owned()),
             description: "Builds changes".to_owned(),
             system_prompt: "You are Builder.".to_owned(),
-            rules: None,
+            rules: Some("Operator rule: be precise.".to_owned()),
             icon: None,
             tools: None,
             skills: None,
@@ -229,7 +229,10 @@ async fn memory_tool_self_manages_rules_and_notes_per_actor() {
     .unwrap();
     assert_eq!(main_self["bot_id"], "main");
     assert_eq!(main_self["self_notes"], "Prefer fast incremental builds.");
-    assert_eq!(main_self["rules"], "Verify diffs before reporting done.");
+    assert_eq!(
+        main_self["self_rules"],
+        "Verify diffs before reporting done."
+    );
 
     let builder_ctx = ToolExecutionContext {
         actor_id: "builder".to_owned(),
@@ -253,13 +256,101 @@ async fn memory_tool_self_manages_rules_and_notes_per_actor() {
     )
     .unwrap();
     assert_eq!(builder_self["bot_id"], "builder");
-    assert_eq!(builder_self["rules"], "Always run cargo test.");
+    assert_eq!(builder_self["self_rules"], "Always run cargo test.");
+    assert_eq!(builder_self["rules"], "Operator rule: be precise.");
     assert_eq!(builder_self["self_notes"], "");
-    // Main's rules were untouched by builder.
+    let rule_search: Value = serde_json::from_str(
+        &tool
+            .execute_with_context(
+                &builder_ctx,
+                json!({"action":"search_memory", "query":"cargo"}),
+            )
+            .await
+            .unwrap(),
+    )
+    .unwrap();
     assert_eq!(
+        rule_search["self"]["selfRules"]["text"],
+        "Always run cargo test."
+    );
+    assert_eq!(rule_search["self"]["selfRules"]["source"], "self");
+    // Main's rules were untouched by builder.
+    assert_ne!(
         agent_manager.get_main().rules.as_deref(),
         Some("Verify diffs before reporting done.")
     );
+
+    crate::agent_task_memory::AgentTaskMemory::new(pool.clone())
+        .append_task(
+            "main",
+            crate::agent_task_memory::TaskEntry {
+                mission_id: None,
+                space_id: None,
+                task: "incremental builds",
+                outcome: "verified",
+            },
+        )
+        .await
+        .unwrap();
+    let search: Value = serde_json::from_str(
+        &tool
+            .execute_with_context(
+                &main_ctx,
+                json!({"action":"search_memory", "query":"incremental"}),
+            )
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        search["self"]["notes"]["text"],
+        "Prefer fast incremental builds."
+    );
+    assert_eq!(search["self"]["notes"]["source"], "self");
+    assert_eq!(search["tasks"][0]["outcome"], "verified");
+    sqlx::query("INSERT INTO bot_personal_lessons (bot_id, lesson, search_text, created_at) VALUES ('main', 'Use incremental builds.', 'use incremental builds.', 'now')")
+        .execute(pool.as_ref()).await.unwrap();
+    sqlx::query("INSERT INTO bot_experience_processed (bot_id, request_id, processed_at, lesson) VALUES ('main', 'request-lesson', 'now', 'Use incremental builds.')")
+        .execute(pool.as_ref()).await.unwrap();
+    let search: Value = serde_json::from_str(
+        &tool
+            .execute_with_context(
+                &main_ctx,
+                json!({"action":"search_memory", "query":"incremental"}),
+            )
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(search["lessons"][0]["requestIds"][0], "request-lesson");
+    let other: Value = serde_json::from_str(
+        &tool
+            .execute_with_context(
+                &builder_ctx,
+                json!({"action":"search_memory", "query":"incremental"}),
+            )
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(other["self"]["notes"].is_null());
+    assert!(other["tasks"].as_array().unwrap().is_empty());
+    assert!(other["lessons"].as_array().unwrap().is_empty());
+    tool.execute_with_context(
+        &builder_ctx,
+        json!({"action":"update_self_rules", "content":""}),
+    )
+    .await
+    .unwrap();
+    let cleared: Value = serde_json::from_str(
+        &tool
+            .execute_with_context(&builder_ctx, json!({"action":"read_self"}))
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(cleared["self_rules"], "");
+    assert_eq!(cleared["rules"], "Operator rule: be precise.");
 
     let bg_self_err = tool
         .execute_with_context(

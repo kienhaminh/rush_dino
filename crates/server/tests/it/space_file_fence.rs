@@ -11,10 +11,7 @@
 //!
 //! Skips where no shell fence is available. Writes `space_file_fence.json` to
 //! `$CARGO_TARGET_TMPDIR`.
-use std::{
-    path::Path,
-    time::{Duration, Instant},
-};
+use std::time::{Duration, Instant};
 
 use reqwest::{Method, StatusCode};
 use serde_json::{json, Value};
@@ -149,10 +146,10 @@ async fn a_bot_publishes_a_document_to_its_named_space_without_a_folder_picker()
 
 #[tokio::test]
 async fn file_turns_stay_in_the_space_folder() {
-    let base = Path::new(env!("CARGO_TARGET_TMPDIR")).join("space_file_fence");
-    let _ = std::fs::remove_dir_all(&base);
-    let project = base.join("project");
-    let sibling = base.join("sibling");
+    // Concurrent test runs must not erase each other's Space.
+    let base = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let project = base.path().join("project");
+    let sibling = base.path().join("sibling");
     std::fs::create_dir_all(&project).unwrap();
     std::fs::create_dir_all(&sibling).unwrap();
     let project = project.canonicalize().unwrap();

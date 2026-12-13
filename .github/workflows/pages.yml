@@ -1,0 +1,45 @@
+name: Publish OAuth metadata
+
+on:
+  push:
+    branches: [dev]
+    paths:
+      - deploy/pages/oauth/**
+      - .github/workflows/pages.yml
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: github-pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: deploy/pages/oauth
+      - name: Validate and stage the public OAuth files
+        run: |
+          jq -e --arg base 'https://kienhaminh.github.io/rush_dino/oauth' '
+            .client_id == ($base + "/client.json") and
+            .logo_uri == ($base + "/logo.png") and
+            .token_endpoint_auth_method == "none" and
+            (has("client_secret") | not)
+          ' deploy/pages/oauth/client.json
+          test -s deploy/pages/oauth/logo.png
+          mkdir -p _site/oauth
+          cp deploy/pages/oauth/client.json deploy/pages/oauth/logo.png _site/oauth/
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: _site
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

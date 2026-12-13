@@ -19,6 +19,77 @@ pub struct UsageBucket {
     pub ttft_count: i64,
 }
 
+pub struct BotUsage {
+    pub agent_id: String,
+    pub total_tokens: i64,
+    pub turns: Option<i64>,
+    pub cost_micro_usd: Option<i64>,
+}
+
+/// Use the same partial-day boundary as the timeline. For each rolled bot/day, use the
+/// detailed calls only if they reconcile with that aggregate. A few pinned spans must
+/// never stand in for an entire day. Rollups alone lack trace IDs and pricing coverage.
+pub async fn bots(pool: &SqlitePool, since: &str) -> Result<Vec<BotUsage>> {
+    let mark = rollup::watermark(pool).await?;
+    let boundary = rollup::partial_day(pool, &mark, &Some(since.to_owned())).await?;
+    let rows = sqlx::query(
+        "WITH detail AS ( \
+           SELECT substr(started_at, 1, 10) AS day, COALESCE(agent_id, '') AS agent_id, trace_id, \
+             COALESCE(provider, '') AS provider, COALESCE(model, '') AS model, \
+             COALESCE(prompt_tokens, 0) + COALESCE(completion_tokens, 0) AS tokens, cost_micro_usd AS cost \
+           FROM trace_spans WHERE kind = 'llm_call' AND started_at >= ?1 \
+         ), daily AS ( \
+           SELECT day, agent_id, SUM(call_count) AS calls, SUM(prompt_tokens + completion_tokens) AS tokens, \
+             SUM(cost_micro_usd) AS cost FROM trace_purpose_rollups \
+           WHERE kind = 'llm_call' AND day >= substr(?1, 1, 10) AND day <= ?2 AND (?3 IS NULL OR day <> ?3) \
+           GROUP BY day, agent_id \
+         ), retained AS ( \
+           SELECT day, agent_id FROM detail JOIN daily USING (day, agent_id) \
+           GROUP BY day, agent_id, daily.calls, daily.tokens, daily.cost \
+           HAVING COUNT(*) = daily.calls AND SUM(detail.tokens) = daily.tokens \
+             AND SUM(COALESCE(detail.cost, 0)) = daily.cost \
+         ), calls AS ( \
+           SELECT agent_id, trace_id, tokens, cost, 0 AS rolled, provider, model FROM detail \
+           WHERE ?2 IS NULL OR day > ?2 OR day = ?3 OR (day, agent_id) IN (SELECT * FROM retained) \
+           UNION ALL \
+           SELECT agent_id, NULL, tokens, cost, 1, NULL, NULL FROM daily \
+           WHERE (day, agent_id) NOT IN (SELECT * FROM retained) \
+         ) SELECT agent_id, SUM(tokens) AS tokens, COUNT(DISTINCT trace_id) AS turns, \
+             SUM(cost) AS cost, MAX(rolled) AS rolled, SUM(cost IS NULL) AS unpriced, \
+             json_group_array(DISTINCT json_array(provider, model)) \
+               FILTER (WHERE rolled = 0 AND cost = 0 AND tokens > 0) AS zero_prices \
+           FROM calls GROUP BY agent_id ORDER BY tokens DESC, agent_id",
+    )
+    .bind(since)
+    .bind(mark)
+    .bind(boundary)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|row| {
+            let rolled = row.get::<i64, _>("rolled") != 0;
+            // Historical traces encode missing rates and rounded micro-dollar amounts
+            // identically. Only check distinct zero-cost models with measured usage.
+            let priced = !rolled
+                && row.get::<i64, _>("unpriced") == 0
+                && serde_json::from_str::<Vec<(String, String)>>(row.get("zero_prices")).is_ok_and(
+                    |pairs| {
+                        pairs.iter().all(|(provider, model)| {
+                            rushdino_common::pricing::has_price(provider, model)
+                        })
+                    },
+                );
+            BotUsage {
+                agent_id: row.get("agent_id"),
+                total_tokens: row.get("tokens"),
+                turns: (!rolled).then(|| row.get("turns")),
+                cost_micro_usd: priced.then(|| row.get("cost")),
+            }
+        })
+        .collect())
+}
+
 /// Rolled-up days preserve TTFT sums/counts but not exact duration sums. A partial
 /// boundary day uses retained spans when available, matching cohort analytics.
 pub async fn buckets(

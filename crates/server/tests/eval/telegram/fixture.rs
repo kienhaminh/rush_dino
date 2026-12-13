@@ -5,13 +5,23 @@ use std::sync::Arc;
 
 pub(super) fn script(llm: &Llm, case: Case) {
     *llm.tool_responder.lock().unwrap() = Some(Arc::new(move |body| {
-        let last = body["messages"].as_array()?.last()?;
-        if last["role"] != "user" || body["tools"].as_array()?.is_empty() {
+        let messages = body["messages"].as_array()?;
+        let last = messages.last()?;
+        let tools = body["tools"].as_array()?;
+        let discover = matches!(case, ChoiceButtons | PeerRemember);
+        let just_searched = last["role"] == "tool"
+            && messages.iter().rev().nth(1)?["tool_calls"][0]["function"]["name"] == "tool_search";
+        if tools.is_empty() || (last["role"] != "user" && !just_searched) {
             return None;
         }
-        let prompt = text_of(last);
+        let prompt = text_of(messages.iter().rev().find(|m| m["role"] == "user")?);
         if prompt.contains(cases::RECALL) {
             return None;
+        }
+        if discover && !just_searched {
+            return Some(
+                json!({"tool":"tool_search","args":{"query":"channel_send, channel_roles, manage_bots"}}),
+            );
         }
         Some(match case {
             RememberAndRestart | PeerRemember | UpdateFact | FailedWrite | ForwardedText

@@ -83,12 +83,6 @@ pub async fn refresh_runtime_from_disk(
                 .map(str::trim)
                 .filter(|key| !key.is_empty())
                 .and_then(|key| {
-                    #[cfg(feature = "test-support")]
-                    if let Some(client) = runtime.test_jev.load_full() {
-                        return Some(Arc::new(
-                            (*client).clone().with_usage_store(service_usage.clone()),
-                        ));
-                    }
                     JevClient::new(key)
                         .inspect_err(|_| tracing::warn!("could not initialize Jev for Dreaming"))
                         .ok()
@@ -150,11 +144,7 @@ pub async fn refresh_runtime_from_disk(
                     pool: runtime.pool(),
                     channel_platforms: runtime.channel_platforms_slot(),
                     channel_outbox: runtime.channel_outbox_notify().clone(),
-                    config_path: runtime.config_path().to_path_buf(),
-                    credentials_path: runtime.credentials_path().to_path_buf(),
                     data_dir: config.data_dir.clone(),
-                    effective_profile_id: Some(resolved.profile_id.clone()),
-                    effective_provider_kind: Some(resolved.provider_kind.clone()),
                     browser: Some(runtime.browser().clone()),
                 })];
             let engine_inner = AgentEngine::new(

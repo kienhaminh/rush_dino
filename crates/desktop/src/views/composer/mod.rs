@@ -221,7 +221,7 @@ pub struct Composer {
     /// The line above the box while the team works ("Designer is editing App.canvas").
     working_label: Option<String>,
     mention: Option<Mention>,
-    /// The host clears the box itself once the server took the message (`finish_send`), so a
+    /// The host clears the box itself once the server took the message (`finish_send_for`), so a
     /// failed send keeps the text; while a send is out, another one waits.
     hold_until_sent: bool,
     /// The text of the send that is out, when the host holds the box.
@@ -329,7 +329,7 @@ impl Composer {
         });
     }
 
-    /// Keep the text until the host calls [`Self::finish_send`].
+    /// Keep the text until the host calls [`Self::finish_send_for`].
     pub fn hold_until_sent(mut self) -> Self {
         self.hold_until_sent = true;
         self
@@ -531,12 +531,6 @@ impl Composer {
             }
         }
         cx.notify();
-    }
-
-    pub fn finish_send(&mut self, ok: bool, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(id) = self.in_flight.as_ref().map(|sent| sent.request_id.clone()) {
-            self.finish_send_for(&id, ok, window, cx);
-        }
     }
 
     pub fn set_working(&mut self, working: bool, label: Option<String>, cx: &mut Context<Self>) {

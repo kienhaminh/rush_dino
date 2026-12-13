@@ -131,6 +131,7 @@ impl BackgroundProcessTool {
             BackgroundProcessAction::Start => {
                 let command = command
                     .ok_or_else(|| AppError::Validation("command is required for start".into()))?;
+                crate::shell_runner::check_server_coding_cli(&command)?;
                 let view = self
                     .launcher
                     .start(

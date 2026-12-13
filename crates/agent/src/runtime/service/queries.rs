@@ -7,9 +7,9 @@ use tokio::sync::Notify;
 
 use rushdino_common::Result;
 
-use crate::runtime::{RunDetail, RunListFilter, RunSnapshot, RunState};
+use crate::runtime::{RunDetail, RunListFilter, RunSnapshot};
 
-use super::{AgentRuntime, RunCounts};
+use super::AgentRuntime;
 
 impl AgentRuntime {
     /// Hides a run outside the caller's session reach.
@@ -94,40 +94,6 @@ impl AgentRuntime {
                 ..RunListFilter::default()
             })
             .await
-    }
-
-    pub async fn counts(&self) -> Result<RunCounts> {
-        let runs = self
-            .store
-            .list_runs(RunListFilter {
-                limit: 500,
-                ..RunListFilter::default()
-            })
-            .await?;
-        Ok(RunCounts {
-            total: runs.len(),
-            active: runs
-                .iter()
-                .filter(|run| {
-                    matches!(
-                        run.state,
-                        RunState::Running | RunState::AwaitingApproval | RunState::AwaitingInput
-                    )
-                })
-                .count(),
-            queued: runs
-                .iter()
-                .filter(|run| run.state == RunState::Queued)
-                .count(),
-            blocked: runs
-                .iter()
-                .filter(|run| run.state == RunState::Blocked)
-                .count(),
-            failed: runs
-                .iter()
-                .filter(|run| run.state == RunState::Failed)
-                .count(),
-        })
     }
 
     #[cfg(test)]

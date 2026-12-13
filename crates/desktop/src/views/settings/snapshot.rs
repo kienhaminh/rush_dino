@@ -43,6 +43,11 @@ pub struct SettingsFixture {
     pub devices: Option<Value>,
     pub pair_requests: Option<Value>,
     pub connect_code: Option<String>,
+    /// Raw `/api/security/checkpoints` and `/api/security/grants` bodies, and the checkpoint
+    /// whose undo waits to be confirmed.
+    pub checkpoints: Option<Value>,
+    pub grants: Option<Value>,
+    pub checkpoint_undoing: Option<String>,
     /// The Move data dialog, open.
     pub move_data: Option<MoveDataFixture>,
 }

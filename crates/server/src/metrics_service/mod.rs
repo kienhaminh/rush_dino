@@ -2,11 +2,13 @@
 
 pub mod cache;
 pub mod compare;
+pub mod dreaming;
 pub mod prompt_cache;
 pub mod services;
 pub mod tool_activity;
 pub mod tool_optimization;
 pub mod tool_quality;
+pub(crate) mod work_log;
 
 use std::{
     collections::{BTreeMap, HashMap},
@@ -90,6 +92,15 @@ pub struct ModelMetrics {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct BotMetrics {
+    pub agent_id: String,
+    pub total_tokens: i64,
+    pub turns: Option<i64>,
+    pub cost_usd: Option<f64>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ToolMetrics {
     pub name: String,
     pub calls: i64,
@@ -112,6 +123,7 @@ pub struct MetricsResponse {
     pub totals: MetricsTotals,
     pub timeline: Vec<MetricsBucket>,
     pub models: Vec<ModelMetrics>,
+    pub bots: Vec<BotMetrics>,
     pub tools: Vec<ToolMetrics>,
     pub tool_activity: tool_activity::ToolActivityMetrics,
     pub tool_optimization: tool_optimization::ToolOptimizationMetrics,
@@ -370,6 +382,17 @@ pub(crate) async fn collect_metrics(
     )
     .await?;
 
+    let bots = rushdino_agent::tracing::usage::bots(pool, &window.since)
+        .await?
+        .into_iter()
+        .map(|bot| BotMetrics {
+            agent_id: bot.agent_id,
+            total_tokens: bot.total_tokens,
+            turns: bot.turns,
+            cost_usd: bot.cost_micro_usd.map(|cost| cost as f64 / 1_000_000.0),
+        })
+        .collect();
+
     // Run all server metrics queries inside one read transaction so they share a single
     // SQLite snapshot and occupy at most one connection from the pool.
     let mut tx = pool.begin().await?;
@@ -418,6 +441,7 @@ pub(crate) async fn collect_metrics(
         totals,
         timeline,
         models,
+        bots,
         tools,
         tool_activity,
         tool_optimization,
@@ -694,4 +718,14 @@ async fn group(
             count: row.get("count"),
         })
         .collect())
+}
+
+pub(crate) async fn recent_tasks(
+    state: &AppState,
+    agent_id: &str,
+    range: &str,
+    offset: i32,
+) -> Result<Vec<work_log::BotTask>> {
+    let since = window_start(range, offset.clamp(-840, 840), Utc::now())?;
+    work_log::recent(state.pool().as_ref(), &since, agent_id).await
 }

@@ -741,6 +741,40 @@ async fn http_rejects_caller_tokens_while_in_process_memory_and_messaging_work()
 }
 
 #[tokio::test]
+async fn editing_personality_preserves_the_bot_and_rename_uses_the_live_name() {
+    let home = tempfile::tempdir().unwrap();
+    let (app, state) = create_test_app_with_state(home.path()).await;
+    let (status, _) = send_json(
+        &app,
+        Method::POST,
+        "/api/agents",
+        json!({
+            "name": "luna", "displayName": "Luna", "description": "Research",
+            "systemPrompt": "You are Luna, an autonomous peer bot. Ask questions.", "greet": false
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let path = "/api/agents/luna";
+    let (_, initial) = send_json(&app, Method::GET, path, json!({})).await;
+    assert_eq!(initial["systemPrompt"], "Ask questions.");
+    let body = "You are curious.\nVerify claims.";
+    let (_, edited) = send_json(&app, Method::PATCH, path, json!({"systemPrompt": body})).await;
+    assert_eq!(edited["description"], "Research");
+    let (_, renamed) = send_json(&app, Method::PATCH, path, json!({"displayName":"Hà"})).await;
+    assert_eq!(renamed["systemPrompt"], body);
+    let saved = rushdino_agent::AgentManager::with_pool(state.pool(), home.path().join("agents"));
+    saved.hydrate().await.unwrap();
+    let bot = saved.get("luna").unwrap();
+    let prompt = rushdino_agent::system_prompt::bot_prompt(&bot);
+    assert!(prompt.starts_with(&format!("You are Hà.\n\n{body}")));
+    assert!(!prompt.contains("Luna"));
+    let (_, cleared) = send_json(&app, Method::PATCH, path, json!({"systemPrompt":""})).await;
+    assert_eq!(cleared["systemPrompt"], "");
+    assert_eq!(cleared["name"], "Hà");
+}
+
+#[tokio::test]
 async fn main_bot_is_readable_and_editable_in_db_and_protected_from_deletion() {
     let home = std::env::temp_dir().join(format!("rushdino-main-bot-{}", uuid::Uuid::new_v4()));
     let (app, state) = create_test_app_with_state(&home).await;
@@ -761,6 +795,10 @@ async fn main_bot_is_readable_and_editable_in_db_and_protected_from_deletion() {
     let main_bot: Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(main_bot["id"], "main");
     assert_eq!(main_bot["name"], "Dino");
+    assert_eq!(
+        main_bot["systemPrompt"],
+        "You are a concise, capable local-first AI assistant."
+    );
 
     let (status, renamed) = send_json(
         &app,

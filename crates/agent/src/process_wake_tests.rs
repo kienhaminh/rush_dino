@@ -26,7 +26,7 @@ fn launch(command: &str, dir: &std::path::Path, owner: Option<Caller>) -> Launch
         idle_timeout: None,
         owner,
         tracer: None,
-        guard_home: None,
+        guard: None,
     }
 }
 

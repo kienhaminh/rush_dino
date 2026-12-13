@@ -41,7 +41,9 @@ pub(crate) struct FeedState {
 }
 
 /// A view that shows a feed: it owns the feed state and answers open questions.
-pub(crate) trait FeedHost: Sized + 'static {
+pub(crate) trait FeedHost:
+    crate::views::chat::client_request::ClientRequestHost + Sized + 'static
+{
     fn feed_state(&mut self) -> &mut FeedState;
     fn answer(&mut self, request_id: String, values: Option<Value>, cx: &mut Context<Self>);
     fn handle_link(&mut self, href: &str, cx: &mut Context<Self>) {
@@ -126,7 +128,13 @@ pub(crate) fn render_feed<V: FeedHost>(
         rows.insert(0, work_items(&tasks, &names, &agents, rush, cx));
     }
     for request in &requests {
-        rows.push(question_card(view, id, request, rush, window, cx));
+        if let Some(task) = &request.computer {
+            rows.push(crate::views::chat::client_request::render_client_request(
+                view, request, task, true, rush, cx,
+            ));
+        } else {
+            rows.push(question_card(view, id, request, rush, window, cx));
+        }
     }
     if working {
         rows.push(

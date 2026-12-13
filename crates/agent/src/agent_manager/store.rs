@@ -83,7 +83,7 @@ impl AgentManager {
         let mut loaded = BTreeMap::new();
         for row in rows {
             let name: String = row.get("id");
-            let display_raw: String = row.get("display_name");
+            let display_name = non_empty_opt(row.get("display_name"));
             let effort_raw: Option<String> = row.get("effort");
             let avatar_raw: Option<String> = row.get("avatar_json");
             let avatar = avatar_raw
@@ -91,9 +91,14 @@ impl AgentManager {
                 .and_then(|raw| serde_json::from_str::<BotAvatarSpec>(raw).ok());
             let template = AgentTemplate {
                 name: name.clone(),
-                display_name: non_empty_opt(display_raw),
                 description: row.get("description"),
-                system_prompt: row.get("system_prompt"),
+                system_prompt: crate::system_prompt::personality_body(
+                    &name,
+                    display_name.as_deref(),
+                    row.get("system_prompt"),
+                )
+                .to_owned(),
+                display_name,
                 rules: row.get("rules"),
                 icon: row.get("icon"),
                 tools: None,
@@ -287,22 +292,6 @@ impl AgentManager {
         Ok(())
     }
 
-    /// Updates a bot's own self-managed `rules` in SQLite and live cache.
-    pub async fn update_self_rules(&self, bot_id: &str, rules: &str) -> Result<()> {
-        Self::validate_name(bot_id)?;
-        let trimmed = rules.trim();
-        if trimmed.chars().count() > 4000 {
-            return Err(AppError::Validation(
-                "self rules must be 4000 characters or fewer".to_owned(),
-            ));
-        }
-        let mut template = self
-            .get(bot_id)
-            .ok_or_else(|| AppError::NotFound(format!("bot `{bot_id}` not found")))?;
-        template.rules = (!trimmed.is_empty()).then(|| trimmed.to_owned());
-        self.save_bot(&template).await
-    }
-
     /// Saves a bot into the live in-memory map (used by synchronous unit tests without a DB pool).
     pub fn save(&self, template: &AgentTemplate) -> Result<PathBuf> {
         Self::validate_name(&template.name)?;
@@ -325,12 +314,6 @@ impl AgentManager {
                 .fail_undelivered_for_agent(name, "recipient bot was deleted")
                 .await?;
         }
-        self.remove_cached_and_workspace(name)
-    }
-
-    /// Removes a bot from the live in-memory map and cleans up its workspace folder.
-    pub fn delete(&self, name: &str) -> Result<()> {
-        self.validate_deletable(name)?;
         self.remove_cached_and_workspace(name)
     }
 

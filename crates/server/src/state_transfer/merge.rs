@@ -23,6 +23,7 @@ pub(super) const KEPT_AS_IS: &[&str] = &[
     "dream_checkpoints",
     "dream_skill_checkpoints",
     "epoch_retention_state",
+    "fresh_install_bootstrap",
     "heartbeat_settings",
     "memory_file_import",
     "operator",
@@ -32,13 +33,19 @@ pub(super) const KEPT_AS_IS: &[&str] = &[
 /// server already has (the same values in these columns) are left out.
 pub(super) const RENUMBERED: &[(&str, &[&str])] = &[
     ("bot_task_log", &["bot_id", "created_at", "task"]),
+    ("dream_calibration_checks", &["route_key", "checked_at"]),
+    (
+        "dream_proposal_events",
+        &["proposal_id", "created_at", "status", "data_json"],
+    ),
+    ("dream_task_refresh", &["trace_id"]),
     ("observations", &["source_id"]),
     ("service_usage", &["service", "operation", "created_at"]),
 ];
 
 /// Merged first, so rows the others' triggers write (a Telegram or desktop peer's history)
 /// find the bundle's own copy already in place and count as kept.
-const FIRST: &[&str] = &["conversations", "messages"];
+const FIRST: &[&str] = &["conversations", "messages", "dream_proposals"];
 
 /// Columns that name a conversation.
 pub(super) const CONVERSATION_REFS: &[(&str, &str)] = &[
@@ -220,8 +227,21 @@ pub(super) const MATCHES: &[Match] = &[
                 WHERE m.id <> s.id AND s.id NOT IN (SELECT id FROM main.observations) \
                 GROUP BY s.id",
         refs: &[
+            ("dream_priority_sources", "observation_id"),
             ("dream_skill_skipped_observations", "observation_id"),
             ("dream_team_nominations", "observation_id"),
+        ],
+    },
+    Match {
+        name: "dream_issue",
+        table: "dream_issues",
+        id: "id",
+        pairs: "SELECT s.id,m.id FROM src.dream_issues s
+                JOIN main.dream_issues m USING(agent_id,detector,signature,model,cohort)
+                WHERE m.id <> s.id AND s.id NOT IN (SELECT id FROM main.dream_issues)",
+        refs: &[
+            ("dream_priority_sources", "issue_id"),
+            ("dream_reviews", "issue_id"),
         ],
     },
     Match {

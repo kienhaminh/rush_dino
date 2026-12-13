@@ -69,3 +69,74 @@ async fn manual_dreams_are_not_a_production_api() {
         &json!({"postStatus": status.as_u16(), "history": history}),
     );
 }
+
+#[tokio::test]
+async fn a_correction_is_traced_from_the_original_reply_to_the_dream_review() {
+    use crate::support::{
+        dreaming::{is_stage, label_of, noul},
+        server::{open_db, wait_until},
+    };
+    let home = tempfile::tempdir().unwrap();
+    let env = DreamEnv::start(home.path(), |_| {}).await;
+    let pool = open_db(home.path()).await;
+    env.jev.answer_with(|name, _, _| match name {
+        "feedback" | "faithful" => Some(noul(0.99)),
+        _ => None,
+    });
+    env.respond_with(|body| {
+        if is_stage(body, "extract") {
+            let label = label_of(body, "The deadline is Tuesday")?;
+            return Some(
+                json!({"observations":[{"source":label,"kind":"correction",
+                "content":"The deadline is Tuesday."}]})
+                .to_string(),
+            );
+        }
+        if is_stage(body, "investigate") {
+            return Some(
+                json!({"verdict":"watching","finding":"One deadline was corrected.",
+                "action":"Check for recurrence.","sources":["e1"]})
+                .to_string(),
+            );
+        }
+        is_stage(body, "propose").then(|| json!({"operations":[]}).to_string())
+    });
+    env.say("When is the deadline?", "Monday.").await;
+    let original = wait_until("original assistant trace", || async {
+        sqlx::query_scalar::<_, String>(
+            "SELECT l.trace_id FROM trace_message_links l JOIN messages m ON m.id=l.message_id
+             JOIN trace_spans s ON s.trace_id=l.trace_id AND s.kind='request'
+             WHERE m.role='assistant' AND m.content='Monday.' AND s.ended_at IS NOT NULL",
+        )
+        .fetch_optional(&pool)
+        .await
+        .unwrap()
+    })
+    .await;
+    env.say("The deadline is Tuesday.", "Understood.").await;
+    let run = env.dream().await;
+    assert_eq!(run["status"], "completed", "{run}");
+    let issue:String = sqlx::query_scalar(
+        "SELECT id FROM dream_issues WHERE detector='correction' AND status='watching' AND priority=1")
+        .fetch_one(&pool).await.unwrap();
+    wait_until("review span", || async {
+        sqlx::query_scalar::<_, String>(
+            "SELECT span_id FROM trace_spans WHERE kind='llm_call'
+            AND json_extract(attributes_json,'$.dreamStage')='investigate'
+            AND json_extract(attributes_json,'$.dreamIssue')=?1",
+        )
+        .bind(&issue)
+        .fetch_optional(&pool)
+        .await
+        .unwrap()
+    })
+    .await;
+    let report = env.api().get("/api/metrics/dreaming?range=24h").await;
+    assert_eq!(report["issues"][0]["traceIds"], json!([original]));
+    assert!(report["runs"][0]["stages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|s| s["stage"] == "investigate" && s["issueId"] == issue && s["calls"] == 1));
+    assert_eq!(report["summary"]["improved"], 0);
+}

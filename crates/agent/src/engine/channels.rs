@@ -95,16 +95,6 @@ impl AgentEngine {
             .await
     }
 
-    /// Queues a channel message for the bot chosen to answer it and returns the inbox message id.
-    ///
-    /// The message is untrusted whoever wrote it, and is rooted in the channel's own conversation,
-    /// so Main answers on `channel-<id>` and a teammate on its own lane for that channel.
-    pub async fn enqueue_channel_turn(&self, input: ChannelTurnInput<'_>) -> Result<String> {
-        self.enqueue_channel_turn_once(input).await?.ok_or_else(|| {
-            AppError::Validation("channel turn was already admitted or is not routable".into())
-        })
-    }
-
     /// Admits at most one turn per bot for an archived inbound message.
     /// Returns `None` when it was already admitted or is no longer eligible for routing.
     pub async fn enqueue_channel_turn_once(

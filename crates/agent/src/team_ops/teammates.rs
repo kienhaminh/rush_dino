@@ -172,22 +172,14 @@ fn build_teammate_template(
             None => Some(raw_name.to_owned()),
         },
     };
-    let effective_label = display_name.as_deref().unwrap_or(&name);
-
-    let system_prompt = if input.system_prompt.trim().is_empty() {
-        existing
+    let system_prompt = match input.system_prompt.as_deref() {
+        Some(text) => {
+            crate::system_prompt::personality_body(&name, display_name.as_deref(), text).to_owned()
+        }
+        None => existing
             .as_ref()
-            .map(|teammate| teammate.system_prompt.clone())
-            .filter(|prompt| !prompt.is_empty())
-            .unwrap_or_else(|| {
-                if description.is_empty() {
-                    format!("You are {effective_label}, an autonomous peer bot.")
-                } else {
-                    format!("You are {effective_label}, an autonomous peer bot. {description}")
-                }
-            })
-    } else {
-        input.system_prompt.trim().to_owned()
+            .map(|bot| bot.system_prompt.clone())
+            .unwrap_or_default(),
     };
 
     let model_tier = match input.model_tier.as_deref() {

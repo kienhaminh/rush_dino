@@ -66,21 +66,9 @@ async fn assistant_usage_metrics_record_the_execution_provider_and_model() {
 
 #[test]
 fn main_and_background_sessions_keep_their_rules() {
-    assert!(accepts_new_work(
-        "desktop",
-        DESKTOP_CONVERSATION_ID,
-        DESKTOP_CONVERSATION_ID,
-        false
-    ));
-    assert!(!accepts_new_work(
-        "desktop",
-        "old-desktop",
-        "old-desktop",
-        false
-    ));
-    assert!(accepts_new_work("background", "bg-1", "bg-1", true));
-    assert!(!accepts_new_work("background", "bg-1", "bg-1", false));
-    assert!(!accepts_new_work("background", "bg-1", "other", true));
+    assert!(accepts_new_work("desktop", DESKTOP_CONVERSATION_ID));
+    assert!(!accepts_new_work("desktop", "old-desktop"));
+    assert!(!accepts_new_work("background", "bg-1"));
 }
 
 #[tokio::test]
@@ -604,7 +592,7 @@ mod authority {
             Turn::Background
         );
         assert_eq!(
-            resolve_turn(AdmissionOrigin::Background, None, Some("background")),
+            resolve_turn(AdmissionOrigin::Untrusted, None, Some("background")),
             Turn::Background
         );
     }

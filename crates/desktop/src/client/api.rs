@@ -812,6 +812,21 @@ impl ApiClient {
             .await
     }
 
+    /// Changes only the editable personality body, including an empty body to clear it.
+    pub async fn update_agent_personality(
+        &self,
+        agent_id: &str,
+        personality: &str,
+    ) -> Result<AgentSummary, ApiError> {
+        let path = format!("/api/agents/{}", Self::path_segment(agent_id));
+        self.send_json(
+            Method::PATCH,
+            &path,
+            Some(&json!({ "systemPrompt": personality })),
+        )
+        .await
+    }
+
     pub async fn get_main_agent(&self) -> Result<AgentSummary, ApiError> {
         self.get("/api/agents/main").await
     }
@@ -887,11 +902,6 @@ impl ApiClient {
 
     pub async fn get_config(&self) -> Result<Value, ApiError> {
         self.get("/api/config").await
-    }
-
-    pub async fn patch_config(&self, patch: Value) -> Result<Value, ApiError> {
-        self.send_json(Method::PATCH, "/api/config", Some(&patch))
-            .await
     }
 
     pub async fn get_credentials(&self) -> Result<Value, ApiError> {

@@ -32,7 +32,6 @@ pub(crate) enum AdmissionOrigin {
     TelegramCardSelection,
     /// A gateway receipt. Keep its anchor with the queued job until its lane is ready.
     ChannelMessage(uuid::Uuid),
-    Background,
     Routine(bool),
 }
 
@@ -138,7 +137,8 @@ pub(super) struct PreparedTurn {
     pub(super) messages: Vec<Message>,
     pub(super) opening_ids: Vec<String>,
     pub(super) user_msg_id: String,
-    pub(super) background: Option<crate::background_scope::BackgroundKind>,
+    pub(super) session_ctx: Arc<crate::tool_registry::SessionToolContext>,
+    pub(super) project_folder: Option<std::path::PathBuf>,
     pub(super) turn: crate::caller::Turn,
     pub(super) desktop_turn: bool,
     pub(super) operator_chat_id: Option<String>,
@@ -252,17 +252,11 @@ pub(crate) async fn forward_runtime_events_with_live_stream(
 }
 
 /// Whether a conversation takes a new Run.
-pub(super) fn accepts_new_work(
-    source: &str,
-    conversation_id: &str,
-    session_id: &str,
-    background: bool,
-) -> bool {
+pub(super) fn accepts_new_work(source: &str, conversation_id: &str) -> bool {
     !(source == "desktop_peer"
         || (source == rushdino_common::models::TELEGRAM_DM_SOURCE
             && !crate::operator_chat::is_dm(crate::agent_manager::MAIN_BOT_ID, conversation_id))
-        || (source == "background" && !background)
-        || (background && (source != "background" || conversation_id != session_id))
+        || source == "background"
         || (source == "desktop"
             && conversation_id != rushdino_common::models::DESKTOP_CONVERSATION_ID))
 }

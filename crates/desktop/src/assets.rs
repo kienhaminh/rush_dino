@@ -1,4 +1,4 @@
-//! App asset source: RushDino's own icons (selected rail pages and bot status indicators)
+//! App asset source: RushDino's own icons (selected sidebar pages and bot status indicators)
 //! layered over the Lucide set from `gpui_kit_assets`.
 
 use std::borrow::Cow;

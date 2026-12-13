@@ -5,7 +5,7 @@
 #
 # Fetches origin and checks out origin/<branch> (or the commit) with scripts/worktree/create.sh
 # as branch check/<sha> in <repo>/.rushdino/worktrees/check-<sha>; on the Mac its setup clones
-# the main checkout's target/ copy-on-write. Runs that commit's scripts/check.sh, then removes
+# debug dependencies from the main checkout using copy-on-write. Runs that commit's scripts/check.sh, then removes
 # the worktree, its build output and the check/<sha> branch, also when the check fails. The
 # main checkout, its branch, its uncommitted changes and its target/ are never touched.
 # --keep leaves the worktree for debugging. Exits with check.sh's status.

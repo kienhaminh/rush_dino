@@ -109,11 +109,6 @@ impl Caller {
         Some((self.trace.as_deref()?, self.span.as_deref()?))
     }
 
-    /// An agent working for another agent's run.
-    pub fn delegated(&self) -> bool {
-        self.depth > 0
-    }
-
     /// Main itself: actor `main` at delegation depth 0 in a turn started as Main's in one of the
     /// operator's chats (`Turn::Main`). Only Main reaches the routes marked `Main` and starts turns
     /// (ADR 0064); a teammate, a delegate, an inbox turn, a

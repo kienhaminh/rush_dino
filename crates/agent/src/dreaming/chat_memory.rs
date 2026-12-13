@@ -15,10 +15,7 @@ use sqlx::SqlitePool;
 use uuid::Uuid;
 
 use super::{gather::tokens_of, runs};
-use crate::{
-    agent_manager::MAIN_BOT_ID,
-    tracing::{traced, Purpose},
-};
+use crate::agent_manager::MAIN_BOT_ID;
 
 /// Chats looked at per dream.
 const PAGE: i64 = 20;
@@ -323,7 +320,8 @@ impl Tidier<'_> {
             cli_sandbox: Default::default(),
         };
         let response =
-            traced::chat(&route.choice.provider, request, Purpose::Dreaming, None).await?;
+            crate::dreaming::telemetry::chat(&route.choice.provider, request, "chat_memory", None)
+                .await?;
         let tokens = tokens_of(&response, &[TIDY.to_owned(), input.to_owned()]);
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         runs::count_operations(

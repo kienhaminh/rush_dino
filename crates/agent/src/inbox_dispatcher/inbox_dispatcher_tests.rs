@@ -30,7 +30,6 @@ async fn turn_ctx(
         provider,
         registry,
         session_ctx,
-        skill_manager: Arc::new(crate::skill_manager::SkillManager::new(dir.join("skills"))),
         config: AgentConfig::default(),
         spans: crate::tracing::SpanOpener::new(
             crate::tracing::TraceStore::disabled(pool.clone()),
@@ -610,7 +609,7 @@ async fn poll_once_retains_multi_turn_history_across_inbox_messages() {
 }
 
 #[tokio::test]
-async fn operator_direct_turn_uses_unified_prompt_recall_hint_and_usage_metrics() {
+async fn operator_direct_turn_keeps_memory_on_demand_and_records_usage() {
     let pool = make_pool().await;
     let temp_dir = std::env::temp_dir().join(format!("inbox-direct-op-{}", uuid::Uuid::new_v4()));
     fs::create_dir_all(&temp_dir).unwrap();
@@ -687,8 +686,10 @@ async fn operator_direct_turn_uses_unified_prompt_recall_hint_and_usage_metrics(
 
     let req = captured.lock().unwrap()[0].clone();
     assert!(!req.contains("You received an inter-agent inbox message."));
-    assert!(req.contains("## Core Rules"));
-    assert!(req.contains("## Peer Bots"));
+    assert!(req.contains("You are Writer."));
+    assert!(!req.contains("## Peer Bots"));
+    assert!(!req.contains("zephyr_protocol uses cargo test"));
+    assert!(!req.contains("## Recall hint"));
     assert!(req.contains("zephyr_protocol"));
 
     let metric_count: i64 = sqlx::query_scalar(
@@ -698,6 +699,15 @@ async fn operator_direct_turn_uses_unified_prompt_recall_hint_and_usage_metrics(
     .await
     .unwrap();
     assert_eq!(metric_count, 1);
+
+    let links:i64=sqlx::query_scalar(
+        "SELECT count(DISTINCT m.role) FROM trace_message_links l JOIN messages m ON m.id=l.message_id
+         WHERE l.conversation_id='inbox-writer' AND m.role IN ('user','assistant')")
+        .fetch_one(pool.as_ref()).await.unwrap();
+    assert_eq!(
+        links, 2,
+        "operator request and bot answer must share a trace"
+    );
 
     let _ = fs::remove_dir_all(&temp_dir);
 }
@@ -759,7 +769,7 @@ async fn delegation_turn_stops_own_background_processes_without_touching_main() 
                 ..Default::default()
             }),
             tracer: None,
-            guard_home: None,
+            guard: None,
         })
         .unwrap();
 
@@ -777,7 +787,7 @@ async fn delegation_turn_stops_own_background_processes_without_touching_main() 
                 ..Default::default()
             }),
             tracer: None,
-            guard_home: None,
+            guard: None,
         })
         .unwrap();
 

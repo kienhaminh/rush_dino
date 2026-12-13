@@ -31,7 +31,7 @@ pub struct ShellExecArgs {
     )]
     #[schemars(range(min = 1, max = 3600))]
     pub timeout_seconds: Option<u64>,
-    /// Server (default), or the operator's client for capabilities and approved `codex exec <task>`.
+    /// Defaults to server. Omit cwd, process, async_after_ms and widen for client requests.
     #[serde(default)]
     pub target: super::computer::ComputerTarget,
     /// Supervised server process operation. For start, the top-level command and cwd are used.
@@ -39,6 +39,20 @@ pub struct ShellExecArgs {
     /// Start once under supervision and wait this many milliseconds before returning its handle.
     #[schemars(range(min = 1, max = 3600000))]
     pub async_after_ms: Option<u64>,
+    /// After a blocked server command, request only the access the task needs. Grants persist for this bot.
+    pub widen: Option<WidenArgs>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct WidenArgs {
+    /// Absolute folders (or files) outside the sandbox the command must write.
+    #[serde(default)]
+    pub paths: Vec<String>,
+    /// Hosts the command must reach (`api.example.com`, or `*.example.com` for subdomains).
+    #[serde(default)]
+    pub hosts: Vec<String>,
+    /// Why the operator's task needs them.
+    pub reason: String,
 }
 
 pub struct ShellExecTool {
@@ -105,10 +119,10 @@ impl TypedTool for ShellExecTool {
     }
 
     fn description(&self) -> &str {
-        "Run a command in the server workspace. Search, edit, build and test here. Check files before and after edits. \
-         For long jobs use async_after_ms or process: {action: 'start'}, then process with list, status, logs, wait or stop. \
-         In direct desktop chat only, target=client requests operator approval for capabilities or codex exec <task>. \
-         Local Codex can read the pinned Space via MCP. Apply and verify changes on the server."
+        "Work on server files directly. Never run coding CLIs on the server, even through scripts. \
+         Inspect files before editing and verify changes. Use git_remote for network Git operations and github for gh. For long jobs use async_after_ms or process: {action: 'start'}, then list, status, logs, wait or stop. \
+         In direct desktop chat only, use target=client for command=capabilities, then codex exec <plain text task> if available. \
+         Each request needs approval. Codex can only read the pinned Space's verified local folder. Never retry on another host."
     }
 
     fn returns_outside_content(&self, args: &serde_json::Value) -> bool {
@@ -124,6 +138,15 @@ impl TypedTool for ShellExecTool {
         });
         if !control && args.command.trim().is_empty() {
             return Err(AppError::Validation("command is required".into()));
+        }
+        if args.widen.is_some()
+            && (args.process.is_some()
+                || args.async_after_ms.is_some()
+                || matches!(args.target, super::computer::ComputerTarget::Client))
+        {
+            return Err(AppError::Validation(
+                "widen requires a foreground server command".into(),
+            ));
         }
         if control && (!args.command.is_empty() || args.cwd.is_some()) {
             return Err(AppError::Validation(
@@ -153,6 +176,10 @@ impl TypedTool for ShellExecTool {
                 timeout_secs,
             )
             .await;
+        }
+        // Explicit process starts share the guard in BackgroundProcessTool.
+        if args.process.is_none() {
+            crate::shell_runner::check_server_coding_cli(&args.command)?;
         }
         if args.process.is_some() || args.async_after_ms.is_some() {
             if !ctx.background_process_allowed {
@@ -233,6 +260,13 @@ impl TypedTool for ShellExecTool {
             .unwrap_or_else(|| rushdino_common::init::work_dir(&self.home));
 
         guard_sensitive_file(&args.command)?;
+        let widened = match args.widen {
+            Some(widen) => match self.widen(ctx, &args.command, widen).await {
+                Ok(note) => note,
+                Err(refused) => return refused.into_result(ctx).await,
+            },
+            None => String::new(),
+        };
         let request = ShellExecRequest {
             command: args.command.clone(),
             workspace,
@@ -275,14 +309,42 @@ impl TypedTool for ShellExecTool {
         }
         let timeout_hint = hint;
         Ok(format!(
-            "status: {}\ncwd: {}\nstdout:\n{}\nstderr:\n{}{}",
+            "{widened}status: {}\ncwd: {}\nstdout:\n{}\nstderr:\n{}{}{}",
             result.exit_status,
             result.cwd.display(),
             clip_output(&result.stdout, OUTPUT_MAX_CHARS),
             clip_output(&result.stderr, OUTPUT_MAX_CHARS),
             timeout_hint,
+            blocked_note(&result.blocked, ctx.workspace_fenced),
         ))
     }
+}
+
+/// What the result says when the sandbox refused the command something.
+fn blocked_note(blocked: &crate::sandbox::Blocked, pinned: bool) -> String {
+    if blocked.is_empty() {
+        return String::new();
+    }
+    let mut note = String::from("\nblocked: the sandbox refused this command");
+    if !blocked.paths.is_empty() {
+        let paths: Vec<String> = blocked
+            .paths
+            .iter()
+            .map(|path| path.display().to_string())
+            .collect();
+        note.push_str(&format!("\n  write: {}", paths.join(", ")));
+    }
+    if !blocked.hosts.is_empty() {
+        note.push_str(&format!("\n  reach: {}", blocked.hosts.join(", ")));
+    }
+    if pinned && !blocked.paths.is_empty() {
+        note.push_str("\nKeep writes inside the pinned Space or temporary folders.");
+    }
+    if !pinned || !blocked.hosts.is_empty() {
+        let scope = if pinned { "hosts" } else { "paths or hosts" };
+        note.push_str(&format!("\nIf required for the task, retry with `widen` for the needed {scope} and explain why."));
+    }
+    note
 }
 
 fn guard_sensitive_file(command: &str) -> Result<()> {
@@ -304,6 +366,9 @@ const OUTPUT_MAX_CHARS: usize = 20_000;
 fn clip_output(text: &str, max: usize) -> String {
     crate::command_output::clip(text, max)
 }
+
+#[path = "bash_widen.rs"]
+mod widen;
 
 #[cfg(test)]
 #[path = "bash_tests.rs"]

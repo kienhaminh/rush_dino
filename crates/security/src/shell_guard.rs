@@ -1,14 +1,15 @@
-//! The OS guard on the shells bots start (`bash` and background processes): a Seatbelt profile
-//! that allows everything except reaching the runtime home's private state and the operator's
-//! rarely used credential stores. It is not a sandbox: commands keep the whole machine, the
-//! network and their own tools; only the secrets, the database, update state, the bots' browser
-//! sessions, cloud and signing keys and browser profiles are out of reach, and the files the
-//! server reads as configuration or runs on its own stay read-only.
+//! The OS guard on the shells bots start (`bash` and background processes), on macOS: a
+//! Seatbelt profile built from the command's [`Fence`]. Writes are refused outside the fence's
+//! folders, direct network connections outside the machine are refused when the fence sends
+//! traffic through the egress proxy, and wherever the fence reaches, the runtime home's private
+//! state and the operator's credential stores stay out of reach and the files the server reads
+//! as configuration or runs on its own stay read-only. Everything else (processes, IPC, reading
+//! the rest of the disk) is allowed, so commands keep their own tools.
 //! A command that starts its own Seatbelt sandbox (`swift build`, Chrome, a sandboxed `codex`)
 //! cannot do so inside it: macOS refuses a sandbox inside a sandbox.
 use std::path::{Path, PathBuf};
 
-use crate::confinement::sbpl_string;
+use crate::{confinement::sbpl_string, fence::Fence};
 
 /// Runtime-home entries that hold credentials or runtime state. No bot tool reads or writes
 /// them; the in-process file tools refuse the same names.
@@ -48,10 +49,27 @@ pub(crate) const SHELL_READ_ONLY: [&str; 5] = [
 /// the daemons attached to the operator's Chrome.
 const BROWSER_SOCKETS: &str = ".agent-browser/namespaces/rushdino-";
 
-/// Credential stores under the operator's home that a bot's shell may not open: cloud and
-/// cluster keys, signing keys, and browser profiles with their cookies and saved passwords.
-/// `~/.ssh` and `~/.config/gh` stay open while bots still push with git themselves.
-pub const USER_CREDENTIAL_STORES: [&str; 20] = [
+/// The operator's SSH agents (launchd's and 1Password's) and git's credential helpers, which
+/// would hand a bot the keys the server's `git_remote` tool keeps for it.
+const KEY_AGENTS: &str =
+    "(deny network-outbound (regex #\"^/private/tmp/com\\.apple\\.launchd\\.[^/]+/Listeners$\"))\n\
+     (deny network-outbound (regex #\"/2BUA8C4S2C\\.com\\.1password/t/agent\\.sock$\"))\n\
+     (deny network-outbound (regex #\"/\\.1password/agent\\.sock$\"))\n\
+     (deny process-exec (regex #\"/git-credential-[^/]+$\"))\n";
+
+/// Credential stores under the operator's home that a bot's shell may not open: SSH keys, git's
+/// and the GitHub CLI's sign-ins (bots push and use `gh` through the server's `git_remote` and
+/// `github` tools), cloud and cluster keys, signing keys, and browser profiles with their
+/// cookies and saved passwords.
+pub const USER_CREDENTIAL_STORES: [&str; 28] = [
+    ".codex/auth.json",
+    ".claude/.credentials.json",
+    ".gemini/oauth_creds.json",
+    ".local/share/opencode/auth.json",
+    ".ssh",
+    ".config/gh",
+    ".netrc",
+    ".git-credentials",
     ".aws",
     ".kube",
     ".gnupg",
@@ -122,25 +140,46 @@ pub fn docker_config_holds_passwords(path: &Path) -> bool {
         })
 }
 
-/// The Seatbelt profile for a bot's shell under `runtime_home`. `user_home` is the operator's
-/// home folder, where agent-browser keeps its daemon sockets. Both are resolved through
-/// symlinks first, since Seatbelt matches real paths.
-pub fn profile(runtime_home: &Path, user_home: Option<&Path>) -> Result<String, String> {
-    profile_with_writes(runtime_home, user_home, None)
-}
-
-/// Apply Space write grants before the private-state denials so those always win.
-pub fn profile_with_writes(
+/// Build a normal shell profile with the command fence.
+pub fn profile(
     runtime_home: &Path,
     user_home: Option<&Path>,
-    writable: Option<&[PathBuf]>,
+    fence: &Fence,
+) -> Result<String, String> {
+    profile_inner(runtime_home, user_home, fence, None)
+}
+
+/// Build a Space profile with strict canonical write roots and its network policy.
+pub fn profile_for_space(
+    runtime_home: &Path,
+    user_home: Option<&Path>,
+    writable: &[PathBuf],
+    proxied_network: bool,
+) -> Result<String, String> {
+    let fence = Fence {
+        writable: Vec::new(),
+        proxied_network,
+    };
+    profile_inner(runtime_home, user_home, &fence, Some(writable))
+}
+
+fn profile_inner(
+    runtime_home: &Path,
+    user_home: Option<&Path>,
+    fence: &Fence,
+    strict: Option<&[PathBuf]>,
 ) -> Result<String, String> {
     let home = real(runtime_home)?;
+    let user_home = user_home.and_then(|path| real(path).ok());
     let mut profile = String::from("(version 1)\n(allow default)\n");
-    if let Some(roots) = writable {
+    if let Some(roots) = strict {
         profile.push_str("(deny file-write*)\n(allow file-write* (literal \"/dev/null\"))\n");
         for root in roots {
-            if !root.is_absolute() || root.parent().is_none() || real(root)? != *root {
+            if !root.is_absolute()
+                || root.parent().is_none()
+                || real(root)? != *root
+                || !root.is_dir()
+            {
                 return Err("Space write roots must be canonical directories".into());
             }
             profile.push_str(&format!(
@@ -148,6 +187,20 @@ pub fn profile_with_writes(
                 quoted(root)?
             ));
         }
+    } else if !fence.writes_anywhere() {
+        profile.push_str("(deny file-write*)\n(allow file-write* (subpath \"/dev\"))\n");
+        for root in &fence.writable {
+            let Some(root) = crate::fence::real(root) else {
+                continue;
+            };
+            profile.push_str(&format!(
+                "(allow file-write* (subpath {}))\n",
+                quoted(&root)?
+            ));
+        }
+    }
+    if fence.proxied_network {
+        profile.push_str("(deny network-outbound)\n(allow network-outbound (remote tcp \"localhost:*\"))\n(allow network-outbound (subpath \"/\"))\n");
     }
     for name in RUNTIME_PRIVATE.iter().chain(&SHELL_PRIVATE) {
         profile.push_str(&format!(
@@ -160,13 +213,13 @@ pub fn profile_with_writes(
         "(deny file-read* file-write* network-outbound (regex #\"^{}/data\\.db\"))\n",
         regex_escape(&text(&home)?)?
     ));
-    if let Some(user_home) = user_home.and_then(|path| real(path).ok()) {
+    if let Some(user_home) = &user_home {
         profile.push_str(&format!(
             "(deny file-read* file-write* network-outbound (regex #\"^{}/{}\"))\n",
-            regex_escape(&text(&user_home)?)?,
+            regex_escape(&text(user_home)?)?,
             regex_escape(BROWSER_SOCKETS)?
         ));
-        for store in credential_stores(&user_home) {
+        for store in credential_stores(user_home) {
             // A store that is a link elsewhere is closed where it leads too.
             let mut paths = vec![store.clone()];
             if let Ok(target) = store.canonicalize() {
@@ -182,11 +235,20 @@ pub fn profile_with_writes(
             }
         }
     }
+    profile.push_str(KEY_AGENTS);
     for name in SHELL_READ_ONLY {
         profile.push_str(&format!(
             "(deny file-write* (subpath {}))\n",
             quoted(&home.join(name))?
         ));
+    }
+    if let Some(user_home) = &user_home {
+        for config in crate::fence::cli_config(user_home) {
+            profile.push_str(&format!(
+                "(deny file-write* (subpath {}))\n",
+                quoted(&config)?
+            ));
+        }
     }
     // The runtime home and every folder above it keep their names, so a command cannot move
     // the protected paths somewhere the rules above do not name.

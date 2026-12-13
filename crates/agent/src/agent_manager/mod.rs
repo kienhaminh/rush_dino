@@ -9,7 +9,7 @@ pub use template::{
 
 use std::{
     collections::BTreeMap,
-    path::{Path, PathBuf},
+    path::PathBuf,
     sync::{Arc, RwLock},
 };
 
@@ -43,10 +43,6 @@ impl AgentManager {
             pool: Some(pool),
             bots: Arc::new(RwLock::new(BTreeMap::new())),
         }
-    }
-
-    pub fn agents_dir(&self) -> &Path {
-        &self.agents_dir
     }
 
     /// Rejects names that could escape the workspace directory via path traversal,

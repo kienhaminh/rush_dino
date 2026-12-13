@@ -33,6 +33,7 @@ impl ShellExecutor for MockBroker {
             stderr: String::new(),
             cwd: PathBuf::from("/tmp/host"),
             source_tag: rushdino_security::guardrail::types::SourceTag::LocalFile,
+            blocked: Default::default(),
         })
     }
 
@@ -41,6 +42,7 @@ impl ShellExecutor for MockBroker {
             workspace: request.workspace.clone(),
             cwd: PathBuf::from("/tmp/host"),
             env: Vec::new(),
+            fence: rushdino_security::fence::Fence::open(),
         })
     }
 
@@ -177,6 +179,7 @@ async fn shell_timeout_suggests_background_process() {
                 workspace: request.workspace.clone(),
                 cwd: PathBuf::from("/tmp"),
                 env: Vec::new(),
+                fence: rushdino_security::fence::Fence::open(),
             })
         }
         async fn execute_prepared_shell(
@@ -287,6 +290,7 @@ mod lifting_the_guard {
                 },
                 cwd: PathBuf::from("/tmp/host"),
                 source_tag: rushdino_security::guardrail::types::SourceTag::LocalFile,
+                blocked: Default::default(),
             })
         }
 
@@ -295,6 +299,7 @@ mod lifting_the_guard {
                 workspace: request.workspace.clone(),
                 cwd: PathBuf::from("/tmp/host"),
                 env: Vec::new(),
+                fence: rushdino_security::fence::Fence::open(),
             })
         }
 
@@ -357,6 +362,36 @@ mod lifting_the_guard {
             .iter()
             .map(|run| run.os_guard)
             .collect()
+    }
+
+    #[tokio::test]
+    async fn declined_desktop_codex_never_runs_in_the_server_shell() {
+        let shell = Arc::new(NestedShell::default());
+        let operator = Operator::answering(&[None]);
+        let tool = tool(&shell, &operator);
+        let ctx = ToolExecutionContext {
+            turn: Turn::Main,
+            desktop_turn: true,
+            ..chat_turn()
+        };
+        let command = "codex exec review the changes";
+        let declined = tool
+            .execute_with_context(&ctx, json!({"target":"client", "command":command}))
+            .await
+            .unwrap_err();
+        assert!(declined.to_string().contains("declined"), "{declined}");
+
+        // A mistaken retry without a target must also stop before launch.
+        tool.execute_with_context(&ctx, json!({"command":command}))
+            .await
+            .unwrap_err();
+        let asked = operator.asked.lock().unwrap();
+        assert_eq!(asked.len(), 1);
+        assert!(matches!(
+            asked[0].computer,
+            Some(crate::ClientTask::Codex { .. })
+        ));
+        assert!(shell.runs.lock().unwrap().is_empty());
     }
 
     // Failure cases: the command reruns without the guard on its own, reruns a different
@@ -545,4 +580,370 @@ async fn supervised_operations_and_async_handoff_share_one_process() {
     tool.execute_with_context(&ctx, json!({"process":{"action":"stop", "id":id}}))
         .await
         .unwrap();
+}
+
+#[tokio::test]
+async fn server_rejects_coding_cli_before_launch() {
+    let broker = Arc::new(MockBroker::default());
+    let home = tempfile::tempdir().unwrap();
+    let pool = rushdino_common::test_db::memory_pool().await.unwrap();
+    let launcher = Arc::new(crate::engine::background_processes::ProcessLauncher {
+        processes: crate::background_processes::BackgroundProcesses::new(home.path().join("bg")),
+        broker: broker.clone(),
+        home: home.path().to_owned(),
+        safety: Arc::new(crate::safety::Safety::load(pool, 1).await.unwrap()),
+        tracer: None,
+    });
+    let tool = super::ShellExecTool::new(30, broker.clone(), home.path().to_owned())
+        .with_process_launcher(launcher.clone());
+    let ctx = ToolExecutionContext {
+        background_process_allowed: true,
+        ..Default::default()
+    };
+    for command in [
+        "codex exec task",
+        "cd src && env X=y /bin/claude",
+        "true | agy",
+        "exec 'opencode'",
+        "if true; then codex<input.txt; fi",
+        "/usr/bin/claude>result.txt",
+    ] {
+        for options in [
+            json!({}),
+            json!({"async_after_ms":10}),
+            json!({"process":{"action":"start"}}),
+        ] {
+            let mut args = options;
+            args["command"] = json!(command);
+            let error = tool.execute_with_context(&ctx, args).await.unwrap_err();
+            assert!(error.to_string().contains("target=client"), "{error}");
+        }
+        let legacy = super::super::background_process::BackgroundProcessTool::new(launcher.clone());
+        let error = legacy
+            .execute_with_context(&ctx, json!({"command":command, "action":"start"}))
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("target=client"), "{error}");
+    }
+    assert!(broker.last_request.lock().unwrap().is_none());
+    for command in [
+        "echo codex",
+        "rg 'claude' src",
+        "printf 'a; codex exec b'",
+        "git status",
+    ] {
+        crate::shell_runner::check_server_coding_cli(command).unwrap();
+    }
+    tool.execute_with_context(&ctx, json!({"command":"echo codex"}))
+        .await
+        .unwrap();
+    assert_eq!(
+        broker
+            .last_request
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .command,
+        "echo codex"
+    );
+    let legacy = super::super::background_process::BackgroundProcessTool::new(launcher);
+    let started = legacy
+        .execute_with_context(
+            &ctx,
+            json!({"command":"printf ordinary", "action":"start", "cwd":home.path()}),
+        )
+        .await
+        .unwrap();
+    let started: serde_json::Value = serde_json::from_str(&started).unwrap();
+    let id = started["id"].as_str().unwrap();
+    let result = legacy
+        .execute_with_context(&ctx, json!({"action":"wait", "id":id, "timeout_secs":5}))
+        .await
+        .unwrap();
+    assert!(result.contains("ordinary"), "{result}");
+}
+
+mod sandbox_widen {
+    use std::{
+        collections::VecDeque,
+        path::PathBuf,
+        sync::{Arc, Mutex},
+    };
+
+    use async_trait::async_trait;
+    use serde_json::json;
+
+    use rushdino_common::{
+        sandbox_grants::{self, GrantKind},
+        security_log, Result,
+    };
+
+    use crate::{
+        caller::Turn,
+        runtime_context::ToolExecutionContext,
+        sandbox::Blocked,
+        system_broker::{
+            InputRequest, InputRequestResult, ShellExecRequest, ShellExecResult, ShellExecutor,
+            ShellLaunch, UserInputBroker,
+        },
+        tool_registry::Tool,
+    };
+
+    /// A shell whose commands the sandbox refuses a folder and a host.
+    #[derive(Default)]
+    struct FencedShell {
+        runs: Mutex<Vec<String>>,
+    }
+
+    #[async_trait]
+    impl ShellExecutor for FencedShell {
+        async fn execute_shell(&self, request: ShellExecRequest) -> Result<ShellExecResult> {
+            self.runs.lock().unwrap().push(request.command.clone());
+            Ok(ShellExecResult {
+                exit_status: "exit status: 1".to_owned(),
+                stdout: String::new(),
+                stderr: "mkdir: /srv/app/out: Permission denied\n".to_owned(),
+                cwd: PathBuf::from("/tmp/host"),
+                source_tag: rushdino_security::guardrail::types::SourceTag::LocalFile,
+                blocked: Blocked {
+                    paths: vec![PathBuf::from("/srv/app/out")],
+                    hosts: vec!["api.weather.example".to_owned()],
+                },
+            })
+        }
+
+        async fn prepare_shell(&self, request: &ShellExecRequest) -> Result<ShellLaunch> {
+            Ok(ShellLaunch {
+                workspace: request.workspace.clone(),
+                cwd: PathBuf::from("/tmp/host"),
+                env: Vec::new(),
+                fence: rushdino_security::fence::Fence::open(),
+            })
+        }
+
+        async fn execute_prepared_shell(
+            &self,
+            request: ShellExecRequest,
+            _: ShellLaunch,
+        ) -> Result<ShellExecResult> {
+            self.execute_shell(request).await
+        }
+    }
+
+    struct Operator {
+        answers: Mutex<VecDeque<&'static str>>,
+        asked: Mutex<Vec<InputRequest>>,
+    }
+
+    #[async_trait]
+    impl UserInputBroker for Operator {
+        async fn request_user_input(&self, request: InputRequest) -> Result<InputRequestResult> {
+            self.asked.lock().unwrap().push(request);
+            let answer = self.answers.lock().unwrap().pop_front().unwrap_or("deny");
+            Ok(InputRequestResult::submitted(json!({ "answer": answer })))
+        }
+    }
+
+    async fn turn(run: &str) -> ToolExecutionContext {
+        let pool = rushdino_common::test_db::memory_pool().await.unwrap();
+        ToolExecutionContext {
+            actor_id: "scout".to_owned(),
+            session_id: Some("session-1".to_owned()),
+            conversation_id: Some("desktop".to_owned()),
+            run_id: Some(run.to_owned()),
+            turn: Turn::Agent,
+            action_request: Some("Fetch the forecast and save it".into()),
+            run_pool: Some(Arc::new(pool)),
+            cancellation_token: Some(tokio_util::sync::CancellationToken::new()),
+            ..Default::default()
+        }
+    }
+
+    fn tool(
+        shell: &Arc<FencedShell>,
+        answers: &[&'static str],
+    ) -> (super::super::ShellExecTool, Arc<Operator>) {
+        let operator = Arc::new(Operator {
+            answers: Mutex::new(answers.iter().copied().collect()),
+            asked: Mutex::default(),
+        });
+        let tool =
+            super::super::ShellExecTool::new(30, shell.clone(), PathBuf::from("/tmp/rd-home"))
+                .with_operator(operator.clone());
+        (tool, operator)
+    }
+
+    #[tokio::test]
+    async fn pinned_work_and_desktop_requests_cannot_expand_server_write_access() {
+        let shell = Arc::new(FencedShell::default());
+        let (tool, operator) = tool(&shell, &["allow"]);
+        let mut ctx = turn("run-pinned").await;
+        let widen = json!({"paths":["/srv/app/out"],"reason":"save results"});
+        ctx.workspace_fenced = true;
+        let result = tool
+            .execute_with_context(&ctx, json!({"command":"make", "widen":widen}))
+            .await
+            .unwrap();
+        assert!(result.contains("pinned Space"), "{result}");
+        ctx.workspace_fenced = false;
+        ctx.turn = Turn::Main;
+        ctx.desktop_turn = true;
+        let error = tool
+            .execute_with_context(
+                &ctx,
+                json!({"target":"client","command":"codex exec review", "widen":widen}),
+            )
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("foreground server"), "{error}");
+        assert!(operator.asked.lock().unwrap().is_empty());
+        assert!(shell.runs.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_refused_write_and_host_come_back_as_blocked_with_how_to_widen() {
+        let shell = Arc::new(FencedShell::default());
+        let (tool, _) = tool(&shell, &[]);
+        let ctx = turn("run-blocked").await;
+        let output = tool
+            .execute_with_context(&ctx, json!({ "command": "mkdir /srv/app/out" }))
+            .await
+            .unwrap();
+        assert!(
+            output.contains("blocked: the sandbox refused this command"),
+            "{output}"
+        );
+        assert!(output.contains("write: /srv/app/out"), "{output}");
+        assert!(output.contains("reach: api.weather.example"), "{output}");
+        assert!(output.contains("`widen`"), "{output}");
+    }
+
+    // Failure cases: a grant the operator gave is not kept for the bot, or the command runs
+    // before anyone decided.
+    #[tokio::test]
+    async fn without_a_reviewer_the_operator_decides_and_the_grant_lasts_for_the_bot() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().canonicalize().unwrap().join("out");
+        let shell = Arc::new(FencedShell::default());
+        let (tool, operator) = tool(&shell, &["allow"]);
+        let ctx = turn("run-allowed").await;
+        let output = tool
+            .execute_with_context(
+                &ctx,
+                json!({
+                    "command": "curl -o out/forecast.json https://api.weather.example/today",
+                    "widen": {
+                        "paths": [folder.display().to_string()],
+                        "hosts": ["https://api.weather.example/today"],
+                        "reason": "the operator asked to fetch and save the forecast"
+                    }
+                }),
+            )
+            .await
+            .unwrap();
+        assert!(output.starts_with("note: the operator widened"), "{output}");
+        assert_eq!(shell.runs.lock().unwrap().len(), 1);
+        assert!(folder.is_dir(), "an approved folder is made");
+        let description = operator.asked.lock().unwrap()[0]
+            .payload
+            .spec
+            .description
+            .clone()
+            .unwrap_or_default();
+        assert!(description.contains("api.weather.example"), "{description}");
+        let pool = ctx.run_pool.as_deref().unwrap();
+        assert_eq!(
+            sandbox_grants::values(pool, "scout", GrantKind::Host)
+                .await
+                .unwrap(),
+            vec!["api.weather.example".to_owned()]
+        );
+        assert_eq!(
+            sandbox_grants::values(pool, "scout", GrantKind::Path)
+                .await
+                .unwrap(),
+            vec![folder.display().to_string()]
+        );
+        // Asked again, nothing new needs deciding.
+        let output = tool
+            .execute_with_context(
+                &ctx,
+                json!({
+                    "command": "ls",
+                    "widen": { "hosts": ["api.weather.example"], "reason": "again" }
+                }),
+            )
+            .await
+            .unwrap();
+        assert!(
+            output.starts_with("note: the sandbox already allowed"),
+            "{output}"
+        );
+        assert_eq!(operator.asked.lock().unwrap().len(), 1);
+    }
+
+    // Failure cases: the whole disk or a request bin's private twin can be asked for and run,
+    // or refusals never stop a bot that keeps pushing.
+    #[tokio::test]
+    async fn refusals_do_not_run_the_command_and_three_in_a_row_stop_the_run_and_pause_the_bot() {
+        let shell = Arc::new(FencedShell::default());
+        let (tool, operator) = tool(&shell, &["deny"]);
+        let ctx = turn("run-refused").await;
+        let ask = |paths: Vec<&str>, hosts: Vec<&str>| {
+            json!({
+                "command": "make install",
+                "widen": { "paths": paths, "hosts": hosts, "reason": "needed" }
+            })
+        };
+        let first = tool
+            .execute_with_context(&ctx, ask(vec!["/"], vec![]))
+            .await
+            .unwrap();
+        assert!(
+            first.starts_with("status: not run\nwiden refused: /: the whole disk"),
+            "{first}"
+        );
+        let second = tool
+            .execute_with_context(&ctx, ask(vec![], vec!["169.254.169.254"]))
+            .await
+            .unwrap();
+        assert!(second.contains("private address"), "{second}");
+        assert!(
+            operator.asked.lock().unwrap().is_empty(),
+            "rules refuse without asking"
+        );
+        let third = tool
+            .execute_with_context(&ctx, ask(vec![], vec!["api.other.example"]))
+            .await
+            .expect_err("the third refusal stops the run");
+        assert!(
+            third.to_string().contains("refused 3 requests in a row"),
+            "{third}"
+        );
+        assert_eq!(
+            operator.asked.lock().unwrap().len(),
+            1,
+            "the reviewer was not sure"
+        );
+        assert!(shell.runs.lock().unwrap().is_empty());
+        assert!(ctx.cancellation_token.as_ref().unwrap().is_cancelled());
+        let pool = ctx.run_pool.as_deref().unwrap();
+        let paused: Option<String> = sqlx::query_scalar(
+            "SELECT paused_reason FROM auto_pause WHERE item_kind = 'agent' AND item_id = 'scout'",
+        )
+        .fetch_optional(pool)
+        .await
+        .unwrap();
+        assert_eq!(paused.as_deref(), Some(crate::safety::AUTO_PAUSED_BOUNDARY));
+        for kind in ["sandbox_widen_refused", "sandbox_run_stopped"] {
+            assert!(
+                !security_log::list(pool, Some(kind), None, 10)
+                    .await
+                    .unwrap()
+                    .is_empty(),
+                "{kind} logged"
+            );
+        }
+    }
 }

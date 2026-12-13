@@ -137,6 +137,13 @@ impl BotAdmin {
         reports_to: Option<&str>,
     ) -> Result<BotSummary> {
         let saved = update_agent_for_caller(ctx, &self.manager, self.caps(), input).await?;
+        if saved.name == crate::agent_manager::MAIN_BOT_ID {
+            if let Some(pool) = ctx.run_pool.as_deref() {
+                if let Err(error) = crate::fresh_bootstrap::mark_completed(pool).await {
+                    tracing::warn!(%error, "could not retire fresh-install bootstrap after manage_bots update");
+                }
+            }
+        }
         self.placed(saved, reports_to).await
     }
 

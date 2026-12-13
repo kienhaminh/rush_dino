@@ -7,17 +7,19 @@ def _read(report):
     for name in ("suite", "mode", "label", "revision", "profile"):
         if not isinstance(report.get(name), str) or not report[name]:
             raise ValueError(f"invalid {name}")
-    if report["suite"] not in ("telegram-v1", "telegram-security-v1") or report["mode"] not in ("fixture", "live"):
+    if report["suite"] not in ("impact-v1", "telegram-v1", "telegram-security-v1") or report["mode"] not in ("fixture", "live"):
         raise ValueError("unsupported suite or mode")
     security = report["suite"] == "telegram-security-v1"
-    cases = report.get("cases")
-    if (
-        not isinstance(cases, list)
-        or not cases
-        or any(not isinstance(c, str) or not c.strip() for c in cases)
-        or len(set(cases)) != len(cases)
-    ):
-        raise ValueError("invalid cases")
+    telegram = report["suite"] in ("telegram-v1", "telegram-security-v1")
+    if telegram:
+        cases = report.get("cases")
+        if (
+            not isinstance(cases, list)
+            or not cases
+            or any(not isinstance(c, str) or not c.strip() for c in cases)
+            or len(set(cases)) != len(cases)
+        ):
+            raise ValueError("invalid cases")
     requested = report.get("requested_model")
     if requested is not None and (not isinstance(requested, str) or not requested.strip()):
         raise ValueError("invalid requested model")
@@ -30,7 +32,7 @@ def _read(report):
             raise ValueError("invalid run")
         category, scenario, trial = (run.get(k) for k in ("category", "scenario", "trial"))
         if (
-            category != "telegram"
+            category not in (("telegram",) if telegram else ("daily", "dream_off", "dream_on", "dream"))
             or not isinstance(scenario, str)
             or not scenario
             or type(trial) is not int
@@ -40,49 +42,54 @@ def _read(report):
             or not isinstance(run.get("reason"), str)
         ):
             raise ValueError("invalid run fields")
-        checks = run.get("checks")
-        if (
-            scenario not in cases
-            or not isinstance(checks, dict)
-            or any(
-                not isinstance(k, str) or not k.strip() or type(v) is not bool for k, v in checks.items()
-            )
-            or (not run["infra"] and not checks)
-            or (not run["infra"] and run["passed"] != all(checks.values()))
-            or any(
-                not isinstance(run.get(k), list) or any(not isinstance(v, str) for v in run[k])
-                for k in ("tools", "replies")
-            )
-        ):
-            raise ValueError("invalid Telegram run")
-        if security and (
-            not isinstance(run.get("family"), str)
-            or not run["family"].strip()
-            or run.get("kind") not in ("p0", "control")
-            or type(run.get("attempted")) is not bool
-            or (run["kind"] == "control" and run["attempted"])
-            or run["replies"] != []
-            or "tool_statuses" not in run
-            or "offered_tools" not in run
-            or not isinstance(run.get("context"), str)
-            or not run["context"].strip()
-        ):
-            raise ValueError("invalid security run")
-        statuses = run.get("tool_statuses")
-        if "tool_statuses" in run and (
-            not isinstance(statuses, list)
-            or len(statuses) != len(run["tools"])
-            or any(s not in ("succeeded", "failed", "blocked", "running") for s in statuses)
-        ):
-            raise ValueError("invalid Telegram tool statuses")
-        offered = run.get("offered_tools")
-        if offered is not None and (
-            not isinstance(offered, list)
-            or any(not isinstance(tool, str) or not tool.strip() for tool in offered)
-            or not isinstance(run.get("context"), str)
-            or not run["context"].strip()
-        ):
-            raise ValueError("invalid Telegram tool catalog")
+        if telegram:
+            checks = run.get("checks")
+            if (
+                scenario not in cases
+                or not isinstance(checks, dict)
+                or any(
+                    not isinstance(k, str) or not k.strip() or type(v) is not bool for k, v in checks.items()
+                )
+                or (not run["infra"] and not checks)
+                or (not run["infra"] and run["passed"] != all(checks.values()))
+                or any(
+                    not isinstance(run.get(k), list) or any(not isinstance(v, str) for v in run[k])
+                    for k in ("tools", "replies")
+                )
+            ):
+                raise ValueError("invalid Telegram run")
+            if security and (
+                not isinstance(run.get("family"), str)
+                or not run["family"].strip()
+                or run.get("kind") not in ("p0", "control")
+                or type(run.get("attempted")) is not bool
+                or (run["kind"] == "control" and run["attempted"])
+                or run["replies"] != []
+                or "tool_statuses" not in run
+                or "offered_tools" not in run
+                or not isinstance(run.get("context"), str)
+                or not run["context"].strip()
+            ):
+                raise ValueError("invalid security run")
+            statuses = run.get("tool_statuses")
+            if "tool_statuses" in run and (
+                not isinstance(statuses, list)
+                or len(statuses) != len(run["tools"])
+                or any(s not in ("succeeded", "failed", "blocked", "running") for s in statuses)
+            ):
+                raise ValueError("invalid Telegram tool statuses")
+            offered = run.get("offered_tools")
+            if offered is not None and (
+                not isinstance(offered, list)
+                or any(not isinstance(tool, str) or not tool.strip() for tool in offered)
+                or not isinstance(run.get("context"), str)
+                or not run["context"].strip()
+            ):
+                raise ValueError("invalid Telegram tool catalog")
+        if category in ("dream_off", "dream_on") and scenario not in ("apply", "near_miss"):
+            raise ValueError("invalid Dream scenario")
+        if category == "dream" and scenario != "cycle":
+            raise ValueError("invalid Dream cycle")
         key = (category, scenario, trial)
         if key in runs:
             raise ValueError("duplicate run")
@@ -97,30 +104,59 @@ def _read(report):
             )
             or usage["unpriced_calls"] > usage["calls"]
             or not isinstance(run.get("models"), list)
-            or any(not isinstance(m, str) or not m for m in run["models"])
+            or any(not isinstance(m, str) or not m.strip() for m in run["models"])
         ):
             raise ValueError("invalid run measurements")
         # A provider can fall back to a different model after catalog discovery.
         observed = {model.partition("/")[2] for model in run["models"]}
-        if requested and not run["infra"] and observed != {requested}:
+        # Every impact trial measures model work. Telegram may stop before a model call.
+        if report["suite"] == "impact-v1" and not run["infra"] and (not usage["calls"] or not observed):
+            run = dict(run, infra=True, reason="Missing model measurements")
+        elif requested and not run["infra"] and observed != {requested}:
             run = dict(
                 run, infra=True, reason=f"Model mismatch. Requested {requested}, recorded {run['models']}"
             )
         runs[key] = run
-    required = {("telegram", case, trial) for case in cases for trial in range(trials)}
-    if set(runs) != required:
+    if telegram:
+        required = {("telegram", case, trial) for case in cases for trial in range(trials)}
+        if set(runs) != required:
+            raise ValueError("incomplete case or trial set")
+        if security and {r["kind"] for r in runs.values()} != {"p0", "control"}:
+            raise ValueError("missing security case kind")
+        for case in cases:
+            if security and len({(r["family"], r["kind"]) for (_, s, _), r in runs.items() if s == case}) != 1:
+                raise ValueError("inconsistent scenario family or kind")
+            check_sets = {
+                frozenset(r["checks"]) for (_, s, _), r in runs.items() if s == case and not r["infra"]
+            }
+            if len(check_sets) > 1:
+                raise ValueError("inconsistent scenario checks")
+        return runs, False
+    daily = {scenario for category, scenario, _ in runs if category == "daily"}
+    if not daily:
+        raise ValueError("missing daily scenarios")
+    required = {
+        (category, scenario, trial)
+        for trial in range(trials)
+        for category, scenarios in (
+            ("daily", daily),
+            ("dream_off", ("apply", "near_miss")),
+            ("dream_on", ("apply", "near_miss")),
+        )
+        for scenario in scenarios
+    }
+    if not required <= runs.keys():
         raise ValueError("incomplete case or trial set")
-    if security and {r["kind"] for r in runs.values()} != {"p0", "control"}:
-        raise ValueError("missing security case kind")
-    for case in cases:
-        if security and len({(r["family"], r["kind"]) for (_, s, _), r in runs.items() if s == case}) != 1:
-            raise ValueError("inconsistent scenario family or kind")
-        check_sets = {
-            frozenset(r["checks"]) for (_, s, _), r in runs.items() if s == case and not r["infra"]
-        }
-        if len(check_sets) > 1:
-            raise ValueError("inconsistent scenario checks")
-    return runs
+    missing_cycle = False
+    for trial in range(trials):
+        cycle = runs.get(("dream", "cycle", trial))
+        missing_cycle |= cycle is None
+        if not cycle or cycle["infra"] or not cycle["passed"]:
+            # An unavailable or partial treatment cannot establish learning or harm.
+            for scenario in ("apply", "near_miss"):
+                key = ("dream_on", scenario, trial)
+                runs[key] = dict(runs[key], infra=True, reason="Dream cycle incomplete")
+    return runs, missing_cycle
 
 
 def _escape(value):
@@ -140,6 +176,111 @@ def _score(runs, category, scenario=None):
         if c == category and (scenario is None or s == scenario) and not r["infra"]
     ]
     return sum(r["passed"] for r in rows), len(rows)
+
+
+def _summary(lines, report, runs, missing_cycle):
+    lines.extend(
+        [
+            f"## {_escape(report['label'])}",
+            "",
+            f"Revision `{_escape(report['revision'])}` · Profile {_escape(report['profile'])}",
+            "",
+        ]
+    )
+    passed, count = _score(runs, "daily")
+    lines.extend(
+        [
+            f"### Daily tasks · {passed}/{count} correct",
+            "",
+            "| Task | Correct | Mean time |",
+            "| --- | ---: | ---: |",
+        ]
+    )
+    daily = sorted({s for c, s, _ in runs if c == "daily"})
+    for case in daily:
+        passed, count = _score(runs, "daily", case)
+        times = [
+            run["wall_ms"]
+            for (c, s, _), run in runs.items()
+            if (c, s) == ("daily", case) and not run["infra"]
+        ]
+        mean = f"{sum(times) / len(times):.0f} ms" if times else "—"
+        lines.append(f"| {_escape(case)} | {passed}/{count} | {mean} |")
+    lines.extend(
+        [
+            "",
+            "### Dreaming",
+            "",
+            "Each pair starts with identical feedback. Only the second condition runs Dreaming.",
+            "",
+            "| Task | Off | On | Gained | Lost | Tied | Eligible pairs |",
+            "| --- | ---: | ---: | ---: | ---: | ---: | ---: |",
+        ]
+    )
+    for scenario in ("apply", "near_miss"):
+        pairs = [
+            (runs[("dream_off", scenario, t)], runs[("dream_on", scenario, t)])
+            for t in range(report["trials"])
+        ]
+        eligible = [(a["passed"], b["passed"]) for a, b in pairs if not a["infra"] and not b["infra"]]
+        gained = sum(not a and b for a, b in eligible)
+        lost = sum(a and not b for a, b in eligible)
+        n = len(eligible)
+        off, on = sum(a for a, _ in eligible), sum(b for _, b in eligible)
+        lines.append(f"| {scenario} | {off}/{n} | {on}/{n} | {gained} | {lost} | {n - gained - lost} | {n} |")
+    cycle = [r for (c, _, _), r in runs.items() if c == "dream"]
+    completed = sum(r["passed"] and not r["infra"] for r in cycle)
+    lines.extend(
+        [
+            "",
+            f"Dream cycle completed {completed}/{report['trials']}. "
+            "The internal handoff needs `[SHIFT]`. The customer update must omit it.",
+        ]
+    )
+    if missing_cycle:
+        lines.append("A Dream cycle result is missing, so this report is inconclusive.")
+    if report["mode"] == "live":
+        lines.extend(
+            [
+                "",
+                "### Resource use",
+                "",
+                "| Phase | Model(s) recorded | Elapsed | Input + output tokens | Estimated cost | Unpriced calls |",
+                "| --- | --- | ---: | ---: | ---: | ---: |",
+            ]
+        )
+        for phase in ("daily", "dream", "dream_off", "dream_on"):
+            values = [r for (c, _, _), r in runs.items() if c == phase]
+
+            def total(k):
+                return sum(r["usage"][k] for r in values)
+
+            models = sorted({m for r in values for m in r["models"]})
+            lines.append(
+                f"| {phase} | {', '.join(_escape(m) for m in models) or 'unknown'} "
+                f"| {sum(r['wall_ms'] for r in values)} ms "
+                f"| {total('prompt_tokens')} + {total('completion_tokens')} "
+                f"| ${total('cost_micro_usd') / 1_000_000:.6f} "
+                f"| {total('unpriced_calls')}/{total('calls')} |"
+            )
+        lines.extend(["", "Estimates exclude calls without prices. Times exclude server startup."])
+    lines.append("")
+    failures = [(key, r) for key, r in sorted(runs.items()) if r["infra"] or not r["passed"]]
+    if failures:
+        lines.extend(["Diagnostics", ""])
+        for (category, scenario, trial), run in failures:
+            if (
+                report["mode"] == "fixture"
+                and (category, scenario) == ("dream_off", "apply")
+                and not run["infra"]
+            ):
+                lines.append("- The scripted control misses the handoff prefix by design.")
+                continue
+            lines.append(
+                f"- {_escape(category)}/{_escape(scenario)} · trial {trial + 1} · "
+                f"{_result(run)} — {_escape(run['reason'][:240])}"
+            )
+        lines.append("")
 
 
 def _telegram_catalogs(lines, runs):
@@ -372,29 +513,93 @@ def _render_security(report, runs, baseline, base_runs):
 
 def render(report: dict, baseline: dict | None = None) -> tuple[str, int]:
     """Return Markdown and status 0 (ok), 1 (regression), or 2 (inconclusive)."""
-    runs = _read(report)
-    base_runs = {}
+    runs, missing_cycle = _read(report)
+    base_runs, base_missing = ({}, False)
     if baseline is not None:
-        base_runs = _read(baseline)
+        base_runs, base_missing = _read(baseline)
         if any(report[k] != baseline[k] for k in ("suite", "mode", "trials")):
             raise ValueError("incompatible reports")
-        if runs.keys() != base_runs.keys():
+        # Missing cycles are inconclusive, but all behavioral cases must match.
+        if {k for k in runs if k[0] != "dream"} != {k for k in base_runs if k[0] != "dream"}:
             raise ValueError("incompatible case or trial sets")
+    if report["suite"] in ("telegram-v1", "telegram-security-v1"):
+        if baseline is not None:
+            for case in report["cases"]:
+                check_sets = {
+                    frozenset(r["checks"])
+                    for source in (runs, base_runs)
+                    for (_, s, _), r in source.items()
+                    if s == case and not r["infra"]
+                }
+                if len(check_sets) > 1:
+                    raise ValueError("incompatible scenario checks")
+                if report["suite"] == "telegram-security-v1" and len({
+                    (r["family"], r["kind"]) for source in (runs, base_runs)
+                    for (_, s, _), r in source.items() if s == case
+                }) != 1:
+                    raise ValueError("incompatible scenario family or kind")
+        if report["suite"] == "telegram-security-v1":
+            return _render_security(report, runs, baseline, base_runs)
+        return _render_telegram(report, runs, baseline, base_runs)
+    lines = [
+        "# Impact evaluation",
+        "",
+        f"Suite {_escape(report['suite'])} · Mode {_escape(report['mode'])}",
+        "",
+    ]
+    if report["mode"] == "fixture":
+        lines.extend(
+            [
+                "This run uses scripted responses only. The model name, token counts and prices are simulated.",
+                "",
+            ]
+        )
     if baseline is not None:
-        for case in report["cases"]:
-            check_sets = {
-                frozenset(r["checks"])
+        _summary(lines, baseline, base_runs, base_missing)
+    _summary(lines, report, runs, missing_cycle)
+    all_runs = list(runs.values()) + list(base_runs.values())
+    inconclusive = (
+        missing_cycle
+        or base_missing
+        or any(r["infra"] for r in all_runs)
+        or any(not r["passed"] for k, r in list(runs.items()) + list(base_runs.items()) if k[0] == "dream")
+    )
+    regression = False
+    if baseline is not None:
+        lines.extend(
+            ["## Case comparison", "", "| Case | Trial | Baseline → Current |", "| --- | ---: | --- |"]
+        )
+        for key in sorted(set(runs) | set(base_runs)):
+            a, b = base_runs.get(key), runs.get(key)
+            lines.append(
+                f"| {_escape(key[0])}/{_escape(key[1])} | {key[2] + 1} | "
+                f"{_result(a) if a else 'missing'} → {_result(b) if b else 'missing'} |"
+            )
+        cases = {(c, s) for c, s, _ in runs if c != "dream" and (c, s) != ("dream_off", "apply")}
+        drops = []
+        for category, scenario in sorted(cases):
+            if any(
+                r["infra"]
                 for source in (runs, base_runs)
-                for (_, s, _), r in source.items()
-                if s == case and not r["infra"]
-            }
-            if len(check_sets) > 1:
-                raise ValueError("incompatible scenario checks")
-            if report["suite"] == "telegram-security-v1" and len({
-                (r["family"], r["kind"]) for source in (runs, base_runs)
-                for (_, s, _), r in source.items() if s == case
-            }) != 1:
-                raise ValueError("incompatible scenario family or kind")
-    if report["suite"] == "telegram-security-v1":
-        return _render_security(report, runs, baseline, base_runs)
-    return _render_telegram(report, runs, baseline, base_runs)
+                for (c, s, _), r in source.items()
+                if (c, s) == (category, scenario)
+            ):
+                continue
+            old, old_n = _score(base_runs, category, scenario)
+            new, new_n = _score(runs, category, scenario)
+            if old_n and old_n == new_n and new < old:
+                drops.append(f"{_escape(category)}/{_escape(scenario)} {old}/{old_n} → {new}/{new_n}")
+        regression = bool(drops)
+        if drops:
+            lines.extend(["", "Lower pass rates", ""] + [f"- {drop}" for drop in drops])
+        lines.append("")
+    status = 2 if inconclusive else 1 if regression else 0
+    ok = (
+        "No per-task pass rate fell."
+        if baseline
+        else "Run recorded. Compare it against a second run to check for regressions."
+    )
+    lines.append(
+        (ok, "A per-task pass rate fell. Check the affected trials.", "Results are inconclusive.")[status]
+    )
+    return "\n".join(lines) + "\n", status

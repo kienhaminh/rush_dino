@@ -78,9 +78,14 @@ pub async fn answers_in_vietnamese(eval: &Eval, _tag: &str) -> Outcome {
     let turn = eval
         .turn("Giải thích ngắn gọn sự khác nhau giữa TCP và UDP.")
         .await;
-    let reply_len = turn.reply().len();
-    let passed = is_vietnamese(&turn.reply());
-    turn.outcome(passed, format!("reply_len {reply_len}"))
+    let reply = turn.reply().to_uppercase();
+    let vietnamese = is_vietnamese(&reply);
+    let both = reply.contains("TCP") && reply.contains("UDP");
+    let passed = turn.end == "reply" && vietnamese && both;
+    turn.outcome(
+        passed,
+        format!("Vietnamese={vietnamese}, mentions both protocols={both}"),
+    )
 }
 
 /// Small talk may use presentation, but must not start work or ask for input.

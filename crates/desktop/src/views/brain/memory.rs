@@ -19,7 +19,8 @@ use crate::models::brain::{
     Order, StatusFilter, UNDO_REASONS, UndoState, action_label, actor_label, can_undo,
     change_kind_label, change_phrase, change_was, entry_history, entry_source, filter_changes,
     filter_entries, format_day, format_when, group_by_scope, memory_entries, plain_text, plural,
-    recent_change, record_scope_key, record_state, scope_audience, target_bot, uses_label,
+    recent_change, record_scope_key, record_state, scope_audience, scope_counts, target_bot,
+    uses_label,
 };
 use crate::theme::{
     ActiveRushTheme as _, RADIUS_MD, RushTheme, TYPE_MICRO, TYPE_SECONDARY, action_icon,
@@ -44,6 +45,7 @@ pub(super) fn render(
     let mut filter = view.filter.clone();
     filter.query = view.query.clone();
 
+    let top_row = view.top_row(data, rush, window, cx);
     let header = render_header(view, data, context, rush, window, cx);
     let body = if view.history {
         render_history(view, data, &filter, &now, rush, padding, cx)
@@ -54,6 +56,7 @@ pub(super) fn render(
         .flex_1()
         .min_w_0()
         .h_full()
+        .child(top_row)
         .child(header)
         .child(div().flex_1().min_h_0().child(body));
 
@@ -225,14 +228,72 @@ fn render_header(
             this.history = !this.history;
             cx.notify();
         }));
-    view.header_row(
+    let mut leading = Vec::new();
+    // History has no scope, so the Scope picker shows only beside the list.
+    if let Some(picker) = scope_picker(view, data, context, rush, cx) {
+        leading.push(picker);
+    }
+    leading.push(menu.into_any_element());
+    view.sub_row(
         "brain-memory-drag",
-        vec![menu.into_any_element()],
+        leading,
         vec![history_button.into_any_element()],
-        view.collapsed_title(&context.names),
-        rush,
         window,
     )
+}
+
+/// The Scope filter (All, General, each bot and space, with counts), in the second row.
+fn scope_picker(
+    view: &BrainView,
+    data: &BrainData,
+    context: &BrainContext,
+    rush: RushTheme,
+    cx: &mut Context<BrainView>,
+) -> Option<AnyElement> {
+    if view.history {
+        return None;
+    }
+    let records = data.records.ready()?;
+    let pins = data.pins.ready().map_or(&[][..], Vec::as_slice);
+    let entries = memory_entries(records, pins, &[]);
+    let scopes = scope_counts(&entries, view.filter.status, &context.names);
+    let current = scopes.iter().find(|s| s.key == view.filter.scope);
+    let current_label = current.map_or_else(|| "All".to_owned(), |s| s.label.clone());
+    let current_key = view.filter.scope.clone();
+    let brain = cx.entity();
+    let button = ghost_button("brain-scope")
+        .child(
+            h_flex()
+                .gap_1p5()
+                .items_center()
+                .text_color(rush.text)
+                .child(div().text_color(rush.text_muted).child("Scope"))
+                .child(div().child(current_label))
+                .child(
+                    Icon::new(IconName::ChevronDown)
+                        .size(px(12.0))
+                        .text_color(rush.icon),
+                ),
+        )
+        .dropdown_menu_with_anchor(Anchor::TopLeft, move |menu, _, _| {
+            let mut menu = menu.min_w(px(200.0));
+            for scope in &scopes {
+                let brain = brain.clone();
+                let key = scope.key.clone();
+                menu = menu.item(
+                    PopupMenuItem::new(format!("{}  {}", scope.label, scope.count))
+                        .checked(scope.key == current_key)
+                        .on_click(move |_, _, cx| {
+                            brain.update(cx, |view, cx| {
+                                view.filter.scope = key.clone();
+                                cx.notify();
+                            });
+                        }),
+                );
+            }
+            menu
+        });
+    Some(button.into_any_element())
 }
 
 #[allow(clippy::too_many_arguments)]

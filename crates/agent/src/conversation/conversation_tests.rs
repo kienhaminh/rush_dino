@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use rushdino_common::models::{Message, Role};
+use rushdino_common::models::{ConversationKind, Message, Role};
 
 use super::*;
 
@@ -180,13 +180,10 @@ async fn user_and_agent_conversations_use_explicit_kinds() {
     assert!(user_ids.contains(&"desktop-extra"));
     assert_eq!(user.len(), 2);
     let agent = manager
-        .list_agent_conversations()
+        .get_conversation("agent-chat-1")
         .await
-        .expect("list agent");
-    assert_eq!(
-        agent.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(),
-        vec!["agent-chat-1"]
-    );
+        .expect("get agent");
+    assert_eq!(agent.kind, ConversationKind::Agent);
 }
 
 #[tokio::test]

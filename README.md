@@ -72,7 +72,13 @@ Run backend (`crates/*`) and GPUI Desktop (`crates/desktop/`, toolchain `1.100.1
 RUSHDINO_DEV_SERVER_LOGS=1 ./scripts/dev-server-desktop.sh
 ```
 
-See `scripts/` for local dev watcher/bundle tooling and [docs/windows.md](docs/windows.md) for Windows setup.
+The older `./scripts/dev-watch.sh --desktop` command still starts both watchers. For Windows setup, see [docs/windows.md](docs/windows.md).
+
+For a disposable test database, run `RUSHDINO_HOME=/path/to/test-home scripts/sanity/inspect.sh runs 10` to inspect recent runs. The script also accepts `messages` and `spans` and opens SQLite read-only.
+
+Run `python3 scripts/deadcode.py --full` for a semantic scan of both Rust workspaces. A completed report exits 1 for findings. Check that both rust-analyzer indexes finished and that no checks were skipped before comparing reports.
+
+Run `python3 scripts/eval.py demo` for five everyday tasks and a paired Dreaming check using a scripted local provider. The [evaluation guide](docs/research/rushdino-evals.md) covers saved comparisons across code, prompts and models.
 
 ## Providers, CLI & updates
 

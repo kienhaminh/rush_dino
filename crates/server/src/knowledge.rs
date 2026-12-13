@@ -1,4 +1,6 @@
 //! Space-scoped OKF pages and their immutable, content-addressed revisions.
+pub(crate) mod internal;
+
 use crate::spaces::{clean_path, SpaceStore};
 use rushdino_common::{AppError, Result};
 use serde::Serialize;

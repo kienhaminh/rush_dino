@@ -243,7 +243,7 @@ impl MetricsPanel {
         }
     }
 
-    fn fetch<T, F, Fut>(
+    pub(super) fn fetch<T, F, Fut>(
         &mut self,
         key: String,
         force: bool,

@@ -26,9 +26,10 @@ pub(crate) fn render_client_request<V: ClientRequestHost>(
 ) -> AnyElement {
     let (title, detail, action) = match task {
         ClientTask::Capabilities => (
-            "Share available coding CLIs",
-            "Share installed CLI names with the connected server.".to_owned(),
-            "Share CLI list",
+            "Check for Codex on this computer",
+            "Share whether the Codex CLI is installed. Running it requires separate approval."
+                .to_owned(),
+            "Check once",
         ),
         ClientTask::Read {
             path,
@@ -46,17 +47,28 @@ pub(crate) fn render_client_request<V: ClientRequestHost>(
             task,
             timeout_seconds,
             space,
-        } => (
-            "Run Codex on this computer",
-            format!(
-                "{task}\n\nRead-only · {timeout_seconds}s limit. The server will receive the result.{}",
-                space
-                    .as_ref()
-                    .map(|id| format!("\nCodex can read files in server Space {id}."))
-                    .unwrap_or_default()
-            ),
-            "Run once",
-        ),
+        } => {
+            let scope = match space {
+                Some(id) => {
+                    let state = view.client_request_app_state().read(cx);
+                    let name = state
+                        .spaces
+                        .space(id)
+                        .map_or("this Space", |s| s.name.as_str());
+                    format!(
+                        "Codex can only read the verified folder linked to {name} on this computer. Without that link, the task stops."
+                    )
+                }
+                None => "No folder is shared with Codex.".to_owned(),
+            };
+            (
+                "Run Codex on this computer",
+                format!(
+                    "{scope} The server will receive the result. Time limit of {timeout_seconds}s.\n\n{task}"
+                ),
+                "Run once",
+            )
+        }
     };
     let busy = view.client_request_state().busy.contains(&req.request_id);
     let has_output = view

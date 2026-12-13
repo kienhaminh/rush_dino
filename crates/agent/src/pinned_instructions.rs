@@ -353,22 +353,6 @@ impl PinnedInstructions {
         Ok(render(&self.delivered_for(bot_id).await?))
     }
 
-    pub async fn brief_for(&self, bot_id: &str) -> Option<String> {
-        self.section_for(bot_id).await.unwrap_or_else(|error| {
-            tracing::warn!("pinned instructions: {error}");
-            None
-        })
-    }
-
-    /// The body delivered; `None` when nothing is pinned or the store cannot be read, so a
-    /// brief or turn goes ahead without its pins.
-    pub async fn brief(&self) -> Option<String> {
-        self.section().await.unwrap_or_else(|error| {
-            tracing::warn!("pinned instructions: {error}");
-            None
-        })
-    }
-
     fn checked_text(&self, text: &str) -> Result<String> {
         let text = text.trim();
         if text.is_empty() {

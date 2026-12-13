@@ -3,7 +3,7 @@ version = 1
 name = "RushDino"
 
 [setup]
-script = ""
+script = 'if [ -x scripts/worktree/setup.sh ]; then scripts/worktree/setup.sh .; fi'
 
 [[actions]]
 name = "Run"

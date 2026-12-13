@@ -63,6 +63,42 @@ const SMALL: (f32, f32) = (960.0, 680.0);
 /// right- and bottom-anchored controls stay hit. (Pages run to the window's top edge.)
 type ClickAt = fn(f32, f32) -> (f32, f32);
 
+/// The app sidebar header's Hide sidebar, Search and New chat buttons (centres; header row 46 px).
+const HIDE_SIDEBAR: f32 = 174.0;
+const SIDEBAR_SEARCH: f32 = 204.0;
+
+/// The width the app sidebar takes at window width `w`: 256 px, but none below 1000 px, where it
+/// hides itself.
+fn side_width(w: f32) -> f32 {
+    if w < 1000.0 { 0.0 } else { 256.0 }
+}
+
+/// Where Settings' work area starts: right after the app sidebar (it has no sidebar of its own).
+fn page_x0(w: f32) -> f32 {
+    side_width(w)
+}
+
+/// Centre of Brain's tab `index` (Memory, Skills, Learning) in the header row: after the app
+/// sidebar, or after the notch when it is hidden.
+fn tab_x(w: f32, index: usize) -> f32 {
+    let first = if side_width(w) > 0.0 {
+        side_width(w) + 66.0
+    } else {
+        174.0
+    };
+    first + [0.0, 74.0, 151.0][index]
+}
+
+/// Centre of Learning's section `index` (Health, Agenda, Research) in the second row.
+fn sub_x(w: f32, index: usize) -> f32 {
+    side_width(w) + 52.0 + [0.0, 58.0, 124.0][index]
+}
+
+/// How far a point right of the old 48 px icon rail moved with the app sidebar.
+fn shift(w: f32) -> f32 {
+    side_width(w) - 48.0
+}
+
 /// The window point of a scene's click.
 fn window_point(click: ClickAt, width: f32, height: f32) -> gpui::Point<gpui::Pixels> {
     let (x, y) = click(width, height);
@@ -149,8 +185,15 @@ fn scenes() -> Vec<Scene> {
     vec![
         // Home (chat): bot list, transcript, inspector, composer.
         scene("home", setup_home, true),
+        // Keep all 16 peers visible even on displays that cap offscreen window height.
+        scene("avatar_roster", setup_avatar_roster::<0>, false),
+        scene("avatar_roster_more", setup_avatar_roster::<8>, false),
+        click_scene("avatar_picker", setup_avatar_roster::<0>, |w, _| {
+            (w - 200.0, 155.0)
+        }),
         Scene {
-            final_hover: Some(|_, h| (24.0, h - 98.0)),
+            // The first quota ring in the sidebar footer (scene name kept from the rail).
+            final_hover: Some(|_, h| (24.0, h - 22.0)),
             ..scene(
                 "rail_codex_credits",
                 |state| {
@@ -160,13 +203,37 @@ fn scenes() -> Vec<Scene> {
                 false,
             )
         },
+        // Footer quota rings in each tone: fine, pace, low, exhausted. Windows are placed
+        // relative to the wall clock so each ring's tone is stable whenever it is rendered.
+        scene("quota_footer_states", setup_quota_states, false),
+        // One provider exhausted: Dino (on the default connection) and a pinned bot carry the
+        // clock badge on their roster avatars; the Claude-pinned bot and API-key bots do not.
+        scene(
+            "quota_footer_exhausted_bots",
+            setup_quota_exhausted_bots,
+            false,
+        ),
+        Scene {
+            // The second ring (running out before the reset): card with the run-out line.
+            final_hover: Some(|_, h| (56.0, h - 22.0)),
+            ..scene("quota_footer_pace_card", setup_quota_states, false)
+        },
+        // Footer update button and its popover (fixture state, no network).
+        scene("updates_button", setup_updates_button, false),
+        scene("updates_two", setup_updates_two, false),
+        scene("updates_app_bound", setup_updates_app_bound, false),
+        scene("updates_hosted", setup_updates_hosted, false),
+        scene("updates_mismatch", setup_updates_mismatch, false),
+        scene("updates_installing", setup_updates_installing, false),
+        scene("updates_failed", setup_updates_failed, false),
+        scene("updates_uptodate", setup_updates_uptodate, false),
         scene("home_empty", setup_home_empty, false),
         scene("home_tools", setup_home_tools, false),
         scene("home_team_replies", setup_home_team_replies, false),
         scene("home_table", setup_home_table, false),
         scene("home_team_room", setup_team_room, true),
         click_scene("home_team_room_details", setup_team_room, |_, _| {
-            (788.0, 690.0)
+            (847.0, 690.0)
         }),
         scene("home_running", setup_home_running, false),
         scene("home_failed", setup_home_failed, false),
@@ -175,6 +242,9 @@ fn scenes() -> Vec<Scene> {
         // A single choice too long for a segmented control falls back to radio rows.
         scene("home_form_long_choice", setup_home_form_long_choice, false),
         scene("home_bot", setup_home_bot, false),
+        click_scene("home_bot_personality", setup_home_bot, |w, _| {
+            (w - 40.0, 305.0)
+        }),
         scene("home_starting", setup_home_starting, false),
         scene("home_server_error", setup_home_server_error, false),
         scene("home_api_error", setup_home_api_error, false),
@@ -249,53 +319,64 @@ fn scenes() -> Vec<Scene> {
             false,
         ),
         // Sidebar search toggle (magnifier, left of "+").
-        click_scene("home_search", setup_home, |_, _| (347.0, 23.0)),
+        click_scene("home_search", setup_home, |_, _| (SIDEBAR_SEARCH, 23.0)),
         // Sidebar "+" opens the new-bot editor overlay.
-        click_scene("home_bot_editor", setup_home, |_, _| (377.0, 23.0)),
+        // The Bots section's "+" button.
+        click_scene("home_bot_editor", setup_home, |_, _| (236.0, 228.0)),
         // Inspector close button (top right).
         click_scene("home_inspector_closed", setup_home, |w, _| (w - 36.0, 23.0)),
         // Inspector Work row opens that task's drawer on the Board.
         click_scene("home_work_board", setup_home, |w, _| (w - 160.0, 192.0)),
         // Inspector Setup "Model" select opens its popup menu.
         click_scene("home_setup_model", setup_home, |w, _| (w - 80.0, 680.0)),
-        // Board: views sidebar, columns, drawer, empty, loading and error; the small window
+        // Board: view picker, columns, drawer, empty, loading and error; the small window
         // scrolls sideways.
         scene("board", setup_board, true),
         scene("board_task", setup_board_task, true),
         scene("board_empty", setup_board_empty, false),
         scene("board_loading", setup_board_loading, false),
         scene("board_error", setup_board_error, false),
-        // The sidebar hidden: the notch keeps Show sidebar and Search, the header names the view.
+        // The app sidebar hidden: the notch keeps Show sidebar, the page takes the width.
         scene("board_collapsed", setup_board_collapsed, true),
         scene("board_collapsed_task", setup_board_collapsed_task, false),
-        // The sidebar button past the traffic lights hides it; ⌘\ hides it from the keyboard.
-        click_scene("board_collapse_click", setup_board, |_, _| (106.0, 23.0)),
+        // The app sidebar's Hide button hides it; ⌘\ hides it from the keyboard.
+        click_scene("board_collapse_click", setup_board, |_, _| {
+            (HIDE_SIDEBAR, 23.0)
+        }),
         steps_scene("board_collapse_key", setup_board, None, &[], Some("cmd-\\")),
-        // Show sidebar in the notch brings it back; Search in the notch focuses Filter tasks.
+        // Show sidebar in the notch brings it back.
         click_scene("board_expand_click", setup_board_collapsed, |_, _| {
             (106.0, 23.0)
         }),
+        // The view picker's menu (All tasks, then each bot with its count).
+        click_scene("board_view_menu", setup_board, |w, _| {
+            (side_width(w) + 80.0, 23.0)
+        }),
+        // A bot view: open the picker, choose the first bot (Dino).
         steps_scene(
-            "board_notch_search",
-            setup_board_collapsed,
-            Some(|_, _| (138.0, 23.0)),
-            &[],
-            Some("s s e"),
+            "board_view_bot",
+            setup_board,
+            Some(|w, _| (side_width(w) + 80.0, 23.0)),
+            &[|w, _| (side_width(w) + 80.0, 117.0)],
+            None,
         ),
-        // A bot view (sidebar rows: All tasks, Bots).
-        click_scene("board_view_bot", setup_board, |_, _| (180.0, 229.0)),
-        // Tab reaches the views, ↓ walks them and Enter chooses the focused one (Dino).
+        // Tab reaches the picker, Enter opens its menu, ↓ walks the views and Enter chooses
+        // the focused one.
         steps_scene(
             "board_keyboard_view",
             setup_board,
             None,
             &[],
-            Some("tab tab down enter"),
+            Some("tab enter down down enter"),
         ),
-        // Many bots: the views list scrolls.
-        scene("board_many_bots", setup_board_many_bots, false),
+        // Many bots: the picker's menu lists them all.
+        click_scene("board_many_bots", setup_board_many_bots, |w, _| {
+            (side_width(w) + 80.0, 23.0)
+        }),
         // A click on the scrim closes the drawer without opening the card under it.
-        click_scene("board_task_scrim", setup_board_task, |_, _| (560.0, 200.0)),
+        click_scene("board_task_scrim", setup_board_task, |w, _| {
+            (560.0 + shift(w), 200.0)
+        }),
         // Esc closes the drawer.
         steps_scene(
             "board_task_escape",
@@ -308,7 +389,7 @@ fn scenes() -> Vec<Scene> {
         steps_scene(
             "board_filter_none",
             setup_board,
-            Some(|_, _| (450.0, 84.0)),
+            Some(|w, _| (w - 136.0, 23.0)),
             &[],
             Some("z z z"),
         ),
@@ -316,37 +397,43 @@ fn scenes() -> Vec<Scene> {
         steps_scene(
             "board_search_escape",
             setup_board,
-            Some(|_, _| (450.0, 84.0)),
+            Some(|w, _| (w - 136.0, 23.0)),
             &[],
             Some("z z z escape"),
         ),
         // Brain: Memory list, inspector (docked and floating), History with Undo, Skills,
-        // Learning, loading and error. Sidebar tabs sit at y 61/93/125; the
-        // Memory rows used below are a pin (120), Guidance (230), a bot's (377) and a
-        // project's memory with inline code (470).
+        // Learning, loading and error. The tabs sit in the header row; the
+        // Memory rows used below are a pin (152), Guidance (262), a bot's (409) and a
+        // project's memory with inline code (502).
         scene("brain", setup_brain, true),
         Scene {
             small: true,
-            ..click_scene("brain_inspector", setup_brain, |_, _| (472.0, 120.0))
+            ..click_scene("brain_inspector", setup_brain, |w, _| {
+                (472.0 + shift(w), 152.0)
+            })
         },
         Scene {
             small: true,
-            ..click_scene("brain_record_inspector", setup_brain, |_, _| (472.0, 470.0))
+            ..click_scene("brain_record_inspector", setup_brain, |w, _| {
+                (472.0 + shift(w), 502.0)
+            })
         },
-        click_scene("brain_guidance_inspector", setup_brain, |_, _| {
-            (472.0, 230.0)
+        click_scene("brain_guidance_inspector", setup_brain, |w, _| {
+            (472.0 + shift(w), 262.0)
         }),
-        click_scene("brain_bot_inspector", setup_brain, |_, _| (472.0, 377.0)),
+        click_scene("brain_bot_inspector", setup_brain, |w, _| {
+            (472.0 + shift(w), 409.0)
+        }),
         // Esc closes the inspector. Search hides until wanted: its button atop the sidebar or
         // "/" opens it; Esc clears it, then hides it.
         steps_scene(
             "brain_inspector_esc",
             setup_brain,
-            Some(|_, _| (472.0, 470.0)),
+            Some(|w, _| (472.0 + shift(w), 502.0)),
             &[],
             Some("escape"),
         ),
-        click_scene("brain_search_open", setup_brain, |_, _| (314.0, 23.0)),
+        click_scene("brain_search_open", setup_brain, |w, _| (w - 38.0, 23.0)),
         steps_scene("brain_search", setup_brain, None, &[], Some("/ b u n")),
         steps_scene(
             "brain_search_cleared",
@@ -362,80 +449,75 @@ fn scenes() -> Vec<Scene> {
             &[],
             Some("/ b u n escape escape"),
         ),
-        // The sidebar hidden: the notch keeps Show sidebar and Search, the header names the view.
+        // The app sidebar hidden: the notch keeps Show sidebar, the page takes the width.
         scene("brain_collapsed", setup_brain_collapsed, true),
-        click_scene("brain_collapse_click", setup_brain, |_, _| (106.0, 23.0)),
+        click_scene("brain_collapse_click", setup_brain, |_, _| {
+            (HIDE_SIDEBAR, 23.0)
+        }),
         steps_scene("brain_collapse_key", setup_brain, None, &[], Some("cmd-\\")),
         click_scene("brain_expand_click", setup_brain_collapsed, |_, _| {
             (106.0, 23.0)
         }),
         steps_scene(
-            "brain_notch_search",
-            setup_brain_collapsed,
-            Some(|_, _| (138.0, 23.0)),
-            &[],
-            Some("b u n"),
-        ),
-        steps_scene(
             "brain_collapsed_inspector",
             setup_brain_collapsed,
-            Some(|_, _| (300.0, 470.0)),
+            Some(|w, _| (300.0 + shift(w), 502.0)),
             &[],
             None,
         ),
-        // Every tab names itself in the collapsed header.
+        // Every tab with the app sidebar hidden.
         steps_scene(
             "brain_collapsed_skills",
             setup_brain,
-            Some(|_, _| (140.0, 93.0)),
+            Some(|w, _| (tab_x(w, 1), 23.0)),
             &[],
             Some("cmd-\\"),
         ),
         steps_scene(
             "brain_collapsed_learning",
             setup_brain_learning,
-            Some(|_, _| (140.0, 125.0)),
-            &[|_, _| (458.0, 23.0)],
+            Some(|w, _| (tab_x(w, 2), 23.0)),
+            &[|w, _| (sub_x(w, 1), 66.0)],
             Some("cmd-\\"),
         ),
         steps_scene(
             "brain_collapsed_history",
             setup_brain,
-            Some(|w, _| (w - 56.0, 23.0)),
+            Some(|w, _| (w - 56.0, 66.0)),
             &[],
             Some("cmd-\\"),
         ),
         // A long code span in the quote wraps inside the inspector, docked and floating.
         Scene {
             small: true,
-            ..click_scene("brain_long_code_inspector", setup_brain, |_, _| {
-                (472.0, 578.0)
+            ..click_scene("brain_long_code_inspector", setup_brain, |w, _| {
+                (472.0 + shift(w), 610.0)
             })
         },
         // A staged Guidance item: its row's marker, then its inspector's title.
         scene("brain_staged", setup_brain_learning, false),
-        click_scene("brain_staged_inspector", setup_brain_learning, |_, _| {
-            (472.0, 120.0)
+        click_scene("brain_staged_inspector", setup_brain_learning, |w, _| {
+            (472.0 + shift(w), 152.0)
         }),
-        click_scene("brain_history", setup_brain, |w, _| (w - 56.0, 23.0)),
+        click_scene("brain_history", setup_brain, |w, _| (w - 56.0, 66.0)),
         click_scene(
             "brain_history_undo_failed",
             setup_brain_undo_failed,
-            |w, _| (w - 56.0, 23.0),
+            |w, _| (w - 56.0, 66.0),
         ),
-        click_scene("brain_skills", setup_brain, |_, _| (140.0, 93.0)),
+        click_scene("brain_skills", setup_brain, |w, _| (tab_x(w, 1), 23.0)),
         steps_scene(
             "brain_skill_inspector",
             setup_brain,
-            Some(|_, _| (140.0, 93.0)),
-            &[|_, _| (536.0, 120.0)],
+            Some(|w, _| (tab_x(w, 1), 23.0)),
+            &[|w, _| (536.0 + shift(w), 152.0)],
             None,
         ),
         steps_scene(
             "brain_undo_menu",
             setup_brain,
-            Some(|w, _| (w - 56.0, 23.0)),
-            &[|w, _| (w - 56.0, 153.0)],
+            Some(|w, _| (w - 56.0, 66.0)),
+            &[|w, _| (w - 56.0, 196.0)],
             None,
         ),
         scene("brain_loading", setup_brain_loading, false),
@@ -452,27 +534,27 @@ fn scenes() -> Vec<Scene> {
             setup_brain,
             None,
             &[],
-            Some("tab tab tab tab tab tab tab tab tab tab tab tab down down"),
+            Some("tab tab tab tab tab tab tab down"),
         ),
         steps_scene(
             "brain_skill_proposals",
             setup_brain_skill_proposals,
-            Some(|_, _| (140.0, 93.0)),
-            &[|_, _| (536.0, 120.0)],
+            Some(|w, _| (tab_x(w, 1), 23.0)),
+            &[|w, _| (536.0 + shift(w), 152.0)],
             None,
         ),
         steps_scene(
             "brain_learning_health",
             setup_brain_learning,
-            Some(|_, _| (140.0, 125.0)),
-            &[|_, _| (536.0, 254.0)],
+            Some(|w, _| (tab_x(w, 2), 23.0)),
+            &[|w, _| (536.0 + shift(w), 286.0)],
             None,
         ),
         steps_scene(
             "brain_learning_agenda",
             setup_brain_learning,
-            Some(|_, _| (140.0, 125.0)),
-            &[|_, _| (458.0, 23.0), |_, _| (536.0, 134.0)],
+            Some(|w, _| (tab_x(w, 2), 23.0)),
+            &[|w, _| (sub_x(w, 1), 66.0), |_, _| (536.0, 134.0)],
             None,
         ),
         // Add gap opens the queue form on the page surface, not inside a card.
@@ -490,15 +572,17 @@ fn scenes() -> Vec<Scene> {
         steps_scene(
             "brain_learning_research",
             setup_brain_learning,
-            Some(|_, _| (140.0, 125.0)),
-            &[|_, _| (534.0, 23.0), |_, _| (536.0, 164.0)],
+            Some(|w, _| (tab_x(w, 2), 23.0)),
+            &[|w, _| (sub_x(w, 2), 66.0), |_, _| (536.0, 164.0)],
             None,
         ),
-        // Spaces: sources and quick access on the left; the open Space's files, and beside them who works
+        // Spaces: My Space's overview lists every folder; the open Space's files, and beside them who works
         // there, Results and this computer's folder.
         Scene {
             small: true,
-            ..click_scene("spaces", setup_spaces_overview, |_, _| (140.0, 164.0))
+            ..click_scene("spaces", setup_spaces_overview, |w, _| {
+                (side_width(w) + 180.0, 118.0)
+            })
         },
         scene(
             "spaces_hybrid_online",
@@ -516,15 +600,12 @@ fn scenes() -> Vec<Scene> {
             true,
         ),
         scene("spaces_overview", setup_spaces_overview, true),
-        click_scene("spaces_my_space", setup_spaces, |_, _| (130.0, 91.0)),
-        click_scene("spaces_hide_sidebar", setup_spaces_overview, |_, _| {
-            (106.0, 23.0)
-        }),
+        click_scene("spaces_my_space", setup_spaces, SPACES_CRUMB_HOME),
         steps_scene(
             "spaces_find_folder",
             setup_spaces,
-            Some(|_, _| (314.0, 23.0)),
-            &[],
+            Some(SPACES_CRUMB_HOME),
+            &[SPACES_OVERVIEW_SEARCH],
             Some("a l b u m"),
         ),
         Scene {
@@ -532,26 +613,28 @@ fn scenes() -> Vec<Scene> {
             ..steps_scene(
                 "spaces_find_file",
                 setup_spaces_overview,
-                Some(|_, _| (314.0, 23.0)),
+                Some(SPACES_OVERVIEW_SEARCH),
                 &[],
                 Some("s o n g"),
             )
         },
         Scene {
             small: true,
-            ..click_scene("spaces_subfolder", setup_spaces, |_, _| (426.0, 108.0))
+            ..click_scene("spaces_subfolder", setup_spaces, |w, _| {
+                (426.0 + shift(w), 108.0)
+            })
         },
         steps_scene(
             "spaces_parent_folder",
             setup_spaces,
-            Some(|_, _| (426.0, 108.0)),
-            &[|_, _| (490.0, 23.0)],
+            Some(|w, _| (426.0 + shift(w), 108.0)),
+            &[|w, _| (side_width(w) + 150.0, 23.0)],
             None,
         ),
         steps_scene(
             "spaces_subfolder_new",
             setup_spaces,
-            Some(|_, _| (426.0, 108.0)),
+            Some(|w, _| (426.0 + shift(w), 108.0)),
             &[|w, _| (w - 443.0, 68.0)],
             None,
         ),
@@ -592,7 +675,7 @@ fn scenes() -> Vec<Scene> {
         ),
         // "New" opens the menu of folder, canvas, song, doc and upload.
         click_scene("spaces_new_menu", setup_spaces, |w, _| (w - 417.0, 68.0)),
-        click_scene("spaces_all_folders", setup_spaces, |_, _| (392.0, 23.0)),
+        click_scene("spaces_all_folders", setup_spaces, SPACES_CRUMB_HOME),
         steps_scene(
             "spaces_filtered",
             setup_spaces,
@@ -810,7 +893,7 @@ fn scenes() -> Vec<Scene> {
         click_scene(
             "settings_move_data_background",
             setup_settings_move_data_running,
-            |_, _| (815.0, 557.0),
+            |w, _| (815.0 + shift(w) / 2.0, 557.0),
         ),
         scene(
             "settings_move_data_summary",
@@ -820,7 +903,7 @@ fn scenes() -> Vec<Scene> {
         click_scene(
             "settings_move_data_details",
             setup_settings_move_data_summary,
-            |_, _| (455.0, 459.0),
+            |w, _| (455.0 + shift(w) / 2.0, 459.0),
         ),
         scene("settings_move_data_notice", setup_move_notice, false),
         click_scene(
@@ -959,6 +1042,17 @@ fn scenes() -> Vec<Scene> {
             false,
         ),
         scene("settings_mcp_servers", setup_settings_mcp_servers, true),
+        scene("settings_sandbox", setup_settings_sandbox, true),
+        scene(
+            "settings_sandbox_confirm",
+            setup_settings_sandbox_confirm,
+            false,
+        ),
+        scene(
+            "settings_sandbox_empty",
+            setup_settings_sandbox_empty,
+            false,
+        ),
         scene(
             "settings_mcp_servers_empty",
             setup_settings_mcp_servers_empty,
@@ -996,6 +1090,11 @@ fn scenes() -> Vec<Scene> {
             false,
         ),
         scene("settings_usage", setup_metrics, true),
+        scene("settings_usage_dreaming", setup_usage_dreaming, true),
+        scene("settings_usage_tasks", setup_usage_tasks, true),
+        click_scene("settings_usage_tasks_trace", setup_usage_tasks, |_, _| {
+            (1064.0, 284.0)
+        }),
         scene("settings_usage_sparse", setup_metrics_sparse, false),
         scene("settings_usage_empty", setup_metrics_empty, false),
         scene("settings_usage_error", setup_metrics_error, false),
@@ -1038,12 +1137,12 @@ fn scenes() -> Vec<Scene> {
         steps_scene(
             "settings_usage_tabs_keyboard",
             setup_metrics_bottlenecks,
-            Some(|_, _| (493.0, 92.0)),
+            Some(|w, _| (349.0 + shift(w) / 2.0, 122.0)),
             &[],
             Some("right enter"),
         ),
         Scene {
-            final_hover: Some(|_, _| (1095.0, 177.0)),
+            final_hover: Some(|w, _| (951.0 + shift(w) / 2.0, 207.0)),
             ..scene(
                 "settings_usage_bottlenecks_trace_tooltip",
                 setup_metrics_bottlenecks,
@@ -1053,7 +1152,7 @@ fn scenes() -> Vec<Scene> {
         click_scene(
             "settings_usage_bottlenecks_trace",
             setup_metrics_bottlenecks,
-            |_, _| (1095.0, 177.0),
+            |w, _| (951.0 + shift(w) / 2.0, 207.0),
         ),
         scene(
             "settings_usage_bottlenecks_empty",
@@ -1070,7 +1169,7 @@ fn scenes() -> Vec<Scene> {
         scene(
             "settings_usage_devmode_off",
             setup_metrics_devmode_off,
-            false,
+            true,
         ),
     ]
 }
@@ -1103,7 +1202,7 @@ fn main() {
         app.set_global(rushdino_desktop::shell::TrafficLightsGuide(
             [0xff5f57, 0xfebc2e, 0x28c840].map(theme::hex),
         ));
-        // The app's shortcuts (⌘\ toggles the page sidebar), as the menu bar binds them.
+        // The app's shortcuts (⌘\ toggles the app sidebar), as the menu bar binds them.
         app.bind_keys(rushdino_desktop::app_menu::key_bindings());
         app.new(|_| {
             let mut state = AppState::new_idle();
@@ -1623,6 +1722,124 @@ fn settle(cx: &mut VisualTestAppContext) {
 // ---------------------------------------------------------------------------------------------
 
 fn setup_home(_: &mut AppState) {}
+
+// Cover every persisted shape and palette color in the actual home roster. Dino retains
+// its default avatar; idle peers show their stored expressions rather than presence faces.
+fn setup_avatar_roster<const OFFSET: usize>(state: &mut AppState) {
+    use rushdino_dino::{Expression, Species};
+
+    state.agents.truncate(1);
+    let expressions = Expression::ALL
+        .into_iter()
+        .filter(|e| *e != Expression::Happy);
+    for ((shape, color), expression) in Species::ALL
+        .into_iter()
+        .zip(theme::BOT_AVATAR_COLORS)
+        .zip(expressions)
+        .skip(OFFSET)
+        .take(8)
+    {
+        let mut agent = fixture_agent(shape.as_str(), shape.name(), "", None, None);
+        agent.avatar = Some(json!({
+            "shape": shape.as_str(), "color": color.id, "expression": expression.as_str()
+        }));
+        state.agents.push(agent);
+    }
+}
+
+/// A subscription whose 5-hour and weekly windows have `used` percent used and `elapsed`
+/// percent of their time passed now (resets_at placed from the wall clock).
+fn quota_sub(
+    id: &str,
+    name: &str,
+    provider: &str,
+    five_hour: (f64, f64),
+    weekly: (f64, f64),
+) -> SubscriptionMetrics {
+    let window = |id: &str, label: &str, mins: i64, (used, elapsed): (f64, f64)| QuotaWindow {
+        id: id.to_owned(),
+        label: label.to_owned(),
+        used_percent: used,
+        window_duration_mins: Some(mins),
+        resets_at: Some(
+            (chrono::Utc::now()
+                + chrono::Duration::seconds((mins as f64 * 60.0 * (1.0 - elapsed / 100.0)) as i64))
+            .to_rfc3339(),
+        ),
+    };
+    SubscriptionMetrics {
+        profile_id: id.to_owned(),
+        profile_name: name.to_owned(),
+        provider: provider.to_owned(),
+        plan_type: None,
+        status: "available".to_owned(),
+        observed_at: None,
+        error: None,
+        windows: vec![
+            window("anthropic.five_hour", "Current session", 300, five_hour),
+            window("anthropic.seven_day", "Weekly", 10080, weekly),
+        ],
+        credits: None,
+    }
+}
+
+fn setup_quota_states(state: &mut AppState) {
+    state.subscriptions = vec![
+        quota_sub("q-fine", "Claude", "anthropic", (20.0, 50.0), (30.0, 40.0)),
+        quota_sub("q-pace", "Codex", "openai", (45.0, 40.0), (28.0, 60.0)),
+        quota_sub(
+            "q-low",
+            "Claude low",
+            "anthropic",
+            (92.0, 60.0),
+            (50.0, 50.0),
+        ),
+        quota_sub("q-out", "Codex out", "openai", (100.0, 60.0), (60.0, 50.0)),
+    ];
+}
+
+fn setup_quota_exhausted_bots(state: &mut AppState) {
+    setup_home(state);
+    state.subscriptions = vec![
+        quota_sub(
+            "cli:claude",
+            "Claude Code",
+            "anthropic",
+            (20.0, 50.0),
+            (30.0, 40.0),
+        ),
+        quota_sub(
+            "cli:codex",
+            "OpenAI Codex",
+            "openai",
+            (100.0, 60.0),
+            (60.0, 50.0),
+        ),
+    ];
+    state.capabilities = Some(
+        serde_json::from_value(
+            json!({"activeProvider": "openai", "effectiveProfileId": "cli:codex"}),
+        )
+        .expect("capabilities fixture"),
+    );
+    let pin = |agent: &mut AgentSummary, profile: &str| {
+        agent.profile_id = Some(profile.to_owned());
+        agent.model = agent.resolved_model.clone();
+        agent.model_source = Some("pinned".to_owned());
+    };
+    for agent in &mut state.agents {
+        match agent.id.as_str() {
+            // Dino stays unpinned: it follows the default connection (Codex).
+            "main" => {}
+            "builder" => pin(agent, "cli:codex"),
+            "architect" => pin(agent, "cli:claude"),
+            _ => {
+                agent.resolved_model = Some("deepseek/deepseek-v4".to_owned());
+                pin(agent, "openrouter-key");
+            }
+        }
+    }
+}
 
 fn setup_team_room(state: &mut AppState) {
     state.messages = Arc::new(vec![
@@ -2361,7 +2578,7 @@ fn setup_board(state: &mut AppState) {
 
 fn setup_board_collapsed(state: &mut AppState) {
     setup_board(state);
-    state.page_sidebars.toggle(NavSection::Board);
+    state.sidebar.toggle();
 }
 
 fn setup_board_collapsed_task(state: &mut AppState) {
@@ -2602,6 +2819,8 @@ fn setup_settings_server(state: &mut AppState) {
 fn setup_settings_app(state: &mut AppState) {
     state.active_section = NavSection::Settings;
     state.active_settings_section = SettingsSectionKind::App;
+    // The desktop check is in flight, as it is on first opening.
+    state.updates.desktop_checking = true;
 }
 
 fn setup_hosted_server(state: &mut AppState) {
@@ -2993,9 +3212,10 @@ fn setup_telegram_connected(state: &mut AppState) {
 }
 
 /// The chosen chat's header (64 px) ends 20 px before the 300 px panel, or before the window's
-/// edge once the panel stacks under the chat (below 1100 px); the state select sits at its end.
+/// edge once the panel stacks under the chat (less than 760 px beside the sidebar and the 280 px
+/// list); the state select sits at its end.
 fn channel_header_end(w: f32) -> f32 {
-    if w < 1100.0 {
+    if w - side_width(w) - 280.0 < 760.0 {
         w - 20.0
     } else {
         w - 300.0 - 20.0
@@ -3003,11 +3223,13 @@ fn channel_header_end(w: f32) -> f32 {
 }
 const CHANNEL_STATE_MENU: ClickAt = |w, _| (channel_header_end(w) - 45.0, 32.0);
 const CHANNEL_STATE_BLOCKED: ClickAt = |w, _| (channel_header_end(w) - 55.0, 146.0);
-/// The first list row, under the sidebar's 46 px header and the 28 px "To review" label (48 px
-/// rail, 8 px inset).
-const CHANNEL_FIRST_ROW: ClickAt = |_, _| (48.0 + 8.0 + 140.0, 100.0);
+/// The first list row of the list column, under its 46 px header and the 28 px "To review" label.
+const CHANNEL_FIRST_ROW: ClickAt = |w, _| (side_width(w) + 140.0, 100.0);
+/// The "My Space" crumb at the left of an open Space's trail, and the overview's search field.
+const SPACES_CRUMB_HOME: ClickAt = |w, _| (side_width(w) + 56.0, 23.0);
+const SPACES_OVERVIEW_SEARCH: ClickAt = |w, _| (w - 245.0, 23.0);
 /// The task row under "Started from this chat", right under the summary in the active chat.
-const CHANNEL_FIRST_TASK: ClickAt = |_, _| (520.0, 308.0);
+const CHANNEL_FIRST_TASK: ClickAt = |w, _| (520.0 + shift(w), 308.0);
 
 /// `hh:mm` today (or `days_ago` days before) in the local zone, as the server's UTC stamp, so
 /// the page shows the same times on every run.
@@ -3336,6 +3558,113 @@ fn connector_presets_fixture() -> serde_json::Value {
     ])
 }
 
+/// The next patch release after this app's own version.
+fn next_app_version() -> semver::Version {
+    let mut v = semver::Version::parse(rushdino_desktop::updates::app_version()).unwrap();
+    v.patch += 1;
+    v
+}
+
+/// Update state for the footer scenes: the server runs 0.1.3 (the base fixture), the app is
+/// current and so is every release, unless a scene says otherwise.
+fn updates_fixture(
+    state: &mut AppState,
+    managed: bool,
+    staged: Option<&str>,
+    app_update: bool,
+    open: bool,
+) {
+    use rushdino_desktop::desktop_updates::DesktopRelease;
+    let mut status = update_status_fixture();
+    status.managed_service = managed;
+    status.install_supported = managed;
+    status.last_update = None;
+    status.staged = staged.map(|version| rushdino_desktop::models::chat::StagedUpdateInfo {
+        version: version.to_owned(),
+        sha256: "00".repeat(32),
+    });
+    state.updates.server_status = Some(status);
+    state.updates.desktop_release =
+        app_update.then(|| DesktopRelease::fixture(&next_app_version().to_string()));
+    state.updates.desktop_checked = true;
+    state.updates.latest_server = Some(
+        staged
+            .and_then(|v| semver::Version::parse(v).ok())
+            .unwrap_or_else(|| semver::Version::parse("0.1.3").unwrap()),
+    );
+    state.updates.open = open;
+}
+
+fn setup_updates_button(state: &mut AppState) {
+    setup_home(state);
+    updates_fixture(state, true, None, true, false);
+}
+
+fn setup_updates_two(state: &mut AppState) {
+    setup_home(state);
+    state.updates.server_host = Some(host_fixture("vps-1", None));
+    updates_fixture(state, true, Some("0.1.4"), true, true);
+}
+
+fn setup_updates_app_bound(state: &mut AppState) {
+    setup_home(state);
+    updates_fixture(state, true, Some("0.1.4"), true, true);
+    state.updates.placement_override =
+        Some(rushdino_desktop::updates::decide::ServerPlacement::AppBound);
+}
+
+fn setup_updates_hosted(state: &mut AppState) {
+    setup_home(state);
+    state.updates.server_host = Some(host_fixture("web", Some("Railway")));
+    updates_fixture(state, false, None, true, true);
+    // The server's latest release is newer than what runs there.
+    state.updates.latest_server = Some(semver::Version::parse("0.1.4").unwrap());
+}
+
+fn setup_updates_mismatch(state: &mut AppState) {
+    use rushdino_desktop::client::backend::CompatIssue;
+    setup_home(state);
+    updates_fixture(state, true, None, true, true);
+    state.server_status =
+        ServerStatus::Error(CompatIssue::ServerNeedsNewerApp.message(false).to_owned());
+}
+
+fn setup_updates_installing(state: &mut AppState) {
+    setup_home(state);
+    updates_fixture(state, true, Some("0.1.4"), false, true);
+    if let Some(status) = state.updates.server_status.as_mut() {
+        status.apply_requested = true;
+    }
+}
+
+fn setup_updates_failed(state: &mut AppState) {
+    setup_home(state);
+    updates_fixture(state, true, Some("0.1.4"), false, true);
+    if let Some(status) = state.updates.server_status.as_mut() {
+        status.failure = Some(rushdino_desktop::models::chat::UpdateFailureReceipt {
+            version: "0.1.4".to_owned(),
+            message: "The downloaded server did not pass its checksum.".to_owned(),
+            at: "2026-12-13T10:00:00Z".to_owned(),
+        });
+    }
+}
+
+/// After Check for Updates… with nothing new: the quiet "up to date" note.
+fn setup_updates_uptodate(state: &mut AppState) {
+    setup_home(state);
+    updates_fixture(state, true, None, false, true);
+}
+
+fn host_fixture(name: &str, platform: Option<&str>) -> rushdino_desktop::models::chat::ServerHost {
+    rushdino_desktop::models::chat::ServerHost {
+        name: name.to_owned(),
+        os: "linux".to_owned(),
+        arch: "x86_64".to_owned(),
+        version: "0.1.3".to_owned(),
+        platform: platform.map(str::to_owned),
+    }
+}
+
 fn update_status_fixture() -> rushdino_desktop::models::UpdateStatusSnapshot {
     serde_json::from_value(json!({
         "currentVersion": "0.1.3",
@@ -3378,8 +3707,9 @@ fn setup_settings_server_cant_connect(state: &mut AppState) {
 
 // The server row's ⋯ and the Version row's: 24 px buttons 16 px inside the right edge of the
 // 640 px page column.
-const SERVER_ROW_MORE: ClickAt = |w, _| (336.0 + (w - 336.0 + 640.0) / 2.0 - 28.0, 106.0);
-const SERVER_VERSION_MORE: ClickAt = |w, _| (336.0 + (w - 336.0 + 640.0) / 2.0 - 28.0, 163.0);
+const SERVER_ROW_MORE: ClickAt = |w, _| (page_x0(w) + (w - page_x0(w) + 640.0) / 2.0 - 28.0, 136.0);
+const SERVER_VERSION_MORE: ClickAt =
+    |w, _| (page_x0(w) + (w - page_x0(w) + 640.0) / 2.0 - 28.0, 193.0);
 /// Settings › Providers with Claude's row opened to its session and weekly windows.
 fn setup_settings_providers_expanded(state: &mut AppState) {
     setup_settings_providers(state);
@@ -3491,6 +3821,51 @@ fn setup_settings_server_devmode_end(state: &mut AppState) {
         connectors: Some(Ok(connectors_fixture())),
         update_status: Some(update_status_fixture()),
         scroll_to_bottom: true,
+        ..Default::default()
+    }));
+}
+
+fn sandbox_fixture(undoing: Option<&str>) -> SettingsFixture {
+    let ago = |secs: i64| (chrono::Utc::now() - chrono::Duration::seconds(secs)).to_rfc3339();
+    SettingsFixture {
+        config: Some(settings_config_fixture()),
+        checkpoints: Some(serde_json::json!({ "items": [
+            { "id": "c1", "runId": "r1", "botId": "scout", "repo": "/Users/kien/code/rush_dino", "commitId": "a1", "createdAt": ago(4 * 60), "restoredAt": null },
+            { "id": "c2", "runId": "r2", "botId": "builder", "repo": "/Users/kien/code/web-app", "commitId": "a2", "createdAt": ago(3 * 3_600), "restoredAt": null },
+            { "id": "c3", "runId": "r3", "botId": "scout", "repo": "/Users/kien/code/rush_dino", "commitId": "a3", "createdAt": ago(86_400 * 2), "restoredAt": ago(86_400) }
+        ]})),
+        grants: Some(serde_json::json!({ "items": [
+            { "botId": "scout", "kind": "host", "value": "api.openweathermap.org", "grantedBy": "reviewer", "reason": "The operator asked for tomorrow's forecast", "createdAt": ago(600) },
+            { "botId": "builder", "kind": "path", "value": "/Users/kien/code/shared-ui", "grantedBy": "operator", "reason": "Update the shared button in the design kit", "createdAt": ago(7_200) },
+            { "botId": "builder", "kind": "host", "value": "registry.example-cdn.net", "grantedBy": "learned", "reason": "reached while the egress proxy only recorded", "createdAt": ago(86_400 * 3) }
+        ]})),
+        checkpoint_undoing: undoing.map(str::to_owned),
+        ..Default::default()
+    }
+}
+
+/// Settings › Sandbox: runs that can be undone, one undone, and what bots were allowed.
+fn setup_settings_sandbox(state: &mut AppState) {
+    state.active_section = NavSection::Settings;
+    state.active_settings_section = SettingsSectionKind::Sandbox;
+    settings_snapshot::set(Some(sandbox_fixture(None)));
+}
+
+/// Settings › Sandbox with an undo waiting to be confirmed.
+fn setup_settings_sandbox_confirm(state: &mut AppState) {
+    state.active_section = NavSection::Settings;
+    state.active_settings_section = SettingsSectionKind::Sandbox;
+    settings_snapshot::set(Some(sandbox_fixture(Some("c1"))));
+}
+
+/// Settings › Sandbox before any bot changed a repository or was allowed more.
+fn setup_settings_sandbox_empty(state: &mut AppState) {
+    state.active_section = NavSection::Settings;
+    state.active_settings_section = SettingsSectionKind::Sandbox;
+    settings_snapshot::set(Some(SettingsFixture {
+        config: Some(settings_config_fixture()),
+        checkpoints: Some(serde_json::json!({ "items": [] })),
+        grants: Some(serde_json::json!({ "items": [] })),
         ..Default::default()
     }));
 }
@@ -3786,13 +4161,18 @@ fn setup_settings_connectors_error(state: &mut AppState) {
 // at about y 123 (header 50, subtitle, 24 px gap, section label, 8 px gap).
 const CONNECTORS_GMAIL_MORE: ClickAt = |w, _| {
     (
-        336.0 + (w - 336.0 + 688.0) / 2.0 - 24.0 - 640.0 + 291.0,
-        151.0,
+        page_x0(w) + (w - page_x0(w) + 688.0) / 2.0 - 24.0 - 640.0 + 291.0,
+        181.0,
     )
 };
 
 // 7d segment: 169 px left of the 688 px page column's right padding edge.
-const METRICS_RANGE_7D: ClickAt = |w, _| (336.0 + (w - 336.0 + 688.0) / 2.0 - 24.0 - 169.0, 37.0);
+const METRICS_RANGE_7D: ClickAt = |w, _| {
+    (
+        page_x0(w) + (w - page_x0(w) + 688.0) / 2.0 - 24.0 - 169.0,
+        67.0,
+    )
+};
 
 fn metrics_fixture() -> serde_json::Value {
     let days = [
@@ -3828,6 +4208,12 @@ fn metrics_fixture() -> serde_json::Value {
             "toolCalls": 2140, "toolErrors": 61, "logErrors": 2
         },
         "timeline": timeline,
+        "bots": [
+            { "agentId": "builder", "totalTokens": 1_800_000, "turns": 30, "costUsd": 19.02 },
+            { "agentId": "main", "totalTokens": 3_200_000, "turns": 50, "costUsd": 18.70 },
+            { "agentId": "architect", "totalTokens": 880_000, "turns": 16, "costUsd": 9.50 },
+            { "agentId": "linh-nguyen", "totalTokens": 342_000, "turns": 12, "costUsd": 2.20 }
+        ],
         "models": [
             { "provider": "codex", "model": "gpt-6.2-sol", "totalTokens": 3_900_000 },
             { "provider": "claude", "model": "claude-opus-5-5", "totalTokens": 1_800_000 },
@@ -4045,6 +4431,66 @@ fn setup_metrics_bottlenecks_error(state: &mut AppState) {
         state,
         "Bottlenecks",
         json!({ "tabError": "Server returned HTTP 500" }),
+    );
+}
+
+fn setup_usage_dreaming(state: &mut AppState) {
+    state.developer_mode = false;
+    setup_metrics_with(
+        state,
+        json!({
+            "overview": metrics_fixture(), "showDream": true, "expandedProposal":"proposal-applied",
+            "proposalDetail": {
+              "proposal":{"id":"proposal-applied","kind":"skill","subject":"File reading","status":"applied","createdAt":"2026-11-30T18:05:00Z","reason":"Checks passed","costUsd":0.041,"tokens":12500,"observedTasks":10,"savingsUsd":0.14},
+              "before":"Read the file before editing.","after":"Reuse a recent read if the file is unchanged.","diff":null,"evidenceIds":["e1","e2"],"redacted":false,
+              "events":[{"status":"tested","reason":"Both checks passed","createdAt":"2026-11-30T18:04:00Z","dreamId":"cycle","data":{"cases":[{"id":"case-1","baseline":{"status":"fail","reason":"Repeated the read"},"candidate":{"status":"pass","reason":"Reused the read"}}]}},
+                {"status":"applied","reason":"Checks passed","createdAt":"2026-11-30T18:05:00Z","dreamId":"cycle","data":{}}]
+            },
+            "dreaming":{
+              "summary":{"cycles":2,"tokens":43920,"costUsd":0.118,"improved":1,"measuring":0,"reopened":0},
+              "learning":{"confirmed":1,"estimatedSavingsUsd":0.14,"netSavingsUsd":0.022,"calibration":"Limited evidence"},
+              "proposals":[{"id":"proposal-applied","kind":"skill","subject":"File reading","status":"applied","createdAt":"2026-11-30T18:05:00Z","reason":"Checks passed","costUsd":0.041,"tokens":12500,"observedTasks":10,"savingsUsd":0.14},
+                {"id":"proposal-rejected","kind":"skill","subject":"Search shortcuts","status":"rejected","createdAt":"2026-11-29T18:05:00Z","reason":"A safety check failed","costUsd":0.02,"tokens":4500,"observedTasks":0,"savingsUsd":null}],
+              "issues":[{"id":"review","agentId":"main","detector":"repeated_read","priority":1,"status":"improved",
+                "tasks":8,"occurrences":23,"finding":"The same file was read several times before an edit.",
+                "action":"Check the previous read before opening an unchanged file again.",
+                "traceIds":["task-1","task-2"],"checks":["inspect_trace","compare_outcomes"],"costUsd":0.041,
+                "before":{"tasks":10,"tokens":12500,"costUsd":0.042,"correctionRate":null,"signalRate":0.6,"durationMs":39700},
+                "after":{"tasks":10,"tokens":8500,"costUsd":0.028,"correctionRate":null,"signalRate":0.2,"durationMs":25600},
+                "savingsUsd":0.014,"breakEvenTasks":3}],
+              "runs":[{"id":"cycle","startedAt":"2026-11-30T18:05:00Z","durationMs":23100,"status":"completed","tokens":21400,
+                "traceId":"trace","costUsd":0.056,"stages":[{"stage":"investigate","model":"gpt-6.2-sol","calls":3,
+                "issueId":"review","tokens":12500,"promptTokens":9000,"cacheReadTokens":4500,"cacheWriteTokens":null,"costUsd":0.041},
+                {"stage":"gather","model":"gpt-6.2-sol","calls":2,"tokens":8900,"promptTokens":7800,
+                "cacheReadTokens":2100,"cacheWriteTokens":null,"costUsd":0.015}]},
+                {"id":"earlier","startedAt":"2026-11-29T18:00:00Z","status":"completed","tokens":22520,
+                  "traceId":"earlier","costUsd":0.062,"stages":[]}],
+              "detectors":[{"detector":"repeated_read","reviewed":5,"dismissed":2}]
+            }
+        }),
+    );
+}
+
+fn setup_usage_tasks(state: &mut AppState) {
+    dev_snapshot::set(Some(json!({ "trace": dev_trace() })));
+    state.developer_mode = false;
+    setup_metrics_with(
+        state,
+        json!({
+            "overview": metrics_fixture(), "taskBot": "main", "expandedTrace": "request-a",
+            "tasks": [
+                {"title": "Review the weekly sales report", "startedAt": "2026-11-30T06:20:00Z",
+                 "durationMs": 84000, "status": "completed", "totalTokens": 39450, "costUsd": 0.19,
+                 "traces": [{"title": "Review the weekly sales report", "traceId": "request-a"},
+                            {"title": "Include a regional breakdown", "traceId": "request-b"}]},
+                {"title": "Update the release notes", "startedAt": "2026-11-30T04:02:00Z",
+                 "durationMs": 9100, "status": "failed", "totalTokens": 5400, "costUsd": null,
+                 "traces": [{"title": "Update the release notes", "traceId": "request-c"}]},
+                {"title": "Check inventory", "startedAt": "2026-11-29T00:10:00Z",
+                 "durationMs": 24600, "status": "completed", "totalTokens": 27800, "costUsd": 0.12,
+                 "traces": [{"title": "Check inventory", "traceId": "request-d"}]}
+            ]
+        }),
     );
 }
 
@@ -4315,7 +4761,7 @@ fn setup_brain(state: &mut AppState) {
 
 fn setup_brain_collapsed(state: &mut AppState) {
     setup_brain(state);
-    state.page_sidebars.toggle(NavSection::Brain);
+    state.sidebar.toggle();
 }
 
 fn setup_brain_undo_failed(state: &mut AppState) {
@@ -4576,6 +5022,7 @@ fn apply_base_fixture(state: &mut AppState) {
     metrics_snapshot::set(None);
     dev_snapshot::set(None);
     state.show_server_connect = false;
+    state.updates = Default::default();
     state.saved_servers = SavedServers::default();
     state.active_server = Some(ActiveServerInfo {
         profile_id: Some("local".to_owned()),
@@ -4778,7 +5225,7 @@ fn apply_base_fixture(state: &mut AppState) {
     state.work_loaded = true;
     state.work_error = None;
     state.board_task_id = None;
-    state.page_sidebars = Default::default();
+    state.sidebar = Default::default();
     let profile = |id: &str, name: &str, kind: &str, default_model: &str| ProviderProfileSummary {
         id: id.to_owned(),
         name: name.to_owned(),
@@ -4926,7 +5373,7 @@ fn fixture_agent(
         emoji: String::new(),
         workspace: format!("/tmp/agents/{id}"),
         description: description.to_owned(),
-        system_prompt: format!("You are {name}."),
+        system_prompt: "Curious and direct. Explain tradeoffs clearly.".to_owned(),
         rules: None,
         inbox_enabled: true,
         data_capable: false,

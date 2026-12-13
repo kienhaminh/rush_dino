@@ -37,6 +37,8 @@ def collect(args):
     live = args.action == "run"
     if args.trials < 1:
         raise ValueError("Use at least one trial")
+    if not live and args.suite == "impact" and args.trials != 1:
+        raise ValueError("The impact demo runs once. Use --suite telegram to repeat scripted trials")
     env = {k: v for k, v in os.environ.items() if not k.startswith("RUSHDINO_")}
     if live and args.suite == "telegram-security":
         try:
@@ -79,10 +81,11 @@ def collect(args):
     command = ["cargo", "test", "--locked", "-p", "rushdino-server", "--test", "eval", "--", "--exact"]
     module = args.suite.replace("-", "_")
     command += [f"{module}::live", "--ignored"] if live else [f"{module}::offline"]
-    with tempfile.TemporaryDirectory(prefix="rushdino-telegram-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="rushdino-impact-") as tmp:
         raw = Path(tmp) / "results.json"
         env.update(RUSHDINO_HOME=tmp, RUSHDINO_IMPACT_OUT=str(raw))
-        env["RUSHDINO_EVAL_TRIALS"] = str(args.trials)
+        if args.suite in ("telegram", "telegram-security"):
+            env["RUSHDINO_EVAL_TRIALS"] = str(args.trials)
         subprocess.run(command + ["--nocapture"], cwd=ROOT, env=env, check=True)
         result = json.loads(raw.read_text())
     result.update(label=label, revision=rev, requested_model=args.model if live else None)
@@ -99,7 +102,7 @@ def main():
     commands = parser.add_subparsers(dest="action", required=True)
     demo = commands.add_parser("demo", help="Run scripted local checks without a model account")
     demo.add_argument("label", nargs="?")
-    demo.add_argument("--suite", choices=("telegram", "telegram-security"), default="telegram")
+    demo.add_argument("--suite", choices=("impact", "telegram", "telegram-security"), default="impact")
     demo.add_argument("--trials", type=int, default=1)
     run = commands.add_parser("run", help="Use a dedicated test provider. Calls may incur charges")
     run.add_argument("label")
@@ -110,7 +113,7 @@ def main():
     run.add_argument("--profile")
     run.add_argument("--model")
     run.add_argument("--trials", type=int, default=1)
-    run.add_argument("--suite", choices=("telegram", "telegram-security"), default="telegram")
+    run.add_argument("--suite", choices=("impact", "telegram", "telegram-security"), default="impact")
     compare = commands.add_parser("compare", help="Compare two run names from dist/evals")
     compare.add_argument("baseline")
     compare.add_argument("candidate")

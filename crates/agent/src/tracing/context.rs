@@ -344,16 +344,26 @@ impl TraceContext {
         }
         span.attributes_json = Some(attributes.to_string());
         let identity = call.identity.clone().unwrap_or_else(|| self.identity());
-        span.cost_micro_usd = Some(estimate_cost_micro_usd(
-            &identity.provider,
-            &identity.model,
-            usage,
-        ));
+        let dream_call = crate::dreaming::telemetry::attributes().is_some();
+        span.cost_micro_usd = if dream_call
+            && (reported.is_none()
+                || !rushdino_common::pricing::has_price(&identity.provider, &identity.model))
+        {
+            None
+        } else {
+            Some(estimate_cost_micro_usd(
+                &identity.provider,
+                &identity.model,
+                usage,
+            ))
+        };
         span.provider = Some(identity.provider);
         span.model = Some(identity.model);
         span.auth_method = Some(identity.auth_method);
-        span.prompt_tokens = Some(i64::from(usage.prompt_tokens));
-        span.completion_tokens = Some(i64::from(usage.completion_tokens));
+        span.prompt_tokens =
+            (!dream_call || reported.is_some()).then_some(i64::from(usage.prompt_tokens));
+        span.completion_tokens =
+            (!dream_call || reported.is_some()).then_some(i64::from(usage.completion_tokens));
         span.cache_read_tokens = usage.cache_read_tokens.map(i64::from);
         span.cache_write_tokens = usage.cache_write_tokens.map(i64::from);
         span.duration_ms = Some(timing.duration_ms);
@@ -412,6 +422,15 @@ impl TraceContext {
     fn prefix_attributes(&self, span: &SpanRecord, call: &LlmCall) -> serde_json::Value {
         let mut object = serde_json::Map::new();
         object.insert("prefixDigest".into(), call.prefix_digest.clone().into());
+        if let Some((stage, issue)) = crate::dreaming::telemetry::attributes() {
+            object.insert("dreamStage".into(), stage.into());
+            if let Some(id) = crate::dreaming::telemetry::proposal_id() {
+                object.insert("dreamProposal".into(), id.into());
+            }
+            if let Some(issue) = issue {
+                object.insert("dreamIssue".into(), issue.into());
+            }
+        }
         if call.compare_prefix {
             if let Some(conv_id) = span.conversation_id.as_deref() {
                 if let Some(previous) = self.store.swap_prefix(conv_id, &call.prefix_digest) {
@@ -438,6 +457,23 @@ impl TraceContext {
         failure_kind: Option<&str>,
     ) -> String {
         let mut attributes = serde_json::Map::new();
+        if tool_name == "tool_search" && failure_kind.is_none() {
+            if let Ok(value) = serde_json::from_str::<serde_json::Value>(result) {
+                let outcome = if value["available"].is_array() {
+                    "listed"
+                } else if value["candidates"].is_array() {
+                    "candidates"
+                } else if value["loaded"]
+                    .as_array()
+                    .is_some_and(|items| !items.is_empty())
+                {
+                    "loaded"
+                } else {
+                    "miss"
+                };
+                attributes.insert("discoveryOutcome".into(), outcome.into());
+            }
+        }
         attributes.insert("resultBytes".into(), result.len().into());
         attributes.insert(
             "resultTokens".into(),

@@ -185,10 +185,6 @@ async fn turn_calls(pool: &sqlx::SqlitePool, trace: &str) -> i64 {
     .unwrap()
 }
 
-fn estimate(text: &str) -> i64 {
-    (text.chars().count() as i64 / 4).max(1)
-}
-
 fn item<'a>(section: &'a Value, key: &str, value: &str) -> &'a Value {
     section
         .as_array()
@@ -286,21 +282,18 @@ async fn a_turn_that_reads_a_skill_and_fetches_a_large_page_ranks_both_first() {
         top_skill["readTokens"],
         read.result_tokens * (1 + later_calls)
     );
-    assert_eq!(
-        top_skill["indexEntryTokens"],
-        estimate(&format!("- {SKILL}: {SKILL_DESCRIPTION}"))
-    );
+    assert_eq!(top_skill["indexEntryTokens"], 0);
     assert_eq!(top_skill["turnsWithRead"], 1);
-    assert_eq!(top_skill["turnsWithoutRead"], 1);
-    assert!(
-        top_skill["meanTurnTokensWithRead"].as_f64().unwrap()
-            > top_skill["meanTurnTokensWithoutRead"].as_f64().unwrap()
-    );
+    // Only turns explicitly offered this skill can form a non-reader cohort.
+    assert_eq!(top_skill["turnsWithoutRead"], 0);
+    assert!(top_skill["meanTurnTokensWithoutRead"].is_null());
+    assert!(top_skill["meanTurnTokensWithRead"].as_f64().unwrap() > 0.0);
 
     let parts = ranked["promptParts"].as_array().unwrap();
     assert!(!parts.is_empty());
-    let skill_index = item(&ranked["promptParts"], "part", "skillIndex");
-    assert_eq!(skill_index["within"], "l1Static");
+    assert!(!parts
+        .iter()
+        .any(|part| part["part"] == "skillIndex" && part["tokens"] != 0));
 
     let breaks = item(&ranked["cacheBreaks"], "conversationId", "desktop");
     assert_eq!(breaks["breaks"], 1, "{ranked}");

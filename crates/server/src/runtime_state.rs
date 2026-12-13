@@ -53,8 +53,6 @@ pub struct RuntimeState {
     /// Activation survives unavailable providers and engine swaps. Changed under refresh_lock.
     pub(crate) engine_background_enabled: std::sync::atomic::AtomicBool,
     #[cfg(feature = "test-support")]
-    pub(crate) test_jev: ArcSwapOption<rushdino_agent::jev::JevClient>,
-    #[cfg(feature = "test-support")]
     pub(crate) test_codex_scratch_in: crate::codex_images::ScratchInOverride,
     safety: Arc<rushdino_agent::safety::Safety>,
     snapshot: Arc<ArcSwap<RuntimeSnapshot>>,
@@ -137,8 +135,6 @@ impl RuntimeState {
             browser,
             refresh_lock: tokio::sync::Mutex::new(()),
             engine_background_enabled: std::sync::atomic::AtomicBool::new(false),
-            #[cfg(feature = "test-support")]
-            test_jev: ArcSwapOption::new(None),
             #[cfg(feature = "test-support")]
             test_codex_scratch_in: Arc::new(ArcSwapOption::new(None)),
             safety,

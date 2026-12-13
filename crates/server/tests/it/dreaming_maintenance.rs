@@ -376,7 +376,12 @@ async fn the_dreamer_maintains_pins_on_the_users_words_and_never_creates_one() {
         }),
         "words about emoji delete no language pin: {journal}"
     );
-    assert!(!store.brief().await.unwrap_or_default().contains("emoji"));
+    assert!(!store
+        .section()
+        .await
+        .unwrap()
+        .unwrap_or_default()
+        .contains("emoji"));
     let log = changes(&env).await;
     let deleted = log
         .iter()

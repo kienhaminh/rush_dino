@@ -83,7 +83,7 @@ A persistent Bot definition stored in SQLite `bots` (display name, prompt, self-
 _Avoid_: Employee, worker, subordinate teammate
 
 **Bot self-management**:
-A bot's own working `rules` and versioned seat notes (`bot_seat_notes`), maintained autonomously by the bot via `memory` (`read_self`, `update_self_notes`, `update_self_rules`) inside the host safety boundary.
+A bot's learned self rules and versioned seat notes (`bot_seat_notes`), maintained autonomously via `memory` (`read_self`, `update_self_notes`, `update_self_rules`) inside the host safety boundary and discovered on demand. These are separate from operator-configured rules.
 
 **Write scope**:
 An area a teammate may change: its workspace, or the temporary directories shared by agent shells in one runtime home. See [Team messaging](features/team.md#peer-messaging).
@@ -182,11 +182,8 @@ An original message or feedback item that supports a remembered claim and lets t
 **Memory context**:
 The user and agent environment in which information applies, including its interaction and feedback relationships; changes to that context remain part of its history.
 
-**Recall hint**:
-A short, ephemeral pointer placed just before the user's message when Memory clearly relates to it: at most one Memory item, cut short, with the command to read further. See [Recall hint](features/context.md#recall-hint).
-
 **Dreaming**:
-A scheduled overnight or idle background pass. Each bot learns with its working model. Main synthesizes team Guidance from reviewed nominations. The pass updates durable Memory and Guidance silently. See [Dreaming](features/memory.md#dreaming).
+A scheduled overnight or idle background pass. Each bot learns with its working model. Main synthesizes team Guidance from reviewed nominations. The pass updates durable Memory and Guidance silently and can apply verified skill revisions. The [proposal history](features/memory.md#proposal-history) records both accepted and rejected changes. See [Dreaming](features/memory.md#dreaming).
 
 **Pinned instruction**:
 A standing instruction saved in the operator’s own words by the bot in the conversation. It applies to that bot by default, or to the whole team when the operator says so. A newer instruction on the same topic supersedes the older one in that scope. See [Memory](features/memory.md#provenance-and-pinned-instructions).
@@ -195,7 +192,7 @@ A standing instruction saved in the operator’s own words by the bot in the con
 An immutable record a dream extracts from a turn in the day's messages or work that carries feedback (a user correction or instruction, or a failed tool), linked to that turn and its speaker's provenance; foreground work writes none.
 
 **Guidance item**:
-One learned instruction in the form "when ‹condition›, ‹action›" with a target, evidence and Issue, admitted once it passes a comprehension test (the runtime prompt applies it to a held-out episode and not to a near-miss; it is dropped after two failed rephrases). Dreaming delivers Guidance to Main, a named bot, or the whole team. A shared lesson can come from one bot when its reviewed evidence establishes a practice that applies across bots and the wording passes team review. Each bot receives admitted team rules in its next working context. Dreaming journals changes and the operator can undo them. Skill and tool targets are reserved. Dreams measure items, revert harmful ones, retire weak ones and keep each scope within its Guidance budget.
+One learned instruction in the form "when ‹condition›, ‹action›" with a target, evidence and Issue, admitted once it passes a comprehension test (the runtime prompt applies it to a held-out episode and not to a near-miss; it is dropped after two failed rephrases). Dreaming delivers Guidance to Main, a named bot, or the whole team. A shared lesson can come from one bot when its reviewed evidence establishes a practice that applies across bots and the wording passes team review. Bots can discover eligible Guidance on demand. Dreaming journals changes and the operator can undo them. Skill and tool targets are reserved. Dreams measure items, revert harmful ones, retire weak ones and keep each scope within its Guidance budget.
 _Avoid_: Lesson
 
 ### Quality and improvement
@@ -205,6 +202,9 @@ A timed trace-tree step, from Main to one LLM or tool call.
 
 **Purpose**:
 Why an LLM call occurred (`chat`, `tool_loop`, `compaction`, `dreaming`, ...), recorded on its Span in daily rollups.
+
+**Task diagnostics**
+The harness groups each bot’s continuous work into one task with separate traces for its requests. A diagnostic issue groups comparable tasks that show the same signal for Dreaming to investigate. See [Task diagnostics and impact](features/memory.md#task-diagnostics-and-impact).
 
 **Issue**:
 The recurring failure a Guidance item addresses, named by one key so a dream proposes at most one item for it.

@@ -15,11 +15,13 @@ mod bot_identity;
 mod bot_messages;
 mod bot_self;
 mod bot_tasks;
+pub mod boundary_review;
 pub mod caller;
 mod channel_discussion;
 mod channel_memory;
 pub mod channel_receipt;
 pub mod channel_turn;
+pub mod checkpoint;
 mod command_output;
 mod compaction;
 mod context;
@@ -43,6 +45,7 @@ pub mod context_policy;
 mod file_edit_ops;
 mod file_search;
 pub mod file_state;
+pub mod fresh_bootstrap;
 pub mod images;
 mod inbox_dispatcher;
 pub mod input_validation;
@@ -50,6 +53,8 @@ pub mod jev;
 pub(crate) mod mcp_bridge;
 pub mod memory;
 pub mod memory_import;
+#[cfg(test)]
+mod memory_index_tests;
 pub mod memory_scope;
 pub mod mission_folders;
 mod model_choice;
@@ -60,14 +65,13 @@ mod prompt_cache;
 pub mod react_loop;
 mod react_loop_guard;
 pub mod recall;
-mod recall_hint;
 pub mod reply_surface;
 pub mod repo_context;
 mod run_recovery;
-mod run_titles;
 pub mod runtime;
 pub mod runtime_context;
 pub mod safety;
+pub mod sandbox;
 pub mod sessions;
 mod shell_guard_lift;
 pub mod shell_runner;
@@ -88,6 +92,7 @@ pub mod tool_contract;
 mod tool_orchestrator;
 pub mod tool_registry;
 mod tool_router;
+mod tool_search;
 pub mod tools;
 pub use tools::computer::ClientTask;
 pub mod tracing;
@@ -107,8 +112,7 @@ pub use agent_manager::{
 pub use agent_message_store::{AgentMessage, AgentMessageState, AgentMessageStore};
 pub use agent_progress::{
     derive_agent_statuses, humanize_agent_name, AgentActivity, AgentLiveStatus, AgentMood,
-    AgentOutcome, AgentProgressAgentIdentity, AgentProgressCard, AgentProgressCardStatus,
-    AgentProgressColumns, AgentProgressEvent, AgentProgressLane, AgentProgressSummary,
+    AgentOutcome,
 };
 pub use background_scope::BackgroundKind;
 pub use bot_tasks::{
@@ -124,7 +128,7 @@ pub use event_triggers::{
     FireEventTriggerInput, FireEventTriggerOutcome, UpdateEventTriggerInput,
 };
 pub use runtime::{
-    AbortRunOutcome, AgentRuntime, RunCounts, RunDetail, RunEventRecord, RunKind, RunListFilter,
+    AbortRunOutcome, AgentRuntime, RunDetail, RunEventRecord, RunKind, RunListFilter,
     RunOriginMetadata, RunPolicySnapshot, RunSnapshot, RunState,
 };
 pub use runtime_context::{RootChat, ToolExecutionContext};

@@ -25,7 +25,13 @@ class WorkspaceScan(unittest.TestCase):
         for path in (self.video, self.server, self.ui):
             path.parent.mkdir(parents=True)
             path.write_text("pub fn run() {}\n")
-        (self.desktop / "Cargo.toml").write_text("[workspace]\n")
+        (self.root / "Cargo.toml").write_text('[workspace]\nresolver="2"\nmembers=["crates/server"]\n')
+        (self.server.parents[1] / "Cargo.toml").write_text(
+            '[package]\nname="server"\nversion="0.1.0"\nedition="2021"\n'
+        )
+        (self.desktop / "Cargo.toml").write_text(
+            '[workspace]\n[package]\nname="desktop"\nversion="0.1.0"\nedition="2021"\n'
+        )
         for args in (["init", "-q"], ["add", "crates"]):
             subprocess.run(["git", *args], cwd=self.root, check=True)
         patch = mock.patch.object(deadcode, "ROOT", self.root)
@@ -86,3 +92,39 @@ class WorkspaceScan(unittest.TestCase):
             with mock.patch.object(deadcode, "FRESH", True):
                 self.assertEqual(deadcode.semantic_unused_exports(), expected)
             self.assertEqual(runner.run.call_count, 4)
+
+    def test_gated_targets_reach_only_their_declared_modules(self):
+        manifest = self.desktop / "Cargo.toml"
+        manifest.write_text(
+            manifest.read_text()
+            + '[features]\nvisual-snapshot=[]\n[[example]]\nname="capture"\npath="examples/capture.rs"\n'
+            'required-features=["visual-snapshot"]\n'
+            '[[test]]\nname="restart"\npath="tests/restart.rs"\n'
+            'required-features=["visual-snapshot"]\n'
+            '[[bin]]\nname="fixture"\npath="tests/support/server_main.rs"\n'
+            'required-features=["visual-snapshot"]\n'
+        )
+        for name, body in {
+            "examples/capture.rs": '#[path = "capture/design.rs"]\nmod design;\nmod song;',
+            "examples/capture/design.rs": "",
+            "examples/song.rs": "",
+            "tests/restart.rs": '#[path = "support/helper.rs"]\nmod helper;',
+            "tests/support/helper.rs": "",
+            "tests/support/server_main.rs": "mod dream_control;",
+            "tests/support/dream_control.rs": "",
+            "tests/platform.rs": "",
+            "tests/support/obsolete.rs": "",
+        }.items():
+            file = self.desktop / name
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_text(body)
+        subprocess.run(["git", "add", "crates"], cwd=self.root, check=True)
+        target = self.root / "target"
+        target.mkdir()
+        (target / "server.d").write_text("server: crates/server/src/lib.rs crates/video/src/lib.rs\n")
+        self.assertEqual(deadcode.orphan_files(), ["crates/desktop/tests/support/obsolete.rs"])
+
+    def test_new_module_counts_as_a_caller_before_git_add(self):
+        self.server.write_text("mod handler;\npub fn dispatched() {}\npub fn abandoned() {}\n")
+        self.server.with_name("handler.rs").write_text("pub fn receive() { super::dispatched(); }\n")
+        self.assertEqual(deadcode.unused_exports(), ["crates/server/src/lib.rs:3 fn abandoned"])

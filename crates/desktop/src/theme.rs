@@ -48,9 +48,7 @@ pub const RADIUS_SM: Pixels = px(6.0);
 pub const RADIUS_TRACK: Pixels = px(7.0);
 pub const RADIUS_MD: Pixels = px(10.0);
 pub const RADIUS_LG: Pixels = px(14.0);
-/// Standard page sidebar width and minimum width of the Home bot list.
-pub const PAGE_SIDEBAR_WIDTH: f32 = 288.0;
-/// Left corners of the `canvas` work area where it meets `chrome` (rail or page sidebar).
+/// Left corners of the `canvas` work area where it meets `chrome` (the app sidebar).
 pub const RADIUS_WORK: Pixels = px(12.0);
 pub const RADIUS_PILL: Pixels = px(999.0);
 
@@ -129,24 +127,6 @@ impl Series {
             pink,
             grey,
         }
-    }
-
-    pub fn all(&self) -> [Hsla; 8] {
-        [
-            self.slate,
-            self.mist,
-            self.indigo,
-            self.magenta,
-            self.green,
-            self.amber,
-            self.pink,
-            self.grey,
-        ]
-    }
-
-    pub fn at(&self, index: usize) -> Hsla {
-        let all = self.all();
-        all[index % all.len()]
     }
 }
 
@@ -514,7 +494,7 @@ impl RushTheme {
         }
     }
 
-    /// Fill of the window frame (header row, rail, page sidebars): `chrome`, or its tint when
+    /// Fill of the window frame (header row, app sidebar): `chrome`, or its tint when
     /// macOS vibrancy is on. Only the shell root paints it, once.
     pub fn chrome_frame(&self) -> Hsla {
         if self.chrome_vibrant {
@@ -1204,17 +1184,6 @@ pub fn kv_row(label: impl Into<SharedString>, value: impl IntoElement, rush: &Ru
         )
 }
 
-/// Gate/alert eyebrow (11/16 medium mono uppercase), plain text: approval gates and alerts only.
-pub fn eyebrow(text: &str, color: Hsla) -> Div {
-    div()
-        .text_size(TYPE_EYEBROW)
-        .line_height(px(16.0))
-        .font_weight(gpui::FontWeight::MEDIUM)
-        .font_family(MONO_FONT_FAMILY)
-        .text_color(color)
-        .child(text.to_uppercase())
-}
-
 /// Segmented control: `7px` `tonal` track with 2px padding, `5px` 24px segments; the chosen one
 /// sits on `raised` with a `hair` ring and `shadowControl`. One tab stop; arrows, Home and End
 /// choose a segment.
@@ -1236,12 +1205,29 @@ pub fn segmented<T: Copy + PartialEq + 'static, L: Clone + Into<SharedString>>(
     rush: &RushTheme,
     on_select: impl Fn(T, &mut Window, &mut App) + Clone + 'static,
 ) -> SegmentedControl<T> {
+    segmented_labeled(
+        id_prefix,
+        options
+            .iter()
+            .map(|(v, l)| (*v, l.clone().into()))
+            .collect(),
+        selected,
+        rush,
+        on_select,
+    )
+}
+
+/// [`segmented`] with labels built at run time (for example a name and its count).
+pub fn segmented_labeled<T: Copy + PartialEq + 'static>(
+    id_prefix: impl Into<SharedString>,
+    options: Vec<(T, SharedString)>,
+    selected: T,
+    rush: &RushTheme,
+    on_select: impl Fn(T, &mut Window, &mut App) + Clone + 'static,
+) -> SegmentedControl<T> {
     SegmentedControl {
         id_prefix: id_prefix.into(),
-        options: options
-            .iter()
-            .map(|(value, label)| (*value, label.clone().into()))
-            .collect(),
+        options,
         selected,
         rush: *rush,
         disabled: false,

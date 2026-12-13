@@ -25,6 +25,8 @@ use crate::views::composer::ComposerMessage;
 #[path = "state_moves.rs"]
 mod moves;
 pub use moves::{OpenedServer, TransferEndpoint, TransferServer};
+#[path = "state_updates.rs"]
+mod update_actions;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -46,6 +48,8 @@ pub enum SettingsSectionKind {
     Server,
     /// This desktop app: appearance, its version, Developer mode.
     App,
+    /// Runs and grants within the sandbox.
+    Sandbox,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -220,6 +224,8 @@ pub struct AppState {
 
     pub active_section: NavSection,
     pub active_settings_section: SettingsSectionKind,
+    /// The page Settings' "Back to app" returns to: the one shown before Settings opened.
+    pub settings_return: NavSection,
     pub appearance: AppearancePreference,
     /// Developer mode: shows debugging and tuning tools; off by default, kept like the theme.
     pub developer_mode: bool,
@@ -251,6 +257,8 @@ pub struct AppState {
     pub server_status: ServerStatus,
     pub health: Option<HealthResponse>,
     pub api: Option<Arc<ApiClient>>,
+    /// Update status, latest releases and the footer popover (`state_updates.rs`).
+    pub updates: crate::updates::UpdatesState,
 
     pub conversations: Vec<ConversationSummary>,
     pub active_conversation_id: String,
@@ -291,7 +299,8 @@ pub struct AppState {
     /// Task whose Board drawer is open; the drawer reads it from `bot_tasks` each render.
     pub board_task_id: Option<String>,
     /// Pages whose sidebar is hidden (⌘\), for this session only.
-    pub page_sidebars: crate::shell::page_sidebar::PageSidebars,
+    /// Whether the app sidebar shows (window-wide, every page).
+    pub sidebar: crate::shell::SidebarState,
     /// The Brain page's data (`views::brain` loads it).
     pub brain: crate::models::brain::BrainData,
     /// The file windows open now, by (Space id, path), so opening a file again focuses it.
@@ -603,6 +612,7 @@ impl AppState {
             state.local_binary_available = BackendProcess::resolve_server_binary().is_ok();
         }
         state.boot(cx);
+        state.start_updates(cx);
         match crate::client::composer_drafts::ComposerDraftStore::default().open_session() {
             Ok(session) => state.composer_session = Some(session),
             Err(err) => {
@@ -645,6 +655,7 @@ impl AppState {
             feed: None,
             active_section: NavSection::Chat,
             active_settings_section: SettingsSectionKind::Providers,
+            settings_return: NavSection::Chat,
             appearance: AppearancePreference::System,
             developer_mode: false,
             saved_servers: SavedServers::default(),
@@ -671,6 +682,7 @@ impl AppState {
             secret_store: default_secret_store(),
             server_status: ServerStatus::Starting,
             health: None,
+            updates: Default::default(),
             api: None,
             conversations: Vec::new(),
             active_conversation_id: ConversationSelection::DESKTOP_DEFAULT_ID.to_owned(),
@@ -703,7 +715,7 @@ impl AppState {
             work_loaded: false,
             work_error: None,
             board_task_id: None,
-            page_sidebars: Default::default(),
+            sidebar: Default::default(),
             brain: Default::default(),
             file_windows: HashMap::new(),
             telegram_status: HashMap::new(),
@@ -1014,6 +1026,10 @@ impl AppState {
         self.health = Some(health.clone());
         self.server_status = ServerStatus::Ready(health);
         self.last_error = None;
+        // What the last server said about updates is not this one's.
+        self.updates.server_status = None;
+        self.updates.server_host = None;
+        self.refresh_updates(cx);
         self.refresh_all(cx);
         self.start_feed(cx);
         self.deliver_attachment_drafts(cx);
@@ -1408,6 +1424,9 @@ impl AppState {
                 self.spaces.selected = None;
                 self.spaces.action_error = None;
             }
+            if section == NavSection::Settings {
+                self.settings_return = self.active_section;
+            }
             self.active_section = section;
             #[cfg(target_os = "macos")]
             if section != NavSection::Settings
@@ -1446,9 +1465,15 @@ impl AppState {
         }
     }
 
-    /// Hides or shows the open page's sidebar (⌘\, View › Toggle Sidebar).
-    pub fn toggle_page_sidebar(&mut self, cx: &mut Context<Self>) {
-        if self.page_sidebars.toggle(self.active_section) {
+    /// Hides or shows the app sidebar (⌘\, the sidebar and notch buttons, View menu).
+    pub fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
+        self.sidebar.toggle();
+        cx.notify();
+    }
+
+    /// The window's width changed: the sidebar hides itself in a narrow window.
+    pub fn set_window_width(&mut self, width: gpui::Pixels, cx: &mut Context<Self>) {
+        if self.sidebar.set_window_width(width) {
             cx.notify();
         }
     }
@@ -1458,6 +1483,15 @@ impl AppState {
         self.navigate(NavSection::Board, cx);
         self.board_task_id = task_id;
         cx.notify();
+    }
+
+    /// Settings' "Back to app": the page shown before Settings opened.
+    pub fn leave_settings(&mut self, cx: &mut Context<Self>) {
+        let back = match self.settings_return {
+            NavSection::Settings => NavSection::Chat,
+            other => other,
+        };
+        self.navigate(back, cx);
     }
 
     pub fn navigate_settings(&mut self, section: SettingsSectionKind, cx: &mut Context<Self>) {
@@ -1675,6 +1709,19 @@ impl AppState {
             main.name = updated.name;
         } else {
             self.agents.insert(0, updated);
+        }
+        self.agents_version = self.agents_version.wrapping_add(1);
+        self.refresh_agents(cx);
+        cx.notify();
+    }
+
+    /// Apply a confirmed personality and discard roster reads issued before the save.
+    pub(crate) fn apply_bot_personality(&mut self, updated: AgentSummary, cx: &mut Context<Self>) {
+        self.roster_edit_generation = self.roster_edit_generation.wrapping_add(1);
+        if let Some(agent) = self.agents.iter_mut().find(|a| a.id == updated.id) {
+            agent.system_prompt = updated.system_prompt;
+        } else {
+            self.agents.push(updated);
         }
         self.agents_version = self.agents_version.wrapping_add(1);
         self.refresh_agents(cx);

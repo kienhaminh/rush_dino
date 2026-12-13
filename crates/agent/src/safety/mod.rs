@@ -3,7 +3,7 @@ mod auto_pause;
 mod budget;
 mod maintenance;
 
-pub use auto_pause::{AutoPause, ItemHealth, ItemKind, AUTO_PAUSED_FAILURES};
+pub use auto_pause::{AutoPause, ItemHealth, ItemKind, AUTO_PAUSED_BOUNDARY, AUTO_PAUSED_FAILURES};
 pub use budget::SpendBudgetStatus;
 pub use maintenance::MaintenanceAdmission;
 

@@ -102,16 +102,6 @@ impl crate::engine::AgentEngine {
         Ok(items)
     }
 
-    /// Agent inbox sessions.
-    pub async fn list_agent_sessions(&self) -> Result<Vec<SessionSummary>> {
-        let conversations = self.list_agent_conversations().await?;
-        let mut items = Vec::with_capacity(conversations.len());
-        for conversation in conversations {
-            items.push(self.session_summary(&conversation.id).await?);
-        }
-        Ok(items)
-    }
-
     /// One session with its messages; a session `caller` may not see is not found.
     pub async fn session_detail(&self, id: &str, caller: Option<&Caller>) -> Result<SessionDetail> {
         let session = self.session_summary(id).await?;

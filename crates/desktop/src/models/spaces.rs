@@ -936,10 +936,6 @@ impl<T, E> Load<T, E> {
             _ => None,
         }
     }
-
-    pub fn is_loading(&self) -> bool {
-        matches!(self, Self::Loading)
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

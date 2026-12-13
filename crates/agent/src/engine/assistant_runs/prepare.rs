@@ -7,7 +7,10 @@ use super::{AdmissionOrigin, PreparedTurn};
 use crate::{
     background_scope::BackgroundKind,
     caller::{self, Turn},
-    engine::AgentEngine,
+    engine::{
+        bootstrap::{Audience, TurnContext, TurnScope},
+        AgentEngine,
+    },
 };
 
 /// Direct operator turns on Home, general sessions and paired Telegram DMs run as `Turn::Main`.
@@ -18,10 +21,7 @@ pub(super) fn resolve_turn(
     background: Option<BackgroundKind>,
     conversation_source: Option<&str>,
 ) -> Turn {
-    if background.is_some()
-        || conversation_source == Some("background")
-        || origin == AdmissionOrigin::Background
-    {
+    if background.is_some() || conversation_source == Some("background") {
         return Turn::Background;
     }
     match (origin, conversation_source) {
@@ -36,7 +36,6 @@ pub(super) fn resolve_turn(
             | AdmissionOrigin::ChannelMessage(_),
             _,
         ) => Turn::Agent,
-        (AdmissionOrigin::Background, _) => Turn::Background,
     }
 }
 
@@ -92,95 +91,64 @@ impl AgentEngine {
         excluded_ids.push(request_id.clone());
         let outside = source.as_deref() == Some("channel")
             || origin == AdmissionOrigin::TelegramCardSelection;
-        let (prior_res, system_res, recall_hint, other_channel) = tokio::join!(
+        let (mut prior_history, other_channel, project_folder) = tokio::try_join!(
             crate::engine::turn_pipeline::prepare_prior_history(
                 &self.conversation,
                 conversation_id,
                 &model_key,
                 &excluded_ids,
             ),
-            self.build_conversation_system_prompt(
-                selected_skills,
-                background,
-                if outside {
-                    Some("channel")
+            crate::operator_chat::recent_context(&self.pool, "main", operator_chat_id),
+            crate::mission_folders::folder_for(&self.pool, mission_id),
+        )?;
+        prior_history.extend(other_channel);
+        let session_ctx = std::sync::Arc::new(match background {
+            Some(kind) => self.background_tooling(kind),
+            None => self.session_ctx.workspace(),
+        });
+        let main = self.agent_manager.get_main();
+        let system_message = TurnContext {
+            bot: &main,
+            tools: &session_ctx,
+            scope: TurnScope {
+                event: &format!("run:{run_id}"),
+                policy_key: run_id,
+                chat: conversation_id,
+                mission: mission_id,
+                receipt: matches!(origin, AdmissionOrigin::ChannelMessage(_))
+                    .then_some(request_id.as_str()),
+                audience: if outside {
+                    Audience::Outside
+                } else if turn == Turn::Main {
+                    Audience::Personal
                 } else {
-                    source.as_deref()
+                    Audience::Team
                 },
-                turn == Turn::Main
-            ),
-            async {
-                if outside {
-                    return None;
-                }
-                crate::engine::turn_pipeline::build_recall_hint(
-                    self.pool.as_ref(),
-                    "main",
-                    mission_id,
-                    user_input,
-                )
-                .await
             },
-            crate::operator_chat::recent_context(self.pool.as_ref(), "main", operator_chat_id),
-        );
-        let mut prior_history = prior_res?;
-        prior_history.extend(other_channel?);
-        let mut system_message = system_res?;
-        let hub_timing = rushdino_common::timing::Stage::new("context_hub", "prepare");
-        let handoff = crate::context_handoff::snapshot_with_receipt(
-            &self.pool,
-            &format!("run:{run_id}"),
-            "main",
-            Some(conversation_id),
-            mission_id,
-            match origin {
-                AdmissionOrigin::ChannelMessage(receipt) => Some(receipt.to_string()),
-                _ => None,
-            }
-            .as_deref(),
-        )
+            source: if outside { None } else { source.as_deref() },
+            selected: selected_skills,
+            project: project_folder.as_deref(),
+        }
+        .prepare(&self.pool, self.pinned_instructions(), &mut prior_history)
         .await?;
-        if !handoff.is_empty() {
-            let mut data = Message::new(format!("handoff:{run_id}"), Role::User, handoff);
-            data.is_ephemeral = Some(true);
-            prior_history.push(data);
-        }
-        system_message.content.push_str(
-            &crate::context_policy::for_turn(
-                &self.pool,
-                run_id,
-                "main",
-                conversation_id,
-                mission_id,
-            )
-            .await?,
-        );
-        hub_timing.finish();
-        if let (AdmissionOrigin::ChannelMessage(receipt), Some(channel_id)) = (
-            origin,
-            crate::channel_turn::channel_of_conversation(conversation_id),
-        ) {
-            if let Some(memory) = crate::channel_memory::chat_memory(&self.pool, channel_id).await?
-            {
-                prior_history.push(memory);
-            }
-            if let Some(discussion) = crate::channel_discussion::recent_discussion(
-                &self.pool,
-                channel_id,
-                &receipt.to_string(),
-            )
-            .await?
-            {
-                system_message
-                    .content
-                    .push_str(crate::channel_turn::GROUP_PARTICIPATION);
-                prior_history.push(discussion);
-            }
-        }
         use crate::bot_identity::TurnService;
         let desktop_turn = turn == Turn::Main
             && speaks_for_user
             && matches!(source.as_deref(), Some("desktop" | "session"));
+        if origin == AdmissionOrigin::DirectOperator
+            && turn == Turn::Main
+            && speaks_for_user
+            && conversation_id == rushdino_common::models::DESKTOP_CONVERSATION_ID
+            && crate::fresh_bootstrap::is_pending(&self.pool).await?
+        {
+            let mut bootstrap = Message::new(
+                format!("bootstrap:{run_id}"),
+                Role::User,
+                crate::fresh_bootstrap::handoff_prompt(),
+            );
+            bootstrap.is_ephemeral = Some(true);
+            prior_history.push(bootstrap);
+        }
         let service = match source.as_deref() {
             Some("channel") => crate::channel_turn::channel_of_conversation(conversation_id)
                 .map_or(TurnService::Internal, TurnService::Channel),
@@ -192,14 +160,7 @@ impl AgentEngine {
             }
             _ => TurnService::Internal,
         };
-        let identity = crate::engine::turn_pipeline::add_personal_context(
-            &self.pool,
-            "main",
-            service,
-            &mut system_message,
-            &mut prior_history,
-        )
-        .await?;
+        let identity = service.resolve(&self.pool, "main").await?;
         if let Some(trace) = crate::tracing::scope::current() {
             crate::bot_identity::bind_turn(&trace, "main", &identity, &request_id).await;
         }
@@ -218,14 +179,14 @@ impl AgentEngine {
         let (messages, opening_ids) = crate::engine::turn_pipeline::assemble_turn_messages(
             system_message,
             prior_history,
-            recall_hint,
             user_msg,
         );
         Ok(PreparedTurn {
             messages,
             opening_ids,
             user_msg_id,
-            background,
+            session_ctx,
+            project_folder,
             turn,
             desktop_turn,
             operator_chat_id: operator_chat_id.map(str::to_owned),

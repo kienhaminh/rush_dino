@@ -9,6 +9,7 @@ pub mod file_read;
 pub mod file_write;
 pub mod follow_up;
 pub mod generate_image;
+pub mod git_remote;
 pub mod glob_search;
 pub mod grep_search;
 pub mod manage_bots;
@@ -51,6 +52,7 @@ use file_edit::FileEditTool;
 use file_read::FileReadTool;
 use file_write::FileWriteTool;
 use generate_image::GenerateImageTool;
+use git_remote::{GitRemoteTool, GithubTool};
 use glob_search::GlobSearchTool;
 use grep_search::GrepSearchTool;
 use manage_bots::ManageBotsTool;
@@ -133,6 +135,8 @@ impl ToolContributor for BuiltinToolContributor {
                 .with_operator(self.system_broker.clone())
                 .with_process_launcher(self.process_launcher.clone()),
             ),
+            Arc::new(GitRemoteTool::new(self.home_dir.clone())),
+            Arc::new(GithubTool::new(self.home_dir.clone())),
             Arc::new(RequestUserInputTool::new(self.system_broker.clone())),
             Arc::new(
                 SendUserTool::new(self.pool.clone())
@@ -182,7 +186,7 @@ impl ToolContributor for BuiltinToolContributor {
             Arc::new(BackgroundProcessTool::new(self.process_launcher.clone())),
             Arc::new(GenerateImageTool::new(self.images.clone())),
             Arc::new(SkillSearchTool::new(self.skills.clone())),
-            Arc::new(SkillLoadTool::new(self.skills.clone())),
+            Arc::new(SkillLoadTool::new(self.skills.clone()).with_pool(self.pool.clone())),
         ]
     }
 }
@@ -195,9 +199,7 @@ pub(crate) fn require_non_empty(value: Option<String>, key: &str) -> Result<Stri
 }
 
 /// Deserializes a present JSON value strictly as `u64` (`null` fails), while `#[serde(default)]` leaves omitted fields as `None`.
-pub(crate) fn deserialize_present_u64<'de, D>(
-    deserializer: D,
-) -> std::result::Result<Option<u64>, D::Error>
+fn deserialize_present_u64<'de, D>(deserializer: D) -> std::result::Result<Option<u64>, D::Error>
 where
     D: serde::Deserializer<'de>,
 {
@@ -205,7 +207,7 @@ where
 }
 
 /// Deserializes a tri-state patch field (`None` = omitted, `Some(None)` = explicit `null`, `Some(Some(T))` = value).
-pub(crate) fn deserialize_double_option<'de, T, D>(
+fn deserialize_double_option<'de, T, D>(
     deserializer: D,
 ) -> std::result::Result<Option<Option<T>>, D::Error>
 where
@@ -257,6 +259,11 @@ mod tests {
                 schema_for_type::<BackgroundProcessArgs>(),
             ),
             ("generate_image", schema_for_type::<GenerateImageArgs>()),
+            (
+                "git_remote",
+                schema_for_type::<super::git_remote::GitRemoteArgs>(),
+            ),
+            ("github", schema_for_type::<super::git_remote::GithubArgs>()),
             ("web_fetch", schema_for_type::<WebFetchArgs>()),
             ("web_search", schema_for_type::<WebSearchArgs>()),
             ("skill_load", schema_for_type::<SkillLoadArgs>()),

@@ -92,7 +92,8 @@ impl AgentEngine {
             messages,
             opening_ids,
             user_msg_id,
-            background,
+            session_ctx,
+            project_folder,
             turn,
             desktop_turn,
             operator_chat_id,
@@ -103,18 +104,6 @@ impl AgentEngine {
                 return Err(err);
             }
         };
-        // A turn on a Space file's mission works in its pinned Space folder (`mission_folders`).
-        let project_folder =
-            match crate::mission_folders::folder_for(self.pool.as_ref(), mission_id.as_deref())
-                .await
-            {
-                Ok(folder) => folder,
-                Err(err) => {
-                    trace.finish_error(Some(&err.to_string()));
-                    return Err(err);
-                }
-            };
-
         let pinned_to_project = project_folder.is_some();
 
         let (internal_tx, internal_rx) = mpsc::channel(128);
@@ -241,17 +230,9 @@ impl AgentEngine {
                 .unwrap_or_else(|| self.effective_thinking_level()),
             ..self.config.clone()
         };
-        let (tool_registry, session_ctx) = if let Some(kind) = background {
-            (
-                self.tool_registry.clone(),
-                Arc::new(self.background_tooling(kind)),
-            )
-        } else {
-            (self.tool_registry.clone(), self.main_tooling())
-        };
-        run_and_complete_turn(TurnExecutionInput {
+        let response = run_and_complete_turn(TurnExecutionInput {
             provider,
-            tool_registry,
+            tool_registry: self.tool_registry.clone(),
             session_ctx,
             tool_context: &tool_context,
             messages,
@@ -271,6 +252,16 @@ impl AgentEngine {
             trace_purpose: None,
             user_msg_id_to_link: persist_user_message.then_some(user_msg_id.as_str()),
         })
-        .await
+        .await?;
+        if origin == AdmissionOrigin::DirectOperator
+            && turn == crate::caller::Turn::Main
+            && desktop_turn
+            && conversation_id == rushdino_common::models::DESKTOP_CONVERSATION_ID
+        {
+            if let Err(error) = crate::fresh_bootstrap::record_turn_completed(&self.pool).await {
+                tracing::warn!(%error, "could not update fresh-install bootstrap state");
+            }
+        }
+        Ok(response)
     }
 }

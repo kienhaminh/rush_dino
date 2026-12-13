@@ -1,5 +1,6 @@
 use super::*;
 use sqlx::SqlitePool;
+use std::sync::Arc;
 
 async fn make_test_pool() -> Arc<SqlitePool> {
     Arc::new(rushdino_common::test_db::memory_pool().await.unwrap())

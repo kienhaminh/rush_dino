@@ -18,11 +18,13 @@ Agents execute RushDino backend operations directly through typed in-process too
   - `update_plan` tracks milestones when useful. Each update replaces the plan, with at most one step in progress. A short task can proceed without planning calls.
   - `web_search` accepts multiple queries in one call per turn. Use `web_fetch` to inspect individual results.
   - `team_tasks`: list, get, create, update, and delete/dispatch shared `/board` Kanban tasks (`bot_tasks`), and inspect bot roster entries (`list_agents`, `get_agent`). `created_by`, a task's origin channel, caller identity, and inbox dispatch provenance derive strictly from `ToolExecutionContext`. Dispatching a task its bot is still working on returns `already_dispatched` with the existing message instead of a second brief, and a blocked delivery leaves the task undispatched. When a bot finishes a task, its next backlog task is handed over on the same operator chat and root run.
-  - `memory`: read-only recall across long-term Memory/Observations (`search_memory`), conversation history (`search_history`, `read_history`, `get_history`), and the caller's durable inbox (`inbox`), plus bot self-management (`read_self`, `update_self_notes`, `update_self_rules`) scoped strictly to the caller's own bot ID (and unavailable in read-only background turns).
+  - `memory`: scoped search across Memory, Observations, eligible Guidance and pins, and the caller’s own lessons, self notes, self rules and task log (`search_memory`), conversation history (`search_history`, `read_history`, `get_history`), and the caller's durable inbox (`inbox`), plus bot self-management (`read_self`, `update_self_notes`, `update_self_rules`) scoped strictly to the caller's own bot ID (and unavailable in read-only background turns).
   - `routines`: list, inspect, create, update, and delete recurring scheduled routines (`agent_loops`) and inspect run history (`list_runs`). Peer bots may manage only their own routines (`actor_id`), Main may manage routines across the team, and read-only background turns cannot mutate routines.
   - `bash.process` can start, list, check status, read logs, wait on, and stop server-owned background processes under the exact same sensitive-file check, mission-folder workspace pinning, and process-group controls as `bash`.
+  - `bash.widen` requests additional paths or hosts for a foreground server command. Pinned Spaces can request hosts only. See [Safety](safety.md#runtime-guardrails) for review, grants and checkpoints.
+  - `git_remote` pushes, fetches, pulls and clones repositories. `github` handles supported GitHub CLI actions through the server. Discover them with `tool_search`. Local Git operations stay in `bash`.
   - `generate_image`: generate one PNG in the current Space on a file mission, or under `documents/images` for general work using the configured local CLI or Gemini image backends.
-  - `capabilities`: discover installed coding agent CLIs (`codex`, `claude`, `agy`, `opencode`) and active provider transport layers before delegation.
+  - `capabilities`: explain how to request client coding tasks in direct desktop chat.
   - `browser`: drive a real web browser in a tab of the bot's own ([Browser](#browser)).
   - `space`: list the operator's Spaces, list and read their files and canvases, write text files, make folders and new canvases, songs or docs, and save and list Results; a turn fenced to one Space folder may change files only in that Space ([Spaces](spaces.md#the-space-tool)).
   - `channel_send` posts text, buttons and media. In the current Telegram chat it also supports immediate text replies and edits, plus anonymous polls in groups and topics. [Channels](channels.md#speaking-out)
@@ -41,7 +43,11 @@ Why: keeping core backend operations in a few compact tools, Spaces included in 
 ### Harness
 
 - **One workspace catalog.** Main and teammates share enabled built-in, server and connected MCP tools. The current chat and authenticated sender determine which definitions and actions the model sees on each turn. [External channels](safety.md#external-channels)
-- **Selection and execution.** Each turn offers one definition per registered tool name. The runtime checks the proposed action before executing it. The dedicated machine and disk review jobs use their fixed read-only tool sets.
+- **Workspace tool discovery.** Main and peers start a normal workspace turn with the available subset of `bash`, `read`, `memory` and `send_user`. When more tools are available, the harness also offers `tool_search`. Its query accepts up to 512 characters. A query of `*` lists the permitted deferred names without loading any schemas.
+- **Selection.** Search accepts up to three exact tool names or a single known alias. A missing qualified MCP name alone yields no result. For a task description, the harness ranks permitted tools with BM25 over words and adjacent pairs. The shared [runtime instructions](context.md#live-deterministic-system-prompt) set the language for internal work, including discovery. Matching ignores case. Built-in tools have English summaries, aliases, examples and keywords. Exact tool identifiers stay intact. Other tools use their names and the first 1,024 characters of their descriptions. Discovery metadata stays out of the initial request.
+- **When to load.** Exact names and unique aliases select tools directly. A task query loads only its top result when at least two indexed terms match and the score is at least 1.6 times the runner-up. This is a heuristic. A weak match returns up to three names and brief summaries for the bot to choose by exact name. No match returns a retry hint. Neither case adds a schema.
+- **Schema lifetime.** Selected schemas appear once in the next request and remain loaded until that turn ends. The next turn starts from the current catalog. A search takes a tool round. The trace and compaction budget include only schemas sent on that model call. Successful `tool_search` spans record `discoveryOutcome` as `listed`, `loaded`, `candidates` or `miss`. The attribute contains no query text. Existing trace excerpts follow the usual redaction rules.
+- **Execution.** Discovery changes what the model sees. The dispatcher still checks each call against the run's tools, permissions and limits, including calls using a name from history. Outside channels, card interactions, fixed review scopes and headless CLI bridges keep their own menus. If discovery is disabled or its name is taken, the harness sends the filtered menu directly.
 - **The loop ends when the model returns no tool calls.** No `final_answer` or `finish` call is required. Text produced alongside tool calls stays internal; plain text is the reply only when no presentation tool succeeded in the turn.
 - **The iteration limit bounds executed tool rounds:** `agent.max_iterations`, 100 when unset, and at least 150 on a Space file's mission. After the last round the model may read its results and finish. A further tool request fails the run; no forced summary turns exhaustion into success, and a safety stop is not a successful answer. Messages already delivered stay visible. On operator chats with `agent.auto_recovery` enabled, the server follows up by waking Main in a separate bounded recovery turn rather than leaving only a raw error banner.
 - **The harness budgets 32,000 output tokens for curated OpenAI and adaptive Claude models** and 8,192 for other models. Transports apply the cap where supported. The ChatGPT Codex Responses backend omits this parameter.
@@ -71,17 +77,15 @@ For `@local/` items the `space` tool accepts a relative path and a unique `opera
 | `enqueue_local_read` | Read a UTF-8 text file up to 32 KiB. The `text:` result is untrusted file data. |
 | `enqueue_local_render` | Render a saved local video project. Only the relative output path is returned. |
 
-Use `local_job_status` or `cancel_local_job` with the same operation ID. Content jobs are scoped to the requesting chat and bot. If the computer is offline, leave the job queued and tell the operator. A changed input revision or revoked grant invalidates pending work. The Codex Space bridge still excludes desktop files. These actions grant no local shell access.
+Use `local_job_status` or `cancel_local_job` with the same operation ID. Content jobs are scoped to the requesting chat and bot. If the computer is offline, leave the job queued and tell the operator. A changed input revision or revoked grant invalidates pending work. These actions grant no local shell access.
 
 ### Local CLI capabilities
 
-- `read` and `bash` default to `target=server`. The server owns the Space and runs commands in its pinned folder. The `capabilities` tool reports server installations.
-- In an interactive desktop chat, `bash` with `target=client` accepts `capabilities` or `codex exec <task>`. The desktop asks for approval each time. The task goes to Codex as text on stdin. A temporary MCP connection exposes the tree and text files of the pinned Space for inspection. The server bot applies and tests edits. A refusal or missing CLI never retries on another host.
+- `read` and `bash` default to `target=server`. The initial `bash` schema tells the bot to work on server files directly and never invoke coding CLIs on the server, even through scripts.
+- Independently, the runtime rejects direct coding CLI commands (`codex`, `claude`, `agy`, `opencode`) before foreground, asynchronous or background launch, including the internal `background_process` tool. This check does not interpret arbitrary scripts.
+- In direct desktop chat, `bash` with `target=client` and `command=capabilities` requests approval to share only whether Codex is installed. Running `codex exec <task>` on the same target needs a separate approval. Codex receives plain text on stdin and runs in an empty temporary directory. Only a pinned Space with a verified link on that desktop gets read-only MCP tools for its local folder. A missing or revoked link stops the task. Never retry on another host.
 - `read` with `target=client` suggests a file. The operator selects the actual file. Client responses are outside content, limited to 4,096 characters.
-
-- **Read-only discovery before delegation.** `GET /api/system/capabilities` (for the operator UI/CLI) and the `capabilities` tool (for agents) share one detector (`LocalCliProbe`) to report installed coding agent CLIs (`codex`, `claude`, `agy`, `opencode`) alongside configured LLM provider connections separating Layer A provider transports (`subscription_oauth`, `api_key`) from Layer B CLI work tools (`cli_only`).
-- **Agents check presence first and keep the CLI boundary.** Coding and specialist bots (guided by the bundled `cli-delegation` skill) call the `capabilities` tool before invoking `codex`, `claude`, `opencode` or `agy`, never assume a binary is installed, and use `bash` for bounded runs or `bash.process` for long-running work.
-- **Delegate within scope.** The agent tool returns `local_clis` and `usage_hint`. The HTTP API uses `localClis` and `usageHint`. Availability indicates installation. Each CLI handles sign-in. Choose permissions for the assigned work and check the actual changes and results.
+- The bot’s `capabilities` tool explains routing. Operator diagnostics at `GET /api/system/capabilities` still report server installations and provider transports. [Model connections](models.md) are configured separately.
 - **Isolate conflicting edits.** The bundled `git-worktrees` skill explains how to separate concurrent writers and preserve local changes. It grants no permission to commit, publish, delete branches or rewrite shared instructions.
 
 ### Repository context
@@ -154,10 +158,17 @@ Use `bash` with a command and `process: {"action":"start"}`, or set `async_after
 
 Why: a coding agent that cannot keep a dev server or watcher running cannot try what it built, and backgrounding inside `bash` either dies with the call or escapes every stop and record. Reusing `bash`'s guardrails keeps one rule for what an agent may run and where it may write without routing back through localhost HTTP.
 
+## Checking tool discovery
+
+Run `cargo test -p rushdino-agent --lib tool_search::eval -- --nocapture` with a disposable `RUSHDINO_HOME`. The test builds each catalog from the distinct tool names in its fixture. It checks exact names and aliases separately, reports the first and top-three matches for English task descriptions, and flags wrong automatic loads. A candidate can rank first without being loaded.
+
+Use `cases.tsv` for development. Report `validation.tsv` separately to show how well ranking transfers to other phrasings. Both tests require at least 95% first matches and 99% top-three matches. Collect fresh queries when the validation set informs a ranking change. These tests measure local retrieval. They do not measure whether a model chooses to search, selects the right candidate, or completes the task.
+
 ## Code
 
 | Path | Holds |
 | --- | --- |
+| `crates/agent/src/tool_search.rs`, `crates/agent/src/tool_search/` | Per-turn discovery, English metadata, BM25 ranking and offline evaluation |
 | `crates/agent/src/tool_contract.rs`, `crates/agent/src/tool_registry.rs`, `crates/agent/src/tool_router.rs`, `crates/agent/src/tool_orchestrator.rs` | 4-layer typed tool contract, `schemars` schema generation, active tool routing, and redacted execution |
 | `crates/server/src/broker/` | Server-side execution brokers (shell commands, user input, image generation) |
 | `crates/common/src/error.rs` | Shared `AppError` taxonomy (`code`, `retryable`) and `ApiErrorEnvelope` |
