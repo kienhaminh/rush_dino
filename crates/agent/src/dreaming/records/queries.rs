@@ -136,7 +136,8 @@ pub(crate) async fn stale_regressions(
         )
         .await?;
         for target in targets {
-            let bot_id = super::super::idle_gate::target_bot_id(Some(&target));
+            let bot_id =
+                super::super::idle_gate::target_bot_id_for(Some(&target), routes.main_id());
             let Ok(route) = routes.get(bot_id) else {
                 return Ok(true);
             };
@@ -233,7 +234,7 @@ pub(crate) async fn search_guidance(
     let Some(expression) = build_fts5_match_expression(query) else {
         return Ok(Vec::new());
     };
-    let target = if recipient == "main" {
+    let target = if recipient == rushdino_common::bot_identity::main_id(pool).await? {
         "main".to_owned()
     } else {
         format!("agent:{recipient}")

@@ -791,24 +791,23 @@ impl ApiClient {
         self.post_json("/api/agents", Some(&body)).await
     }
 
+    /// Updates a bot without touching unrelated fields. Main's dedicated route is read-only.
+    async fn update_agent_fields(
+        &self,
+        agent_id: &str,
+        fields: Value,
+    ) -> Result<AgentSummary, ApiError> {
+        let (method, path, body) = agent_update_request(agent_id, fields);
+        self.send_json(method, &path, Some(&body)).await
+    }
+
     /// Changes only the procedural avatar of an existing bot.
     pub async fn update_agent_avatar(
         &self,
         agent_id: &str,
         avatar: &Value,
     ) -> Result<AgentSummary, ApiError> {
-        // Main has a dedicated read-only GET route and is always present. Its setup
-        // and avatar edits use the same partial update supported by existing servers.
-        if agent_id == "main" {
-            return self
-                .post_json(
-                    "/api/agents",
-                    Some(&json!({ "name": "main", "avatar": avatar })),
-                )
-                .await;
-        }
-        let path = format!("/api/agents/{}", Self::path_segment(agent_id));
-        self.send_json(Method::PATCH, &path, Some(&json!({ "avatar": avatar })))
+        self.update_agent_fields(agent_id, json!({ "avatar": avatar }))
             .await
     }
 
@@ -818,17 +817,32 @@ impl ApiClient {
         agent_id: &str,
         personality: &str,
     ) -> Result<AgentSummary, ApiError> {
-        let path = format!("/api/agents/{}", Self::path_segment(agent_id));
-        self.send_json(
-            Method::PATCH,
-            &path,
-            Some(&json!({ "systemPrompt": personality })),
-        )
-        .await
+        self.update_agent_fields(agent_id, json!({ "systemPrompt": personality }))
+            .await
+    }
+
+    /// Updates just one identity field, preserving the bot ID and other settings.
+    pub async fn update_agent_identity(
+        &self,
+        agent_id: &str,
+        display_name: Option<&str>,
+        description: Option<&str>,
+    ) -> Result<AgentSummary, ApiError> {
+        let mut body = serde_json::Map::new();
+        if let Some(name) = display_name {
+            body.insert("displayName".into(), json!(name));
+        }
+        if let Some(label) = description {
+            body.insert("description".into(), json!(label));
+        }
+        self.update_agent_fields(agent_id, Value::Object(body))
+            .await
     }
 
     pub async fn get_main_agent(&self) -> Result<AgentSummary, ApiError> {
-        self.get("/api/agents/main").await
+        let mut main: AgentSummary = self.get("/api/agents/main").await?;
+        main.is_main = true;
+        Ok(main)
     }
 
     pub async fn rename_main_bot(&self, display_name: &str) -> Result<AgentSummary, ApiError> {
@@ -982,6 +996,47 @@ impl ApiClient {
             HeaderValue::from_str(&auth).map_err(|e| ApiError::new(e.to_string(), None, None))?;
         request.headers_mut().insert("authorization", value);
         Ok(request)
+    }
+}
+
+fn agent_update_request(agent_id: &str, mut fields: Value) -> (Method, String, Value) {
+    if agent_id == "main" {
+        fields
+            .as_object_mut()
+            .expect("agent fields are an object")
+            .insert("name".into(), json!("main"));
+        (Method::POST, "/api/agents".into(), fields)
+    } else {
+        (
+            Method::PATCH,
+            format!("/api/agents/{}", ApiClient::path_segment(agent_id)),
+            fields,
+        )
+    }
+}
+
+#[cfg(test)]
+mod agent_update_tests {
+    use super::*;
+
+    #[test]
+    fn main_and_peer_updates_use_their_supported_routes_and_only_requested_fields() {
+        for field in [
+            json!({"displayName": "Dino"}),
+            json!({"description": ""}),
+            json!({"systemPrompt": "Kind"}),
+            json!({"avatar": {"shape": "circle"}}),
+        ] {
+            let (method, path, body) = agent_update_request("main", field.clone());
+            assert_eq!(method, Method::POST);
+            assert_eq!(path, "/api/agents");
+            assert_eq!(body.get("name"), Some(&json!("main")));
+            assert_eq!(body.as_object().unwrap().len(), 2);
+            let (method, path, body) = agent_update_request("peer/a", field.clone());
+            assert_eq!(method, Method::PATCH);
+            assert_eq!(path, "/api/agents/peer%2Fa");
+            assert_eq!(body, field);
+        }
     }
 }
 

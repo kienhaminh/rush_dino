@@ -31,10 +31,17 @@ pub(super) fn choose<'a>(seats: &'a [SeatAccount], inbound: &InboundMessage) -> 
         .mentions
         .iter()
         .find_map(|name| {
-            by_username(name).map(|seat| Choice {
-                seat,
-                attention: Attention::Mention,
-            })
+            by_username(name)
+                .or_else(|| {
+                    seats
+                        .iter()
+                        .filter(speaks)
+                        .find(|seat| seat.slug.eq_ignore_ascii_case(name))
+                })
+                .map(|seat| Choice {
+                    seat,
+                    attention: Attention::Mention,
+                })
         })
         .or_else(|| {
             inbound

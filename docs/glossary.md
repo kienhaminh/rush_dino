@@ -70,6 +70,10 @@ In a song, what plays under the sung voice: chords, a style, the accompaniment, 
 The peer Bots in the workspace: Dino (`main`) as the Primary Bot and any bots created by the operator or other bots. A new install starts with Dino alone.
 _Avoid_: Herd, crew, subordinate
 
+**Bot identity**
+
+A UUID assigned once to one bot, including Main. A slug is its short address. The operator can edit the display name. The primary role comes from `is_main`.
+
 **Main**:
 The Primary Bot (`Dino`) for deliberate user messages; selects specialist bots or does the work itself, and synthesizes their results into one answer. UI actions use Background sessions.
 _Avoid_: Director, CEO, orchestrator

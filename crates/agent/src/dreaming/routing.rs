@@ -11,7 +11,7 @@ use crate::{
     jev::JevClient,
 };
 
-pub(super) struct DreamChoices(BTreeMap<String, Result<BackgroundChoice>>);
+pub(super) struct DreamChoices(BTreeMap<String, Result<BackgroundChoice>>, String);
 
 impl DreamChoices {
     pub(super) async fn resolve(models: &BackgroundModels, bots: &AgentManager) -> Self {
@@ -20,11 +20,13 @@ impl DreamChoices {
             cache: BTreeMap::new(),
         };
         let mut choices = BTreeMap::new();
+        // Guidance targets use the symbolic scope "main"; routes use bot IDs.
+        choices.insert("main".to_owned(), snapshot.for_bot(&bots.get_main()).await);
         for bot in std::iter::once(bots.get_main()).chain(bots.list()) {
             let choice = snapshot.for_bot(&bot).await;
-            choices.insert(bot.name, choice);
+            choices.insert(bot.id, choice);
         }
-        Self(choices)
+        Self(choices, bots.get_main().id)
     }
 }
 
@@ -82,7 +84,7 @@ pub(crate) struct DreamRoute<'a> {
     pub judge: DreamJudge<'a>,
 }
 
-pub(crate) struct DreamRoutes<'a>(BTreeMap<String, Result<DreamRoute<'a>>>);
+pub(crate) struct DreamRoutes<'a>(BTreeMap<String, Result<DreamRoute<'a>>>, String);
 
 impl<'a> DreamRoutes<'a> {
     pub(super) fn new(
@@ -109,12 +111,22 @@ impl<'a> DreamRoutes<'a> {
                     (bot.clone(), route)
                 })
                 .collect(),
+            choices.1.clone(),
         )
+    }
+
+    pub(crate) fn main_id(&self) -> &str {
+        &self.1
     }
 
     pub(crate) fn get(&self, bot: &str) -> Result<&DreamRoute<'a>> {
         self.0
             .get(bot)
+            .or_else(|| {
+                (bot == "main")
+                    .then(|| self.0.get(self.main_id()))
+                    .flatten()
+            })
             .ok_or_else(|| AppError::Provider(format!("no dream model for bot {bot}")))?
             .as_ref()
             .map_err(|error| {
@@ -128,7 +140,9 @@ impl<'a> DreamRoutes<'a> {
         choice: &'a BackgroundChoice,
         judge: DreamJudge<'a>,
     ) -> Self {
-        Self::for_test([(bot, choice, judge)])
+        let mut routes = Self::for_test([(bot, choice, judge)]);
+        routes.1 = bot.to_owned();
+        routes
     }
 
     #[cfg(test)]
@@ -140,6 +154,7 @@ impl<'a> DreamRoutes<'a> {
                 .into_iter()
                 .map(|(bot, choice, judge)| (bot.to_owned(), Ok(DreamRoute { choice, judge })))
                 .collect(),
+            "main".to_owned(),
         )
     }
 }
@@ -162,9 +177,9 @@ pub(super) async fn observation_owner(
     pool: &SqlitePool,
     observation: &crate::observations::Observation,
 ) -> Result<Option<String>> {
-    use crate::agent_manager::MAIN_BOT_ID;
+    let main_id = rushdino_common::bot_identity::main_id(pool).await?;
     if is_legacy_main_question(observation) {
-        return Ok(Some(MAIN_BOT_ID.to_owned()));
+        return Ok(Some(main_id));
     }
     let explicit = observation
         .evidence
@@ -199,7 +214,7 @@ pub(super) async fn observation_owner(
             (kind == "user" && source == "telegram_dm" && crate::operator_chat::is_dm(bot, id))
                 .then(|| bot.to_owned())
         } else if kind == "user" && matches!(source.as_str(), "desktop" | "session") {
-            Some(MAIN_BOT_ID.to_owned())
+            Some(main_id.clone())
         } else {
             None
         }
@@ -215,6 +230,6 @@ pub(super) async fn observation_owner(
     // Legacy install-scoped observations have no bot or conversation attribution.
     Ok(explicit
         .or(attributed.as_deref())
-        .or_else(|| conversation.is_none().then_some(MAIN_BOT_ID))
+        .or_else(|| conversation.is_none().then_some(main_id.as_str()))
         .map(str::to_owned))
 }

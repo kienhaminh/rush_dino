@@ -191,6 +191,7 @@ impl Rig {
 fn chat(bot: &str) -> ToolContext {
     ToolContext {
         actor_id: bot.to_owned(),
+        actor_is_main: bot == "main",
         action_request: Some(Arc::from("Send this email")),
         session_id: Some("session-1".to_owned()),
         conversation_id: Some("conversation-1".to_owned()),
@@ -209,12 +210,12 @@ async fn connector_dispatch_records_the_calling_bot_and_skips_refused_actions() 
             .await
             .unwrap(),
     );
-    sqlx::query("INSERT INTO bots(id) VALUES ('writer'), ('reader')")
+    sqlx::query("INSERT INTO bots(id,slug) VALUES ('11111111-1111-4111-8111-111111111111','writer'), ('22222222-2222-4222-8222-222222222222','reader')")
         .execute(pool.as_ref())
         .await
         .unwrap();
     let accounts: Vec<(String, String)> = sqlx::query_as(
-        "SELECT id, account_id FROM bots WHERE id IN ('reader', 'writer') ORDER BY id",
+        "SELECT slug, id FROM bots WHERE slug IN ('reader', 'writer') ORDER BY slug",
     )
     .fetch_all(pool.as_ref())
     .await
@@ -224,10 +225,10 @@ async fn connector_dispatch_records_the_calling_bot_and_skips_refused_actions() 
     let read = rig.registry.get("gmail__read_message").unwrap();
     for (bot, account) in &accounts {
         let trace = TraceContext::new(store.clone(), bot, None, "test", "test", "test", None);
-        trace.bind_bot_account(bot, account);
+        trace.bind_bot_account(account, account);
         scope::within(
             Some(&trace),
-            read.execute_with_context(&chat(bot), json!({})),
+            read.execute_with_context(&chat(account), json!({})),
         )
         .await
         .unwrap();
@@ -241,19 +242,21 @@ async fn connector_dispatch_records_the_calling_bot_and_skips_refused_actions() 
         "test",
         None,
     );
-    failed.bind_bot_account(&accounts[1].0, &accounts[1].1);
+    failed.bind_bot_account(&accounts[1].1, &accounts[1].1);
     assert!(scope::within(
         Some(&failed),
-        read.execute_with_context(&chat("writer"), json!({"fail":true}))
+        read.execute_with_context(&chat(&accounts[1].1), json!({"fail":true}))
     )
     .await
     .is_err());
     let denied = TraceContext::new(store, "denied", None, "test", "test", "test", None);
-    denied.bind_bot_account(&accounts[1].0, &accounts[1].1);
+    denied.bind_bot_account(&accounts[1].1, &accounts[1].1);
     rig.answer(None);
-    assert!(scope::within(Some(&denied), rig.send(&chat("writer")))
-        .await
-        .is_err());
+    assert!(
+        scope::within(Some(&denied), rig.send(&chat(&accounts[1].1)))
+            .await
+            .is_err()
+    );
     let rows: Vec<(String, String, String, String)> = sqlx::query_as(
         "SELECT trace_id, account_id, service_key, service_identity_id FROM trace_bot_services ORDER BY trace_id",
     )
@@ -358,6 +361,7 @@ async fn turns_that_cannot_ask_are_refused_without_a_retry() {
     };
     let no_run = ToolContext {
         actor_id: "main".into(),
+        actor_is_main: true,
         ..ToolContext::default()
     };
     for ctx in [channel, no_run] {
@@ -552,12 +556,12 @@ async fn paired_group_request_routes_both_connector_questions_to_private_desktop
         .await
         .unwrap();
     for sql in [
-        "INSERT INTO bots(id) VALUES ('writer')",
-        "INSERT INTO bot_telegram_connections(agent_id,enabled,allowed_chat_id) VALUES ('writer',1,42)",
+        "INSERT INTO bots(id,slug) VALUES ('11111111-1111-4111-8111-111111111111','writer')",
+        "INSERT INTO bot_telegram_connections(agent_id,enabled,allowed_chat_id) VALUES ('11111111-1111-4111-8111-111111111111',1,42)",
         "INSERT INTO channels(id,platform,external_chat_id,kind,state,conversation_id) VALUES ('group','telegram','-1','group','active','channel-group')",
-        "INSERT INTO channel_seats(channel_id,bot_id,role) VALUES ('group','writer','member')",
-        "INSERT INTO channel_messages(id,channel_id,direction,sender_user_id,text,state,bot_id,agent_message_id) VALUES ('msg','group','in','42','Send this email','routed','writer','receipt')",
-        "INSERT INTO agent_messages(id,from_agent,to_agent,content,state,created_at) VALUES ('receipt','channel:group','writer','Send this email','processing','now')",
+        "INSERT INTO channel_seats(channel_id,bot_id,role) VALUES ('group','11111111-1111-4111-8111-111111111111','member')",
+        "INSERT INTO channel_messages(id,channel_id,direction,sender_user_id,text,state,bot_id,agent_message_id) VALUES ('msg','group','in','42','Send this email','routed','11111111-1111-4111-8111-111111111111','receipt')",
+        "INSERT INTO agent_messages(id,from_agent,to_agent,content,state,created_at) VALUES ('receipt','channel:group','11111111-1111-4111-8111-111111111111','Send this email','processing','now')",
     ] {
         sqlx::query(sql).execute(&pool).await.unwrap();
     }
@@ -566,7 +570,7 @@ async fn paired_group_request_routes_both_connector_questions_to_private_desktop
         channel_receipt_id: Some("receipt".into()),
         cancellation_token: Some(tokio_util::sync::CancellationToken::new()),
         run_pool: Some(Arc::new(pool)),
-        ..chat("writer")
+        ..chat("11111111-1111-4111-8111-111111111111")
     };
     let rig = rig().await;
     rig.answer(Some(json!({"approval":"allow"})));
@@ -579,7 +583,10 @@ async fn paired_group_request_routes_both_connector_questions_to_private_desktop
             card.conversation_id,
             rushdino_common::models::DESKTOP_CONVERSATION_ID
         );
-        assert_eq!(card.agent_id.as_deref(), Some("writer"));
+        assert_eq!(
+            card.agent_id.as_deref(),
+            Some("11111111-1111-4111-8111-111111111111")
+        );
         assert_eq!(card.run_id, ctx.run_id);
     }
 }

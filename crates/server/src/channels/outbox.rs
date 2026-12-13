@@ -6,7 +6,7 @@ use std::{sync::Weak, time::Duration};
 use chrono::Utc;
 use sqlx::{Row, SqlitePool};
 
-use rushdino_agent::{agent_manager::MAIN_BOT_ID, channel_turn};
+use rushdino_agent::channel_turn;
 use rushdino_common::Result;
 
 use crate::runtime_state::RuntimeState;
@@ -141,6 +141,7 @@ async fn tick(
 
 /// Main speaks in a channel conversation through `send_user` and its run outcome.
 async fn queue_main_notifications(pool: &SqlitePool) -> Result<()> {
+    let main_id = rushdino_common::bot_identity::main_id(pool).await?;
     let rows = sqlx::query(
         "SELECT un.id, un.text, c.id AS channel_id, \
             CASE WHEN turn.run_id IS NOT NULL THEN trigger_message.platform_message_id ELSE \
@@ -154,7 +155,7 @@ async fn queue_main_notifications(pool: &SqlitePool) -> Result<()> {
          WHERE NOT EXISTS (SELECT 1 FROM channel_messages cm WHERE cm.source_ref = 'notification:' || un.id) \
          ORDER BY un.created_at LIMIT ?2",
     )
-    .bind(MAIN_BOT_ID)
+    .bind(&main_id)
     .bind(BATCH)
     .fetch_all(pool)
     .await?;
@@ -170,7 +171,7 @@ async fn queue_main_notifications(pool: &SqlitePool) -> Result<()> {
         };
         records::Outbound {
             channel_id: &channel_id,
-            bot_id: MAIN_BOT_ID,
+            bot_id: &main_id,
             text: &text,
             trigger_message_id: reply_to.as_deref(),
             ..Default::default()
@@ -183,6 +184,7 @@ async fn queue_main_notifications(pool: &SqlitePool) -> Result<()> {
 
 /// A bot's final answer to a channel message.
 async fn queue_replies(pool: &SqlitePool) -> Result<()> {
+    let main_id = rushdino_common::bot_identity::main_id(pool).await?;
     let rows = sqlx::query(
         "SELECT am.id, am.from_agent, am.content, c.id AS channel_id,
                 trigger.id AS trigger_id, trigger.platform_message_id AS trigger_message_id,
@@ -228,7 +230,7 @@ async fn queue_replies(pool: &SqlitePool) -> Result<()> {
             next_bot_id: next_bot.as_deref(),
             telegram_reply_to: quote.as_deref(),
         };
-        let already_posted = if bot_id == MAIN_BOT_ID {
+        let already_posted = if bot_id == main_id {
             sqlx::query_scalar::<_, Option<String>>(
                 "SELECT CASE WHEN EXISTS(SELECT 1 FROM channel_turn_runs WHERE inbound_id=?3)
                  THEN (SELECT un.id FROM channel_turn_runs turn JOIN user_notifications un ON un.run_id=turn.run_id
@@ -574,10 +576,11 @@ mod card_tests {
         let pool = rushdino_common::test_db::file_pool(&home.path().join("data.db"))
             .await
             .unwrap();
+        let main_id = rushdino_common::bot_identity::main_id(&pool).await.unwrap();
         for sql in [
             "INSERT INTO channels(id,platform,external_chat_id,kind,state,conversation_id) VALUES ('c','telegram','-1','group','active','conv')",
-            "INSERT INTO channel_seats(channel_id,bot_id,role) VALUES ('c','main','lead')",
-            "INSERT INTO channel_messages(id,channel_id,direction,bot_id,text,state,created_at) VALUES ('m1','c','out','main','Choose','pending','2026-01-01'),('m2','c','out','main','Later','pending','2026-01-02')",
+            "INSERT INTO channel_seats(channel_id,bot_id,role) VALUES ('c',(SELECT id FROM bots WHERE is_main=1),'lead')",
+            "INSERT INTO channel_messages(id,channel_id,direction,bot_id,text,state,created_at) VALUES ('m1','c','out',(SELECT id FROM bots WHERE is_main=1),'Choose','pending','2026-01-01'),('m2','c','out',(SELECT id FROM bots WHERE is_main=1),'Later','pending','2026-01-02')",
         ] { sqlx::query(sql).execute(&pool).await.unwrap(); }
         for (id, account, prompt) in [("m1", 42, "Choose"), ("m2", 43, "Later")] {
             let buttons =
@@ -585,7 +588,7 @@ mod card_tests {
                     .unwrap();
             let card = crate::telegram::cards::Card::new(buttons, prompt).unwrap();
             let mut tx = pool.begin().await.unwrap();
-            card.store(&mut tx, "main", account, -1, "", Some(id))
+            card.store(&mut tx, &main_id, account, -1, "", Some(id))
                 .await
                 .unwrap();
             tx.commit().await.unwrap();

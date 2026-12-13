@@ -176,6 +176,27 @@ pub async fn refresh_runtime_from_disk(
             )?;
             engine_inner.set_live_stream_bus(runtime.live_stream_bus());
             engine_inner.hydrate_bots().await?;
+            let platforms = runtime.channel_platforms_slot();
+            let config_store = runtime.config_store().clone();
+            let cleanup_pool = runtime.pool();
+            engine_inner
+                .agent_manager()
+                .set_deletion_hook(Arc::new(move |bot_id| {
+                    let platforms = platforms.clone();
+                    let config_store = config_store.clone();
+                    let pool = cleanup_pool.clone();
+                    Box::pin(async move {
+                        if let Some(platform) = platforms
+                            .get()
+                            .and_then(|registry| registry.get("telegram"))
+                        {
+                            platform
+                                .cleanup_deleted_bot(&pool, &config_store, &bot_id)
+                                .await?;
+                        }
+                        Ok(())
+                    })
+                }));
             // Re-register MCP tools into the fresh engine's tool registry.
             if let Some(mgr) = mcp_manager {
                 mgr.register_into(&engine_inner.tool_registry);

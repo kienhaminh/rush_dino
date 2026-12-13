@@ -88,7 +88,7 @@ async fn failing_agents_are_auto_paused_and_resume_resets_them() {
             .as_array()
             .unwrap()
             .iter()
-            .find(|agent| agent["id"] == "inbox-worker")
+            .find(|agent| agent["slug"] == "inbox-worker")
             .cloned()
             .expect("worker listed")
     };

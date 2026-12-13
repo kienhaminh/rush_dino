@@ -107,7 +107,7 @@ pub(super) async fn evaluate(
             vec![],
         ));
     }
-    let route = match routes.get(crate::agent_manager::MAIN_BOT_ID) {
+    let route = match routes.get(crate::agent_manager::MAIN_BOT_SLUG) {
         Ok(r) => r,
         Err(e) => {
             return Ok(result(

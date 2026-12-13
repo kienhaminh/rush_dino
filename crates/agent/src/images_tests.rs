@@ -264,6 +264,7 @@ async fn channel_images_are_saved_in_the_speaking_bots_workspace() {
     ] {
         let caller = Caller {
             actor: actor.into(),
+            actor_is_main: actor == "main",
             workspace,
             root_conversation: Some("channel-shop".into()),
             ..Default::default()

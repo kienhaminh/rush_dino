@@ -727,5 +727,11 @@ pub(crate) async fn recent_tasks(
     offset: i32,
 ) -> Result<Vec<work_log::BotTask>> {
     let since = window_start(range, offset.clamp(-840, 840), Utc::now())?;
-    work_log::recent(state.pool().as_ref(), &since, agent_id).await
+    work_log::recent(
+        state.pool().as_ref(),
+        &since,
+        agent_id,
+        state.runtime.redactor(),
+    )
+    .await
 }

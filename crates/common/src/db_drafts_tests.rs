@@ -168,6 +168,10 @@ async fn every_draft_reaches_the_shipped_schema_with_its_rows() {
         let upgraded = open_and_migrate(&db_path)
             .await
             .unwrap_or_else(|error| panic!("draft {index} must upgrade: {error}"));
+        let main_id: String = sqlx::query_scalar("SELECT id FROM bots WHERE is_main = 1")
+            .fetch_one(&upgraded)
+            .await
+            .unwrap();
         let lessons: Vec<(String, String, String, String)> = sqlx::query_as(
             "SELECT bot_id, lesson, search_text, created_at FROM bot_personal_lessons",
         )
@@ -177,7 +181,7 @@ async fn every_draft_reaches_the_shipped_schema_with_its_rows() {
         assert_eq!(
             lessons,
             [(
-                "main".to_owned(),
+                main_id.clone(),
                 LESSON.to_owned(),
                 LESSON.to_lowercase(),
                 "2026-12-10T07:39:00Z".to_owned()
@@ -194,8 +198,8 @@ async fn every_draft_reaches_the_shipped_schema_with_its_rows() {
         assert_eq!(
             processed,
             [
-                ("main".to_owned(), "empty".to_owned(), None),
-                ("main".to_owned(), "taught".to_owned(), taught),
+                (main_id.clone(), "empty".to_owned(), None),
+                (main_id, "taught".to_owned(), taught),
             ],
             "draft {index}"
         );

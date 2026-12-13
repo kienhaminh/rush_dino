@@ -23,7 +23,7 @@ async fn dream_proposes_review_only_skill_diff_and_detects_stale_base() {
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(&path, BASE).unwrap();
     let pool = Arc::new(open_db(home.path()).await);
-    let store = ObservationStore::new(pool);
+    let store = ObservationStore::new(pool.clone());
     env.api()
         .post(
             "/api/agents",
@@ -33,6 +33,10 @@ async fn dream_proposes_review_only_skill_diff_and_detects_stale_base() {
             }),
         )
         .await;
+    let writer_id: String = sqlx::query_scalar("SELECT id FROM bots WHERE slug='writer'")
+        .fetch_one(&*pool)
+        .await
+        .unwrap();
     env.jev
         .answer_with(|name, _, _| (name == "team_nomination").then(|| noul(0.05)));
     env.respond_with(|body| {
@@ -81,7 +85,7 @@ async fn dream_proposes_review_only_skill_diff_and_detects_stale_base() {
                     signal: None,
                     content: "skill:handoff my private account label is lighthouse-42".into(),
                     evidence: Evidence {
-                        agent_id: Some("writer".into()),
+                        agent_id: Some(writer_id.clone()),
                         ..Evidence::default()
                     },
                 })
@@ -563,9 +567,9 @@ async fn dream_validates_installs_and_archives_a_supported_revision_without_a_de
         }).await.unwrap();
         let trace = format!("t-{n}");
         sqlx::query("INSERT INTO dream_tasks(task_id,agent_id,started_at,ended_at,status,model,cohort,trace_ids,feedback,observation_ids)
-          VALUES(?1,'main','2026-01-01','2026-01-02','completed','test','files',json_array(?1),'correction',json_array(?2))")
+          VALUES(?1,(SELECT id FROM bots WHERE is_main=1),'2026-01-01','2026-01-02','completed','test','files',json_array(?1),'correction',json_array(?2))")
             .bind(&trace).bind(obs.id).execute(&*pool).await.unwrap();
-        sqlx::query("INSERT INTO dream_exposures VALUES(?1,'main','skill','edit-procedure',?2)")
+        sqlx::query("INSERT INTO dream_exposures VALUES(?1,(SELECT id FROM bots WHERE is_main=1),'skill','edit-procedure',?2)")
             .bind(&trace)
             .bind(rushdino_common::digest::sha256_hex(base.as_bytes()))
             .execute(&*pool)

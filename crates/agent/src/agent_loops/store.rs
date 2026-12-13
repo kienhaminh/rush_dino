@@ -88,9 +88,9 @@ impl AgentLoopStore {
         if agent_id.is_empty() {
             return Err(AppError::Validation("agentId is required".to_owned()));
         }
-        if agent_manager.get(&agent_id).is_none() {
-            return Err(AppError::Validation(format!("unknown agent: {agent_id}")));
-        }
+        let agent_id = agent_manager
+            .resolve(&agent_id)
+            .map_err(|_| AppError::Validation(format!("unknown agent: {agent_id}")))?;
 
         let name = input.name.trim().to_owned();
         if name.is_empty() {

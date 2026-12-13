@@ -98,9 +98,10 @@ mod tests {
 
     #[test]
     fn only_direct_unquoted_dm_requests_are_offered() {
-        let dm = "telegram-dm:main:123:42";
+        let dm = "telegram-dm:00000000-0000-4000-8000-000000000010:123:42";
         let mut ctx = ToolContext {
-            actor_id: "main".into(),
+            actor_id: "00000000-0000-4000-8000-000000000010".into(),
+            actor_is_main: true,
             operator_chat_id: Some(dm.into()),
             action_request: Some(Arc::from("remind me")),
             ..Default::default()

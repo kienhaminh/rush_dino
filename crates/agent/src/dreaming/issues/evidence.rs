@@ -143,7 +143,7 @@ impl Issue {
                  AND NOT EXISTS (SELECT 1 FROM json_each(r.evidence_json) e WHERE NOT EXISTS
                     (SELECT 1 FROM shareable_observations o WHERE o.id=e.value))
                  ORDER BY r.updated_at DESC LIMIT 4")
-                .bind(crate::dreaming::sim::target_scope_for_bot(&self.agent_id)).fetch_all(pool).await?,
+                .bind(if self.agent_id == rushdino_common::bot_identity::main_id(pool).await? { "main".to_owned() } else { crate::dreaming::sim::target_scope_for_bot(&self.agent_id) }).fetch_all(pool).await?,
             Check::InspectLearningHistory => sqlx::query_scalar(
                 "SELECT json_object('verdict',r.verdict,'checks',json(r.steps_json),'date',substr(r.created_at,1,10))
                  FROM dream_reviews r WHERE r.issue_id=?1 AND r.verdict!='deferred'

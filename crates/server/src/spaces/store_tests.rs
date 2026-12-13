@@ -323,7 +323,7 @@ async fn a_space_lists_its_tree_and_opens_one_team_chat_per_file() {
 
 #[tokio::test]
 async fn results_list_files_and_links_with_their_bot() {
-    let (store, _pool, home) = store().await;
+    let (store, pool, home) = store().await;
     let folder = home.path().join("Thesis");
     fs::create_dir_all(&folder).unwrap();
     fs::write(folder.join("report.md"), "# Report").unwrap();
@@ -337,7 +337,7 @@ async fn results_list_files_and_links_with_their_bot() {
                 path: Some("report.md".into()),
                 url: None,
                 summary: "Twelve papers compared".into(),
-                bot_id: Some("main".into()),
+                bot_id: Some(rushdino_common::bot_identity::main_id(&pool).await.unwrap()),
                 conversation_id: None,
             },
         )

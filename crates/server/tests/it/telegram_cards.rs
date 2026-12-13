@@ -167,7 +167,12 @@ async fn channel_send_cards_reach_group_and_paired_dm() {
     ] {
         assert_eq!(row.0, id);
         assert_eq!(row.1, sender);
-        assert_eq!(row.3, "main");
+        assert_eq!(
+            row.3,
+            rushdino_common::bot_identity::main_id(state.pool().as_ref())
+                .await
+                .unwrap()
+        );
         assert!(
             row.2.contains("Group question") && row.2.contains("Yes") && row.2.contains("yes"),
             "selection missing from {}",

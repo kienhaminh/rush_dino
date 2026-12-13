@@ -14,22 +14,22 @@ fn validates_a_single_native_reaction() {
 async fn only_the_processing_speaking_seat_can_react_to_its_visible_human_message() {
     let pool = rushdino_common::test_db::memory_pool().await.unwrap();
     for sql in [
-        "INSERT INTO bots(id) VALUES ('egg'),('zu')",
-        "INSERT INTO bot_telegram_connections(agent_id,enabled) VALUES ('egg',1),('zu',1)",
+        "INSERT INTO bots(id,slug) VALUES ('00000000-0000-4000-8000-000000000016','egg'),('00000000-0000-4000-8000-000000000017','zu')",
+        "INSERT INTO bot_telegram_connections(agent_id,enabled) VALUES ('00000000-0000-4000-8000-000000000016',1),('00000000-0000-4000-8000-000000000017',1)",
         "INSERT INTO channels(id,platform,external_chat_id,external_thread_id,kind,state,conversation_id)
          VALUES ('topic','telegram','-42','7','topic','active','channel-topic')",
-        "INSERT INTO channel_seats(channel_id,bot_id,role) VALUES ('topic','egg','member'),('topic','zu','lead')",
+        "INSERT INTO channel_seats(channel_id,bot_id,role) VALUES ('topic','00000000-0000-4000-8000-000000000016','member'),('topic','00000000-0000-4000-8000-000000000017','lead')",
         "INSERT INTO channel_messages(id,channel_id,direction,platform_message_id,sender_user_id,text,state)
          VALUES ('post','topic','in','102','43','hello','routed')",
         "INSERT INTO agent_messages(id,from_agent,to_agent,content,state,created_at)
-         VALUES ('turn','channel:topic','egg','hello','processing','now')",
-        "INSERT INTO channel_message_turns(inbound_id,bot_id,agent_message_id) VALUES ('post','egg','turn')",
+         VALUES ('turn','channel:topic','00000000-0000-4000-8000-000000000016','hello','processing','now')",
+        "INSERT INTO channel_message_turns(inbound_id,bot_id,agent_message_id) VALUES ('post','00000000-0000-4000-8000-000000000016','turn')",
     ] {
         sqlx::query(sql).execute(&pool).await.unwrap();
     }
     let ctx = ToolContext {
-        actor_id: "egg".into(),
-        conversation_id: Some("inbox-egg@channel-topic".into()),
+        actor_id: "00000000-0000-4000-8000-000000000016".into(),
+        conversation_id: Some("inbox-00000000-0000-4000-8000-000000000016@channel-topic".into()),
         channel_receipt_id: Some("turn".into()),
         ..Default::default()
     };
@@ -39,7 +39,7 @@ async fn only_the_processing_speaking_seat_can_react_to_its_visible_human_messag
     );
     for invalid in [
         ToolContext {
-            actor_id: "zu".into(),
+            actor_id: "00000000-0000-4000-8000-000000000017".into(),
             ..ctx.clone()
         },
         ToolContext {
@@ -62,7 +62,7 @@ async fn only_the_processing_speaking_seat_can_react_to_its_visible_human_messag
     }
     for mutation in [
         "UPDATE agent_messages SET state='processed'",
-        "UPDATE channel_seats SET role='observer' WHERE bot_id='egg'",
+        "UPDATE channel_seats SET role='observer' WHERE bot_id='00000000-0000-4000-8000-000000000016'",
         "UPDATE channels SET state='paused'",
         "UPDATE bot_telegram_connections SET enabled=0",
         "INSERT INTO channel_participants(platform,platform_user_id,role) VALUES ('telegram','43','blocked')",

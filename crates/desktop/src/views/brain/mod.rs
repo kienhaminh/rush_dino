@@ -380,10 +380,10 @@ impl Render for BrainView {
             let s = self.app_state.read(cx);
             let mut agents = s.agents.clone();
             // Main leads every stack.
-            agents.sort_by_key(|a| a.id != "main");
+            agents.sort_by_key(|a| !a.is_main());
             let main_name = agents
                 .iter()
-                .find(|a| a.id == "main")
+                .find(|a| a.is_main())
                 .map(|a| a.name.clone())
                 .filter(|n| !n.trim().is_empty())
                 .unwrap_or_else(|| "Dino".to_owned());

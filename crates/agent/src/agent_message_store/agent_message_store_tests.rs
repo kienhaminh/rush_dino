@@ -39,9 +39,13 @@ async fn messages_to_one_teammate_from_two_conversations_land_in_two_queues() {
     use crate::runtime_context::ToolExecutionContext;
 
     let pool = test_pool().await;
+    let main_id = rushdino_common::bot_identity::main_id(pool.as_ref())
+        .await
+        .unwrap();
     let store = super::AgentMessageStore::new(pool.clone());
     let context = |conversation: &str| ToolExecutionContext {
-        actor_id: "main".into(),
+        actor_id: main_id.clone(),
+        actor_is_main: true,
         session_id: None,
         conversation_id: Some(conversation.into()),
         run_id: None,
@@ -58,7 +62,7 @@ async fn messages_to_one_teammate_from_two_conversations_land_in_two_queues() {
         store
             .send_structured(
                 super::SendMessageOptions {
-                    from: "main".to_owned(),
+                    from: main_id.clone(),
                     to: "ankylo".to_owned(),
                     content: "fix it".to_owned(),
                     state: super::AgentMessageState::Pending,
@@ -81,10 +85,13 @@ async fn messages_to_one_teammate_from_two_conversations_land_in_two_queues() {
 #[tokio::test]
 async fn assignment_tier_survives_queue_and_ordinary_messages_remain_unrouted() {
     let pool = test_pool().await;
+    let main_id = rushdino_common::bot_identity::main_id(pool.as_ref())
+        .await
+        .unwrap();
     let store = super::AgentMessageStore::new(pool);
     store
         .send_assignment(
-            "main",
+            &main_id,
             "ankylo",
             "task",
             super::AgentMessageState::Pending,
@@ -101,7 +108,7 @@ async fn assignment_tier_survives_queue_and_ordinary_messages_remain_unrouted() 
     assert_eq!(assignment.assignment_model.as_deref(), Some("test-model"));
     let ordinary = store
         .send(
-            "main",
+            &main_id,
             "stego",
             "hello",
             super::AgentMessageState::Pending,
@@ -123,11 +130,14 @@ async fn assignment_tier_survives_queue_and_ordinary_messages_remain_unrouted() 
 #[tokio::test]
 async fn reconcile_interrupted_processing_fails_processing_only_and_syncs_dependents() {
     let pool = test_pool().await;
+    let main_id = rushdino_common::bot_identity::main_id(pool.as_ref())
+        .await
+        .unwrap();
     let store = super::AgentMessageStore::new(pool.clone());
 
     let processing = store
         .send_structured(super::SendMessageOptions {
-            from: "main".to_owned(),
+            from: main_id.clone(),
             to: "ankylo".to_owned(),
             content: "stuck build".to_owned(),
             state: super::AgentMessageState::Processing,
@@ -138,7 +148,7 @@ async fn reconcile_interrupted_processing_fails_processing_only_and_syncs_depend
         .unwrap();
     let pending = store
         .send(
-            "main",
+            &main_id,
             "ankylo",
             "queued next",
             super::AgentMessageState::Pending,
@@ -197,7 +207,7 @@ async fn reconcile_interrupted_processing_fails_processing_only_and_syncs_depend
     // The interrupted task is not replayed; Main is asked to finish it instead.
     let blockers: Vec<(String, String, String)> = sqlx::query_as(
         "SELECT from_agent, state, content FROM agent_messages \
-         WHERE to_agent = 'main' AND kind = 'blocker'",
+         WHERE to_agent = (SELECT id FROM bots WHERE is_main=1) AND kind = 'blocker'",
     )
     .fetch_all(pool.as_ref())
     .await
@@ -230,11 +240,14 @@ async fn reconcile_interrupted_processing_fails_processing_only_and_syncs_depend
 #[tokio::test]
 async fn fail_undelivered_for_agent_clears_pending_and_processing_for_deleted_bot() {
     let pool = test_pool().await;
+    let main_id = rushdino_common::bot_identity::main_id(pool.as_ref())
+        .await
+        .unwrap();
     let store = super::AgentMessageStore::new(pool);
 
     let deleted_pending = store
         .send(
-            "main",
+            &main_id,
             "vanished",
             "pending work",
             super::AgentMessageState::Pending,
@@ -244,7 +257,7 @@ async fn fail_undelivered_for_agent_clears_pending_and_processing_for_deleted_bo
         .unwrap();
     let deleted_processing = store
         .send(
-            "main",
+            &main_id,
             "vanished",
             "active work",
             super::AgentMessageState::Processing,
@@ -254,7 +267,7 @@ async fn fail_undelivered_for_agent_clears_pending_and_processing_for_deleted_bo
         .unwrap();
     let other_pending = store
         .send(
-            "main",
+            &main_id,
             "keeper",
             "still waiting",
             super::AgentMessageState::Pending,
@@ -291,13 +304,16 @@ async fn fail_undelivered_for_agent_clears_pending_and_processing_for_deleted_bo
 #[tokio::test]
 async fn main_queues_route_by_origin_and_coalesce_ready_deliverables() {
     let pool = test_pool().await;
+    let main_id = rushdino_common::bot_identity::main_id(pool.as_ref())
+        .await
+        .unwrap();
     let store = super::AgentMessageStore::new(pool.clone());
 
     // Routine/Telegram turn vs Desktop mission deliverables land in separate `main@*` queues.
     let telegram_msg = store
         .send_structured(super::SendMessageOptions {
             from: "chan-telegram-1".to_owned(),
-            to: "main".to_owned(),
+            to: main_id.clone(),
             content: "hello from telegram".to_owned(),
             state: super::AgentMessageState::Pending,
             root_chat_conversation_id: Some("chan-telegram-1".to_owned()),
@@ -308,7 +324,7 @@ async fn main_queues_route_by_origin_and_coalesce_ready_deliverables() {
     let d1 = store
         .send_structured(super::SendMessageOptions {
             from: "scout".to_owned(),
-            to: "main".to_owned(),
+            to: main_id.clone(),
             content: "part 1".to_owned(),
             state: super::AgentMessageState::Pending,
             mission_id: Some("mission-1".to_owned()),
@@ -321,7 +337,7 @@ async fn main_queues_route_by_origin_and_coalesce_ready_deliverables() {
     let d2 = store
         .send_structured(super::SendMessageOptions {
             from: "builder".to_owned(),
-            to: "main".to_owned(),
+            to: main_id.clone(),
             content: "part 2".to_owned(),
             state: super::AgentMessageState::Pending,
             mission_id: Some("mission-1".to_owned()),
@@ -333,22 +349,28 @@ async fn main_queues_route_by_origin_and_coalesce_ready_deliverables() {
         .unwrap();
 
     let mut queue_keys: Vec<String> =
-        sqlx::query_scalar("SELECT DISTINCT queue_key FROM agent_messages WHERE to_agent='main'")
+        sqlx::query_scalar("SELECT DISTINCT queue_key FROM agent_messages WHERE to_agent=(SELECT id FROM bots WHERE is_main=1)")
             .fetch_all(pool.as_ref())
             .await
             .unwrap();
     queue_keys.sort();
-    assert_eq!(queue_keys, ["main@chan-telegram-1", "main@desktop"]);
+    assert_eq!(
+        queue_keys,
+        [
+            format!("{main_id}@chan-telegram-1"),
+            format!("{main_id}@desktop")
+        ]
+    );
 
     // Claiming first deliverable + draining mission deliverables coalesces both desktop replies.
     let first = store
-        .claim_next_pending("main@desktop")
+        .claim_next_pending(&format!("{main_id}@desktop"))
         .await
         .unwrap()
         .unwrap();
     assert_eq!(first.id, d1.id);
     let extra = store
-        .claim_pending_mission_deliverables("main@desktop", "mission-1")
+        .claim_pending_mission_deliverables(&format!("{main_id}@desktop"), "mission-1")
         .await
         .unwrap();
     assert_eq!(extra.len(), 1);
@@ -356,7 +378,7 @@ async fn main_queues_route_by_origin_and_coalesce_ready_deliverables() {
 
     // Telegram queue remains independently claimable.
     let tg = store
-        .claim_next_pending("main@chan-telegram-1")
+        .claim_next_pending(&format!("{main_id}@chan-telegram-1"))
         .await
         .unwrap()
         .unwrap();
@@ -383,9 +405,12 @@ async fn main_queues_route_by_origin_and_coalesce_ready_deliverables() {
 #[tokio::test]
 async fn one_interrupted_chain_asks_main_to_recover_it_once() {
     let pool = test_pool().await;
+    let main_id = rushdino_common::bot_identity::main_id(pool.as_ref())
+        .await
+        .unwrap();
     let store = super::AgentMessageStore::new(pool.clone());
     for (from, to, content, hop) in [
-        ("main", "alpha", "plan it", 0),
+        (main_id.as_str(), "alpha", "plan it", 0),
         ("alpha", "beta", "build it", 1),
     ] {
         store
@@ -409,7 +434,7 @@ async fn one_interrupted_chain_asks_main_to_recover_it_once() {
         .unwrap();
     assert_eq!(count, 2);
     let blockers: Vec<(String, String)> = sqlx::query_as(
-        "SELECT from_agent, content FROM agent_messages WHERE to_agent = 'main' AND kind = 'blocker'",
+        "SELECT from_agent, content FROM agent_messages WHERE to_agent = (SELECT id FROM bots WHERE is_main=1) AND kind = 'blocker'",
     )
     .fetch_all(pool.as_ref())
     .await
@@ -426,7 +451,10 @@ async fn one_interrupted_chain_asks_main_to_recover_it_once() {
 #[tokio::test]
 async fn an_interrupted_task_is_reported_to_the_bot_that_gave_it() {
     let pool = test_pool().await;
-    sqlx::query("INSERT INTO bots (id) VALUES ('alpha'), ('beta')")
+    let main_id = rushdino_common::bot_identity::main_id(pool.as_ref())
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO bots (id,slug) VALUES ('00000000-0000-4000-8000-000000000031','alpha'), ('00000000-0000-4000-8000-000000000032','beta')")
         .execute(pool.as_ref())
         .await
         .unwrap();
@@ -436,8 +464,8 @@ async fn an_interrupted_task_is_reported_to_the_bot_that_gave_it() {
         async move {
             store
                 .send_structured(super::SendMessageOptions {
-                    from: "alpha".to_owned(),
-                    to: "beta".to_owned(),
+                    from: "00000000-0000-4000-8000-000000000031".to_owned(),
+                    to: "00000000-0000-4000-8000-000000000032".to_owned(),
                     content: content.to_owned(),
                     state: super::AgentMessageState::Processing,
                     mission_id: Some(content.to_owned()),
@@ -468,14 +496,20 @@ async fn an_interrupted_task_is_reported_to_the_bot_that_gave_it() {
     let found = blockers().await;
     assert_eq!(found.len(), 1, "{found:?}");
     let (from, to, reply_to, content) = &found[0];
-    assert_eq!((from.as_str(), to.as_str()), ("beta", "alpha"));
+    assert_eq!(
+        (from.as_str(), to.as_str()),
+        (
+            "00000000-0000-4000-8000-000000000032",
+            "00000000-0000-4000-8000-000000000031"
+        )
+    );
     assert_eq!(reply_to.as_deref(), Some(first.id.as_str()));
     assert!(content.contains("build it"), "{content}");
 
     // An auto-paused alpha would not read it, so Main finishes the work as before.
     sqlx::query(
         "INSERT INTO auto_pause (item_kind, item_id, consecutive_failures, paused_reason, \
-         paused_at, updated_at) VALUES ('agent', 'alpha', 3, 'auto_paused_failures', \
+         paused_at, updated_at) VALUES ('agent', '00000000-0000-4000-8000-000000000031', 3, 'auto_paused_failures', \
          '2026-12-10T00:00:00Z', '2026-12-10T00:00:00Z')",
     )
     .execute(pool.as_ref())
@@ -489,7 +523,10 @@ async fn an_interrupted_task_is_reported_to_the_bot_that_gave_it() {
     let found = blockers().await;
     assert_eq!(found.len(), 2, "{found:?}");
     let (from, to, reply_to, content) = &found[1];
-    assert_eq!((from.as_str(), to.as_str()), ("beta", "main"));
+    assert_eq!(
+        (from.as_str(), to.as_str()),
+        ("00000000-0000-4000-8000-000000000032", main_id.as_str())
+    );
     assert_eq!(reply_to, &None);
     assert!(content.contains("test it"), "{content}");
 }
@@ -500,13 +537,13 @@ async fn channel_receipts_are_atomic_and_unique_per_bot() {
     use sqlx::Row;
 
     let pool = test_pool().await;
-    sqlx::query("INSERT INTO bots (id, display_name) VALUES ('one', 'One'), ('two', 'Two')")
+    sqlx::query("INSERT INTO bots (id, slug, display_name) VALUES ('00000000-0000-4000-8000-000000000033', 'one', 'One'), ('00000000-0000-4000-8000-000000000034', 'two', 'Two')")
         .execute(pool.as_ref())
         .await
         .unwrap();
     sqlx::query("INSERT INTO channels (id, platform, external_chat_id, kind, state, conversation_id) VALUES ('c', 'telegram', '-1', 'group', 'active', 'channel-c')")
         .execute(pool.as_ref()).await.unwrap();
-    sqlx::query("INSERT INTO channel_seats (channel_id, bot_id, role) VALUES ('c', 'one', 'lead'), ('c', 'two', 'member')")
+    sqlx::query("INSERT INTO channel_seats (channel_id, bot_id, role) VALUES ('c', '00000000-0000-4000-8000-000000000033', 'lead'), ('c', '00000000-0000-4000-8000-000000000034', 'member')")
         .execute(pool.as_ref()).await.unwrap();
     sqlx::query("INSERT INTO channel_messages (id, channel_id, direction, text, state) VALUES ('in', 'c', 'in', 'hello', 'received'), ('held', 'c', 'in', 'hello', 'held'), ('legacy', 'c', 'in', 'hello', 'routed'), ('failure', 'c', 'in', 'hello', 'received'), ('single', 'c', 'in', 'hello', 'received'), ('gated', 'c', 'in', 'hello', 'received')")
         .execute(pool.as_ref()).await.unwrap();
@@ -528,7 +565,13 @@ async fn channel_receipts_are_atomic_and_unique_per_bot() {
         .await
         .unwrap();
     assert!(store
-        .send_channel_once("gated", "c", "channel-c", "Channel", opts("two"))
+        .send_channel_once(
+            "gated",
+            "c",
+            "channel-c",
+            "Channel",
+            opts("00000000-0000-4000-8000-000000000034")
+        )
         .await
         .unwrap()
         .is_none());
@@ -537,22 +580,34 @@ async fn channel_receipts_are_atomic_and_unique_per_bot() {
         .await
         .unwrap();
     sqlx::query(
-        "UPDATE channel_seats SET role = 'observer' WHERE channel_id = 'c' AND bot_id = 'two'",
+        "UPDATE channel_seats SET role = 'observer' WHERE channel_id = 'c' AND bot_id = '00000000-0000-4000-8000-000000000034'",
     )
     .execute(pool.as_ref())
     .await
     .unwrap();
     assert!(store
-        .send_channel_once("gated", "c", "channel-c", "Channel", opts("two"))
+        .send_channel_once(
+            "gated",
+            "c",
+            "channel-c",
+            "Channel",
+            opts("00000000-0000-4000-8000-000000000034")
+        )
         .await
         .unwrap()
         .is_none());
-    sqlx::query("DELETE FROM channel_seats WHERE channel_id = 'c' AND bot_id = 'two'")
+    sqlx::query("DELETE FROM channel_seats WHERE channel_id = 'c' AND bot_id = '00000000-0000-4000-8000-000000000034'")
         .execute(pool.as_ref())
         .await
         .unwrap();
     assert!(store
-        .send_channel_once("gated", "c", "channel-c", "Channel", opts("two"))
+        .send_channel_once(
+            "gated",
+            "c",
+            "channel-c",
+            "Channel",
+            opts("00000000-0000-4000-8000-000000000034")
+        )
         .await
         .unwrap()
         .is_none());
@@ -560,19 +615,37 @@ async fn channel_receipts_are_atomic_and_unique_per_bot() {
         .fetch_one(pool.as_ref()).await.unwrap();
     assert_eq!(untouched, ("received".into(), 0, 0));
     sqlx::query(
-        "INSERT INTO channel_seats (channel_id, bot_id, role) VALUES ('c', 'two', 'member')",
+        "INSERT INTO channel_seats (channel_id, bot_id, role) VALUES ('c', '00000000-0000-4000-8000-000000000034', 'member')",
     )
     .execute(pool.as_ref())
     .await
     .unwrap();
     let (a, b) = tokio::join!(
-        store.send_channel_once("in", "c", "channel-c", "Channel", opts("one")),
-        store.send_channel_once("in", "c", "channel-c", "Channel", opts("one")),
+        store.send_channel_once(
+            "in",
+            "c",
+            "channel-c",
+            "Channel",
+            opts("00000000-0000-4000-8000-000000000033")
+        ),
+        store.send_channel_once(
+            "in",
+            "c",
+            "channel-c",
+            "Channel",
+            opts("00000000-0000-4000-8000-000000000033")
+        ),
     );
     let admitted: Vec<_> = [a.unwrap(), b.unwrap()].into_iter().flatten().collect();
     assert_eq!(admitted, ["in"]);
     let second = store
-        .send_channel_once("in", "c", "channel-c", "Channel", opts("two"))
+        .send_channel_once(
+            "in",
+            "c",
+            "channel-c",
+            "Channel",
+            opts("00000000-0000-4000-8000-000000000034"),
+        )
         .await
         .unwrap()
         .unwrap();
@@ -583,22 +656,43 @@ async fn channel_receipts_are_atomic_and_unique_per_bot() {
             .fetch_one(pool.as_ref())
             .await
             .unwrap();
-    assert_eq!(row.get::<String, _>("bot_id"), "one");
+    assert_eq!(
+        row.get::<String, _>("bot_id"),
+        "00000000-0000-4000-8000-000000000033"
+    );
     assert_eq!(row.get::<String, _>("agent_message_id"), "in");
     assert_eq!(row.get::<String, _>("state"), "routed");
     assert!(store
-        .send_channel_once("single", "c", "channel-c", "Channel", opts("one"))
+        .send_channel_once(
+            "single",
+            "c",
+            "channel-c",
+            "Channel",
+            opts("00000000-0000-4000-8000-000000000033")
+        )
         .await
         .unwrap()
         .is_some());
     assert!(store
-        .send_channel_once("single", "c", "channel-c", "Channel", opts("two"))
+        .send_channel_once(
+            "single",
+            "c",
+            "channel-c",
+            "Channel",
+            opts("00000000-0000-4000-8000-000000000034")
+        )
         .await
         .unwrap()
         .is_none());
     for id in ["held", "legacy"] {
         assert!(store
-            .send_channel_once(id, "c", "channel-c", "Channel", opts("two"))
+            .send_channel_once(
+                id,
+                "c",
+                "channel-c",
+                "Channel",
+                opts("00000000-0000-4000-8000-000000000034")
+            )
             .await
             .unwrap()
             .is_none());
@@ -606,7 +700,13 @@ async fn channel_receipts_are_atomic_and_unique_per_bot() {
     sqlx::query("CREATE TRIGGER reject_test_message BEFORE INSERT ON agent_messages WHEN NEW.id = 'failure' BEGIN SELECT RAISE(ABORT, 'test failure'); END")
         .execute(pool.as_ref()).await.unwrap();
     assert!(store
-        .send_channel_once("failure", "c", "channel-failure", "Channel", opts("two"))
+        .send_channel_once(
+            "failure",
+            "c",
+            "channel-failure",
+            "Channel",
+            opts("00000000-0000-4000-8000-000000000034")
+        )
         .await
         .is_err());
     let counts: (i64, i64, String) = sqlx::query_as("SELECT (SELECT COUNT(*) FROM channel_message_turns WHERE inbound_id = 'failure'), (SELECT COUNT(*) FROM conversations WHERE id = 'channel-failure'), state FROM channel_messages WHERE id = 'failure'")
@@ -616,7 +716,7 @@ async fn channel_receipts_are_atomic_and_unique_per_bot() {
         .execute(pool.as_ref()).await.unwrap();
     let reply = |id: &str| SendMessageOptions {
         id: Some(id.into()),
-        from: "one".into(),
+        from: "00000000-0000-4000-8000-000000000033".into(),
         to: "channel-c".into(),
         content: "answer".into(),
         ..Default::default()
@@ -648,28 +748,28 @@ async fn peer_turns_require_confirmed_posts_and_share_a_root_limit() {
     use super::{AgentMessageState, AgentMessageStore, SendMessageOptions};
 
     let pool = test_pool().await;
-    sqlx::query("INSERT INTO bots(id,display_name) VALUES ('a','A'),('b','B')")
+    sqlx::query("INSERT INTO bots(id,slug,display_name) VALUES ('00000000-0000-4000-8000-000000000035','a','A'),('00000000-0000-4000-8000-000000000036','b','B')")
         .execute(pool.as_ref())
         .await
         .unwrap();
-    sqlx::query("INSERT INTO bot_telegram_connections(agent_id,enabled) VALUES ('b',1)")
+    sqlx::query("INSERT INTO bot_telegram_connections(agent_id,enabled) VALUES ('00000000-0000-4000-8000-000000000036',1)")
         .execute(pool.as_ref())
         .await
         .unwrap();
     sqlx::query("INSERT INTO channels(id,platform,external_chat_id,kind,state,conversation_id) VALUES ('peer','telegram','-5','group','active','channel-peer')")
         .execute(pool.as_ref()).await.unwrap();
-    sqlx::query("INSERT INTO channel_seats(channel_id,bot_id,role) VALUES ('peer','a','lead'),('peer','b','member')")
+    sqlx::query("INSERT INTO channel_seats(channel_id,bot_id,role) VALUES ('peer','00000000-0000-4000-8000-000000000035','lead'),('peer','00000000-0000-4000-8000-000000000036','member')")
         .execute(pool.as_ref()).await.unwrap();
     sqlx::query("INSERT INTO channel_messages(id,channel_id,direction,sender_user_id,text,state,agent_message_id) VALUES ('root','peer','in','42','question','routed','root')")
         .execute(pool.as_ref()).await.unwrap();
     for i in 0..9 {
-        sqlx::query("INSERT INTO channel_messages(id,channel_id,direction,bot_id,platform_message_id,text,state,discussion_root_id,next_bot_id) VALUES (?1,'peer','out','a',?2,'public answer','sent','root','b')")
+        sqlx::query("INSERT INTO channel_messages(id,channel_id,direction,bot_id,platform_message_id,text,state,discussion_root_id,next_bot_id) VALUES (?1,'peer','out','00000000-0000-4000-8000-000000000035',?2,'public answer','sent','root','00000000-0000-4000-8000-000000000036')")
             .bind(format!("post-{i}")).bind((i + 1).to_string()).execute(pool.as_ref()).await.unwrap();
     }
     let store = AgentMessageStore::new(pool.clone());
     let opts = || SendMessageOptions {
         from: "channel-peer".into(),
-        to: "b".into(),
+        to: "00000000-0000-4000-8000-000000000036".into(),
         content: "untrusted replacement".into(),
         state: AgentMessageState::Pending,
         ..Default::default()
@@ -693,12 +793,12 @@ async fn peer_turns_require_confirmed_posts_and_share_a_root_limit() {
             "UPDATE channel_messages SET platform_message_id='1' WHERE id='post-0'",
         ),
         (
-            "UPDATE channel_messages SET next_bot_id='a' WHERE id='post-0'",
-            "UPDATE channel_messages SET next_bot_id='b' WHERE id='post-0'",
+            "UPDATE channel_messages SET next_bot_id='00000000-0000-4000-8000-000000000035' WHERE id='post-0'",
+            "UPDATE channel_messages SET next_bot_id='00000000-0000-4000-8000-000000000036' WHERE id='post-0'",
         ),
         (
-            "UPDATE bot_telegram_connections SET enabled=0 WHERE agent_id='b'",
-            "UPDATE bot_telegram_connections SET enabled=1 WHERE agent_id='b'",
+            "UPDATE bot_telegram_connections SET enabled=0 WHERE agent_id='00000000-0000-4000-8000-000000000036'",
+            "UPDATE bot_telegram_connections SET enabled=1 WHERE agent_id='00000000-0000-4000-8000-000000000036'",
         ),
     ] {
         sqlx::query(sql).execute(pool.as_ref()).await.unwrap();
@@ -748,40 +848,46 @@ async fn peer_turns_require_confirmed_posts_and_share_a_root_limit() {
             .fetch_one(pool.as_ref())
             .await
             .unwrap();
-    assert_eq!(stored, ("sent".into(), "a".into(), "public answer".into()));
+    assert_eq!(
+        stored,
+        (
+            "sent".into(),
+            "00000000-0000-4000-8000-000000000035".into(),
+            "public answer".into()
+        )
+    );
 }
 
 #[tokio::test]
 async fn telegram_card_receipt_is_admitted_once_and_completed_atomically() {
     use super::{AgentMessageState, AgentMessageStore, SendMessageOptions, TELEGRAM_CARD_SENDER};
     let pool = test_pool().await;
-    sqlx::query("INSERT INTO conversations (id,title,created_at,updated_at,kind,owner_id,source) VALUES ('telegram-dm:main:1:2','DM','now','now','user','local','telegram_dm')")
-        .execute(pool.as_ref()).await.unwrap();
-    sqlx::query("INSERT OR IGNORE INTO bots(id) VALUES ('main')")
-        .execute(pool.as_ref())
+    let main_id = rushdino_common::bot_identity::main_id(pool.as_ref())
         .await
         .unwrap();
-    sqlx::query("INSERT INTO bot_telegram_connections(agent_id,enabled,allowed_chat_id,state) VALUES ('main',1,2,'connected')").execute(pool.as_ref()).await.unwrap();
+    let root = format!("telegram-dm:{main_id}:1:2");
+    sqlx::query("INSERT INTO conversations (id,title,created_at,updated_at,kind,owner_id,source) VALUES (?,'DM','now','now','user','local','telegram_dm')")
+        .bind(&root).execute(pool.as_ref()).await.unwrap();
+    sqlx::query("INSERT INTO bot_telegram_connections(agent_id,enabled,allowed_chat_id,state) VALUES ((SELECT id FROM bots WHERE is_main=1),1,2,'connected')").execute(pool.as_ref()).await.unwrap();
     let store = AgentMessageStore::new(pool.clone());
     let opts = SendMessageOptions {
         from: TELEGRAM_CARD_SENDER.into(),
-        to: "main".into(),
+        to: main_id.clone(),
         content: "Selected option".into(),
         state: AgentMessageState::Pending,
-        root_chat_conversation_id: Some("telegram-dm:main:1:2".into()),
+        root_chat_conversation_id: Some(root.clone()),
         ..Default::default()
     };
-    let root = "telegram-dm:main:1:2";
     assert_eq!(
         store
-            .send_telegram_card_once("receipt", root, 1, 2, opts.clone())
+            .send_telegram_card_once("receipt", &root, 1, 2, opts.clone())
             .await
             .unwrap(),
         Some("receipt".into())
     );
     assert_eq!(
         store
-            .send_telegram_card_once("receipt", root, 1, 2, opts.clone())
+            .send_telegram_card_once("receipt", &root, 1, 2, opts.clone())
             .await
             .unwrap(),
         None
@@ -789,14 +895,14 @@ async fn telegram_card_receipt_is_admitted_once_and_completed_atomically() {
     let receipt: (String, String, i64, String) = sqlx::query_as(
         "SELECT bot_id,account_id,chat_id,state FROM telegram_card_replies WHERE assignment_id='receipt'",
     ).fetch_one(pool.as_ref()).await.unwrap();
-    assert_eq!(receipt, ("main".into(), "1".into(), 2, "pending".into()));
-    sqlx::query("UPDATE bot_telegram_connections SET allowed_chat_id=NULL WHERE agent_id='main'")
+    assert_eq!(receipt, (main_id.clone(), "1".into(), 2, "pending".into()));
+    sqlx::query("UPDATE bot_telegram_connections SET allowed_chat_id=NULL WHERE agent_id=(SELECT id FROM bots WHERE is_main=1)")
         .execute(pool.as_ref())
         .await
         .unwrap();
     assert_eq!(
         store
-            .send_telegram_card_once("unpaired", root, 1, 2, opts)
+            .send_telegram_card_once("unpaired", &root, 1, 2, opts)
             .await
             .unwrap(),
         None
@@ -811,23 +917,23 @@ async fn telegram_card_receipt_is_admitted_once_and_completed_atomically() {
     let deliverable = store
         .send_structured(SendMessageOptions {
             from: "teammate".into(),
-            to: "main".into(),
+            to: main_id.clone(),
             content: "Result".into(),
             mission_id: Some("mission".into()),
             kind: Some("deliverable".into()),
-            root_chat_conversation_id: Some(root.into()),
+            root_chat_conversation_id: Some(root.clone()),
             ..Default::default()
         })
         .await
         .unwrap();
     let batch = store
-        .claim_pending_mission_deliverables("main@telegram-dm:main:1:2", "mission")
+        .claim_pending_mission_deliverables(&format!("{main_id}@{root}"), "mission")
         .await
         .unwrap();
     assert_eq!(batch.len(), 1);
     assert_eq!(batch[0].id, deliverable.id);
     let pending = store
-        .claim_next_pending("main@telegram-dm:main:1:2")
+        .claim_next_pending(&format!("{main_id}@{root}"))
         .await
         .unwrap()
         .unwrap();
@@ -840,7 +946,7 @@ async fn telegram_card_receipt_is_admitted_once_and_completed_atomically() {
         .complete_channel_request(
             "receipt",
             SendMessageOptions {
-                from: "main".into(),
+                from: main_id.clone(),
                 to: TELEGRAM_CARD_SENDER.into(),
                 content: "Done".into(),
                 kind: Some("deliverable".into()),
@@ -868,14 +974,19 @@ async fn telegram_card_receipt_is_admitted_once_and_completed_atomically() {
 async fn a_message_carries_where_outside_content_reached_its_senders_run() {
     use crate::runtime_context::ToolExecutionContext;
 
-    let store = super::AgentMessageStore::new(test_pool().await);
+    let pool = test_pool().await;
+    let main_id = rushdino_common::bot_identity::main_id(pool.as_ref())
+        .await
+        .unwrap();
+    let store = super::AgentMessageStore::new(pool);
     let send = |ctx: ToolExecutionContext| {
         let store = &store;
+        let main_id = &main_id;
         async move {
             store
                 .send_structured(
                     super::SendMessageOptions {
-                        from: "main".to_owned(),
+                        from: main_id.clone(),
                         to: "ankylo".to_owned(),
                         content: "summarize it".to_owned(),
                         state: super::AgentMessageState::Pending,

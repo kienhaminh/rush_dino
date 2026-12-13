@@ -130,6 +130,9 @@ pub(crate) fn needs_memory_recheck(
 /// The dispatcher keeps the full registry and checks each actual invocation again.
 pub(crate) fn visible_outside(tool: &dyn Tool, operator: bool, card: bool) -> bool {
     use ActionScope::*;
+    if crate::tool_registry::is_workspace_work_tool(tool) {
+        return false;
+    }
     if tool.metadata().source.is_external() {
         return operator && !card;
     }
@@ -194,6 +197,9 @@ pub(crate) async fn check_scope(
     let card_dm = call.context.telegram_card_dm_id.is_some();
     if channel.is_none() && !card_dm {
         return Ok(());
+    }
+    if crate::tool_registry::is_workspace_work_tool(tool) {
+        return Err("Action blocked before execution: this workspace tool is unavailable in outside chats and card selections.");
     }
     if !tool.metadata().source.is_external() {
         match tool.action_scope(&call.arguments) {

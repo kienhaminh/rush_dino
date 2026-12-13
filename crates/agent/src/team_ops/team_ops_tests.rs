@@ -56,7 +56,7 @@ fn an_assigned_temperament_never_changes_and_bad_lines_are_rejected() {
     changed.temperament = Some("shy".to_owned());
     let refusal = persist_teammate(&manager, changed).unwrap_err().to_string();
     assert!(
-        refusal.contains("never changes") && refusal.contains("ask the operator"),
+        refusal.contains("never changes") && refusal.contains("rules"),
         "{refusal}"
     );
 
@@ -208,14 +208,14 @@ fn new_bots_take_a_color_no_other_bot_shows_and_keep_it() {
             assert!(
                 !colors.contains(&avatar.color),
                 "{} reused {}",
-                bot.name,
+                bot.id,
                 avatar.color
             );
         }
         assert!(
             pairs.insert((avatar.shape.clone(), avatar.color.clone())),
             "{} reused a pair",
-            bot.name
+            bot.id
         );
         assert_eq!(
             crate::agent_manager::validate_avatar(&avatar).unwrap(),
@@ -326,7 +326,7 @@ async fn agent_caller_assign_propagates_mission_and_context() {
     persist_teammate(&manager, persist_input("bob", "Bob role")).unwrap();
 
     let ctx = crate::runtime_context::ToolExecutionContext {
-        actor_id: "alice".to_owned(),
+        actor_id: manager.resolve("alice").unwrap(),
         conversation_id: Some("inbox-alice-m1".to_owned()),
         run_id: Some("run-alice".to_owned()),
         root_run_id: Some("root-run-1".to_owned()),
@@ -349,9 +349,9 @@ async fn agent_caller_assign_propagates_mission_and_context() {
     )
     .await
     .unwrap();
-    assert_eq!(assigned.from, "alice");
+    assert_eq!(assigned.from, ctx.actor_id);
     let inbox = messages
-        .list_page(10, None, Some("bob"), None, None)
+        .list_page(10, None, Some(&manager.resolve("bob").unwrap()), None, None)
         .await
         .unwrap();
     let msg = inbox
@@ -411,7 +411,9 @@ async fn loading_bots_saved_without_avatars_stores_distinct_ones_and_survives_re
     let manager = AgentManager::with_pool(pool.clone(), dir.join("agents"));
     // Bots from before stored avatars: saved with none.
     for id in ["alice", "bob", "carol"] {
-        let mut template = persist_teammate(&manager, persist_input(id, "Helps")).unwrap();
+        let mut template = persist_teammate_async(&manager, persist_input(id, "Helps"))
+            .await
+            .unwrap();
         template.avatar = None;
         manager.save_bot(&template).await.unwrap();
     }
@@ -464,7 +466,7 @@ async fn concurrent_managers_allocate_from_the_committed_roster() {
             let mut input = persist_input(&format!("peer-{i}"), "Helps");
             input.create = true;
             let saved = persist_teammate_async(&manager, input).await.unwrap();
-            assert_eq!(manager.get(&saved.name).unwrap().avatar, saved.avatar);
+            assert_eq!(manager.get(&saved.id).unwrap().avatar, saved.avatar);
             saved.avatar.unwrap()
         }));
     }
@@ -475,7 +477,7 @@ async fn concurrent_managers_allocate_from_the_committed_roster() {
     }
     assert_eq!(pairs.len(), 32);
     let stored: Vec<String> =
-        sqlx::query_scalar("SELECT avatar_json FROM bots WHERE id LIKE 'peer-%'")
+        sqlx::query_scalar("SELECT avatar_json FROM bots WHERE slug LIKE 'peer-%'")
             .fetch_all(pool.as_ref())
             .await
             .unwrap();
@@ -491,7 +493,7 @@ async fn concurrent_managers_allocate_from_the_committed_roster() {
 
     // A stale manager must neither recolor an existing bot nor accept a duplicate create.
     let stale = AgentManager::with_pool(pool.clone(), dir.path().join("agents"));
-    let old: String = sqlx::query_scalar("SELECT avatar_json FROM bots WHERE id = 'peer-0'")
+    let old: String = sqlx::query_scalar("SELECT avatar_json FROM bots WHERE slug = 'peer-0'")
         .fetch_one(pool.as_ref())
         .await
         .unwrap();
@@ -501,6 +503,7 @@ async fn concurrent_managers_allocate_from_the_committed_roster() {
         persist_teammate_async(&stale, duplicate).await,
         Err(rushdino_common::AppError::Conflict(_))
     ));
+    stale.hydrate().await.unwrap();
     let updated = persist_teammate_async(&stale, persist_input("peer-0", "Updated"))
         .await
         .unwrap();

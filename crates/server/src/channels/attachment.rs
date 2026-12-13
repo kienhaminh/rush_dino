@@ -90,6 +90,7 @@ impl AttachmentArgs {
                                 home,
                                 &ctx.actor_id,
                                 ctx.workspace_override.as_deref(),
+                                ctx.is_main(),
                             )?;
                             let path = Path::new(raw);
                             let candidate = if path.is_absolute() {
@@ -117,6 +118,7 @@ impl AttachmentArgs {
             let workspace = ctx.workspace_override.clone();
             let fenced = ctx.workspace_fenced;
             let actor = ctx.actor_id.clone();
+            let is_main = ctx.is_main();
             let path = path.to_owned();
             let kind = self.kind;
             let limit = size_limit(kind);
@@ -124,9 +126,12 @@ impl AttachmentArgs {
                 if channel_turn {
                     read_channel_upload(
                         &home,
-                        workspace.as_deref(),
-                        fenced,
-                        &actor,
+                        ChannelUploadContext {
+                            workspace: workspace.as_deref(),
+                            fenced,
+                            actor: &actor,
+                            is_main,
+                        },
                         &path,
                         kind,
                         limit,
@@ -312,21 +317,25 @@ fn read_upload(
     Ok(TelegramMediaSource::Upload { filename, bytes })
 }
 
-/// Channel turns may publish only a bot's own workspace outputs. A channel turn for
-/// actor `main` has Turn::Agent authority but still uses Main's default work directory.
+struct ChannelUploadContext<'a> {
+    workspace: Option<&'a Path>,
+    fenced: bool,
+    actor: &'a str,
+    is_main: bool,
+}
+
+/// Channel turns may publish only a bot's own workspace outputs.
 fn read_channel_upload(
     home: &Path,
-    workspace: Option<&Path>,
-    fenced: bool,
-    actor: &str,
+    context: ChannelUploadContext<'_>,
     raw: &str,
     kind: TelegramMediaKind,
     limit: u64,
 ) -> Result<TelegramMediaSource> {
-    if fenced {
+    if context.fenced {
         return Err(invalid("channel attachment workspace is unavailable"));
     }
-    let root = channel_workspace(home, actor, workspace)?;
+    let root = channel_workspace(home, context.actor, context.workspace, context.is_main)?;
     let runtime = home.canonicalize()?;
     let path = Path::new(raw);
     let path = if path.is_absolute() {
@@ -638,6 +647,7 @@ mod tests {
         .unwrap();
         let context = |actor: &str, workspace: Option<PathBuf>| ToolContext {
             actor_id: actor.into(),
+            actor_is_main: actor == "main",
             conversation_id: Some("channel-c".into()),
             workspace_override: workspace,
             ..ToolContext::default()

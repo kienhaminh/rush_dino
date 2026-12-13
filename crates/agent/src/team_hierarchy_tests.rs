@@ -69,3 +69,15 @@ fn hand_written_cycle_is_cut_back_to_main() {
     assert!(o.chain("x").contains(&"main".to_owned()));
     assert!(o.chain("y").contains(&"main".to_owned()));
 }
+
+#[test]
+fn uuid_main_is_the_root_even_when_its_slug_changes() {
+    let root = "b4da3733-6fb0-4dab-9a26-f80a1be563ee";
+    let peer = "b11b7556-4b0d-45d4-8d85-3a651e5b98e1";
+    let o = Org::from_pairs_with_main([(root, None), (peer, None)], root);
+    assert_eq!(o.manager_of(root), None);
+    assert_eq!(o.manager_of(peer), Some(root));
+    assert!(o.manages(root, peer));
+    assert!(!o.manages("main", peer));
+    assert!(o.check_reports_to(root, peer).is_err());
+}

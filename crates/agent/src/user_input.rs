@@ -170,8 +170,15 @@ pub fn input_request_for(ctx: &ToolContext, spec: InputRequestSpec) -> Result<In
             "user input is unavailable during a routine run".into(),
         ));
     }
+    let peer_home = crate::operator_chat::home_id(&ctx.actor_id);
+    let direct_peer = ctx.desktop_turn
+        && ctx.turn == crate::caller::Turn::Agent
+        && ctx.delegation_depth == 0
+        && ctx.root_chat.is_none()
+        && ctx.operator_chat_id.as_deref() == Some(peer_home.as_str());
     let (session_id, conversation_id) = match &ctx.root_chat {
         Some(root) => (root.session_id.clone(), Some(root.conversation_id.clone())),
+        None if direct_peer => (Some(peer_home.clone()), Some(peer_home)),
         None => (ctx.session_id.clone(), ctx.conversation_id.clone()),
     };
     let session_id = session_id.ok_or_else(|| {
@@ -186,7 +193,7 @@ pub fn input_request_for(ctx: &ToolContext, spec: InputRequestSpec) -> Result<In
     Ok(InputRequest {
         computer: None,
         request_id: Uuid::new_v4().to_string(),
-        agent_id: ctx.root_chat.as_ref().map(|_| ctx.actor_id.clone()),
+        agent_id: (direct_peer || ctx.root_chat.is_some()).then(|| ctx.actor_id.clone()),
         session_id,
         conversation_id,
         run_id: Some(run_id),

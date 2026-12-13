@@ -2,14 +2,24 @@
 use std::collections::{HashMap, HashSet};
 
 use chrono::{DateTime, Utc};
+use rushdino_security::SecretRedactor;
 use serde::Serialize;
 use sqlx::{Row, SqlitePool};
+
+use crate::tracing::usage::USAGE_SPANS;
+
+mod channel;
+pub use channel::{ChannelOutcome, TaskChannel};
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TaskTrace {
     pub trace_id: String,
     pub title: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub channel: Option<TaskChannel>,
+    #[serde(skip)]
+    source: Option<channel::Source>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -17,6 +27,8 @@ pub struct TaskTrace {
 pub struct BotTask {
     pub agent_id: String,
     pub title: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub channel: Option<TaskChannel>,
     pub started_at: String,
     pub duration_ms: Option<i64>,
     pub status: String,
@@ -95,8 +107,11 @@ pub async fn recent(
     pool: &SqlitePool,
     since: &str,
     agent_id: &str,
+    redactor: &SecretRedactor,
 ) -> rushdino_common::Result<Vec<BotTask>> {
-    intervals(pool, since, agent_id, None).await
+    let mut tasks = intervals(pool, since, agent_id, None).await?;
+    channel::enrich(pool, agent_id, &mut tasks, redactor).await?;
+    Ok(tasks)
 }
 
 async fn intervals(
@@ -108,19 +123,25 @@ async fn intervals(
     // Group first, then apply the time window. A task can begin before midnight and
     // continue after it. Older peer runs used an unrelated runtime trace ID.
     let mut tx = pool.begin().await?;
-    let rows = sqlx::query(
+    // Read-time recovery must not change which tasks Dreaming can learn from.
+    let (spans, owner) = if changed.is_none() {
+        (USAGE_SPANS, "usage_agent_id")
+    } else {
+        ("SELECT * FROM trace_spans", "agent_id")
+    };
+    let rows = sqlx::query(&format!(
         "WITH roots AS ( \
-            SELECT trace_id, substr(input_excerpt, 1, 300) AS title, started_at, ended_at, status, failure_class, \
+            SELECT trace_id, conversation_id, substr(input_excerpt, 1, 300) AS title, started_at, ended_at, status, failure_class, \
               CASE WHEN json_valid(attributes_json) THEN json_extract(attributes_json, '$.messageId') END AS message_id \
-            FROM trace_spans WHERE kind = 'request' AND parent_span_id IS NULL AND agent_id = ?1 \
-         ) SELECT s.*, r.state AS run_state, r.completed_at AS run_end, \
+            FROM ({spans}) WHERE kind = 'request' AND parent_span_id IS NULL AND {owner} = ?1 \
+         ) SELECT s.*, r.id AS run_id, r.state AS run_state, r.completed_at AS run_end, \
             COALESCE(m.created_at, r.created_at, s.started_at) AS arrival \
          FROM roots s LEFT JOIN agent_messages m ON m.id = s.message_id \
          LEFT JOIN runtime_runs r ON r.id = COALESCE( \
            (SELECT x.id FROM runtime_runs x WHERE x.trace_id = s.trace_id ORDER BY x.created_at DESC LIMIT 1), \
            (SELECT p.run_id FROM peer_inbox_runs p WHERE p.message_id = s.message_id)) \
          ORDER BY julianday(arrival), julianday(s.started_at), s.trace_id",
-    ).bind(agent_id).fetch_all(&mut *tx).await?;
+    )).bind(agent_id).fetch_all(&mut *tx).await?;
     let now = Utc::now();
     let mut intervals: Vec<Interval> = Vec::new();
     for row in rows {
@@ -148,6 +169,12 @@ async fn intervals(
         let trace = TaskTrace {
             trace_id: row.get("trace_id"),
             title: title(row.get("title")),
+            channel: None,
+            source: if changed.is_none() {
+                channel::Source::from_row(&row, state)
+            } else {
+                None
+            },
         };
         // The bot stays awake while a pending request waits for a free execution lane.
         if let Some(current) = intervals.last_mut().filter(|task| arrival <= task.end) {
@@ -167,6 +194,7 @@ async fn intervals(
                 task: BotTask {
                     agent_id: agent_id.to_owned(),
                     title: trace.title.clone(),
+                    channel: None,
                     started_at,
                     duration_ms: None,
                     status: state.to_owned(),
@@ -207,11 +235,11 @@ async fn intervals(
         .flat_map(|t| t.traces.iter().map(|r| &r.trace_id))
         .collect();
     let trace_ids = serde_json::json!(ids).to_string();
-    let calls = sqlx::query(
+    let calls = sqlx::query(&format!(
         "SELECT trace_id, prompt_tokens, completion_tokens, cost_micro_usd, provider, model \
-         FROM trace_spans WHERE trace_id IN (SELECT value FROM json_each(?1)) \
-         AND agent_id = ?2 AND kind = 'llm_call'",
-    )
+         FROM ({spans}) WHERE trace_id IN (SELECT value FROM json_each(?1)) \
+         AND {owner} = ?2 AND kind = 'llm_call'",
+    ))
     .bind(&trace_ids)
     .bind(agent_id)
     .fetch_all(&mut *tx)
@@ -357,6 +385,7 @@ pub(super) async fn collect_pending(pool: &SqlitePool, ticket: i64) -> rushdino_
         "SELECT s.agent_id,s.trace_id FROM dream_task_refresh q JOIN trace_spans s ON s.trace_id=q.trace_id
          WHERE q.ticket<=?1 AND s.kind='request' AND s.parent_span_id IS NULL AND s.agent_id IS NOT NULL")
         .bind(ticket).fetch_all(pool).await?;
+    let main_id = rushdino_common::bot_identity::main_id(pool).await?;
     let mut agents: HashMap<String, HashSet<String>> = HashMap::new();
     for (bot, trace) in changed {
         agents.entry(bot).or_default().insert(trace);
@@ -400,7 +429,7 @@ pub(super) async fn collect_pending(pool: &SqlitePool, ticket: i64) -> rushdino_
                 let owner: Option<&str> = root.get("owner_id");
                 let attributed = match (conv, kind, source, owner) {
                     (Some(_), Some("user"), Some("desktop" | "session"), Some("local")) => {
-                        agent == "main"
+                        agent == main_id
                     }
                     (Some(id), Some("user"), Some("desktop_peer"), Some("local")) => {
                         id.strip_prefix("desktop-peer:") == Some(agent.as_str())

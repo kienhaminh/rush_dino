@@ -52,7 +52,7 @@ impl TurnContext<'_> {
         history: &mut Vec<Message>,
     ) -> Result<Message> {
         let scope = &self.scope;
-        let bot = self.bot.name.as_str();
+        let bot = self.bot.id.as_str();
         let mut text = runtime_prompt(self.bot);
         let mut append = |section: &str| {
             let section = section.trim();

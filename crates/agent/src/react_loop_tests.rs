@@ -157,6 +157,7 @@ async fn steering_authority_tracks_only_delivered_messages_of_trusted_run() {
     }
     let context = ToolExecutionContext {
         actor_id: "main".into(),
+        actor_is_main: true,
         turn: crate::caller::Turn::Main,
         conversation_id: Some("desktop".into()),
         run_id: Some("steer".into()),

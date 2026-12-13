@@ -103,12 +103,11 @@ async fn save(
     pool: &SqlitePool,
     bot_id: &str,
     request_id: &str,
-    account_id: &str,
     lesson: Option<&str>,
 ) -> Result<()> {
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-    let inserted = sqlx::query("INSERT OR IGNORE INTO bot_experience_processed (bot_id,request_id,processed_at) SELECT ?1,?2,?3 WHERE EXISTS (SELECT 1 FROM bots WHERE id=?1 AND account_id=?4)")
-        .bind(bot_id).bind(request_id).bind(chrono::Utc::now().to_rfc3339()).bind(account_id).execute(&mut *tx).await?.rows_affected();
+    let inserted = sqlx::query("INSERT OR IGNORE INTO bot_experience_processed (bot_id,request_id,processed_at) SELECT ?1,?2,?3 WHERE EXISTS (SELECT 1 FROM bots WHERE id=?1)")
+        .bind(bot_id).bind(request_id).bind(chrono::Utc::now().to_rfc3339()).execute(&mut *tx).await?.rows_affected();
     if inserted != 0 {
         if let Some(lesson) = lesson {
             sqlx::query(
@@ -126,10 +125,9 @@ async fn save(
                 .bind(bot_id).bind(request_id).bind(lesson).execute(&mut *tx).await?;
         }
     }
-    sqlx::query("DELETE FROM bot_experience_failures WHERE bot_id=?1 AND request_id=?2 AND EXISTS (SELECT 1 FROM bots WHERE id=?1 AND account_id=?3)")
+    sqlx::query("DELETE FROM bot_experience_failures WHERE bot_id=?1 AND request_id=?2 AND EXISTS (SELECT 1 FROM bots WHERE id=?1)")
         .bind(bot_id)
         .bind(request_id)
-        .bind(account_id)
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
@@ -217,7 +215,6 @@ impl Distiller<'_> {
             self.pool,
             &exchange.bot_id,
             &exchange.request_id,
-            &exchange.account_id,
             if accepted { lesson } else { None },
         )
         .await
@@ -253,10 +250,9 @@ impl Distiller<'_> {
                 tracing::warn!(%error, "experience distillation deferred for an exchange");
                 // A transient or malformed model response remains retryable but cannot
                 // occupy the head of the queue on every subsequent dream.
-                sqlx::query("INSERT INTO bot_experience_failures (bot_id,request_id,retry_after) SELECT ?1,?2,?3 WHERE EXISTS (SELECT 1 FROM bots WHERE id=?1 AND account_id=?4) ON CONFLICT(bot_id,request_id) DO UPDATE SET retry_after=excluded.retry_after")
+                sqlx::query("INSERT INTO bot_experience_failures (bot_id,request_id,retry_after) SELECT ?1,?2,?3 WHERE EXISTS (SELECT 1 FROM bots WHERE id=?1) ON CONFLICT(bot_id,request_id) DO UPDATE SET retry_after=excluded.retry_after")
                     .bind(&exchange.bot_id).bind(&exchange.request_id)
                     .bind((chrono::Utc::now() + chrono::Duration::hours(1)).to_rfc3339())
-                    .bind(&exchange.account_id)
                     .execute(self.pool).await?;
                 *failures.entry(exchange.bot_id.clone()).or_default() += 1;
             } else {

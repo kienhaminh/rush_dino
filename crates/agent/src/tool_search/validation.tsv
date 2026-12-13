@@ -26,3 +26,11 @@ channel_schedule	Schedule a text message to my paired Telegram DM for tomorrow m
 channel_schedule	Schedule a text message to my paired Telegram chat for tomorrow morning.
 git_remote	Sync the local Git branch by fetching from origin.
 github	Check the status of GitHub Actions for a pull request.
+write	Save this complete document in a new file.
+edit	Change an exact phrase in the existing file.
+glob	Locate all files whose names match a pattern.
+grep	Find lines containing this string across the source files.
+background_process	Check the output from the running development server.
+manage_bots	Delete these teammates from the team.
+manage_bots	Resume the suspended bot and inspect its role.
+manage_bots	Read and update this bot's instructions.

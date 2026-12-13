@@ -47,7 +47,7 @@ async fn wait_for_earlier_reply(pool: &SqlitePool, channel_id: &str, receipt: &s
                 JOIN channel_messages inbound ON inbound.id=current.inbound_id AND inbound.channel_id=?1
                 JOIN channel_seats seat ON seat.channel_id=inbound.channel_id AND seat.bot_id=earlier.bot_id
                     AND seat.role IN ('lead','member')
-                JOIN bots bot ON bot.id=earlier.bot_id AND (bot.id='main' OR bot.inbox_enabled=1)
+                JOIN bots bot ON bot.id=earlier.bot_id AND (bot.is_main=1 OR bot.inbox_enabled=1)
                 JOIN bot_telegram_connections conn ON conn.agent_id=earlier.bot_id
                     AND conn.enabled=1
                 JOIN agent_messages request ON request.id=earlier.agent_message_id

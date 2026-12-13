@@ -50,7 +50,13 @@ async fn model_change_marks_bot_sim_entries_stale_and_resolves_on_reverify() {
     let pool = rushdino_common::db::open_and_migrate(&home.path().join("data.db"))
         .await
         .unwrap();
-    seed_dream_and_record(&pool, "rec-w", "agent:writer", "chg-w").await;
+    seed_dream_and_record(
+        &pool,
+        "rec-w",
+        "agent:dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+        "chg-w",
+    )
+    .await;
 
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await.unwrap();
     record_in(
@@ -61,11 +67,11 @@ async fn model_change_marks_bot_sim_entries_stale_and_resolves_on_reverify() {
             proposal_id: None,
             record_id: Some("rec-w"),
             issue_key: "cite files",
-            target_scope: "agent:writer",
+            target_scope: "agent:dddddddd-dddd-4ddd-8ddd-dddddddddddd",
             target_model: "model-v1",
             edit_diff: "add: When replying, cite files.",
             rationale: "operator asked for file paths",
-            predicted_effect: "apply add for agent:writer",
+            predicted_effect: "apply add for agent:dddddddd-dddd-4ddd-8ddd-dddddddddddd",
             status: "applied",
         },
     )
@@ -74,7 +80,7 @@ async fn model_change_marks_bot_sim_entries_stale_and_resolves_on_reverify() {
     tx.commit().await.unwrap();
 
     assert!(!has_stale_model(&pool).await.unwrap());
-    let marked = mark_bot_model_changed(&pool, "writer", "model-v2")
+    let marked = mark_bot_model_changed(&pool, "dddddddd-dddd-4ddd-8ddd-dddddddddddd", "model-v2")
         .await
         .unwrap();
     assert_eq!(marked, 1);
@@ -88,7 +94,13 @@ async fn model_change_marks_bot_sim_entries_stale_and_resolves_on_reverify() {
     tx.commit().await.unwrap();
 
     assert!(!has_stale_model(&pool).await.unwrap());
-    let entries = list(&pool, Some("agent:writer"), 10).await.unwrap();
+    let entries = list(
+        &pool,
+        Some("agent:dddddddd-dddd-4ddd-8ddd-dddddddddddd"),
+        10,
+    )
+    .await
+    .unwrap();
     assert_eq!(entries.len(), 1);
     assert_eq!(entries[0].status, "applied");
     assert_eq!(entries[0].target_model, "model-v2");
@@ -106,12 +118,20 @@ async fn save_bot_model_change_marks_sim_stale_without_affecting_other_bots() {
             .await
             .unwrap(),
     );
-    seed_dream_and_record(&pool, "rec-w", "agent:writer", "chg-w").await;
+    seed_dream_and_record(
+        &pool,
+        "rec-w",
+        "agent:dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+        "chg-w",
+    )
+    .await;
     seed_dream_and_record(&pool, "rec-r", "agent:reviewer", "chg-r").await;
 
     let manager = AgentManager::with_pool(pool.clone(), home.path().join("agents"));
     let mut writer = AgentTemplate {
-        name: "writer".to_owned(),
+        id: "dddddddd-dddd-4ddd-8ddd-dddddddddddd".to_owned(),
+        slug: "writer".to_owned(),
+        is_main: false,
         display_name: Some("Writer".to_owned()),
         description: "Writes drafts".to_owned(),
         system_prompt: "Write clearly.".to_owned(),
@@ -129,11 +149,15 @@ async fn save_bot_model_change_marks_sim_stale_without_affecting_other_bots() {
         claim_tags: None,
         temperament: None,
     };
-    manager.save_bot(&writer).await.unwrap();
+    manager.save_bot_inner(&writer, false, true).await.unwrap();
 
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await.unwrap();
     for (chg, rec, scope) in [
-        ("chg-w", "rec-w", "agent:writer"),
+        (
+            "chg-w",
+            "rec-w",
+            "agent:dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+        ),
         ("chg-r", "rec-r", "agent:reviewer"),
     ] {
         record_in(
@@ -160,7 +184,13 @@ async fn save_bot_model_change_marks_sim_stale_without_affecting_other_bots() {
     writer.model = Some("model-v2".to_owned());
     manager.save_bot(&writer).await.unwrap();
 
-    let writer_entries = list(&pool, Some("agent:writer"), 10).await.unwrap();
+    let writer_entries = list(
+        &pool,
+        Some("agent:dddddddd-dddd-4ddd-8ddd-dddddddddddd"),
+        10,
+    )
+    .await
+    .unwrap();
     let reviewer_entries = list(&pool, Some("agent:reviewer"), 10).await.unwrap();
     assert_eq!(writer_entries[0].status, "stale_model");
     assert_eq!(reviewer_entries[0].status, "applied");

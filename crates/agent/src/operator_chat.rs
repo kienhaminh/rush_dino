@@ -7,12 +7,12 @@ use rushdino_common::{
 use serde_json::json;
 use sqlx::SqlitePool;
 
-use crate::agent_manager::MAIN_BOT_ID;
+use crate::agent_manager::MAIN_BOT_SLUG;
 
 pub(crate) const EXCERPTS_ID: &str = "operator-chat-excerpts";
 
 pub(crate) fn home_id(actor: &str) -> String {
-    if actor == MAIN_BOT_ID {
+    if actor == MAIN_BOT_SLUG {
         DESKTOP_CONVERSATION_ID.to_owned()
     } else {
         format!("desktop-peer:{actor}")
@@ -34,7 +34,9 @@ pub(crate) async fn related_conversations(
     actor: &str,
     current: &str,
 ) -> Result<Option<Vec<String>>> {
-    let home = home_id(actor);
+    let primary =
+        actor == MAIN_BOT_SLUG || actor == rushdino_common::bot_identity::main_id(pool).await?;
+    let home = home_id(if primary { MAIN_BOT_SLUG } else { actor });
     let at_home = current == home;
     if !at_home && !is_dm(actor, current) {
         return Ok(None);
@@ -46,7 +48,7 @@ pub(crate) async fn related_conversations(
               ((?4 AND substr(id,1,length(?5))=?5) OR (NOT ?4 AND id=?6))))",
     )
     .bind(&home)
-    .bind(if actor == MAIN_BOT_ID { "desktop" } else { "desktop_peer" })
+    .bind(if primary { "desktop" } else { "desktop_peer" })
     .bind(TELEGRAM_DM_SOURCE)
     .bind(at_home)
     .bind(prefix)

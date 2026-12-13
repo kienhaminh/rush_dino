@@ -15,7 +15,7 @@ use sqlx::SqlitePool;
 use uuid::Uuid;
 
 use super::{gather::tokens_of, runs};
-use crate::agent_manager::MAIN_BOT_ID;
+use crate::agent_manager::MAIN_BOT_SLUG;
 
 /// Chats looked at per dream.
 const PAGE: i64 = 20;
@@ -383,7 +383,7 @@ impl Tidier<'_> {
                 .as_deref()
                 .map(|lead| self.routes.get(lead))
                 .filter(Result::is_ok)
-                .unwrap_or_else(|| self.routes.get(MAIN_BOT_ID));
+                .unwrap_or_else(|| self.routes.get(MAIN_BOT_SLUG));
             let route = match route {
                 Ok(route) => route,
                 Err(error) => {

@@ -50,9 +50,15 @@ pub async fn list_tasks(
 
 pub async fn create_task(
     State(state): State<AppState>,
-    Json(payload): Json<CreateBotTaskInput>,
+    Json(mut payload): Json<CreateBotTaskInput>,
 ) -> Result<Json<BotTask>> {
-    validate_assigned_agent(&state, payload.assigned_agent.as_deref()).await?;
+    if let Some(agent) = payload
+        .assigned_agent
+        .as_mut()
+        .filter(|a| !a.trim().is_empty())
+    {
+        *agent = validate_assigned_agent(&state, agent).await?;
+    }
     let store = BotTaskStore::new(state.pool());
     let task = store.create(payload).await?;
     operator_touched(&state, task.assigned_agent.as_deref()).await?;
@@ -115,9 +121,15 @@ pub async fn get_task(
 pub async fn update_task(
     Path(id): Path<String>,
     State(state): State<AppState>,
-    Json(payload): Json<UpdateBotTaskInput>,
+    Json(mut payload): Json<UpdateBotTaskInput>,
 ) -> Result<Json<BotTask>> {
-    validate_assigned_agent(&state, payload.assigned_agent.as_deref()).await?;
+    if let Some(agent) = payload
+        .assigned_agent
+        .as_mut()
+        .filter(|a| !a.trim().is_empty())
+    {
+        *agent = validate_assigned_agent(&state, agent).await?;
+    }
     let store = BotTaskStore::new(state.pool());
     let task = store.update(&id, payload).await?;
     operator_touched(&state, task.assigned_agent.as_deref()).await?;

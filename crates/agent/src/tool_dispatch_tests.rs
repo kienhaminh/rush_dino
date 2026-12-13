@@ -117,6 +117,7 @@ async fn other_tools_do_not_discard_a_sent_message() {
 fn desktop_context() -> ToolExecutionContext {
     ToolExecutionContext {
         actor_id: "main".to_owned(),
+        actor_is_main: true,
         session_id: Some("desktop".to_owned()),
         conversation_id: Some("desktop".to_owned()),
         run_id: None,

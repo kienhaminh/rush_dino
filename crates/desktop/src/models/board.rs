@@ -437,16 +437,22 @@ pub fn board_sidebar(
         on_board.iter().filter(|t| filter.matches(t)).count()
     };
 
-    let mut peers: Vec<&AgentSummary> = agents.iter().filter(|a| a.id != "main").collect();
+    let mut peers: Vec<&AgentSummary> = agents.iter().filter(|a| !a.is_main()).collect();
     peers.sort_by(|a, b| {
         a.name
             .to_lowercase()
             .cmp(&b.name.to_lowercase())
             .then_with(|| a.id.cmp(&b.id))
     });
-    let mut bot_ids: Vec<String> = std::iter::once("main".to_owned())
-        .chain(peers.into_iter().map(|a| a.id.clone()))
-        .collect();
+    let mut bot_ids: Vec<String> = std::iter::once(
+        agents
+            .iter()
+            .find(|a| a.is_main())
+            .map_or("main", |a| a.id.as_str())
+            .to_owned(),
+    )
+    .chain(peers.into_iter().map(|a| a.id.clone()))
+    .collect();
     let mut others: Vec<String> = on_board
         .iter()
         .filter_map(|t| board_assignee(t))
@@ -723,7 +729,7 @@ mod tests {
         agents[2].reports_to = Some("pm".to_owned());
         agents[3].reports_to = Some("pm".to_owned());
         agents[5].reports_to = Some("dev".to_owned());
-        let peers: Vec<&AgentSummary> = agents.iter().filter(|a| a.id != "main").collect();
+        let peers: Vec<&AgentSummary> = agents.iter().filter(|a| !a.is_main()).collect();
         let order: Vec<(&str, usize)> = crate::models::team_order(&agents, &peers)
             .into_iter()
             .map(|(a, d)| (a.id.as_str(), d))

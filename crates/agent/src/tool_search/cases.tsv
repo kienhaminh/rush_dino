@@ -99,3 +99,19 @@ github	Start a pull request for this branch.
 github	List open GitHub issues.
 github	View the last failed workflow run on GitHub.
 github	Read the comments on a PR with gh.
+write	Create a new workspace file with this content.
+write	Overwrite the whole text file I read.
+edit	Replace an exact passage in an existing file.
+edit	Edit a specific line in the source file.
+glob	Find files matching a filename pattern.
+glob	List source files with a given extension.
+grep	Search the code for a matching line.
+grep	Find text inside files using a regex.
+background_process	Start a development server in the background.
+background_process	Inspect logs or stop a running process.
+manage_bots	Delete a teammate from the team.
+manage_bots	Remove several teammates from my team.
+manage_bots	Remove the team of bots.
+manage_bots	Resume a paused bot.
+manage_bots	Inspect a bot's role responsibilities and instructions.
+manage_bots	Edit the bot instructions and responsibilities.

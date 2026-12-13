@@ -131,7 +131,7 @@ impl Consolidator<'_> {
             let snapshot: serde_json::Value = serde_json::from_str(&payload).unwrap_or_default();
             let mut plan = Plan::default();
             let mut record = self
-                .scoped_records(crate::agent_manager::MAIN_BOT_ID)
+                .scoped_records(self.routes.main_id())
                 .await?
                 .into_iter()
                 .find(|r| {
@@ -224,7 +224,7 @@ impl Consolidator<'_> {
                 if owners.len() == 1 {
                     retry.owner = owners.into_iter().next().unwrap_or_default();
                 } else if owners.is_empty() {
-                    retry.owner = crate::agent_manager::MAIN_BOT_ID.to_owned();
+                    retry.owner = self.routes.main_id().to_owned();
                 } else {
                     tracing::info!(%key, "reproposing legacy retry in separate owner scopes");
                     let mut groups: BTreeMap<String, Vec<String>> = BTreeMap::new();
@@ -260,7 +260,7 @@ impl Consolidator<'_> {
                 }
             };
             let mut known = scoped.scoped_records(&retry.owner).await?;
-            let pins = if retry.owner == crate::agent_manager::MAIN_BOT_ID {
+            let pins = if retry.owner == self.routes.main_id() {
                 pinned_instructions::active_snapshots(self.pool).await?
             } else {
                 Vec::new()

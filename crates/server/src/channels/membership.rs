@@ -213,35 +213,38 @@ mod tests {
     #[tokio::test]
     async fn operator_invite_activates_previously_discovered_group_and_pending_topics() {
         let pool = rushdino_common::test_db::memory_pool().await.unwrap();
-        let group = observe_chat(&pool, GROUP, "main", false).await.unwrap();
+        let main_id = rushdino_common::bot_identity::main_id(&pool).await.unwrap();
+        let group = observe_chat(&pool, GROUP, &main_id, false).await.unwrap();
         assert_eq!(group.state, "pending");
-        let topic = observe_chat(&pool, TOPIC, "main", false).await.unwrap();
+        let topic = observe_chat(&pool, TOPIC, &main_id, false).await.unwrap();
         assert_eq!(topic.state, "pending");
         sqlx::query("UPDATE channels SET state='paused' WHERE id=?")
             .bind(&group.id)
             .execute(&pool)
             .await
             .unwrap();
-        let group = observe_chat(&pool, GROUP, "main", true).await.unwrap();
+        let group = observe_chat(&pool, GROUP, &main_id, true).await.unwrap();
         assert_eq!(group.state, "paused");
-        let topic = observe_chat(&pool, TOPIC, "main", false).await.unwrap();
+        let topic = observe_chat(&pool, TOPIC, &main_id, false).await.unwrap();
         assert_eq!(topic.state, "pending");
         sqlx::query("UPDATE channels SET state='pending' WHERE id=?")
             .bind(&group.id)
             .execute(&pool)
             .await
             .unwrap();
-        let group = observe_chat(&pool, GROUP, "main", true).await.unwrap();
-        let topic = observe_chat(&pool, TOPIC, "main", false).await.unwrap();
+        let group = observe_chat(&pool, GROUP, &main_id, true).await.unwrap();
+        let topic = observe_chat(&pool, TOPIC, &main_id, false).await.unwrap();
         assert_eq!(group.state, "active");
         assert_eq!(topic.state, "active");
 
-        remove_group_seats(&pool, "-5", Some("main")).await.unwrap();
+        remove_group_seats(&pool, "-5", Some(&main_id))
+            .await
+            .unwrap();
         // A message from a previously active topic is not proof of who invited the bot back.
-        let returned_topic = observe_chat(&pool, TOPIC, "main", false).await.unwrap();
+        let returned_topic = observe_chat(&pool, TOPIC, &main_id, false).await.unwrap();
         assert_eq!(returned_topic.id, topic.id);
         assert_eq!(returned_topic.state, "pending");
-        let returned_group = observe_chat(&pool, GROUP, "main", false).await.unwrap();
+        let returned_group = observe_chat(&pool, GROUP, &main_id, false).await.unwrap();
         assert_eq!(returned_group.id, group.id);
         assert_eq!(returned_group.state, "pending");
     }
@@ -249,15 +252,18 @@ mod tests {
     #[tokio::test]
     async fn topics_inherit_group_seats_and_keep_their_own_roles_on_departure() {
         let pool = rushdino_common::test_db::memory_pool().await.unwrap();
-        sqlx::query("INSERT INTO bots(id) VALUES ('sales'),('support')")
+        let main_id = rushdino_common::bot_identity::main_id(&pool).await.unwrap();
+        sqlx::query("INSERT INTO bots(id,slug) VALUES ('00000000-0000-4000-8000-000000000011','sales'),('00000000-0000-4000-8000-000000000012','support')")
             .execute(&pool)
             .await
             .unwrap();
-        for bot in ["main", "sales"] {
+        for bot in [&main_id, "00000000-0000-4000-8000-000000000011"] {
             observe_chat(&pool, GROUP, bot, true).await.unwrap();
         }
         // The member's account discovers a topic first. The group's lead still leads it.
-        let topic = observe_chat(&pool, TOPIC, "sales", false).await.unwrap();
+        let topic = observe_chat(&pool, TOPIC, "00000000-0000-4000-8000-000000000011", false)
+            .await
+            .unwrap();
         assert_eq!(topic.state, "active");
         let roles = || {
             sqlx::query_as::<_, (String, String)>(
@@ -266,28 +272,39 @@ mod tests {
             .bind(&topic.id)
             .fetch_all(&pool)
         };
-        assert_eq!(
-            roles().await.unwrap(),
-            [
-                ("main".into(), "lead".into()),
-                ("sales".into(), "member".into())
-            ]
-        );
+        let mut expected = vec![
+            (main_id.clone(), "lead".into()),
+            (
+                "00000000-0000-4000-8000-000000000011".into(),
+                "member".into(),
+            ),
+        ];
+        expected.sort();
+        assert_eq!(roles().await.unwrap(), expected);
         sqlx::query(
-            "UPDATE channel_seats SET role='observer' WHERE channel_id=? AND bot_id='sales'",
+            "UPDATE channel_seats SET role='observer' WHERE channel_id=? AND bot_id='00000000-0000-4000-8000-000000000011'",
         )
         .bind(&topic.id)
         .execute(&pool)
         .await
         .unwrap();
-        observe_chat(&pool, GROUP, "support", false).await.unwrap();
-        remove_group_seats(&pool, "-5", Some("main")).await.unwrap();
-        observe_chat(&pool, TOPIC, "sales", false).await.unwrap();
+        observe_chat(&pool, GROUP, "00000000-0000-4000-8000-000000000012", false)
+            .await
+            .unwrap();
+        remove_group_seats(&pool, "-5", Some(&main_id))
+            .await
+            .unwrap();
+        observe_chat(&pool, TOPIC, "00000000-0000-4000-8000-000000000011", false)
+            .await
+            .unwrap();
         assert_eq!(
             roles().await.unwrap(),
             [
-                ("sales".into(), "observer".into()),
-                ("support".into(), "lead".into())
+                (
+                    "00000000-0000-4000-8000-000000000011".into(),
+                    "observer".into()
+                ),
+                ("00000000-0000-4000-8000-000000000012".into(), "lead".into())
             ]
         );
     }

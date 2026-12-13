@@ -162,15 +162,27 @@ async fn discovery_lists_only_permitted_names_and_appends_schemas_once() {
                 vec![("tool_search", json!({"query":"*"}))],
                 vec![("tool_search", json!({"query":"team_tasks"}))],
                 vec![("tool_search", json!({"query":"team_tasks, space"}))],
+                vec![("tool_search", json!({"query":"write, edit, glob"}))],
+                vec![("tool_search", json!({"query":"grep, background_process"}))],
             ],
         )
         .await;
     let listing: Value = serde_json::from_str(results[0]["content"].as_str().unwrap()).unwrap();
     let available = listing["available"].as_array().unwrap();
-    for name in ["team_tasks", "space", "skill_search", "skill_load"] {
+    for name in [
+        "team_tasks",
+        "space",
+        "skill_search",
+        "skill_load",
+        "write",
+        "edit",
+        "glob",
+        "grep",
+        "background_process",
+    ] {
         assert!(available.contains(&json!(name)), "{listing}");
     }
-    for name in ["browser", "channel_history", "edit", "tool_search"] {
+    for name in ["browser", "channel_history", "tool_search"] {
         assert!(!available.contains(&json!(name)), "{listing}");
     }
     let requests = h.requests.lock().unwrap();
@@ -178,13 +190,27 @@ async fn discovery_lists_only_permitted_names_and_appends_schemas_once() {
         .iter()
         .filter_map(|r| r["tools"].as_array())
         .collect();
-    assert_eq!(menus.len(), 4);
+    assert_eq!(menus.len(), 6);
     assert_eq!(menus[0], menus[1]);
     for (step, name) in [(2, "team_tasks"), (3, "space")] {
         let menu = menus[step];
         assert!(menu.starts_with(menus[step - 1]));
         assert_eq!(menu.len(), menus[step - 1].len() + 1);
         assert_eq!(menu.last().unwrap()["function"]["name"], name);
+    }
+    for (step, expected) in [
+        (4, vec!["write", "edit", "glob"]),
+        (5, vec!["grep", "background_process"]),
+    ] {
+        assert!(menus[step].starts_with(menus[step - 1]));
+        let added = &menus[step][menus[step - 1].len()..];
+        assert_eq!(
+            added
+                .iter()
+                .map(|tool| tool["function"]["name"].as_str().unwrap())
+                .collect::<Vec<_>>(),
+            expected
+        );
     }
 }
 

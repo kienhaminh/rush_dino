@@ -41,7 +41,7 @@ use sqlx::SqlitePool;
 use uuid::Uuid;
 
 use crate::{
-    agent_manager::{AgentManager, MAIN_BOT_ID},
+    agent_manager::{AgentManager, MAIN_BOT_SLUG},
     background_model::BackgroundModels,
     jev::JevClient,
     tracing::{scope, Purpose, SpanKind, SpanStart, TraceContext, TraceStore},
@@ -241,7 +241,7 @@ impl Dreamer {
             self.tracer.clone(),
             Uuid::new_v4().to_string(),
             routes
-                .get(MAIN_BOT_ID)
+                .get(MAIN_BOT_SLUG)
                 .map(|route| route.choice.trace_identity())
                 .unwrap_or_default(),
             SpanStart {
@@ -326,7 +326,7 @@ impl Dreamer {
             let consolidator = Consolidator {
                 pool: &self.pool,
                 routes: &routes,
-                scope_bot: MAIN_BOT_ID,
+                scope_bot: routes.main_id(),
                 base_prompt: &self.base_prompt,
                 dream_id: id,
                 max_operations: settings.max_operations,
@@ -391,7 +391,7 @@ impl Dreamer {
                 }
             }
             let spent = runs::spent(&self.pool, id).await?;
-            let skill_failure = match routes.get(MAIN_BOT_ID) {
+            let skill_failure = match routes.get(MAIN_BOT_SLUG) {
                 Ok(main) => (skill_proposals::Proposer {
                     pool: &self.pool,
                     routes: &routes,
@@ -473,7 +473,7 @@ fn embedded_json(content: &str) -> Option<&str> {
 /// Main's operator conversations, which the dream reads; never outside channels or event triggers.
 pub(crate) const CONVERSATIONS: &str =
     "SELECT id FROM conversations WHERE (kind='user' AND (source IN ('desktop','session') \
-      OR (source='telegram_dm' AND id GLOB 'telegram-dm:main:*'))) \
+      OR (source='telegram_dm' AND id LIKE 'telegram-dm:' || COALESCE((SELECT id FROM bots WHERE is_main=1), 'main') || ':%'))) \
      OR (kind='agent' AND id NOT LIKE 'inbox-%@channel-%' AND id NOT LIKE 'inbox-%@trigger-%')";
 
 /// Messages in Main's operator conversations.

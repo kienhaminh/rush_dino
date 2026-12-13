@@ -68,8 +68,8 @@ fn map_entry(row: &SqliteRow) -> Result<SimEntry> {
 }
 
 pub(crate) fn target_scope_for_bot(bot_id: &str) -> String {
-    if bot_id == crate::agent_manager::MAIN_BOT_ID {
-        crate::agent_manager::MAIN_BOT_ID.to_owned()
+    if bot_id == crate::agent_manager::MAIN_BOT_SLUG {
+        crate::agent_manager::MAIN_BOT_SLUG.to_owned()
     } else {
         format!("agent:{bot_id}")
     }
@@ -164,7 +164,11 @@ pub async fn mark_bot_model_changed(
     bot_id: &str,
     new_model: &str,
 ) -> Result<usize> {
-    let target_scope = target_scope_for_bot(bot_id);
+    let target_scope = if bot_id == rushdino_common::bot_identity::main_id(pool).await? {
+        "main".to_owned()
+    } else {
+        target_scope_for_bot(bot_id)
+    };
     let now = Utc::now().to_rfc3339();
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
     let affected = sqlx::query(

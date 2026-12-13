@@ -178,7 +178,7 @@ impl ModelPicker {
         let saved_effort = state
             .agents
             .iter()
-            .find(|a| a.id == agent_id)
+            .find(|a| a.matches_id(&agent_id))
             .and_then(|a| saved_effort(a.effort.as_deref()).map(str::to_owned));
         let (profile_id, model) = &choice;
         let mut patch = AgentSetupPatch::model(&agent_id, profile_id, model);
@@ -203,7 +203,7 @@ impl Render for ModelPicker {
             .active_bot_id
             .clone()
             .unwrap_or_else(|| "main".to_owned());
-        let agent = state.agents.iter().find(|a| a.id == agent_id);
+        let agent = state.agents.iter().find(|a| a.matches_id(&agent_id));
         let non_empty = |v: Option<&String>| v.filter(|s| !s.trim().is_empty()).cloned();
         let chosen_model = agent.and_then(|a| {
             non_empty(a.model.as_ref()).or_else(|| non_empty(a.resolved_model.as_ref()))

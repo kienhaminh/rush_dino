@@ -11,9 +11,11 @@ async fn mutations_fail_closed_without_an_intent_provider() {
     .execute(&pool)
     .await
     .unwrap();
+    let main_id = rushdino_common::bot_identity::main_id(&pool).await.unwrap();
     let tool = FollowUpTool(pool);
     let ctx = ToolExecutionContext {
-        actor_id: "main".into(),
+        actor_id: main_id,
+        actor_is_main: true,
         turn: Turn::Main,
         conversation_id: Some("chat".into()),
         ..Default::default()
@@ -69,4 +71,85 @@ fn isolated_classifier_only_allows_cli_adapters_with_no_tool_enforcement() {
         ));
         assert_eq!(provider.supports_isolated_no_tools(), expected);
     }
+}
+
+#[tokio::test]
+async fn peer_follow_up_requires_direct_desktop_origin_and_cannot_change_global_setting() {
+    use crate::agent_message_store::{insert_structured, SendMessageOptions};
+    let pool = rushdino_common::test_db::memory_pool().await.unwrap();
+    sqlx::query("INSERT INTO bots(id,slug) VALUES('11111111-1111-4111-8111-111111111111','peer')")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let mut conn = pool.acquire().await.unwrap();
+    insert_structured(
+        &mut conn,
+        SendMessageOptions {
+            id: Some("request".into()),
+            from: "operator".into(),
+            to: "11111111-1111-4111-8111-111111111111".into(),
+            content: "Check this task".into(),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    drop(conn);
+    let tool = FollowUpTool(pool.clone());
+    let mut ctx = ToolExecutionContext {
+        actor_id: "11111111-1111-4111-8111-111111111111".into(),
+        turn: Turn::Agent,
+        desktop_turn: true,
+        conversation_id: Some("inbox-11111111-1111-4111-8111-111111111111".into()),
+        ..Default::default()
+    };
+    ctx.operator_messages
+        .write()
+        .unwrap()
+        .push(OperatorMessage {
+            id: "request".into(),
+            conversation_id: "desktop-peer:11111111-1111-4111-8111-111111111111".into(),
+            said_at: Utc::now(),
+            text: "Check this task".into(),
+        });
+    assert!(tool.offered(&ctx));
+    assert!(tool
+        .call(
+            &ctx,
+            serde_json::from_value(json!({"action":"list"})).unwrap()
+        )
+        .await
+        .is_ok());
+    assert!(matches!(
+        tool.call(
+            &ctx,
+            serde_json::from_value(json!({"action":"disable"})).unwrap()
+        )
+        .await,
+        Err(AppError::Validation(_))
+    ));
+    ctx.desktop_turn = false;
+    assert!(!tool.offered(&ctx));
+    assert!(tool
+        .call(
+            &ctx,
+            serde_json::from_value(json!({"action":"list"})).unwrap()
+        )
+        .await
+        .is_err());
+    ctx.desktop_turn = true;
+    ctx.workspace_fenced = true;
+    assert!(!tool.offered(&ctx));
+    ctx.workspace_fenced = false;
+    sqlx::query("UPDATE agent_messages SET loop_id='routine' WHERE id='request'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(tool
+        .call(
+            &ctx,
+            serde_json::from_value(json!({"action":"list"})).unwrap()
+        )
+        .await
+        .is_err());
 }

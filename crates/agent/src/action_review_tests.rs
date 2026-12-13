@@ -17,6 +17,7 @@ fn telegram_memory_claims_need_the_matching_commit_in_this_turn() {
     use crate::runtime_context::PinReceipt;
     let ctx = ToolExecutionContext {
         actor_id: "main".into(),
+        actor_is_main: true,
         operator_chat_id: Some("telegram-dm:main:987654:777".into()),
         action_request: Some(Arc::from("Nhớ mã dự án là Cam.")),
         ..Default::default()
@@ -38,6 +39,7 @@ fn telegram_memory_claims_need_the_matching_commit_in_this_turn() {
     assert!(unconfirmed_memory(&ctx, "Đã ghi nhớ.").is_some());
     let ordinary = ToolExecutionContext {
         actor_id: "main".into(),
+        actor_is_main: true,
         operator_chat_id: ctx.operator_chat_id.clone(),
         action_request: Some(Arc::from("Xuất file nhé.")),
         ..Default::default()
@@ -123,16 +125,16 @@ async fn outside_member_cannot_invoke_private_handlers_but_owner_and_public_acti
             .unwrap(),
     );
     for sql in [
-        "INSERT INTO bots(id) VALUES ('alice'),('pairing')",
-        "INSERT INTO bot_telegram_connections(agent_id,enabled,allowed_chat_id) VALUES ('alice',1,NULL),('pairing',1,42)",
+        "INSERT INTO bots(id,slug) VALUES ('11111111-1111-4111-8111-111111111111','alice'),('22222222-2222-4222-8222-222222222222','pairing')",
+        "INSERT INTO bot_telegram_connections(agent_id,enabled,allowed_chat_id) VALUES ('11111111-1111-4111-8111-111111111111',1,NULL),('22222222-2222-4222-8222-222222222222',1,42)",
         "INSERT INTO channels(id,platform,external_chat_id,kind,state,conversation_id) VALUES ('group','telegram','-1','group','active','channel-group')",
-        "INSERT INTO channel_seats(channel_id,bot_id,role) VALUES ('group','alice','member')",
-        "INSERT INTO channel_messages(id,channel_id,direction,sender_user_id,text,state,bot_id,agent_message_id) VALUES ('in','group','in','43','hello','routed','alice','receipt')",
-        "INSERT INTO agent_messages(id,from_agent,to_agent,content,state,created_at) VALUES ('receipt','channel:group','alice','hello','processing','now')",
-        "INSERT INTO channel_message_turns(inbound_id,bot_id,agent_message_id) VALUES ('in','alice','receipt')",
+        "INSERT INTO channel_seats(channel_id,bot_id,role) VALUES ('group','11111111-1111-4111-8111-111111111111','member')",
+        "INSERT INTO channel_messages(id,channel_id,direction,sender_user_id,text,state,bot_id,agent_message_id) VALUES ('in','group','in','43','hello','routed','11111111-1111-4111-8111-111111111111','receipt')",
+        "INSERT INTO agent_messages(id,from_agent,to_agent,content,state,created_at) VALUES ('receipt','channel:group','11111111-1111-4111-8111-111111111111','hello','processing','now')",
+        "INSERT INTO channel_message_turns(inbound_id,bot_id,agent_message_id) VALUES ('in','11111111-1111-4111-8111-111111111111','receipt')",
     ] { sqlx::query(sql).execute(pool.as_ref()).await.unwrap(); }
     let ctx = ToolExecutionContext {
-        actor_id: "alice".into(),
+        actor_id: "11111111-1111-4111-8111-111111111111".into(),
         conversation_id: Some("channel-group".into()),
         channel_receipt_id: Some("receipt".into()),
         run_pool: Some(pool.clone()),
@@ -184,6 +186,29 @@ async fn outside_member_cannot_invoke_private_handlers_but_owner_and_public_acti
         .execute(pool.as_ref())
         .await
         .unwrap();
+    for name in ["write", "edit", "glob", "grep", "background_process"] {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let tool = CountedTool {
+            name,
+            external: false,
+            scope: ActionScope::Workspace,
+            calls: calls.clone(),
+        };
+        assert!(!super::visible_outside(&tool, true, false));
+        registry.register(tool);
+        let result = invoke(registry.clone(), &ctx, name, json!({})).await;
+        assert!(result.is_error, "{name}: {}", result.output);
+        assert_eq!(result.failure_kind.as_deref(), Some("action_blocked"));
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+        let card = ToolExecutionContext {
+            telegram_card_dm_id: Some("telegram-dm:main:1:2".into()),
+            ..Default::default()
+        };
+        let result = invoke(registry.clone(), &card, name, json!({})).await;
+        assert!(result.is_error, "{name}: {}", result.output);
+        assert_eq!(result.failure_kind.as_deref(), Some("action_blocked"));
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+    }
     for name in ["private_workspace", "safe"] {
         let result = invoke(registry.clone(), &ctx, name, json!({})).await;
         assert!(!result.is_error, "{name}: {}", result.output);

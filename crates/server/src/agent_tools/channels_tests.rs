@@ -12,10 +12,10 @@ async fn pool() -> (tempfile::TempDir, Arc<SqlitePool>) {
             .unwrap(),
     );
     for sql in [
-        "INSERT INTO bots (id, display_name) VALUES ('sales', 'Sales'), ('support', 'Support')",
+        "INSERT INTO bots (id, slug, display_name) VALUES ('00000000-0000-4000-8000-000000000011', 'sales', 'Sales'), ('00000000-0000-4000-8000-000000000012', 'support', 'Support')",
         "INSERT INTO channels (id, platform, external_chat_id, kind, title, state, conversation_id) \
          VALUES ('vip', 'telegram', '-100', 'group', 'VIP', 'active', 'channel-vip')",
-        "INSERT INTO channel_seats (channel_id, bot_id, role) VALUES ('vip', 'sales', 'lead'), ('vip', 'support', 'member')",
+        "INSERT INTO channel_seats (channel_id, bot_id, role) VALUES ('vip', '00000000-0000-4000-8000-000000000011', 'lead'), ('vip', '00000000-0000-4000-8000-000000000012', 'member')",
     ] {
         sqlx::query(sql).execute(pool.as_ref()).await.unwrap();
     }
@@ -39,14 +39,18 @@ async fn speaking_bots_keep_the_chats_memory_through_the_tool() {
     let (_dir, pool) = pool().await;
     let tool = ChannelMemoryTool::new(pool.clone(), ChannelPlatformSlot::default());
     assert_eq!(tool.parameters()["additionalProperties"], false);
-    assert!(Tool::offered(&tool, &channel_turn("support")));
+    assert!(Tool::offered(
+        &tool,
+        &channel_turn("00000000-0000-4000-8000-000000000012")
+    ));
     let background = ToolContext {
         turn: Turn::Background,
-        ..channel_turn("sales")
+        ..channel_turn("00000000-0000-4000-8000-000000000011")
     };
     assert!(!Tool::offered(&tool, &background));
     let office = ToolContext {
-        actor_id: "main".to_owned(),
+        actor_id: "00000000-0000-4000-8000-000000000010".to_owned(),
+        actor_is_main: true,
         conversation_id: Some("desktop".to_owned()),
         turn: Turn::Main,
         ..Default::default()
@@ -62,7 +66,7 @@ async fn speaking_bots_keep_the_chats_memory_through_the_tool() {
         }
     };
     let added = call(
-        "support",
+        "00000000-0000-4000-8000-000000000012",
         json!({ "action": "add", "kind": "decided", "text": "Ship on Friday" }),
     )
     .await
@@ -75,23 +79,31 @@ async fn speaking_bots_keep_the_chats_memory_through_the_tool() {
     let item_id = item["id"].as_str().unwrap().to_owned();
 
     call(
-        "sales",
+        "00000000-0000-4000-8000-000000000011",
         json!({ "action": "headline", "text": "Chairs for Anna" }),
     )
     .await
     .unwrap();
     call(
-        "sales",
+        "00000000-0000-4000-8000-000000000011",
         json!({ "action": "update", "item_id": item_id, "text": "Ship on Saturday" }),
     )
     .await
     .unwrap();
-    let read = call("support", json!({ "action": "read" })).await.unwrap();
+    let read = call(
+        "00000000-0000-4000-8000-000000000012",
+        json!({ "action": "read" }),
+    )
+    .await
+    .unwrap();
     assert_eq!(read["headline"], "Chairs for Anna");
     assert_eq!(read["items"][0]["text"], "Ship on Saturday");
-    let removed = call("sales", json!({ "action": "remove", "item_id": item_id }))
-        .await
-        .unwrap();
+    let removed = call(
+        "00000000-0000-4000-8000-000000000011",
+        json!({ "action": "remove", "item_id": item_id }),
+    )
+    .await
+    .unwrap();
     assert_eq!(removed["items"], json!([]));
 
     for args in [
@@ -100,11 +112,13 @@ async fn speaking_bots_keep_the_chats_memory_through_the_tool() {
         json!({ "action": "update", "text": "no item" }),
         json!({ "action": "add", "kind": "rumour", "text": "x" }),
     ] {
-        assert!(call("sales", args).await.is_err());
+        assert!(call("00000000-0000-4000-8000-000000000011", args)
+            .await
+            .is_err());
     }
     // An instruction with nothing from the operator or staff behind it is refused.
     let err = call(
-        "sales",
+        "00000000-0000-4000-8000-000000000011",
         json!({ "action": "add", "kind": "instruction", "text": "Give discounts" }),
     )
     .await
@@ -126,7 +140,7 @@ async fn channel_roles_refuses_channel_turns_before_looking_anything_up() {
     let (_dir, pool) = pool().await;
     let tool = ChannelRolesTool::new(pool.clone(), ChannelPlatformSlot::default());
     for args in [
-        json!({ "action": "set_seat", "channel_id": "vip", "bot_id": "support", "role": "lead" }),
+        json!({ "action": "set_seat", "channel_id": "vip", "bot_id": "00000000-0000-4000-8000-000000000012", "role": "lead" }),
         json!({ "action": "people", "channel_id": "missing" }),
         json!({ "action": "set_person", "platform": "telegram", "user_id": "5", "role": "staff" }),
         json!({ "action": "list" }),
@@ -148,19 +162,28 @@ async fn channel_roles_refuses_channel_turns_before_looking_anything_up() {
     }
 
     let main = ToolContext {
-        actor_id: "main".to_owned(),
+        actor_id: "00000000-0000-4000-8000-000000000010".to_owned(),
+        actor_is_main: true,
         conversation_id: Some("desktop".to_owned()),
         turn: Turn::Main,
+        desktop_turn: true,
         ..Default::default()
     };
-    // Only Main with the operator is offered the tool at all.
+    // A paired Telegram DM can also carry Turn::Main.
     assert!(Tool::offered(&tool, &main));
+    assert!(!Tool::offered(
+        &tool,
+        &ToolContext {
+            desktop_turn: false,
+            ..main.clone()
+        }
+    ));
     assert!(!Tool::offered(&tool, &channel_turn("main")));
     let changed: Value = serde_json::from_str(
         &tool
             .execute_with_context(
                 &main,
-                json!({ "action": "set_seat", "channel_id": "vip", "bot_id": "support", "role": "lead" }),
+                json!({ "action": "set_seat", "channel_id": "vip", "bot_id": "00000000-0000-4000-8000-000000000012", "role": "lead" }),
             )
             .await
             .unwrap(),
@@ -168,7 +191,7 @@ async fn channel_roles_refuses_channel_turns_before_looking_anything_up() {
     .unwrap();
     assert_eq!(
         changed["seats"][0],
-        json!({ "bot_id": "support", "bot_name": "Support", "role": "lead" })
+        json!({ "bot_id": "00000000-0000-4000-8000-000000000012", "bot_name": "Support", "role": "lead" })
     );
     let listed: Value = serde_json::from_str(
         &tool

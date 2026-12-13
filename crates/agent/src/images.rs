@@ -352,7 +352,12 @@ impl ImageDestination {
             let home = runtime_home
                 .ok_or_else(|| AppError::Validation("image home is unavailable".into()))?;
             let workspace = caller.workspace.as_deref().map(Path::new);
-            let root = crate::channel_turn::channel_workspace(home, &caller.actor, workspace)?;
+            let root = crate::channel_turn::channel_workspace(
+                home,
+                &caller.actor,
+                workspace,
+                caller.context().is_main(),
+            )?;
             (root, None, true)
         } else {
             (default_root.to_path_buf(), None, false)

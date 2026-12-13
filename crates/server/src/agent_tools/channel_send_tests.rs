@@ -13,18 +13,18 @@ async fn pool_with_channels() -> (tempfile::TempDir, Arc<SqlitePool>) {
             .unwrap(),
     );
     for sql in [
-        "INSERT OR IGNORE INTO bots (id, display_name) VALUES ('sales', 'Sales')",
-        "INSERT OR IGNORE INTO bots (id, display_name) VALUES ('watcher', 'Watcher')",
+        "INSERT INTO bots (id, slug, display_name) VALUES ('00000000-0000-4000-8000-000000000011', 'sales', 'Sales')",
+        "INSERT INTO bots (id, slug, display_name) VALUES ('00000000-0000-4000-8000-000000000013', 'watcher', 'Watcher')",
         "INSERT INTO channels (id, platform, external_chat_id, kind, title, state, conversation_id) \
          VALUES ('vip', 'telegram', '-100', 'group', 'VIP', 'active', 'channel-vip')",
         "INSERT INTO channels (id, platform, external_chat_id, kind, title, state, conversation_id) \
          VALUES ('other', 'telegram', '-200', 'group', 'Other', 'active', 'channel-other')",
         "INSERT INTO channels (id, platform, external_chat_id, kind, title, state, conversation_id) \
          VALUES ('held', 'telegram', '-300', 'group', 'Held', 'pending', 'channel-held')",
-        "INSERT INTO channel_seats (channel_id, bot_id, role) VALUES ('vip', 'sales', 'lead')",
-        "INSERT INTO channel_seats (channel_id, bot_id, role) VALUES ('other', 'sales', 'lead')",
-        "INSERT INTO channel_seats (channel_id, bot_id, role) VALUES ('held', 'sales', 'lead')",
-        "INSERT INTO channel_seats (channel_id, bot_id, role) VALUES ('vip', 'watcher', 'observer')",
+        "INSERT INTO channel_seats (channel_id, bot_id, role) VALUES ('vip', '00000000-0000-4000-8000-000000000011', 'lead')",
+        "INSERT INTO channel_seats (channel_id, bot_id, role) VALUES ('other', '00000000-0000-4000-8000-000000000011', 'lead')",
+        "INSERT INTO channel_seats (channel_id, bot_id, role) VALUES ('held', '00000000-0000-4000-8000-000000000011', 'lead')",
+        "INSERT INTO channel_seats (channel_id, bot_id, role) VALUES ('vip', '00000000-0000-4000-8000-000000000013', 'observer')",
     ] {
         sqlx::query(sql).execute(pool.as_ref()).await.unwrap();
     }
@@ -101,7 +101,10 @@ async fn invalid_sends_do_not_queue_partial_messages() {
         ),
     ] {
         let err = tool
-            .execute_with_context(&channel_turn("sales", "vip"), args)
+            .execute_with_context(
+                &channel_turn("00000000-0000-4000-8000-000000000011", "vip"),
+                args,
+            )
             .await
             .unwrap_err();
         assert!(err.to_string().contains(reason), "{err}");
@@ -120,7 +123,7 @@ async fn an_office_turn_posts_into_a_seated_channel() {
     );
     let out = tool
         .execute_with_context(
-            &office_turn("sales"),
+            &office_turn("00000000-0000-4000-8000-000000000011"),
             json!({ "channel_id": "vip", "text": "New delivery date: Friday" }),
         )
         .await
@@ -130,7 +133,10 @@ async fn an_office_turn_posts_into_a_seated_channel() {
     assert_eq!(out["channel_id"], "vip", "{out}");
     assert_eq!(
         queued(&pool, "vip").await,
-        [("sales".to_owned(), "New delivery date: Friday".to_owned())]
+        [(
+            "00000000-0000-4000-8000-000000000011".to_owned(),
+            "New delivery date: Friday".to_owned()
+        )]
     );
 }
 
@@ -144,7 +150,10 @@ async fn listing_shows_only_the_callers_seats() {
         Default::default(),
     );
     let out = tool
-        .execute_with_context(&office_turn("sales"), json!({"list_channels": true}))
+        .execute_with_context(
+            &office_turn("00000000-0000-4000-8000-000000000011"),
+            json!({"list_channels": true}),
+        )
         .await
         .unwrap();
     assert!(
@@ -153,7 +162,7 @@ async fn listing_shows_only_the_callers_seats() {
     );
     let own = tool
         .execute_with_context(
-            &channel_turn("sales", "vip"),
+            &channel_turn("00000000-0000-4000-8000-000000000011", "vip"),
             json!({"list_channels": true}),
         )
         .await
@@ -178,7 +187,10 @@ async fn a_channel_turn_cannot_post_into_another_channel() {
         json!({ "channel_id": "paired_dm", "media": { "kind": "photo", "file_id": "id" } }),
     ] {
         let err = tool
-            .execute_with_context(&channel_turn("sales", "vip"), args)
+            .execute_with_context(
+                &channel_turn("00000000-0000-4000-8000-000000000011", "vip"),
+                args,
+            )
             .await
             .unwrap_err();
         assert!(err.to_string().contains("same channel"), "{err}");
@@ -196,9 +208,9 @@ async fn observers_unseated_bots_and_inactive_channels_are_refused() {
         Default::default(),
     );
     for (actor, channel, expected) in [
-        ("watcher", "vip", "observer"),
-        ("watcher", "other", "no seat"),
-        ("sales", "held", "pending"),
+        ("00000000-0000-4000-8000-000000000013", "vip", "observer"),
+        ("00000000-0000-4000-8000-000000000013", "other", "no seat"),
+        ("00000000-0000-4000-8000-000000000011", "held", "pending"),
     ] {
         let err = tool
             .execute_with_context(
@@ -216,7 +228,7 @@ async fn observers_unseated_bots_and_inactive_channels_are_refused() {
         .execute_with_context(
             &ToolExecutionContext {
                 turn: Turn::Background,
-                ..office_turn("sales")
+                ..office_turn("00000000-0000-4000-8000-000000000011")
             },
             json!({ "channel_id": "vip", "text": "hi" }),
         )
@@ -234,12 +246,12 @@ async fn channel_media_requires_owner_or_unchanged_image_generated_in_this_turn(
         .path()
         .canonicalize()
         .unwrap()
-        .join("agents/sales/workspace");
+        .join("agents/00000000-0000-4000-8000-000000000011/workspace");
     std::fs::create_dir_all(&workspace).unwrap();
     let path = workspace.join("generated.png");
     image::RgbImage::new(2, 2).save(&path).unwrap();
     let images = Arc::new(GeneratedChannelImages::default());
-    let mut ctx = channel_turn("sales", "vip");
+    let mut ctx = channel_turn("00000000-0000-4000-8000-000000000011", "vip");
     ctx.workspace_override = Some(workspace.clone());
     ctx.channel_receipt_id = Some("receipt".into());
     ctx.run_pool = Some(pool.clone());
@@ -282,10 +294,10 @@ async fn channel_media_requires_owner_or_unchanged_image_generated_in_this_turn(
         .await
         .is_err());
     for sql in [
-        "INSERT INTO bot_telegram_connections(agent_id,enabled,allowed_chat_id) VALUES ('sales',1,42)",
-        "INSERT INTO channel_messages(id,channel_id,direction,sender_user_id,text,state,bot_id,agent_message_id) VALUES ('in','vip','in','42','hello','routed','sales','receipt')",
-        "INSERT INTO agent_messages(id,from_agent,to_agent,content,state,created_at) VALUES ('receipt','channel:vip','sales','hello','processing','now')",
-        "INSERT INTO channel_message_turns(inbound_id,bot_id,agent_message_id) VALUES ('in','sales','receipt')",
+        "INSERT INTO bot_telegram_connections(agent_id,enabled,allowed_chat_id) VALUES ('00000000-0000-4000-8000-000000000011',1,42)",
+        "INSERT INTO channel_messages(id,channel_id,direction,sender_user_id,text,state,bot_id,agent_message_id) VALUES ('in','vip','in','42','hello','routed','00000000-0000-4000-8000-000000000011','receipt')",
+        "INSERT INTO agent_messages(id,from_agent,to_agent,content,state,created_at) VALUES ('receipt','channel:vip','00000000-0000-4000-8000-000000000011','hello','processing','now')",
+        "INSERT INTO channel_message_turns(inbound_id,bot_id,agent_message_id) VALUES ('in','00000000-0000-4000-8000-000000000011','receipt')",
     ] { sqlx::query(sql).execute(pool.as_ref()).await.unwrap(); }
     assert!(tool.execute_with_context(&ctx, photo()).await.is_ok());
     assert!(tool
@@ -295,7 +307,7 @@ async fn channel_media_requires_owner_or_unchanged_image_generated_in_this_turn(
         )
         .await
         .is_ok());
-    sqlx::query("UPDATE bot_telegram_connections SET allowed_chat_id=43 WHERE agent_id='sales'")
+    sqlx::query("UPDATE bot_telegram_connections SET allowed_chat_id=43 WHERE agent_id='00000000-0000-4000-8000-000000000011'")
         .execute(pool.as_ref())
         .await
         .unwrap();
@@ -311,8 +323,8 @@ async fn paired_card_response_is_confined_to_its_dm_and_cannot_send_private_file
         Default::default(),
         Default::default(),
     );
-    let mut ctx = office_turn("sales");
-    ctx.telegram_card_dm_id = Some("telegram-dm:sales:42:7".into());
+    let mut ctx = office_turn("00000000-0000-4000-8000-000000000011");
+    ctx.telegram_card_dm_id = Some("telegram-dm:00000000-0000-4000-8000-000000000011:42:7".into());
     for (args, expected) in [
         (
             json!({"channel_id":"vip","text":"hello"}),
@@ -432,7 +444,7 @@ async fn immediate_messages_are_scoped_and_edits_require_own_delivery_receipts()
         platforms,
         Default::default(),
     );
-    let turn = channel_turn("sales", "vip");
+    let turn = channel_turn("00000000-0000-4000-8000-000000000011", "vip");
     let sent: Value = serde_json::from_str(
         &tool
             .execute_with_context(&turn, json!({"text":"Starting", "deliver_now":true}))
@@ -461,14 +473,14 @@ async fn immediate_messages_are_scoped_and_edits_require_own_delivery_receipts()
         .is_err());
     assert!(tool
         .execute_with_context(
-            &channel_turn("sales", "other"),
+            &channel_turn("00000000-0000-4000-8000-000000000011", "other"),
             json!({"text":"No", "edit_message_id":"99"})
         )
         .await
         .is_err());
     assert!(tool
         .execute_with_context(
-            &office_turn("sales"),
+            &office_turn("00000000-0000-4000-8000-000000000011"),
             json!({"channel_id":"vip", "text":"No", "deliver_now":true})
         )
         .await
@@ -486,11 +498,11 @@ async fn immediate_messages_are_scoped_and_edits_require_own_delivery_receipts()
         assert!(tool.execute_with_context(&turn, args).await.is_err());
     }
     for sql in [
-        "UPDATE bots SET inbox_enabled=1 WHERE id='sales'",
-        "INSERT INTO bot_telegram_connections(agent_id,enabled) VALUES ('sales',1)",
-        "INSERT INTO channel_messages(id,channel_id,direction,platform_message_id,sender_user_id,text,state,bot_id) VALUES ('trigger','vip','in','12','42','hello','routed','sales')",
-        "INSERT INTO agent_messages(id,from_agent,to_agent,content,state,created_at,kind) VALUES ('receipt','channel:vip','sales','hello','processing','now','request')",
-        "INSERT INTO channel_message_turns(inbound_id,bot_id,agent_message_id) VALUES ('trigger','sales','receipt')",
+        "UPDATE bots SET inbox_enabled=1 WHERE id='00000000-0000-4000-8000-000000000011'",
+        "INSERT INTO bot_telegram_connections(agent_id,enabled) VALUES ('00000000-0000-4000-8000-000000000011',1)",
+        "INSERT INTO channel_messages(id,channel_id,direction,platform_message_id,sender_user_id,text,state,bot_id) VALUES ('trigger','vip','in','12','42','hello','routed','00000000-0000-4000-8000-000000000011')",
+        "INSERT INTO agent_messages(id,from_agent,to_agent,content,state,created_at,kind) VALUES ('receipt','channel:vip','00000000-0000-4000-8000-000000000011','hello','processing','now','request')",
+        "INSERT INTO channel_message_turns(inbound_id,bot_id,agent_message_id) VALUES ('trigger','00000000-0000-4000-8000-000000000011','receipt')",
     ] { sqlx::query(sql).execute(pool.as_ref()).await.unwrap(); }
     let mut live_turn = turn.clone();
     live_turn.channel_receipt_id = Some("receipt".into());
@@ -511,7 +523,7 @@ async fn immediate_messages_are_scoped_and_edits_require_own_delivery_receipts()
         .execute_with_context(&operator_turn, json!({"pin_message_id":"12"}))
         .await
         .is_err());
-    sqlx::query("UPDATE bot_telegram_connections SET allowed_chat_id=42 WHERE agent_id='sales'")
+    sqlx::query("UPDATE bot_telegram_connections SET allowed_chat_id=42 WHERE agent_id='00000000-0000-4000-8000-000000000011'")
         .execute(pool.as_ref())
         .await
         .unwrap();
@@ -562,7 +574,7 @@ async fn immediate_messages_are_scoped_and_edits_require_own_delivery_receipts()
         .await
         .unwrap();
     sqlx::query(
-        "UPDATE channel_seats SET role='observer' WHERE channel_id='vip' AND bot_id='sales'",
+        "UPDATE channel_seats SET role='observer' WHERE channel_id='vip' AND bot_id='00000000-0000-4000-8000-000000000011'",
     )
     .execute(pool.as_ref())
     .await

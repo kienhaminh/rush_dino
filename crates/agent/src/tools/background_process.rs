@@ -108,6 +108,11 @@ impl TypedTool for BackgroundProcessTool {
     }
 
     async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Self::Output> {
+        if ctx.actor_id.is_empty() {
+            return Err(AppError::Validation(
+                "background process tools require an identified bot".into(),
+            ));
+        }
         // Process records are the HTTP records, serialized in camelCase.
         self.run(ctx, args).await.map(snake_case_keys)
     }

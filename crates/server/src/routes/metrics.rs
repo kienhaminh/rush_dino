@@ -41,7 +41,7 @@ pub(crate) async fn recent_tasks(
     Ok(Json(
         metrics_service::recent_tasks(
             &state,
-            &query.agent_id,
+            &crate::agent_workspace_service::bot_filter(&state, &query.agent_id).await?,
             &query.range,
             query.tz_offset_minutes,
         )

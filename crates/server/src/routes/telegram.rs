@@ -18,6 +18,7 @@ pub async fn get_connection(
     Path(agent_id): Path<String>,
     State(state): State<AppState>,
 ) -> Result<Json<BotTelegramStatus>> {
+    let agent_id = rushdino_common::bot_identity::resolve(state.pool().as_ref(), &agent_id).await?;
     let status = state.telegram.get_connection(&state, &agent_id).await?;
     Ok(Json(status))
 }
@@ -28,6 +29,7 @@ pub async fn connect(
     State(state): State<AppState>,
     Json(payload): Json<ConnectTelegramRequest>,
 ) -> Result<Json<BotTelegramStatus>> {
+    let agent_id = rushdino_common::bot_identity::resolve(state.pool().as_ref(), &agent_id).await?;
     let status = state
         .telegram
         .connect(&state, &agent_id, payload.bot_token)
@@ -40,6 +42,7 @@ pub async fn regenerate_pairing(
     Path(agent_id): Path<String>,
     State(state): State<AppState>,
 ) -> Result<Json<BotTelegramStatus>> {
+    let agent_id = rushdino_common::bot_identity::resolve(state.pool().as_ref(), &agent_id).await?;
     let status = state.telegram.regenerate_pairing(&state, &agent_id).await?;
     Ok(Json(status))
 }
@@ -49,6 +52,7 @@ pub async fn disconnect(
     Path(agent_id): Path<String>,
     State(state): State<AppState>,
 ) -> Result<Json<BotTelegramStatus>> {
+    let agent_id = rushdino_common::bot_identity::resolve(state.pool().as_ref(), &agent_id).await?;
     let status = state.telegram.disconnect(&state, &agent_id).await?;
     Ok(Json(status))
 }

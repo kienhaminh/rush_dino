@@ -59,7 +59,7 @@ mod tests {
         let skills = Arc::new(crate::skill_manager::SkillManager::new(skills_dir));
         let loader = crate::tools::skill_load::SkillLoadTool::new(skills).with_pool(pool.clone());
         let context = crate::runtime_context::ToolExecutionContext {
-            actor_id: "main".into(),
+            actor_id: rushdino_common::bot_identity::main_id(&pool).await.unwrap(),
             ..Default::default()
         };
         crate::tracing::scope::within(Some(&trace), async {

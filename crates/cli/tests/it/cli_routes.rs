@@ -8,7 +8,7 @@
 //! - a path is built in a way this scan cannot read, so it would escape the check.
 use std::path::{Path, PathBuf};
 
-use rushdino_server::api_routes::ROUTES;
+use rushdino_server::api_routes::{Route, ROUTES};
 use serde_json::json;
 
 const METHODS: [(&str, &str); 7] = [
@@ -195,8 +195,8 @@ fn normalize(path: &str, consts: &[(String, String)]) -> String {
         .join("/")
 }
 
-fn matches(route: &str, path: &str) -> bool {
-    let route: Vec<&str> = route.split('/').collect();
+fn matches_path(route: &Route, path: &str) -> bool {
+    let route: Vec<&str> = route.path.split('/').collect();
     let path: Vec<&str> = path.split('/').collect();
     let mut i = 0;
     while i < route.len() {
@@ -326,7 +326,7 @@ fn every_cli_api_call_names_a_registered_route() {
         assert!(
             ROUTES
                 .iter()
-                .any(|route| route.method == "GET" && matches(route.path, &call.path)),
+                .any(|route| route.method == "GET" && matches_path(route, &call.path)),
             "inspect alias path `{}` at {} does not match a GET route",
             call.path,
             call.at
@@ -338,7 +338,7 @@ fn every_cli_api_call_names_a_registered_route() {
         if matches!(call.method, Some("POST" | "PUT" | "PATCH")) {
             let route = ROUTES
                 .iter()
-                .find(|route| Some(route.method) == call.method && matches(route.path, &call.path))
+                .find(|route| Some(route.method) == call.method && matches_path(route, &call.path))
                 .unwrap_or_else(|| {
                     panic!(
                         "mutating CLI call {} {} at {} has no registered route",
@@ -363,7 +363,7 @@ fn every_cli_api_call_names_a_registered_route() {
     for call in &calls {
         let routes: Vec<_> = ROUTES
             .iter()
-            .filter(|route| matches(route.path, &call.path))
+            .filter(|route| matches_path(route, &call.path))
             .collect();
         let served = routes
             .iter()

@@ -79,10 +79,11 @@ impl AgentEngine {
         let model_key = format!("{provider_name}/{model}");
         let turn = resolve_turn(origin, background, source.as_deref());
         let speaks_for_user = caller::agent_turn(user_input).is_none();
+        let main = self.agent_manager.get_main();
         let operator_chat_id = (turn == Turn::Main
             && speaks_for_user
             && (conversation_id == rushdino_common::models::DESKTOP_CONVERSATION_ID
-                || crate::operator_chat::is_dm("main", conversation_id)))
+                || crate::operator_chat::is_dm(&main.id, conversation_id)))
         .then_some(conversation_id);
         let request_id = match origin {
             AdmissionOrigin::ChannelMessage(receipt) => receipt.to_string(),
@@ -98,7 +99,7 @@ impl AgentEngine {
                 &model_key,
                 &excluded_ids,
             ),
-            crate::operator_chat::recent_context(&self.pool, "main", operator_chat_id),
+            crate::operator_chat::recent_context(&self.pool, &main.id, operator_chat_id),
             crate::mission_folders::folder_for(&self.pool, mission_id),
         )?;
         prior_history.extend(other_channel);
@@ -106,7 +107,6 @@ impl AgentEngine {
             Some(kind) => self.background_tooling(kind),
             None => self.session_ctx.workspace(),
         });
-        let main = self.agent_manager.get_main();
         let system_message = TurnContext {
             bot: &main,
             tools: &session_ctx,
@@ -152,7 +152,7 @@ impl AgentEngine {
         let service = match source.as_deref() {
             Some("channel") => crate::channel_turn::channel_of_conversation(conversation_id)
                 .map_or(TurnService::Internal, TurnService::Channel),
-            Some(TELEGRAM_DM_SOURCE) if crate::operator_chat::is_dm("main", conversation_id) => {
+            Some(TELEGRAM_DM_SOURCE) if crate::operator_chat::is_dm(&main.id, conversation_id) => {
                 TurnService::TelegramDm
             }
             Some("desktop" | "session") if origin == AdmissionOrigin::DirectOperator => {
@@ -160,9 +160,9 @@ impl AgentEngine {
             }
             _ => TurnService::Internal,
         };
-        let identity = service.resolve(&self.pool, "main").await?;
+        let identity = service.resolve(&self.pool, &main.id).await?;
         if let Some(trace) = crate::tracing::scope::current() {
-            crate::bot_identity::bind_turn(&trace, "main", &identity, &request_id).await;
+            crate::bot_identity::bind_turn(&trace, &main.id, &identity, &request_id).await;
         }
         let mut user_msg = Message::new(request_id, Role::User, user_input);
         user_msg.created_at = chrono::DateTime::parse_from_rfc3339(&run_snapshot.created_at)

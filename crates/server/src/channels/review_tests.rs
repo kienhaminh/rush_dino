@@ -12,12 +12,12 @@ async fn pool() -> (tempfile::TempDir, SqlitePool) {
         .await
         .unwrap();
     for sql in [
-        "INSERT INTO bots (id, display_name) VALUES ('sales', 'Sales'), ('research', 'Researcher')",
+        "INSERT INTO bots (id, slug, display_name) VALUES ('00000000-0000-4000-8000-000000000011', 'sales', 'Sales'), ('00000000-0000-4000-8000-000000000015', 'research', 'Researcher')",
         "INSERT INTO channels (id, platform, external_chat_id, kind, title, state, conversation_id) \
          VALUES ('vip', 'telegram', '-100', 'group', 'VIP', 'active', 'channel-vip'), \
                 ('other', 'telegram', '-200', 'group', 'Other', 'active', 'channel-other'), \
                 ('new', 'telegram', '-300', 'group', 'New', 'pending', 'channel-new')",
-        "INSERT INTO channel_seats (channel_id, bot_id, role) VALUES ('vip', 'sales', 'lead'), ('vip', 'research', 'member'), ('new', 'sales', 'observer')",
+        "INSERT INTO channel_seats (channel_id, bot_id, role) VALUES ('vip', '00000000-0000-4000-8000-000000000011', 'lead'), ('vip', '00000000-0000-4000-8000-000000000015', 'member'), ('new', '00000000-0000-4000-8000-000000000011', 'observer')",
     ] {
         sqlx::query(sql).execute(&pool).await.unwrap();
     }
@@ -67,7 +67,7 @@ async fn task(
 ) {
     sqlx::query(
         "INSERT INTO bot_tasks (id, title, status, assigned_agent, created_by, origin_channel_id, created_at, updated_at) \
-         VALUES (?1, ?2, ?3, ?4, 'sales', ?5, ?6, ?6)",
+         VALUES (?1, ?2, ?3, ?4, '00000000-0000-4000-8000-000000000011', ?5, ?6, ?6)",
     )
     .bind(id)
     .bind(title)
@@ -84,12 +84,13 @@ async fn task(
 async fn needs_you_follows_the_attention_rule_and_comes_before_started_tasks() {
     let (_dir, pool) = pool().await;
     let now = Utc.with_ymd_and_hms(2026, 12, 4, 12, 0, 0).unwrap();
+    let main_id = rushdino_common::bot_identity::main_id(&pool).await.unwrap();
     // Still pending, however old.
     agent_message(
         &pool,
         "q-pending",
-        "sales",
-        "main",
+        "00000000-0000-4000-8000-000000000011",
+        &main_id,
         "question",
         "pending",
         "channel-vip",
@@ -102,8 +103,8 @@ async fn needs_you_follows_the_attention_rule_and_comes_before_started_tasks() {
     agent_message(
         &pool,
         "b-recent",
-        "research",
-        "main",
+        "00000000-0000-4000-8000-000000000015",
+        &main_id,
         "blocker",
         "processed",
         "channel-vip",
@@ -116,8 +117,8 @@ async fn needs_you_follows_the_attention_rule_and_comes_before_started_tasks() {
     agent_message(
         &pool,
         "r-old",
-        "research",
-        "main",
+        "00000000-0000-4000-8000-000000000015",
+        &main_id,
         "review_request",
         "processed",
         "channel-vip",
@@ -130,8 +131,8 @@ async fn needs_you_follows_the_attention_rule_and_comes_before_started_tasks() {
     agent_message(
         &pool,
         "req",
-        "sales",
-        "research",
+        "00000000-0000-4000-8000-000000000011",
+        "00000000-0000-4000-8000-000000000015",
         "request",
         "pending",
         "channel-vip",
@@ -143,8 +144,8 @@ async fn needs_you_follows_the_attention_rule_and_comes_before_started_tasks() {
     agent_message(
         &pool,
         "q-other",
-        "sales",
-        "main",
+        "00000000-0000-4000-8000-000000000011",
+        &main_id,
         "question",
         "pending",
         "channel-other",
@@ -159,7 +160,7 @@ async fn needs_you_follows_the_attention_rule_and_comes_before_started_tasks() {
         "t-old",
         "First task",
         Some("vip"),
-        Some("research"),
+        Some("00000000-0000-4000-8000-000000000015"),
         "done",
         "2026-12-01T10:00:00Z",
     )
@@ -188,7 +189,7 @@ async fn needs_you_follows_the_attention_rule_and_comes_before_started_tasks() {
     let questions = [
         PendingQuestion {
             request_id: "in-1".to_owned(),
-            conversation_id: "inbox-research@channel-vip".to_owned(),
+            conversation_id: "inbox-00000000-0000-4000-8000-000000000015@channel-vip".to_owned(),
             title: "Which\ndate works?".to_owned(),
             created_at: "2026-12-04T11:30:00Z".to_owned(),
         },
@@ -221,7 +222,10 @@ async fn needs_you_follows_the_attention_rule_and_comes_before_started_tasks() {
             ("task:t-old", "task", "done", false),
         ]
     );
-    assert_eq!(items[0].bot_id.as_deref(), Some("research"));
+    assert_eq!(
+        items[0].bot_id.as_deref(),
+        Some("00000000-0000-4000-8000-000000000015")
+    );
     assert_eq!(items[0].title, "Which date works?");
     assert_eq!(items[0].request_id.as_deref(), Some("in-1"));
     assert_eq!(items[1].title, "SECRET-CONTENT");

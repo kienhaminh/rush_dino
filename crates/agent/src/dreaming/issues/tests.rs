@@ -18,7 +18,7 @@ use sqlx::SqlitePool;
 
 async fn task(pool: &SqlitePool, id: &str, events: i64) {
     sqlx::query("INSERT INTO dream_tasks(task_id,agent_id,started_at,ended_at,status,model,cohort,
-        trace_ids,observation_ids) VALUES(?1,'main','2026-12-01','2026-12-02','completed','test','files',
+        trace_ids,observation_ids) VALUES(?1,(SELECT id FROM bots WHERE is_main=1),'2026-12-01','2026-12-02','completed','test','files',
         json_array(?1),json_array('evidence'))")
         .bind(id).execute(pool).await.unwrap();
     if events > 0 {
@@ -30,7 +30,7 @@ async fn task(pool: &SqlitePool, id: &str, events: i64) {
 async fn fixture() -> Arc<SqlitePool> {
     let pool = Arc::new(rushdino_common::test_db::memory_pool().await.unwrap());
     sqlx::query("INSERT INTO observations(id,source_id,provenance,kind,content,evidence_json,created_at)
-           VALUES ('evidence','src','system','trace','The read tool failed.',json_object('conversationId','desktop','agentId','main'),'2026-12-02')")
+           VALUES ('evidence','src','system','trace','The read tool failed.',json_object('conversationId','desktop','agentId',(SELECT id FROM bots WHERE is_main=1)),'2026-12-02')")
         .execute(&*pool).await.unwrap();
     task(&pool, "first", 20).await;
     queue::prioritize(&pool).await.unwrap();
@@ -154,7 +154,8 @@ async fn run_script(
         model: "test".into(),
     };
     let judge = DreamJudge::new(None, None, &choice.provider, "test");
-    let routes = DreamRoutes::single_for_test("main", &choice, judge);
+    let main = rushdino_common::bot_identity::main_id(pool).await.unwrap();
+    let routes = DreamRoutes::single_for_test(&main, &choice, judge);
     let dream = runs::begin(pool).await.unwrap();
     let reviewer = Investigator {
         pool,
@@ -169,7 +170,7 @@ async fn run_script(
         crate::dreaming::consolidate::Consolidator {
             pool,
             routes: &routes,
-            scope_bot: "main",
+            scope_bot: &main,
             base_prompt: "",
             dream_id: &dream.id,
             max_operations: 10,
@@ -200,7 +201,7 @@ async fn priority_evidence_is_proposed_once_even_with_an_ordinary_retry_and_fres
         "INSERT INTO dream_judge_retries(stage,item_key,payload,last_dream)
         VALUES('consolidate_batch','ordinary',?1,'previous')",
     )
-    .bind(json!({"owner":"main","ids":["evidence"]}).to_string())
+    .bind(json!({"owner":rushdino_common::bot_identity::main_id(&pool).await.unwrap(),"ids":["evidence"]}).to_string())
     .execute(&*pool)
     .await
     .unwrap();
@@ -238,7 +239,10 @@ async fn review_uses_bounded_checks_and_only_queues_real_evidence() {
     .unwrap();
     let batch: Value = serde_json::from_str(&payload).unwrap();
     assert_eq!(batch["ids"], json!(["evidence"]));
-    assert_eq!(batch["owner"], "main");
+    assert_eq!(
+        batch["owner"],
+        rushdino_common::bot_identity::main_id(&pool).await.unwrap()
+    );
     assert_eq!(batch["issue"], issue(&pool).await.id);
     assert_eq!(
         sqlx::query_scalar::<_, i64>("SELECT count(*) FROM dream_changes")

@@ -56,7 +56,7 @@ mod tests {
         time::Duration,
     };
 
-    struct Adapter(Mutex<usize>);
+    struct Adapter(Mutex<usize>, String);
     #[async_trait]
     impl ChannelPlatform for Adapter {
         fn id(&self) -> &'static str {
@@ -89,7 +89,7 @@ mod tests {
         ) -> std::result::Result<Option<String>, DeliveryError> {
             assert_eq!(
                 (bot, chat, thread, reply, caption),
-                ("main", "-1", "12", Some("34"), "caption")
+                (self.1.as_str(), "-1", "12", Some("34"), "caption")
             );
             assert!(
                 matches!(media.source, TelegramMediaSource::Upload { filename, bytes } if filename == "a.bin" && bytes == b"attachment")
@@ -128,8 +128,8 @@ mod tests {
             .unwrap();
         for sql in [
             "INSERT INTO channels(id,platform,external_chat_id,external_thread_id,kind,state,conversation_id) VALUES ('c','telegram','-1','12','topic','active','conv')",
-            "INSERT INTO channel_seats(channel_id,bot_id,role) VALUES ('c','main','lead')",
-            "INSERT INTO channel_messages(id,channel_id,direction,bot_id,text,state,telegram_reply_to) VALUES ('m','c','out','main','caption','pending','34'), ('interrupted','c','out','main','caption','sending','34')",
+            "INSERT INTO channel_seats(channel_id,bot_id,role) VALUES ('c',(SELECT id FROM bots WHERE is_main=1),'lead')",
+            "INSERT INTO channel_messages(id,channel_id,direction,bot_id,text,state,telegram_reply_to) VALUES ('m','c','out',(SELECT id FROM bots WHERE is_main=1),'caption','pending','34'), ('interrupted','c','out',(SELECT id FROM bots WHERE is_main=1),'caption','sending','34')",
         ] { sqlx::query(sql).execute(&pool).await.unwrap(); }
         let mut tx = pool.begin().await.unwrap();
         for id in ["m", "interrupted"] {
@@ -157,7 +157,8 @@ mod tests {
         .await
         .unwrap();
         assert!(interrupted.is_none());
-        let adapter = Arc::new(Adapter(Mutex::new(0)));
+        let main_id = rushdino_common::bot_identity::main_id(&pool).await.unwrap();
+        let adapter = Arc::new(Adapter(Mutex::new(0), main_id));
         let mut registry = ChannelPlatformRegistry::new();
         registry.register(adapter.clone());
         outbox::send_pending(&pool, &registry).await.unwrap();

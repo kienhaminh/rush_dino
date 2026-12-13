@@ -175,7 +175,9 @@ async fn agents_get_and_patch_endpoints_and_cli_update_work() {
     // Seeded bot exists via GET /api/agents/:id
     let (status, bot) = http.get("/api/agents/software-engineer").await;
     assert_eq!(status, 200, "{bot}");
-    assert_eq!(bot["id"], "software-engineer");
+    assert_eq!(bot["slug"], "software-engineer");
+    let bot_id = bot["id"].as_str().unwrap();
+    assert_eq!(uuid::Uuid::parse_str(bot_id).unwrap().get_version_num(), 4);
 
     // Missing bot returns 404 on GET and PATCH (never creates)
     let (status, _) = http.get("/api/agents/nonexistent-bot").await;
@@ -208,6 +210,7 @@ async fn agents_get_and_patch_endpoints_and_cli_update_work() {
     .await;
     assert_eq!(updated.code, 0, "{}", updated.stderr);
     let updated_json = updated.json();
+    assert_eq!(updated_json["id"], bot_id);
     assert_eq!(updated_json["name"], "Linh - Engineer");
     assert_eq!(updated_json["description"], "Offline agent");
 

@@ -91,8 +91,13 @@ pub fn channel_of_context(context: &ToolExecutionContext) -> Option<String> {
 }
 
 /// Resolve an outside-channel bot's own existing workspace, rejecting redirected roots.
-/// `home`, `actor`, and `workspace` must come from the trusted runtime context.
-pub fn channel_workspace(home: &Path, actor: &str, workspace: Option<&Path>) -> Result<PathBuf> {
+/// All arguments, including `is_main`, must come from the trusted runtime context.
+pub fn channel_workspace(
+    home: &Path,
+    actor: &str,
+    workspace: Option<&Path>,
+    is_main: bool,
+) -> Result<PathBuf> {
     if actor.is_empty()
         || actor.trim() != actor
         || actor == "."
@@ -112,14 +117,14 @@ pub fn channel_workspace(home: &Path, actor: &str, workspace: Option<&Path>) -> 
                 .strip_prefix(home)
                 .map(|p| runtime.join(p))
                 .unwrap_or_else(|_| path.to_path_buf());
-            if path != agent_root && !(actor == "main" && path == main_root) {
+            if path != agent_root && !(is_main && path == main_root) {
                 return Err(AppError::Validation(
                     "channel workspace does not belong to this bot".into(),
                 ));
             }
             path
         }
-        None if actor == "main" => main_root,
+        None if is_main => main_root,
         None => {
             return Err(AppError::Validation(
                 "channel workspace is unavailable".into(),

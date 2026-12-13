@@ -77,11 +77,14 @@ impl ToolRegistry {
     }
 
     pub fn is_disabled(&self, name: &str) -> bool {
+        // Background starts execute shell commands and must not bypass a disabled bash.
         self.disabled
             .read()
             .unwrap_or_else(|e| e.into_inner())
             .iter()
-            .any(|disabled| disabled == name)
+            .any(|disabled| {
+                disabled == name || (name == "background_process" && disabled == "bash")
+            })
     }
 
     /// Registers all tools from `contributor`, replacing any previous entries for its source.
@@ -250,7 +253,7 @@ fn dedup_tools<I: IntoIterator<Item = Arc<dyn Tool>>>(iter: I) -> Vec<Arc<dyn To
         .collect()
 }
 
-fn is_legacy_builtin(tool: &dyn Tool) -> bool {
+pub(crate) fn is_workspace_work_tool(tool: &dyn Tool) -> bool {
     matches!(tool.metadata().source, ToolSource::BuiltIn)
         && matches!(
             tool.name(),
@@ -300,7 +303,6 @@ impl SessionToolContext {
     }
 
     /// The normal workspace catalog: current core tools and live external sources.
-    /// Legacy built-ins remain registered for explicit restricted and internal use.
     pub fn workspace(&self) -> Self {
         let tools = self
             .external
@@ -396,9 +398,7 @@ impl SessionToolContext {
     }
 
     fn visible_tools(&self) -> impl Iterator<Item = &Arc<dyn Tool>> {
-        self.tools
-            .iter()
-            .filter(|tool| !self.workspace_catalog || !is_legacy_builtin(tool.as_ref()))
+        self.tools.iter()
     }
 
     fn tool_sources(&self) -> HashMap<String, (String, String)> {
@@ -478,7 +478,11 @@ impl SessionToolContext {
     /// The prompt guides of this context's own tools, in tool-name order
     /// ([`Tool::prompt_guide`]).
     pub fn active_prompt_guides(&self) -> Vec<String> {
-        let mut tools = dedup_tools(self.visible_tools().cloned());
+        let mut tools = dedup_tools(
+            self.visible_tools()
+                .filter(|tool| !self.workspace_catalog || !is_workspace_work_tool(tool.as_ref()))
+                .cloned(),
+        );
         tools.sort_by(|a, b| a.name().cmp(b.name()));
         tools
             .iter()
@@ -538,6 +542,11 @@ impl SessionToolContext {
         let mut defs = self.active_definitions();
         if !withheld.is_empty() {
             defs.retain(|def| !withheld.contains(def.name.as_str()));
+        }
+        if crate::team_ops::is_peer_operator_turn(ctx) {
+            if let Some(bots) = defs.iter_mut().find(|d| d.name == "manage_bots") {
+                crate::tools::manage_bots::peer_actions(bots);
+            }
         }
         let outside = ctx.telegram_card_dm_id.is_some()
             || crate::channel_turn::channel_of_context(ctx).is_some();

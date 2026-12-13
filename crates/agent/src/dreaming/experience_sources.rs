@@ -8,7 +8,6 @@ use sqlx::SqlitePool;
 #[derive(Debug, sqlx::FromRow)]
 pub(super) struct Exchange {
     pub(super) bot_id: String,
-    pub(super) account_id: String,
     pub(super) request_id: String,
     pub(super) question: String,
     pub(super) answer: String,
@@ -29,10 +28,10 @@ WITH dm_ids AS (
       AND substr(address,instr(address,':')+1)=CAST(allowed_chat_id AS TEXT)
 ), candidates AS (
     -- Home and paired DM peer inbox requests have explicit request/reply identities.
-    SELECT b.id AS bot_id, b.account_id AS account_id, 'inbox:' || q.id AS request_id, q.created_at AS at,
+    SELECT b.id AS bot_id, 'inbox:' || q.id AS request_id, q.created_at AS at,
            substr(q.content,1,2000) AS question, substr(a.content,1,2000) AS answer
     FROM bot_experience_queue queue CROSS JOIN agent_messages q ON q.id=queue.source_id
-    JOIN bots b ON b.id=queue.bot_id AND b.id=q.to_agent AND b.id<>'main'
+    JOIN bots b ON b.id=queue.bot_id AND b.id=q.to_agent AND b.is_main=0
     JOIN agent_messages a ON a.id=(SELECT reply.id FROM agent_messages reply
         WHERE reply.reply_to_message_id=q.id AND reply.from_agent=q.to_agent
           AND reply.to_agent='operator' AND reply.kind='deliverable'
@@ -46,9 +45,9 @@ WITH dm_ids AS (
         OR EXISTS (SELECT 1 FROM paired_dms d WHERE d.bot_id=b.id AND d.id=q.root_chat_conversation_id))
     UNION ALL
     -- Main Home and DM use completed run input/output; agent-started inputs carry a server marker.
-    SELECT b.id, b.account_id, 'run:' || r.id, r.created_at, substr(r.input_text,1,2000), substr(r.output_text,1,2000)
+    SELECT b.id, 'run:' || r.id, r.created_at, substr(r.input_text,1,2000), substr(r.output_text,1,2000)
     FROM bot_experience_queue queue CROSS JOIN runtime_runs r ON r.id=queue.source_id
-    JOIN bots b ON b.id=queue.bot_id AND b.id='main'
+    JOIN bots b ON b.id=queue.bot_id AND b.is_main=1
     JOIN conversations c ON c.id=r.conversation_id AND c.owner_id='local' AND c.kind='user'
     WHERE queue.source_kind='office' AND r.kind='assistant' AND r.state='completed' AND r.source IS NULL
       AND r.parent_run_id IS NULL AND r.input_text NOT LIKE '[Started by agent %'
@@ -57,7 +56,7 @@ WITH dm_ids AS (
         EXISTS (SELECT 1 FROM paired_dms d WHERE d.bot_id=b.id AND d.id=c.id))
     UNION ALL
     -- A peer's public delivery is tied to the exact admitted per-bot request.
-    SELECT b.id, b.account_id, 'inbox:' || q.id, q.created_at, substr(m.text,1,2000), substr(o.text,1,2000)
+    SELECT b.id, 'inbox:' || q.id, q.created_at, substr(m.text,1,2000), substr(o.text,1,2000)
     FROM bot_experience_queue queue CROSS JOIN agent_messages q ON q.id=queue.source_id
     JOIN bots b ON b.id=queue.bot_id AND b.id=q.to_agent
     JOIN channel_message_turns t ON t.agent_message_id=q.id AND t.bot_id=b.id
@@ -88,18 +87,18 @@ WITH dm_ids AS (
                     AND p.platform_user_id=root.sender_user_id AND p.role='blocked'))))
     UNION ALL
     -- Main group messages with an explicit run-linked public notification.
-    SELECT b.id, b.account_id, COALESCE((SELECT 'inbox:' || t.agent_message_id FROM channel_message_turns t
-                          WHERE t.inbound_id=m.id AND t.bot_id='main'), 'run:' || r.id),
+    SELECT b.id, COALESCE((SELECT 'inbox:' || t.agent_message_id FROM channel_message_turns t
+                          WHERE t.inbound_id=m.id AND t.bot_id=b.id), 'run:' || r.id),
            r.created_at, substr(m.text,1,2000), substr(o.text,1,2000)
     FROM bot_experience_queue queue CROSS JOIN runtime_runs r ON r.id=queue.source_id
-    JOIN bots b ON b.id=queue.bot_id AND b.id='main'
+    JOIN bots b ON b.id=queue.bot_id AND b.is_main=1
     JOIN channel_turn_runs tr ON tr.run_id=r.id
     JOIN channel_messages m ON m.id=tr.inbound_id
     JOIN channels c ON c.id=m.channel_id AND c.conversation_id=r.conversation_id
       AND c.platform='telegram' AND c.kind IN ('group','topic','dm') AND c.state='active'
     JOIN user_notifications n ON n.run_id=r.id AND n.final_message_id IS NOT NULL
     JOIN channel_messages o ON o.source_ref='notification:' || n.id AND o.channel_id=c.id
-      AND o.bot_id='main' AND o.direction='out' AND o.state='sent' AND o.error IS NULL
+      AND o.bot_id=b.id AND o.direction='out' AND o.state='sent' AND o.error IS NULL
       AND o.platform_message_id IS NOT NULL
     WHERE queue.source_kind='channel_run' AND r.kind='assistant' AND r.state='completed' AND julianday(r.created_at)>=julianday(b.created_at)
       AND m.direction='in' AND m.state='routed' AND m.error IS NULL
@@ -121,13 +120,13 @@ const ELIGIBILITY: &str = r#"length(trim(question))>0 AND length(trim(answer))>0
 "#;
 
 const PAGE_SUFFIX: &str = r#"
-GROUP BY bot_id,account_id,request_id
+GROUP BY bot_id,request_id
 ), ranked AS (
 SELECT *, row_number() OVER (PARTITION BY bot_id ORDER BY at,request_id) AS oldest,
        count(*) OVER (PARTITION BY bot_id) AS total
 FROM eligible
 )
-SELECT r.bot_id,r.account_id,r.request_id,r.question,r.answer FROM ranked r
+SELECT r.bot_id,r.request_id,r.question,r.answer FROM ranked r
 LEFT JOIN bot_experience_failures f ON f.bot_id=r.bot_id AND f.request_id=r.request_id
 -- Interleave new conversations with backlog across bots. Fresh work precedes retries.
 ORDER BY f.retry_after IS NOT NULL, min(2*oldest-1, 2*(total-oldest+1)), at,r.bot_id,r.request_id LIMIT ?1
@@ -137,7 +136,7 @@ pub(super) async fn pending(pool: &SqlitePool, limit: i64) -> Result<Vec<Exchang
     if limit <= 0 {
         return Ok(Vec::new());
     }
-    let query = format!("{SOURCE_CTE}, eligible AS (SELECT bot_id,account_id,request_id,question,answer, min(at) AS at FROM candidates x WHERE {ELIGIBILITY} {PAGE_SUFFIX}");
+    let query = format!("{SOURCE_CTE}, eligible AS (SELECT bot_id,request_id,question,answer, min(at) AS at FROM candidates x WHERE {ELIGIBILITY} {PAGE_SUFFIX}");
     Ok(sqlx::query_as::<_, Exchange>(&query)
         .bind(limit.min(100))
         .fetch_all(pool)

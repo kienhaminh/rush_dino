@@ -23,7 +23,6 @@ use super::{
     MAX_ROOM_WAKES, ROOM_KIND, ROOM_SENDER,
 };
 use crate::{
-    agent_manager::MAIN_BOT_ID,
     agent_message_store::{AgentMessage, AgentMessageState, AgentMessageStore, SendMessageOptions},
     bot_tasks::{
         BotTaskPriority, BotTaskStatus, BotTaskStore, CreateBotTaskInput, UpdateBotTaskInput,
@@ -106,7 +105,7 @@ impl Rooms {
         Self { messages }
     }
 
-    fn pool(&self) -> &SqlitePool {
+    pub(crate) fn pool(&self) -> &SqlitePool {
         self.messages.pool().as_ref()
     }
 
@@ -151,7 +150,11 @@ impl Rooms {
 
     /// Open rooms `bot` leads or belongs to.
     pub async fn open_rooms_for(&self, bot: &str) -> Result<Vec<Room>> {
-        store::open_rooms_for_bot(self.pool(), &normalize_agent_name(bot)).await
+        store::open_rooms_for_bot(
+            self.pool(),
+            &rushdino_common::bot_identity::resolve(self.pool(), bot).await?,
+        )
+        .await
     }
 
     /// The room Main is working on in chat `conversation_id` right now, if any.
@@ -174,7 +177,7 @@ impl Rooms {
     /// without discussion, the lead's plan is applied at once.
     pub async fn open(&self, req: OpenRoom) -> Result<RoomView> {
         let _guard = ROOM_GUARD.lock().await;
-        let lead = normalize_agent_name(&req.lead);
+        let lead = rushdino_common::bot_identity::resolve(self.pool(), &req.lead).await?;
         let title = required(&req.title, "title")?;
         let brief = required(&req.brief, "brief")?;
         if brief.chars().count() > MAX_POST_CHARS {
@@ -182,19 +185,30 @@ impl Rooms {
                 "brief must be at most {MAX_POST_CHARS} characters"
             )));
         }
-        if lead != MAIN_BOT_ID {
+        if lead
+            != rushdino_common::bot_identity::main_id(self.pool())
+                .await?
+                .as_str()
+        {
             self.require_inbox_bot(&lead).await?;
         }
         let mut members: Vec<String> = Vec::new();
         for raw in &req.members {
-            let bot = normalize_agent_name(raw);
-            if bot.is_empty() || members.contains(&bot) {
+            if raw.trim().is_empty() {
+                continue;
+            }
+            let bot = rushdino_common::bot_identity::resolve(self.pool(), raw).await?;
+            if members.contains(&bot) {
                 continue;
             }
             if bot == lead {
                 return Err(invalid(format!("{bot} leads the room; invite other bots")));
             }
-            if bot == MAIN_BOT_ID {
+            if bot
+                == rushdino_common::bot_identity::main_id(self.pool())
+                    .await?
+                    .as_str()
+            {
                 return Err(invalid(
                     "main cannot join a room as a member; invite teammates".to_owned(),
                 ));
@@ -233,9 +247,10 @@ impl Rooms {
             id: Uuid::new_v4().to_string(),
             title: clip(title, MAX_TITLE_CHARS),
             lead: lead.clone(),
-            requester: required(&req.requester, "requester")
-                .map(str::to_owned)
-                .unwrap_or_else(|_| OPERATOR_ID.to_owned()),
+            requester: match req.requester.trim() {
+                "" | OPERATOR_ID => OPERATOR_ID.to_owned(),
+                requester => rushdino_common::bot_identity::resolve(self.pool(), requester).await?,
+            },
             requester_message_id: req.requester_message_id.clone(),
             brief: brief.to_owned(),
             done_criteria: req.done_criteria.trim().to_owned(),
@@ -303,7 +318,10 @@ impl Rooms {
     pub async fn decide(&self, room_id: &str, actor: &str, plan: Plan) -> Result<RoomView> {
         let _guard = ROOM_GUARD.lock().await;
         let room = self.require_room(room_id).await?;
-        require_lead(&room, actor)?;
+        require_lead(
+            &room,
+            &rushdino_common::bot_identity::resolve(self.pool(), actor).await?,
+        )?;
         match room.phase {
             Phase::Analyze | Phase::Debate | Phase::Decide | Phase::Work => {}
             Phase::Deliver | Phase::Closed => {
@@ -357,7 +375,10 @@ impl Rooms {
     ) -> Result<RoomView> {
         let _guard = ROOM_GUARD.lock().await;
         let room = self.require_room(room_id).await?;
-        require_lead(&room, actor)?;
+        require_lead(
+            &room,
+            &rushdino_common::bot_identity::resolve(self.pool(), actor).await?,
+        )?;
         if room.phase != Phase::Decide {
             return Err(AppError::Conflict(format!(
                 "room {} is {}; another critique round can only start while you decide",
@@ -396,7 +417,7 @@ impl Rooms {
         notes: &str,
     ) -> Result<RoomView> {
         let _guard = ROOM_GUARD.lock().await;
-        let actor = normalize_agent_name(actor);
+        let actor = rushdino_common::bot_identity::resolve(self.pool(), actor).await?;
         let Some(task) = store::room_task(self.messages.pool(), task_id).await? else {
             return Err(AppError::NotFound(format!("no room task {task_id}")));
         };
@@ -446,7 +467,7 @@ impl Rooms {
         body: &str,
     ) -> Result<Post> {
         let _guard = ROOM_GUARD.lock().await;
-        let actor = normalize_agent_name(actor);
+        let actor = rushdino_common::bot_identity::resolve(self.pool(), actor).await?;
         let room = self.require_room(room_id).await?;
         if room.phase == Phase::Closed {
             return Err(AppError::Conflict(format!("room {} is closed", room.id)));
@@ -460,7 +481,12 @@ impl Rooms {
             .await?
             .iter()
             .any(|m| m.bot_id == actor);
-        if !is_member && actor != MAIN_BOT_ID {
+        if !is_member
+            && actor
+                != rushdino_common::bot_identity::main_id(self.pool())
+                    .await?
+                    .as_str()
+        {
             return Err(forbidden(
                 "not_room_member",
                 format!("{actor} is not in room {}", room.id),
@@ -485,7 +511,10 @@ impl Rooms {
     pub async fn drop_task(&self, room_id: &str, actor: &str, task_id: &str) -> Result<RoomView> {
         let _guard = ROOM_GUARD.lock().await;
         let room = self.require_room(room_id).await?;
-        require_lead(&room, actor)?;
+        require_lead(
+            &room,
+            &rushdino_common::bot_identity::resolve(self.pool(), actor).await?,
+        )?;
         let in_room =
             store::room_of_task(self.pool(), task_id).await?.as_deref() == Some(room.id.as_str());
         let task = store::room_task(self.messages.pool(), task_id).await?;
@@ -509,7 +538,10 @@ impl Rooms {
     pub async fn finish(&self, room_id: &str, actor: &str, reason: &str) -> Result<RoomView> {
         let _guard = ROOM_GUARD.lock().await;
         let room = self.require_room(room_id).await?;
-        require_lead(&room, actor)?;
+        require_lead(
+            &room,
+            &rushdino_common::bot_identity::resolve(self.pool(), actor).await?,
+        )?;
         if matches!(room.phase, Phase::Deliver | Phase::Closed) {
             return Err(AppError::Conflict(format!(
                 "room {} is already {}",
@@ -536,9 +568,14 @@ impl Rooms {
     /// The lead (or Main) closes the room without an answer.
     pub async fn close(&self, room_id: &str, actor: &str, reason: &str) -> Result<RoomView> {
         let _guard = ROOM_GUARD.lock().await;
-        let actor = normalize_agent_name(actor);
+        let actor = rushdino_common::bot_identity::resolve(self.pool(), actor).await?;
         let room = self.require_room(room_id).await?;
-        if actor != room.lead && actor != MAIN_BOT_ID {
+        if actor != room.lead
+            && actor
+                != rushdino_common::bot_identity::main_id(self.pool())
+                    .await?
+                    .as_str()
+        {
             return Err(forbidden(
                 "not_room_lead",
                 format!(
@@ -1243,17 +1280,25 @@ impl Rooms {
                     "task title \"{key}\" is over 200 characters"
                 )));
             }
-            let assignee = normalize_agent_name(&task.assignee);
-            if assignee.is_empty() {
+            if task.assignee.trim().is_empty() {
                 return Err(invalid(format!("task {key} needs an assignee")));
             }
-            if assignee == MAIN_BOT_ID {
+            let assignee =
+                rushdino_common::bot_identity::resolve(self.pool(), &task.assignee).await?;
+            if assignee
+                == rushdino_common::bot_identity::main_id(self.pool())
+                    .await?
+                    .as_str()
+            {
                 return Err(invalid(format!(
                     "task {key}: room tasks go to teammates, not main"
                 )));
             }
             self.require_inbox_bot(&assignee).await?;
-            let allowed = room.lead == MAIN_BOT_ID
+            let allowed = room.lead
+                == rushdino_common::bot_identity::main_id(self.pool())
+                    .await?
+                    .as_str()
                 || assignee == room.lead
                 || members.contains(&assignee)
                 || org.manages(&room.lead, &assignee);
@@ -1312,9 +1357,10 @@ impl Rooms {
 
         // Reviewers: the one named, or the member with the fewest reviews who is not the
         // assignee, or the lead when it is a teammate. `none` skips the review.
+        let main_id = rushdino_common::bot_identity::main_id(self.pool()).await?;
         let mut candidates: Vec<String> = members
             .iter()
-            .filter(|m| m.as_str() != room.lead && m.as_str() != MAIN_BOT_ID)
+            .filter(|m| m.as_str() != room.lead && m.as_str() != main_id)
             .cloned()
             .collect();
         for task in &out {
@@ -1327,14 +1373,18 @@ impl Rooms {
             let reviewer = match task.reviewer.as_deref().map(str::trim) {
                 Some(raw) if raw.eq_ignore_ascii_case("none") => None,
                 Some(raw) if !raw.is_empty() => {
-                    let reviewer = normalize_agent_name(raw);
+                    let reviewer = rushdino_common::bot_identity::resolve(self.pool(), raw).await?;
                     if reviewer == assignee {
                         return Err(invalid(format!(
                             "task {}: the assignee cannot review its own work",
                             out[i].key
                         )));
                     }
-                    if reviewer == MAIN_BOT_ID {
+                    if reviewer
+                        == rushdino_common::bot_identity::main_id(self.pool())
+                            .await?
+                            .as_str()
+                    {
                         return Err(invalid(format!(
                             "task {}: pick a teammate as reviewer, not main",
                             out[i].key
@@ -1349,8 +1399,7 @@ impl Rooms {
                     .min_by_key(|c| review_load.get(*c).copied().unwrap_or(0))
                     .cloned()
                     .or_else(|| {
-                        (room.lead != MAIN_BOT_ID && room.lead != assignee)
-                            .then(|| room.lead.clone())
+                        (room.lead != main_id && room.lead != assignee).then(|| room.lead.clone())
                     }),
             };
             if let Some(reviewer) = &reviewer {
@@ -1566,11 +1615,18 @@ impl Rooms {
     /// Sends the room's answer to whoever asked, unless Main leads: Main's answer turn is in
     /// the operator's chat already.
     async fn report_to_requester(&self, room: &Room, text: &str) -> Result<()> {
-        if room.lead == MAIN_BOT_ID {
+        if room.lead
+            == rushdino_common::bot_identity::main_id(self.pool())
+                .await?
+                .as_str()
+        {
             return Ok(());
         }
         let requester = room.requester.as_str();
-        let wakes_requester = requester == MAIN_BOT_ID
+        let wakes_requester = requester
+            == rushdino_common::bot_identity::main_id(self.pool())
+                .await?
+                .as_str()
             || (requester != OPERATOR_ID
                 && store::bot_inbox(self.pool(), requester).await? == Some(true));
         let to = if wakes_requester || requester == OPERATOR_ID {

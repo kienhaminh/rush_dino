@@ -1018,6 +1018,99 @@ async fn desktop_computer_request_round_trips_through_the_chat_feed() {
 }
 
 #[tokio::test]
+async fn peer_desktop_computer_request_round_trips_in_its_own_chat() {
+    let home = tempfile::tempdir().unwrap();
+    let h = ToolHarness::start(home.path(), |_| {}).await;
+    let (status, bot) = h
+        .api
+        .call(
+            Method::POST,
+            "/api/agents",
+            Some(json!({
+                "name":"desktop-probe", "description":"probe", "systemPrompt":"Help.",
+                "inboxEnabled":true, "create":true, "greet":false
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{bot}");
+    let message =
+        json!({"tool":"bash","args":{"target":"client","command":"capabilities"}}).to_string();
+    let (status, assigned) = h
+        .api
+        .call(
+            Method::POST,
+            "/api/agents/desktop-probe/assign",
+            Some(json!({"message":message})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{assigned}");
+    let bot_id = bot["id"].as_str().unwrap();
+    let conversation = format!("desktop-peer:{bot_id}");
+    let peer_route = format!("/api/conversations/{conversation}/updates");
+    let peer = crate::support::eventually(
+        || h.api.get(&peer_route),
+        |s| s["state"]["pendingInputRequests"][0]["computer"].is_object(),
+    )
+    .await;
+    let request = &peer["state"]["pendingInputRequests"][0];
+    assert_eq!(request["agentId"], bot_id);
+    assert_eq!(request["conversationId"], conversation);
+    assert_eq!(request["computer"], json!({"kind":"capabilities"}));
+    assert_eq!(
+        snapshot(&h).await["state"]["pendingInputRequests"],
+        json!([])
+    );
+    let route = format!(
+        "/api/input-requests/{}",
+        request["requestId"].as_str().unwrap()
+    );
+    let claim = json!({"claim":uuid::Uuid::new_v4()});
+    assert_eq!(
+        h.api
+            .call(Method::POST, &format!("{route}/claim"), Some(claim))
+            .await
+            .0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        h.api
+            .call(
+                Method::POST,
+                &route,
+                Some(json!({"status":"submitted","values":{"output":"peer approved"}}))
+            )
+            .await
+            .0,
+        StatusCode::OK
+    );
+    let requests = crate::support::eventually(
+        || async { h.requests.lock().unwrap().clone() },
+        |requests| {
+            requests.iter().any(|r| {
+                r["messages"].as_array().is_some_and(|messages| {
+                    messages.iter().any(|m| {
+                        m["role"] == "tool"
+                            && m["content"]
+                                .as_str()
+                                .is_some_and(|s| s.contains("peer approved"))
+                    })
+                })
+            })
+        },
+    )
+    .await;
+    assert!(requests
+        .iter()
+        .any(|r| r["messages"]
+            .as_array()
+            .is_some_and(|messages| messages.iter().any(|m| m["role"] == "tool"
+                && m["content"]
+                    .as_str()
+                    .is_some_and(|s| s.contains("peer approved"))))));
+    h.stop().await;
+}
+
+#[tokio::test]
 async fn space_chat_requests_local_codex_for_its_own_space_only() {
     let home = tempfile::tempdir().unwrap();
     let h = ToolHarness::start(home.path(), |_| {}).await;

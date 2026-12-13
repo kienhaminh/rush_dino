@@ -150,7 +150,9 @@ pub fn bot_template(
     system_prompt: &str,
 ) -> rushdino_agent::AgentTemplate {
     rushdino_agent::AgentTemplate {
-        name: name.to_owned(),
+        id: name.to_owned(),
+        slug: name.to_owned(),
+        is_main: false,
         display_name: None,
         description: description.to_owned(),
         system_prompt: system_prompt.to_owned(),

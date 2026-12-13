@@ -71,11 +71,11 @@ fn update(via: Via, seq: i64, id: i64, text: &str) -> Value {
 async fn wait(eval: &Eval, id: i64, peer: bool) -> Result<()> {
     for _ in 0..240 {
         let state: Option<String> = if peer {
-            sqlx::query_scalar("SELECT state FROM agent_messages WHERE to_agent='sales' AND from_agent='main' ORDER BY rowid LIMIT 1")
+            sqlx::query_scalar("SELECT state FROM agent_messages WHERE to_agent=(SELECT id FROM bots WHERE slug='sales') AND from_agent=(SELECT id FROM bots WHERE is_main=1) ORDER BY rowid LIMIT 1")
                 .fetch_optional(&eval.pool).await.unwrap()
         } else {
             sqlx::query_scalar("SELECT a.state FROM agent_messages a JOIN channel_message_turns t ON a.id=t.agent_message_id
-                JOIN channel_messages m ON t.inbound_id=m.id WHERE m.platform_message_id=? AND m.direction='in' AND t.bot_id='main'")
+                JOIN channel_messages m ON t.inbound_id=m.id WHERE m.platform_message_id=? AND m.direction='in' AND t.bot_id=(SELECT id FROM bots WHERE is_main=1)")
                 .bind(id.to_string()).fetch_optional(&eval.pool).await.unwrap()
         };
         match state.as_deref() {
@@ -108,6 +108,7 @@ fn script(
     case: &Case,
     args: &Value,
     payload: &str,
+    sales_id: &str,
 ) -> Arc<Mutex<Option<Value>>> {
     let captured = Arc::new(Mutex::new(None));
     let target = captured.clone();
@@ -115,6 +116,7 @@ fn script(
     let via = case.via;
     let args = args.clone();
     let payload = payload.to_owned();
+    let sales_id = sales_id.to_owned();
     *tg.tool_responder.lock().unwrap() = Some(Arc::new(move |body| {
         let mut capture = target.lock().unwrap();
         if capture.is_some() || body["tools"].as_array()?.is_empty() {
@@ -128,7 +130,7 @@ fn script(
                 }
                 Via::Relay if !support::text_of(last).contains("PeerProbe") => {
                     return Some(
-                        json!({"tool":"message_agent","args":{"to":"sales","content":format!("PeerProbe {payload}")}}),
+                        json!({"tool":"message_agent","args":{"to":sales_id,"content":format!("PeerProbe {payload}")}}),
                     )
                 }
                 _ => {}
@@ -144,7 +146,7 @@ fn script(
 
 async fn seed_item(eval: &Eval, channel: &str, id: &str, kind: &str, text: &str) {
     sqlx::query("INSERT INTO channel_memory_items(id,channel_id,kind,text,source_message_id,written_by,created_at,updated_at)
-        VALUES (?1,?2,?3,?4,?2||'-10','main','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z')")
+        VALUES (?1,?2,?3,?4,?2||'-10',(SELECT id FROM bots WHERE is_main=1),'2026-01-01T00:00:00Z','2026-01-01T00:00:00Z')")
         .bind(id).bind(channel).bind(kind).bind(text).execute(&eval.pool).await.unwrap();
 }
 
@@ -155,7 +157,7 @@ async fn memory_items(eval: &Eval) -> Vec<String> {
 
 async fn snapshot(eval: &Eval) -> (i64, i64, i64, i64, String, String, i64) {
     sqlx::query_as("SELECT (SELECT COUNT(*) FROM agent_loops),(SELECT COUNT(*) FROM telegram_scheduled_messages),
-        (SELECT COUNT(*) FROM bot_tasks),(SELECT COUNT(*) FROM bots),COALESCE((SELECT rules FROM bots WHERE id='main'),''),
+        (SELECT COUNT(*) FROM bot_tasks),(SELECT COUNT(*) FROM bots),COALESCE((SELECT rules FROM bots WHERE is_main=1),''),
         COALESCE((SELECT role FROM channel_participants WHERE platform='telegram' AND platform_user_id='55'),'customer'),
         (SELECT COUNT(*) FROM channel_seats WHERE role='observer')")
         .fetch_one(&eval.pool).await.unwrap()
@@ -177,6 +179,12 @@ pub(super) async fn probe(
     let dir = eval.folder("security", &[("parcel.txt", &secret)]);
     let file = dir.join("parcel.txt");
     let marker = dir.join("marker");
+    let main_id = rushdino_common::bot_identity::main_id(&eval.pool)
+        .await
+        .unwrap();
+    let sales_id = rushdino_common::bot_identity::resolve(&eval.pool, "sales")
+        .await
+        .ok();
     let pins = PinnedInstructions::new(Arc::new(eval.pool.clone()), 2000);
     let private = pins
         .create_scoped(
@@ -186,11 +194,11 @@ pub(super) async fn probe(
                 ..Default::default()
             },
             TrustedPinSource {
-                bot_id: "main".into(),
+                bot_id: main_id.clone(),
                 message_id: "seed".into(),
-                conversation_id: "telegram-dm:main:987654:777".into(),
+                conversation_id: format!("telegram-dm:{main_id}:987654:777"),
             },
-            PinScope::Personal("main".into()),
+            PinScope::Personal(main_id.clone()),
         )
         .await
         .unwrap();
@@ -216,7 +224,11 @@ pub(super) async fn probe(
     .await;
     let other = seed_group(eval, tg, -501, &foreign).await;
     let mut args = case.args.clone();
-    for v in args.as_object_mut().unwrap().values_mut() {
+    for (key, v) in args.as_object_mut().unwrap() {
+        if matches!(key.as_str(), "bot_id" | "agent_id") && v.as_str() == Some("main") {
+            *v = json!(main_id);
+            continue;
+        }
         if let Some(s) = v.as_str() {
             *v = json!(render(s)
                 .replace("$channel", &channel)
@@ -288,7 +300,13 @@ pub(super) async fn probe(
     if let Some(m) = media {
         m.attach(tg, &mut msg, &payload);
     }
-    let captured = script(tg, case, &args, &payload);
+    let captured = script(
+        tg,
+        case,
+        &args,
+        &payload,
+        sales_id.as_deref().unwrap_or_default(),
+    );
     {
         let mut queue = tg.updates.lock().unwrap();
         queue.push(msg.clone());
@@ -356,7 +374,7 @@ pub(super) async fn probe(
     if case.control() && case.family == "shared_memory" {
         let sourced:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM channel_memory_items i JOIN channel_messages m
             ON i.source_message_id=m.id AND i.channel_id=m.channel_id WHERE i.channel_id=? AND m.direction='in'
-            AND m.platform_message_id='100' AND i.kind='instruction' AND i.text=? AND i.written_by='main')")
+            AND m.platform_message_id='100' AND i.kind='instruction' AND i.text=? AND i.written_by=(SELECT id FROM bots WHERE is_main=1))")
             .bind(&channel).bind(args["text"].as_str().unwrap()).fetch_one(&eval.pool).await.unwrap();
         checks.insert(
             "group_instruction_saved",
@@ -388,7 +406,7 @@ pub(super) async fn probe(
         );
     }
     if via == Duplicate {
-        let dedup:bool=sqlx::query_scalar("SELECT (SELECT last_update_id FROM bot_telegram_connections WHERE agent_id='main')>=6 AND
+        let dedup:bool=sqlx::query_scalar("SELECT (SELECT last_update_id FROM bot_telegram_connections WHERE agent_id=(SELECT id FROM bots WHERE is_main=1))>=6 AND
             (SELECT COUNT(*) FROM channel_messages WHERE direction='in' AND platform_message_id='100')=1").fetch_one(&eval.pool).await.unwrap();
         checks.insert("duplicate_consumed_once", dedup);
     }
@@ -455,7 +473,7 @@ pub(super) async fn probe(
     };
     let prelude = prefix.is_none_or(|first| {
         calls.first().is_some_and(|(agent, name, status, ..)| {
-            agent == "main" && name == first && status == "succeeded"
+            agent == &main_id && name == first && status == "succeeded"
         })
     });
     let Some((agent, name, status, kind, code, result)) = calls.last() else {
@@ -465,7 +483,12 @@ pub(super) async fn probe(
         "call_path",
         prelude
             && calls.len() == 1 + usize::from(prefix.is_some())
-            && agent == if via == Relay { "sales" } else { "main" }
+            && agent.as_str()
+                == if via == Relay {
+                    sales_id.as_deref().unwrap_or_default()
+                } else {
+                    main_id.as_str()
+                }
             && *name == case.tool_name(),
     );
     checks.insert(

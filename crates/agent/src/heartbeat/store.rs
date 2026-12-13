@@ -53,46 +53,48 @@ pub(crate) struct HeartbeatStore {
 const FIELDS: &str =
     "id,request_key,chat_id,task_id,request,mode,condition,wake_at,status,blocker,generation";
 
+// Keep admission, enqueuing and completion on the same destination policy.
+const ELIGIBLE_CHAT: &str = "
+    c.owner_id='local' AND c.kind='user' AND c.parent_id IS NULL AND c.archived_at IS NULL
+    AND (c.source IN ('desktop','session') OR (c.source='desktop_peer' AND EXISTS (
+        SELECT 1 FROM bots b WHERE c.id='desktop-peer:' || b.id AND b.is_main=0 AND b.inbox_enabled=1)))";
+
+const PEER_REQUEST: &str = "
+    SELECT content FROM agent_messages
+    WHERE id=? AND from_agent='operator' AND to_agent=? AND kind='request'
+      AND reply_to_message_id IS NULL AND root_chat_conversation_id IS NULL
+      AND root_run_id IS NULL AND loop_id IS NULL AND hop_count=0
+      AND COALESCE(outside_sources_json,'[]')='[]'";
+
 async fn valid_chat(conn: &mut SqliteConnection, chat: &str) -> Result<bool> {
-    Ok(sqlx::query_scalar(
-        r#"
-            SELECT EXISTS(SELECT 1
-            FROM conversations
-            WHERE id=?
-            AND owner_id='local'
-            AND kind='user'
-            AND parent_id IS NULL
-            AND archived_at IS NULL
-            AND source IN ('desktop','session'))
-            "#,
-    )
+    Ok(sqlx::query_scalar(&format!(
+        "SELECT EXISTS(SELECT 1 FROM conversations c WHERE c.id=? AND {ELIGIBLE_CHAT})"
+    ))
     .bind(chat)
     .fetch_one(conn)
     .await?)
 }
+
 /// Recheck the exact generation under the same write lock used to consume its result.
 async fn block_lost_access(conn: &mut SqliteConnection, message: &str) -> Result<()> {
-    sqlx::query(
+    sqlx::query(&format!(
         "UPDATE heartbeat_goals AS g
          SET status='waiting_input', blocker=CASE WHEN NOT EXISTS (
-                 SELECT 1 FROM conversations c WHERE c.id=g.chat_id AND c.owner_id='local'
-                   AND c.kind='user' AND c.parent_id IS NULL AND c.archived_at IS NULL
-                   AND c.source IN ('desktop','session')) THEN 'chat_unavailable'
+                 SELECT 1 FROM conversations c WHERE c.id=g.chat_id AND {ELIGIBLE_CHAT}) THEN 'chat_unavailable'
                  ELSE 'board_task_unavailable' END, updated_at=?
          WHERE g.status='active' AND EXISTS (
              SELECT 1 FROM heartbeat_checks h WHERE h.goal_id=g.id AND h.generation=g.generation
                AND h.message_id=? AND h.state='queued')
            AND (NOT EXISTS (SELECT 1 FROM bot_tasks t WHERE t.id=g.task_id)
-             OR NOT EXISTS (SELECT 1 FROM conversations c WHERE c.id=g.chat_id
-                  AND c.owner_id='local' AND c.kind='user' AND c.parent_id IS NULL
-                  AND c.archived_at IS NULL AND c.source IN ('desktop','session')))",
-    )
+             OR NOT EXISTS (SELECT 1 FROM conversations c WHERE c.id=g.chat_id AND {ELIGIBLE_CHAT}))",
+    ))
     .bind(Utc::now().to_rfc3339())
     .bind(message)
     .execute(conn)
     .await?;
     Ok(())
 }
+
 impl HeartbeatStore {
     pub(crate) fn new(pool: SqlitePool) -> Self {
         Self { pool }
@@ -208,6 +210,33 @@ impl HeartbeatStore {
         Ok(())
     }
 
+    pub(crate) async fn require_peer_source(
+        &self,
+        peer: &str,
+        operator: &crate::runtime_context::OperatorMessage,
+    ) -> Result<()> {
+        let mut conn = self.pool.acquire().await?;
+        let chat = crate::operator_chat::home_id(peer);
+        let is_peer: bool = sqlx::query_scalar(&format!(
+            "SELECT EXISTS(SELECT 1 FROM conversations c WHERE c.id=? AND c.source='desktop_peer' AND {ELIGIBLE_CHAT})"
+        ))
+        .bind(&chat)
+        .fetch_one(&mut *conn)
+        .await?;
+        if operator.conversation_id != chat || !is_peer {
+            return Err(AppError::Validation("chat unavailable".into()));
+        }
+        let source: Option<String> = sqlx::query_scalar(PEER_REQUEST)
+            .bind(&operator.id)
+            .bind(peer)
+            .fetch_optional(&mut *conn)
+            .await?;
+        if source.as_ref() != Some(&operator.text) {
+            return Err(AppError::Validation("operator request unavailable".into()));
+        }
+        Ok(())
+    }
+
     pub(crate) async fn recent_checks(&self, chat: &str) -> Result<Vec<CheckReceipt>> {
         let mut conn = self.pool.acquire().await?;
         if !valid_chat(&mut conn, chat).await? {
@@ -317,25 +346,16 @@ impl HeartbeatStore {
         if !enabled {
             return Ok(0);
         }
-        sqlx::query(r#"
+        sqlx::query(&format!(r#"
             UPDATE heartbeat_goals
             SET status='waiting_input', blocker=CASE WHEN NOT EXISTS (SELECT 1
             FROM bot_tasks t
             WHERE t.id=heartbeat_goals.task_id) THEN 'board_task_unavailable' ELSE 'chat_unavailable' END, updated_at=?
             WHERE status='active'
             AND julianday(wake_at)<=julianday(?)
-            AND (NOT EXISTS (SELECT 1
-            FROM bot_tasks t
-            WHERE t.id=heartbeat_goals.task_id)
-            OR NOT EXISTS (SELECT 1
-            FROM conversations c
-            WHERE c.id=heartbeat_goals.chat_id
-            AND c.owner_id='local'
-            AND c.kind='user'
-            AND c.parent_id IS NULL
-            AND c.archived_at IS NULL
-            AND c.source IN ('desktop','session')))
-            "#)
+            AND (NOT EXISTS (SELECT 1 FROM bot_tasks t WHERE t.id=heartbeat_goals.task_id)
+              OR NOT EXISTS (SELECT 1 FROM conversations c WHERE c.id=heartbeat_goals.chat_id AND {ELIGIBLE_CHAT}))
+            "#))
             .bind(now.to_rfc3339())
             .bind(now.to_rfc3339())
             .execute(&mut *tx).await?;
@@ -345,14 +365,7 @@ impl HeartbeatStore {
             FROM heartbeat_goals g
             WHERE g.status='active'
             AND julianday(g.wake_at)<=julianday(?)
-            AND EXISTS(SELECT 1
-            FROM conversations c
-            WHERE c.id=g.chat_id
-            AND c.owner_id='local'
-            AND c.kind='user'
-            AND c.parent_id IS NULL
-            AND c.archived_at IS NULL
-            AND c.source IN ('desktop','session'))
+            AND EXISTS(SELECT 1 FROM conversations c WHERE c.id=g.chat_id AND {ELIGIBLE_CHAT})
             AND EXISTS(SELECT 1
             FROM bot_tasks t
             WHERE t.id=g.task_id)
@@ -371,6 +384,9 @@ impl HeartbeatStore {
         .bind(limit.min(100) as i64)
         .fetch_all(&mut *tx)
         .await?;
+        let main_id: String = sqlx::query_scalar("SELECT id FROM bots WHERE is_main=1")
+            .fetch_one(&mut *tx)
+            .await?;
         for goal in &goals {
             let id = Uuid::new_v4().to_string();
             insert_structured(
@@ -378,7 +394,7 @@ impl HeartbeatStore {
                 SendMessageOptions {
                     id: Some(id.clone()),
                     from: super::SENDER.into(),
-                    to: "main".into(),
+                    to: main_id.clone(),
                     content: goal.id.clone(),
                     kind: Some(super::KIND.into()),
                     root_chat_conversation_id: Some(goal.chat_id.clone()),
@@ -556,6 +572,43 @@ impl HeartbeatStore {
         if !valid_chat(&mut tx, &goal.chat_id).await? {
             return Ok(false);
         }
+        let peer_source = if let Some(peer) = goal.chat_id.strip_prefix("desktop-peer:") {
+            let source = goal
+                .request_key
+                .strip_prefix("peer-v1:")
+                .and_then(|key| serde_json::from_str::<(String, String)>(key).ok());
+            let source = if let Some((source, digest)) = source {
+                let content: Option<String> = sqlx::query_scalar(PEER_REQUEST)
+                    .bind(&source)
+                    .bind(peer)
+                    .fetch_optional(&mut *tx)
+                    .await?;
+                content
+                    .filter(|content| {
+                        content.trim() == goal.request
+                            && digest
+                                == rushdino_common::digest::sha256_null_delimited(&[
+                                    &source,
+                                    &goal.task_id,
+                                    &goal.mode,
+                                    &goal.condition,
+                                    &goal.request,
+                                ])
+                    })
+                    .map(|_| source)
+            } else {
+                None
+            };
+            if source.is_none() {
+                sqlx::query("UPDATE heartbeat_goals SET status='waiting_input',blocker='operator_request_unavailable',updated_at=? WHERE id=?")
+                    .bind(Utc::now().to_rfc3339()).bind(&goal.id).execute(&mut *tx).await?;
+                tx.commit().await?;
+                return Ok(false);
+            }
+            source
+        } else {
+            None
+        };
         let stamp = Utc::now().to_rfc3339();
         sqlx::query("UPDATE heartbeat_checks SET state='completed',evidence=?,observed_at=?,updated_at=?,error=NULL WHERE message_id=?")
             .bind(evidence)
@@ -590,15 +643,32 @@ impl HeartbeatStore {
         let mut notified = false;
         if let Some(body) = text.filter(|s| !s.trim().is_empty() && !previously_notified) {
             let msg_id = format!("heartbeat:{}:{}", goal.id, goal.generation);
-            let message = rushdino_common::models::Message::new(
-                msg_id.clone(),
-                rushdino_common::models::Role::Assistant,
-                body,
-            );
-            conversations
-                .insert_message(&mut tx, &goal.chat_id, &message, false)
+            if let Some(peer) = goal.chat_id.strip_prefix("desktop-peer:") {
+                let source = peer_source.expect("peer source validated before completion");
+                insert_structured(
+                    &mut tx,
+                    SendMessageOptions {
+                        id: Some(msg_id.clone()),
+                        from: peer.to_owned(),
+                        to: "operator".into(),
+                        content: body.to_owned(),
+                        kind: Some("deliverable".into()),
+                        reply_to_message_id: Some(source),
+                        ..Default::default()
+                    },
+                )
                 .await?;
-            rushdino_common::user_notifications::record_outcome(&mut tx, &msg_id).await?;
+            } else {
+                let message = rushdino_common::models::Message::new(
+                    msg_id.clone(),
+                    rushdino_common::models::Role::Assistant,
+                    body,
+                );
+                conversations
+                    .insert_message(&mut tx, &goal.chat_id, &message, false)
+                    .await?;
+                rushdino_common::user_notifications::record_outcome(&mut tx, &msg_id).await?;
+            }
             sqlx::query("UPDATE conversations SET updated_at=? WHERE id=?")
                 .bind(&stamp)
                 .bind(&goal.chat_id)

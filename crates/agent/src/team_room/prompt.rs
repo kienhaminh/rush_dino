@@ -11,7 +11,6 @@ use super::{
     MAX_DEBATE_ROUNDS,
 };
 use crate::{
-    agent_manager::MAIN_BOT_ID,
     bot_tasks::{BotTaskStatus, BotTaskStore},
     team_board::task_brief,
     team_ops::OPERATOR_ID,
@@ -30,6 +29,7 @@ pub(super) async fn turn_input(pool: &Arc<SqlitePool>, message_id: &str) -> Resu
     let Some(room) = store::get_room(pool, &wake.room_id).await? else {
         return Ok(None);
     };
+    let main_id = rushdino_common::bot_identity::main_id(pool).await?;
     let members = store::members(pool, &room.id).await?;
     let posts = store::posts(pool, &room.id).await?;
     let tasks = store::room_tasks(pool, &room.id).await?;
@@ -126,7 +126,7 @@ pub(super) async fn turn_input(pool: &Arc<SqlitePool>, message_id: &str) -> Resu
                      to the final answer.\n",
                 );
             }
-            if room.lead == MAIN_BOT_ID {
+            if room.lead == main_id {
                 out.push_str(
                     "\nThis turn runs in the operator's chat: end it with one short line telling the \
                      operator what the team will do next.\n",
@@ -292,7 +292,7 @@ pub(super) async fn turn_input(pool: &Arc<SqlitePool>, message_id: &str) -> Resu
             new_since(&mut out, &posts, seen, me);
             let who = match room.requester.as_str() {
                 OPERATOR_ID => "the operator".to_owned(),
-                MAIN_BOT_ID => "main, which passes it on to the operator".to_owned(),
+                bot if bot == main_id => "main, which passes it on to the operator".to_owned(),
                 bot => bot.to_owned(),
             };
             let _ = write!(
@@ -301,7 +301,7 @@ pub(super) async fn turn_input(pool: &Arc<SqlitePool>, message_id: &str) -> Resu
                  Check the brief and done criteria. Deliver the requested result to {who} in the requested format. \
                  Include relevant evidence and unresolved limits. Your answer closes the room. Do not message members.\n"
             );
-            if room.lead == MAIN_BOT_ID {
+            if room.lead == main_id {
                 out.push_str("This answer is shown to the operator in this chat.\n");
             }
         }

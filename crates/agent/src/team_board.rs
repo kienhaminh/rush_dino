@@ -6,7 +6,6 @@ use sqlx::SqlitePool;
 use rushdino_common::Result;
 
 use crate::{
-    agent_manager::MAIN_BOT_ID,
     agent_message_store::{AgentMessage, AgentMessageState, AgentMessageStore, SendMessageOptions},
     bot_tasks::{BotTask, BotTaskStatus, BotTaskStore, TurnTaskOutcome},
     team_hierarchy::{HierarchyStore, Org, MAX_AUTOPULL_STREAK},
@@ -117,7 +116,7 @@ pub async fn board_context(
         return Ok(None);
     }
     let org = HierarchyStore::new(pool).org().await?;
-    let manager = org.manager_of(agent).unwrap_or(MAIN_BOT_ID);
+    let manager = org.manager_of(agent).unwrap_or(org.main_id());
     let mut out = format!("You report to {manager}.");
     for note in tasks.take_unseen_notes(agent, &current.id).await? {
         let _ = write!(out, "\n- {}: {}", note.author, note.body);
@@ -307,7 +306,7 @@ pub async fn settle_and_pull(
         return Ok(AfterTurn::Settled(outcome));
     }
     let org = hierarchy.org().await?;
-    let from = org.manager_of(agent).unwrap_or(MAIN_BOT_ID).to_owned();
+    let from = org.manager_of(agent).unwrap_or(org.main_id()).to_owned();
     let sent = messages
         .send_structured(SendMessageOptions {
             from,

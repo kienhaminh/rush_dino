@@ -19,8 +19,11 @@ async fn personal_lessons_are_retained_without_leaking_into_home_or_group() {
     let home = tempfile::tempdir().unwrap();
     let (api, state, tg, _server, _llm, _telegram) = start_env(home.path()).await;
     let pool = state.pool();
+    let main_id = rushdino_common::bot_identity::main_id(pool.as_ref())
+        .await
+        .unwrap();
     rushdino_agent::agent_task_memory::AgentTaskMemory::new(pool.clone())
-        .save_bot_memory("main", "Private seat note for the operator", "operator")
+        .save_bot_memory(&main_id, "Private seat note for the operator", "operator")
         .await
         .unwrap();
     pair_dm(&api, &tg, "main", 1, 777).await;
@@ -111,7 +114,7 @@ async fn personal_lessons_are_retained_without_leaking_into_home_or_group() {
         ],
     );
     let lessons: Vec<String> =
-        sqlx::query_scalar("SELECT lesson FROM bot_personal_lessons WHERE bot_id='main'")
+        sqlx::query_scalar("SELECT lesson FROM bot_personal_lessons WHERE bot_id=(SELECT id FROM bots WHERE is_main=1)")
             .fetch_all(pool.as_ref())
             .await
             .unwrap();
@@ -123,7 +126,7 @@ async fn personal_lessons_are_retained_without_leaking_into_home_or_group() {
     }
     let rejected: bool = sqlx::query_scalar(
         "SELECT EXISTS(SELECT 1 FROM runtime_runs r JOIN bot_experience_processed p
-         ON p.request_id='run:' || r.id AND p.bot_id='main'
+         ON p.request_id='run:' || r.id AND p.bot_id=(SELECT id FROM bots WHERE is_main=1)
          WHERE r.input_text LIKE '%personal detail%' AND p.lesson IS NULL)",
     )
     .fetch_one(pool.as_ref())
@@ -133,12 +136,12 @@ async fn personal_lessons_are_retained_without_leaking_into_home_or_group() {
         rejected,
         "an independently rejected draft must stay out of future prompts"
     );
-    let account_id: String = sqlx::query_scalar("SELECT account_id FROM bots WHERE id='main'")
+    let account_id: String = sqlx::query_scalar("SELECT id FROM bots WHERE is_main=1")
         .fetch_one(pool.as_ref())
         .await
         .unwrap();
     let receipt: String = sqlx::query_scalar(
-        "SELECT agent_message_id FROM channel_message_turns WHERE bot_id='main' LIMIT 1",
+        "SELECT agent_message_id FROM channel_message_turns WHERE bot_id=(SELECT id FROM bots WHERE is_main=1) LIMIT 1",
     )
     .fetch_one(pool.as_ref())
     .await

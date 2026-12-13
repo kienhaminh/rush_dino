@@ -63,7 +63,7 @@ impl AgentEngine {
                 input_excerpt: Some(user_input),
                 attribution: crate::tracing::Attribution {
                     conversation_id: Some(conversation_id.to_owned()),
-                    agent_id: Some("main".into()),
+                    agent_id: Some(self.agent_manager.get_main().id),
                     ..Default::default()
                 },
                 ..crate::tracing::SpanStart::new(crate::tracing::SpanKind::Request, "request")
@@ -180,7 +180,8 @@ impl AgentEngine {
             action_request: matches!(origin, AdmissionOrigin::DirectOperator)
                 .then(|| Arc::from(user_input)),
             generated_channel_images: None,
-            actor_id: "main".to_owned(),
+            actor_id: self.agent_manager.get_main().id,
+            actor_is_main: true,
             channel_receipt_id: match origin {
                 AdmissionOrigin::ChannelMessage(receipt) => Some(receipt.to_string()),
                 _ => None,

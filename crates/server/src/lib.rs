@@ -245,13 +245,14 @@ async fn run_server_with_state(
     let credentials_path = home.join("credentials.toml");
     apply_staged_state(&home, &config_path).await?;
     let config = Arc::new(AppConfig::load_from_path(&config_path)?);
+    let pool = Arc::new(db::open_and_migrate(&config.db_path).await?);
+    rushdino_common::bot_files::migrate(&home, &pool).await?;
     let mut credentials = CredentialsConfig::load()?;
     if api_secret.is_some() {
         credentials.api_secret = api_secret;
     }
     let credentials = Arc::new(credentials);
 
-    let pool = Arc::new(db::open_and_migrate(&config.db_path).await?);
     // Logs once whether bot shells get the Landlock guard, so a host that blocks it shows.
     #[cfg(target_os = "linux")]
     tokio::task::spawn_blocking(rushdino_security::landlock_guard::available);
