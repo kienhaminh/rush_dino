@@ -2,8 +2,8 @@
 use crate::models::AgentSummary;
 use crate::state::AppState;
 use crate::theme::{
-    ActiveRushTheme as _, TYPE_MICRO, dialog_entrance, dialog_surface, field_area, primary_button,
-    secondary_button, toolbar_title,
+    ActiveRushTheme as _, TYPE_MICRO, dialog_entrance, dialog_surface, field_area, ghost_button,
+    primary_button, toolbar_title,
 };
 use gpui::{
     App, AppContext as _, Context, Entity, ParentElement as _, Styled as _, Window, div,
@@ -63,7 +63,7 @@ pub(super) fn open(app: Entity<AppState>, bot: AgentSummary, window: &mut Window
                     .justify_end()
                     .gap_2()
                     .child(
-                        secondary_button("cancel-personality")
+                        ghost_button("cancel-personality")
                             .label("Cancel")
                             .disabled(saving)
                             .on_click(|_, window, cx| window.close_dialog(cx)),

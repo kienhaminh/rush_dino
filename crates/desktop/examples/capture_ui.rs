@@ -326,9 +326,9 @@ fn scenes() -> Vec<Scene> {
         // Inspector close button (top right).
         click_scene("home_inspector_closed", setup_home, |w, _| (w - 36.0, 23.0)),
         // Inspector Work row opens that task's drawer on the Board.
-        click_scene("home_work_board", setup_home, |w, _| (w - 160.0, 192.0)),
+        click_scene("home_work_board", setup_home, |w, _| (w - 160.0, 386.0)),
         // Inspector Setup "Model" select opens its popup menu.
-        click_scene("home_setup_model", setup_home, |w, _| (w - 80.0, 680.0)),
+        click_scene("home_setup_model", setup_home, |w, _| (w - 80.0, 747.0)),
         // Board: view picker, columns, drawer, empty, loading and error; the small window
         // scrolls sideways.
         scene("board", setup_board, true),
@@ -1093,7 +1093,7 @@ fn scenes() -> Vec<Scene> {
         scene("settings_usage_dreaming", setup_usage_dreaming, true),
         scene("settings_usage_tasks", setup_usage_tasks, true),
         click_scene("settings_usage_tasks_trace", setup_usage_tasks, |_, _| {
-            (1064.0, 284.0)
+            (1024.0, 317.0)
         }),
         scene("settings_usage_sparse", setup_metrics_sparse, false),
         scene("settings_usage_empty", setup_metrics_empty, false),
@@ -1142,7 +1142,7 @@ fn scenes() -> Vec<Scene> {
             Some("right enter"),
         ),
         Scene {
-            final_hover: Some(|w, _| (951.0 + shift(w) / 2.0, 207.0)),
+            final_hover: Some(|w, _| (951.0 + shift(w) / 2.0, 251.0)),
             ..scene(
                 "settings_usage_bottlenecks_trace_tooltip",
                 setup_metrics_bottlenecks,
@@ -1152,7 +1152,7 @@ fn scenes() -> Vec<Scene> {
         click_scene(
             "settings_usage_bottlenecks_trace",
             setup_metrics_bottlenecks,
-            |w, _| (951.0 + shift(w) / 2.0, 207.0),
+            |w, _| (951.0 + shift(w) / 2.0, 251.0),
         ),
         scene(
             "settings_usage_bottlenecks_empty",
