@@ -76,6 +76,8 @@ The older `./scripts/dev-watch.sh --desktop` command still starts both watchers.
 
 For a disposable test database, run `RUSHDINO_HOME=/path/to/test-home scripts/sanity/inspect.sh runs 10` to inspect recent runs. The script also accepts `messages` and `spans` and opens SQLite read-only.
 
+Run `python3 scripts/deadcode.py --full` for a semantic scan of both Rust workspaces. A completed report exits 1 for findings. Check that both rust-analyzer indexes finished and that no checks were skipped before comparing reports.
+
 ## Providers, CLI & updates
 
 - **Providers:** Chat needs a subscription sign-in (OpenAI or Anthropic, in Desktop `Settings › Providers`) or a signed-in coding CLI (Claude Code, Codex, Antigravity, OpenCode). OpenRouter / OpenCode / Vercel AI Gateway add models via API key (`rushdino configure --provider <id> --api-key-stdin`); a running server picks the change up at once.
