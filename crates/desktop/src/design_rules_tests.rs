@@ -1,6 +1,6 @@
 //! Native Rust tests for desktop UI rules that Clippy cannot express directly
-//! (`FontWeight::BOLD+` prohibition, no generic `OK`/`Submit` labels, and at most one
-//! `primary_button()` per view file).
+//! (`FontWeight::BOLD+` prohibition, no generic `OK`/`Submit` labels, at most one
+//! `primary_button()` per view file, and the shared error, retry, dialog and confirm patterns).
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -10,6 +10,20 @@ const PRIMARY_BUTTON_MULTI_ALLOWLIST: &[&str] = &[
     "crates/desktop/src/views/settings/components.rs",
     "crates/desktop/src/views/spaces/mod.rs",
 ];
+
+/// Files that may still ask through a native alert (`window.prompt`): save/discard prompts of
+/// file windows, the desktop update restart and the copy/upload choices in Spaces follow the
+/// macOS alert convention. Every other confirmation is `theme::confirm_dialog`.
+const NATIVE_PROMPT_ALLOWLIST: &[&str] = &[
+    "crates/desktop/src/state_updates.rs",
+    "crates/desktop/src/views/file_window/mod.rs",
+    "crates/desktop/src/views/file_window/video/ui.rs",
+    "crates/desktop/src/views/spaces/mod.rs",
+    "crates/desktop/src/views/spaces/folder_browser.rs",
+];
+
+/// Helpers only the theme defines; a copy elsewhere drifts (GĐ2 removed 11 such copies).
+const THEME_ONLY_FNS: &[&str] = &["fn error_line(", "fn status_dot(", "fn loading_line("];
 
 static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
@@ -160,6 +174,48 @@ fn check_desktop_design_rules(desktop_root: &Path) -> Vec<String> {
             ));
         }
 
+        let theme_file = rel.starts_with("crates/desktop/src/theme");
+        let test_file = rel.ends_with("_tests.rs");
+
+        if !theme_file {
+            for helper in THEME_ONLY_FNS {
+                if text.contains(helper) {
+                    errors.push(format!(
+                        "{rel}: `{helper}..)` is defined once in the theme; use crate::theme's"
+                    ));
+                }
+            }
+        }
+
+        if !test_file
+            && ["\"Retry\"", "\"Refresh\"", "\"Reload\""]
+                .iter()
+                .any(|label| text.contains(label))
+        {
+            errors.push(format!(
+                "{rel}: a failed load offers \"Try again\" (theme::retry_button / TRY_AGAIN)"
+            ));
+        }
+
+        if !theme_file
+            && !test_file
+            && text.contains(".open_dialog(")
+            && !text.contains("dialog_frame(")
+        {
+            errors.push(format!(
+                "{rel}: build dialogs with theme::dialog_frame (centred, one of three widths)"
+            ));
+        }
+
+        if !test_file
+            && text.contains(".prompt(")
+            && !NATIVE_PROMPT_ALLOWLIST.contains(&rel.as_str())
+        {
+            errors.push(format!(
+                "{rel}: confirm with theme::confirm_dialog, not a native prompt"
+            ));
+        }
+
         if rel.starts_with("crates/desktop/src/views/")
             && !rel.ends_with("_tests.rs")
             && !PRIMARY_BUTTON_MULTI_ALLOWLIST.contains(&rel.as_str())
@@ -225,4 +281,29 @@ fn ghost_cancel_passes() {
     assert!(has_non_ghost_cancel(
         "secondary_button(\"x\").label(\"Cancel\");"
     ));
+}
+
+#[test]
+fn rejects_copied_helpers_retry_labels_bare_dialogs_and_prompts() {
+    let tmp = TempDirGuard::new();
+    let view = tmp.0.join("src/views/sample.rs");
+    fs::create_dir_all(view.parent().unwrap()).unwrap();
+    fs::write(
+        &view,
+        "fn error_line(m: &str) {}\nfn ui() {\n  secondary_button(\"r\").label(\"Retry\");\n  window.open_dialog(cx, |d, _, _| d);\n  window.prompt(PromptLevel::Warning, \"Remove?\", None, &[\"Remove\"], cx);\n}\n",
+    )
+    .unwrap();
+
+    let errors = check_desktop_design_rules(&tmp.0);
+    for expected in [
+        "defined once in the theme",
+        "Try again",
+        "dialog_frame",
+        "confirm_dialog",
+    ] {
+        assert!(
+            errors.iter().any(|e| e.contains(expected)),
+            "{expected}: {errors:?}"
+        );
+    }
 }

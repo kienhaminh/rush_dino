@@ -26,8 +26,8 @@ use crate::models::{
 use crate::shell::{WINDOW_HEADER_HEIGHT, window_drag};
 use crate::state::{AppState, NavSection};
 use crate::theme::{
-    self, ActiveRushTheme as _, RADIUS_LG, RADIUS_MD, RADIUS_PILL, RADIUS_XS, RushTheme, TYPE_BODY,
-    TYPE_MICRO, TYPE_SECONDARY, TYPE_TITLE, field_control, ghost_button, icon_button,
+    self, ActiveRushTheme as _, DotTone, RADIUS_LG, RADIUS_MD, RADIUS_PILL, RADIUS_XS, RushTheme,
+    TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY, TYPE_TITLE, field_control, ghost_button, icon_button,
 };
 use crate::views::chat::avatar::render_bot_avatar;
 
@@ -292,7 +292,7 @@ impl BoardView {
                                 .px_1()
                                 .gap_1p5()
                                 .items_center()
-                                .child(status_dot(board_status_tone(column.status), rush))
+                                .child(board_dot(board_status_tone(column.status), rush))
                                 .child(
                                     crate::theme::section_heading(div())
                                         .text_color(rush.text)
@@ -440,7 +440,7 @@ impl BoardView {
                     this.bg(rush.fill).text_color(rush.text_muted)
                 }
             })
-            .child(status_dot(tone, rush))
+            .child(board_dot(tone, rush))
             .child(column);
 
         let link = |id: &'static str, url: String, label: String, cx: &mut Context<Self>| {
@@ -751,17 +751,18 @@ fn agent_label(
         .into_any_element()
 }
 
-/// An 8px status dot: a `textSubtle` ring for queued work, `accent` running, `successFill`
-/// done, `icon` otherwise.
-pub(crate) fn status_dot(tone: BoardDotTone, rush: RushTheme) -> AnyElement {
-    let dot = div().flex_shrink_0().size(px(8.0)).rounded(RADIUS_PILL);
-    match tone {
-        BoardDotTone::Queued => dot.border(px(1.25)).border_color(rush.text_subtle),
-        BoardDotTone::Running => dot.bg(rush.accent),
-        BoardDotTone::Done => dot.bg(rush.success_fill),
-        BoardDotTone::Idle => dot.bg(rush.icon),
-    }
-    .into_any_element()
+/// A task state as the theme's status dot: a ring for queued work, `accent` running,
+/// `successFill` done, a filled `icon` dot otherwise.
+pub(crate) fn board_dot(tone: BoardDotTone, rush: RushTheme) -> AnyElement {
+    crate::theme::status_dot(
+        match tone {
+            BoardDotTone::Queued => DotTone::Idle,
+            BoardDotTone::Running => DotTone::Live,
+            BoardDotTone::Done => DotTone::Ok,
+            BoardDotTone::Idle => DotTone::Stopped,
+        },
+        &rush,
+    )
 }
 
 /// Three signal bars; the unlit ones are the same colour, faded.

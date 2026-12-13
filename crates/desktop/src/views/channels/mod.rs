@@ -61,7 +61,7 @@ use crate::theme::{
     self, ActiveRushTheme as _, RADIUS_MD, RushTheme, TYPE_MICRO, TYPE_SECONDARY, field_area,
     grouped_list, secondary_button, section_label,
 };
-use crate::views::board::status_dot;
+use crate::views::board::board_dot;
 use crate::views::chat::avatar::render_bot_avatar;
 use crate::views::inspector_box::{INSPECTOR_ROW_PAD_X, inspector_section};
 
@@ -1618,7 +1618,7 @@ fn work_row(
                 .child(dot(rush.attention_fill)),
             ChipTone::Board(tone) => this
                 .text_color(rush.text_muted)
-                .child(status_dot(tone, *rush)),
+                .child(board_dot(tone, *rush)),
         })
         .child(label);
     let link = item.link();

@@ -31,6 +31,9 @@ pub enum DotTone {
     Attention,
     /// Failed or blocked (`danger`).
     Bad,
+    /// Stopped, or held without needing the person (a blocked task, a stopped server): a
+    /// filled `icon` dot.
+    Stopped,
 }
 
 impl DotTone {
@@ -41,6 +44,7 @@ impl DotTone {
             Self::Live => rush.accent,
             Self::Attention => rush.attention_fill,
             Self::Bad => rush.danger,
+            Self::Stopped => rush.icon,
         }
     }
 }
