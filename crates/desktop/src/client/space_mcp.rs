@@ -30,6 +30,26 @@ struct BridgeState {
 pub(super) struct Bridge {
     handle: JoinHandle<()>,
     shutdown: watch::Sender<bool>,
+    state: BridgeState,
+}
+
+impl Bridge {
+    pub(super) async fn ensure_available(&self) -> Result<(), String> {
+        if self.state.available().await {
+            Ok(())
+        } else {
+            Err("The linked folder is no longer available".into())
+        }
+    }
+
+    pub(super) async fn wait_for_revocation(&self) -> String {
+        loop {
+            tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+            if let Err(reason) = self.ensure_available().await {
+                return reason;
+            }
+        }
+    }
 }
 
 impl Drop for Bridge {
@@ -42,10 +62,16 @@ impl Drop for Bridge {
 pub(super) async fn attach(
     api: ApiClient,
     space: String,
-    root: std::path::PathBuf,
-    cancellation: Arc<std::sync::atomic::AtomicBool>,
     command: &mut Command,
 ) -> Result<Bridge, String> {
+    let cancellation = api.cancellation(&space);
+    let root = api
+        .verified_local_root(&space)
+        .await
+        .map_err(|_| "The Space is not linked and verified on this computer".to_owned())?;
+    if cancellation.load(std::sync::atomic::Ordering::Acquire) {
+        return Err("The linked folder is no longer available".to_owned());
+    }
     let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
         .await
         .map_err(|_| "Could not start the Space bridge".to_owned())?;
@@ -66,7 +92,7 @@ pub(super) async fn attach(
     let router = Router::new()
         .route("/mcp", post(rpc))
         .layer(DefaultBodyLimit::max(64 * 1024))
-        .with_state(state);
+        .with_state(state.clone());
     let handle = tokio::spawn(async move {
         let _ = axum::serve(listener, router).await;
     });
@@ -80,7 +106,11 @@ pub(super) async fn attach(
             "mcp_servers.rushdino.bearer_token_env_var=\"{TOKEN_ENV}\""
         ))
         .env(TOKEN_ENV, token);
-    Ok(Bridge { handle, shutdown })
+    Ok(Bridge {
+        handle,
+        shutdown,
+        state,
+    })
 }
 
 fn authorized(headers: &HeaderMap, token: &str) -> bool {
@@ -159,48 +189,66 @@ async fn dispatch(state: BridgeState, req: Value) -> Response {
             {"name":"space_read_file", "description":"Read a text file in the approved linked desktop folder by relative path.", "inputSchema":{"type":"object", "properties":{"path":{"type":"string"}}, "required":["path"], "additionalProperties":false}}
         ]})),
         "tools/call" => {
-            let params = &req["params"];
-            if state.cancellation.load(std::sync::atomic::Ordering::Acquire)
-                || state.api.local_space_root(&state.space).ok().as_deref() != Some(state.root.as_path())
-            {
+            if !state.available().await {
                 return tool_result(id, "The linked folder is unavailable".into(), true);
             }
             let root = state.root.clone();
-            let params = params.clone();
-            let response_id = id.clone();
-            let response = tokio::task::spawn_blocking(move || {
-            let id = response_id;
-            match params["name"].as_str().unwrap_or("") {
-                "space_tree" => match super::local_disk::scan(&root) {
-                    Ok(entries) => {
-                        let truncated = entries.len() > MAX_ENTRIES;
-                        let entries: Vec<_> = entries.into_iter().take(MAX_ENTRIES).map(|e| {
-                            json!({"path": e["path"].as_str().unwrap_or("").trim_start_matches("@local/"), "directory": e["kind"] == "folder"})
-                        }).collect();
-                        tool_result(id.clone(), json!({"entries":entries, "truncated":truncated}).to_string(), false)
-                    }
-                    Err(_) => tool_result(id.clone(), "Could not read the linked folder".into(), true),
-                },
-                "space_read_file" => {
-                    let Some(path) = params["arguments"]["path"].as_str().filter(|p| safe_path(p)) else {
-                        return tool_result(id, "A safe relative path is required".into(), true);
-                    };
-                    match super::local_disk::read_for_bot(&root, &format!("@local/{path}")) {
-                        Ok(content) => tool_result(id.clone(), json!({"path":path, "content":content}).to_string(), false),
-                        Err(_) => tool_result(id.clone(), "Could not read the linked file".into(), true),
-                    }
-                }
-                _ => tool_result(id.clone(), "Unknown tool".into(), true),
-            }
-            }).await.unwrap_or_else(|_| tool_result(id.clone(), "Could not access the linked folder".into(), true));
-            if state.cancellation.load(std::sync::atomic::Ordering::Acquire)
-                || state.api.local_space_root(&state.space).ok().as_deref() != Some(state.root.as_path())
-            {
+            let params = req["params"].clone();
+            let outcome = tokio::task::spawn_blocking(move || call_tool(&root, &params))
+                .await
+                .unwrap_or_else(|_| Err("Could not access the linked folder".into()));
+            // Discard even a successful disk result if the grant changed while it ran.
+            if !state.available().await {
                 return tool_result(id, "The linked folder is unavailable".into(), true);
             }
-            response
+            match outcome {
+                Ok(text) => tool_result(id, text, false),
+                Err(message) => tool_result(id, message, true),
+            }
         }
         _ => Json(json!({"jsonrpc":"2.0", "id":id, "error":{"code":-32601, "message":"Method not found"}})).into_response(),
+    }
+}
+
+impl BridgeState {
+    async fn available(&self) -> bool {
+        use std::sync::atomic::Ordering;
+        if self.cancellation.load(Ordering::Acquire) {
+            return false;
+        }
+        let verified = self.api.verified_local_root(&self.space).await;
+        !self.cancellation.load(Ordering::Acquire)
+            && verified.ok().as_deref() == Some(self.root.as_path())
+    }
+}
+
+fn call_tool(root: &std::path::Path, params: &Value) -> Result<String, String> {
+    match params["name"].as_str().unwrap_or("") {
+        "space_tree" => {
+            let entries = super::local_disk::scan(root)
+                .map_err(|_| "Could not read the linked folder".to_owned())?;
+            let truncated = entries.len() > MAX_ENTRIES;
+            let entries: Vec<_> = entries
+                .into_iter()
+                .take(MAX_ENTRIES)
+                .filter_map(|entry| {
+                    let path = entry["path"].as_str()?.strip_prefix("@local/")?;
+                    safe_path(path)
+                        .then(|| json!({"path": path, "directory": entry["kind"] == "folder"}))
+                })
+                .collect();
+            Ok(json!({"entries": entries, "truncated": truncated}).to_string())
+        }
+        "space_read_file" => {
+            let path = params["arguments"]["path"]
+                .as_str()
+                .filter(|p| safe_path(p))
+                .ok_or("A safe relative path is required")?;
+            let content = super::local_disk::read_for_bot(root, &format!("@local/{path}"))
+                .map_err(|_| "Could not read the linked file".to_owned())?;
+            Ok(json!({"path": path, "content": content}).to_string())
+        }
+        _ => Err("Unknown tool".into()),
     }
 }
 
@@ -259,6 +307,13 @@ mod tests {
             shutdown,
         };
         let call = |name: &str, path: &str| json!({"id":1,"method":"tools/call","params":{"name":name,"arguments":{"path":path}}});
+        let unauthenticated = rpc(
+            State(state.clone()),
+            HeaderMap::new(),
+            Json(call("space_read_file", "notes.txt")),
+        )
+        .await;
+        assert_eq!(unauthenticated.status(), StatusCode::UNAUTHORIZED);
         let response = dispatch(state.clone(), call("space_read_file", "notes.txt")).await;
         let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
         assert!(String::from_utf8_lossy(&body).contains("local content"));
@@ -276,6 +331,87 @@ mod tests {
         let response = dispatch(state, call("space_read_file", "notes.txt")).await;
         let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
         assert!(!String::from_utf8_lossy(&body).contains("local content"));
+        server.abort();
+    }
+    #[tokio::test]
+    async fn revoked_grant_discards_results_without_server_file_fallback() {
+        use axum::{body::to_bytes, http::StatusCode, routing::get};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let checks = Arc::new(AtomicUsize::new(0));
+        let fallback = Arc::new(AtomicUsize::new(0));
+        let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+            .await
+            .unwrap();
+        let addr = listener.local_addr().unwrap();
+        let check_count = checks.clone();
+        let fallback_count = fallback.clone();
+        let server = tokio::spawn(async move {
+            let app = Router::new()
+                .route(
+                    "/api/spaces/:id/local",
+                    post(move |Json(body): Json<Value>| {
+                        let checks = check_count.clone();
+                        async move {
+                            if body["action"] == "check"
+                                && checks.fetch_add(1, Ordering::SeqCst) > 0
+                            {
+                                (
+                                    StatusCode::FORBIDDEN,
+                                    Json(json!({"code":"local_link_forbidden","error":"revoked"})),
+                                )
+                            } else {
+                                (StatusCode::OK, Json(json!({})))
+                            }
+                        }
+                    }),
+                )
+                .route(
+                    "/api/spaces/:id/file",
+                    get(move || {
+                        fallback_count.fetch_add(1, Ordering::SeqCst);
+                        async { Json(json!({"content":"server secret"})) }
+                    }),
+                );
+            axum::serve(listener, app).await.unwrap();
+        });
+        let api = ApiClient::new(format!("http://{addr}"), &"44".repeat(32)).unwrap();
+        let dir = tempfile::Builder::new()
+            .prefix("bridge-revoked-")
+            .tempdir()
+            .unwrap();
+        std::fs::write(dir.path().join("notes.txt"), "local secret").unwrap();
+        let space = uuid::Uuid::new_v4().to_string();
+        api.link_local_space(&space, dir.path()).await.unwrap();
+        let (_tx, shutdown) = watch::channel(false);
+        let state = BridgeState {
+            root: api.local_space_root(&space).unwrap(),
+            cancellation: api.cancellation(&space),
+            api,
+            space,
+            token: Arc::from("token"),
+            shutdown,
+        };
+        let request = json!({"id":1,"method":"tools/call","params":{"name":"space_read_file","arguments":{"path":"notes.txt"}}});
+        // The first check succeeds; the post-read check is revoked.
+        let response = dispatch(state.clone(), request.clone()).await;
+        let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        let body: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(body["result"]["isError"], true);
+        assert!(!body.to_string().contains("local secret"));
+        // A subsequent call fails before reading and must not fall back to server files.
+        let response = dispatch(state.clone(), request).await;
+        let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        assert!(!String::from_utf8_lossy(&body).contains("server secret"));
+        assert_eq!(fallback.load(Ordering::SeqCst), 0);
+        // Replacing a revoked grant without a local unlink also retires existing tasks.
+        state
+            .api
+            .link_local_space(&state.space, dir.path())
+            .await
+            .unwrap();
+        assert!(state.cancellation.load(Ordering::Acquire));
+        assert!(!state.api.cancellation(&state.space).load(Ordering::Acquire));
         server.abort();
     }
 }

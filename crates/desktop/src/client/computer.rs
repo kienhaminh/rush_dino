@@ -1,14 +1,15 @@
 //! Explicitly approved, one-shot operations on the operator's computer.
 use std::{
     path::{Path, PathBuf},
-    process::Stdio,
     time::Duration,
 };
 
 use serde::{Deserialize, Serialize};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::AsyncReadExt;
 
 use super::ApiClient;
+
+mod codex;
 
 const MAX_FILE_BYTES: u64 = 1024 * 1024;
 const MAX_OUTPUT_CHARS: usize = 4096;
@@ -104,23 +105,11 @@ async fn execute(
 ) -> Result<String, String> {
     let output = match task {
         ClientTask::Capabilities => {
-            let clis = tokio::task::spawn_blocking(crate::views::settings::detect_desktop_clis)
-                .await
-                .map_err(|_| "CLI detection failed".to_owned())?;
-            clis.into_iter()
-                .map(|cli: crate::views::settings::DesktopCli| {
-                    format!(
-                        "{}: {}",
-                        cli.name,
-                        if cli.path.is_some() {
-                            "available"
-                        } else {
-                            "not found"
-                        }
-                    )
-                })
-                .collect::<Vec<_>>()
-                .join("\n")
+            if codex::locate().await?.is_some() {
+                "codex: available".to_owned()
+            } else {
+                "codex: not found".to_owned()
+            }
         }
         ClientTask::Read { offset, limit, .. } => {
             let path = selected_file.ok_or_else(|| "No file selected".to_owned())?;
@@ -137,7 +126,7 @@ async fn execute(
             let seconds = (*timeout_seconds).clamp(1, 600);
             tokio::time::timeout(
                 Duration::from_secs(seconds),
-                run_codex(api.clone(), prompt.clone(), space.clone()),
+                codex::run(api.clone(), prompt.clone(), space.clone()),
             )
             .await
             .map_err(|_| "Codex timed out".to_owned())??
@@ -255,152 +244,6 @@ async fn read_selected(path: &Path, offset: u64, limit: u64) -> Result<String, S
     ))
 }
 
-async fn run_codex(api: ApiClient, task: String, space: Option<String>) -> Result<String, String> {
-    let executable = tokio::task::spawn_blocking(crate::views::settings::detect_desktop_clis)
-        .await
-        .map_err(|_| "CLI detection failed".to_owned())?
-        .into_iter()
-        .find(|cli| cli.name == "codex")
-        .and_then(|cli| cli.path)
-        .ok_or_else(|| "Codex CLI was not found".to_owned())?;
-    run_codex_with_cli(api, task, space, executable).await
-}
-
-async fn run_codex_with_cli(
-    api: ApiClient,
-    task: String,
-    space: Option<String>,
-    executable: PathBuf,
-) -> Result<String, String> {
-    let directory = tempfile::tempdir()
-        .map_err(|_| "Could not create a temporary working directory".to_owned())?;
-    let output = directory.path().join("last-message.txt");
-    let (working_dir, cancellation) = match &space {
-        Some(id) => {
-            let cancellation = api.cancellation(id);
-            let root = api
-                .verified_local_root(id)
-                .await
-                .map_err(|_| "The Space is not linked and verified on this computer".to_owned())?;
-            if cancellation.load(std::sync::atomic::Ordering::Acquire) {
-                return Err("The linked folder is no longer available".to_owned());
-            }
-            (root, Some(cancellation))
-        }
-        None => (directory.path().to_path_buf(), None),
-    };
-    let mut command = tokio::process::Command::new(executable);
-    command
-        .current_dir(directory.path())
-        .env_clear()
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .kill_on_drop(true);
-    for key in [
-        "PATH",
-        "HOME",
-        "USERPROFILE",
-        "SYSTEMROOT",
-        "WINDIR",
-        "TEMP",
-        "TMP",
-        "LANG",
-    ] {
-        if let Some(value) = std::env::var_os(key) {
-            command.env(key, value);
-        }
-    }
-    let _bridge = match (&space, &cancellation) {
-        (Some(id), Some(cancel)) => Some(
-            super::space_mcp::attach(
-                api.clone(),
-                id.clone(),
-                working_dir.clone(),
-                cancel.clone(),
-                &mut command,
-            )
-            .await?,
-        ),
-        _ => None,
-    };
-    command
-        .arg("exec")
-        .arg("--sandbox")
-        .arg("read-only")
-        .arg("--skip-git-repo-check")
-        .arg("--ignore-user-config")
-        .arg("-c")
-        .arg("approval_policy=\"never\"")
-        .arg("--output-last-message")
-        .arg(&output);
-    for feature in [
-        "shell_tool",
-        "unified_exec",
-        "view_image",
-        "apps",
-        "plugins",
-        "hooks",
-        "computer_use",
-        "browser_use",
-        "multi_agent",
-    ] {
-        command.arg("--disable").arg(feature);
-    }
-    command.arg("-");
-    let mut child = command
-        .spawn()
-        .map_err(|_| "Could not start Codex".to_owned())?;
-    let mut stdin = child
-        .stdin
-        .take()
-        .ok_or_else(|| "Could not send the task to Codex".to_owned())?;
-    stdin
-        .write_all(task.as_bytes())
-        .await
-        .map_err(|_| "Could not send the task to Codex".to_owned())?;
-    drop(stdin);
-    let monitor = async {
-        let Some(id) = space.as_deref() else {
-            return std::future::pending::<String>().await;
-        };
-        loop {
-            tokio::time::sleep(Duration::from_secs(3)).await;
-            if cancellation
-                .as_ref()
-                .is_some_and(|c| c.load(std::sync::atomic::Ordering::Acquire))
-                || api.local_space_root(id).ok().as_deref() != Some(working_dir.as_path())
-            {
-                return "The linked folder is no longer available".to_owned();
-            }
-        }
-    };
-    let status = tokio::select! {
-        result = child.wait() => result.map_err(|_| "Could not wait for Codex".to_owned())?,
-        error = monitor => return Err(error),
-    };
-    if !status.success() {
-        return Err("Codex did not complete successfully".to_owned());
-    }
-    if let Some(id) = space.as_deref()
-        && (cancellation
-            .as_ref()
-            .is_some_and(|c| c.load(std::sync::atomic::Ordering::Acquire))
-            || api.verified_local_root(id).await.ok().as_deref() != Some(working_dir.as_path()))
-    {
-        return Err("The linked folder is no longer available".to_owned());
-    }
-    let file = tokio::fs::File::open(output)
-        .await
-        .map_err(|_| "Codex did not produce a result".to_owned())?;
-    let mut bytes = Vec::new();
-    file.take(MAX_FILE_BYTES)
-        .read_to_end(&mut bytes)
-        .await
-        .map_err(|_| "Could not read the Codex result".to_owned())?;
-    Ok(cap_output(&String::from_utf8_lossy(&bytes)))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -474,124 +317,6 @@ mod tests {
         )
         .await;
         assert!(matches!(result, Err(ClientError::ClaimLost(_))));
-        server.abort();
-    }
-
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn fake_cli_receives_restricted_flags_and_stdin() {
-        use std::os::unix::fs::PermissionsExt;
-
-        let dir = tempfile::tempdir().unwrap();
-        let cli = dir.path().join("fake-codex");
-        let args_path = dir.path().join("args");
-        let stdin_path = dir.path().join("stdin");
-        let script = format!(
-            r##"#!/bin/sh
-printf '%s\n' "$@" > '{}'
-/bin/cat > '{}'
-out=''
-while [ "$#" -gt 0 ]; do
-  if [ "$1" = '--output-last-message' ]; then shift; out="$1"; fi
-  shift
-done
-printf 'fixture result' > "$out"
-"##,
-            args_path.display(),
-            stdin_path.display()
-        );
-        std::fs::write(&cli, script).unwrap();
-        std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o700)).unwrap();
-        let api = ApiClient::new("http://127.0.0.1:1", &"00".repeat(32)).unwrap();
-        assert_eq!(
-            run_codex_with_cli(api, "fixture task".into(), None, cli)
-                .await
-                .unwrap(),
-            "fixture result"
-        );
-        assert_eq!(std::fs::read_to_string(stdin_path).unwrap(), "fixture task");
-        let args = std::fs::read_to_string(args_path).unwrap();
-        let args: Vec<_> = args.lines().collect();
-        assert!(args.contains(&"--ignore-user-config"));
-        assert!(
-            args.windows(2)
-                .any(|pair| pair == ["--sandbox", "read-only"])
-        );
-        assert!(
-            args.windows(2)
-                .any(|pair| pair == ["--disable", "shell_tool"])
-        );
-        assert!(
-            args.windows(2)
-                .any(|pair| pair == ["--disable", "unified_exec"])
-        );
-        assert_eq!(args.last(), Some(&"-"));
-    }
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn codex_uses_only_a_verified_linked_folder() {
-        use axum::{Json, Router, routing::post};
-        use std::os::unix::fs::PermissionsExt;
-
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
-        let server = tokio::spawn(async move {
-            let app = Router::new().route(
-                "/api/spaces/:id/local",
-                post(|| async { Json(serde_json::json!({})) }),
-            );
-            axum::serve(listener, app).await.unwrap();
-        });
-        let api = ApiClient::new(format!("http://{addr}"), &"22".repeat(32)).unwrap();
-        let dir = tempfile::Builder::new()
-            .prefix("client-test-")
-            .tempdir()
-            .unwrap();
-        let project = dir.path().join("project");
-        std::fs::create_dir(&project).unwrap();
-        let cli = dir.path().join("fake-codex");
-        let marker = dir.path().join("started");
-        let script = format!(
-            r#"#!/bin/sh
-/bin/pwd > '{}'
-out=''
-while [ "$#" -gt 0 ]; do
-  if [ "$1" = '--output-last-message' ]; then shift; out="$1"; fi
-  shift
-done
-printf 'ok' > "$out"
-"#,
-            marker.display()
-        );
-        std::fs::write(&cli, script).unwrap();
-        std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o700)).unwrap();
-        let id = uuid::Uuid::new_v4().to_string();
-        assert!(
-            run_codex_with_cli(api.clone(), "task".into(), Some(id.clone()), cli.clone())
-                .await
-                .is_err()
-        );
-        assert!(!marker.exists());
-        api.link_local_space(&id, &project).await.unwrap();
-        assert_eq!(
-            run_codex_with_cli(api.clone(), "task".into(), Some(id.clone()), cli.clone())
-                .await
-                .unwrap(),
-            "ok"
-        );
-        assert_ne!(
-            std::fs::read_to_string(&marker).unwrap().trim(),
-            project.canonicalize().unwrap().to_str().unwrap()
-        );
-        std::fs::rename(&project, dir.path().join("old-project")).unwrap();
-        std::fs::create_dir(&project).unwrap();
-        std::fs::remove_file(&marker).unwrap();
-        assert!(
-            run_codex_with_cli(api, "task".into(), Some(id), cli)
-                .await
-                .is_err()
-        );
-        assert!(!marker.exists());
         server.abort();
     }
 }

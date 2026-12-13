@@ -324,7 +324,11 @@ impl ApiClient {
                 Ok(()) => {
                     return self.send_catalog(id, &old, "sync").await;
                 }
-                Err(e) if e.code.as_deref() == Some("local_link_forbidden") => {}
+                Err(e) if e.code.as_deref() == Some("local_link_forbidden") => {
+                    // A replacement grant must not keep work started under the old token alive,
+                    // even when it points to the same folder.
+                    self.stop_local_work(id);
+                }
                 Err(e) => return Err(e),
             }
         }
