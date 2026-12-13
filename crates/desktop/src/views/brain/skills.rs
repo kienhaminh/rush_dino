@@ -94,7 +94,7 @@ pub(super) fn render(
         let mut sections: Vec<AnyElement> = Vec::new();
         if !pending.is_empty() {
             let count = pending.len();
-            let rows: Vec<AnyElement> = pending
+            let rows: Vec<_> = pending
                 .iter()
                 .map(|proposal| {
                     let is_selected = selected_proposal.as_deref() == Some(proposal.id.as_str());
@@ -108,7 +108,7 @@ pub(super) fn render(
                 continue;
             }
             let count = items.len();
-            let rows: Vec<AnyElement> = items
+            let rows: Vec<_> = items
                 .into_iter()
                 .map(|skill| {
                     let is_selected = selected_skill.as_deref() == Some(skill.name.as_str());
@@ -164,7 +164,7 @@ fn proposal_row(
     selected: bool,
     rush: RushTheme,
     cx: &mut Context<BrainView>,
-) -> AnyElement {
+) -> impl Styled + IntoElement + use<> {
     parts::list_row(
         format!("brain-proposal-{}", proposal.id),
         Selected::SkillProposal(proposal.id.clone()),
@@ -177,7 +177,6 @@ fn proposal_row(
         proposal_status_label(&proposal.status),
         rush.accent_text,
     ))
-    .into_any_element()
 }
 
 fn skill_row(
@@ -186,7 +185,7 @@ fn skill_row(
     selected: bool,
     rush: RushTheme,
     cx: &mut Context<BrainView>,
-) -> AnyElement {
+) -> impl Styled + IntoElement + use<> {
     let name = skill.name.clone();
     let mut meta = Vec::new();
     if !skill.description.is_empty() {
@@ -202,7 +201,6 @@ fn skill_row(
     )
     .child(parts::row_title(skill.name.clone(), rush))
     .child(parts::row_meta(meta.join(" · "), rush.text_subtle))
-    .into_any_element()
 }
 
 fn used_by(skill: &SkillRecord, main_name: &str) -> String {

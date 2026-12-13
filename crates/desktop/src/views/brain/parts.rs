@@ -20,9 +20,9 @@ use crate::views::chat::avatar::{STACK_OVERLAP_SHARE, render_stacked_bot_avatar}
 
 use super::{BrainView, INSPECTOR_WIDTH, Selected};
 
-/// A row's inner padding, so its text sits 10px in (mock `.br-m`); rows keep a 1px clear border
-/// for the focus ring, which takes the other pixel.
-const ROW_PAD_X: f32 = 9.0;
+/// A row's inner padding, so its text sits 16px in like every grouped list row; rows keep a 1px
+/// clear border for the focus ring, which takes the other pixel.
+const ROW_PAD_X: f32 = 15.0;
 const ROW_PAD_Y: f32 = 7.0;
 /// The trail's icon column (mock `.br-ev`).
 const TRAIL_ICON: f32 = 20.0;
@@ -47,22 +47,24 @@ fn heading(title: impl Into<SharedString>, count: Option<usize>, rush: RushTheme
         })
 }
 
-/// A titled group of list rows; the heading lines up with the rows' text.
-pub(super) fn group(
+/// A titled group of list rows: the heading over one grouped list, like every other list in
+/// the app. A row's hover, selection and focus ring round with the list at its ends.
+pub(super) fn group<R: Styled + IntoElement>(
     title: impl Into<SharedString>,
     count: Option<usize>,
-    rows: impl IntoIterator<Item = AnyElement>,
+    rows: Vec<R>,
     rush: RushTheme,
 ) -> AnyElement {
+    let last = rows.len().saturating_sub(1);
+    let rows = rows.into_iter().enumerate().map(|(index, row)| {
+        crate::views::inspector_box::box_row_corners(row, index == 0, index == last)
+            .into_any_element()
+    });
     v_flex()
         .w_full()
-        .child(
-            div()
-                .px(px(ROW_PAD_X + 1.0))
-                .pb_1()
-                .child(heading(title, count, rush)),
-        )
-        .children(rows)
+        .gap_1p5()
+        .child(div().px(px(2.0)).child(heading(title, count, rush)))
+        .child(theme::grouped_list(rows, &rush))
         .into_any_element()
 }
 
@@ -81,7 +83,6 @@ pub(super) fn list_row(
         .gap(px(2.0))
         .px(px(ROW_PAD_X))
         .py(px(ROW_PAD_Y))
-        .rounded(RADIUS_MD)
         .cursor_pointer()
         .map(|this| {
             if selected {

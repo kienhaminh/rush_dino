@@ -7,9 +7,7 @@ use gpui_component::tooltip::Tooltip;
 use super::*;
 use crate::models::spaces::{SpaceTree, ago};
 use crate::theme::ghost_button;
-use crate::views::inspector_box::{
-    INSPECTOR_ROW_PAD_X, box_row_corners, inspector_box, inspector_section,
-};
+use crate::views::inspector_box::{INSPECTOR_ROW_PAD_X, box_row_corners, inspector_section};
 
 /// The panel docks beside the files once the page (beside the app sidebar) is this wide;
 /// narrower, it stacks below them.
@@ -140,7 +138,7 @@ impl SpacesView {
             )
             .into_any_element()
         });
-        Some(inspector_box(rows, rush).into_any_element())
+        Some(crate::theme::grouped_list(rows, &rush).into_any_element())
     }
 
     /// What bots delivered in this Space, newest first. `None` while loading or when there is
@@ -320,8 +318,6 @@ impl SpacesView {
                         .w_full()
                         .h(px(PANEL_ROW_HEIGHT))
                         .px(px(INSPECTOR_ROW_PAD_X))
-                        .border_t_1()
-                        .border_color(rush.hair)
                         .items_center()
                         .cursor_pointer()
                         .hover(|s| s.bg(rush.fill))
@@ -342,7 +338,7 @@ impl SpacesView {
                 .into_any_element(),
             );
         }
-        Some(inspector_box(rows, rush).into_any_element())
+        Some(crate::theme::grouped_list(rows, &rush).into_any_element())
     }
 
     /// This computer's folder for the Space: link, relink, refresh or disconnect it, and any
@@ -509,8 +505,6 @@ impl SpacesView {
                     .py_1p5()
                     .gap_2()
                     .items_center()
-                    .border_t_1()
-                    .border_color(rush.hair)
                     .child(
                         div()
                             .flex_1()
@@ -530,7 +524,7 @@ impl SpacesView {
                     .into_any_element(),
             );
         }
-        Some(inspector_box(rows, rush).into_any_element())
+        Some(crate::theme::grouped_list(rows, &rush).into_any_element())
     }
 }
 

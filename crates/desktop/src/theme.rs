@@ -1276,14 +1276,16 @@ pub fn section_label(text: impl Into<SharedString>, rush: &RushTheme) -> Div {
         .child(text.into())
 }
 
+/// The face of a grouped list (`item` fill, `lg` corners, no ring): for a box that holds one
+/// row of its own, such as a clickable summary. Lists of rows use [`grouped_list`].
+pub fn list_surface<T: Styled>(element: T, rush: &RushTheme) -> T {
+    element.rounded(RADIUS_LG).bg(rush.item)
+}
+
 /// Grouped list: rows on an `item` fill (`lg` corners, no border, no shadow), separated by
 /// full-width `hair` dividers. Each row keeps its own padding (use [`list_row`]).
 pub fn grouped_list(rows: impl IntoIterator<Item = AnyElement>, rush: &RushTheme) -> Div {
-    let mut list = v_flex()
-        .w_full()
-        .rounded(RADIUS_LG)
-        .bg(rush.item)
-        .overflow_hidden();
+    let mut list = list_surface(v_flex().w_full(), rush).overflow_hidden();
     for (index, row) in rows.into_iter().enumerate() {
         list = list.child(
             div()

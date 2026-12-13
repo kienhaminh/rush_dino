@@ -63,7 +63,7 @@ use crate::theme::{
 };
 use crate::views::board::status_dot;
 use crate::views::chat::avatar::render_bot_avatar;
-use crate::views::inspector_box::{INSPECTOR_ROW_PAD_X, inspector_box, inspector_section};
+use crate::views::inspector_box::{INSPECTOR_ROW_PAD_X, inspector_section};
 
 use self::model::{
     Channel, ChannelChange, ChannelMemory, ChannelMessage, ChannelPerson, ChannelState,
@@ -781,16 +781,6 @@ fn panel_note(text: impl Into<SharedString>, rush: &RushTheme) -> AnyElement {
         .into_any_element()
 }
 
-/// The hairline between the bots and the people in the "In this chat" box.
-fn panel_divider(rush: &RushTheme) -> AnyElement {
-    div()
-        .mx(px(INSPECTOR_ROW_PAD_X))
-        .my_1()
-        .h(px(1.0))
-        .bg(rush.hair)
-        .into_any_element()
-}
-
 /// A stack's quiet line, for an empty or still-loading section.
 fn stack_note(text: impl Into<SharedString>, rush: &RushTheme) -> AnyElement {
     div()
@@ -1366,7 +1356,6 @@ impl ChannelsView {
                 })
                 .collect()
         };
-        members.push(panel_divider(rush));
 
         let people = self
             .detail
@@ -1404,7 +1393,7 @@ impl ChannelsView {
 
         vec![inspector_section(
             "In this chat",
-            inspector_box(members, *rush),
+            crate::theme::grouped_list(members, rush),
             *rush,
         )]
     }

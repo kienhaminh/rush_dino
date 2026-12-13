@@ -240,7 +240,7 @@ fn render_health(
             );
         } else {
             let count = shown.len();
-            let rows: Vec<AnyElement> = shown
+            let rows: Vec<_> = shown
                 .into_iter()
                 .map(|entry| {
                     sim_row(
@@ -314,7 +314,7 @@ fn sim_row(
     main_name: &str,
     rush: RushTheme,
     cx: &mut Context<BrainView>,
-) -> AnyElement {
+) -> impl Styled + IntoElement + use<> {
     let meta = [
         sim_status_label(&entry.status).to_owned(),
         scope_display(&entry.target_scope, main_name),
@@ -337,7 +337,6 @@ fn sim_row(
             rush.text_subtle
         },
     ))
-    .into_any_element()
 }
 
 fn render_sim_inspector(
@@ -551,7 +550,7 @@ fn render_agenda(
             continue;
         }
         let count = group.len();
-        let rows: Vec<AnyElement> = group
+        let rows: Vec<_> = group
             .into_iter()
             .map(|item| {
                 agenda_row(
@@ -589,7 +588,7 @@ fn agenda_row(
     main_name: &str,
     rush: RushTheme,
     cx: &mut Context<BrainView>,
-) -> AnyElement {
+) -> impl Styled + IntoElement + use<> {
     let meta = format!(
         "{} · {} · {}",
         agenda_status_label(&item.status),
@@ -612,7 +611,6 @@ fn agenda_row(
             rush.text_subtle
         },
     ))
-    .into_any_element()
 }
 
 fn render_agenda_inspector(
@@ -745,7 +743,7 @@ fn render_research(
     };
 
     let count = shown.len();
-    let rows: Vec<AnyElement> = shown
+    let rows: Vec<_> = shown
         .into_iter()
         .map(|brief| {
             brief_row(
@@ -791,7 +789,7 @@ fn brief_row(
     main_name: &str,
     rush: RushTheme,
     cx: &mut Context<BrainView>,
-) -> AnyElement {
+) -> impl Styled + IntoElement + use<> {
     let flagged = brief.lint_status == "flagged";
     let lint_label = if flagged { "Flagged" } else { "Passed lint" };
     let meta = format!(
@@ -832,7 +830,6 @@ fn brief_row(
             rush.text_subtle
         },
     ))
-    .into_any_element()
 }
 
 fn render_brief_inspector(
