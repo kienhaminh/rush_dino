@@ -1,12 +1,4 @@
-//! Main's default harness (ADR 0045): a real HTTP turn sends only the basic tools, every schema
-//! at once, and a system prompt that points at the `rushdino` CLI instead of RushDino tools.
-//!
-//! Failure modes this guards:
-//! - Main still receives `task`, `project`, `command` or `tool_search` schemas;
-//! - the prompt still asks Main to discover schemas with `tool_search`;
-//! - Memory is imported into the turn instead of loading passively: a related Memory record must
-//!   reach the model only as a short recall hint just before the user's message (ADR 0051).
-
+//! Main offers the expected workspace tools and leaves stored Memory on demand.
 use crate::support;
 use crate::support::signed::serve;
 
@@ -80,7 +72,7 @@ async fn main_turns_send_the_basic_tools() {
             ..Default::default()
         },
     );
-    // An old MEMORY.md is imported into SQLite when the app starts, then recalled from there.
+    // Import a matching record at startup.
     std::fs::write(
         home.path().join("MEMORY.md"),
         "The price page lists every plan in euros. PRIVATE_TAIL_MARKER\n",
@@ -93,7 +85,7 @@ async fn main_turns_send_the_basic_tools() {
 
     let turn = client
         .post(format!("{base}/api/chat"))
-        .json(&json!({"message": "Create a task to write the price page."}))
+        .json(&json!({"message": "Tạo nhiệm vụ viết trang giá trong tài liệu “price page”."}))
         .send()
         .await
         .expect("chat");
@@ -106,66 +98,30 @@ async fn main_turns_send_the_basic_tools() {
         .cloned()
         .expect("provider request");
     let names = tool_names(&request);
-    for basic in [
-        "bash",
-        "read",
-        "request_user_input",
-        "team_tasks",
-        "manage_bots",
-        "memory",
-        "generate_image",
-        "space",
-        "capabilities",
-        "browser",
-        "channel_send",
-        "channel_roles",
-    ] {
-        assert!(
-            names.iter().any(|name| name == basic),
-            "{basic} missing: {names:?}"
-        );
-    }
-    // Tools that work only in a channel turn stay out of an operator chat.
-    for channel_only in [
-        "channel_history",
-        "channel_react",
-        "channel_delivery",
-        "channel_memory",
-    ] {
-        assert!(
-            !names.iter().any(|name| name == channel_only),
-            "{channel_only} offered outside a channel turn: {names:?}"
-        );
-    }
-    for gone in [
-        "write",
-        "edit",
-        "glob",
-        "grep",
-        "background_process",
-        "task",
-        "project",
-        "command",
-        "tool_search",
-        "agent_team",
-        "build_space",
-        "research_space",
-        "office_space",
-        "design_space",
-    ] {
-        assert!(
-            !names.iter().any(|name| name == gone),
-            "{gone} still sent: {names:?}"
-        );
-    }
+    assert_eq!(
+        names,
+        ["bash", "memory", "read", "send_user", "tool_search"]
+    );
+    let search = request["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|tool| tool["function"]["name"] == "tool_search")
+        .unwrap();
+    let description = search["function"]["description"].as_str().unwrap();
+    assert!(description.contains("exact name") && !description.contains("English"));
     let system = system_text(&request);
+    assert!(
+        system.contains("Reply in the user's language")
+            && system.contains("Use English for internal work")
+    );
     assert!(
         !system.contains("Tool name index") && !system.contains("operator-only"),
         "the tool schemas list the tools and the server refuses operator-only actions: {system}"
     );
     assert!(!system.contains("Use tool_search"), "{system}");
 
-    // Memory loads passively: only a recall hint, right before the user's message.
+    // Even a matching memory stays out of the request until explicitly searched.
     assert!(
         !system.contains("PRIVATE_TAIL_MARKER"),
         "Memory was imported: {system}"
@@ -174,21 +130,112 @@ async fn main_turns_send_the_basic_tools() {
     let text = |message: &Value| message["content"].as_str().unwrap_or_default().to_owned();
     let last = messages.last().unwrap();
     assert!(
-        text(last).contains("price page"),
+        text(last).contains("Tạo nhiệm vụ viết trang giá trong tài liệu “price page”."),
         "the user's message stays last: {last}"
     );
-    let hint = messages
+    let sent = messages.iter().map(text).collect::<Vec<_>>().join("\n");
+    assert!(!sent.contains("## Recall hint"));
+    assert!(!sent.contains("The price page lists every plan in euros."));
+    assert!(!sent.contains("PRIVATE_TAIL_MARKER"));
+    assert!(system.contains("You are Dino."));
+    assert!(!system.contains("## Peer Bots"));
+}
+
+#[tokio::test]
+async fn discovery_lists_only_permitted_names_and_appends_schemas_once() {
+    let home = tempfile::tempdir().unwrap();
+    let h = support::tool_llm::ToolHarness::start(home.path(), |config| {
+        config.capabilities.disabled_tools = vec!["browser".into()];
+    })
+    .await;
+    let results = h
+        .steps(
+            "desktop",
+            vec![
+                vec![("tool_search", json!({"query":"*"}))],
+                vec![("tool_search", json!({"query":"team_tasks"}))],
+                vec![("tool_search", json!({"query":"team_tasks, space"}))],
+            ],
+        )
+        .await;
+    let listing: Value = serde_json::from_str(results[0]["content"].as_str().unwrap()).unwrap();
+    let available = listing["available"].as_array().unwrap();
+    for name in ["team_tasks", "space", "skill_search", "skill_load"] {
+        assert!(available.contains(&json!(name)), "{listing}");
+    }
+    for name in ["browser", "channel_history", "edit", "tool_search"] {
+        assert!(!available.contains(&json!(name)), "{listing}");
+    }
+    let requests = h.requests.lock().unwrap();
+    let menus: Vec<_> = requests
         .iter()
-        .find(|message| text(message).contains("## Recall hint"))
-        .unwrap_or_else(|| panic!("no recall hint: {request}"));
-    assert!(
-        text(hint).contains("- Memory: \"The price page lists every plan in euros."),
-        "{hint}"
-    );
-    assert!(text(hint).contains("`memory` tool"), "{hint}");
-    let hint_at = messages.iter().position(|message| message == hint).unwrap();
-    assert!(
-        hint_at + 3 >= messages.len(),
-        "the hint sits at the tail: {request}"
-    );
+        .filter_map(|r| r["tools"].as_array())
+        .collect();
+    assert_eq!(menus.len(), 4);
+    assert_eq!(menus[0], menus[1]);
+    for (step, name) in [(2, "team_tasks"), (3, "space")] {
+        let menu = menus[step];
+        assert!(menu.starts_with(menus[step - 1]));
+        assert_eq!(menu.len(), menus[step - 1].len() + 1);
+        assert_eq!(menu.last().unwrap()["function"]["name"], name);
+    }
+}
+
+#[tokio::test]
+async fn discovery_abstains_before_loading_an_explicit_choice_and_traces_misses() {
+    let home = tempfile::tempdir().unwrap();
+    let h = support::tool_llm::ToolHarness::start(home.path(), |config| {
+        config.capabilities.disabled_tools = vec!["manage_bots".into()];
+    })
+    .await;
+    let results = h
+        .steps(
+            "desktop",
+            vec![
+                vec![("tool_search", json!({"query":"manage_bots"}))],
+                vec![("tool_search", json!({"query":"web"}))],
+                vec![("tool_search", json!({"query":"web_fetch"}))],
+                vec![("tool_search", json!({"query":"create image"}))],
+            ],
+        )
+        .await;
+    let value =
+        |i: usize| serde_json::from_str::<Value>(results[i]["content"].as_str().unwrap()).unwrap();
+    assert_eq!(value(0)["loaded"], json!([]));
+    assert!(!value(0)["hint"].as_str().unwrap().contains("English"));
+    let choices = value(1);
+    let candidates = choices["candidates"].as_array().unwrap();
+    assert!((2..=3).contains(&candidates.len()));
+    assert!(candidates.iter().any(|c| c["name"] == "web_fetch"));
+    assert!(candidates
+        .iter()
+        .all(|c| c["summary"].is_string() && c.get("parameters").is_none()));
+    assert_eq!(value(2)["loaded"], json!(["web_fetch"]));
+    assert_eq!(value(3)["loaded"], json!(["generate_image"]));
+    {
+        let requests = h.requests.lock().unwrap();
+        let menus: Vec<_> = requests
+            .iter()
+            .filter_map(|r| r["tools"].as_array())
+            .collect();
+        assert_eq!(menus.len(), 5);
+        assert_eq!(menus[0], menus[1]);
+        assert_eq!(menus[1], menus[2]);
+        assert_eq!(menus[3].len(), menus[0].len() + 1);
+        assert_eq!(menus[4].len(), menus[0].len() + 2);
+    }
+    let outcomes = support::eventually(
+        || async {
+            sqlx::query_scalar::<_, String>(
+                "SELECT json_extract(attributes_json,'$.discoveryOutcome') FROM trace_spans
+             WHERE name='tool_search' AND kind='tool_call' ORDER BY 1",
+            )
+            .fetch_all(h.state.pool().as_ref())
+            .await
+            .unwrap()
+        },
+        |rows| rows.len() >= 4,
+    )
+    .await;
+    assert_eq!(outcomes, ["candidates", "loaded", "loaded", "miss"]);
 }

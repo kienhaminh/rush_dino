@@ -42,7 +42,7 @@ impl TypedTool for SkillLoadTool {
     }
 
     fn description(&self) -> &str {
-        "Load the current instructions for an installed skill. Returns the skill name, description, instructions, exact file hash, and absolute SKILL.md path; use that path with read for referenced resources."
+        "Load the current instructions for an enabled skill by name, including a skill found with skill_search or assigned to a bot in team_tasks. Returns the name, description, instructions, exact file hash, and absolute SKILL.md path; use that path with read for referenced resources."
     }
 
     async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Self::Output> {

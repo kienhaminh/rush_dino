@@ -477,7 +477,7 @@ pub fn render_bot_editor_overlay(
             rush,
         ))
         .child(form_row(
-            "Instructions",
+            "Personality",
             field_area(&editor.system_prompt_input),
             rush,
         ));

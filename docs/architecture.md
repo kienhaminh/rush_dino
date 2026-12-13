@@ -50,6 +50,7 @@ SQLite owns durable run, conversation, team, and mission state; workspace files 
 instructions. Derived indexes and trace projections never
 replace those sources of truth. A terminal assistant run settles an unfinished request-root
 status and timer when the trace/run identity is unambiguous; child evidence stays intact.
+The [workspace harness](features/tools-and-commands.md#harness) selects model-facing schemas from the permitted catalog for each turn. Dispatch checks calls independently.
 Model-context inspection reads a bounded, redacted
 request snapshot owned by its trace span, fetched only on demand; it does not
 reconstruct historical model input from the current conversation or workspace.
@@ -94,7 +95,7 @@ Rules: [The core](#the-core), [Dreaming](features/memory.md#dreaming), [Sleep, w
 
 ### Context maintenance
 
-Main and peers share a deterministic prompt builder. Provider adapters own model-specific request fields. Tool schemas describe actions and the runtime enforces permissions. The bot chooses how to accomplish the task within those limits.
+Main and peers share a deterministic prompt builder. Provider adapters own model-specific request fields. Tool schemas describe actions and the runtime enforces permissions. Explicit operator instructions and scoped policies remain in context; learned material, skills and the team roster are discovered on demand. The bot chooses how to accomplish the task within those limits.
 
 The server schedules system-wide idle context maintenance; the agent runtime owns
 eligibility, conversation serialization and atomic context persistence. Reusable context owners share a runtime-owned context lock with maintenance.

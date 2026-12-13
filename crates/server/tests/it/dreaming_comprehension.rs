@@ -1,11 +1,11 @@
 //! Guidance passes a comprehension test before the Dreamer applies it (ADR 0035, #315): the
-//! runtime model reads the assembled Epoch prompt with the item and predicts whether it applies
+//! runtime model reads the bot prompt and a separate candidate memory and predicts whether it applies
 //! to an evidence episode the item was not written from and to a near-miss request where its
 //! condition does not hold. Wording that fails is rephrased at most twice, then dropped.
 //!
 //! Failure scenarios this E2E guards:
 //! - Guidance with one episode is applied before it can be tested;
-//! - the test runs without the Epoch prompt, shows the item's own earlier wording beside it, or
+//! - the test runs without the bot prompt, shows the item's own earlier wording beside it, or
 //!   shows the outcome or the user's correction in the held-out episode;
 //! - an item citing several episodes is meaning-checked or rephrased from the held-out one;
 //! - an over-triggering item that applies to its near-miss is applied, or a rephrase of an
@@ -388,11 +388,11 @@ async fn guidance_waits_for_a_second_episode_then_passes_its_comprehension_test(
             system.starts_with(&main_prefix),
             "the assembled live system prompt: {system}"
         );
-        assert!(
-            system.contains("## Learned guidance")
-                && system.contains(&format!("- {}", item_of(call))),
-            "the item in its section: {system}"
-        );
+        let item = item_of(call);
+        let review = text_of(&call["messages"][1]);
+        assert!(!system.contains(&item));
+        assert!(review.contains("fallible reference material"), "{review}");
+        assert_eq!(review.matches(&item).count(), 1, "{review}");
     }
     for call in tested
         .iter()
@@ -481,10 +481,9 @@ async fn guidance_waits_for_a_second_episode_then_passes_its_comprehension_test(
             );
         }
         if item_of(&call) == OVER_AGAIN {
-            let system = text_of(&call["messages"][0]);
             assert!(
-                !system.contains(&format!("- {RULE}")),
-                "the item's own wording is not shown beside its rephrase: {system}"
+                !asked.contains(&format!("- {RULE}")),
+                "the item's own wording is not shown beside its rephrase: {asked}"
             );
         }
     }

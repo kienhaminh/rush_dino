@@ -1,4 +1,4 @@
-//! What a bot reads at the start of a room turn, and the short room block of its other turns.
+//! What a bot reads at the start of a room turn.
 
 use std::{fmt::Write as _, sync::Arc};
 
@@ -23,9 +23,6 @@ const DISCUSSION_CHARS: usize = 1_500;
 const RESULT_CHARS: usize = 3_000;
 /// Longest line for a post in "new since your last turn".
 const LINE_CHARS: usize = 400;
-/// Rooms listed in the block of a bot's other turns.
-const CONTEXT_ROOMS: usize = 3;
-
 pub(super) async fn turn_input(pool: &Arc<SqlitePool>, message_id: &str) -> Result<Option<String>> {
     let Some(wake) = store::get_wake(pool, message_id).await? else {
         return Ok(None);
@@ -317,38 +314,6 @@ pub(super) async fn turn_input(pool: &Arc<SqlitePool>, message_id: &str) -> Resu
         store::mark_seen(pool, &room.id, me, last.seq).await?;
     }
     Ok(Some(out))
-}
-
-pub(super) async fn context_block(pool: &SqlitePool, bot: &str) -> Result<Option<String>> {
-    let rooms = store::open_rooms_for_bot(pool, bot).await?;
-    if rooms.is_empty() {
-        return Ok(None);
-    }
-    let mut out = String::from(
-        "## Your Team Rooms\n\nEach room wakes you when it needs you; read one with `team_room` action \
-         `status`.\n",
-    );
-    for room in rooms.iter().take(CONTEXT_ROOMS) {
-        let seen = store::members(pool, &room.id)
-            .await?
-            .iter()
-            .find(|m| m.bot_id == bot)
-            .map_or(0, |m| m.seen_seq);
-        let new = store::posts(pool, &room.id)
-            .await?
-            .iter()
-            .filter(|p| p.seq > seen && p.author != bot)
-            .count();
-        let _ = writeln!(
-            out,
-            "- \"{}\" (room {}): {}; lead {}; {new} new post(s).",
-            room.title,
-            room.id,
-            phase_line(room),
-            room.lead
-        );
-    }
-    Ok(Some(out.trim_end().to_owned()))
 }
 
 fn header(room: &Room, members: &[Member], me: &str) -> String {

@@ -258,7 +258,7 @@ fn is_legacy_builtin(tool: &dyn Tool) -> bool {
         )
 }
 
-fn tool_to_definition(tool: Arc<dyn Tool>) -> ToolDefinition {
+pub(crate) fn tool_to_definition(tool: Arc<dyn Tool>) -> ToolDefinition {
     ToolDefinition {
         name: tool.name().to_owned(),
         description: tool.description().to_owned(),
@@ -517,6 +517,19 @@ impl SessionToolContext {
         }
         defs.sort_by(|a, b| a.name.cmp(&b.name));
         defs
+    }
+
+    /// Interactive workspace chats can fetch more schemas between model calls.
+    /// Outside chats and fixed review scopes keep their tailored menus.
+    pub(crate) fn turn_tools(
+        &self,
+        ctx: &ToolContext,
+        registry: &ToolRegistry,
+    ) -> crate::tool_search::TurnTools {
+        let discover = self.workspace_catalog
+            && ctx.telegram_card_dm_id.is_none()
+            && crate::channel_turn::channel_of_context(ctx).is_none();
+        crate::tool_search::TurnTools::new(self.offered_definitions(ctx), registry, discover)
     }
 
     /// The definitions a turn with `ctx` offers the model: [`Self::active_definitions`] without

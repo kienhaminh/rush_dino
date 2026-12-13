@@ -1,0 +1,163 @@
+//! Curated discovery hints for built-in and server-owned tools.
+
+pub(super) struct Metadata {
+    pub summary: &'static str,
+    pub aliases: &'static [&'static str],
+    pub keywords: &'static str,
+    pub examples: &'static [&'static str],
+}
+
+pub(super) fn lookup(name: &str) -> Option<Metadata> {
+    macro_rules! entry {
+        ($summary:expr, [$($alias:expr),*], $keywords:expr, [$($example:expr),*]) => {
+            Some(Metadata { summary: $summary, aliases: &[$($alias),*], keywords: $keywords, examples: &[$($example),*] })
+        };
+    }
+    match name {
+        "web_search" => entry!(
+            "Search the web for pages and snippets.",
+            ["search web", "internet search"],
+            "internet research news recent articles sources headlines links online",
+            ["search the web for documentation", "find current articles and official sources"]
+        ),
+        "web_fetch" => entry!(
+            "Fetch and read a public web page by URL.",
+            ["fetch url", "read web page"],
+            "read content extract link article text webpage links documentation",
+            ["read this public URL", "extract the contents of a link"]
+        ),
+        "browser" => entry!(
+            "Interact with websites in a browser tab.",
+            ["web browser", "browser automation"],
+            "interactive session site form field screenshot logged login website navigate click fill snapshot",
+            ["open and interact with a website", "fill out a form on a site"]
+        ),
+        "generate_image" => entry!(
+            "Generate an image from a visual prompt.",
+            ["image generation", "create image"],
+            "draw paint illustrate illustration picture png painting artwork sketch landscape watercolor",
+            ["generate an illustration", "create a picture from a prompt"]
+        ),
+        "request_user_input" => entry!(
+            "Ask the user for information through a question or form.",
+            ["ask user", "input form"],
+            "question choices response information survey collect clarification",
+            ["ask the user to choose an option", "collect answers in a form"]
+        ),
+        "update_plan" => entry!(
+            "Update the visible milestones of a work plan.",
+            ["update plan", "work milestones"],
+            "plan progress steps status milestones checklist mark complete in progress",
+            ["update the task plan", "mark a milestone complete"]
+        ),
+        "context_handoff" => entry!(
+            "Leave or revise a silent handoff note for another bot.",
+            ["handoff note", "leave bot context"],
+            "silent write save create leave colleague context",
+            ["leave a handoff note for a bot", "save context without notifying a colleague"]
+        ),
+        "context_handoff_read" => entry!(
+            "List or open handoff notes available in this turn.",
+            ["read handoff", "handoff notes"],
+            "silent notes previous revision open inspect retrieve list history context",
+            ["read a handoff note", "retrieve an earlier handoff revision"]
+        ),
+        "message_agent" => entry!(
+            "Send a structured message to a teammate and wake them.",
+            ["message teammate", "delegate to bot"],
+            "agent inbox direct assignment delegate work deliverable send message reply",
+            ["assign work to a teammate", "ask one teammate to review work and return findings"]
+        ),
+        "team_tasks" => entry!(
+            "Manage Board tasks and discover teammates.",
+            ["board tasks", "kanban tasks"],
+            "task board backlog review assigned agents skills kanban blocked tickets roster teammates",
+            ["list Board tasks", "look up the team roster"]
+        ),
+        "manage_bots" => entry!(
+            "Add or change team bots and their reporting relationships.",
+            ["manage bots", "create bot"],
+            "create teammate profile team bot definition reports manager model instructions configure rename main",
+            ["add a bot to the team", "edit a bot profile and reporting line"]
+        ),
+        "team_room" => entry!(
+            "Coordinate a shared decision or dependent tasks with teammates.",
+            ["team room", "team discussion"],
+            "collaboration convene coordinate critique options agree consensus joint decision discuss dependent tasks review",
+            ["open a team discussion", "invite teammates to review options"]
+        ),
+        "routines" => entry!(
+            "Manage recurring scheduled routines and their run history.",
+            ["recurring routine", "scheduled routine"],
+            "schedule recurring periodic automation cron every weekday weekly daily morning history loops runs",
+            ["create a recurring routine", "schedule a task every morning"]
+        ),
+        "follow_up" => entry!(
+            "Schedule private checks on a Board assignment.",
+            ["assignment follow up", "check board later"],
+            "board task watch track assignment once until assigned reminder check later claimed unassigned",
+            ["check later whether the Board task is assigned", "watch for someone to claim a ticket"]
+        ),
+        "skill_search" => entry!(
+            "Find installed and enabled skills by name or description.",
+            ["find skill", "search skills"],
+            "installed enabled skill discovery list lookup description available matching",
+            ["find a skill for this task", "list matching installed skills"]
+        ),
+        "skill_load" => entry!(
+            "Load the instructions for an enabled skill by name.",
+            ["load skill", "read skill instructions"],
+            "skill instructions SKILL.md open guide",
+            ["load the named skill", "open the skill guide"]
+        ),
+        "knowledge" => entry!(
+            "Search and open Space or shared team knowledge pages.",
+            ["knowledge search", "knowledge pages"],
+            "knowledge catalogue space team page citation reference library wiki",
+            ["search the Space knowledge catalogue", "open a shared wiki page"]
+        ),
+        "context_source" => entry!(
+            "Read an attached conversation source by revision ID.",
+            ["read attached source", "conversation attachment"],
+            "source attachment file revision rushdino upload attached document",
+            ["read the attached source file", "inspect a chat attachment"]
+        ),
+        "space" => entry!(
+            "Manage Space files and creative documents.",
+            ["space files", "space documents"],
+            "space files project folders canvas frames video timeline editing song text documents results draft save import export",
+            ["list files in a Space", "show saved project deliverables"]
+        ),
+        "capabilities" => entry!(
+            "Explain how to request client coding CLI work.",
+            ["client coding capabilities", "coding cli guidance"],
+            "client codex coding command capability local machine CLI permission",
+            ["check how to request client coding work", "explain client CLI permissions"]
+        ),
+        "channel_schedule" => entry!(
+            "Schedule or cancel a future plain-text Telegram message in a paired DM.",
+            ["schedule telegram message", "scheduled channel message"],
+            "paired dm future message time cancel",
+            ["schedule a Telegram DM", "send a message at a future time"]
+        ),
+        "channel_send" => entry!(
+            "Send Telegram messages, buttons, or media to an eligible channel or paired DM.",
+            ["send telegram", "channel message"],
+            "telegram message photo media buttons poll post group chat paired dm send",
+            ["send a photo to the Telegram channel", "post a poll to a group"]
+        ),
+        "channel_profile" => entry!(
+            "Update the bot's own public Telegram profile.",
+            ["telegram profile", "bot profile"],
+            "telegram public avatar name profile bio description",
+            ["change the bot's Telegram avatar", "edit the public Telegram bio"]
+        ),
+        "channel_roles" => entry!(
+            "Inspect and manage bot seats and participant roles in outside channels.",
+            ["channel roles", "channel seats"],
+            "telegram participants seats roles permissions membership",
+            ["inspect channel seats", "assign a role to a participant"]
+        ),
+        _ => None,
+    }
+}

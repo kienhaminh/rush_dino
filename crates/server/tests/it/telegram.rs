@@ -520,11 +520,13 @@ async fn paired_dm_pins_explicit_facts_for_the_same_bot_on_home() {
         }));
         exchange(&tg, 2, 777, FACT, "done").await;
         let saved = provider_request(&tg, FACT, true).await;
-        assert_request_contains(
-            &saved,
-            &["remember_instruction", "explicitly asks you to remember"],
-            &[],
+        let tools = saved["tools"].to_string();
+        assert!(
+            tools.contains("remember_instruction") && tools.contains("explicitly requested facts")
         );
+        assert!(!saved["messages"][0]
+            .to_string()
+            .contains("remember_instruction"));
         tg.updates.lock().unwrap().push(json!({"update_id":3,"message":{
             "message_id":3,"chat":{"id":777,"type":"private"},"from":{"id":777,"is_bot":false},
             "forward_origin":{"type":"hidden_user","sender_user_name":"Other","date":1},"text":FORWARD
@@ -3422,7 +3424,13 @@ async fn own_profile_avatar_updates_silently_from_workspace() {
         .unwrap();
     *tg.tool_responder.lock().unwrap() = Some(Arc::new(|body| {
         let last = body["messages"].as_array()?.last()?;
-        support::text_of(last).contains(PROMPT).then(|| {
+        if last["role"] == "user" && support::text_of(last).contains(PROMPT) {
+            return Some(json!({"tool":"tool_search","args":{"query":"channel_profile"}}));
+        }
+        (last["role"] == "tool"
+            && support::text_of(last).contains("loaded")
+            && support::text_of(last).contains("channel_profile"))
+        .then(|| {
             json!({
                 "tool":"channel_profile","args":{"action":"set_avatar","path":"avatar.png"}
             })
@@ -3430,6 +3438,10 @@ async fn own_profile_avatar_updates_silently_from_workspace() {
     }));
     desktop_turn(&api, &state, "main", PROMPT).await;
     assert!(tools_offered(&tg, PROMPT)
+        .iter()
+        .flatten()
+        .all(|t| t != "channel_profile"));
+    assert!(tools_offered(&tg, "loaded")
         .iter()
         .flatten()
         .any(|t| t == "channel_profile"));

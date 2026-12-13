@@ -173,6 +173,9 @@ fn scenes() -> Vec<Scene> {
         scene("home_question", setup_home_question, false),
         scene("home_form", setup_home_form, false),
         scene("home_bot", setup_home_bot, false),
+        click_scene("home_bot_personality", setup_home_bot, |w, _| {
+            (w - 40.0, 305.0)
+        }),
         scene("home_starting", setup_home_starting, false),
         scene("home_server_error", setup_home_server_error, false),
         scene("home_api_error", setup_home_api_error, false),
@@ -4865,7 +4868,7 @@ fn fixture_agent(
         emoji: String::new(),
         workspace: format!("/tmp/agents/{id}"),
         description: description.to_owned(),
-        system_prompt: format!("You are {name}."),
+        system_prompt: "Curious and direct. Explain tradeoffs clearly.".to_owned(),
         rules: None,
         inbox_enabled: true,
         data_capable: false,

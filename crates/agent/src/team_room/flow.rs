@@ -154,18 +154,6 @@ impl Rooms {
         store::open_rooms_for_bot(self.pool(), &normalize_agent_name(bot)).await
     }
 
-    /// The short block added to `bot`'s other inbox turns while it is in open rooms.
-    pub async fn context_block(&self, bot: &str) -> Result<Option<String>> {
-        super::prompt::context_block(self.pool(), &normalize_agent_name(bot)).await
-    }
-
-    /// The room whose wake `message_id` is.
-    pub async fn room_of_wake(&self, message_id: &str) -> Result<Option<String>> {
-        Ok(store::get_wake(self.pool(), message_id)
-            .await?
-            .map(|wake| wake.room_id))
-    }
-
     /// The room Main is working on in chat `conversation_id` right now, if any.
     pub async fn main_room_turn_in(&self, conversation_id: &str) -> Result<Option<String>> {
         store::main_room_wake_in(self.pool(), conversation_id).await

@@ -46,7 +46,7 @@ impl TypedTool for SkillSearchTool {
     }
 
     fn description(&self) -> &str {
-        "Search currently installed, enabled skills by name and description. Returns only names and descriptions; use skill_load to read a skill's instructions."
+        "Find currently installed, enabled skills by name and description for the task. Returns only names and descriptions; use skill_load to read instructions. For assigned skill names, use team_tasks list_agents or get_agent."
     }
 
     async fn call(&self, _ctx: &ToolContext, args: Self::Args) -> Result<Self::Output> {

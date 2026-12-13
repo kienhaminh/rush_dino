@@ -104,6 +104,52 @@ async fn setup_team_tasks_with_bots() -> (
 }
 
 #[tokio::test]
+async fn main_and_peers_can_discover_the_full_roster_and_load_assigned_skills() {
+    let (_dir, manager, _registry, skills, tool) = setup_team_tasks_with_bots().await;
+    let mut main = manager.get_main();
+    main.description = "Coordinates work".into();
+    main.skills = Some("writing".into());
+    manager.save_bot(&main).await.unwrap();
+    let mut peer = crate::agent_manager::default_main_template();
+    peer.name = "writer".into();
+    peer.description = "Writes documentation".into();
+    peer.claim_tags = Some("docs,copy".into());
+    peer.skills = Some("writing".into());
+    manager.save_bot(&peer).await.unwrap();
+
+    for actor in ["main", "writer"] {
+        let roster = run(&tool, actor, json!({"action": "list_agents"}))
+            .await
+            .unwrap();
+        let items = roster["items"].as_array().unwrap();
+        assert_eq!(items.len(), 2);
+        let main = items.iter().find(|bot| bot["id"] == "main").unwrap();
+        assert_eq!(main["description"], "Coordinates work");
+        assert_eq!(main["skills"], "writing");
+        let writer = items.iter().find(|bot| bot["id"] == "writer").unwrap();
+        assert_eq!(writer["description"], "Writes documentation");
+        assert_eq!(writer["claim_tags"], "docs,copy");
+        assert_eq!(writer["skills"], "writing");
+        let found = run(&tool, actor, json!({"action": "get_agent", "id": "main"}))
+            .await
+            .unwrap();
+        assert_eq!(found["skills"], "writing");
+        let loader = crate::tools::skill_load::SkillLoadTool::new(skills.clone());
+        let loaded = loader
+            .execute_with_context(&as_bot(actor), json!({"name": "writing"}))
+            .await
+            .unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(&loaded).unwrap()["instructions"]
+                .as_str()
+                .unwrap()
+                .trim(),
+            "Write well."
+        );
+    }
+}
+
+#[tokio::test]
 async fn a_task_created_in_a_channel_turn_records_that_channel_as_its_origin() {
     let dir = tempfile::tempdir().unwrap();
     let pool = Arc::new(

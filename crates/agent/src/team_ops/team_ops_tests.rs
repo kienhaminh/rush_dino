@@ -10,7 +10,7 @@ fn persist_input(name: &str, description: &str) -> PersistTeammateInput {
     PersistTeammateInput {
         name: name.to_owned(),
         description: Some(description.to_owned()),
-        system_prompt: format!("You are {name}."),
+        system_prompt: Some("Check your work.".to_owned()),
         icon: Some("📊".to_owned()),
         data_capable: true,
         ..PersistTeammateInput::default()
@@ -33,7 +33,7 @@ fn an_assigned_temperament_never_changes_and_bad_lines_are_rejected() {
     persist_teammate(&manager, first).unwrap();
 
     let mut other_field = persist_input("scout", "Finds better sources");
-    other_field.system_prompt = String::new();
+    other_field.system_prompt = None;
     let kept = persist_teammate(&manager, other_field).unwrap();
     assert_eq!(
         kept.temperament.as_deref(),
@@ -374,7 +374,7 @@ fn legacy_tool_assignments_are_ignored() {
         PersistTeammateInput {
             name: "full-bot".to_owned(),
             description: Some("Unrestricted bot".to_owned()),
-            system_prompt: "You do everything.".to_owned(),
+            system_prompt: Some("You do everything.".to_owned()),
             ..PersistTeammateInput::default()
         },
     )

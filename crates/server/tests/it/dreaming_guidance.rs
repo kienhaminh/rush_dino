@@ -1,10 +1,5 @@
-//! Applied Guidance reaches the live prompt (ADR 0035, #315): the Dreamer applies a Guidance
-//! item by itself, and it reaches Main from the next turn in the live system prompt.
-//!
-//! Failure scenarios this E2E guards:
-//! - an applied item never reaches the next turn;
-//! - a retired item keeps reaching Main;
-//! - a rephrase of active Guidance rests on someone else's words.
+//! Dreaming stores eligible Guidance for retrieval. Active and retired items must stay
+//! out of the live system prompt, and rephrases must rely on the user's own words.
 //!
 //! Writes `$CARGO_TARGET_TMPDIR/dreaming_guidance.json`, `dreaming_guidance_rephrase.json`
 //! and `dreaming_guidance_raised_rephrase.json`.
@@ -142,7 +137,7 @@ fn model(env: &DreamEnv) {
 }
 
 #[tokio::test]
-async fn applied_guidance_reaches_the_next_turn() {
+async fn applied_guidance_is_not_injected_into_the_next_turn() {
     let home = tempfile::tempdir().expect("temp home");
     let env = DreamEnv::start(home.path(), |_| {}).await;
     model(&env);
@@ -172,8 +167,8 @@ async fn applied_guidance_reaches_the_next_turn() {
     env.say("turn two", "Two.").await;
     let next = system(&request_with(&env, "turn two"));
     assert!(
-        next.contains(RULE),
-        "applied Guidance reaches the next turn immediately: {next}"
+        !next.contains(RULE),
+        "applied guidance stays out of the system prompt: {next}"
     );
 
     env.say("Actually, forget the summary rule.", "OK.").await;
@@ -342,7 +337,7 @@ async fn unsupported_guidance_targets_are_dropped_with_their_target_in_the_journ
 /// A preference stays pending until the judge finds sufficient support, and private
 /// wording fails the source review even after two independent corrections.
 #[tokio::test]
-async fn collective_guidance_waits_for_two_bots_then_reaches_main_and_peer() {
+async fn collective_guidance_waits_for_two_bots_and_stays_out_of_live_prompts() {
     let home = tempfile::tempdir().expect("temp home");
     let env = DreamEnv::start(home.path(), |_| {}).await;
     env.api()
@@ -556,7 +551,7 @@ async fn collective_guidance_waits_for_two_bots_then_reaches_main_and_peer() {
 
     env.say("main collective probe", "OK.").await;
     let main = system(&request_with(&env, "main collective probe"));
-    assert_eq!(main.matches(RULE).count(), 1, "{main}");
+    assert!(!main.contains(RULE), "{main}");
     const PEER_PROBE: &str = "peer collective probe";
     env.api()
         .post("/api/agents/writer/assign", json!({"message": PEER_PROBE}))
@@ -578,7 +573,7 @@ async fn collective_guidance_waits_for_two_bots_then_reaches_main_and_peer() {
             .map(system)
     })
     .await;
-    assert_eq!(peer.matches(RULE).count(), 1, "{peer}");
+    assert!(!peer.contains(RULE), "{peer}");
     let checked = env.jev.requests.lock().unwrap().iter().any(|request| {
         request["questions"].get("team_lesson").is_some()
             && request["state"]["rule"] == RULE
@@ -669,7 +664,7 @@ async fn collective_guidance_waits_for_two_bots_then_reaches_main_and_peer() {
 }
 
 #[tokio::test]
-async fn one_peers_verified_lesson_enters_shared_context_on_the_same_dream() {
+async fn one_verified_peer_lesson_becomes_searchable_team_guidance() {
     const RULE: &str =
         "When reporting a file export as complete, verify that the output file opens.";
     const PUBLIC_SOURCE: &str =
@@ -769,7 +764,7 @@ async fn one_peers_verified_lesson_enters_shared_context_on_the_same_dream() {
         let requests = env.llm.requests.lock().unwrap();
         assert!(requests
             .iter()
-            .any(|r| request_text(r).contains(&probe) && system(r).contains(RULE)));
+            .any(|r| request_text(r).contains(&probe) && !system(r).contains(RULE)));
     }
 }
 

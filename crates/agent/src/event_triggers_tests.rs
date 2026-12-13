@@ -28,7 +28,7 @@ async fn setup_store() -> (
         PersistTeammateInput {
             name: "reviewer".into(),
             description: Some("Reviews PRs".into()),
-            system_prompt: "You review code.".into(),
+            system_prompt: Some("You review code.".into()),
             inbox_enabled: Some(true),
             ..Default::default()
         },

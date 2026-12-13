@@ -15,7 +15,7 @@ pub(super) fn service_id<'a>(identity_list: &'a Value, key: &str) -> &'a str {
 }
 
 #[tokio::test]
-async fn personal_lessons_move_both_ways_between_home_and_group() {
+async fn personal_lessons_are_retained_without_leaking_into_home_or_group() {
     let home = tempfile::tempdir().unwrap();
     let (api, state, tg, _server, _llm, _telegram) = start_env(home.path()).await;
     let pool = state.pool();
@@ -78,8 +78,9 @@ async fn personal_lessons_move_both_ways_between_home_and_group() {
     let group = provider_request(&tg, group_question, false).await;
     assert_request_contains(
         &group,
-        &[HOME_LESSON],
+        &[],
         &[
+            HOME_LESSON,
             "studio-only job",
             PRIVATE_DRAFT,
             "personal detail",
@@ -101,9 +102,25 @@ async fn personal_lessons_move_both_ways_between_home_and_group() {
     let office = provider_request(&tg, "How should we fold", false).await;
     assert_request_contains(
         &office,
-        &[GROUP_LESSON, "Private seat note for the operator"],
-        &["member-only workshop"],
+        &[],
+        &[
+            GROUP_LESSON,
+            HOME_LESSON,
+            "Private seat note for the operator",
+            "member-only workshop",
+        ],
     );
+    let lessons: Vec<String> =
+        sqlx::query_scalar("SELECT lesson FROM bot_personal_lessons WHERE bot_id='main'")
+            .fetch_all(pool.as_ref())
+            .await
+            .unwrap();
+    for expected in [GROUP_LESSON, HOME_LESSON] {
+        assert!(
+            lessons.iter().any(|lesson| lesson == expected),
+            "{lessons:?}"
+        );
+    }
     let rejected: bool = sqlx::query_scalar(
         "SELECT EXISTS(SELECT 1 FROM runtime_runs r JOIN bot_experience_processed p
          ON p.request_id='run:' || r.id AND p.bot_id='main'
@@ -131,6 +148,6 @@ async fn personal_lessons_move_both_ways_between_home_and_group() {
     let telegram = service_id(&identities, "telegram");
     let desktop = service_id(&identities, "desktop");
     assert_ne!(telegram, desktop);
-    assert_request_contains(&group, &[&account_id, &receipt, telegram], &[desktop]);
-    assert_request_contains(&office, &[&account_id, desktop], &[&receipt, telegram]);
+    assert_request_contains(&group, &[&receipt], &[desktop, telegram, &account_id]);
+    assert_request_contains(&office, &[], &[&receipt, telegram, desktop, &account_id]);
 }

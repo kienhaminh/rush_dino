@@ -74,7 +74,7 @@ pub async fn update_agent(
         name: id.clone(),
         display_name: payload.display_name,
         description: payload.description,
-        system_prompt: payload.system_prompt.unwrap_or_default(),
+        system_prompt: payload.system_prompt,
         rules: payload.rules,
         icon: payload.icon,
         skills: payload.skills,

@@ -35,7 +35,7 @@ pub struct ManageBotsArgs {
     pub display_name: Option<String>,
     /// What the bot does
     pub description: Option<String>,
-    /// The bot's instructions
+    /// Personality and instructions, without the bot's name (empty string clears)
     pub system_prompt: Option<String>,
     /// The bot's own rules (empty string clears)
     pub rules: Option<String>,
@@ -101,7 +101,7 @@ impl TypedTool for ManageBotsTool {
             name: bot,
             display_name: args.display_name,
             description: args.description,
-            system_prompt: args.system_prompt.unwrap_or_default(),
+            system_prompt: args.system_prompt,
             rules: args.rules,
             icon: args.icon,
             skills: args.skills.map(|names| names.join(",")),

@@ -29,6 +29,7 @@ pub(crate) const TABLES: &[(&str, TableClass)] = &[
     ("bot_experience_queue", TableClass::Carry),
     ("bot_personal_lessons", TableClass::Carry),
     ("bot_seat_notes", TableClass::Carry),
+    ("bot_self_rules", TableClass::Carry),
     ("bot_service_identities", TableClass::Carry),
     ("bot_task_log", TableClass::Carry),
     ("bot_task_notes", TableClass::Carry),

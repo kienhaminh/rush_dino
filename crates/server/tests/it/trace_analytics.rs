@@ -6,7 +6,7 @@
 //! - a desktop turn that runs `web_fetch` and compacts yields one span per served
 //!   request, each with the matching purpose in the turn's trace;
 //! - each span's breakdown parts sum to the reported `prompt_tokens`; a new skill
-//!   grows `skillIndex`/`l2Slow` and leaves `toolDefinitions`; a large tool result
+//!   leaves the static prefix and tool definitions stable; a large tool result
 //!   grows `toolResults` and is recorded in full as `resultBytes`;
 //! - a mock without usage yields `breakdownScaled: false` and the turn completes.
 //!
@@ -497,7 +497,7 @@ async fn prompt_breakdown_sums_to_reported_tokens_and_tracks_changes() {
         "/api/skills",
         json!({
             "name": "breakdown-probe",
-            "description": "Probe skill that should grow the skill index of the next Epoch",
+            "description": "An unselected skill",
             "instructions": "Probe.",
         }),
     )
@@ -508,13 +508,18 @@ async fn prompt_breakdown_sums_to_reported_tokens_and_tracks_changes() {
     let chat_two = &turn_two[2];
     assert_eq!(chat_two.attributes["purpose"], "chat");
     assert_sums_to_prompt_tokens(chat_two);
+    let schema_tokens = part(chat_two, "toolDefinitions");
     assert!(
-        part(chat_two, "skillIndex") > part(chat_one, "skillIndex"),
-        "{:?} vs {:?}",
-        chat_two.attributes,
-        chat_one.attributes
+        (1..=2500).contains(&schema_tokens),
+        "Desktop core schemas: {schema_tokens}"
     );
-    assert!(part(chat_two, "l1Static") > part(chat_one, "l1Static"));
+    assert_eq!(part(chat_one, "skillIndex"), 0);
+    assert_eq!(part(chat_two, "skillIndex"), 0);
+    assert_eq!(part(chat_two, "l1Static"), part(chat_one, "l1Static"));
+    assert_eq!(
+        chat_two.attributes["prefixDigest"],
+        chat_one.attributes["prefixDigest"]
+    );
     let (tools_one, tools_two) = (
         part(chat_one, "toolDefinitions"),
         part(chat_two, "toolDefinitions"),

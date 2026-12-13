@@ -1,4 +1,4 @@
-use super::{for_bot, portable, save, search};
+use super::{portable, save, search};
 
 #[tokio::test]
 async fn lessons_are_bot_scoped_deduplicated_and_processed_atomically() {
@@ -55,12 +55,18 @@ async fn lessons_are_bot_scoped_deduplicated_and_processed_atomically() {
     .await
     .unwrap();
     save(&pool, "a", "empty", &a, None).await.unwrap();
-    assert_eq!(for_bot(&pool, "a").await.unwrap().len(), 1);
     assert_eq!(
-        for_bot(&pool, "b").await.unwrap(),
+        search(&pool, "a", "assumptions", 10).await.unwrap().len(),
+        1
+    );
+    assert_eq!(
+        search(&pool, "b", "alternatives", 10).await.unwrap(),
         ["Compare alternatives against the stated constraints."]
     );
-    assert!(for_bot(&pool, "c").await.unwrap().is_empty());
+    assert!(search(&pool, "c", "alternatives", 10)
+        .await
+        .unwrap()
+        .is_empty());
     assert_eq!(search(&pool, "a", "assumptions", 5).await.unwrap().len(), 1);
     assert!(search(&pool, "b", "assumptions", 5)
         .await
@@ -95,7 +101,10 @@ async fn lessons_are_bot_scoped_deduplicated_and_processed_atomically() {
         .await
         .unwrap();
     save(&pool, "b", "late", &b, None).await.unwrap();
-    assert!(for_bot(&pool, "b").await.unwrap().is_empty());
+    assert!(search(&pool, "b", "alternatives", 10)
+        .await
+        .unwrap()
+        .is_empty());
     let count: i64 =
         sqlx::query_scalar("SELECT COUNT(*) FROM bot_experience_processed WHERE bot_id='b'")
             .fetch_one(&pool)

@@ -1681,6 +1681,19 @@ impl AppState {
         cx.notify();
     }
 
+    /// Apply a confirmed personality and discard roster reads issued before the save.
+    pub(crate) fn apply_bot_personality(&mut self, updated: AgentSummary, cx: &mut Context<Self>) {
+        self.roster_edit_generation = self.roster_edit_generation.wrapping_add(1);
+        if let Some(agent) = self.agents.iter_mut().find(|a| a.id == updated.id) {
+            agent.system_prompt = updated.system_prompt;
+        } else {
+            self.agents.push(updated);
+        }
+        self.agents_version = self.agents_version.wrapping_add(1);
+        self.refresh_agents(cx);
+        cx.notify();
+    }
+
     /// Persists one full avatar specification, keeping the target stable across selection changes.
     pub fn update_bot_avatar(
         &mut self,

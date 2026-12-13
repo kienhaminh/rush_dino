@@ -693,31 +693,26 @@ impl BotTaskStore {
         Ok(rows.into_iter().map(row_to_note).collect())
     }
 
-    /// Notes others left on `agent`'s open tasks since it last looked; marks them seen.
-    pub async fn take_unseen_notes(&self, agent: &str) -> Result<Vec<(BotTaskNote, String)>> {
+    /// Mark only the notes delivered alongside this board assignment.
+    pub async fn take_unseen_notes(&self, agent: &str, task: &str) -> Result<Vec<BotTaskNote>> {
         let agent = normalize_agent_name(agent);
         let rows = sqlx::query(
-            "SELECT n.id, n.task_id, n.author, n.body, n.created_at, n.seen_at, t.title \
+            "SELECT n.id, n.task_id, n.author, n.body, n.created_at, n.seen_at \
              FROM bot_task_notes n JOIN bot_tasks t ON t.id = n.task_id \
-             WHERE t.assigned_agent = ?1 AND n.seen_at IS NULL AND n.author <> ?1 \
+             WHERE t.assigned_agent = ?1 AND n.seen_at IS NULL AND n.author <> ?1 AND t.id = ?2 \
              ORDER BY n.created_at ASC LIMIT 20",
         )
         .bind(&agent)
+        .bind(task)
         .fetch_all(self.pool.as_ref())
         .await?;
-        let out: Vec<(BotTaskNote, String)> = rows
-            .into_iter()
-            .map(|row| {
-                let title: String = row.get("title");
-                (row_to_note(row), title)
-            })
-            .collect();
+        let out: Vec<_> = rows.into_iter().map(row_to_note).collect();
         if !out.is_empty() {
             let now = now_rfc3339();
             let mut qb = QueryBuilder::<Sqlite>::new("UPDATE bot_task_notes SET seen_at = ");
             qb.push_bind(now).push(" WHERE id IN (");
             let mut sep = qb.separated(", ");
-            for (note, _) in &out {
+            for note in &out {
                 sep.push_bind(note.id.clone());
             }
             qb.push(")");

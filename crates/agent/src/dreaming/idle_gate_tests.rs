@@ -9,10 +9,7 @@ use crate::{
     dreaming::{
         consolidate::{infer_memory_scope, Consolidator, Plan},
         measure::Measurer,
-        records::{
-            agent_guidance_section, global_guidance_section, pending_edits, DerivedRecord,
-            DreamChange,
-        },
+        records::{pending_edits, DerivedRecord, DreamChange},
     },
     observations::{Evidence, Observation, ObservationKind, Provenance},
 };
@@ -351,20 +348,6 @@ async fn per_bot_guidance_reaches_only_target_bot_and_respects_per_target_budget
         .await
         .unwrap();
     }
-
-    let main_before = global_guidance_section(&pool, "main").await.unwrap();
-    let writer_before = agent_guidance_section(&pool, "writer", false)
-        .await
-        .unwrap();
-    let reviewer_before = agent_guidance_section(&pool, "reviewer", false)
-        .await
-        .unwrap();
-    assert!(main_before.contains("verify paths"));
-    assert!(!main_before.contains("include unit tests"));
-    assert!(writer_before.contains("include unit tests"));
-    assert!(!writer_before.contains("verify paths"));
-    assert!(!writer_before.contains("inspect diffs first"));
-    assert!(reviewer_before.contains("inspect diffs first"));
 
     // Budget of 50 chars per target retires only the weaker item of `main` and of `agent:writer`
     // independently, keeping both strong items active.

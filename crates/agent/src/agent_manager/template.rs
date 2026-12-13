@@ -265,7 +265,7 @@ pub fn default_main_template() -> AgentTemplate {
         name: MAIN_BOT_ID.to_owned(),
         display_name: Some("Dino".to_owned()),
         description: "Primary workspace bot".to_owned(),
-        system_prompt: "You are Dino, a concise, capable local-first AI assistant.".to_owned(),
+        system_prompt: crate::system_prompt::MAIN_PERSONALITY.to_owned(),
         rules: Some(
             "Coordinate with peer bots when specialist work helps. Keep replies direct, verified, and in the user's language."
                 .to_owned(),

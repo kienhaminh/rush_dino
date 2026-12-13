@@ -317,7 +317,7 @@ impl ChatView {
         });
         let system_prompt_input = cx.new(|cx| {
             TextareaState::new(window, cx)
-                .placeholder("How it should work and what to avoid")
+                .placeholder("e.g. Curious, direct and friendly")
                 .auto_grow(3, 8)
         });
         let submit_on_enter = cx.subscribe(&name_input, |this, _, event: &InputEvent, cx| {

@@ -84,12 +84,27 @@ async fn files_become_scoped_rows_and_are_renamed_once() {
 
     let memory = AgentTaskMemory::new(std::sync::Arc::new(pool.clone()));
     assert_eq!(
-        memory.load_bot_memory("scout").await.as_deref(),
+        memory
+            .current_seat_note("scout")
+            .await
+            .unwrap()
+            .map(|note| note.text)
+            .as_deref(),
         Some("Prefer primary RFC drafts.")
     );
-    let log = memory.load_recent_task_log("scout", 2000).await.unwrap();
-    assert!(log.lines().next().unwrap().contains("Check draft"), "{log}");
-    assert!(log.contains("private-task-token-99"), "{log}");
+    let log: Vec<(String, String)> = sqlx::query_as(
+        "SELECT task, outcome FROM bot_task_log WHERE bot_id='scout' ORDER BY created_at",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        log,
+        [
+            ("Check RFC".into(), "private-task-token-99".into()),
+            ("Check draft".into(), "done".into()),
+        ]
+    );
 
     let root = home.path();
     assert!(!root.join("MEMORY.md").exists());

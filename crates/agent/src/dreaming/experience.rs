@@ -30,12 +30,6 @@ struct Review {
     approved: bool,
 }
 
-/// Recent distinct experiences for this bot, always presented as untrusted reference material.
-pub(crate) async fn for_bot(pool: &SqlitePool, bot_id: &str) -> Result<Vec<String>> {
-    Ok(sqlx::query_scalar("SELECT lesson FROM bot_personal_lessons WHERE bot_id=?1 ORDER BY created_at DESC, rowid DESC LIMIT 6")
-        .bind(bot_id).fetch_all(pool).await?)
-}
-
 /// Search this bot's older untrusted lessons using literal query terms.
 pub(crate) async fn search(
     pool: &SqlitePool,

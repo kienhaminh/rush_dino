@@ -10,6 +10,7 @@ mod inspector;
 mod main_name;
 mod model_picker;
 mod motion;
+mod personality;
 pub(crate) mod presence;
 mod sidebar;
 mod team_room_card;

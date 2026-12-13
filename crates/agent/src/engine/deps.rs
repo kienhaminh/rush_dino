@@ -187,7 +187,6 @@ pub fn build_engine_deps(
             provider: provider.clone(),
             registry: Arc::downgrade(&registry),
             session_ctx: weak.clone(),
-            skill_manager: skills.clone(),
             config: config.clone(),
             spans: spans.clone(),
         };

@@ -198,6 +198,7 @@ async fn drive(
         .await;
     }
 
+    let tools = session_ctx.turn_tools(exec_ctx, &registry);
     // A compaction whose summary call failed is not retried this turn.
     let mut compaction_stuck = false;
     let mut output_continuations = 0;
@@ -211,7 +212,7 @@ async fn drive(
         if let Some(observer) = tool_observer.as_mut() {
             observer.task = tool_assessment_task(&messages);
         }
-        let active_tools = session_ctx.offered_definitions(exec_ctx);
+        let active_tools = tools.definitions();
         if !compaction_stuck
             && needs_compaction_with_tools(
                 &messages,
@@ -267,8 +268,7 @@ async fn drive(
                 }
             }
             let prepare = rushdino_common::timing::Stage::new("provider", "prepare");
-            let mut request =
-                build_chat_request(messages.clone(), &session_ctx, config, &guard, exec_ctx);
+            let mut request = build_chat_request(messages.clone(), &active_tools, config, exec_ctx);
             if !continuation_messages.is_empty() {
                 request.messages.extend(continuation_messages.clone());
                 mark_rolling_cache_breakpoint(&mut request.messages);
@@ -498,8 +498,8 @@ async fn drive_cli_headless(
     turns: &mut ModelTurns<'_>,
 ) -> Result<(ChatResponse, Vec<Message>, Vec<ToolTimingRecord>)> {
     let prepare = rushdino_common::timing::Stage::new("provider", "prepare");
-    let guard = TurnGuard::new(config.repeated_tool_calls);
-    let mut request = build_chat_request(messages.clone(), &session_ctx, config, &guard, exec_ctx);
+    let active_tools = session_ctx.offered_definitions(exec_ctx);
+    let mut request = build_chat_request(messages.clone(), &active_tools, config, exec_ctx);
     if crate::channel_turn::channel_of_context(exec_ctx).is_some()
         || exec_ctx.telegram_card_dm_id.is_some()
     {
@@ -663,16 +663,11 @@ fn mark_rolling_cache_breakpoint(messages: &mut [Message]) {
 
 fn build_chat_request(
     mut messages: Vec<Message>,
-    session_ctx: &SessionToolContext,
+    defs: &[rushdino_providers::types::ToolDefinition],
     config: &AgentConfig,
-    _guard: &TurnGuard,
     exec_ctx: &ToolExecutionContext,
 ) -> ChatRequest {
-    // Keep the advertised tool schema list stable across every iteration in a turn so
-    // provider prompt caches on `tools` are never invalidated mid-turn; per-turn caps and
-    // service shutouts are enforced at dispatch time by `TurnGuard::refusal`.
-    let defs = session_ctx.offered_definitions(exec_ctx);
-    let tools = if defs.is_empty() { None } else { Some(defs) };
+    let tools = (!defs.is_empty()).then(|| defs.to_vec());
     mark_rolling_cache_breakpoint(&mut messages);
     let model = config
         .model_override

@@ -1,5 +1,5 @@
 //! Measurement (ADR 0035): one user's volume is too low for before/after comparison, so each
-//! dream judges every Main turn whose Epoch carried an active Guidance item: whether
+//! dream judges each turn whose recorded memory search returned an active Guidance item: whether
 //! its condition applied (an opportunity) and whether the reply took its action (complied). A
 //! user correction of that reply found in the day's log is harm, counted against an item only
 //! when it was the sole newly admitted item that complied on the turn; otherwise the turn is
@@ -444,16 +444,13 @@ impl Measurer<'_> {
         settled: i64,
         failures: &mut HashMap<String, usize>,
     ) -> Result<()> {
-        let (reply_target, recipient) =
-            if let Some(bot_id) = super::idle_gate::inbox_bot_id(&reply.conversation_id) {
-                (format!("agent:{bot_id}"), bot_id)
-            } else {
-                (
-                    crate::agent_manager::MAIN_BOT_ID.to_owned(),
-                    crate::agent_manager::MAIN_BOT_ID,
-                )
-            };
-        let layer = records::prompt_guidance_section(self.pool, recipient, true).await?;
+        let reply_target = super::idle_gate::inbox_bot_id(&reply.conversation_id)
+            .map(|bot| format!("agent:{bot}"))
+            .unwrap_or_else(|| crate::agent_manager::MAIN_BOT_ID.to_owned());
+        let retrieved = retrieved_guidance(self.pool, reply).await?;
+        if retrieved.is_empty() {
+            return self.advance(settled).await;
+        }
         let Some((request, request_time)) = self.request(reply).await? else {
             return self.advance(settled).await;
         };
@@ -469,10 +466,10 @@ impl Measurer<'_> {
                     request_time,
                     reply_time,
                     item.admitted_at,
-                ) && item.wordings.iter().any(|wording| {
-                    let line = format!("- {wording}");
-                    layer.lines().any(|shown| shown.trim() == line)
-                })
+                ) && item
+                    .wordings
+                    .iter()
+                    .any(|wording| retrieved.contains(&(item.record.id.clone(), wording.clone())))
             })
             .map(|item| PendingItem {
                 record_id: item.record.id.clone(),
@@ -855,6 +852,62 @@ impl Measurer<'_> {
     }
 }
 
+/// Only count guidance returned by a verified memory search in this request.
+/// Missing or compacted tool history provides no evidence of retrieval.
+async fn retrieved_guidance(pool: &SqlitePool, reply: &Reply) -> Result<HashSet<(String, String)>> {
+    let rows = sqlx::query(
+        "SELECT role, id, content, tool_calls FROM messages WHERE conversation_id=?1 \
+         AND rowid > COALESCE((SELECT MAX(rowid) FROM messages WHERE conversation_id=?1 \
+         AND role='user' AND rowid < ?2), ?2) AND rowid < ?2 ORDER BY rowid",
+    )
+    .bind(&reply.conversation_id)
+    .bind(reply.rowid)
+    .fetch_all(pool)
+    .await?;
+    let mut calls = HashSet::new();
+    let mut retrieved = HashSet::new();
+    for row in rows {
+        let role: String = row.try_get("role")?;
+        if role == "assistant" {
+            let raw: Option<String> = row.try_get("tool_calls")?;
+            if let Some(parsed) = raw.and_then(|raw| {
+                serde_json::from_str::<Vec<rushdino_common::models::ToolCall>>(&raw).ok()
+            }) {
+                for call in parsed {
+                    if call.name == "memory"
+                        && call.arguments.get("action").and_then(|v| v.as_str())
+                            == Some("search_memory")
+                    {
+                        calls.insert(call.id);
+                    }
+                }
+            }
+        } else if role == "tool" {
+            let id: String = row.try_get("id")?;
+            if !calls.remove(&id) {
+                continue;
+            }
+            let content: String = row.try_get("content")?;
+            if let Ok(value) = serde_json::from_str::<serde_json::Value>(&content) {
+                if let Some(items) = value.get("guidance").and_then(|v| v.as_array()) {
+                    for item in items {
+                        if item.get("kind").and_then(|v| v.as_str()) != Some("guidance") {
+                            continue;
+                        }
+                        if let (Some(id), Some(text)) = (
+                            item.get("id").and_then(|v| v.as_str()),
+                            item.get("text").and_then(|v| v.as_str()),
+                        ) {
+                            retrieved.insert((id.to_owned(), text.to_owned()));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Ok(retrieved)
+}
+
 // Team guidance only applies to a turn that started after this wording was admitted.
 fn applies_to_reply(
     target: Option<&str>,
@@ -916,5 +969,61 @@ mod team_measurement_tests {
             after,
             admitted
         ));
+    }
+}
+
+#[cfg(test)]
+mod retrieval_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[tokio::test]
+    async fn counts_only_matching_memory_search_results_in_current_turn() {
+        let home = tempfile::tempdir().unwrap();
+        let pool = rushdino_common::db::open_and_migrate(&home.path().join("data.db"))
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO conversations(id,title,source,created_at,updated_at) VALUES ('test','test','desktop','now','now')").execute(&pool).await.unwrap();
+        let calls = json!([
+            {"id":"good","name":"memory","arguments":{"action":"search_memory","query":"cite"}},
+            {"id":"wrong","name":"bash","arguments":{"action":"search_memory"}},
+            {"id":"other-action","name":"memory","arguments":{"action":"search_history"}}
+        ])
+        .to_string();
+        let result =
+            json!({"guidance":[{"id":"g1","kind":"guidance","text":"Cite sources"}]}).to_string();
+        for (id, role, content, tool_calls) in [
+            ("old-user", "user", "old", None),
+            ("old-result", "tool", result.as_str(), None),
+            ("user", "user", "new", None),
+            ("assistant-call", "assistant", "", Some(calls.as_str())),
+            ("wrong", "tool", result.as_str(), None),
+            ("other-action", "tool", result.as_str(), None),
+            ("good", "tool", result.as_str(), None),
+            ("reply", "assistant", "done", None),
+        ] {
+            sqlx::query("INSERT INTO messages(id,conversation_id,role,content,tool_calls,created_at) VALUES (?1,'test',?2,?3,?4,'now')")
+                .bind(id).bind(role).bind(content).bind(tool_calls).execute(&pool).await.unwrap();
+        }
+        let rowid: i64 = sqlx::query_scalar("SELECT rowid FROM messages WHERE id='reply'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        let reply = Reply {
+            rowid,
+            id: "reply".into(),
+            conversation_id: "test".into(),
+            content: "done".into(),
+            created_at: "now".into(),
+        };
+        assert_eq!(
+            retrieved_guidance(&pool, &reply).await.unwrap(),
+            HashSet::from([("g1".into(), "Cite sources".into())])
+        );
+        sqlx::query("DELETE FROM messages WHERE id='good'")
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert!(retrieved_guidance(&pool, &reply).await.unwrap().is_empty());
     }
 }

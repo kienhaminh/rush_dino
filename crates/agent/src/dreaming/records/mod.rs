@@ -21,9 +21,8 @@ pub use undo::undo;
 
 pub(crate) use apply::{apply_auto, drop_change, insert_applied};
 pub(crate) use queries::{
-    active_guidance, agent_guidance_section, current, edit_key, global_guidance_section,
-    guidance_section, pending_edits, prompt_guidance_section, retired_of_issue, search_memory,
-    stale_regressions, waiting_add, EditKey,
+    active_guidance, current, edit_key, pending_edits, retired_of_issue, search_guidance,
+    search_memory, stale_regressions, waiting_add, EditKey,
 };
 pub(crate) use store::{
     attach, insert_case, insert_change, insert_record, settle_waiting, NewRegressionCase,

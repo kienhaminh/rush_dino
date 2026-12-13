@@ -11,8 +11,6 @@ use rushdino_common::{AppError, Result};
 use serde::Serialize;
 use sqlx::{Row, SqlitePool};
 
-/// Characters of seat notes a turn carries.
-pub const SEAT_NOTES_MAX_CHARS: usize = 4000;
 /// Characters kept of a task and of its outcome.
 pub const TASK_ENTRY_MAX_CHARS: usize = 200;
 
@@ -79,41 +77,6 @@ impl AgentTaskMemory {
         Ok(())
     }
 
-    /// The bot's task log, newest first, as whole entries within `max_chars`.
-    pub async fn load_recent_task_log(&self, bot_id: &str, max_chars: usize) -> Option<String> {
-        Self::validate_name(bot_id).ok()?;
-        let rows = sqlx::query(
-            "SELECT task, outcome, created_at FROM bot_task_log WHERE bot_id = ?1 \
-             ORDER BY id DESC LIMIT 100",
-        )
-        .bind(bot_id)
-        .fetch_all(self.pool.as_ref())
-        .await
-        .inspect_err(|error| tracing::warn!(%error, bot_id, "could not read the task log"))
-        .ok()?;
-        let mut out = String::new();
-        for row in rows {
-            let entry = format!(
-                "- {} · Task: {} → Outcome: {}",
-                row.get::<String, _>("created_at"),
-                row.get::<String, _>("task"),
-                row.get::<String, _>("outcome"),
-            );
-            let separator = usize::from(!out.is_empty());
-            if out.chars().count() + separator + entry.chars().count() > max_chars {
-                if out.is_empty() {
-                    out = truncate_chars(&entry, max_chars).to_owned();
-                }
-                break;
-            }
-            if separator == 1 {
-                out.push('\n');
-            }
-            out.push_str(&entry);
-        }
-        (!out.is_empty()).then_some(out)
-    }
-
     /// Every version of the bot's seat notes, newest first.
     pub async fn seat_notes(&self, bot_id: &str) -> Result<Vec<SeatNoteVersion>> {
         Self::validate_name(bot_id)?;
@@ -135,21 +98,22 @@ impl AgentTaskMemory {
             .collect())
     }
 
-    /// The bot's live seat notes for its turns, cut to 4 000 characters; none when empty.
-    pub async fn load_bot_memory(&self, bot_id: &str) -> Option<String> {
-        Self::validate_name(bot_id).ok()?;
+    /// The current complete note and its provenance, without loading old revisions.
+    pub async fn current_seat_note(&self, bot_id: &str) -> Result<Option<SeatNoteVersion>> {
+        Self::validate_name(bot_id)?;
         let row = sqlx::query(
-            "SELECT text FROM bot_seat_notes WHERE bot_id = ?1 \
+            "SELECT version, text, source, created_at FROM bot_seat_notes WHERE bot_id = ?1 \
              ORDER BY version DESC LIMIT 1",
         )
         .bind(bot_id)
         .fetch_optional(self.pool.as_ref())
-        .await
-        .inspect_err(|error| tracing::warn!(%error, bot_id, "could not read seat notes"))
-        .ok()??;
-        let text: String = row.get("text");
-        let trimmed = text.trim();
-        (!trimmed.is_empty()).then(|| truncate_chars(trimmed, SEAT_NOTES_MAX_CHARS).to_owned())
+        .await?;
+        Ok(row.map(|row| SeatNoteVersion {
+            version: row.get("version"),
+            text: row.get("text"),
+            source: row.get("source"),
+            created_at: row.get("created_at"),
+        }))
     }
 
     /// Saves `text` as the bot's newest seat notes version.

@@ -27,7 +27,9 @@ pub enum TeamTaskAction {
     Update,
     Delete,
     Dispatch,
+    /// List Main and teammates, including descriptions, claim tags and assigned skill names.
     ListAgents,
+    /// Look up a bot by id, including its assigned skill names.
     GetAgent,
     /// Your own board, and for a manager the boards of every bot below it.
     MyBoard,
@@ -161,7 +163,8 @@ impl TypedTool for TeamTasksTool {
 
     fn description(&self) -> &str {
         "Manage shared Kanban board tasks (`backlog`, `in_progress`, `review`, `blocked`, `done`) \
-         and look up the team's bots (`list_agents`, `get_agent`)."
+         and discover Main and teammates with `list_agents` or `get_agent` (id, description, \
+         claim tags, assigned skills). Use `skill_load` to read an assigned skill's instructions."
     }
 
     async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Self::Output> {
@@ -259,10 +262,8 @@ impl TeamTasksTool {
                 }),
             }),
             TeamTaskAction::ListAgents => {
-                let items: Vec<Value> = self
-                    .agent_manager
-                    .list()
-                    .into_iter()
+                let items: Vec<Value> = std::iter::once(self.agent_manager.get_main())
+                    .chain(self.agent_manager.list())
                     .map(|a| json!(BotSummary::of(a, board.org())))
                     .collect();
                 Ok(json!({ "items": items }))

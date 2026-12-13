@@ -438,6 +438,23 @@ impl TraceContext {
         failure_kind: Option<&str>,
     ) -> String {
         let mut attributes = serde_json::Map::new();
+        if tool_name == "tool_search" && failure_kind.is_none() {
+            if let Ok(value) = serde_json::from_str::<serde_json::Value>(result) {
+                let outcome = if value["available"].is_array() {
+                    "listed"
+                } else if value["candidates"].is_array() {
+                    "candidates"
+                } else if value["loaded"]
+                    .as_array()
+                    .is_some_and(|items| !items.is_empty())
+                {
+                    "loaded"
+                } else {
+                    "miss"
+                };
+                attributes.insert("discoveryOutcome".into(), outcome.into());
+            }
+        }
         attributes.insert("resultBytes".into(), result.len().into());
         attributes.insert(
             "resultTokens".into(),

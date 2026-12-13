@@ -413,10 +413,7 @@ impl Consolidator<'_> {
             .any(|case| !case.passed))
     }
 
-    /// Refuses a new Guidance item for `issue` on `target` while another of that Issue and
-    /// target is new in this batch, waits for a test, or is active but not yet carried by
-    /// the target's prompt: at most one new item per Issue enters each prompt, so its effect
-    /// stays attributable.
+    /// Only one new item per Issue and target can be pending at a time.
     async fn one_new_per_issue(
         &self,
         issue: &str,
@@ -451,11 +448,6 @@ impl Consolidator<'_> {
         }) {
             return refused();
         }
-        let carried = if let Some(bot_id) = checks::guidance_agent_id(Some(target_key)) {
-            records::agent_guidance_section(self.pool, bot_id, false).await?
-        } else {
-            records::global_guidance_section(self.pool, target_key).await?
-        };
         for record in records::current(self.pool).await? {
             if record.kind != "guidance"
                 || !same_target(record.target.as_deref())
@@ -463,8 +455,7 @@ impl Consolidator<'_> {
             {
                 continue;
             }
-            let shown = format!("- {}", record.text);
-            if record.status != "active" || !carried.lines().any(|line| line.trim() == shown) {
+            if record.status != "active" {
                 return refused();
             }
         }

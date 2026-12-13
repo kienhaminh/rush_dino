@@ -42,7 +42,6 @@ pub struct AgentConfig {
     pub max_iterations: usize,
     pub max_context_tokens: usize,
     pub tool_timeout_secs: u64,
-    pub system_prompt: String,
     /// Optional model override. When set, overrides the chat model choice for this agent's requests.
     pub model_override: Option<String>,
     pub thinking_level: ThinkingLevel,
@@ -71,7 +70,6 @@ impl Default for AgentConfig {
             max_context_tokens: rushdino_providers::catalog::DEFAULT_CONTEXT_CAP,
             tool_timeout_secs: 30,
             model_override: None,
-            system_prompt: "You are RushDino, a local-first AI agent.".to_owned(),
             thinking_level: ThinkingLevel::Medium,
             turn_delay_ms: 0,
             repeated_tool_calls: 3,
@@ -299,7 +297,7 @@ impl AgentEngine {
 
     /// A Dreamer; comprehension reads Main's ordinary prompt.
     pub async fn dreamer(&self) -> Result<crate::dreaming::Dreamer> {
-        let base_prompt = self.build_main_base_prompt_without_guidance().await?;
+        let base_prompt = crate::system_prompt::runtime_prompt(&self.agent_manager.get_main());
         Ok(crate::dreaming::Dreamer::new(
             self.pool.clone(),
             self.jev.clone(),

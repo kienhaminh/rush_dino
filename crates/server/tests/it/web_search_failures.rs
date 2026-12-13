@@ -6,8 +6,8 @@
 //!   `unavailable`, and a missing key `not_configured`.
 //! - After `rate_limited` or `auth_failed`, or once its one call per turn is
 //!   used, a further `web_search` call is refused without reaching TinyFish for
-//!   the rest of the turn; the next turn may call it again. The offered tool list
-//!   stays the same through the turn, so the provider's prompt cache holds.
+//!   the rest of the turn; the next turn may call it again. The schema is
+//!   offered for the rest of the turn after discovery, keeping the list stable.
 //! - A batch that is rate-limited stops sending queries, and keeps the results
 //!   it already has.
 //! - The turn still completes, and each tool span carries its `errorKind`.
@@ -16,7 +16,7 @@
 //! - the endpoint stays hard-coded to TinyFish, so the configured one is never called;
 //! - every failure reads the same, so the model cannot tell a rate limit from an outage;
 //! - the model keeps calling a rate-limited or unauthorised service within the turn;
-//! - the offered tool list changes mid-turn and breaks the provider's prompt cache;
+//! - the loaded tool list changes after discovery and breaks the provider cache;
 //! - a shut-out leaks into the next turn;
 //! - a rate-limited batch keeps sending queries, or drops the results it had;
 //! - a failed search ends the turn instead of returning to the model.
@@ -142,6 +142,32 @@ fn offers_search(tools: &[String]) -> bool {
     tools.iter().any(|name| name == "web_search")
 }
 
+fn assert_loaded_through_refusal(h: &ToolHarness) {
+    let offered = offered_from(h, 0);
+    assert_eq!(offered.len(), 4, "{offered:?}");
+    assert!(
+        !offers_search(&offered[0]),
+        "schema starts deferred: {offered:?}"
+    );
+    assert!(
+        offers_search(&offered[1]),
+        "discovery loads the schema: {offered:?}"
+    );
+    assert!(
+        offers_search(&offered[2]) && offers_search(&offered[3]),
+        "schema remains loaded for the turn: {offered:?}"
+    );
+    let requests = h.requests.lock().unwrap();
+    assert_eq!(
+        requests[1]["tools"], requests[2]["tools"],
+        "loaded schemas after search"
+    );
+    assert_eq!(
+        requests[1]["tools"], requests[3]["tools"],
+        "loaded schemas after refusal"
+    );
+}
+
 /// Loads `web_search` into the offered tools, which start without it each turn.
 fn discover() -> (&'static str, Value) {
     ("tool_search", json!({"query": "web_search"}))
@@ -185,12 +211,7 @@ async fn web_search_calls_the_configured_endpoint() {
         )
         .await;
     let result = content(&results[1]).to_owned();
-    let offered = offered_from(&h, 0);
-    assert!(offers_search(&offered[1]), "{offered:?}");
-    assert!(
-        offered.windows(2).all(|pair| pair[0] == pair[1]),
-        "the offered tools stay the same through the turn: {offered:?}"
-    );
+    assert_loaded_through_refusal(&h);
     let refused = content(&results[2]);
     assert!(
         refused.contains("web_search has been called 1 time(s) this turn (max 1)"),
@@ -226,12 +247,7 @@ async fn a_rate_limited_search_shuts_web_search_out_for_the_turn() {
             ],
         )
         .await;
-    let offered = offered_from(&h, 0);
-    assert!(offers_search(&offered[1]), "{offered:?}");
-    assert!(
-        offered.windows(2).all(|pair| pair[0] == pair[1]),
-        "the offered tools stay the same through the turn: {offered:?}"
-    );
+    assert_loaded_through_refusal(&h);
     assert_eq!(results.len(), 3, "{results:?}");
     let limited = content(&results[1]);
     assert!(
@@ -302,9 +318,18 @@ async fn each_failure_reaches_the_model_with_its_kind() {
         .steps("desktop", vec![vec![discover()], vec![search("down")]])
         .await;
     let down = content(&down[1]).to_owned();
+    let offered = offered_from(&h, before_down);
     assert!(
-        offers_search(&offered_from(&h, before_down)[1]),
-        "a new turn offers web_search again"
+        !offers_search(&offered[0]),
+        "a new turn starts deferred: {offered:?}"
+    );
+    assert!(
+        offers_search(&offered[1]),
+        "a new turn can load web_search again: {offered:?}"
+    );
+    assert!(
+        offers_search(&offered[2]),
+        "schema remains loaded through the new turn: {offered:?}"
     );
     assert!(
         down.starts_with("[tool_error:web_search] unavailable: HTTP 502"),
