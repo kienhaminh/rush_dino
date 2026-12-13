@@ -47,9 +47,10 @@ pub fn placement_for(
     Some(ServerPlacement::Hosted { image })
 }
 
-/// The image to deploy for a server version.
+/// The image to deploy for a server version: the Docker Hub image `scripts/publish-server.sh`
+/// publishes and the Railway guide recommends.
 pub fn hosted_image_tag(version: &str) -> String {
-    format!("ghcr.io/kienhaminh/rushdino-server:{version}")
+    format!("haminhkien98/dinobot:{version}")
 }
 
 /// The command for a host that updates by hand.
@@ -745,7 +746,7 @@ mod tests {
         assert_eq!(labels(&view), ["Later", "Copy image tag"]);
         assert_eq!(
             view.popover.buttons[1].action,
-            Action::Copy("ghcr.io/kienhaminh/rushdino-server:0.2.1".to_owned())
+            Action::Copy("haminhkien98/dinobot:0.2.1".to_owned())
         );
     }
 
