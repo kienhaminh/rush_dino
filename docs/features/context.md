@@ -20,7 +20,7 @@ The initial prompt preview contains the generated name, editable personality and
 - **Delivery** adds the relevant surface hint. Desktop supports Markdown. Telegram uses an exact `[NO_REPLY]` signal to suppress an unnecessary post. Structured jobs retain their own output contracts.
 - **Cache stability** keeps changing input out of the system prefix. Handoff details travel with the incoming message, and compaction leaves the stored transcript intact.
 
-Repository instructions arrive separately through [repository context](tools-and-commands.md#repository-context). RushDino does not seed legacy Markdown persona files.
+Repository instructions arrive separately through [repository context](tools-and-commands.md#repository-context). RushDino does not seed legacy Markdown persona files. On a fresh install, the server seeds one static English welcome bubble in `desktop` without calling a model; when the operator replies, Main receives ephemeral bootstrap guidance until preferences are saved, Main is edited, the chat is reset, or the opening two turns finish.
 
 ### Cross-turn prompt caching
 
@@ -72,6 +72,7 @@ Why: free-form summaries drop boundaries and blur verified evidence with unconfi
 | `crates/agent/src/system_prompt.rs` | Bot identity and shared runtime instructions |
 | `crates/agent/src/reply_surface.rs` | Delivery hints for desktop and paired Telegram replies |
 | `crates/agent/src/engine/bootstrap.rs` | Engine bootstrap and live prompt context wiring |
+| `crates/agent/src/fresh_bootstrap.rs` | Fresh-install welcome greeting and ephemeral bootstrap handoff state |
 | `crates/agent/src/runtime_context.rs` | Explicit `ToolExecutionContext` scope and deterministic user-turn `[sent ...]` timestamp formatting |
 | `crates/agent/src/prompt_cache.rs` | Per-request `prompt_cache_key` and timestamp stamping |
 | `crates/agent/src/compaction.rs` | Context compaction |

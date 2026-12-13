@@ -230,7 +230,7 @@ impl AgentEngine {
                 .unwrap_or_else(|| self.effective_thinking_level()),
             ..self.config.clone()
         };
-        run_and_complete_turn(TurnExecutionInput {
+        let response = run_and_complete_turn(TurnExecutionInput {
             provider,
             tool_registry: self.tool_registry.clone(),
             session_ctx,
@@ -252,6 +252,16 @@ impl AgentEngine {
             trace_purpose: None,
             user_msg_id_to_link: persist_user_message.then_some(user_msg_id.as_str()),
         })
-        .await
+        .await?;
+        if origin == AdmissionOrigin::DirectOperator
+            && turn == crate::caller::Turn::Main
+            && desktop_turn
+            && conversation_id == rushdino_common::models::DESKTOP_CONVERSATION_ID
+        {
+            if let Err(error) = crate::fresh_bootstrap::record_turn_completed(&self.pool).await {
+                tracing::warn!(%error, "could not update fresh-install bootstrap state");
+            }
+        }
+        Ok(response)
     }
 }

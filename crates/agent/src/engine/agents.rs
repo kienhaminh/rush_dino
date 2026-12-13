@@ -108,6 +108,11 @@ impl super::AgentEngine {
         crate::team_ops::validate_capabilities(&self.skill_manager, skills)?;
         let greet = existing.is_none() && !is_main && input.greet != Some(false);
         let saved = crate::team_ops::persist_teammate_async(&self.agent_manager, input).await?;
+        if is_main {
+            if let Err(error) = crate::fresh_bootstrap::mark_completed(&self.pool).await {
+                tracing::warn!(%error, "could not retire fresh-install bootstrap after main edit");
+            }
+        }
         if greet {
             crate::bot_greeting::queue_or_warn(&self.message_store, &saved).await;
         }
