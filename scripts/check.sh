@@ -64,6 +64,13 @@ check_home="$(mktemp -d "${TMPDIR:-/tmp}/rushdino-check-home.XXXXXX")"
 trap 'rm -rf "$check_home"' EXIT
 export RUSHDINO_HOME="$check_home"
 
+# Also cover plain git worktrees and retry snapshots skipped during a busy main build.
+if [[ -f .git && -x .rushdino/hooks/worktree-setup ]]; then
+  source scripts/worktree/lib.sh
+  main_root="$(repo_root)" || exit 2
+  RUSHDINO_WORKTREE_SOURCE="$main_root" RUSHDINO_WORKTREE="$root" .rushdino/hooks/worktree-setup --cache-only || exit 2
+fi
+
 # A machine-local wrapper may be installed but unable to contact its daemon in a sandbox.
 if [[ -z "${RUSTC_WRAPPER+set}" && -z "${CARGO_BUILD_RUSTC_WRAPPER+set}" ]]; then
   if ! command -v sccache >/dev/null || ! sccache "$(command -v rustc)" -vV >/dev/null 2>&1; then

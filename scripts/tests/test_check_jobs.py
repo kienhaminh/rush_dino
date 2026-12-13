@@ -4,12 +4,14 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
 
 
 CHECK = Path(__file__).resolve().parents[1] / "check.sh"
+REPO = CHECK.parents[1]
 
 
 class CheckJobs(unittest.TestCase):
@@ -26,6 +28,7 @@ class CheckJobs(unittest.TestCase):
             "git",
             """case "$1 $2" in
   'rev-parse --git-common-dir') echo "$COMMON" ;;
+  'rev-parse --path-format=absolute') echo "$COMMON" ;;
   'merge-base HEAD') echo base ;;
   '--version ') echo 'git version 2.44.0' ;;
 esac
@@ -131,6 +134,43 @@ fi
         self.assertEqual(one.wait(timeout=10), 0)
         self.assertEqual(two.wait(timeout=10), 0)
         self.assertIn("two ", self.log.read_text())
+
+    def test_linked_check_retries_setup_without_copying_cargo_config(self):
+        check = self.checkout("linked")
+        tree = check.parent.parent
+        (tree / ".git").write_text("gitdir: fixture\n")
+        (tree / ".rushdino/hooks").mkdir(parents=True)
+        (tree / "scripts/worktree").mkdir()
+        shutil.copy(REPO / "scripts/worktree/lib.sh", tree / "scripts/worktree/lib.sh")
+        shutil.copy(REPO / "scripts/worktree/cargo_cache.py", tree / "scripts/worktree/cargo_cache.py")
+        hook = tree / ".rushdino/hooks/worktree-setup"
+        shutil.copy(REPO / ".rushdino/hooks/worktree-setup", hook)
+        # repo_root resolves the parent of the common Git directory as the main checkout.
+        (self.root / ".cargo").mkdir()
+        (self.root / ".cargo/config.toml").write_text("[build]\njobs = 42\n")
+        build = self.root / "target/debug/build/serde"
+        build.mkdir(parents=True)
+        (build / "fixture").write_text("cached")
+        (self.root / "target/debug/.cargo-build-lock").touch()
+        result = subprocess.run(
+            ["bash", str(check)], env={**self.env, "RUN_ID": "linked"},
+            text=True, capture_output=True, timeout=15,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse((tree / ".cargo/config.toml").exists())
+        self.assertIn("wrapper=sccache", self.log.read_text())
+        if sys.platform == "darwin":
+            self.assertEqual((tree / "target/debug/build/serde/fixture").read_text(), "cached")
+
+        (tree / ".cargo").mkdir(exist_ok=True)
+        config = tree / ".cargo/config.toml"
+        config.write_text("# custom\n")
+        result = subprocess.run(
+            ["bash", str(check)], env={**self.env, "RUN_ID": "again"},
+            text=True, capture_output=True, timeout=15,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(config.read_text(), "# custom\n")
 
 
 if __name__ == "__main__":
