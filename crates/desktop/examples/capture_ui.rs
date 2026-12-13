@@ -68,9 +68,19 @@ const HIDE_SIDEBAR: f32 = 174.0;
 const SIDEBAR_SEARCH: f32 = 204.0;
 
 /// The width the app sidebar takes at window width `w`: 256 px, but none below 1000 px, where it
-/// hides itself. Click points left of a page's right edge move with it.
-fn side(w: f32) -> f32 {
+/// hides itself.
+fn side_width(w: f32) -> f32 {
     if w < 1000.0 { 0.0 } else { 256.0 }
+}
+
+/// How far a point right of the old 48 px icon rail moved with the app sidebar.
+/// Where a page's work area starts: after the app sidebar and a 288 px page sidebar.
+fn page_x0(w: f32) -> f32 {
+    side_width(w) + 288.0
+}
+
+fn shift(w: f32) -> f32 {
+    side_width(w) - 48.0
 }
 
 /// The window point of a scene's click.
@@ -177,7 +187,7 @@ fn scenes() -> Vec<Scene> {
         scene("home_table", setup_home_table, false),
         scene("home_team_room", setup_team_room, true),
         click_scene("home_team_room_details", setup_team_room, |_, _| {
-            (583.0, 702.0)
+            (847.0, 690.0)
         }),
         scene("home_running", setup_home_running, false),
         scene("home_failed", setup_home_failed, false),
@@ -292,7 +302,7 @@ fn scenes() -> Vec<Scene> {
         }),
         // A bot view (sidebar rows: All tasks, Bots).
         click_scene("board_view_bot", setup_board, |w, _| {
-            (180.0 + side(w), 229.0)
+            (180.0 + shift(w), 229.0)
         }),
         // Tab reaches the views, ↓ walks them and Enter chooses the focused one (Dino).
         steps_scene(
@@ -306,7 +316,7 @@ fn scenes() -> Vec<Scene> {
         scene("board_many_bots", setup_board_many_bots, false),
         // A click on the scrim closes the drawer without opening the card under it.
         click_scene("board_task_scrim", setup_board_task, |w, _| {
-            (560.0 + side(w), 200.0)
+            (560.0 + shift(w), 200.0)
         }),
         // Esc closes the drawer.
         steps_scene(
@@ -320,7 +330,7 @@ fn scenes() -> Vec<Scene> {
         steps_scene(
             "board_filter_none",
             setup_board,
-            Some(|w, _| (450.0 + side(w), 84.0)),
+            Some(|w, _| (450.0 + shift(w), 84.0)),
             &[],
             Some("z z z"),
         ),
@@ -328,7 +338,7 @@ fn scenes() -> Vec<Scene> {
         steps_scene(
             "board_search_escape",
             setup_board,
-            Some(|w, _| (450.0 + side(w), 84.0)),
+            Some(|w, _| (450.0 + shift(w), 84.0)),
             &[],
             Some("z z z escape"),
         ),
@@ -340,32 +350,32 @@ fn scenes() -> Vec<Scene> {
         Scene {
             small: true,
             ..click_scene("brain_inspector", setup_brain, |w, _| {
-                (472.0 + side(w), 120.0)
+                (472.0 + shift(w), 120.0)
             })
         },
         Scene {
             small: true,
             ..click_scene("brain_record_inspector", setup_brain, |w, _| {
-                (472.0 + side(w), 470.0)
+                (472.0 + shift(w), 470.0)
             })
         },
         click_scene("brain_guidance_inspector", setup_brain, |w, _| {
-            (472.0 + side(w), 230.0)
+            (472.0 + shift(w), 230.0)
         }),
         click_scene("brain_bot_inspector", setup_brain, |w, _| {
-            (472.0 + side(w), 377.0)
+            (472.0 + shift(w), 377.0)
         }),
         // Esc closes the inspector. Search hides until wanted: its button atop the sidebar or
         // "/" opens it; Esc clears it, then hides it.
         steps_scene(
             "brain_inspector_esc",
             setup_brain,
-            Some(|w, _| (472.0 + side(w), 470.0)),
+            Some(|w, _| (472.0 + shift(w), 470.0)),
             &[],
             Some("escape"),
         ),
         click_scene("brain_search_open", setup_brain, |w, _| {
-            (314.0 + side(w), 23.0)
+            (314.0 + shift(w), 23.0)
         }),
         steps_scene("brain_search", setup_brain, None, &[], Some("/ b u n")),
         steps_scene(
@@ -394,7 +404,7 @@ fn scenes() -> Vec<Scene> {
         steps_scene(
             "brain_collapsed_inspector",
             setup_brain_collapsed,
-            Some(|w, _| (300.0 + side(w), 470.0)),
+            Some(|w, _| (300.0 + shift(w), 470.0)),
             &[],
             None,
         ),
@@ -402,15 +412,15 @@ fn scenes() -> Vec<Scene> {
         steps_scene(
             "brain_collapsed_skills",
             setup_brain,
-            Some(|w, _| (140.0 + side(w), 93.0)),
+            Some(|w, _| (140.0 + shift(w), 93.0)),
             &[],
             Some("cmd-\\"),
         ),
         steps_scene(
             "brain_collapsed_learning",
             setup_brain_learning,
-            Some(|w, _| (140.0 + side(w), 125.0)),
-            &[|w, _| (458.0 + side(w), 23.0)],
+            Some(|w, _| (140.0 + shift(w), 125.0)),
+            &[|w, _| (458.0 + shift(w), 23.0)],
             Some("cmd-\\"),
         ),
         steps_scene(
@@ -424,13 +434,13 @@ fn scenes() -> Vec<Scene> {
         Scene {
             small: true,
             ..click_scene("brain_long_code_inspector", setup_brain, |w, _| {
-                (472.0 + side(w), 578.0)
+                (472.0 + shift(w), 578.0)
             })
         },
         // A staged Guidance item: its row's marker, then its inspector's title.
         scene("brain_staged", setup_brain_learning, false),
         click_scene("brain_staged_inspector", setup_brain_learning, |w, _| {
-            (472.0 + side(w), 120.0)
+            (472.0 + shift(w), 120.0)
         }),
         click_scene("brain_history", setup_brain, |w, _| (w - 56.0, 23.0)),
         click_scene(
@@ -438,12 +448,12 @@ fn scenes() -> Vec<Scene> {
             setup_brain_undo_failed,
             |w, _| (w - 56.0, 23.0),
         ),
-        click_scene("brain_skills", setup_brain, |w, _| (140.0 + side(w), 93.0)),
+        click_scene("brain_skills", setup_brain, |w, _| (140.0 + shift(w), 93.0)),
         steps_scene(
             "brain_skill_inspector",
             setup_brain,
-            Some(|w, _| (140.0 + side(w), 93.0)),
-            &[|w, _| (536.0 + side(w), 120.0)],
+            Some(|w, _| (140.0 + shift(w), 93.0)),
+            &[|w, _| (536.0 + shift(w), 120.0)],
             None,
         ),
         steps_scene(
@@ -472,29 +482,29 @@ fn scenes() -> Vec<Scene> {
         steps_scene(
             "brain_skill_proposals",
             setup_brain_skill_proposals,
-            Some(|w, _| (140.0 + side(w), 93.0)),
-            &[|w, _| (536.0 + side(w), 120.0)],
+            Some(|w, _| (140.0 + shift(w), 93.0)),
+            &[|w, _| (536.0 + shift(w), 120.0)],
             None,
         ),
         steps_scene(
             "brain_learning_health",
             setup_brain_learning,
-            Some(|w, _| (140.0 + side(w), 125.0)),
-            &[|w, _| (536.0 + side(w), 254.0)],
+            Some(|w, _| (140.0 + shift(w), 125.0)),
+            &[|w, _| (536.0 + shift(w), 254.0)],
             None,
         ),
         steps_scene(
             "brain_learning_agenda",
             setup_brain_learning,
-            Some(|w, _| (140.0 + side(w), 125.0)),
-            &[|w, _| (458.0 + side(w), 23.0), |_, _| (536.0, 134.0)],
+            Some(|w, _| (140.0 + shift(w), 125.0)),
+            &[|w, _| (458.0 + shift(w), 23.0), |_, _| (536.0, 134.0)],
             None,
         ),
         steps_scene(
             "brain_learning_research",
             setup_brain_learning,
-            Some(|w, _| (140.0 + side(w), 125.0)),
-            &[|w, _| (534.0 + side(w), 23.0), |_, _| (536.0, 164.0)],
+            Some(|w, _| (140.0 + shift(w), 125.0)),
+            &[|w, _| (534.0 + shift(w), 23.0), |_, _| (536.0, 164.0)],
             None,
         ),
         // Spaces: sources and quick access on the left; the open Space's files, and beside them who works
@@ -502,7 +512,7 @@ fn scenes() -> Vec<Scene> {
         Scene {
             small: true,
             ..click_scene("spaces", setup_spaces_overview, |w, _| {
-                (140.0 + side(w), 164.0)
+                (140.0 + shift(w), 164.0)
             })
         },
         scene(
@@ -522,7 +532,7 @@ fn scenes() -> Vec<Scene> {
         ),
         scene("spaces_overview", setup_spaces_overview, true),
         click_scene("spaces_my_space", setup_spaces, |w, _| {
-            (130.0 + side(w), 91.0)
+            (130.0 + shift(w), 91.0)
         }),
         click_scene("spaces_hide_sidebar", setup_spaces_overview, |_, _| {
             (HIDE_SIDEBAR, 23.0)
@@ -530,7 +540,7 @@ fn scenes() -> Vec<Scene> {
         steps_scene(
             "spaces_find_folder",
             setup_spaces,
-            Some(|w, _| (314.0 + side(w), 23.0)),
+            Some(|w, _| (314.0 + shift(w), 23.0)),
             &[],
             Some("a l b u m"),
         ),
@@ -539,7 +549,7 @@ fn scenes() -> Vec<Scene> {
             ..steps_scene(
                 "spaces_find_file",
                 setup_spaces_overview,
-                Some(|w, _| (314.0 + side(w), 23.0)),
+                Some(|w, _| (314.0 + shift(w), 23.0)),
                 &[],
                 Some("s o n g"),
             )
@@ -547,20 +557,20 @@ fn scenes() -> Vec<Scene> {
         Scene {
             small: true,
             ..click_scene("spaces_subfolder", setup_spaces, |w, _| {
-                (426.0 + side(w), 108.0)
+                (426.0 + shift(w), 108.0)
             })
         },
         steps_scene(
             "spaces_parent_folder",
             setup_spaces,
-            Some(|w, _| (426.0 + side(w), 108.0)),
-            &[|w, _| (490.0 + side(w), 23.0)],
+            Some(|w, _| (426.0 + shift(w), 108.0)),
+            &[|w, _| (490.0 + shift(w), 23.0)],
             None,
         ),
         steps_scene(
             "spaces_subfolder_new",
             setup_spaces,
-            Some(|w, _| (426.0 + side(w), 108.0)),
+            Some(|w, _| (426.0 + shift(w), 108.0)),
             &[|w, _| (w - 443.0, 68.0)],
             None,
         ),
@@ -600,15 +610,15 @@ fn scenes() -> Vec<Scene> {
             Some("r e"),
         ),
         // "New" opens the menu of folder, canvas, song, doc and upload.
-        click_scene("spaces_new_menu", setup_spaces, |w, _| (w - 417.0, 68.0)),
+        click_scene("spaces_new_menu", setup_spaces, |w, _| (w - 116.0, 68.0)),
         click_scene("spaces_all_folders", setup_spaces, |w, _| {
-            (392.0 + side(w), 23.0)
+            (392.0 + shift(w), 23.0)
         }),
         steps_scene(
             "spaces_filtered",
             setup_spaces,
-            Some(|w, _| (w - 473.0, 68.0)),
-            &[|w, _| (w - 473.0, 159.0)],
+            Some(|w, _| (w - 172.0, 68.0)),
+            &[|w, _| (w - 172.0, 159.0)],
             None,
         ),
         // Bot Info dialogs: Telegram (Connect) and routines (Create a routine).
@@ -821,7 +831,7 @@ fn scenes() -> Vec<Scene> {
         click_scene(
             "settings_move_data_background",
             setup_settings_move_data_running,
-            |w, _| (815.0 + side(w), 557.0),
+            |w, _| (815.0 + shift(w) / 2.0, 557.0),
         ),
         scene(
             "settings_move_data_summary",
@@ -831,7 +841,7 @@ fn scenes() -> Vec<Scene> {
         click_scene(
             "settings_move_data_details",
             setup_settings_move_data_summary,
-            |w, _| (455.0 + side(w), 459.0),
+            |w, _| (455.0 + shift(w) / 2.0, 459.0),
         ),
         scene("settings_move_data_notice", setup_move_notice, false),
         click_scene(
@@ -1049,12 +1059,12 @@ fn scenes() -> Vec<Scene> {
         steps_scene(
             "settings_usage_tabs_keyboard",
             setup_metrics_bottlenecks,
-            Some(|w, _| (493.0 + side(w), 92.0)),
+            Some(|w, _| (493.0 + shift(w) / 2.0, 92.0)),
             &[],
             Some("right enter"),
         ),
         Scene {
-            final_hover: Some(|_, _| (1095.0, 177.0)),
+            final_hover: Some(|w, _| (1095.0 + shift(w) / 2.0, 177.0)),
             ..scene(
                 "settings_usage_bottlenecks_trace_tooltip",
                 setup_metrics_bottlenecks,
@@ -1064,7 +1074,7 @@ fn scenes() -> Vec<Scene> {
         click_scene(
             "settings_usage_bottlenecks_trace",
             setup_metrics_bottlenecks,
-            |_, _| (1095.0, 177.0),
+            |w, _| (1095.0 + shift(w) / 2.0, 177.0),
         ),
         scene(
             "settings_usage_bottlenecks_empty",
@@ -2969,9 +2979,9 @@ const CHANNEL_STATE_MENU: ClickAt = |w, _| (channel_header_end(w) - 45.0, 32.0);
 const CHANNEL_STATE_BLOCKED: ClickAt = |w, _| (channel_header_end(w) - 55.0, 146.0);
 /// The first list row, under the sidebar's 46 px header and the 28 px "To review" label (the
 /// app sidebar, 8 px inset).
-const CHANNEL_FIRST_ROW: ClickAt = |w, _| (side(w) + 8.0 + 140.0, 100.0);
+const CHANNEL_FIRST_ROW: ClickAt = |w, _| (side_width(w) + 8.0 + 140.0, 100.0);
 /// The task row under "Started from this chat", right under the summary in the active chat.
-const CHANNEL_FIRST_TASK: ClickAt = |w, _| (520.0 + side(w), 308.0);
+const CHANNEL_FIRST_TASK: ClickAt = |w, _| (520.0 + shift(w), 308.0);
 
 /// `hh:mm` today (or `days_ago` days before) in the local zone, as the server's UTC stamp, so
 /// the page shows the same times on every run.
@@ -3342,8 +3352,9 @@ fn setup_settings_server_cant_connect(state: &mut AppState) {
 
 // The server row's ⋯ and the Version row's: 24 px buttons 16 px inside the right edge of the
 // 640 px page column.
-const SERVER_ROW_MORE: ClickAt = |w, _| (336.0 + (w - 336.0 + 640.0) / 2.0 - 28.0, 106.0);
-const SERVER_VERSION_MORE: ClickAt = |w, _| (336.0 + (w - 336.0 + 640.0) / 2.0 - 28.0, 163.0);
+const SERVER_ROW_MORE: ClickAt = |w, _| (page_x0(w) + (w - page_x0(w) + 640.0) / 2.0 - 28.0, 106.0);
+const SERVER_VERSION_MORE: ClickAt =
+    |w, _| (page_x0(w) + (w - page_x0(w) + 640.0) / 2.0 - 28.0, 163.0);
 /// Settings › Providers with Claude's row opened to its session and weekly windows.
 fn setup_settings_providers_expanded(state: &mut AppState) {
     setup_settings_providers(state);
@@ -3750,13 +3761,18 @@ fn setup_settings_connectors_error(state: &mut AppState) {
 // at about y 123 (header 50, subtitle, 24 px gap, section label, 8 px gap).
 const CONNECTORS_GMAIL_MORE: ClickAt = |w, _| {
     (
-        336.0 + (w - 336.0 + 688.0) / 2.0 - 24.0 - 640.0 + 291.0,
+        page_x0(w) + (w - page_x0(w) + 688.0) / 2.0 - 24.0 - 640.0 + 291.0,
         151.0,
     )
 };
 
 // 7d segment: 169 px left of the 688 px page column's right padding edge.
-const METRICS_RANGE_7D: ClickAt = |w, _| (336.0 + (w - 336.0 + 688.0) / 2.0 - 24.0 - 169.0, 37.0);
+const METRICS_RANGE_7D: ClickAt = |w, _| {
+    (
+        page_x0(w) + (w - page_x0(w) + 688.0) / 2.0 - 24.0 - 169.0,
+        37.0,
+    )
+};
 
 fn metrics_fixture() -> serde_json::Value {
     let days = [
