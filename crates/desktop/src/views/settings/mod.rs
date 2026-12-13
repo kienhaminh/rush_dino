@@ -26,25 +26,18 @@ use gpui::{
     StatefulInteractiveElement, Styled, Subscription, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
-    Icon, IconName, h_flex,
+    h_flex,
     input::{InputEvent, InputState},
     scroll::ScrollableElement as _,
     v_flex,
 };
-use gpui_kit_assets::IconName as KitIcon;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::client::openrouter_oauth::OpenRouterCallbackListener;
 use crate::models::{CliProviderStatus, ProviderProfileSummary, UpdateMode, UpdateStatusSnapshot};
 use crate::state::{AppState, NavSection, SettingsSectionKind};
-use crate::theme::{ActiveRushTheme, NOTE_HIDE_AFTER, RADIUS_SM, TYPE_MICRO, TYPE_SECONDARY};
-
-/// Height of a Settings sidebar row. With [`NAV_ROW_GAP`] rows keep the rail's 36px pitch, and
-/// [`NAV_LIST_TOP`] puts each row's centre on a rail button's centre line.
-const NAV_ROW_HEIGHT: gpui::Pixels = px(32.0);
-const NAV_ROW_GAP: gpui::Pixels = px(4.0);
-const NAV_LIST_TOP: gpui::Pixels = px(8.0);
+use crate::theme::{ActiveRushTheme, NOTE_HIDE_AFTER, TYPE_MICRO};
 
 /// One `(message, is_error)` note on a Settings page, such as `credentials_feedback`.
 pub(crate) type NoteSlot = fn(&mut SettingsView) -> Option<&mut Option<(String, bool)>>;
@@ -1103,34 +1096,23 @@ impl Render for SettingsView {
         } else {
             0
         };
-        let nav_row = |id: &'static str,
-                       kind: SettingsSectionKind,
-                       label: &'static str,
-                       icon: Icon,
-                       count: usize| {
-            let selected = active_section == kind;
-            h_flex()
-                .id(id)
-                .w_full()
-                .h(NAV_ROW_HEIGHT)
-                .px_2p5()
-                .gap_2p5()
-                .items_center()
-                .rounded(RADIUS_SM)
-                .cursor_pointer()
-                .text_size(TYPE_SECONDARY)
-                .line_height(px(18.0))
-                .when(selected, |this| {
-                    this.bg(rush.selection)
-                        .text_color(rush.text)
-                        .font_weight(gpui::FontWeight::MEDIUM)
-                })
-                .when(!selected, |this| {
-                    this.text_color(rush.text_muted)
-                        .hover(|s| s.bg(rush.fill).text_color(rush.text))
-                        .active(|s| s.bg(rush.selection))
-                })
-                .on_click(cx.listener(move |this, _, _, cx| {
+        // Six pages as tabs in the header row. Choosing one closes a key's form or a
+        // connector's panel and refreshes what the page lists.
+        let entity = cx.entity();
+        let tabs = crate::theme::segmented_control(
+            "settings-tab",
+            &[
+                (SettingsSectionKind::Providers, "Providers"),
+                (SettingsSectionKind::Connectors, "Connectors"),
+                (SettingsSectionKind::McpServers, "MCP servers"),
+                (SettingsSectionKind::Usage, "Usage"),
+                (SettingsSectionKind::Server, "Server"),
+                (SettingsSectionKind::App, "App"),
+            ],
+            active_section,
+            &rush,
+            move |kind, _, cx| {
+                entity.update(cx, |this, cx| {
                     match kind {
                         SettingsSectionKind::Connectors | SettingsSectionKind::McpServers => {
                             this.refresh_connectors(cx)
@@ -1142,114 +1124,57 @@ impl Render for SettingsView {
                         }
                         _ => {}
                     }
-                    // A key's form or a connector's panel closes with its page.
                     this.connectors.panel = None;
                     this.app_state.update(cx, |s, cx| {
                         s.navigate_settings(kind, cx);
                     });
                     cx.notify();
-                }))
-                .child(icon.size(px(16.0)).flex_shrink_0().text_color(if selected {
-                    rush.text
-                } else {
-                    rush.icon
-                }))
-                .child(div().flex_1().min_w_0().truncate().child(label))
-                .when(count > 0, |this| {
+                });
+            },
+        );
+
+        let header =
+            crate::theme::toolbar_title(crate::shell::window_drag(h_flex().id("settings-header")))
+                .w_full()
+                .h(crate::shell::WINDOW_HEADER_HEIGHT)
+                .flex_shrink_0()
+                .pl({
+                    let state = self.app_state.read(cx);
+                    // Clear the notch with a little air; shown, line up with the page.
+                    let air = if crate::shell::header_inset(state, window) > px(0.0) {
+                        px(8.0)
+                    } else {
+                        px(0.0)
+                    };
+                    crate::shell::row_start(
+                        crate::theme::page_content_padding(window),
+                        state,
+                        window,
+                    ) + air
+                })
+                .pr_4()
+                .gap_4()
+                .items_center()
+                .text_color(rush.text)
+                .child("Settings")
+                .child(tabs)
+                .when(waiting_computers > 0, |this| {
+                    // Pairing requests wait on Server; say so wherever the operator is.
                     this.child(
                         div()
                             .flex_shrink_0()
-                            .min_w(px(18.0))
-                            .h(px(18.0))
-                            .px_1()
+                            .px_2()
+                            .h(px(20.0))
                             .flex()
                             .items_center()
-                            .justify_center()
-                            .rounded(px(9.0))
+                            .rounded(px(10.0))
                             .bg(rush.accent)
                             .text_color(rush.on_accent)
                             .text_size(TYPE_MICRO)
-                            .line_height(px(18.0))
                             .font_weight(gpui::FontWeight::MEDIUM)
-                            .child(count.to_string()),
+                            .child(format!("{waiting_computers} waiting")),
                     )
-                })
-        };
-
-        // Header band with the "Settings" title, then a flat list of nav rows whose labels line
-        // up with the title and whose rows line up with the rail's buttons. Providers first: it is
-        // what chat needs.
-        let nav_list = v_flex()
-            .w_full()
-            .px_2()
-            .pt(NAV_LIST_TOP)
-            .pb_3()
-            .gap(NAV_ROW_GAP)
-            .child(nav_row(
-                "settings-nav-providers",
-                SettingsSectionKind::Providers,
-                "Providers",
-                Icon::new(IconName::Cpu),
-                0,
-            ))
-            .child(nav_row(
-                "settings-nav-connectors",
-                SettingsSectionKind::Connectors,
-                "Connectors",
-                Icon::new(KitIcon::Plug),
-                0,
-            ))
-            .child(nav_row(
-                "settings-nav-mcp-servers",
-                SettingsSectionKind::McpServers,
-                "MCP servers",
-                Icon::new(KitIcon::Blocks),
-                0,
-            ))
-            .child(nav_row(
-                "settings-nav-usage",
-                SettingsSectionKind::Usage,
-                "Usage",
-                Icon::new(IconName::ChartPie),
-                0,
-            ))
-            .child(nav_row(
-                "settings-nav-server",
-                SettingsSectionKind::Server,
-                "Server",
-                Icon::new(KitIcon::Server),
-                waiting_computers,
-            ))
-            .child(nav_row(
-                "settings-nav-app",
-                SettingsSectionKind::App,
-                "App",
-                Icon::new(KitIcon::SlidersHorizontal),
-                0,
-            ));
-
-        let sidebar = v_flex()
-            .id("settings-subnav")
-            .w(px(crate::theme::PAGE_SIDEBAR_WIDTH))
-            .h_full()
-            .flex_shrink_0()
-            .child(
-                crate::theme::toolbar_title(crate::shell::window_drag(
-                    h_flex().id("settings-subnav-header"),
-                ))
-                .h(crate::shell::WINDOW_HEADER_HEIGHT)
-                .flex_shrink_0()
-                .pl(crate::shell::row_start(
-                    px(16.0),
-                    self.app_state.read(cx),
-                    window,
-                ))
-                .pr_4()
-                .items_center()
-                .text_color(rush.text)
-                .child("Settings"),
-            )
-            .child(nav_list);
+                });
 
         let page_content = match active_section {
             SettingsSectionKind::Providers => providers::render_providers_section(self, &rush, cx),
@@ -1270,12 +1195,11 @@ impl Render for SettingsView {
         }
 
         let padding = crate::theme::page_content_padding(window);
-        let page = rush
-            .work_panel(div())
+        let scroller = div()
             .id("settings-page-scroll")
             .flex_1()
-            .min_w_0()
-            .h_full()
+            .min_h_0()
+            .w_full()
             .overflow_y_scroll()
             .track_scroll(&self.page_scroll)
             .vertical_scrollbar(&self.page_scroll)
@@ -1285,14 +1209,8 @@ impl Render for SettingsView {
                     .max_w(px(688.0))
                     .mx_auto()
                     .px(padding)
+                    .pt_2()
                     .pb(padding)
-                    // The page's blank top drags the window; it scrolls away with the page.
-                    .child(
-                        crate::shell::window_drag(div().id("settings-page-top"))
-                            .w_full()
-                            .h(padding)
-                            .flex_shrink_0(),
-                    )
                     .child(page_content)
                     .when(self.loading_data && self.config.is_none(), |this| {
                         this.child(
@@ -1304,12 +1222,21 @@ impl Render for SettingsView {
                         )
                     }),
             );
+        let page = crate::shell::work_area(
+            v_flex()
+                .size_full()
+                .child(header)
+                .child(scroller)
+                .into_any_element(),
+            rush,
+            self.app_state.read(cx),
+            window,
+        );
 
         let move_overlay = move_data::render_move_overlay(self, &rush, cx);
         h_flex()
             .size_full()
             .relative()
-            .child(sidebar)
             .child(page)
             .children(move_overlay)
     }
