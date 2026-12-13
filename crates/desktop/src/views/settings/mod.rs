@@ -35,7 +35,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::client::openrouter_oauth::OpenRouterCallbackListener;
-use crate::models::{CliProviderStatus, ProviderProfileSummary, UpdateMode, UpdateStatusSnapshot};
+use crate::models::{CliProviderStatus, ProviderProfileSummary};
 use crate::state::{AppState, NavSection, SettingsSectionKind};
 use crate::theme::{ActiveRushTheme, NOTE_HIDE_AFTER, TYPE_MICRO};
 
@@ -122,12 +122,7 @@ pub struct SettingsView {
     // Server -> Move data: the dialog, while it is open
     pub(crate) move_data: Option<move_data::MoveData>,
 
-    // Server -> Version
-    pub(crate) update_status: Option<UpdateStatusSnapshot>,
-    pub(crate) update_busy: bool,
-    /// A check for updates is running (the version row says so).
-    pub(crate) update_checking: bool,
-    pub(crate) update_feedback: Option<(String, bool)>,
+    // Server -> Version lives in `AppState.updates`, shared with the footer's update button.
 
     // Desktop updates are independent of the connected server.
     pub(crate) desktop_release: Option<crate::desktop_updates::DesktopRelease>,
@@ -254,10 +249,6 @@ impl SettingsView {
             connectors,
             devices: Default::default(),
             move_data: None,
-            update_status: None,
-            update_busy: false,
-            update_checking: false,
-            update_feedback: None,
             desktop_release: None,
             desktop_update_busy: false,
             desktop_update_downloading: false,
@@ -339,7 +330,8 @@ impl SettingsView {
             }
             view.expanded_accounts = fixture.expanded_accounts.into_iter().collect();
             if let Some(update_status) = fixture.update_status {
-                view.update_status = Some(update_status);
+                view.app_state
+                    .update(cx, |s, _| s.updates.server_status = Some(update_status));
             }
             if let Some(devices) = fixture.devices {
                 view.devices.blocked = devices::parse_blocked(&devices);
@@ -562,10 +554,6 @@ impl SettingsView {
         self.config_error = None;
         self.connectors.reset();
         self.devices = Default::default();
-        self.update_status = None;
-        self.update_busy = false;
-        self.update_checking = false;
-        self.update_feedback = None;
         self.cli_providers = None;
         self.cli_providers_loading = false;
         self.cli_providers_feedback = None;
@@ -583,6 +571,7 @@ impl SettingsView {
         };
         let conn_gen = self.last_connection_generation;
         self.loading_data = true;
+        self.app_state.update(cx, |s, cx| s.refresh_updates(cx));
         self.refresh_connectors(cx);
         if devices::devices_visible(self.app_state.read(cx)) {
             self.refresh_devices(cx);
@@ -595,11 +584,10 @@ impl SettingsView {
                     api.get_config(),
                     api.get_credentials(),
                     api.list_profiles(),
-                    api.get_version_status(),
                     api.get_server_host(),
                 )
             },
-            move |view, (config_res, creds_res, profiles_res, update_res, host_res), _| {
+            move |view, (config_res, creds_res, profiles_res, host_res), _| {
                 if view.last_connection_generation != conn_gen {
                     return;
                 }
@@ -616,9 +604,6 @@ impl SettingsView {
                 }
                 if let Ok(profiles) = profiles_res {
                     view.profiles = profiles;
-                }
-                if let Ok(status) = update_res {
-                    view.update_status = Some(status);
                 }
                 view.server_host = host_res.ok();
             },
@@ -672,144 +657,6 @@ impl SettingsView {
                 view.app_state.update(cx, |s, cx| s.refresh_usage(cx));
             },
         );
-    }
-
-    pub(crate) fn set_update_mode(&mut self, mode: UpdateMode, cx: &mut Context<Self>) {
-        let Some(api) = self.app_state.read(cx).api.clone() else {
-            return;
-        };
-        if self.update_busy {
-            return;
-        }
-        self.update_busy = true;
-        self.update_feedback = None;
-        self.spawn_api(
-            cx,
-            async move { api.patch_version_mode(mode).await },
-            |view, res, _| {
-                view.update_busy = false;
-                match res {
-                    Ok(status) => {
-                        view.update_status = Some(status);
-                        view.update_feedback = None;
-                    }
-                    Err(err) => {
-                        view.update_feedback = Some((err.message, true));
-                    }
-                }
-            },
-        );
-        cx.notify();
-    }
-
-    pub(crate) fn check_updates(&mut self, cx: &mut Context<Self>) {
-        let Some(api) = self.app_state.read(cx).api.clone() else {
-            return;
-        };
-        if self.update_busy {
-            return;
-        }
-        self.update_busy = true;
-        self.update_checking = true;
-        self.update_feedback = None;
-        self.spawn_api(
-            cx,
-            async move { api.post_version_check().await },
-            |view, res, cx| {
-                view.update_busy = false;
-                view.update_checking = false;
-                match res {
-                    Ok(status) => {
-                        let msg = if let Some(staged) = status.staged.as_ref() {
-                            format!("Update v{} staged and ready.", staged.version)
-                        } else {
-                            "No newer stable release is available.".to_owned()
-                        };
-                        view.update_status = Some(status);
-                        view.update_feedback = Some((msg, false));
-                        view.hide_note_later(|v| Some(&mut v.update_feedback), cx);
-                    }
-                    Err(err) => {
-                        view.update_feedback = Some((err.message, true));
-                    }
-                }
-            },
-        );
-        cx.notify();
-    }
-
-    /// Installs the staged server update: the managed launcher restarts the server on the new
-    /// version and the app reconnects on its own.
-    pub(crate) fn install_server_update(&mut self, cx: &mut Context<Self>) {
-        let Some(api) = self.app_state.read(cx).api.clone() else {
-            return;
-        };
-        if self.update_busy {
-            return;
-        }
-        self.update_busy = true;
-        self.update_feedback = None;
-        self.spawn_api(
-            cx,
-            async move {
-                api.post_version_upgrade().await?;
-                // The server may already be restarting; the request stands either way.
-                Ok::<_, crate::client::ApiError>(api.get_version_status().await.ok())
-            },
-            |view, res, _| {
-                view.update_busy = false;
-                match res {
-                    Ok(status) => {
-                        match status {
-                            Some(status) => view.update_status = Some(status),
-                            None => {
-                                if let Some(status) = view.update_status.as_mut() {
-                                    status.apply_requested = true;
-                                }
-                            }
-                        }
-                        view.update_feedback = Some((
-                            "Installing. The server restarts and RushDino reconnects on its own."
-                                .to_owned(),
-                            false,
-                        ));
-                    }
-                    Err(err) => {
-                        view.update_feedback = Some((err.message, true));
-                    }
-                }
-            },
-        );
-        cx.notify();
-    }
-
-    pub(crate) fn retry_update(&mut self, cx: &mut Context<Self>) {
-        let Some(api) = self.app_state.read(cx).api.clone() else {
-            return;
-        };
-        if self.update_busy {
-            return;
-        }
-        self.update_busy = true;
-        self.update_feedback = None;
-        self.spawn_api(
-            cx,
-            async move { api.post_version_retry().await },
-            |view, res, _| {
-                view.update_busy = false;
-                match res {
-                    Ok(status) => {
-                        view.update_status = Some(status);
-                        view.update_feedback =
-                            Some(("Retry queued for the managed launcher.".to_owned(), false));
-                    }
-                    Err(err) => {
-                        view.update_feedback = Some((err.message, true));
-                    }
-                }
-            },
-        );
-        cx.notify();
     }
 
     pub(crate) fn save_credential_field(

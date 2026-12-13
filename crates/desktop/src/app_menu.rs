@@ -10,6 +10,7 @@ actions!(
     rushdino,
     [
         About,
+        CheckForUpdates,
         Quit,
         OpenSettings,
         NewConversation,
@@ -51,6 +52,7 @@ pub fn app_menus() -> Vec<Menu> {
     vec![
         Menu::new(APP_NAME).items([
             MenuItem::action(format!("About {APP_NAME}"), About),
+            MenuItem::action("Check for Updates…", CheckForUpdates),
             MenuItem::separator(),
             MenuItem::action("Settings…", OpenSettings),
             MenuItem::separator(),
@@ -157,6 +159,13 @@ mod tests {
         assert!(matches!(
             &menus[0].items[0],
             MenuItem::Action { name, .. } if name.as_ref() == "About RushDino"
+        ));
+        // Right under About: it runs both checks and opens the update popover.
+        assert!(matches!(
+            &menus[0].items[1],
+            MenuItem::Action { name, action, .. }
+                if name.as_ref() == "Check for Updates…"
+                    && action.name() == CheckForUpdates.name()
         ));
         let mut actions = Vec::new();
         for menu in &menus {

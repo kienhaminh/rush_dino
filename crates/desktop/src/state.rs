@@ -25,6 +25,8 @@ use crate::views::composer::ComposerMessage;
 #[path = "state_moves.rs"]
 mod moves;
 pub use moves::{OpenedServer, TransferEndpoint, TransferServer};
+#[path = "state_updates.rs"]
+mod update_actions;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -251,6 +253,8 @@ pub struct AppState {
     pub server_status: ServerStatus,
     pub health: Option<HealthResponse>,
     pub api: Option<Arc<ApiClient>>,
+    /// Update status, latest releases and the footer popover (`state_updates.rs`).
+    pub updates: crate::updates::UpdatesState,
 
     pub conversations: Vec<ConversationSummary>,
     pub active_conversation_id: String,
@@ -604,6 +608,7 @@ impl AppState {
             state.local_binary_available = BackendProcess::resolve_server_binary().is_ok();
         }
         state.boot(cx);
+        state.start_updates(cx);
         match crate::client::composer_drafts::ComposerDraftStore::default().open_session() {
             Ok(session) => state.composer_session = Some(session),
             Err(err) => {
@@ -672,6 +677,7 @@ impl AppState {
             secret_store: default_secret_store(),
             server_status: ServerStatus::Starting,
             health: None,
+            updates: Default::default(),
             api: None,
             conversations: Vec::new(),
             active_conversation_id: ConversationSelection::DESKTOP_DEFAULT_ID.to_owned(),
@@ -1015,6 +1021,10 @@ impl AppState {
         self.health = Some(health.clone());
         self.server_status = ServerStatus::Ready(health);
         self.last_error = None;
+        // What the last server said about updates is not this one's.
+        self.updates.server_status = None;
+        self.updates.server_host = None;
+        self.refresh_updates(cx);
         self.refresh_all(cx);
         self.start_feed(cx);
         self.deliver_attachment_drafts(cx);

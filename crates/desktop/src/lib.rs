@@ -12,6 +12,7 @@ pub mod models;
 pub mod shell;
 pub mod state;
 pub mod theme;
+pub mod updates;
 pub mod vibrancy;
 pub mod views;
 

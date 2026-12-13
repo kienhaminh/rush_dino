@@ -370,6 +370,19 @@ impl BackendProcess {
         cmd
     }
 
+    /// This desktop started the server itself (a child it supervises), so app and server are one
+    /// install and update together. On macOS the app only connects to a service.
+    pub fn is_app_bound(&self) -> bool {
+        #[cfg(any(not(target_os = "macos"), test))]
+        {
+            self.child.is_some()
+        }
+        #[cfg(not(any(not(target_os = "macos"), test)))]
+        {
+            false
+        }
+    }
+
     /// Gracefully terminates any spawned child process.
     pub fn stop(&mut self) {
         #[cfg(any(not(target_os = "macos"), test))]
@@ -739,26 +752,72 @@ enum ServiceReply {
     Connection(ServiceConnection),
 }
 
-/// Refuses a server that needs a newer desktop, and a server from before device keys when this
-/// desktop signs with one.
-pub fn check_server_compat(health: &HealthResponse, uses_device_key: bool) -> Result<(), String> {
+/// Why this desktop and a server cannot talk.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CompatIssue {
+    /// The server needs a newer desktop: update the app.
+    ServerNeedsNewerApp,
+    /// The server is older than this desktop can use: update the server.
+    ServerTooOld,
+}
+
+const MSG_NEEDS_NEWER_APP: &str =
+    "This server needs a newer RushDino Desktop. Update the app, then connect again.";
+const MSG_NO_DEVICE_KEYS: &str = "This server runs an older RushDino that does not know device keys. Update RushDino on the server (rushdino update), then connect again.";
+const MSG_SERVER_OLDER: &str = "This server runs an older RushDino. Update RushDino on the server (rushdino update), then connect again.";
+
+impl CompatIssue {
+    /// The message the connection error page shows.
+    pub fn message(self, device_keys: bool) -> &'static str {
+        match (self, device_keys) {
+            (Self::ServerNeedsNewerApp, _) => MSG_NEEDS_NEWER_APP,
+            (Self::ServerTooOld, true) => MSG_NO_DEVICE_KEYS,
+            (Self::ServerTooOld, false) => MSG_SERVER_OLDER,
+        }
+    }
+
+    /// Recognises a message [`check_server_compat`] produced (a connection error carries only
+    /// the text).
+    pub fn from_message(message: &str) -> Option<Self> {
+        let message = message.trim();
+        if message == MSG_NEEDS_NEWER_APP {
+            Some(Self::ServerNeedsNewerApp)
+        } else if message == MSG_NO_DEVICE_KEYS || message == MSG_SERVER_OLDER {
+            Some(Self::ServerTooOld)
+        } else {
+            None
+        }
+    }
+}
+
+/// What keeps this desktop and the server from talking, if anything.
+pub fn server_compat_issue(
+    health: &HealthResponse,
+    uses_device_key: bool,
+) -> Option<(CompatIssue, bool)> {
     if health
         .min_client_api_version
         .is_some_and(|min| min > DESKTOP_API_VERSION)
     {
-        return Err(
-            "This server needs a newer RushDino Desktop. Update the app, then connect again."
-                .to_owned(),
-        );
+        return Some((CompatIssue::ServerNeedsNewerApp, false));
     }
     if uses_device_key && health.api_version.unwrap_or(1) < 2 {
-        return Err("This server runs an older RushDino that does not know device keys. Update RushDino on the server (rushdino update), then connect again.".to_owned());
+        return Some((CompatIssue::ServerTooOld, true));
     }
     // Before 3 the server signs requests without their query string.
     if health.api_version.unwrap_or(1) < DESKTOP_API_VERSION {
-        return Err("This server runs an older RushDino. Update RushDino on the server (rushdino update), then connect again.".to_owned());
+        return Some((CompatIssue::ServerTooOld, false));
     }
-    Ok(())
+    None
+}
+
+/// Refuses a server that needs a newer desktop, and a server from before device keys when this
+/// desktop signs with one.
+pub fn check_server_compat(health: &HealthResponse, uses_device_key: bool) -> Result<(), String> {
+    match server_compat_issue(health, uses_device_key) {
+        Some((issue, device_keys)) => Err(issue.message(device_keys).to_owned()),
+        None => Ok(()),
+    }
 }
 
 impl Drop for BackendProcess {
