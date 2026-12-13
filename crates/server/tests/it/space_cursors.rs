@@ -5,10 +5,7 @@
 //! - a teammate's turn logs its calls in a registry the cursors route never reads;
 //! - a frame written through Space is not placed on the canvas;
 //! - a bot that finished vanishes at once instead of lingering so its cursor can fade.
-use std::{
-    path::Path,
-    time::{Duration, Instant},
-};
+use std::time::{Duration, Instant};
 
 use reqwest::{Method, StatusCode};
 use serde_json::{json, Value};
@@ -21,10 +18,11 @@ fn step(tool: &str, args: Value) -> Value {
 
 #[tokio::test]
 async fn cursors_follow_main_and_a_teammate_on_a_canvas() {
-    let base = Path::new(env!("CARGO_TARGET_TMPDIR")).join("space_cursors");
-    let _ = std::fs::remove_dir_all(&base);
-    std::fs::create_dir_all(&base).unwrap();
-    let project = base.canonicalize().unwrap();
+    let base = tempfile::Builder::new()
+        .prefix("space_cursors-")
+        .tempdir_in(env!("CARGO_TARGET_TMPDIR"))
+        .unwrap();
+    let project = base.path().canonicalize().unwrap();
 
     let home = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
     let h = ToolHarness::start(home.path(), |_| {}).await;
