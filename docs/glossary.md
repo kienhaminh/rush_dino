@@ -183,7 +183,7 @@ An original message or feedback item that supports a remembered claim and lets t
 The user and agent environment in which information applies, including its interaction and feedback relationships; changes to that context remain part of its history.
 
 **Dreaming**:
-A scheduled overnight or idle background pass. Each bot learns with its working model. Main synthesizes team Guidance from reviewed nominations. The pass updates durable Memory and Guidance silently. See [Dreaming](features/memory.md#dreaming).
+A scheduled overnight or idle background pass. Each bot learns with its working model. Main synthesizes team Guidance from reviewed nominations. The pass updates durable Memory and Guidance silently and can apply verified skill revisions. The [proposal history](features/memory.md#proposal-history) records both accepted and rejected changes. See [Dreaming](features/memory.md#dreaming).
 
 **Pinned instruction**:
 A standing instruction saved in the operator’s own words by the bot in the conversation. It applies to that bot by default, or to the whole team when the operator says so. A newer instruction on the same topic supersedes the older one in that scope. See [Memory](features/memory.md#provenance-and-pinned-instructions).
@@ -202,6 +202,9 @@ A timed trace-tree step, from Main to one LLM or tool call.
 
 **Purpose**:
 Why an LLM call occurred (`chat`, `tool_loop`, `compaction`, `dreaming`, ...), recorded on its Span in daily rollups.
+
+**Task diagnostics**
+The harness groups each bot’s continuous work into one task with separate traces for its requests. A diagnostic issue groups comparable tasks that show the same signal for Dreaming to investigate. See [Task diagnostics and impact](features/memory.md#task-diagnostics-and-impact).
 
 **Issue**:
 The recurring failure a Guidance item addresses, named by one key so a dream proposes at most one item for it.

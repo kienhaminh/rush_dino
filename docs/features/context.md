@@ -32,6 +32,8 @@ Repository instructions arrive separately through [repository context](tools-and
 
 Why: inserting an ephemeral clock message before the last user turn and numbering assistant items by array index invalidated every byte from the prior turn onward — including multi-kilotoken tool outputs — on the first call of the following turn. Stamping each user turn deterministically and deriving IDs from message IDs keeps cross-turn prefixes intact.
 
+Dreaming calls have a separate stable prefix per stage. The harness hashes the stage, system text and any tool schemas for the routing key. Evidence, check results and variable work stay after the stable instructions. Dreaming diagnostics never enter the initial bot prompt.
+
 ### On-demand context
 
 - **Memory is searched when needed.** The `memory` tool searches material available to the current turn. No passive recall hint is added to a message.

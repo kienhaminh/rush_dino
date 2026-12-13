@@ -528,6 +528,42 @@ async fn merging_conflicting_personal_pins_keeps_both_sources_private() {
 }
 
 #[tokio::test]
+async fn merging_dream_reviews_matches_signals_and_renumbers_pending_work() {
+    let issue = |id: &str| {
+        format!(
+        "INSERT INTO dream_issues(id,agent_id,detector,signature,model,cohort,priority,status,
+           tasks,occurrences,created_at,updated_at)
+         VALUES('{id}','main','tool_failure','sig','m','c',1,'watching',1,1,'2026-12-01','2026-12-01')"
+    )
+    };
+    let (_dir, pool, _) = merge(
+        &[
+            &issue("local"),
+            "INSERT INTO dream_task_refresh(trace_id) VALUES('local-trace')",
+        ],
+        &[
+            &issue("other"),
+            "INSERT INTO dream_task_refresh(trace_id) VALUES('other-trace'),('local-trace')",
+            "INSERT INTO dream_runs(id,trigger,status,started_at) VALUES('run','schedule','completed','2026-12-01')",
+            "INSERT INTO dream_reviews(issue_id,dream_id,verdict,created_at)
+             VALUES('other','run','watching','2026-12-01')",
+        ],
+    ).await;
+    assert_eq!(
+        number(&pool, "SELECT count(*) FROM dream_task_refresh").await,
+        2
+    );
+    assert_eq!(
+        text(
+            &pool,
+            "SELECT issue_id FROM dream_reviews WHERE dream_id='run'"
+        )
+        .await,
+        "local"
+    );
+}
+
+#[tokio::test]
 async fn dreaming_that_had_not_caught_up_reads_the_merged_rows_too() {
     let mut target = TARGET.to_vec();
     target.pop();

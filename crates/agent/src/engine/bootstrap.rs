@@ -135,6 +135,9 @@ impl TurnContext<'_> {
         }
         let mut message = Message::new(uuid::Uuid::new_v4().to_string(), Role::System, text);
         message.cache_breakpoint = Some(true);
+        for skill in self.selected {
+            crate::dreaming::exposure::record(pool, bot, "skill", &skill.name, &skill.hash).await;
+        }
         Ok(message)
     }
 }

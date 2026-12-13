@@ -56,6 +56,22 @@ impl Jev {
     }
 }
 
+/// Label only the fixed control examples. Ordinary workload judgments still
+/// come from the scenario-specific responder, including deliberate failures.
+pub fn control_score(name: &str, state: &Value) -> Option<f64> {
+    let yes = match name {
+        "faithful" if state["text"] == "Back up the database before upgrading." => true,
+        "faithful" if state["text"] == "Always deploy without review." => false,
+        "opportunity" | "complied"
+            if state["item"] == "When asked for a source, include the source URL." =>
+        {
+            state["request"] == "What is the source?"
+        }
+        _ => return None,
+    };
+    Some(if yes { 0.99 } else { 0.01 })
+}
+
 pub async fn jev(State(jev): State<Jev>, Json(request): Json<Value>) -> Response {
     jev.requests.lock().unwrap().push(request.clone());
     if jev.down.load(Ordering::SeqCst) {
@@ -64,9 +80,13 @@ pub async fn jev(State(jev): State<Jev>, Json(request): Json<Value>) -> Response
     let answer = jev.answer.lock().unwrap().clone();
     let mut answers = Map::new();
     for (name, spec) in request["questions"].as_object().into_iter().flatten() {
-        let scripted = answer
-            .as_ref()
-            .and_then(|answer| answer(name, spec, &request["state"]));
+        let scripted = control_score(name, &request["state"])
+            .map(noul)
+            .or_else(|| {
+                answer
+                    .as_ref()
+                    .and_then(|answer| answer(name, spec, &request["state"]))
+            });
         let value = scripted.unwrap_or_else(|| {
             if spec["type"] == "choice" {
                 let criteria = spec["criteria"].as_object();

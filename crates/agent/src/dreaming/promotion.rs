@@ -170,6 +170,29 @@ pub async fn undo(pool: &SqlitePool, id: &str, reason: &str) -> Result<Promotion
     get(pool, id).await
 }
 
+/// Index a bounded set of current, independently supported private Space Memories. The index
+/// contains references only; the view rechecks scope and source visibility on every read.
+pub(super) async fn index_private_pending(pool: &SqlitePool) -> Result<usize> {
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    let ids: Vec<(String, String)> = sqlx::query_as(
+        "SELECT e.promotion_id,e.dream_id FROM dream_eligible_internal_knowledge e \
+         WHERE NOT EXISTS (SELECT 1 FROM dream_internal_knowledge i WHERE i.promotion_id=e.promotion_id) \
+         ORDER BY e.promotion_id LIMIT 20",
+    ).fetch_all(&mut *tx).await?;
+    let now = Utc::now().to_rfc3339();
+    for (id, dream) in &ids {
+        sqlx::query("INSERT INTO dream_internal_knowledge(promotion_id,indexed_at) VALUES (?1,?2)")
+            .bind(id)
+            .bind(&now)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("INSERT INTO dream_proposal_events(proposal_id,dream_id,status,reason,created_at,data_json) VALUES (?1,?2,'indexed','Private Space Memory indexed for scoped recall',?3,'{}')")
+            .bind(id).bind(dream).bind(&now).execute(&mut *tx).await?;
+    }
+    tx.commit().await?;
+    Ok(ids.len())
+}
+
 #[cfg(test)]
 #[path = "promotion_tests.rs"]
 mod tests;

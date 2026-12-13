@@ -9,7 +9,6 @@ use sqlx::SqlitePool;
 use uuid::Uuid;
 
 use super::{experience_sources, gather::tokens_of, runs};
-use crate::tracing::{traced, Purpose};
 
 const PAGE: i64 = 100;
 const INPUT_CHARS: usize = 1200;
@@ -168,7 +167,8 @@ impl Distiller<'_> {
             cli_sandbox: Default::default(),
         };
         let response =
-            traced::chat(&route.choice.provider, request, Purpose::Dreaming, None).await?;
+            crate::dreaming::telemetry::chat(&route.choice.provider, request, "experience", None)
+                .await?;
         let tokens = tokens_of(&response, &[system.to_owned(), input.to_owned()]);
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         runs::count_operations(

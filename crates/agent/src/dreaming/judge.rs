@@ -18,10 +18,7 @@ use serde_json::{json, Value};
 use sqlx::SqlitePool;
 use uuid::Uuid;
 
-use crate::{
-    jev::JevClient,
-    tracing::{traced, Purpose},
-};
+use crate::jev::JevClient;
 
 const DECISIONS_ENDPOINT: &str = "https://api.openai.com/v1/decisions";
 const MODEL_JUDGE_TIMEOUT: Duration = Duration::from_secs(60);
@@ -359,7 +356,7 @@ impl<'a> DreamJudge<'a> {
                 "Dream model unavailable for this run".into(),
             ));
         }
-        let call = traced::chat(self.provider, request, Purpose::Dreaming, None);
+        let call = crate::dreaming::telemetry::chat(self.provider, request, "judge", None);
         match tokio::time::timeout(MODEL_JUDGE_TIMEOUT, call).await {
             Ok(Err(AppError::ProviderFailed(failure)))
                 if failure.kind.is_retryable()

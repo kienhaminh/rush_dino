@@ -358,12 +358,12 @@ impl Consolidator<'_> {
                 let pending = records::pending_edits(self.pool).await?;
                 let already_pending = super::edit_key(&retry.proposed, &labels, &known)
                     .is_some_and(|key| pending.contains(&key));
+                let attempt = uuid::Uuid::new_v4().to_string();
                 let result = if already_pending {
                     Ok(())
                 } else {
-                    scoped
-                        .plan_scoped(&retry.proposed, &labels, &mut known, &mut plan)
-                        .await
+                    let check = scoped.plan_scoped(&retry.proposed, &labels, &mut known, &mut plan);
+                    super::super::telemetry::with_proposal(&attempt, Box::pin(check)).await
                 };
                 match result {
                     Ok(()) => plan.retry_deletes.push(key),
@@ -371,20 +371,15 @@ impl Consolidator<'_> {
                         let tokens = plan.tokens;
                         plan = Plan::default();
                         plan.tokens = tokens;
-                        plan.changes.push(self.dropped(
-                            &retry.proposed.op,
-                            &retry.proposed,
-                            &labels,
-                            reason,
-                        ));
+                        plan.changes
+                            .push(self.dropped(&attempt, &retry.proposed, &labels, reason));
                         plan.retry_deletes.push(key);
                     }
                     Err(Stop::Block(reason, rejection)) => {
                         let tokens = plan.tokens;
                         plan = Plan::default();
                         plan.tokens = tokens;
-                        let mut dropped =
-                            self.dropped(&retry.proposed.op, &retry.proposed, &labels, reason);
+                        let mut dropped = self.dropped(&attempt, &retry.proposed, &labels, reason);
                         dropped.detail["blockedBy"] = rejection.into();
                         plan.changes.push(dropped);
                         plan.retry_deletes.push(key);
@@ -394,6 +389,12 @@ impl Consolidator<'_> {
                         let tokens = plan.tokens;
                         plan = Plan::default();
                         plan.tokens = tokens;
+                        plan.deferred.push(self.dropped(
+                            &attempt,
+                            &retry.proposed,
+                            &labels,
+                            reason,
+                        ));
                         plan.retry_upserts.push((key, payload));
                     }
                     Err(Stop::Fail(error)) => return Err(error),
