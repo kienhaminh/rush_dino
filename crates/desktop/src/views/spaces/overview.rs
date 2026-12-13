@@ -40,12 +40,13 @@ impl SpacesView {
                         .child(primary_button("overview-first-folder")
                             .icon(Icon::new(KitIcon::Plus).size(px(14.0))).label("New Space")
                             .on_click(cx.listener(|this, _, window, cx| this.start_new_space(window, cx))))
-                        .child(secondary_button("overview-link-folder").label("Link existing folder")
+                        .child(secondary_button("overview-link-folder")
+                            .icon(Icon::new(KitIcon::FolderSymlink).size(px(14.0))).label("Link existing folder")
                             .on_click(cx.listener(|this, _, window, cx| this.add_space(window, cx))))),
             ))
             .when_some(self.new_space.as_ref(), |body, input| body.child(
                 h_flex().gap_2().items_center()
-                    .child(div().w(px(240.0)).child(field_control(Input::new(input))))
+                    .child(div().w(px(240.0)).child(crate::theme::field_control_sm(Input::new(input))))
                     .child(secondary_button("create-space-confirm").label("Create Space").on_click(cx.listener(|this, _, _, cx| this.commit_new_space(cx))))
                     .child(secondary_button("create-space-cancel").label("Cancel").on_click(cx.listener(|this, _, _, cx| { this.new_space = None; this.new_space_subscription = None; cx.notify(); })))
             ))
