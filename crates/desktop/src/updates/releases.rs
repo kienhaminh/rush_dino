@@ -1,6 +1,7 @@
-//! The latest stable releases on GitHub: `desktop-v*` tags for this app, `v*` tags for the
-//! server. Drafts and prereleases are skipped. The lookup is a [`ReleaseFetcher`] so tests and
-//! captures inject their own answer.
+//! The latest stable server release on GitHub (`v*` tags), for servers that cannot install
+//! themselves (hosted, Railway) and for the API-mismatch case. Drafts and prereleases are
+//! skipped. The lookup is a [`ServerFetcher`] so tests and captures inject their own answer.
+//! The desktop's own release comes from `desktop_updates::check`, not from here.
 
 use std::future::Future;
 use std::pin::Pin;
@@ -12,33 +13,22 @@ use serde::Deserialize;
 
 const RELEASES_API: &str =
     "https://api.github.com/repos/kienhaminh/rush_dino/releases?per_page=100";
-/// The public page of a release, where other platforms go for the app.
-pub const RELEASES_PAGE: &str = "https://github.com/kienhaminh/rush_dino/releases";
 
-/// The newest stable version of each part, when known.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct LatestReleases {
-    pub desktop: Option<Version>,
-    pub server: Option<Version>,
-    /// A lookup finished (even if it found nothing).
-    pub checked: bool,
-}
+pub type FetchFuture = Pin<Box<dyn Future<Output = Result<Option<Version>, String>> + Send>>;
 
-pub type FetchFuture = Pin<Box<dyn Future<Output = Result<LatestReleases, String>> + Send>>;
+/// Looks up the newest stable server version. Cloneable and cheap; the default asks GitHub.
+pub type ServerFetcher = Arc<dyn Fn() -> FetchFuture + Send + Sync>;
 
-/// Looks up [`LatestReleases`]. Cloneable and cheap; the default asks GitHub.
-pub type ReleaseFetcher = Arc<dyn Fn() -> FetchFuture + Send + Sync>;
-
-/// A fetcher that answers with `releases` and never touches the network.
-pub fn fixed_fetcher(releases: LatestReleases) -> ReleaseFetcher {
+/// A fetcher that answers with `version` and never touches the network.
+pub fn fixed_fetcher(version: Option<Version>) -> ServerFetcher {
     Arc::new(move || {
-        let releases = releases.clone();
-        Box::pin(async move { Ok(releases) })
+        let version = version.clone();
+        Box::pin(async move { Ok(version) })
     })
 }
 
 /// The unauthenticated GitHub lookup.
-pub fn github_fetcher() -> ReleaseFetcher {
+pub fn github_fetcher() -> ServerFetcher {
     Arc::new(|| Box::pin(fetch_github()))
 }
 
@@ -51,7 +41,7 @@ struct GhRelease {
     prerelease: bool,
 }
 
-async fn fetch_github() -> Result<LatestReleases, String> {
+async fn fetch_github() -> Result<Option<Version>, String> {
     let client = reqwest::Client::builder()
         .user_agent(concat!("RushDino-Desktop/", env!("CARGO_PKG_VERSION")))
         .timeout(Duration::from_secs(20))
@@ -68,11 +58,11 @@ async fn fetch_github() -> Result<LatestReleases, String> {
         .json()
         .await
         .map_err(|e| format!("Could not read the release list: {e}"))?;
-    Ok(latest_from(&releases))
+    Ok(latest_server_from(&releases))
 }
 
-fn latest_from(releases: &[GhRelease]) -> LatestReleases {
-    latest_from_tags(
+fn latest_server_from(releases: &[GhRelease]) -> Option<Version> {
+    latest_server_from_tags(
         releases
             .iter()
             .filter(|r| !r.draft && !r.prerelease)
@@ -80,32 +70,13 @@ fn latest_from(releases: &[GhRelease]) -> LatestReleases {
     )
 }
 
-/// The newest stable version among `tags` for each part. `desktop-v1.2.3` is the app, `v1.2.3`
-/// the server; a tag with a prerelease suffix or any other shape is ignored.
-pub fn latest_from_tags<'a>(tags: impl IntoIterator<Item = &'a str>) -> LatestReleases {
-    let mut out = LatestReleases {
-        checked: true,
-        ..LatestReleases::default()
-    };
-    for tag in tags {
-        let (slot, text) = if let Some(rest) = tag.strip_prefix("desktop-v") {
-            (&mut out.desktop, rest)
-        } else if let Some(rest) = tag.strip_prefix('v') {
-            (&mut out.server, rest)
-        } else {
-            continue;
-        };
-        let Ok(version) = Version::parse(text) else {
-            continue;
-        };
-        if !version.pre.is_empty() {
-            continue;
-        }
-        if slot.as_ref().is_none_or(|best| version > *best) {
-            *slot = Some(version);
-        }
-    }
-    out
+/// The newest stable server version among `tags`. `v1.2.3` is the server; a prerelease suffix,
+/// a `desktop-v*` tag or any other shape is ignored.
+pub fn latest_server_from_tags<'a>(tags: impl IntoIterator<Item = &'a str>) -> Option<Version> {
+    tags.into_iter()
+        .filter_map(|tag| Version::parse(tag.strip_prefix('v')?).ok())
+        .filter(|version| version.pre.is_empty())
+        .max()
 }
 
 #[cfg(test)]
@@ -113,46 +84,39 @@ mod tests {
     use super::*;
 
     #[test]
-    fn picks_the_newest_stable_version_of_each_part() {
-        let latest = latest_from_tags([
+    fn picks_the_newest_stable_server_version() {
+        let latest = latest_server_from_tags([
             "v0.2.0",
-            "desktop-v0.2.1",
             "desktop-v0.10.0",
             "v0.2.1",
-            "desktop-v0.3.0-rc.1",
+            "v0.3.0-rc.1",
             "nightly",
             "v",
         ]);
-        assert_eq!(latest.desktop, Some(Version::new(0, 10, 0)));
-        assert_eq!(latest.server, Some(Version::new(0, 2, 1)));
-        assert!(latest.checked);
+        assert_eq!(latest, Some(Version::new(0, 2, 1)));
     }
 
     #[test]
     fn drafts_and_prereleases_are_skipped() {
         let json = r#"[
-            {"tag_name":"desktop-v9.0.0","draft":true,"prerelease":false},
-            {"tag_name":"v9.0.0","draft":false,"prerelease":true},
+            {"tag_name":"v9.0.0","draft":true,"prerelease":false},
+            {"tag_name":"v9.1.0","draft":false,"prerelease":true},
             {"tag_name":"desktop-v0.2.1","draft":false,"prerelease":false},
             {"tag_name":"v0.2.0"}
         ]"#;
         let releases: Vec<GhRelease> = serde_json::from_str(json).unwrap();
-        let latest = latest_from(&releases);
-        assert_eq!(latest.desktop, Some(Version::new(0, 2, 1)));
-        assert_eq!(latest.server, Some(Version::new(0, 2, 0)));
+        assert_eq!(latest_server_from(&releases), Some(Version::new(0, 2, 0)));
     }
 
     #[test]
-    fn no_releases_is_checked_but_empty() {
-        let latest = latest_from_tags([]);
-        assert!(latest.checked && latest.desktop.is_none() && latest.server.is_none());
+    fn no_releases_is_none() {
+        assert_eq!(latest_server_from_tags([]), None);
     }
 
     #[test]
     fn the_fixed_fetcher_answers_without_a_network() {
-        let wanted = latest_from_tags(["v1.0.0"]);
-        let fetch = fixed_fetcher(wanted.clone());
+        let fetch = fixed_fetcher(Some(Version::new(1, 0, 0)));
         let got = futures::executor::block_on(fetch()).unwrap();
-        assert_eq!(got, wanted);
+        assert_eq!(got, Some(Version::new(1, 0, 0)));
     }
 }

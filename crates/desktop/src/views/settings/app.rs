@@ -6,6 +6,7 @@ use gpui_component::{Disableable, Sizable as _, switch::Switch, v_flex};
 use gpui_kit_assets::IconName as KitIcon;
 
 use crate::theme::{AppearancePreference, RushTheme};
+use crate::updates::AppPhase;
 
 use super::SettingsView;
 use super::components::{
@@ -21,6 +22,7 @@ pub fn render_app_section(
     let state = view.app_state.read(cx);
     let appearance = state.appearance;
     let developer_mode = state.developer_mode;
+    let feedback = state.updates.desktop_feedback();
 
     let app_for_appearance = view.app_state.clone();
     let appearance_row = settings_row(
@@ -67,7 +69,7 @@ pub fn render_app_section(
         render_version_row(view, rush, cx),
         developer_row,
     ];
-    if let Some((message, is_error)) = view.desktop_update_feedback.as_ref() {
+    if let Some((message, is_error)) = feedback.as_ref() {
         rows.push(
             div()
                 .py_3()
@@ -91,49 +93,56 @@ fn render_version_row(
     rush: &RushTheme,
     cx: &mut Context<SettingsView>,
 ) -> AnyElement {
-    let (tone, status) = if view.desktop_update_busy {
+    let updates = &view.app_state.read(cx).updates;
+    let downloading = updates.app == AppPhase::Working;
+    let checking = updates.desktop_checking;
+    let busy = checking || downloading;
+    let release = updates.desktop_release.is_some();
+    let failed = updates.desktop_feedback().is_some_and(|(_, error)| error);
+    let checked = updates.desktop_checked;
+    let newer = updates
+        .desktop_release
+        .as_ref()
+        .map(|release| format!("v{}", release.version));
+    let (tone, status) = if busy {
         (
             DotTone::Live,
-            if view.desktop_update_downloading {
+            if downloading {
                 "Preparing update"
             } else {
                 "Checking for updates"
             },
         )
-    } else if view
-        .desktop_update_feedback
-        .as_ref()
-        .is_some_and(|(_, error)| *error)
-    {
+    } else if failed {
         (DotTone::Bad, "Update unavailable")
-    } else if view.desktop_release.is_some() {
+    } else if release {
         (DotTone::Live, "Update available")
-    } else if view.desktop_update_checked {
+    } else if checked {
         (DotTone::Ok, "Up to date")
     } else {
         (DotTone::Idle, "Not checked")
     };
-    let newer = view
-        .desktop_release
-        .as_ref()
-        .map(|release| format!("v{}", release.version));
+    let app_state = view.app_state.clone();
     let check = crate::theme::action_icon(
         "settings-desktop-update-check",
         KitIcon::RotateCw,
         "Check for desktop updates",
     )
-    .loading(view.desktop_update_busy && !view.desktop_update_downloading)
-    .disabled(view.desktop_update_busy)
-    .on_click(cx.listener(|this, _, _, cx| this.check_desktop_updates(cx)));
+    .loading(checking)
+    .disabled(busy)
+    .on_click(move |_, _, cx| {
+        app_state.update(cx, |s, cx| s.check_desktop_update(true, cx));
+    });
     let mut actions = vec![check.into_any_element()];
-    if view.desktop_release.is_some() {
+    if release {
+        let app_state = view.app_state.clone();
         actions.push(
             soft_button("settings-desktop-update-install", cx, rush)
                 .label("Update desktop app")
-                .disabled(view.desktop_update_busy)
-                .on_click(
-                    cx.listener(|this, _, window, cx| this.download_desktop_update(window, cx)),
-                )
+                .disabled(busy)
+                .on_click(move |_, _, cx| {
+                    app_state.update(cx, |s, cx| s.update_app(cx));
+                })
                 .into_any_element(),
         );
     }

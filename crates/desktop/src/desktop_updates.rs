@@ -25,6 +25,20 @@ pub struct DesktopRelease {
     suffix: &'static str,
 }
 
+impl DesktopRelease {
+    /// A release that was never downloadable, for captures and tests that set state directly.
+    #[cfg(any(test, feature = "visual-snapshot"))]
+    pub fn fixture(version: &str) -> Self {
+        Self {
+            version: version.to_owned(),
+            url: String::new(),
+            digest: [0; 32],
+            size: 0,
+            suffix: ".zip",
+        }
+    }
+}
+
 #[derive(Deserialize)]
 struct Release {
     tag_name: String,

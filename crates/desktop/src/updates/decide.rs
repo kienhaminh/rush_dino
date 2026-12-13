@@ -3,7 +3,7 @@
 
 use semver::Version;
 
-use super::{AppPhase, LatestReleases};
+use super::AppPhase;
 use crate::client::backend::CompatIssue;
 use crate::models::UpdateStatusSnapshot;
 use crate::models::chat::ServerHost;
@@ -61,7 +61,10 @@ pub const REPAIR_COMMAND: &str = "rushdino updates repair";
 #[derive(Debug, Clone)]
 pub struct Inputs {
     pub app_version: String,
-    pub latest: LatestReleases,
+    /// The newer desktop release that can be installed here, when known.
+    pub app_latest: Option<Version>,
+    /// The newest stable server release, when known.
+    pub server_latest: Option<Version>,
     /// The connected server's version (its update status, else its health).
     pub server_version: Option<String>,
     pub server_status: Option<UpdateStatusSnapshot>,
@@ -200,8 +203,7 @@ fn plural_bots(n: usize) -> String {
 /// The newer app version, or `None` when the app is current or the latest is unknown.
 fn app_target(inputs: &Inputs) -> Option<String> {
     inputs
-        .latest
-        .desktop
+        .app_latest
         .as_ref()
         .map(Version::to_string)
         .filter(|latest| newer(latest, &inputs.app_version))
@@ -220,8 +222,7 @@ fn server_target(inputs: &Inputs) -> Option<String> {
             .map(|s| s.version.clone())
             .filter(|staged| newer(staged, current)),
         ServerPlacement::Hosted { .. } => inputs
-            .latest
-            .server
+            .server_latest
             .as_ref()
             .map(Version::to_string)
             .filter(|latest| newer(latest, current)),
@@ -231,7 +232,7 @@ fn server_target(inputs: &Inputs) -> Option<String> {
 fn app_row(inputs: &Inputs, to: Option<String>, status: RowStatus) -> RowSpec {
     let hint = match &inputs.app {
         AppPhase::Failed(message) => Some(message.clone()),
-        AppPhase::Handed => Some("Drag RushDino to Applications to finish.".to_owned()),
+        AppPhase::Saved(path) => Some(format!("Saved to {path}. Open it to install.")),
         _ => None,
     };
     RowSpec {
@@ -472,8 +473,8 @@ pub fn decide(inputs: &Inputs) -> Option<UpdateView> {
                 (Part::App, _) => (
                     format!("RushDino {to} is ready"),
                     Some(match &bots {
-                        Some(b) => format!("Opens the installer. {b} working right now."),
-                        None => "Opens the installer; drag RushDino to Applications.".to_owned(),
+                        Some(b) => format!("The app restarts. {b} working right now."),
+                        None => "Installs the update, then the app restarts.".to_owned(),
                     }),
                     Some(button("Update app", Action::UpdateApp, true)),
                 ),
@@ -517,7 +518,7 @@ fn mismatch(inputs: &Inputs, issue: CompatIssue) -> UpdateView {
             "App needs a newer server",
             server_row(
                 inputs,
-                inputs.latest.server.as_ref().map(Version::to_string),
+                inputs.server_latest.as_ref().map(Version::to_string),
                 None,
                 RowStatus::Failed,
             ),
@@ -618,18 +619,16 @@ mod tests {
         }
     }
 
-    fn latest(app: Option<&str>, server: Option<&str>) -> LatestReleases {
-        LatestReleases {
-            desktop: app.map(|v| Version::parse(v).unwrap()),
-            server: server.map(|v| Version::parse(v).unwrap()),
-            checked: true,
-        }
+    fn set_latest(i: &mut Inputs, app: Option<&str>, server: Option<&str>) {
+        i.app_latest = app.map(|v| Version::parse(v).unwrap());
+        i.server_latest = server.map(|v| Version::parse(v).unwrap());
     }
 
     fn base() -> Inputs {
         Inputs {
             app_version: "0.2.0".to_owned(),
-            latest: latest(Some("0.2.0"), Some("0.2.0")),
+            app_latest: Some(Version::new(0, 2, 0)),
+            server_latest: Some(Version::new(0, 2, 0)),
             server_version: Some("0.2.0".to_owned()),
             server_status: Some(status(true, None)),
             placement: Some(ServerPlacement::Managed),
@@ -657,7 +656,7 @@ mod tests {
     #[test]
     fn nothing_to_show_when_releases_are_unknown() {
         let mut i = base();
-        i.latest = LatestReleases::default();
+        set_latest(&mut i, None, None);
         assert_eq!(decide(&i), None);
         i.placement = None;
         i.server_status = None;
@@ -667,14 +666,14 @@ mod tests {
     #[test]
     fn an_older_release_than_installed_is_not_an_update() {
         let mut i = base();
-        i.latest = latest(Some("0.1.9"), Some("0.1.9"));
+        set_latest(&mut i, Some("0.1.9"), Some("0.1.9"));
         assert_eq!(decide(&i), None);
     }
 
     #[test]
     fn nothing_to_show_before_a_managed_server_staged_its_update() {
         let mut i = base();
-        i.latest = latest(Some("0.2.0"), Some("0.2.1"));
+        set_latest(&mut i, Some("0.2.0"), Some("0.2.1"));
         // A managed server fetches and stages its own update; until then there is no button.
         assert_eq!(decide(&i), None);
     }
@@ -682,7 +681,7 @@ mod tests {
     #[test]
     fn two_updates_with_a_managed_server_update_server_then_app() {
         let mut i = base();
-        i.latest = latest(Some("0.2.1"), Some("0.2.1"));
+        set_latest(&mut i, Some("0.2.1"), Some("0.2.1"));
         i.server_status = Some(status(true, Some("0.2.1")));
         let view = decide(&i).unwrap();
         assert_eq!(view.footer, FooterState::Ready);
@@ -703,7 +702,7 @@ mod tests {
     fn an_app_bound_server_is_one_row_with_restart_to_update() {
         let mut i = base();
         i.placement = Some(ServerPlacement::AppBound);
-        i.latest = latest(Some("0.2.1"), Some("0.2.1"));
+        set_latest(&mut i, Some("0.2.1"), Some("0.2.1"));
         let view = decide(&i).unwrap();
         assert_eq!(view.popover.title, "RushDino 0.2.1 is ready");
         assert_eq!(view.popover.rows.len(), 1);
@@ -719,7 +718,7 @@ mod tests {
     fn an_app_bound_server_never_shows_its_own_row() {
         let mut i = base();
         i.placement = Some(ServerPlacement::AppBound);
-        i.latest = latest(Some("0.2.0"), Some("0.2.1"));
+        set_latest(&mut i, Some("0.2.0"), Some("0.2.1"));
         assert_eq!(decide(&i), None);
     }
 
@@ -729,7 +728,7 @@ mod tests {
         i.placement = Some(ServerPlacement::Hosted { image: true });
         i.server_label = "Railway".to_owned();
         i.server_status = Some(status(false, None));
-        i.latest = latest(Some("0.2.1"), Some("0.2.1"));
+        set_latest(&mut i, Some("0.2.1"), Some("0.2.1"));
         let view = decide(&i).unwrap();
         assert_eq!(view.popover.title, "2 updates");
         let server = &view.popover.rows[1];
@@ -755,7 +754,7 @@ mod tests {
         let mut i = base();
         i.placement = Some(ServerPlacement::Hosted { image: false });
         i.server_status = Some(status(false, None));
-        i.latest = latest(Some("0.2.0"), Some("0.2.1"));
+        set_latest(&mut i, Some("0.2.0"), Some("0.2.1"));
         let view = decide(&i).unwrap();
         assert_eq!(view.popover.title, "Server 0.2.1 is ready");
         assert_eq!(labels(&view), ["Later", "Copy command"]);
@@ -778,7 +777,7 @@ mod tests {
     #[test]
     fn a_single_app_update_has_one_primary_button() {
         let mut i = base();
-        i.latest = latest(Some("0.2.1"), Some("0.2.0"));
+        set_latest(&mut i, Some("0.2.1"), Some("0.2.0"));
         let view = decide(&i).unwrap();
         assert_eq!(view.popover.title, "RushDino 0.2.1 is ready");
         assert_eq!(labels(&view), ["Later", "Update app"]);
@@ -801,7 +800,7 @@ mod tests {
         assert_eq!(decide(&i).unwrap().footer, FooterState::Installing);
 
         let mut i = base();
-        i.latest = latest(Some("0.2.1"), None);
+        set_latest(&mut i, Some("0.2.1"), None);
         i.app = AppPhase::Working;
         assert_eq!(decide(&i).unwrap().footer, FooterState::Installing);
     }
@@ -848,7 +847,7 @@ mod tests {
     #[test]
     fn a_failed_app_update_can_be_tried_again() {
         let mut i = base();
-        i.latest = latest(Some("0.2.1"), None);
+        set_latest(&mut i, Some("0.2.1"), None);
         i.app = AppPhase::Failed("The download was cut off.".to_owned());
         let view = decide(&i).unwrap();
         assert_eq!(view.footer, FooterState::Failed);
@@ -865,7 +864,7 @@ mod tests {
         i.compat = Some(CompatIssue::ServerNeedsNewerApp);
         i.server_status = None;
         i.server_version = None;
-        i.latest = latest(Some("0.3.0"), None);
+        set_latest(&mut i, Some("0.3.0"), None);
         let view = decide(&i).unwrap();
         assert_eq!(view.footer, FooterState::Mismatch);
         assert_eq!(view.popover.title, "Server needs a newer app");
@@ -893,7 +892,7 @@ mod tests {
     #[test]
     fn mismatch_wins_over_every_other_state() {
         let mut i = base();
-        i.latest = latest(Some("0.2.1"), Some("0.2.1"));
+        set_latest(&mut i, Some("0.2.1"), Some("0.2.1"));
         i.compat = Some(CompatIssue::ServerNeedsNewerApp);
         assert_eq!(decide(&i).unwrap().footer, FooterState::Mismatch);
     }
@@ -914,7 +913,7 @@ mod tests {
     #[test]
     fn present_prefers_an_actionable_view() {
         let mut i = base();
-        i.latest = latest(Some("0.2.1"), None);
+        set_latest(&mut i, Some("0.2.1"), None);
         assert_eq!(present(&i, true, true).unwrap().footer, FooterState::Ready);
     }
 

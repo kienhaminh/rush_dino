@@ -2662,6 +2662,8 @@ fn setup_settings_server(state: &mut AppState) {
 fn setup_settings_app(state: &mut AppState) {
     state.active_section = NavSection::Settings;
     state.active_settings_section = SettingsSectionKind::App;
+    // The desktop check is in flight, as it is on first opening.
+    state.updates.desktop_checking = true;
 }
 
 fn setup_hosted_server(state: &mut AppState) {
@@ -3414,8 +3416,7 @@ fn updates_fixture(
     app_update: bool,
     open: bool,
 ) {
-    use rushdino_desktop::updates::LatestReleases;
-    let app = rushdino_desktop::updates::app_version();
+    use rushdino_desktop::desktop_updates::DesktopRelease;
     let mut status = update_status_fixture();
     status.managed_service = managed;
     status.install_supported = managed;
@@ -3425,19 +3426,14 @@ fn updates_fixture(
         sha256: "00".repeat(32),
     });
     state.updates.server_status = Some(status);
-    state.updates.latest = LatestReleases {
-        desktop: Some(if app_update {
-            next_app_version()
-        } else {
-            semver::Version::parse(app).unwrap()
-        }),
-        server: Some(
-            staged
-                .and_then(|v| semver::Version::parse(v).ok())
-                .unwrap_or_else(|| semver::Version::parse("0.1.3").unwrap()),
-        ),
-        checked: true,
-    };
+    state.updates.desktop_release =
+        app_update.then(|| DesktopRelease::fixture(&next_app_version().to_string()));
+    state.updates.desktop_checked = true;
+    state.updates.latest_server = Some(
+        staged
+            .and_then(|v| semver::Version::parse(v).ok())
+            .unwrap_or_else(|| semver::Version::parse("0.1.3").unwrap()),
+    );
     state.updates.open = open;
 }
 
@@ -3464,7 +3460,7 @@ fn setup_updates_hosted(state: &mut AppState) {
     state.updates.server_host = Some(host_fixture("web", Some("Railway")));
     updates_fixture(state, false, None, true, true);
     // The server's latest release is newer than what runs there.
-    state.updates.latest.server = Some(semver::Version::parse("0.1.4").unwrap());
+    state.updates.latest_server = Some(semver::Version::parse("0.1.4").unwrap());
 }
 
 fn setup_updates_mismatch(state: &mut AppState) {
