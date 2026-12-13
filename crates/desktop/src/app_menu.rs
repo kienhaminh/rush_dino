@@ -1,4 +1,4 @@
-//! macOS menu bar and standard shortcuts (Apple HIG: app, File, Edit, View and Window menus;
+//! macOS menu bar and standard shortcuts (Apple HIG: app, File, Edit, View, Go and Window menus;
 //! every shortcut is reachable from a menu item).
 
 use gpui::{App, KeyBinding, Menu, MenuItem, OsAction, SystemMenuType, actions};
@@ -17,6 +17,11 @@ actions!(
         Minimize,
         Zoom,
         ToggleSidebar,
+        GoHome,
+        GoBrain,
+        GoBoard,
+        GoChannels,
+        GoSpaces,
         Hide,
         HideOthers,
         ShowAll
@@ -34,6 +39,11 @@ pub fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("cmd-w", CloseWindow, None),
         KeyBinding::new("cmd-m", Minimize, None),
         KeyBinding::new("cmd-\\", ToggleSidebar, None),
+        KeyBinding::new("cmd-1", GoHome, None),
+        KeyBinding::new("cmd-2", GoBrain, None),
+        KeyBinding::new("cmd-3", GoBoard, None),
+        KeyBinding::new("cmd-4", GoChannels, None),
+        KeyBinding::new("cmd-5", GoSpaces, None),
     ]
 }
 
@@ -67,6 +77,13 @@ pub fn app_menus() -> Vec<Menu> {
             MenuItem::os_action("Select All", input::SelectAll, OsAction::SelectAll),
         ]),
         Menu::new("View").items([MenuItem::action("Toggle Sidebar", ToggleSidebar)]),
+        Menu::new("Go").items([
+            MenuItem::action("Home", GoHome),
+            MenuItem::action("Brain", GoBrain),
+            MenuItem::action("Board", GoBoard),
+            MenuItem::action("Channels", GoChannels),
+            MenuItem::action("Spaces", GoSpaces),
+        ]),
         Menu::new("Window").items([
             MenuItem::action("Minimize", Minimize),
             MenuItem::action("Zoom", Zoom),
@@ -125,13 +142,18 @@ mod tests {
         assert_eq!(bound_action("cmd-w"), Some(CloseWindow.name()));
         assert_eq!(bound_action("cmd-m"), Some(Minimize.name()));
         assert_eq!(bound_action("cmd-\\"), Some(ToggleSidebar.name()));
+        assert_eq!(bound_action("cmd-1"), Some(GoHome.name()));
+        assert_eq!(bound_action("cmd-2"), Some(GoBrain.name()));
+        assert_eq!(bound_action("cmd-3"), Some(GoBoard.name()));
+        assert_eq!(bound_action("cmd-4"), Some(GoChannels.name()));
+        assert_eq!(bound_action("cmd-5"), Some(GoSpaces.name()));
     }
 
     #[test]
     fn every_shortcut_is_reachable_from_a_menu() {
         let menus = app_menus();
         let names: Vec<_> = menus.iter().map(|m| m.name.as_ref()).collect();
-        assert_eq!(names, [APP_NAME, "File", "Edit", "View", "Window"]);
+        assert_eq!(names, [APP_NAME, "File", "Edit", "View", "Go", "Window"]);
         assert!(matches!(
             &menus[0].items[0],
             MenuItem::Action { name, .. } if name.as_ref() == "About RushDino"

@@ -1,23 +1,31 @@
+pub mod app_sidebar;
+pub mod notch;
 pub mod page_sidebar;
-pub mod rail;
+pub mod quota;
 pub mod root;
+pub mod sidebar_state;
 pub mod status;
+pub mod updates;
 
 use gpui::{
     DispatchPhase, InteractiveElement, IntoElement, MouseButton, MouseMoveEvent, MouseUpEvent,
     Styled as _, px,
 };
 
+pub use notch::work_area;
 pub use root::RootShell;
+pub use sidebar_state::{
+    APP_SIDEBAR_WIDTH, SidebarState, app_sidebar_width, header_inset, header_inset_for,
+    notch_width, row_start,
+};
 
-/// Height of the page header rows at the window's top edge (page titles, sidebar actions,
+/// Height of the header rows at the window's top edge (the app sidebar's header, page titles,
 /// transcript pill, inspector close), which drag the window and share the macOS traffic
 /// lights' centre line. There is no separate window header row.
 pub const WINDOW_HEADER_HEIGHT: gpui::Pixels = gpui::px(46.0);
 
 /// Where the macOS traffic lights sit: the close light's top-left corner in the window,
-/// centred in the top header band; the close light's centre lies on the rail icons'
-/// centre line (48px rail: x = 24 - 7).
+/// centred in the top header band.
 pub const TRAFFIC_LIGHTS_ORIGIN: gpui::Point<gpui::Pixels> = gpui::Point {
     x: px(17.0),
     y: px(16.0),
@@ -26,10 +34,6 @@ pub const TRAFFIC_LIGHTS_ORIGIN: gpui::Point<gpui::Pixels> = gpui::Point {
 /// How far the three traffic lights reach into the window, measured on macOS 26 (the
 /// zoom light ends at about 77pt).
 pub const TRAFFIC_LIGHTS_REACH: gpui::Pixels = px(78.0);
-
-/// Left inset, from a page's left edge beside the rail, that a header row at the window top
-/// keeps so its first item clears the traffic lights (mock `.side .lh{padding-left:44px}`).
-pub const LIGHTS_INSET: gpui::Pixels = px(44.0);
 
 /// Where top-left content starts, from the window's left edge, so it clears the lights.
 pub const TRAFFIC_LIGHTS_CLEARANCE: gpui::Pixels = px(92.0);
@@ -44,30 +48,10 @@ pub fn lights_inset(left: gpui::Pixels, fullscreen: bool) -> gpui::Pixels {
     }
 }
 
-/// The rail's top padding: its first item starts below the lights.
-pub fn rail_top_padding(fullscreen: bool) -> gpui::Pixels {
-    if fullscreen {
-        px(8.0)
-    } else {
-        WINDOW_HEADER_HEIGHT + px(8.0)
-    }
-}
-
 /// Left padding for a top-left row whose left edge sits at `left` in the window: `pad`, or
 /// more so its content clears the traffic lights (no more in full screen).
 pub fn lights_padding(pad: gpui::Pixels, left: gpui::Pixels, fullscreen: bool) -> gpui::Pixels {
     pad.max(lights_inset(left, fullscreen))
-}
-
-/// [`lights_padding`] for a row in `window` (a sidebar's first header row, a title row).
-pub fn clear_lights(pad: gpui::Pixels, left: gpui::Pixels, window: &gpui::Window) -> gpui::Pixels {
-    lights_padding(pad, left, window.is_fullscreen())
-}
-
-/// [`clear_lights`] for a row whose left edge is the rail's right edge (a page sidebar's
-/// header row, a page title row).
-pub fn clear_lights_beside_rail(pad: gpui::Pixels, window: &gpui::Window) -> gpui::Pixels {
-    clear_lights(pad, rail::RAIL_WIDTH, window)
 }
 
 /// Marks a press on the element as taken, so the `window_drag` row it sits in does not drag
@@ -351,12 +335,6 @@ mod tests {
         );
     }
 
-    // Failure case: a page header row's first item runs under the traffic lights.
-    #[test]
-    fn the_lights_inset_clears_the_traffic_lights() {
-        assert!(rail::RAIL_WIDTH + LIGHTS_INSET >= TRAFFIC_LIGHTS_REACH + px(12.0));
-    }
-
     // Failure case: the traffic lights fall off the page header rows' centre line.
     #[test]
     fn the_traffic_lights_sit_inside_the_window_header_row() {
@@ -369,55 +347,34 @@ mod tests {
         );
     }
 
-    // Failure cases: content right of the rail or at the window edge starts under the
-    // lights; content that already clears them gets pushed further; full screen (no
-    // lights) keeps an inset.
+    // Failure cases: content at the window edge starts under the lights; content that
+    // already clears them gets pushed further; full screen (no lights) keeps an inset.
     #[test]
     fn top_left_content_is_inset_just_enough_to_clear_the_traffic_lights() {
         assert!(TRAFFIC_LIGHTS_CLEARANCE >= TRAFFIC_LIGHTS_REACH + px(8.0));
-        assert_eq!(
-            lights_inset(rail::RAIL_WIDTH, false),
-            px(44.0),
-            "beside the rail"
-        );
-        assert_eq!(lights_inset(px(0.0), false), px(92.0), "no rail");
+        assert_eq!(lights_inset(px(0.0), false), px(92.0), "window edge");
         assert_eq!(lights_inset(px(300.0), false), px(0.0), "already clear");
-        assert_eq!(lights_inset(rail::RAIL_WIDTH, true), px(0.0), "full screen");
-        assert_eq!(
-            rail::RAIL_WIDTH + lights_inset(rail::RAIL_WIDTH, false),
-            TRAFFIC_LIGHTS_CLEARANCE
-        );
+        assert_eq!(lights_inset(px(0.0), true), px(0.0), "full screen");
     }
 
-    // Failure case: the rail's first item sits under the lights, or keeps the lights' room
-    // in full screen where they are gone.
-    #[test]
-    fn the_rail_starts_below_the_traffic_lights() {
-        let lights_bottom = TRAFFIC_LIGHTS_ORIGIN.y + px(14.0);
-        assert!(rail_top_padding(false) >= lights_bottom + px(16.0));
-        assert!(rail_top_padding(true) < lights_bottom);
-        // The top drag band ends above the rail's first item, so it never covers it.
-        assert!(WINDOW_HEADER_HEIGHT <= rail_top_padding(false));
-    }
-
-    // Failure cases: a row beside the rail keeps its own smaller padding under the lights;
+    // Failure cases: a row at the window edge keeps its own smaller padding under the lights;
     // a centred column that already clears them gets pushed; full screen keeps an inset.
     #[test]
     fn a_rows_left_padding_grows_only_as_far_as_the_lights_need() {
-        let rail = rail::RAIL_WIDTH;
+        let edge = px(0.0);
         assert_eq!(
-            lights_padding(px(16.0), rail, false),
-            px(44.0),
+            lights_padding(px(12.0), edge, false),
+            px(92.0),
             "sidebar row"
         );
         assert_eq!(
-            lights_padding(px(64.0), rail, false),
-            px(64.0),
+            lights_padding(px(120.0), edge, false),
+            px(120.0),
             "already padded past them"
         );
         assert_eq!(
-            lights_padding(px(16.0), rail, true),
-            px(16.0),
+            lights_padding(px(12.0), edge, true),
+            px(12.0),
             "full screen"
         );
         // A 960px column centred in a 1240px window starts at 164.
@@ -426,8 +383,6 @@ mod tests {
             px(32.0),
             "stays put"
         );
-        // At 960px the column fills the page and starts at the rail.
-        assert_eq!(lights_padding(px(32.0), rail, false), px(44.0));
     }
 
     // Failure cases: two drag areas under one press both act on it, so a double click

@@ -28,9 +28,7 @@ use crate::models::brain::{
     BrainData, BrainTab, EscapeStep, LearningSection, MemoryFilter, ScopeNames, escape_step,
     memory_entries, scope_counts, tab_count,
 };
-use crate::shell::page_sidebar::{
-    collapsible_page, header_icon_button, notch_width_for, sidebar_header_with, sidebar_toggle,
-};
+use crate::shell::page_sidebar::{header_icon_button, sidebar_header_with, sidebar_page};
 use crate::shell::{WINDOW_HEADER_HEIGHT, window_drag};
 use crate::state::{AppState, NavSection};
 use crate::theme::{
@@ -42,11 +40,6 @@ use crate::theme::{
 pub(super) const INSPECTOR_WIDTH: f32 = 324.0;
 /// Below this window width the inspector floats over the list instead of taking a column.
 const INSPECTOR_DOCK_MIN: f32 = 1100.0;
-/// From the notch's edge to the header's first word while the sidebar is hidden, as on the
-/// Board (mock `.clp-t`).
-const NOTCH_TITLE_GAP: f32 = 28.0;
-/// The search field's width in the header row while the sidebar is hidden.
-const HEADER_SEARCH_WIDTH: f32 = 220.0;
 
 /// What the inspector shows.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -92,8 +85,6 @@ pub struct BrainView {
     selected: Option<Selected>,
     /// Memory shows the changelog instead of the list.
     history: bool,
-    /// Whether the sidebar is hidden (⌘\) at this render; the header row starts past the notch.
-    collapsed: bool,
     /// Whether Brain was the open page at the last state change; opening it reloads.
     was_open: bool,
     /// Take focus at the next render, so `/` and Esc reach the page once it opens.
@@ -137,13 +128,7 @@ impl BrainView {
                 cx.notify();
             }
         });
-        let (open, collapsed) = {
-            let state = app_state.read(cx);
-            (
-                state.active_section == NavSection::Brain,
-                state.page_sidebars.is_collapsed(NavSection::Brain),
-            )
-        };
+        let open = app_state.read(cx).active_section == NavSection::Brain;
         let mut view = Self {
             app_state,
             search,
@@ -159,7 +144,6 @@ impl BrainView {
             search_open: false,
             selected: None,
             history: false,
-            collapsed,
             was_open: false,
             needs_focus: open,
             _subscriptions: vec![search_sub, state_sub],
@@ -297,7 +281,7 @@ impl BrainView {
         EmbeddedField::new(field, self.search.clone()).into_any_element()
     }
 
-    /// The Search button of the sidebar's top band and of the notch.
+    /// The Search button of the sidebar's top band.
     fn search_button(&self, id: &'static str, cx: &mut Context<Self>) -> AnyElement {
         header_icon_button(id, KitIcon::Search, search_label(self.tab))
             .on_click(cx.listener(|this, _, window, cx| this.open_search(window, cx)))
@@ -305,56 +289,24 @@ impl BrainView {
     }
 
     /// The tab's header row (46px, drags the window): `leading` then `trailing` at its end.
-    /// While the sidebar is hidden it starts past the notch with the tab's name and, when open,
-    /// the search field, since the sidebar that holds them is gone.
     pub(super) fn header_row(
         &self,
         id: &'static str,
         leading: Vec<AnyElement>,
         trailing: Vec<AnyElement>,
-        title: String,
-        rush: RushTheme,
         window: &Window,
     ) -> AnyElement {
-        let mut lead: Vec<AnyElement> = Vec::new();
-        let inset = if self.collapsed {
-            lead.push(
-                crate::theme::toolbar_title(div())
-                    .flex_shrink_0()
-                    .text_color(rush.text)
-                    .child(title)
-                    .into_any_element(),
-            );
-            if self.search_shown() {
-                lead.push(
-                    div()
-                        .w(px(HEADER_SEARCH_WIDTH))
-                        .flex_shrink_0()
-                        .child(self.search_field(rush))
-                        .into_any_element(),
-                );
-            }
-            notch_width_for(self.notch_buttons(), window.is_fullscreen()) + px(NOTCH_TITLE_GAP)
-        } else {
-            crate::theme::page_content_padding(window)
-        };
-        lead.extend(leading);
         h_flex()
             .h(WINDOW_HEADER_HEIGHT)
             .flex_shrink_0()
-            .pl(inset)
+            .pl(crate::theme::page_content_padding(window))
             .pr(crate::theme::page_content_padding(window))
             .gap_3()
             .items_center()
-            .children(lead)
+            .children(leading)
             .child(window_drag(div().id(id)).flex_1().h_full())
             .children(trailing)
             .into_any_element()
-    }
-
-    /// The notch keeps Show sidebar, and Search where the tab has something to search.
-    fn notch_buttons(&self) -> usize {
-        2
     }
 
     fn render_side(
@@ -404,6 +356,7 @@ impl BrainView {
             .child(sidebar_header_with(
                 "brain-side-header",
                 header_buttons,
+                self.app_state.read(cx),
                 window,
             ))
             .when(self.search_shown(), |this| {
@@ -447,15 +400,6 @@ impl BrainView {
                 )
             })
             .into_any_element()
-    }
-
-    /// What the header names while the sidebar is hidden: the tab, and on Memory its scope.
-    fn collapsed_title(&self, names: &ScopeNames) -> String {
-        match (self.tab, &self.filter.scope) {
-            (BrainTab::Memory, _) if self.history => "History".to_owned(),
-            (BrainTab::Memory, Some(scope)) => format!("Memory · {}", names.label(scope)),
-            (tab, _) => tab.label().to_owned(),
-        }
     }
 }
 
@@ -513,7 +457,7 @@ impl Render for BrainView {
             window.focus(&self.focus_handle, cx);
         }
         let floating = f32::from(window.viewport_size().width) < INSPECTOR_DOCK_MIN;
-        let (data, context, collapsed) = {
+        let (data, context) = {
             let s = self.app_state.read(cx);
             let mut agents = s.agents.clone();
             // Main leads every stack.
@@ -539,19 +483,8 @@ impl Render for BrainView {
                 agents,
                 main_name,
             };
-            (
-                s.brain.clone(),
-                context,
-                s.page_sidebars.is_collapsed(NavSection::Brain),
-            )
+            (s.brain.clone(), context)
         };
-        // A tab or scope row that hides with the sidebar hands focus back to the page.
-        if collapsed != self.collapsed {
-            self.collapsed = collapsed;
-            if collapsed && !self.search.focus_handle(cx).is_focused(window) {
-                window.focus(&self.focus_handle, cx);
-            }
-        }
 
         let content = match self.tab {
             BrainTab::Memory => memory::render(self, &data, &context, floating, rush, window, cx),
@@ -565,10 +498,7 @@ impl Render for BrainView {
             self.selected = None;
         }
 
-        let mut notch = vec![sidebar_toggle("brain-show-sidebar", true).into_any_element()];
-        notch.push(self.search_button("brain-notch-search", cx));
-        let sidebar =
-            (!collapsed).then(|| self.render_side(&data, &context.names, rush, window, cx));
+        let sidebar = self.render_side(&data, &context.names, rush, window, cx);
 
         div()
             .id("brain")
@@ -576,15 +506,7 @@ impl Render for BrainView {
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(Self::on_key))
             .size_full()
-            .child(collapsible_page(
-                "brain-notch",
-                collapsed,
-                move || sidebar.unwrap_or_else(|| div().into_any_element()),
-                notch,
-                content,
-                rush,
-                window,
-            ))
+            .child(sidebar_page(sidebar, content, rush))
     }
 }
 

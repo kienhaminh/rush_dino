@@ -23,9 +23,7 @@ use crate::models::{
     board_columns, board_empty_column_text, board_expected_proof, board_load_state,
     board_open_task, board_sidebar, board_status_tone, task_status_label,
 };
-use crate::shell::page_sidebar::{
-    collapsible_page, header_icon_button, notch_width_for, sidebar_header, sidebar_toggle,
-};
+use crate::shell::page_sidebar::{sidebar_header, sidebar_page};
 use crate::shell::{WINDOW_HEADER_HEIGHT, window_drag};
 use crate::state::{AppState, NavSection};
 use crate::theme::{
@@ -42,10 +40,6 @@ const COLUMN_GAP: f32 = 12.0;
 const SEARCH_WIDTH: f32 = 220.0;
 const DRAWER_WIDTH: f32 = 440.0;
 const DRAWER_LABEL_WIDTH: f32 = 108.0;
-/// The collapsed notch keeps Show sidebar and Search.
-const NOTCH_BUTTONS: usize = 2;
-/// From the notch's edge to the header title while the sidebar is hidden (mock `.clp-t`).
-const NOTCH_TITLE_GAP: f32 = 28.0;
 /// Room above and below the cards inside a column's scroll, so a card's ring is not clipped.
 const CARD_RING_ROOM: f32 = 2.0;
 
@@ -57,8 +51,6 @@ pub struct BoardView {
     focus_handle: FocusHandle,
     /// The drawer task focus was last moved for.
     focused_task: Option<String>,
-    /// Whether the sidebar was hidden at the last render, to move focus off it when it hides.
-    was_collapsed: bool,
     /// Whether the Board was the open page at the last state change.
     was_open: bool,
     /// Take focus at the next render, so Tab and Esc reach the page once it opens.
@@ -89,20 +81,13 @@ impl BoardView {
                 cx.notify();
             }
         });
-        let (was_collapsed, open) = {
-            let state = app_state.read(cx);
-            (
-                state.page_sidebars.is_collapsed(NavSection::Board),
-                state.active_section == NavSection::Board,
-            )
-        };
+        let open = app_state.read(cx).active_section == NavSection::Board;
         Self {
             app_state,
             search,
             filter: BoardFilter::default(),
             focus_handle: cx.focus_handle(),
             focused_task: None,
-            was_collapsed,
             was_open: open,
             needs_focus: open,
             views_scroll: gpui::ScrollHandle::new(),
@@ -203,7 +188,11 @@ impl BoardView {
             .w(px(PAGE_SIDEBAR_WIDTH))
             .h_full()
             .flex_shrink_0()
-            .child(sidebar_header("board-sidebar-header", window))
+            .child(sidebar_header(
+                "board-sidebar-header",
+                self.app_state.read(cx),
+                window,
+            ))
             .child(
                 div()
                     .id("board-views")
@@ -682,7 +671,6 @@ impl Render for BoardView {
         let agents = state.agents.clone();
         let load = board_load_state(state.work_loaded, state.work_error.as_deref());
         let open_task = board_open_task(&tasks, state.board_task_id.as_deref()).cloned();
-        let collapsed = state.page_sidebars.is_collapsed(NavSection::Board);
 
         if std::mem::take(&mut self.needs_focus) {
             window.focus(&self.focus_handle, cx);
@@ -693,24 +681,8 @@ impl Render for BoardView {
             window.focus(&self.focus_handle, cx);
         }
         self.focused_task = open_id.clone();
-        // A view row that hides with the sidebar hands focus back to the page.
-        if collapsed != self.was_collapsed {
-            self.was_collapsed = collapsed;
-            if collapsed && !self.search.read(cx).focus_handle(cx).is_focused(window) {
-                window.focus(&self.focus_handle, cx);
-            }
-        }
 
         let views = board_sidebar(&tasks, &agents, &self.filter.scope);
-        let title = if collapsed {
-            match &self.filter.scope {
-                BoardScope::All => "All tasks".to_owned(),
-                BoardScope::Bots(ids) if ids.len() == 1 => board_agent_name(&ids[0], &agents),
-                BoardScope::Bots(ids) => format!("{} bots", ids.len()),
-            }
-        } else {
-            "Board".to_owned()
-        };
 
         let body = match &load {
             BoardLoad::Loading => h_flex()
@@ -760,11 +732,6 @@ impl Render for BoardView {
             }
         };
 
-        let header_inset = if collapsed {
-            notch_width_for(NOTCH_BUTTONS, window.is_fullscreen()) + px(NOTCH_TITLE_GAP)
-        } else {
-            padding
-        };
         let content = v_flex()
             .relative()
             .size_full()
@@ -772,7 +739,7 @@ impl Render for BoardView {
                 window_drag(h_flex().id("board-header"))
                     .h(WINDOW_HEADER_HEIGHT)
                     .flex_shrink_0()
-                    .pl(header_inset)
+                    .pl(padding)
                     .pr(padding)
                     .items_center()
                     .child(
@@ -780,7 +747,7 @@ impl Render for BoardView {
                             .min_w_0()
                             .truncate()
                             .text_color(rush.text)
-                            .child(title),
+                            .child("Board"),
                     ),
             )
             .child(
@@ -801,33 +768,16 @@ impl Render for BoardView {
             })
             .into_any_element();
 
-        let notch = vec![
-            sidebar_toggle("board-show-sidebar", true).into_any_element(),
-            header_icon_button("board-notch-search", KitIcon::Search, "Search tasks")
-                .on_click(cx.listener(|this, _, window, cx| {
-                    this.search.update(cx, |s, cx| s.focus(window, cx));
-                }))
-                .into_any_element(),
-        ];
         // Counts wait for the first load and hide on an error: a missing count is not zero.
         let show_counts = load == BoardLoad::Ready;
-        let sidebar =
-            (!collapsed).then(|| self.render_sidebar(&views, show_counts, rush, window, cx));
+        let sidebar = self.render_sidebar(&views, show_counts, rush, window, cx);
 
         div()
             .id("board")
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(Self::on_key))
             .size_full()
-            .child(collapsible_page(
-                "board-notch",
-                collapsed,
-                move || sidebar.unwrap_or_else(|| div().into_any_element()),
-                notch,
-                content,
-                rush,
-                window,
-            ))
+            .child(sidebar_page(sidebar, content, rush))
     }
 }
 

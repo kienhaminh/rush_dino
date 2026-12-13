@@ -37,14 +37,7 @@ pub(super) fn render(
             .flex_1()
             .min_w_0()
             .h_full()
-            .child(view.header_row(
-                "brain-skills-drag",
-                Vec::new(),
-                Vec::new(),
-                view.collapsed_title(&context.names),
-                rush,
-                window,
-            ))
+            .child(view.header_row("brain-skills-drag", Vec::new(), Vec::new(), window))
             .child(div().flex_1().min_h_0().child(body))
             .into_any_element()
     };

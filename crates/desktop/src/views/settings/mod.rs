@@ -1239,7 +1239,11 @@ impl Render for SettingsView {
                 ))
                 .h(crate::shell::WINDOW_HEADER_HEIGHT)
                 .flex_shrink_0()
-                .pl(crate::shell::clear_lights_beside_rail(px(16.0), window))
+                .pl(crate::shell::row_start(
+                    px(16.0),
+                    self.app_state.read(cx),
+                    window,
+                ))
                 .pr_4()
                 .items_center()
                 .text_color(rush.text)

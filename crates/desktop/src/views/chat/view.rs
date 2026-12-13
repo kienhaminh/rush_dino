@@ -19,12 +19,12 @@ use serde_json::Value;
 use crate::models::{AgentSummary, InputRequest};
 use crate::state::{AppState, NavSection, SettingsSectionKind};
 use crate::theme::{RADIUS_LG, RushTheme, TYPE_MICRO, TYPE_SECONDARY, primary_button};
+use crate::views::chat::bot_editor::render_bot_editor_overlay;
 use crate::views::chat::bot_form::{BotFormValues, build_persist_request, validate_bot_form};
 use crate::views::chat::helpers::{INITIAL_VISIBLE_TURNS, OLDER_TURNS_PAGE_SIZE};
 use crate::views::chat::input_requests::RequestDraft;
 use crate::views::chat::inspector::render_inspector;
 use crate::views::chat::model_picker::ModelPicker;
-use crate::views::chat::sidebar::{render_bot_editor_overlay, render_sidebar};
 use crate::views::chat::transcript::{TranscriptCacheKey, TranscriptRow, render_transcript_area};
 use crate::views::chat::turn_cards::build_markdown_style;
 use crate::views::composer::{Composer, ComposerEvent, ComposerMessage};
@@ -301,6 +301,26 @@ impl ChatView {
         self.app_state
             .update(cx, |state, cx| state.select_bot(Some(bot_id), cx));
         cx.notify();
+    }
+
+    /// The roster's bot row: shows Home with that bot's chat.
+    pub(crate) fn show_bot(&mut self, bot_id: String, cx: &mut Context<Self>) {
+        self.app_state
+            .update(cx, |state, cx| state.navigate(NavSection::Chat, cx));
+        self.select_bot(bot_id, cx);
+    }
+
+    /// A conversation hit in the roster: Home with Main's chat on that conversation.
+    pub(crate) fn show_conversation(&mut self, conv_id: String, cx: &mut Context<Self>) {
+        self.show_bot("main".to_owned(), cx);
+        self.select_conversation(conv_id, cx);
+    }
+
+    /// The roster's New bot button: Home with the New bot editor open.
+    pub(crate) fn show_new_bot_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.app_state
+            .update(cx, |state, cx| state.navigate(NavSection::Chat, cx));
+        self.open_new_bot_editor(window, cx);
     }
 
     pub(crate) fn select_conversation(&mut self, conv_id: String, cx: &mut Context<Self>) {
@@ -678,7 +698,6 @@ impl Render for ChatView {
             });
         }
 
-        let sidebar = render_sidebar(self, window, cx);
         let transcript = render_transcript_area(self, window, cx);
         // With no model to run on, the chat box gives way to the one step that unlocks it.
         let needs_provider = self.app_state.read(cx).needs_model_provider();
@@ -721,16 +740,17 @@ impl Render for ChatView {
             .child(
                 h_flex()
                     .size_full()
-                    .child(sidebar)
-                    .child(
-                        rush.work_panel(v_flex())
+                    .child(crate::shell::work_area(
+                        v_flex()
                             .relative()
-                            .flex_1()
-                            .min_w_0()
-                            .h_full()
+                            .size_full()
                             .child(transcript)
-                            .child(composer),
-                    )
+                            .child(composer)
+                            .into_any_element(),
+                        rush,
+                        self.app_state.read(cx),
+                        window,
+                    ))
                     .children(inspector),
             )
             .children(editor_overlay)

@@ -33,9 +33,7 @@ use crate::models::spaces::{
     FileFilter, FolderSpace, Load, NewFileKind, SpacePresence, SpaceResult, TreeError,
     presence_line, valid_entry_name,
 };
-use crate::shell::page_sidebar::{
-    collapsible_page, header_icon_button, notch_width_for, sidebar_header_with, sidebar_toggle,
-};
+use crate::shell::page_sidebar::{header_icon_button, sidebar_header_with, sidebar_page};
 use crate::shell::{WINDOW_HEADER_HEIGHT, window_drag};
 use crate::state::{AppState, NavSection};
 use crate::theme::{
@@ -645,6 +643,7 @@ impl SpacesView {
             .child(sidebar_header_with(
                 "spaces-sidebar-header",
                 trailing,
+                state,
                 window,
             ))
             .child(
@@ -1161,7 +1160,6 @@ impl Render for SpacesView {
         let rush = *cx.rush_theme();
         let padding = crate::theme::page_content_padding(window);
         let state = self.app_state.read(cx);
-        let collapsed = state.page_sidebars.is_collapsed(NavSection::Spaces);
         let space = state.spaces.selected_space().cloned();
         let show_actions = space.is_none();
         let personal = state
@@ -1170,20 +1168,11 @@ impl Render for SpacesView {
             .filter(|s| s.is_personal())
             .cloned();
         let searching = !self.search.read(cx).value().trim().is_empty();
-        let notch = vec![
-            sidebar_toggle("spaces-show-sidebar", true).into_any_element(),
-            self.search_button("spaces-notch-search", cx),
-        ];
-        let header_inset = if collapsed {
-            notch_width_for(notch.len(), window.is_fullscreen()) + px(28.0)
-        } else {
-            padding
-        };
         // The body first: showing a folder can move the location back to a folder that still
         // exists, and the header's trail names that location.
         let work = f32::from(window.viewport_size().width)
-            - f32::from(crate::shell::rail::RAIL_WIDTH)
-            - if collapsed { 0.0 } else { PAGE_SIDEBAR_WIDTH };
+            - f32::from(crate::shell::app_sidebar_width(self.app_state.read(cx)))
+            - PAGE_SIDEBAR_WIDTH;
         let layout = folder_browser::SpaceLayout::for_width(work, f32::from(padding));
         let folder = space.as_ref().or_else(|| {
             personal
@@ -1208,9 +1197,9 @@ impl Render for SpacesView {
             .items_center()
             .gap_2()
             .pl(if space.is_some() {
-                header_inset - px(folder_browser::TRAIL_PAD_X)
+                padding - px(folder_browser::TRAIL_PAD_X)
             } else {
-                header_inset
+                padding
             })
             .pr(padding)
             .map(|row| match space.as_ref() {
@@ -1296,14 +1285,10 @@ impl Render for SpacesView {
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(Self::on_key))
             .size_full()
-            .child(collapsible_page(
-                "spaces-notch",
-                collapsed,
-                || self.render_sidebar(rush, window, cx),
-                notch,
+            .child(sidebar_page(
+                self.render_sidebar(rush, window, cx),
                 content,
                 rush,
-                window,
             ))
     }
 }

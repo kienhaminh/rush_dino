@@ -84,7 +84,7 @@ pub(super) fn render(
 fn render_header(
     view: &BrainView,
     data: &BrainData,
-    context: &BrainContext,
+    _context: &BrainContext,
     rush: RushTheme,
     window: &Window,
     cx: &mut Context<BrainView>,
@@ -229,8 +229,6 @@ fn render_header(
         "brain-memory-drag",
         vec![menu.into_any_element()],
         vec![history_button.into_any_element()],
-        view.collapsed_title(&context.names),
-        rush,
         window,
     )
 }

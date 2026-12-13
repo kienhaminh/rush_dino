@@ -11,15 +11,15 @@ use crate::theme::{
     ActiveRushTheme, RADIUS_LG, TYPE_MICRO, TYPE_SECONDARY, action_icon, secondary_button,
 };
 
-use super::rail::RAIL_WIDTH;
-
-/// Width of the floating status card: it fits over the bottom of a page sidebar, so it never
-/// covers the composer or the traffic lights.
+/// Width of the floating status card: it fits over the bottom of the app sidebar, so it
+/// never covers the composer or the traffic lights.
 const STATUS_CARD_WIDTH: f32 = 244.0;
-/// Gap between the card and the rail / window bottom.
+/// Gap between the card and the window's left edge and bottom.
 const STATUS_CARD_MARGIN: f32 = 12.0;
+/// The app sidebar's footer height, which the card stays above.
+const FOOTER_CLEARANCE: gpui::Pixels = px(44.0);
 
-/// A floating status card at the bottom-left of the work area, beside the rail, when action
+/// A floating status card at the bottom-left of the window, above the app sidebar's footer, when action
 /// or patience is needed; `None` when connected and healthy. The status colour always pairs
 /// with an icon; the raw error stays one hover away.
 pub fn render_status_banner(app_state: &Entity<AppState>, cx: &App) -> Option<AnyElement> {
@@ -239,11 +239,18 @@ pub fn render_status_banner(app_state: &Entity<AppState>, cx: &App) -> Option<An
         );
     }
 
+    // With the sidebar showing the card clears its footer; hidden, it sits at the corner.
+    let footer_room =
+        if state.sidebar.visible() && !matches!(state.server_status, ServerStatus::Unconfigured) {
+            FOOTER_CLEARANCE
+        } else {
+            px(0.0)
+        };
     Some(
         div()
             .absolute()
-            .left(RAIL_WIDTH + px(STATUS_CARD_MARGIN))
-            .bottom(px(STATUS_CARD_MARGIN))
+            .left(px(STATUS_CARD_MARGIN))
+            .bottom(px(STATUS_CARD_MARGIN) + footer_room)
             .child(card)
             .into_any_element(),
     )

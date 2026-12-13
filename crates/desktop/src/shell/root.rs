@@ -5,23 +5,28 @@ use gpui::{
 };
 use gpui_component::{h_flex, v_flex};
 
-use crate::app_menu::{CloseWindow, Minimize, NewConversation, OpenSettings, ToggleSidebar, Zoom};
+use crate::app_menu::{
+    CloseWindow, GoBoard, GoBrain, GoChannels, GoHome, GoSpaces, Minimize, NewConversation,
+    OpenSettings, ToggleSidebar, Zoom,
+};
 use crate::dev_state::{self, SavedWindowBounds};
 
 use crate::fonts::UI_FONT_FAMILY;
 use crate::shell::{
     TRAFFIC_LIGHTS_ORIGIN, TRAFFIC_LIGHTS_REACH, TrafficLightsGuide, window_drag_tracker,
 };
-use crate::shell::{rail, status};
+use crate::shell::{app_sidebar, notch, status};
 use crate::state::{AppState, NavSection, ServerStatus};
 use crate::theme::{ActiveRushTheme, TYPE_BODY, sync_system_appearance};
 use crate::views::{
     BoardView, BrainView, ChannelsView, ChatView, ServerConnectView, SettingsView, SpacesView,
 };
 
-/// Root GPUI window shell: a full-width `chrome` window header row holding the traffic
-/// lights, and under it the 48px `chrome` rail and the flush `canvas` work area; page
-/// sidebars show the same `chrome` frame and run on from the rail without a divider.
+/// Root GPUI window shell: the `chrome` frame holding the 256px app sidebar (the traffic
+/// lights sit in its header row) and the flush `canvas` work area. Page sidebars (until
+/// they move into their pages) show the same `chrome` frame and run on from the app
+/// sidebar without a divider. With the app sidebar hidden the work area takes the width
+/// and a notch at its top left holds the "Show sidebar" button.
 pub struct RootShell {
     app_state: Entity<AppState>,
     connect_view: Option<Entity<ServerConnectView>>,
@@ -34,6 +39,7 @@ pub struct RootShell {
     /// Keeps window actions (menu bar, shortcuts) on the dispatch path when no control
     /// has focus.
     focus_handle: FocusHandle,
+    chat_sub: Option<Subscription>,
     window_title: String,
     _subscriptions: Vec<Subscription>,
 }
@@ -48,7 +54,10 @@ impl RootShell {
         let activation_sub = cx.observe_window_activation(window, |_, window, cx| {
             crate::vibrancy::refresh(window, cx);
         });
-        let bounds_sub = cx.observe_window_bounds(window, |_, window, _| {
+        let bounds_sub = cx.observe_window_bounds(window, |this, window, cx| {
+            let width = window.viewport_size().width;
+            this.app_state
+                .update(cx, |state, cx| state.set_window_width(width, cx));
             if let WindowBounds::Windowed(bounds) = window.window_bounds() {
                 dev_state::update(|saved| {
                     saved.window_bounds = Some(SavedWindowBounds {
@@ -60,6 +69,9 @@ impl RootShell {
                 });
             }
         });
+
+        let width = window.viewport_size().width;
+        app_state.update(cx, |state, cx| state.set_window_width(width, cx));
 
         let focus_handle = cx.focus_handle();
         window.focus(&focus_handle, cx);
@@ -74,6 +86,7 @@ impl RootShell {
             spaces_view: None,
             settings_view: None,
             focus_handle,
+            chat_sub: None,
             window_title: String::new(),
             _subscriptions: vec![state_sub, appearance_sub, activation_sub, bounds_sub],
         }
@@ -84,10 +97,20 @@ impl RootShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Entity<ChatView> {
-        let app_state = self.app_state.clone();
-        self.chat_view
-            .get_or_insert_with(|| cx.new(|cx| ChatView::new(app_state, window, cx)))
-            .clone()
+        if let Some(chat_view) = &self.chat_view {
+            return chat_view.clone();
+        }
+        let chat_view = cx.new(|cx| ChatView::new(self.app_state.clone(), window, cx));
+        // The app sidebar's roster is rendered through the chat view (search, presence
+        // animation, selection): repaint the shell when the chat view changes.
+        self.chat_sub = Some(cx.observe(&chat_view, |_, _, cx| cx.notify()));
+        self.chat_view = Some(chat_view.clone());
+        chat_view
+    }
+
+    /// ⌘1…⌘5: a page from the Go menu.
+    fn go(&mut self, section: NavSection, cx: &mut Context<Self>) {
+        self.app_state.update(cx, |s, cx| s.navigate(section, cx));
     }
 
     fn active_view(
@@ -128,8 +151,10 @@ impl RootShell {
     }
 }
 
-/// Pages whose sidebar sits on the window frame (`chrome`) beside their `canvas` content.
-fn has_page_sidebar(section: NavSection) -> bool {
+/// Pages that paint their own `canvas` work panel (Home through `shell::work_area`; the
+/// others beside their own sidebar on the `chrome` frame). The shell paints it for any other
+/// view, such as the server connection page.
+fn paints_own_panel(section: NavSection) -> bool {
     matches!(
         section,
         NavSection::Chat
@@ -144,14 +169,14 @@ fn has_page_sidebar(section: NavSection) -> bool {
 impl Render for RootShell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let rush = *cx.rush_theme();
-        let (active_section, active_space, server_status, show_server_connect, sidebar_collapsed) = {
+        let (active_section, active_space, server_status, show_server_connect, sidebar_visible) = {
             let s = self.app_state.read(cx);
             (
                 s.active_section,
                 s.spaces.selected_space().map(|space| space.name.clone()),
                 s.server_status.clone(),
                 s.show_server_connect,
-                s.page_sidebars.is_collapsed(s.active_section),
+                s.sidebar.visible(),
             )
         };
         let is_unconfigured = matches!(server_status, ServerStatus::Unconfigured);
@@ -168,7 +193,12 @@ impl Render for RootShell {
         } else {
             status::render_status_banner(&self.app_state, cx)
         };
-        let rail_el = (!is_unconfigured).then(|| rail::render_rail(&self.app_state, window, cx));
+        // The chat view always exists: the app sidebar's roster is rendered through it.
+        let chat_view = self.ensure_chat_view(window, cx);
+        let sidebar_el = (!is_unconfigured && sidebar_visible)
+            .then(|| app_sidebar::render(&self.app_state, &chat_view, window, cx));
+        let notch_el =
+            (!is_unconfigured && !sidebar_visible).then(|| notch::show_sidebar_notch(window));
         let active_view = if show_connect {
             let app_state = self.app_state.clone();
             self.connect_view
@@ -199,10 +229,15 @@ impl Render for RootShell {
             .on_action(|_: &Minimize, window, _| window.minimize_window())
             .on_action(|_: &Zoom, window, _| window.zoom_window())
             .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| {
-                this.app_state.update(cx, |s, cx| s.toggle_page_sidebar(cx));
+                this.app_state.update(cx, |s, cx| s.toggle_sidebar(cx));
             }))
-            // The one `chrome` layer: rail and page sidebars show it through, so a vibrant
-            // tint is never stacked twice.
+            .on_action(cx.listener(|this, _: &GoHome, _, cx| this.go(NavSection::Chat, cx)))
+            .on_action(cx.listener(|this, _: &GoBrain, _, cx| this.go(NavSection::Brain, cx)))
+            .on_action(cx.listener(|this, _: &GoBoard, _, cx| this.go(NavSection::Board, cx)))
+            .on_action(cx.listener(|this, _: &GoChannels, _, cx| this.go(NavSection::Channels, cx)))
+            .on_action(cx.listener(|this, _: &GoSpaces, _, cx| this.go(NavSection::Spaces, cx)))
+            // The one `chrome` layer: the app sidebar and page sidebars show it through, so a
+            // vibrant tint is never stacked twice.
             .bg(rush.chrome_frame())
             .text_color(rush.text)
             .font_family(UI_FONT_FAMILY)
@@ -214,9 +249,7 @@ impl Render for RootShell {
                     .w_full()
                     .flex_1()
                     .min_h_0()
-                    .when_some(rail_el, |this, rail| {
-                        this.child(div().h_full().flex_shrink_0().child(rail))
-                    })
+                    .children(sidebar_el)
                     .child(
                         // Flush work area. A page with a sidebar leaves it unpainted so the
                         // sidebar shows the frame, and paints `canvas` on its own content.
@@ -228,7 +261,7 @@ impl Render for RootShell {
                             .when(is_unconfigured, |page| page.bg(rush.canvas))
                             .when(
                                 !is_unconfigured
-                                    && (show_connect || !has_page_sidebar(active_section)),
+                                    && (show_connect || !paints_own_panel(active_section)),
                                 |page| rush.work_panel(page),
                             )
                             .child(
@@ -236,15 +269,12 @@ impl Render for RootShell {
                                     .flex_1()
                                     .min_h_0()
                                     .w_full()
-                                    // A collapsed page clips its own content, leaving the
-                                    // panel shadow free to extend across the rail.
-                                    .when(show_connect || !sidebar_collapsed, |page| {
-                                        page.overflow_hidden()
-                                    })
+                                    .overflow_hidden()
                                     .child(active_view),
                             ),
                     ),
             )
+            .children(notch_el)
             .child(window_drag_tracker())
             // The status card floats over the bottom-left of the work area.
             .relative()

@@ -98,7 +98,7 @@ pub(super) fn render(
 
 fn render_header(
     view: &BrainView,
-    context: &BrainContext,
+    _context: &BrainContext,
     rush: RushTheme,
     window: &Window,
     cx: &mut Context<BrainView>,
@@ -143,8 +143,6 @@ fn render_header(
         "brain-learning-drag",
         vec![controls.into_any_element()],
         trailing,
-        view.collapsed_title(&context.names),
-        rush,
         window,
     )
 }

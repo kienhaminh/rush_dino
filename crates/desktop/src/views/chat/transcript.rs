@@ -1051,6 +1051,7 @@ pub fn render_transcript_area(
         view.transcript_agents = arc;
     }
 
+    let header_lead = crate::shell::row_start(px(16.0), view.app_state().read(cx), window);
     let header = render_transcript_header(
         view,
         active_agent.as_ref(),
@@ -1061,6 +1062,7 @@ pub fn render_transcript_area(
         } else {
             None
         },
+        header_lead,
         rush,
         cx,
     );
@@ -1312,12 +1314,14 @@ pub(super) const HEADER_PILL_TOP: f32 = 10.0;
 /// Centred bot header (mock `.who`): avatar + name on a 44px frosted `surface` pill that toggles the
 /// "About bot" inspector, so the pill is a real control rather than a decorative chip. While
 /// the inspector is hidden, hovering the pill reveals a › chevron.
+#[allow(clippy::too_many_arguments)]
 fn render_transcript_header(
     view: &ChatView,
     agent: Option<&crate::models::AgentSummary>,
     bot_id: &str,
     bot_name: &str,
     active_run: Option<&ConversationRun>,
+    lead: gpui::Pixels,
     rush: RushTheme,
     cx: &mut Context<ChatView>,
 ) -> AnyElement {
@@ -1336,7 +1340,8 @@ fn render_transcript_header(
         .h(WINDOW_HEADER_HEIGHT + px(HEADER_PILL_TOP))
         .flex_shrink_0()
         .pt(px(HEADER_PILL_TOP))
-        .px_4()
+        .pl(lead)
+        .pr_4()
         .items_center()
         .justify_center()
         .child(

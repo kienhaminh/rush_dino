@@ -291,7 +291,8 @@ pub struct AppState {
     /// Task whose Board drawer is open; the drawer reads it from `bot_tasks` each render.
     pub board_task_id: Option<String>,
     /// Pages whose sidebar is hidden (⌘\), for this session only.
-    pub page_sidebars: crate::shell::page_sidebar::PageSidebars,
+    /// Whether the app sidebar shows (window-wide, every page).
+    pub sidebar: crate::shell::SidebarState,
     /// The Brain page's data (`views::brain` loads it).
     pub brain: crate::models::brain::BrainData,
     /// The file windows open now, by (Space id, path), so opening a file again focuses it.
@@ -703,7 +704,7 @@ impl AppState {
             work_loaded: false,
             work_error: None,
             board_task_id: None,
-            page_sidebars: Default::default(),
+            sidebar: Default::default(),
             brain: Default::default(),
             file_windows: HashMap::new(),
             telegram_status: HashMap::new(),
@@ -1446,9 +1447,15 @@ impl AppState {
         }
     }
 
-    /// Hides or shows the open page's sidebar (⌘\, View › Toggle Sidebar).
-    pub fn toggle_page_sidebar(&mut self, cx: &mut Context<Self>) {
-        if self.page_sidebars.toggle(self.active_section) {
+    /// Hides or shows the app sidebar (⌘\, the sidebar and notch buttons, View menu).
+    pub fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
+        self.sidebar.toggle();
+        cx.notify();
+    }
+
+    /// The window's width changed: the sidebar hides itself in a narrow window.
+    pub fn set_window_width(&mut self, width: gpui::Pixels, cx: &mut Context<Self>) {
+        if self.sidebar.set_window_width(width) {
             cx.notify();
         }
     }
