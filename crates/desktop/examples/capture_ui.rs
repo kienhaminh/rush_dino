@@ -893,7 +893,8 @@ fn scenes() -> Vec<Scene> {
         click_scene(
             "settings_move_data_background",
             setup_settings_move_data_running,
-            |w, _| (815.0 + shift(w) / 2.0, 557.0),
+            // Dialogs sit in the middle of the window.
+            |w, _| (w / 2.0 + 195.0, 542.0),
         ),
         scene(
             "settings_move_data_summary",
@@ -903,7 +904,7 @@ fn scenes() -> Vec<Scene> {
         click_scene(
             "settings_move_data_details",
             setup_settings_move_data_summary,
-            |w, _| (455.0 + shift(w) / 2.0, 459.0),
+            |w, _| (w / 2.0 - 212.0, 456.0),
         ),
         scene("settings_move_data_notice", setup_move_notice, false),
         click_scene(
@@ -1375,7 +1376,11 @@ fn capture_scene(
         effective &= before.as_raw() != after.as_raw();
     }
 
-    if scene.name == "settings_move_data_notice_open" {
+    // Let the notice open, or the dialog the click closed finish fading out.
+    if matches!(
+        scene.name,
+        "settings_move_data_notice_open" | "settings_move_data_background"
+    ) {
         cx.advance_clock(std::time::Duration::from_millis(550));
         settle(cx);
     }

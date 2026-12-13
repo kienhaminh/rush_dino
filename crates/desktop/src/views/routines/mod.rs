@@ -52,10 +52,10 @@ use crate::client::{ApiClient, ApiError};
 use crate::state::AppState;
 use crate::theme::error_line;
 use crate::theme::{
-    ActiveRushTheme, RushTheme, TYPE_MICRO, TYPE_SECONDARY, action_icon, dialog_entrance,
-    dialog_surface, field_area, field_control, ghost_button, grouped_list, list_row,
-    primary_button, secondary_button, section_label, toolbar_title,
+    ActiveRushTheme, RushTheme, TYPE_MICRO, TYPE_SECONDARY, action_icon, field_area, field_control,
+    ghost_button, grouped_list, list_row, primary_button, secondary_button, section_label,
 };
+use crate::theme::{DialogWidth, dialog_frame, dialog_title};
 
 use self::model::{
     Cadence, IntervalUnit, Items, RoutineDraft, RoutineLoop, RoutineRun, Timezone, format_stamp,
@@ -64,7 +64,6 @@ use self::model::{
 
 /// How often the list refreshes while the dialog is open (web `refetchInterval`).
 const LIST_REFRESH: Duration = Duration::from_secs(5);
-const DIALOG_WIDTH: f32 = 520.0;
 /// Web `LoopHistory` asks for the last 10 runs.
 const RUN_HISTORY_LIMIT: usize = 10;
 
@@ -115,13 +114,12 @@ pub fn open_routines_dialog(
     let title: SharedString = format!("{name}'s routines").into();
     let dialog = cx.new(|cx| RoutinesDialog::new(app_state, agent_id, open_create, window, cx));
     window.open_dialog(cx, move |d, _, cx| {
-        d.title(toolbar_title(div()).mr_6().truncate().child(title.clone()))
-            .w(px(DIALOG_WIDTH))
-            .px_5()
-            .py_4()
-            .child(dialog.clone())
-            .entrance(dialog_entrance())
-            .map(|d| dialog_surface(d, cx.rush_theme()))
+        dialog_frame(
+            d.title(dialog_title(title.clone()).mr_6()),
+            DialogWidth::Large,
+            cx,
+        )
+        .child(dialog.clone())
     });
 }
 

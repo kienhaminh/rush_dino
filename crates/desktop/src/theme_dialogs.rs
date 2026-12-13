@@ -4,14 +4,14 @@
 //! action.
 
 use gpui::{
-    App, Div, ParentElement, Pixels, SharedString, Styled, Window, div,
+    App, Div, IntoElement, ParentElement, Pixels, SharedString, Styled, Window, div,
     prelude::FluentBuilder as _, px,
 };
-use gpui_component::{WindowExt as _, dialog::Dialog, h_flex};
+use gpui_component::{WindowExt as _, dialog::Dialog, h_flex, v_flex};
 
 use super::{
-    ActiveRushTheme as _, TYPE_SECONDARY, destructive_button, dialog_entrance, dialog_surface,
-    ghost_button, primary_button, toolbar_title,
+    ActiveRushTheme as _, RushTheme, TYPE_SECONDARY, destructive_button, dialog_entrance,
+    dialog_surface, ghost_button, primary_button, section_heading, toolbar_title,
 };
 
 /// A confirmation or a one-field form.
@@ -62,6 +62,24 @@ pub fn dialog_title(text: impl Into<SharedString>) -> Div {
 /// before the action.
 pub fn dialog_footer() -> Div {
     h_flex().w_full().items_center().justify_end().gap_2()
+}
+
+/// A labelled field in a form: the label (13/18 medium, `text`) on its own line above the
+/// control, 6px apart. Forms stack these 12px apart on the page or dialog surface.
+pub fn form_field(
+    label: impl Into<SharedString>,
+    control: impl IntoElement,
+    rush: &RushTheme,
+) -> Div {
+    v_flex()
+        .w_full()
+        .gap_1p5()
+        .child(
+            section_heading(div())
+                .text_color(rush.text)
+                .child(label.into()),
+        )
+        .child(control)
 }
 
 /// The question a confirmation asks before a change that is hard to take back.

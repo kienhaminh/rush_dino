@@ -35,9 +35,9 @@ use crate::state::AppState;
 use crate::theme::error_line;
 use crate::theme::{
     ActiveRushTheme, NOTE_HIDE_AFTER, RADIUS_MD, RushTheme, TYPE_SECONDARY, action_icon,
-    destructive_button, dialog_entrance, dialog_surface, field_control, ghost_button,
-    primary_button, section_heading, toolbar_title,
+    destructive_button, field_control, ghost_button, primary_button, section_heading,
 };
+use crate::theme::{DialogWidth, dialog_frame, dialog_title};
 use gpui::{
     App, AppContext as _, ClipboardItem, Context, Div, Entity, InteractiveElement as _,
     IntoElement, ParentElement, Render, SharedString, StatefulInteractiveElement as _, Styled,
@@ -61,7 +61,6 @@ use self::model::{
 
 /// How often the dialog re-reads the status while it waits for the pairing message.
 const PAIRING_POLL: Duration = Duration::from_millis(2500);
-const DIALOG_WIDTH: f32 = 420.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Action {
@@ -120,7 +119,7 @@ pub fn open_telegram_dialog(
         let guard_ok = dialog.clone();
         let title = dialog.read(cx).title();
         let footer = dialog.update(cx, |view, cx| view.footer(cx));
-        d.title(
+        let titled = d.title(
             h_flex()
                 .mr_6()
                 .min_w_0()
@@ -130,28 +129,23 @@ pub fn open_telegram_dialog(
                     crate::brand_logos::render_provider_logo("telegram", 20.0, cx),
                     |row, logo| row.child(logo),
                 )
-                .child(toolbar_title(div()).min_w_0().truncate().child(title)),
-        )
-        .w(px(DIALOG_WIDTH))
-        .centered()
-        .px_5()
-        .py_4()
-        .child(dialog.clone())
-        .when_some(footer, |d, footer| d.footer(footer))
-        .close_button(!busy)
-        .on_cancel(move |_, _, cx| model::may_close(guard_cancel.read(cx).busy.is_some()))
-        // Enter never closes the dialog: it connects with the typed token (or says why it
-        // cannot) when the form is shown and nothing is running.
-        .on_ok(move |_, _, cx| {
-            guard_ok.update(cx, |d, cx| d.press_enter(cx));
-            false
-        })
-        // Runs on every close (×, Escape, backdrop): the typed token is wiped.
-        .on_close(move |_, window, cx| {
-            on_close.update(cx, |d, cx| d.wipe_token(window, cx));
-        })
-        .entrance(dialog_entrance())
-        .map(|d| dialog_surface(d, cx.rush_theme()))
+                .child(dialog_title(title)),
+        );
+        dialog_frame(titled, DialogWidth::Medium, cx)
+            .child(dialog.clone())
+            .when_some(footer, |d, footer| d.footer(footer))
+            .close_button(!busy)
+            .on_cancel(move |_, _, cx| model::may_close(guard_cancel.read(cx).busy.is_some()))
+            // Enter never closes the dialog: it connects with the typed token (or says why it
+            // cannot) when the form is shown and nothing is running.
+            .on_ok(move |_, _, cx| {
+                guard_ok.update(cx, |d, cx| d.press_enter(cx));
+                false
+            })
+            // Runs on every close (×, Escape, backdrop): the typed token is wiped.
+            .on_close(move |_, window, cx| {
+                on_close.update(cx, |d, cx| d.wipe_token(window, cx));
+            })
     });
 }
 

@@ -32,7 +32,7 @@ use crate::models::ConversationMetrics;
 use crate::state::{AppState, NavSection};
 use crate::theme::{
     ActiveRushTheme as _, RADIUS_PILL, RADIUS_SM, RushTheme, TYPE_MICRO, TYPE_SECONDARY,
-    action_icon, dialog_entrance, dialog_surface, ghost_button, secondary_button, segmented,
+    action_icon, ghost_button, secondary_button, segmented,
 };
 use crate::views::metrics::model::Slot;
 
@@ -856,18 +856,18 @@ fn open_context(
     };
     window.open_dialog(cx, move |d, window, cx| {
         let h = (f32::from(window.viewport_size().height) - 200.0).clamp(300.0, 640.0);
-        d.title(
-            v_flex().child("Context details").child(
-                div()
-                    .text_size(TYPE_MICRO)
-                    .font_weight(FontWeight::NORMAL)
-                    .child(subtitle.clone()),
-            ),
-        )
-        .w(px(760.0))
-        .child(div().h(px(h)).child(view.clone()))
-        .entrance(dialog_entrance())
-        .map(|d| dialog_surface(d, cx.rush_theme()))
+        let titled = d.title(
+            v_flex()
+                .child(crate::theme::dialog_title("Context details"))
+                .child(
+                    div()
+                        .text_size(TYPE_MICRO)
+                        .font_weight(FontWeight::NORMAL)
+                        .child(subtitle.clone()),
+                ),
+        );
+        crate::theme::dialog_frame(titled, crate::theme::DialogWidth::Viewer(px(760.0)), cx)
+            .child(div().h(px(h)).child(view.clone()))
     });
 }
 

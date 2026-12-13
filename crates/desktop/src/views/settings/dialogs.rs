@@ -41,6 +41,8 @@ pub enum SettingsDialog {
     Custom,
     /// Change the address or key of the server of this name.
     Edit(String),
+    /// Move data between servers, while it is in front.
+    MoveData,
     /// Confirm removing the connector or server of this name.
     Remove(String),
     /// Confirm undoing the bot run of this checkpoint.
@@ -137,11 +139,15 @@ impl SettingsView {
     /// Opens, changes or closes the dialog to match the page's state. Runs every render;
     /// opening and closing wait until the frame is drawn.
     pub(super) fn sync_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let wanted = self
-            .connectors
-            .confirm_remove
-            .clone()
-            .map(SettingsDialog::Remove)
+        let moving = self.move_data.as_ref().is_some_and(|data| !data.background);
+        let wanted = moving
+            .then_some(SettingsDialog::MoveData)
+            .or_else(|| {
+                self.connectors
+                    .confirm_remove
+                    .clone()
+                    .map(SettingsDialog::Remove)
+            })
             .or_else(|| {
                 self.sandbox
                     .confirm_undo
@@ -213,6 +219,9 @@ impl SettingsView {
         self.connectors.client_form = None;
         self.connectors.confirm_remove = None;
         self.sandbox.confirm_undo = None;
+        if self.move_data.as_ref().is_some_and(|data| !data.background) {
+            self.close_move_data(cx);
+        }
         if self
             .connectors
             .feedback
@@ -235,6 +244,7 @@ impl SettingsView {
         match self.dialog_kind {
             Some(SettingsDialog::Key(_)) => self.saving_credentials,
             Some(SettingsDialog::UndoRun(_)) => self.sandbox.busy,
+            Some(SettingsDialog::MoveData) => self.move_data.as_ref().is_some_and(|d| d.running()),
             Some(_) => self.connectors.busy,
             None => false,
         }
@@ -256,7 +266,10 @@ impl SettingsView {
             Some(SettingsDialog::Edit(name)) => self.save_server_edit(name, false, cx),
             Some(SettingsDialog::Client { .. }) => self.save_client_and_sign_in(window, cx),
             // Enter never removes: only the red button does.
-            Some(SettingsDialog::Remove(_) | SettingsDialog::UndoRun(_)) | None => {}
+            Some(
+                SettingsDialog::MoveData | SettingsDialog::Remove(_) | SettingsDialog::UndoRun(_),
+            )
+            | None => {}
         }
     }
 
@@ -286,6 +299,18 @@ impl SettingsView {
             SettingsDialog::Edit(name) => self.edit_parts(&name, &rush, cx)?,
             SettingsDialog::Remove(name) => self.remove_parts(&name, &rush, cx)?,
             SettingsDialog::UndoRun(id) => self.undo_run_parts(&id, &rush, cx)?,
+            SettingsDialog::MoveData => {
+                let (body, footer, running) =
+                    super::move_data::move_dialog_content(self, &rush, cx)?;
+                Parts {
+                    title: crate::theme::dialog_title("Move data")
+                        .mr_6()
+                        .into_any_element(),
+                    body,
+                    footer,
+                    busy: running,
+                }
+            }
             SettingsDialog::Client {
                 connector,
                 setup_url,
@@ -798,7 +823,12 @@ fn open_dialog(settings: Entity<SettingsView>, window: &mut Window, cx: &mut App
         let guard = settings.clone();
         let ok = settings.clone();
         let closed = settings.clone();
-        dialog_frame(dialog.title(parts.title), DialogWidth::Medium, cx)
+        // Move data lists servers and linked Spaces beside its choices: the large width.
+        let width = match settings.read(cx).dialog_kind {
+            Some(SettingsDialog::MoveData) => DialogWidth::Large,
+            _ => DialogWidth::Medium,
+        };
+        dialog_frame(dialog.title(parts.title), width, cx)
             .child(parts.body)
             .footer(parts.footer)
             .close_button(!parts.busy)

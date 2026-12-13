@@ -7,14 +7,13 @@ use std::collections::{BTreeMap, HashMap};
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement,
-    StatefulInteractiveElement as _, Styled, div, prelude::FluentBuilder as _, px,
+    AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement, Styled, div,
+    prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
     Disableable as _, Icon, IconName, Sizable as _, WindowExt as _, h_flex,
     menu::{DropdownMenu as _, PopupMenuItem},
     notification::{Notification, NotificationDelivery},
-    scroll::ScrollableElement as _,
     switch::Switch,
     v_flex,
 };
@@ -25,10 +24,10 @@ use crate::client::state_transfer::{
 };
 use crate::models::spaces::human_size;
 use crate::state::{OpenedServer, TransferServer};
+use crate::theme::dialog_footer;
 use crate::theme::{
-    RADIUS_LG, RushTheme, TYPE_MICRO, TYPE_SECONDARY, TYPE_TITLE, backdrop_entrance,
-    destructive_button, ghost_button, grouped_list, icon_button, primary_button, secondary_button,
-    section_label, segmented_control, surface_entrance,
+    RushTheme, TYPE_MICRO, TYPE_SECONDARY, destructive_button, ghost_button, grouped_list,
+    primary_button, secondary_button, section_label, segmented_control,
 };
 
 use super::SettingsView;
@@ -64,7 +63,7 @@ pub(crate) struct MoveData {
     /// Servers opened for this dialog, by key. A local server started for it stays up until the
     /// move ends or the dialog closes.
     opened: HashMap<String, OpenedServer>,
-    background: bool,
+    pub(super) background: bool,
     show_details: bool,
     pub phase: Phase,
 }
@@ -593,13 +592,15 @@ impl SettingsView {
     }
 }
 
-/// The dialog over the Settings page, while it is open.
-pub(crate) fn render_move_overlay(
+/// The Move data dialog's body, footer and whether a move is running. Settings frames it as
+/// one of its dialogs and opens it only while the move is not in the background.
+pub(super) fn move_dialog_content(
     view: &SettingsView,
     rush: &RushTheme,
     cx: &mut Context<SettingsView>,
-) -> Option<AnyElement> {
-    let data = view.move_data.as_ref().filter(|data| !data.background)?;
+) -> Option<(AnyElement, AnyElement, bool)> {
+    // Built while in the background too, so the dialog keeps its content as it fades out.
+    let data = view.move_data.as_ref()?;
     let running = data.running();
     let (body, footer) = match &data.phase {
         Phase::Choosing => (
@@ -649,77 +650,10 @@ pub(crate) fn render_move_overlay(
         ),
     };
 
-    Some(backdrop_entrance(
-        "move-data-backdrop-enter",
-        div()
-            .id("move-data-backdrop")
-            .absolute()
-            .inset_0()
-            .bg(rush.chrome.alpha(0.65))
-            .flex()
-            .items_center()
-            .justify_center()
-            .p_6()
-            .on_click(cx.listener(|this, _, _, cx| this.close_move_data(cx)))
-            .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
-                if event.keystroke.key == "escape" {
-                    this.close_move_data(cx);
-                }
-            }))
-            .child(surface_entrance(
-                "move-data-dialog-enter",
-                v_flex()
-                    .id("move-data-dialog")
-                    .w(px(520.0))
-                    .max_h_full()
-                    .p_6()
-                    .gap_4()
-                    .rounded(RADIUS_LG)
-                    .bg(rush.raised)
-                    .shadow(rush.shadow_float())
-                    .on_click(|_, _, cx| cx.stop_propagation())
-                    .child(
-                        h_flex()
-                            .w_full()
-                            .flex_shrink_0()
-                            .items_center()
-                            .justify_between()
-                            .child(
-                                div()
-                                    .text_size(TYPE_TITLE)
-                                    .line_height(px(26.0))
-                                    .font_weight(gpui::FontWeight::MEDIUM)
-                                    .text_color(rush.text)
-                                    .child("Move data"),
-                            )
-                            .when(!running, |this| {
-                                this.child(
-                                    icon_button("move-data-x")
-                                        .tooltip("Close")
-                                        .on_click(
-                                            cx.listener(|this, _, _, cx| this.close_move_data(cx)),
-                                        )
-                                        .child(Icon::new(IconName::Close).size(px(14.0))),
-                                )
-                            }),
-                    )
-                    .child(
-                        v_flex()
-                            .id("move-data-body")
-                            .flex_1()
-                            .min_h_0()
-                            .gap_4()
-                            .overflow_y_scrollbar()
-                            .child(body),
-                    )
-                    .child(
-                        h_flex()
-                            .w_full()
-                            .flex_shrink_0()
-                            .justify_end()
-                            .child(footer),
-                    ),
-            )),
+    Some((
+        v_flex().w_full().gap_4().child(body).into_any_element(),
+        dialog_footer().child(footer).into_any_element(),
+        running,
     ))
 }
 

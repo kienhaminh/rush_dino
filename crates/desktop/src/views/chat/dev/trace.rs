@@ -29,8 +29,7 @@ use crate::fonts::MONO_FONT_FAMILY;
 use crate::state::AppState;
 use crate::theme::{
     ActiveRushTheme as _, RADIUS_SM, RushTheme, TYPE_HEADLINE, TYPE_MICRO, TYPE_SECONDARY,
-    TYPE_TITLE, action_icon, dialog_entrance, dialog_surface, icon_button, secondary_button,
-    segmented,
+    TYPE_TITLE, action_icon, icon_button, secondary_button, segmented,
 };
 use crate::views::metrics::model::Slot;
 
@@ -66,12 +65,10 @@ pub fn open_trace(
         let size = window.viewport_size();
         let w = (f32::from(size.width) - 48.0).clamp(640.0, 1200.0);
         let h = (f32::from(size.height) - 160.0).clamp(360.0, 720.0);
-        d.w(px(w))
+        crate::theme::dialog_frame(d, crate::theme::DialogWidth::Viewer(px(w)), cx)
             .p_0()
             .close_button(false)
             .child(div().h(px(h)).child(browser.clone()))
-            .entrance(dialog_entrance())
-            .map(|d| dialog_surface(d, cx.rush_theme()))
     });
 }
 

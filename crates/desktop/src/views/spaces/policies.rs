@@ -1,7 +1,7 @@
 use super::*;
 use crate::client::{ApiClient, ApiError};
 use crate::models::spaces::KnowledgePage;
-use crate::theme::{dialog_entrance, dialog_surface, toolbar_title};
+use crate::theme::{DialogWidth, dialog_frame, dialog_title};
 use gpui_component::{Disableable as _, WindowExt as _, checkbox::Checkbox};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -157,13 +157,12 @@ pub(super) fn open(
     });
     window.open_dialog(cx, move |dialog, _, cx| {
         let title = editor.read(cx).page.title.clone();
-        dialog
-            .centered()
-            .w(px(520.0))
-            .title(toolbar_title(div()).child(format!("Manage rule · {title}")))
-            .child(editor.clone())
-            .entrance(dialog_entrance())
-            .map(|d| dialog_surface(d, cx.rush_theme()))
+        dialog_frame(
+            dialog.title(dialog_title(format!("Manage rule · {title}"))),
+            DialogWidth::Large,
+            cx,
+        )
+        .child(editor.clone())
     });
 }
 

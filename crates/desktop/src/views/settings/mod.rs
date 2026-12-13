@@ -1055,11 +1055,6 @@ impl Render for SettingsView {
             window,
         );
 
-        let move_overlay = move_data::render_move_overlay(self, &rush, cx);
-        h_flex()
-            .size_full()
-            .relative()
-            .child(page)
-            .children(move_overlay)
+        h_flex().size_full().relative().child(page)
     }
 }
