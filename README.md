@@ -72,7 +72,9 @@ Run backend (`crates/*`) and GPUI Desktop (`crates/desktop/`, toolchain `1.100.1
 RUSHDINO_DEV_SERVER_LOGS=1 ./scripts/dev-server-desktop.sh
 ```
 
-See `scripts/` for local dev watcher/bundle tooling and [docs/windows.md](docs/windows.md) for Windows setup.
+The older `./scripts/dev-watch.sh --desktop` command still starts both watchers. For Windows setup, see [docs/windows.md](docs/windows.md).
+
+For a disposable test database, run `RUSHDINO_HOME=/path/to/test-home scripts/sanity/inspect.sh runs 10` to inspect recent runs. The script also accepts `messages` and `spans` and opens SQLite read-only.
 
 ## Providers, CLI & updates
 
