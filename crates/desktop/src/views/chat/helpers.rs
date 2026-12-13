@@ -6,7 +6,7 @@ use serde_json::Value;
 
 use crate::models::{
     AgentSummary, ChatMessage, ChatRole, ConversationSummary, InputFieldSpec, InputFieldType,
-    InputRequest, InputRequestSpec, TeamMessage,
+    InputRequest, InputRequestSpec, OUTSIDE_CHAT_PREFIX, TeamMessage,
 };
 
 pub const INITIAL_VISIBLE_TURNS: usize = 60;
@@ -462,8 +462,25 @@ pub fn is_system_wake(item: &TeamMessage) -> bool {
     item.from_agent.starts_with("system:")
 }
 
+/// Whether a message went to or came from an outside chat (`channel:<id>`, a Telegram group or
+/// topic): a bot's answer there or a message from there. The Channels page covers those chats, so
+/// a bot's own conversation shows neither, and an outside chat is never named as a bot.
+pub fn involves_outside_chat(item: &TeamMessage) -> bool {
+    is_outside_chat(&item.from_agent) || is_outside_chat(&item.to_agent)
+}
+
+fn is_outside_chat(actor: &str) -> bool {
+    actor.starts_with(OUTSIDE_CHAT_PREFIX)
+}
+
+/// Whether a message shows in a peer bot's own conversation.
+pub fn shows_in_peer_chat(item: &TeamMessage) -> bool {
+    !is_system_wake(item) && !involves_outside_chat(item)
+}
+
 pub fn is_agent_to_agent_dispatch(item: &TeamMessage) -> bool {
     !is_system_wake(item)
+        && !involves_outside_chat(item)
         && !matches!(item.from_agent.as_str(), "operator" | "user" | "loop")
         && !matches!(item.to_agent.as_str(), "operator" | "user" | "main")
 }
