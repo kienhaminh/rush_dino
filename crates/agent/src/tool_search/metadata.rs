@@ -14,6 +14,36 @@ pub(super) fn lookup(name: &str) -> Option<Metadata> {
         };
     }
     match name {
+        "write" => entry!(
+            "Create or replace a workspace text file.",
+            ["write file", "create file"],
+            "create write overwrite save whole text content workspace file",
+            ["create a new file with this content", "write the complete text to a file"]
+        ),
+        "edit" => entry!(
+            "Replace exact text in a workspace file.",
+            ["edit file", "replace text"],
+            "edit modify change replace exact text existing file patch",
+            ["replace a passage in an existing file", "edit specific lines of a file"]
+        ),
+        "glob" => entry!(
+            "Find file paths matching a glob pattern.",
+            ["find files", "glob files"],
+            "find list locate files filenames paths matching glob pattern extension",
+            ["find files matching a filename pattern", "list source files with a given extension"]
+        ),
+        "grep" => entry!(
+            "Search file contents for matching text or regex.",
+            ["search file contents", "grep files"],
+            "search find matching text regex contents lines containing string code source files pattern",
+            ["search code for a matching line", "find lines containing this string across the source files"]
+        ),
+        "background_process" => entry!(
+            "Start and manage workspace background processes.",
+            ["background process", "manage process"],
+            "start stop list status logs wait long running process server watcher command",
+            ["start a development server in the background", "inspect logs or stop a running process"]
+        ),
         "web_search" => entry!(
             "Search the web for pages and snippets.",
             ["search web", "internet search"],
@@ -75,10 +105,10 @@ pub(super) fn lookup(name: &str) -> Option<Metadata> {
             ["list Board tasks", "look up the team roster"]
         ),
         "manage_bots" => entry!(
-            "Add or change team bots and their reporting relationships.",
+            "Manage team bots, their roles, instructions and reporting relationships.",
             ["manage bots", "create bot"],
-            "create teammate profile team bot definition reports manager model instructions configure rename main",
-            ["add a bot to the team", "edit a bot profile and reporting line"]
+            "create delete remove teammate team bot definition reports manager model instructions configure rename main resume role responsibilities inspect",
+            ["add or delete teammates", "resume a bot or inspect and edit its role instructions", "read and update this bot's instructions"]
         ),
         "team_room" => entry!(
             "Coordinate a shared decision or dependent tasks with teammates.",

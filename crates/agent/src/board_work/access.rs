@@ -3,10 +3,7 @@
 
 use rushdino_common::{error::RefusalKind, AppError, Result};
 
-use crate::{
-    agent_manager::MAIN_BOT_ID, bot_tasks::BotTask, team_hierarchy::Org,
-    team_ops::normalize_agent_name,
-};
+use crate::{bot_tasks::BotTask, team_hierarchy::Org, team_ops::normalize_agent_name};
 
 pub(crate) struct Access<'a> {
     pub actor: &'a str,
@@ -15,7 +12,7 @@ pub(crate) struct Access<'a> {
 
 impl Access<'_> {
     pub fn is_root(&self) -> bool {
-        self.actor == MAIN_BOT_ID || self.actor == crate::team_hierarchy::OPERATOR
+        self.actor == self.org.main_id() || self.actor == crate::team_hierarchy::OPERATOR
     }
 
     fn owns_branch_of(&self, bot: &str) -> bool {

@@ -716,7 +716,7 @@ fn actor_line(actor: &str, phrase: &str, rush: RushTheme) -> AnyElement {
 fn actor_icon(actor: &str, context: &BrainContext, rush: RushTheme, cx: &gpui::App) -> AnyElement {
     match actor {
         "main" => render_bot_avatar(
-            context.agents.iter().find(|a| a.id == "main"),
+            context.agents.iter().find(|a| a.is_main()),
             "main",
             20.0,
             cx,

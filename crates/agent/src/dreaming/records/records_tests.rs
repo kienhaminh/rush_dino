@@ -15,7 +15,8 @@ async fn main_search_excludes_legacy_and_unrelated_targets() {
         sqlx::query("INSERT INTO derived_records (id, kind, subject, attribute, claim_scope, polarity, target, text, status, created_at, updated_at) VALUES (?1, 'guidance', 's', 'a', 'global', 'positive', ?1, 'writing', 'active', 'now', 'now')")
             .bind(target).execute(&pool).await.unwrap();
     }
-    let found = super::search_guidance(&pool, "writing", 10, &["general".into()], "main", true)
+    let main_id = rushdino_common::bot_identity::main_id(&pool).await.unwrap();
+    let found = super::search_guidance(&pool, "writing", 10, &["general".into()], &main_id, true)
         .await
         .unwrap();
     assert_eq!(found.len(), 1);
@@ -126,7 +127,8 @@ async fn guidance_search_includes_only_eligible_team_rules() {
         .iter()
         .any(|record| record.id == "old-waiting" || record.id == "legacy"));
     let scopes = vec!["general".to_owned()];
-    let main = super::search_guidance(&pool, "writing", 10, &scopes, "main", true)
+    let main_id = rushdino_common::bot_identity::main_id(&pool).await.unwrap();
+    let main = super::search_guidance(&pool, "writing", 10, &scopes, &main_id, true)
         .await
         .unwrap();
     assert!(main.iter().any(|record| record.id == "a"));

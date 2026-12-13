@@ -168,22 +168,68 @@ pub(crate) fn render_client_request<V: ClientRequestHost>(
 #[derive(Default)]
 pub(crate) struct ClientRequestState {
     pub busy: HashSet<String>,
-    pub outputs: HashMap<String, String>,
+    outputs: HashMap<String, (InputRequest, String)>,
+    completed: HashMap<String, Option<String>>,
     pub generation: u64,
 }
 
 impl ClientRequestState {
-    pub fn retain(&mut self, generation: u64, requests: &[InputRequest]) {
+    pub fn retain(&mut self, generation: u64, scope: Option<&str>, requests: &[InputRequest]) {
         if self.generation != generation {
             self.busy.clear();
             self.outputs.clear();
+            self.completed.clear();
             self.generation = generation;
         }
-        self.busy
-            .retain(|id| requests.iter().any(|r| &r.request_id == id));
-        self.outputs
-            .retain(|id, _| requests.iter().any(|r| &r.request_id == id));
+        // Busy operations belong to their original request even when another chat is selected.
+        // Only a loaded snapshot of their own conversation can retire a saved result.
+        if let Some(scope) = scope {
+            self.completed.retain(|id, conversation| {
+                let still_present = requests.iter().any(|request| request.request_id == *id);
+                if conversation.as_deref() == Some(scope) && !still_present {
+                    self.busy.remove(id);
+                    false
+                } else {
+                    true
+                }
+            });
+            self.outputs.retain(|_, (request, _)| {
+                request.conversation_id.as_deref() != Some(scope) || requests.contains(request)
+            });
+        }
     }
+}
+
+#[derive(serde::Deserialize)]
+struct PendingRequests {
+    items: Vec<InputRequest>,
+}
+
+#[derive(Debug)]
+enum SubmitError {
+    Stale,
+    Api(crate::client::ApiError),
+}
+
+async fn submit_if_pending(
+    api: &crate::client::ApiClient,
+    request: &InputRequest,
+    output: Option<String>,
+) -> Result<(), SubmitError> {
+    let pending: PendingRequests = api
+        .get("/api/input-requests")
+        .await
+        .map_err(SubmitError::Api)?;
+    if !pending.items.contains(request) {
+        return Err(SubmitError::Stale);
+    }
+    api.answer_chat_input(
+        &request.request_id,
+        output.map(|output| serde_json::json!({"output": output})),
+    )
+    .await
+    .map_err(SubmitError::Api)?;
+    Ok(())
 }
 
 pub(crate) trait ClientRequestHost: Sized + 'static {
@@ -192,6 +238,13 @@ pub(crate) trait ClientRequestHost: Sized + 'static {
     fn client_request_state_mut(&mut self) -> &mut ClientRequestState;
     fn client_request_present(&self, request: &InputRequest, cx: &App) -> bool;
     fn client_request_sent(&mut self, _cx: &mut Context<Self>) {}
+
+    fn client_request_connected(&self, generation: u64, cx: &gpui::App) -> bool {
+        let state = self.client_request_app_state().read(cx);
+        state.connection_generation == generation
+            && state.server_status.is_ready()
+            && state.api.is_some()
+    }
 
     fn client_request_live(&self, request: &InputRequest, generation: u64, cx: &gpui::App) -> bool {
         let state = self.client_request_app_state().read(cx);
@@ -249,7 +302,8 @@ pub(crate) trait ClientRequestHost: Sized + 'static {
             .client_request_state()
             .outputs
             .get(&request.request_id)
-            .cloned()
+            .filter(|(original, _)| original == &request)
+            .map(|(_, output)| output.clone())
         {
             self.send_client_response(request, generation, Some(output), cx);
             return;
@@ -270,6 +324,9 @@ pub(crate) trait ClientRequestHost: Sized + 'static {
                     .and_then(|paths| paths.into_iter().next());
                 let _ = this.update(cx, |this, cx| {
                     if !this.client_request_live(&request, generation, cx) {
+                        this.client_request_state_mut()
+                            .busy
+                            .remove(&request.request_id);
                         return;
                     }
                     if let Some(path) = selected {
@@ -317,7 +374,7 @@ pub(crate) trait ClientRequestHost: Sized + 'static {
                 ))
             });
             let _ = this.update(cx, |this, cx| {
-                if !this.client_request_live(&request, generation, cx) {
+                if !this.client_request_connected(generation, cx) {
                     return;
                 }
                 let output = match result {
@@ -335,9 +392,10 @@ pub(crate) trait ClientRequestHost: Sized + 'static {
                         return;
                     }
                 };
-                this.client_request_state_mut()
-                    .outputs
-                    .insert(request.request_id.clone(), output.clone());
+                this.client_request_state_mut().outputs.insert(
+                    request.request_id.clone(),
+                    (request.clone(), output.clone()),
+                );
                 this.send_client_response(request, generation, Some(output), cx);
             });
         })
@@ -351,46 +409,161 @@ pub(crate) trait ClientRequestHost: Sized + 'static {
         output: Option<String>,
         cx: &mut Context<Self>,
     ) {
-        if !self.client_request_live(&request, generation, cx) {
+        if !self.client_request_connected(generation, cx) {
             return;
         }
         let state = self.client_request_app_state().read(cx);
         let Some(api) = state.api.clone() else { return };
         let runtime = state.runtime().clone();
-        let request_id = request.request_id.clone();
+        let original = request.clone();
         let (tx, rx) = tokio::sync::oneshot::channel();
         runtime.spawn(async move {
-            let result = api
-                .answer_chat_input(
-                    &request_id,
-                    output.map(|output| serde_json::json!({"output": output})),
-                )
-                .await;
+            let result = submit_if_pending(&api, &original, output).await;
             let _ = tx.send(result);
         });
         cx.spawn(async move |this, cx| {
             let result = rx.await;
             let _ = this.update(cx, |this, cx| {
-                if !this.client_request_live(&request, generation, cx) {
+                if !this.client_request_connected(generation, cx) {
                     return;
                 }
-                if matches!(result, Ok(Ok(_))) {
-                    this.client_request_sent(cx);
-                } else {
-                    this.client_request_state_mut()
-                        .busy
-                        .remove(&request.request_id);
-                    this.client_request_app_state().update(cx, |state, cx| {
-                        state.last_error = Some(match result {
-                            Ok(Err(error)) => error.message,
-                            _ => "Could not send the response.".to_owned(),
+                match result {
+                    Ok(Ok(())) => {
+                        if request.conversation_id.is_some() {
+                            this.client_request_state_mut().completed.insert(
+                                request.request_id.clone(),
+                                request.conversation_id.clone(),
+                            );
+                        } else {
+                            this.client_request_state_mut()
+                                .busy
+                                .remove(&request.request_id);
+                        }
+                        this.client_request_state_mut()
+                            .outputs
+                            .remove(&request.request_id);
+                        this.client_request_sent(cx);
+                    }
+                    Ok(Err(SubmitError::Stale)) => {
+                        this.client_request_state_mut()
+                            .busy
+                            .remove(&request.request_id);
+                        this.client_request_state_mut()
+                            .outputs
+                            .remove(&request.request_id);
+                        this.client_request_sent(cx);
+                    }
+                    error => {
+                        this.client_request_state_mut()
+                            .busy
+                            .remove(&request.request_id);
+                        this.client_request_app_state().update(cx, |state, cx| {
+                            state.last_error = Some(match error {
+                                Ok(Err(SubmitError::Api(error))) => error.message,
+                                _ => "Could not send the response.".to_owned(),
+                            });
+                            cx.notify();
                         });
-                        cx.notify();
-                    });
-                    cx.notify();
+                    }
                 }
+                cx.notify();
             });
         })
         .detach();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+
+    fn request(id: &str, conversation: &str) -> InputRequest {
+        serde_json::from_value(serde_json::json!({
+            "requestId": id, "agentId": "builder", "conversationId": conversation,
+            "computer": {"kind": "capabilities"},
+            "payload": {"spec": {"title": "Check?", "fields": []}}
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn saved_results_survive_switch_and_are_scoped_to_request_and_server() {
+        let original = request("r1", "desktop-peer:builder");
+        let mut state = ClientRequestState::default();
+        state.busy.insert("r1".into());
+        state
+            .outputs
+            .insert("r1".into(), (original.clone(), "result".into()));
+        state.retain(0, Some("desktop-peer:reviewer"), &[]);
+        assert!(state.busy.contains("r1"));
+        assert!(state.outputs.contains_key("r1"));
+        state.retain(0, None, &[]);
+        assert!(state.outputs.contains_key("r1"));
+        state.retain(
+            0,
+            Some("desktop-peer:builder"),
+            std::slice::from_ref(&original),
+        );
+        assert!(state.outputs.contains_key("r1"));
+        state
+            .completed
+            .insert("r1".into(), Some("desktop-peer:builder".into()));
+        state.retain(0, Some("desktop-peer:reviewer"), &[]);
+        assert!(state.busy.contains("r1"));
+        state.retain(0, Some("desktop-peer:builder"), &[]);
+        assert!(!state.outputs.contains_key("r1"));
+        assert!(!state.busy.contains("r1"));
+        state.busy.insert("other".into());
+        state.retain(1, None, &[]);
+        assert!(state.busy.is_empty());
+    }
+
+    #[tokio::test]
+    async fn submission_requires_the_same_pending_request() {
+        use axum::{
+            Json, Router,
+            routing::{get, post},
+        };
+        let original = request("r1", "desktop-peer:builder");
+        let posted = Arc::new(AtomicUsize::new(0));
+        let response = original.clone();
+        let count = Arc::clone(&posted);
+        let app = Router::new()
+            .route(
+                "/api/input-requests",
+                get(move || {
+                    let response = response.clone();
+                    async move { Json(serde_json::json!({"items": [response]})) }
+                }),
+            )
+            .route(
+                "/api/input-requests/:id",
+                post(move || {
+                    let count = Arc::clone(&count);
+                    async move {
+                        count.fetch_add(1, Ordering::SeqCst);
+                        Json(serde_json::json!({"requestId":"r1", "status":"submitted"}))
+                    }
+                }),
+            );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let api =
+            crate::client::ApiClient::new(format!("http://{address}"), &"00".repeat(32)).unwrap();
+        let wrong_conversation = request("r1", "desktop-peer:reviewer");
+        assert!(matches!(
+            submit_if_pending(&api, &wrong_conversation, Some("result".into())).await,
+            Err(SubmitError::Stale)
+        ));
+        assert_eq!(posted.load(Ordering::SeqCst), 0);
+        let result = submit_if_pending(&api, &original, Some("result".into())).await;
+        assert!(result.is_ok(), "{result:?}");
+        assert_eq!(posted.load(Ordering::SeqCst), 1);
+        server.abort();
     }
 }

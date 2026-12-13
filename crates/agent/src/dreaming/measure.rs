@@ -446,7 +446,7 @@ impl Measurer<'_> {
     ) -> Result<()> {
         let reply_target = super::idle_gate::inbox_bot_id(&reply.conversation_id)
             .map(|bot| format!("agent:{bot}"))
-            .unwrap_or_else(|| crate::agent_manager::MAIN_BOT_ID.to_owned());
+            .unwrap_or_else(|| crate::agent_manager::MAIN_BOT_SLUG.to_owned());
         let retrieved = retrieved_guidance(self.pool, reply).await?;
         if retrieved.is_empty() {
             return self.advance(settled).await;
@@ -523,7 +523,7 @@ impl Measurer<'_> {
     ) -> Result<()> {
         let mut attempted = false;
         let owner = super::idle_gate::inbox_bot_id(&pending.conversation_id)
-            .unwrap_or(crate::agent_manager::MAIN_BOT_ID);
+            .unwrap_or(self.routes.main_id());
         let failures = failures.entry(owner.to_owned()).or_default();
         let route = self.routes.get(owner);
         if let Err(error) = &route {
@@ -699,7 +699,7 @@ impl Measurer<'_> {
             let key = item
                 .target
                 .as_deref()
-                .unwrap_or(crate::agent_manager::MAIN_BOT_ID)
+                .unwrap_or(crate::agent_manager::MAIN_BOT_SLUG)
                 .to_owned();
             by_target.entry(key).or_default().push(item);
         }

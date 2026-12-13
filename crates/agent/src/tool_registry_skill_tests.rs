@@ -110,7 +110,7 @@ fn normal_bots_share_main_catalog_and_live_disabled_tools() {
     let ctx = SessionToolContext::with_external(registry.enabled_tools(), registry.clone());
     assert_eq!(
         names(&ctx.workspace()),
-        ["contextual", "github_issue", "read"]
+        ["contextual", "github_issue", "read", "write"]
     );
     registry.set_disabled(vec!["github_issue".to_owned(), "write".to_owned()]);
     assert_eq!(names(&ctx.workspace()), ["contextual", "read"]);
@@ -120,7 +120,10 @@ fn normal_bots_share_main_catalog_and_live_disabled_tools() {
     registry.insert(FakeTool::base("added_later"));
     registry.replace_source(ToolSource::Mcp("github".into()), vec![]);
     let (_, next_turn) = ctx.workspace().for_turn(&registry);
-    assert_eq!(names(&next_turn), ["added_later", "contextual", "read"]);
+    assert_eq!(
+        names(&next_turn),
+        ["added_later", "contextual", "read", "write"]
+    );
 }
 
 #[test]
@@ -168,7 +171,7 @@ fn colliding_tool_names_are_deduplicated_across_builtin_and_mcp_sources() {
 }
 
 #[test]
-fn workspace_hides_only_legacy_builtins_and_keeps_channels_and_live_external_tools() {
+fn workspace_offers_work_tools_and_keeps_channels_and_live_external_tools() {
     let registry = Arc::new(ToolRegistry::new());
     let legacy = ["write", "edit", "glob", "grep", "background_process"];
     let channels = [
@@ -188,11 +191,11 @@ fn workspace_hides_only_legacy_builtins_and_keeps_channels_and_live_external_too
     assert!(turn_registry.background_process_available());
     let offered = names(&turn);
     for name in legacy {
-        assert!(!offered.contains(&name.to_owned()), "{name} was offered");
+        assert!(offered.contains(&name.to_owned()), "{name} was missing");
         assert!(registry.get(name).is_some(), "{name} was unregistered");
         assert!(
-            turn_registry.get(name).is_none(),
-            "{name} was callable in the normal turn"
+            turn_registry.get(name).is_some(),
+            "{name} was not callable in the normal turn"
         );
     }
     for name in channels.into_iter().chain(["bash", "read"]) {
@@ -213,11 +216,15 @@ fn workspace_hides_only_legacy_builtins_and_keeps_channels_and_live_external_too
     registry.set_disabled(vec!["background_process".into()]);
     let (disabled_registry, _) = session.workspace().for_turn(&registry);
     assert!(!disabled_registry.background_process_available());
+    registry.set_disabled(vec!["bash".into()]);
+    let (disabled_registry, disabled_turn) = session.workspace().for_turn(&registry);
+    assert!(!disabled_registry.background_process_available());
+    assert!(disabled_registry.get("background_process").is_none());
+    assert!(!names(&disabled_turn).contains(&"background_process".to_owned()));
     registry.set_disabled(vec!["write".into(), "channel_send".into()]);
     assert!(!names(&session.workspace()).contains(&"channel_send".to_owned()));
 
-    // An external tool with the same name is still live and is not hidden by the
-    // policy for built-ins. External tools can also be added after context creation.
+    // A built-in wins a name collision with a live external tool.
     registry.set_disabled(vec![]);
     registry.replace_source(
         ToolSource::Mcp("custom".into()),
@@ -227,6 +234,6 @@ fn workspace_hides_only_legacy_builtins_and_keeps_channels_and_live_external_too
     assert!(names(&turn).contains(&"write".to_owned()));
     assert_eq!(
         turn_registry.get("write").unwrap().metadata().source,
-        ToolSource::Mcp("custom".into())
+        ToolSource::BuiltIn
     );
 }

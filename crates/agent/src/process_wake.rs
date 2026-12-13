@@ -11,7 +11,6 @@ use sqlx::SqlitePool;
 use rushdino_common::Result;
 
 use crate::{
-    agent_manager::MAIN_BOT_ID,
     agent_message_store::{
         insert_structured, AgentMessageState, AgentMessageStore, SendMessageOptions,
     },
@@ -39,7 +38,7 @@ pub fn should_wake(process: &ProcessView) -> bool {
     let Some(owner) = process.owner.as_ref() else {
         return false;
     };
-    if owner.actor != MAIN_BOT_ID {
+    if !owner.actor_is_main {
         return false;
     }
     match process.state {
@@ -194,11 +193,14 @@ pub async fn deliver(
                 .or_else(|| o.conversation.clone())
         })
         .filter(|c| !crate::agent_message_store::is_inbox_conversation(c));
+    let primary: String = sqlx::query_scalar("SELECT id FROM bots WHERE is_main=1")
+        .fetch_one(&mut *tx)
+        .await?;
     insert_structured(
         &mut tx,
         SendMessageOptions {
             from: PROCESS_SENDER.to_owned(),
-            to: MAIN_BOT_ID.to_owned(),
+            to: primary,
             content: wake_content(&ended),
             state: AgentMessageState::Pending,
             kind: Some("process_ended".to_owned()),

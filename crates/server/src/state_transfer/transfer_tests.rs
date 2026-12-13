@@ -5,6 +5,9 @@ use sqlx::SqlitePool;
 
 use super::{bundle::*, *};
 
+const SCOUT: &str = "22222222-2222-4222-8222-222222222222";
+const MAIN: &str = "00000000-0000-4000-8000-000000000001";
+
 struct Server {
     _dir: tempfile::TempDir,
     home: PathBuf,
@@ -86,12 +89,12 @@ async fn assert_imported_bot_data(source: &Server, pool: &SqlitePool, expected_t
         expected_traces
     );
     let source_pool = source.pool().await;
-    let expected = bot_service_identity::list_for_bot(&source_pool, "scout")
+    let expected = bot_service_identity::list_for_bot(&source_pool, SCOUT)
         .await
         .unwrap();
     assert_eq!(expected.items.len(), 1);
     assert_eq!(
-        bot_service_identity::list_for_bot(pool, "scout")
+        bot_service_identity::list_for_bot(pool, SCOUT)
             .await
             .unwrap()
             .items,
@@ -101,20 +104,42 @@ async fn assert_imported_bot_data(source: &Server, pool: &SqlitePool, expected_t
     assert_eq!(
         scalar(
             pool,
-            "SELECT lesson FROM bot_personal_lessons WHERE bot_id='scout'"
+            "SELECT lesson FROM bot_personal_lessons WHERE bot_id='22222222-2222-4222-8222-222222222222'"
         )
         .await,
         "Test a sample"
     );
 }
 
+// A shared Main models snapshots descended from the same home.
+async fn share_main(pool: &SqlitePool) {
+    let mut conn = pool.acquire().await.unwrap();
+    let trigger: String = sqlx::query_scalar(
+        "SELECT sql FROM sqlite_master WHERE type='trigger' AND name='bot_identity_fixed'",
+    )
+    .fetch_one(&mut *conn)
+    .await
+    .unwrap();
+    sqlx::query("DROP TRIGGER bot_identity_fixed")
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE bots SET id=? WHERE is_main=1")
+        .bind(MAIN)
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+    sqlx::query(&trigger).execute(&mut *conn).await.unwrap();
+}
+
 async fn source() -> Server {
     let server = Server::new();
     let pool = server.pool().await;
+    share_main(&pool).await;
     let space = format!("{}/space-files/s1", server.real_home());
     std::fs::create_dir_all(&space).unwrap();
     for sql in [
-        "INSERT INTO bots (id, display_name) VALUES ('scout', 'Scout')".to_owned(),
+        "INSERT INTO bots (id, slug, display_name) VALUES ('22222222-2222-4222-8222-222222222222', 'scout', 'Scout')".to_owned(),
         "INSERT INTO conversations (id, title, source, created_at, updated_at) \
          VALUES ('c1', 'Plan', 'desktop', '2026-12-01', '2026-12-01')"
             .to_owned(),
@@ -126,10 +151,10 @@ async fn source() -> Server {
          VALUES ('dev_source', 'Mac', 'pk-source', 1)"
             .to_owned(),
         "INSERT INTO bot_telegram_connections (agent_id, enabled, state) \
-         VALUES ('scout', 1, 'connected')"
+         VALUES ('22222222-2222-4222-8222-222222222222', 1, 'connected')"
             .to_owned(),
         "INSERT INTO agent_loops (id, agent_id, name, prompt, created_at, updated_at) \
-         VALUES ('r1', 'scout', 'Daily', 'Report', '2026-12-01', '2026-12-01')"
+         VALUES ('r1', '22222222-2222-4222-8222-222222222222', 'Daily', 'Report', '2026-12-01', '2026-12-01')"
             .to_owned(),
         "INSERT INTO trace_spans (span_id, trace_id, kind, name, status, started_at, created_at) \
          VALUES ('sp1', 't1', 'llm', 'turn', 'ok', '2026-12-01', '2026-12-01')"
@@ -137,13 +162,13 @@ async fn source() -> Server {
     ] {
         sqlx::query(&sql).execute(&pool).await.unwrap();
     }
-    let identity = bot_service_identity::resolve(&pool, "scout", "telegram")
+    let identity = bot_service_identity::resolve(&pool, SCOUT, "telegram")
         .await
         .unwrap();
     bot_service_identity::record_trace(&pool, "t1", &identity)
         .await
         .unwrap();
-    sqlx::query("INSERT INTO bot_personal_lessons (bot_id, lesson, search_text, created_at) VALUES ('scout','Test a sample','test a sample','2026-12-01')")
+    sqlx::query("INSERT INTO bot_personal_lessons (bot_id, lesson, search_text, created_at) VALUES ('22222222-2222-4222-8222-222222222222','Test a sample','test a sample','2026-12-01')")
         .execute(&pool).await.unwrap();
     pool.close().await;
     server.write("work/notes.md", "from the source");
@@ -183,6 +208,7 @@ async fn source() -> Server {
 async fn target() -> Server {
     let server = Server::new();
     let pool = server.pool().await;
+    share_main(&pool).await;
     sqlx::query(
         "INSERT INTO operator_devices (id, name, public_key, created_at) \
          VALUES ('dev_target', 'Desktop', 'pk-target', 2)",
@@ -247,7 +273,7 @@ async fn a_merge_adds_what_the_target_lacks_and_undo_takes_it_back_out() {
     }
     let pool = target.pool().await;
     for sql in [
-        "INSERT INTO bots (id, display_name) VALUES ('scout', 'Scout here')",
+        "INSERT INTO bots (id, slug, display_name) VALUES ('22222222-2222-4222-8222-222222222222', 'scout', 'Scout here')",
         "INSERT INTO conversations (id, title, source, created_at, updated_at) \
          VALUES ('c-target', 'Mine', 'desktop', '2026-12-01', '2026-12-01')",
     ] {
@@ -306,7 +332,11 @@ async fn a_merge_adds_what_the_target_lacks_and_undo_takes_it_back_out() {
     );
     let pool = target.pool().await;
     assert_eq!(
-        scalar(&pool, "SELECT display_name FROM bots WHERE id = 'scout'").await,
+        scalar(
+            &pool,
+            "SELECT display_name FROM bots WHERE id = '22222222-2222-4222-8222-222222222222'"
+        )
+        .await,
         "Scout here"
     );
     assert_eq!(
@@ -765,7 +795,7 @@ async fn a_hand_over_pauses_the_source_carries_its_work_on_and_resume_turns_it_b
     );
     assert_eq!(
         (paused.telegram.clone(), paused.routines.clone()),
-        (vec!["scout".to_owned()], vec!["r1".to_owned()])
+        (vec![SCOUT.to_owned()], vec!["r1".to_owned()])
     );
     assert_eq!(count(&pool, enabled).await, 0, "the source stops the work");
     // Pausing again is the same pause.
@@ -1009,7 +1039,7 @@ async fn context_backup_restores_exact_bytes_and_keeps_post_backup_withdrawals()
         .await
         .unwrap();
     context_hub::finish(&pool, &file.id).await.unwrap();
-    sqlx::query("INSERT INTO context_handoff_source_grants(id,source_id,recipient_agent,target_conversation,granted_by) VALUES ('review',?,'scout','desktop','operator')").bind(&file.id).execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO context_handoff_source_grants(id,source_id,recipient_agent,target_conversation,granted_by) VALUES ('review',?,'22222222-2222-4222-8222-222222222222','desktop','operator')").bind(&file.id).execute(&pool).await.unwrap();
     let page = "---\ntype: note\n---\nReview the mix";
     let revision = rushdino_common::digest::sha256_hex(page);
     sqlx::query("INSERT INTO knowledge_revisions VALUES ('s1','notes.md',?,?)")
@@ -1162,7 +1192,7 @@ async fn merge_hints_require_live_regular_files_and_cannot_replace() {
     assert_eq!(
         count(
             &target.pool().await,
-            "SELECT COUNT(*) FROM bots WHERE id='scout'"
+            "SELECT COUNT(*) FROM bots WHERE id='22222222-2222-4222-8222-222222222222'"
         )
         .await,
         0
@@ -1329,4 +1359,49 @@ async fn local_catalog_transfer_preserves_destination_on_merge_and_revokes_on_re
         }
         pool.close().await;
     }
+}
+
+#[tokio::test]
+async fn staged_legacy_bot_files_and_tokens_follow_the_database_identity() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path();
+    let database = source.join("database/data.db");
+    std::fs::create_dir_all(database.parent().unwrap()).unwrap();
+    std::fs::create_dir_all(source.join("home/agents/writer")).unwrap();
+    std::fs::create_dir_all(source.join("config")).unwrap();
+    std::fs::write(source.join("home/agents/writer/note"), "private").unwrap();
+    std::fs::write(
+        source.join("config/credentials.toml"),
+        "[telegram_bot_tokens]\nwriter = 'token'\n",
+    )
+    .unwrap();
+    let pool = db::open_and_migrate(&database).await.unwrap();
+    sqlx::query("DELETE FROM bot_file_rekeys")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO bot_file_rekeys(old_id,new_id) VALUES('writer',?)")
+        .bind(SCOUT)
+        .execute(&pool)
+        .await
+        .unwrap();
+    pool.close().await;
+    import::migrate_staged_bot_files(source, &database)
+        .await
+        .unwrap();
+    assert_eq!(
+        std::fs::read_to_string(source.join(format!("home/agents/{SCOUT}/note"))).unwrap(),
+        "private"
+    );
+    assert!(!source.join("home/agents/writer").exists());
+    let credentials =
+        CredentialsConfig::load_from_path(&source.join("config/credentials.toml")).unwrap();
+    assert_eq!(
+        credentials
+            .telegram_bot_tokens
+            .get(SCOUT)
+            .map(String::as_str),
+        Some("token")
+    );
+    assert!(!credentials.telegram_bot_tokens.contains_key("writer"));
 }

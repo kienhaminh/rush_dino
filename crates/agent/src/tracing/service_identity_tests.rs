@@ -10,11 +10,11 @@ async fn captured_bot_lifetime_follows_its_spans_but_not_other_actors() {
             .await
             .unwrap(),
     );
-    sqlx::query("INSERT INTO bots (id) VALUES ('scout'), ('other')")
+    sqlx::query("INSERT INTO bots (id,slug) VALUES ('11111111-1111-4111-8111-111111111111','scout'), ('22222222-2222-4222-8222-222222222222','other')")
         .execute(pool.as_ref())
         .await
         .unwrap();
-    let account: String = sqlx::query_scalar("SELECT account_id FROM bots WHERE id='scout'")
+    let account: String = sqlx::query_scalar("SELECT id FROM bots WHERE slug='scout'")
         .fetch_one(pool.as_ref())
         .await
         .unwrap();
@@ -27,11 +27,11 @@ async fn captured_bot_lifetime_follows_its_spans_but_not_other_actors() {
         "oauth",
         None,
     );
-    root.bind_bot_account("scout", &account);
+    root.bind_bot_account(&account, &account);
     let child = root.child(SpanStart::new(SpanKind::AgentRun, "child"));
     let other = root.child(SpanStart {
         attribution: Attribution {
-            agent_id: Some("other".into()),
+            agent_id: Some("22222222-2222-4222-8222-222222222222".into()),
             ..Default::default()
         },
         ..SpanStart::new(SpanKind::AgentRun, "other")
@@ -59,11 +59,13 @@ async fn failed_provider_call_records_actual_provider_not_trace_label() {
             .await
             .unwrap(),
     );
-    sqlx::query("INSERT INTO bots (id) VALUES ('scout')")
-        .execute(pool.as_ref())
-        .await
-        .unwrap();
-    let account: String = sqlx::query_scalar("SELECT account_id FROM bots WHERE id='scout'")
+    sqlx::query(
+        "INSERT INTO bots (id,slug) VALUES ('11111111-1111-4111-8111-111111111111','scout')",
+    )
+    .execute(pool.as_ref())
+    .await
+    .unwrap();
+    let account: String = sqlx::query_scalar("SELECT id FROM bots WHERE slug='scout'")
         .fetch_one(pool.as_ref())
         .await
         .unwrap();
@@ -76,7 +78,7 @@ async fn failed_provider_call_records_actual_provider_not_trace_label() {
         "oauth",
         None,
     );
-    trace.bind_bot_account("scout", &account);
+    trace.bind_bot_account(&account, &account);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let server = tokio::spawn(async move {

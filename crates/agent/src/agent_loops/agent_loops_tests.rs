@@ -94,7 +94,7 @@ async fn dispatch_due_enqueues_messages_and_skips_auto_paused_agents() {
         .unwrap();
     assert_eq!(count, 1);
 
-    let inbox = message_store.inbox("scout", false).await.unwrap();
+    let inbox = message_store.inbox(&created.agent_id, false).await.unwrap();
     assert_eq!(inbox.len(), 1);
     assert!(inbox[0].content.contains("Check latest updates"));
     assert_eq!(inbox[0].state, AgentMessageState::Pending);
@@ -106,7 +106,7 @@ async fn dispatch_due_enqueues_messages_and_skips_auto_paused_agents() {
 
     // Pause scout: due tick skips without enqueueing, and manual run_now returns Halted.
     auto_pause
-        .record_failure(ItemKind::Agent, "scout", "run-err")
+        .record_failure(ItemKind::Agent, &created.agent_id, "run-err")
         .await
         .unwrap();
     let t2 = t1 + Duration::seconds(60);
@@ -115,7 +115,14 @@ async fn dispatch_due_enqueues_messages_and_skips_auto_paused_agents() {
         .await
         .unwrap();
     assert_eq!(count_paused, 0);
-    assert_eq!(message_store.inbox("scout", false).await.unwrap().len(), 1);
+    assert_eq!(
+        message_store
+            .inbox(&created.agent_id, false)
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
     let paused_loop = store.get(&created.id).await.unwrap().unwrap();
     assert_eq!(paused_loop.last_status.as_deref(), Some("skipped_paused"));
 
@@ -172,18 +179,20 @@ fn quiet_reply_detection_and_local_cron_monotonic() {
 async fn main_loop_ignores_auto_pause_and_skips_when_over_budget() {
     let pool = test_pool().await;
     let dir = tempfile::tempdir().unwrap();
-    let manager = AgentManager::new(dir.path().to_owned());
+    let manager = AgentManager::with_pool(pool.clone(), dir.path().to_owned());
+    manager.hydrate().await.unwrap();
+    let main = manager.get_main().id;
     let message_store = AgentMessageStore::new(pool.clone());
     let auto_pause = AutoPause::new(pool.as_ref().clone(), 1);
     let store = AgentLoopStore::new(pool.clone());
 
     for i in 0..8 {
         let _ = auto_pause
-            .record_failure(ItemKind::Agent, "main", &format!("r-{i}"))
+            .record_failure(ItemKind::Agent, &main, &format!("r-{i}"))
             .await
             .unwrap();
     }
-    assert!(auto_pause.is_paused(ItemKind::Agent, "main").await.unwrap());
+    assert!(auto_pause.is_paused(ItemKind::Agent, &main).await.unwrap());
 
     let now = DateTime::parse_from_rfc3339("2026-11-26T00:00:00Z")
         .unwrap()
@@ -219,7 +228,7 @@ async fn main_loop_ignores_auto_pause_and_skips_when_over_budget() {
         )
         .await
         .unwrap();
-    assert_eq!(msg.to_agent, "main");
+    assert_eq!(msg.to_agent, main);
     assert_eq!(msg.assignment_tier.as_deref(), None);
 
     // Spend budget enforcement skips due dispatch with `skipped_budget`.

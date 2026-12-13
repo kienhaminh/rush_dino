@@ -155,7 +155,7 @@ pub(crate) fn valid_claim_scope(scope: &str) -> bool {
 pub(crate) fn guidance_agent_id(target: Option<&str>) -> Option<&str> {
     let id = target?.strip_prefix("agent:")?;
     (!id.is_empty()
-        && id != crate::agent_manager::MAIN_BOT_ID
+        && id != crate::agent_manager::MAIN_BOT_SLUG
         && id
             .chars()
             .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_')))

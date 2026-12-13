@@ -13,7 +13,7 @@ use sqlx::{Row, SqlitePool};
 
 use rushdino_common::{error::RefusalKind, AppError, Result};
 
-use crate::{agent_manager::MAIN_BOT_ID, team_ops::normalize_agent_name};
+use crate::{agent_manager::MAIN_BOT_SLUG, team_ops::normalize_agent_name};
 
 /// Deepest chain allowed below Main (Main → PM → lead → worker → helper).
 pub const MAX_DEPTH: usize = 4;
@@ -26,11 +26,20 @@ pub const OPERATOR: &str = "operator";
 #[derive(Debug, Clone, Default)]
 pub struct Org {
     parent: HashMap<String, String>,
+    main_id: String,
 }
 
 impl Org {
     /// Builds an org from `(bot, reports_to)` pairs; unknown or empty managers fall back to Main.
     pub fn from_pairs<I, S>(pairs: I) -> Self
+    where
+        I: IntoIterator<Item = (S, Option<S>)>,
+        S: AsRef<str>,
+    {
+        Self::from_pairs_with_main(pairs, MAIN_BOT_SLUG)
+    }
+
+    pub fn from_pairs_with_main<I, S>(pairs: I, main_id: &str) -> Self
     where
         I: IntoIterator<Item = (S, Option<S>)>,
         S: AsRef<str>,
@@ -42,25 +51,32 @@ impl Org {
         let known: HashSet<&str> = pairs.iter().map(|(id, _)| id.as_str()).collect();
         let mut parent = HashMap::new();
         for (id, to) in &pairs {
-            if id == MAIN_BOT_ID {
+            if id == main_id {
                 continue;
             }
             let manager = to
                 .as_deref()
                 .map(normalize_agent_name)
                 .filter(|m| !m.is_empty() && m != id && known.contains(m.as_str()))
-                .unwrap_or_else(|| MAIN_BOT_ID.to_owned());
+                .unwrap_or_else(|| main_id.to_owned());
             parent.insert(id.clone(), manager);
         }
-        let mut org = Self { parent };
+        let mut org = Self {
+            parent,
+            main_id: main_id.to_owned(),
+        };
         // A cycle written outside this module (hand-edited DB) is cut back to Main.
         let ids: Vec<String> = org.parent.keys().cloned().collect();
         for id in ids {
             if org.has_cycle_from(&id) {
-                org.parent.insert(id, MAIN_BOT_ID.to_owned());
+                org.parent.insert(id, main_id.to_owned());
             }
         }
         org
+    }
+
+    pub fn main_id(&self) -> &str {
+        &self.main_id
     }
 
     fn has_cycle_from(&self, id: &str) -> bool {
@@ -77,14 +93,14 @@ impl Org {
 
     /// The bot's direct manager; `None` for Main.
     pub fn manager_of(&self, bot: &str) -> Option<&str> {
-        if bot == MAIN_BOT_ID {
+        if bot == self.main_id.as_str() {
             return None;
         }
         Some(
             self.parent
                 .get(bot)
                 .map(String::as_str)
-                .unwrap_or(MAIN_BOT_ID),
+                .unwrap_or(self.main_id.as_str()),
         )
     }
 
@@ -122,9 +138,9 @@ impl Org {
     /// The bot and everyone below it.
     pub fn branch(&self, bot: &str) -> HashSet<String> {
         let mut out = HashSet::from([bot.to_owned()]);
-        if bot == MAIN_BOT_ID || bot == OPERATOR {
+        if bot == self.main_id.as_str() || bot == OPERATOR {
             out.extend(self.parent.keys().cloned());
-            out.insert(MAIN_BOT_ID.to_owned());
+            out.insert(self.main_id.clone());
             return out;
         }
         let mut stack = vec![bot.to_owned()];
@@ -143,7 +159,7 @@ impl Org {
         if actor == bot {
             return false;
         }
-        if actor == MAIN_BOT_ID || actor == OPERATOR {
+        if actor == self.main_id.as_str() || actor == OPERATOR {
             return true;
         }
         self.chain(bot).iter().any(|m| m == actor)
@@ -164,12 +180,12 @@ impl Org {
                 return m.clone();
             }
         }
-        MAIN_BOT_ID.to_owned()
+        self.main_id.clone()
     }
 
     /// Checks that `bot` may report to `manager`: both exist, no cycle, and depth stays in bounds.
     pub fn check_reports_to(&self, bot: &str, manager: &str) -> Result<()> {
-        if bot == MAIN_BOT_ID {
+        if bot == self.main_id.as_str() {
             return Err(refused(
                 "main_has_no_manager",
                 "Main is the top of the team and reports to no bot",
@@ -178,7 +194,7 @@ impl Org {
         if bot == manager {
             return Err(refused("self_manager", "a bot cannot report to itself"));
         }
-        if manager != MAIN_BOT_ID && !self.parent.contains_key(manager) {
+        if manager != self.main_id.as_str() && !self.parent.contains_key(manager) {
             return Err(AppError::Validation(format!("unknown agent: {manager}")));
         }
         if self.branch(bot).contains(manager) {
@@ -227,24 +243,30 @@ impl HierarchyStore {
         let rows = sqlx::query("SELECT id, reports_to FROM bots")
             .fetch_all(self.pool.as_ref())
             .await?;
-        Ok(Org::from_pairs(rows.into_iter().map(|row| {
-            (
-                row.get::<String, _>("id"),
-                row.get::<Option<String>, _>("reports_to"),
-            )
-        })))
+        let main_id = rushdino_common::bot_identity::main_id(self.pool.as_ref()).await?;
+        Ok(Org::from_pairs_with_main(
+            rows.into_iter().map(|row| {
+                (
+                    row.get::<String, _>("id"),
+                    row.get::<Option<String>, _>("reports_to"),
+                )
+            }),
+            &main_id,
+        ))
     }
 
     /// Sets whom `bot` reports to; `None` or `main` puts it directly under Main.
     pub async fn set_reports_to(&self, bot: &str, manager: Option<&str>) -> Result<()> {
-        let bot = normalize_agent_name(bot);
-        let manager = manager
-            .map(normalize_agent_name)
-            .filter(|m| !m.is_empty())
-            .unwrap_or_else(|| MAIN_BOT_ID.to_owned());
+        let bot = rushdino_common::bot_identity::resolve(self.pool.as_ref(), bot).await?;
         let org = self.org().await?;
+        let manager = match manager.filter(|m| !m.trim().is_empty()) {
+            Some(manager) => {
+                rushdino_common::bot_identity::resolve(self.pool.as_ref(), manager).await?
+            }
+            None => org.main_id().to_owned(),
+        };
         org.check_reports_to(&bot, &manager)?;
-        let stored = (manager != MAIN_BOT_ID).then_some(manager);
+        let stored = (manager != org.main_id()).then_some(manager);
         let res = sqlx::query("UPDATE bots SET reports_to = ?2 WHERE id = ?1")
             .bind(&bot)
             .bind(stored.as_deref())

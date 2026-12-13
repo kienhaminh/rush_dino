@@ -59,50 +59,55 @@ async fn only_processing_receipts_for_selected_bot_and_active_chat_are_targets()
     let pool = rushdino_common::test_db::file_pool(&home.path().join("db"))
         .await
         .unwrap();
+    let main_id = rushdino_common::bot_identity::main_id(&pool).await.unwrap();
     for sql in [
-        "INSERT INTO bots(id,display_name) VALUES ('peer','Peer')",
+        "INSERT INTO bots(id,slug,display_name) VALUES ('00000000-0000-4000-8000-000000000020','peer','Peer')",
         "INSERT INTO channels(id,platform,external_chat_id,external_thread_id,kind,state,conversation_id) VALUES ('group','telegram','-1','','group','active','cg'),('topic','telegram','-1','17','topic','active','ct'),('paused','telegram','-2','','group','paused','cp')",
-        "INSERT INTO channel_seats(channel_id,bot_id,role) VALUES ('group','main','lead'),('topic','peer','member'),('paused','main','lead')",
+        "INSERT INTO channel_seats(channel_id,bot_id,role) VALUES ('group',(SELECT id FROM bots WHERE is_main=1),'lead'),('topic','00000000-0000-4000-8000-000000000020','member'),('paused',(SELECT id FROM bots WHERE is_main=1),'lead')",
         "INSERT INTO channel_messages(id,channel_id,direction,text,state) VALUES ('g','group','in','x','routed'),('t','topic','out','x','sent'),('p','paused','in','x','routed'),('held','group','in','x','held')",
-        "INSERT INTO agent_messages(id,from_agent,to_agent,content,state,created_at) VALUES ('a','channel:group','main','x','processing','now'),('b','channel:topic','peer','x','processing','now'),('c','channel:paused','main','x','processing','now'),('d','channel:group','main','x','pending','now')",
-        "INSERT INTO channel_message_turns(inbound_id,bot_id,agent_message_id) VALUES ('g','main','a'),('t','peer','b'),('p','main','c'),('held','main','d')",
+        "INSERT INTO agent_messages(id,from_agent,to_agent,content,state,created_at) VALUES ('a','channel:group',(SELECT id FROM bots WHERE is_main=1),'x','processing','now'),('b','channel:topic','00000000-0000-4000-8000-000000000020','x','processing','now'),('c','channel:paused',(SELECT id FROM bots WHERE is_main=1),'x','processing','now'),('d','channel:group',(SELECT id FROM bots WHERE is_main=1),'x','pending','now')",
+        "INSERT INTO channel_message_turns(inbound_id,bot_id,agent_message_id) VALUES ('g',(SELECT id FROM bots WHERE is_main=1),'a'),('t','00000000-0000-4000-8000-000000000020','b'),('p',(SELECT id FROM bots WHERE is_main=1),'c'),('held',(SELECT id FROM bots WHERE is_main=1),'d')",
     ] { sqlx::query(sql).execute(&pool).await.unwrap(); }
     assert_eq!(
-        active_targets(&pool, "main", "42").await.unwrap(),
+        active_targets(&pool, &main_id, "42").await.unwrap(),
         vec![("-1".into(), "".into())]
     );
     assert_eq!(
-        active_targets(&pool, "peer", "43").await.unwrap(),
+        active_targets(&pool, "00000000-0000-4000-8000-000000000020", "43")
+            .await
+            .unwrap(),
         vec![("-1".into(), "17".into())]
     );
     sqlx::query(
-        "UPDATE channel_seats SET role='observer' WHERE channel_id='topic' AND bot_id='peer'",
+        "UPDATE channel_seats SET role='observer' WHERE channel_id='topic' AND bot_id='00000000-0000-4000-8000-000000000020'",
     )
     .execute(&pool)
     .await
     .unwrap();
-    assert!(active_targets(&pool, "peer", "43")
-        .await
-        .unwrap()
-        .is_empty());
+    assert!(
+        active_targets(&pool, "00000000-0000-4000-8000-000000000020", "43")
+            .await
+            .unwrap()
+            .is_empty()
+    );
     sqlx::query("UPDATE agent_messages SET state='processed' WHERE id='a'")
         .execute(&pool)
         .await
         .unwrap();
-    assert!(active_targets(&pool, "main", "42")
+    assert!(active_targets(&pool, &main_id, "42")
         .await
         .unwrap()
         .is_empty());
     for sql in [
-        "INSERT INTO bot_telegram_connections(agent_id,enabled,allowed_chat_id) VALUES ('main',1,777)",
-        "INSERT INTO agent_messages(id,from_agent,to_agent,content,state,created_at) VALUES ('click','.telegram-card','main','Choice','processing','now')",
-        "INSERT INTO telegram_card_replies(assignment_id,bot_id,account_id,chat_id) VALUES ('click','main','42',777)",
+        "INSERT INTO bot_telegram_connections(agent_id,enabled,allowed_chat_id) VALUES ((SELECT id FROM bots WHERE is_main=1),1,777)",
+        "INSERT INTO agent_messages(id,from_agent,to_agent,content,state,created_at) VALUES ('click','.telegram-card',(SELECT id FROM bots WHERE is_main=1),'Choice','processing','now')",
+        "INSERT INTO telegram_card_replies(assignment_id,bot_id,account_id,chat_id) VALUES ('click',(SELECT id FROM bots WHERE is_main=1),'42',777)",
     ] { sqlx::query(sql).execute(&pool).await.unwrap(); }
     assert_eq!(
-        active_targets(&pool, "main", "42").await.unwrap(),
+        active_targets(&pool, &main_id, "42").await.unwrap(),
         vec![("777".into(), "".into())]
     );
-    assert!(active_targets(&pool, "main", "43")
+    assert!(active_targets(&pool, &main_id, "43")
         .await
         .unwrap()
         .is_empty());
@@ -110,7 +115,7 @@ async fn only_processing_receipts_for_selected_bot_and_active_chat_are_targets()
         .execute(&pool)
         .await
         .unwrap();
-    assert!(active_targets(&pool, "main", "42")
+    assert!(active_targets(&pool, &main_id, "42")
         .await
         .unwrap()
         .is_empty());

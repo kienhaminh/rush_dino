@@ -6,8 +6,7 @@ use rushdino_common::{error::RefusalKind, AppError, Result};
 
 use super::{OpenRoom, Plan, PlanTask, Provenance, Room, RoomView, Rooms};
 use crate::{
-    agent_manager::MAIN_BOT_ID, agent_message_store::SendMessageOptions, team_ops::OPERATOR_ID,
-    tool_contract::ToolContext,
+    agent_message_store::SendMessageOptions, team_ops::OPERATOR_ID, tool_contract::ToolContext,
 };
 
 /// A room a bot asks to open. Without discussion it brings its plan (`decision`, `tasks`).
@@ -30,6 +29,7 @@ impl Rooms {
         lead: String,
         draft: RoomDraft,
     ) -> Result<RoomView> {
+        let lead = rushdino_common::bot_identity::resolve(self.pool(), &lead).await?;
         let (requester, requester_message_id) = self.requester_for_turn(ctx, &lead).await?;
         let context = SendMessageOptions::default().with_execution_context(ctx);
         let discuss = draft.discuss.unwrap_or(true);
@@ -65,11 +65,13 @@ impl Rooms {
 
     /// One room, for Main or a bot in it.
     pub async fn view_for(&self, room_id: &str, bot: &str) -> Result<RoomView> {
+        let bot = rushdino_common::bot_identity::resolve(self.pool(), bot).await?;
         let view = self
             .view(room_id)
             .await?
             .ok_or_else(|| AppError::NotFound("no such team room".to_owned()))?;
-        let member = bot == MAIN_BOT_ID || view.members.iter().any(|m| m.bot_id == bot);
+        let member = bot == rushdino_common::bot_identity::main_id(self.pool()).await?
+            || view.members.iter().any(|m| m.bot_id == bot);
         if !member {
             return Err(AppError::Refused {
                 kind: RefusalKind::Forbidden,
@@ -82,10 +84,11 @@ impl Rooms {
 
     /// Main sees the latest `main_limit` rooms; another bot its open rooms.
     pub async fn rooms_for(&self, bot: &str, main_limit: i64) -> Result<Vec<Room>> {
-        if bot == MAIN_BOT_ID {
+        let bot = rushdino_common::bot_identity::resolve(self.pool(), bot).await?;
+        if bot == rushdino_common::bot_identity::main_id(self.pool()).await? {
             self.list_recent(main_limit).await
         } else {
-            self.open_rooms_for(bot).await
+            self.open_rooms_for(&bot).await
         }
     }
 
@@ -97,7 +100,7 @@ impl Rooms {
         actor: &str,
     ) -> Result<(String, Option<String>)> {
         let conversation = ctx.conversation_id.as_deref().unwrap_or_default();
-        if actor == MAIN_BOT_ID {
+        if actor == rushdino_common::bot_identity::main_id(self.pool()).await? {
             if let Some(room) = self.main_room_turn_in(conversation).await? {
                 return Err(room_step(format!(
                     "this turn is a step of room {room}; work in that room instead of opening another"

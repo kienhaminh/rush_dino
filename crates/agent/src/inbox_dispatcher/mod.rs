@@ -204,8 +204,10 @@ impl InboxDispatcher {
                     let worker_key = queue_key.clone();
                     let handle = workers.spawn(async move {
                         let result = async {
-                            let is_main = queue_key == crate::agent_manager::MAIN_BOT_ID
-                                || queue_key.starts_with("main@");
+                            let is_main = dispatcher
+                                .turn
+                                .agent_manager
+                                .is_main(queue_key.split('@').next().unwrap_or_default());
                             let _permit = if queue_key.starts_with(crate::heartbeat::QUEUE_PREFIX) {
                                 Some(
                                     follow_up_limit

@@ -265,8 +265,20 @@ async fn stage_into(
 
     let database = incoming.join(DATABASE_PATH);
     rushdino_common::db::migrate_copy(&database).await?;
+    migrate_staged_bot_files(incoming, &database).await?;
     let target_home = home.canonicalize().unwrap_or_else(|_| home.to_path_buf());
     let mut conn = open_copy(&database).await?;
+    if merging && target.database.is_file() {
+        sqlx::query("ATTACH DATABASE ? AS src")
+            .bind(target.database.to_string_lossy().as_ref())
+            .execute(&mut conn)
+            .await?;
+        let identities = merge::reject_conflicting_bot_identities(&mut conn).await;
+        sqlx::query("DETACH DATABASE src")
+            .execute(&mut conn)
+            .await?;
+        identities?;
+    }
     super::context::verify(&mut conn).await?;
     rewrite_paths(
         &mut conn,
@@ -850,6 +862,30 @@ async fn replace_state(
         journal.move_path(&staged_record, &record)?;
     }
     Ok(emptied)
+}
+
+/// Database upgrades record pending legacy bot file rekeys. Apply them inside
+/// the isolated staged home before either a restore or merge can move its files.
+pub(super) async fn migrate_staged_bot_files(source: &Path, database: &Path) -> Result<()> {
+    let home = source.join(HOME_PREFIX);
+    std::fs::create_dir_all(&home)?;
+    let credentials = source.join(CREDENTIALS_PATH);
+    let staged_credentials = home.join("credentials.toml");
+    let has_credentials = credentials.is_file();
+    if has_credentials {
+        std::fs::rename(&credentials, &staged_credentials)?;
+    }
+    let result = async {
+        let pool = rushdino_common::db::init_pool(database).await?;
+        let result = rushdino_common::bot_files::migrate(&home, &pool).await;
+        pool.close().await;
+        result
+    }
+    .await;
+    if has_credentials {
+        std::fs::rename(&staged_credentials, &credentials)?;
+    }
+    result
 }
 
 /// Moves the live database at `db_path` into `backup` and `incoming` into its place.

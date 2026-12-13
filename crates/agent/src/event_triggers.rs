@@ -13,7 +13,7 @@ use uuid::Uuid;
 use rushdino_common::{AppError, Result};
 
 use crate::{
-    agent_manager::{AgentManager, MAIN_BOT_ID},
+    agent_manager::AgentManager,
     agent_message_store::{AgentMessage, AgentMessageState, AgentMessageStore, SendMessageOptions},
     safety::Safety,
 };
@@ -264,6 +264,7 @@ impl EventTriggerStore {
         let name = require_non_empty(&input.name, "name")?;
         let target_bot_id = require_non_empty(&input.target_bot_id, "targetBotId")?;
         validate_target_bot(&target_bot_id, agent_manager)?;
+        let target_bot_id = agent_manager.resolve(&target_bot_id)?;
         let source = require_non_empty(&input.source, "source")?;
         let prompt_template = require_non_empty(&input.prompt_template, "promptTemplate")?;
         let event_filter = input
@@ -316,7 +317,7 @@ impl EventTriggerStore {
             Some(v) => {
                 let trimmed = require_non_empty(&v, "targetBotId")?;
                 validate_target_bot(&trimmed, agent_manager)?;
-                trimmed
+                agent_manager.resolve(&trimmed)?
             }
             None => existing.target_bot_id,
         };
@@ -701,7 +702,7 @@ fn validate_cooldown(seconds: i64) -> Result<i64> {
 }
 
 fn validate_target_bot(bot_id: &str, agent_manager: &AgentManager) -> Result<()> {
-    if bot_id != MAIN_BOT_ID && agent_manager.get(bot_id).is_none() {
+    if !agent_manager.is_main(bot_id) && agent_manager.get(bot_id).is_none() {
         return Err(AppError::Validation(format!(
             "unknown target bot: {bot_id}"
         )));
@@ -710,11 +711,11 @@ fn validate_target_bot(bot_id: &str, agent_manager: &AgentManager) -> Result<()>
 }
 
 fn validate_target_inbox(bot_id: &str, agent_manager: &AgentManager) -> Result<()> {
-    if bot_id == MAIN_BOT_ID {
+    if agent_manager.is_main(bot_id) {
         return Ok(());
     }
     let bot = agent_manager
-        .get(bot_id)
+        .get_by_id(bot_id)
         .ok_or_else(|| AppError::Conflict(format!("target bot {bot_id} no longer exists")))?;
     if !bot.inbox_enabled {
         return Err(AppError::Conflict(format!(

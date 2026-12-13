@@ -39,7 +39,8 @@ const BOT_COLUMNS: &[&str] = &[
     "profile_id",
     "inbox_enabled",
     "reports_to",
-    "account_id",
+    "slug",
+    "is_main",
 ];
 
 /// Entry name -> short hash of its value.

@@ -399,3 +399,153 @@ async fn reviews_share_the_hour_and_timers_remain_precise() {
         time(12, 0, 0)
     );
 }
+
+#[tokio::test]
+async fn desktop_peer_check_delivers_once_and_blocks_when_peer_disabled() {
+    use crate::agent_message_store::{insert_structured, SendMessageOptions};
+    let pool = rushdino_common::test_db::memory_pool().await.unwrap();
+    let now = Utc::now();
+    sqlx::query("INSERT INTO bots(id,slug) VALUES('11111111-1111-4111-8111-111111111111','peer'),('22222222-2222-4222-8222-222222222222','other')")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO bot_tasks(id,title,created_at,updated_at) VALUES('task','Task',?,?)")
+        .bind(now.to_rfc3339())
+        .bind(now.to_rfc3339())
+        .execute(&pool)
+        .await
+        .unwrap();
+    let mut conn = pool.acquire().await.unwrap();
+    insert_structured(
+        &mut conn,
+        SendMessageOptions {
+            id: Some("request".into()),
+            from: "operator".into(),
+            to: "11111111-1111-4111-8111-111111111111".into(),
+            content: "Check task".into(),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    drop(conn);
+    let store = HeartbeatStore::new(pool.clone());
+    let inbox = AgentMessageStore::new(Arc::new(pool.clone()));
+    let conversations = ConversationManager::new(Arc::new(pool.clone()));
+    let input = CreateGoal {
+        request_key: format!(
+            "peer-v1:{}",
+            serde_json::to_string(&(
+                "request",
+                rushdino_common::digest::sha256_null_delimited(&[
+                    "request",
+                    "task",
+                    "once",
+                    "unassigned",
+                    "Check task"
+                ])
+            ))
+            .unwrap()
+        ),
+        chat_id: "desktop-peer:11111111-1111-4111-8111-111111111111".into(),
+        task_id: "task".into(),
+        request: "Check task".into(),
+        mode: "once".into(),
+        condition: "unassigned".into(),
+        wake_at: now,
+    };
+    let goal = store.create(input.clone()).await.unwrap();
+    assert_eq!(store.enqueue_due(&inbox, now, 10).await.unwrap(), 1);
+    let message: String =
+        sqlx::query_scalar("SELECT message_id FROM heartbeat_checks WHERE goal_id=?")
+            .bind(&goal.id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert!(store
+        .finish(&conversations, &message, "{}", Some("Notice"), now, false)
+        .await
+        .unwrap());
+    assert!(!store
+        .finish(
+            &conversations,
+            &message,
+            "{}",
+            Some("Duplicate"),
+            now,
+            false
+        )
+        .await
+        .unwrap());
+    let delivered: Vec<(String, String)> =
+        sqlx::query_as("SELECT conversation_id,content FROM messages WHERE role='assistant'")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        delivered,
+        [(
+            "desktop-peer:11111111-1111-4111-8111-111111111111".into(),
+            "Notice".into()
+        )]
+    );
+    let second = store
+        .create(CreateGoal {
+            request_key: "second".into(),
+            ..input
+        })
+        .await
+        .unwrap();
+    assert_eq!(store.enqueue_due(&inbox, now, 10).await.unwrap(), 1);
+    let missing: String =
+        sqlx::query_scalar("SELECT message_id FROM heartbeat_checks WHERE goal_id=?")
+            .bind(&second.id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert!(!store
+        .finish(
+            &conversations,
+            &missing,
+            "{}",
+            Some("No source"),
+            now,
+            false
+        )
+        .await
+        .unwrap());
+    let blocker: Option<String> =
+        sqlx::query_scalar("SELECT blocker FROM heartbeat_goals WHERE id=?")
+            .bind(&second.id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(blocker.as_deref(), Some("operator_request_unavailable"));
+    let third = store
+        .create(CreateGoal {
+            request_key: "third".into(),
+            chat_id: "desktop-peer:11111111-1111-4111-8111-111111111111".into(),
+            task_id: "task".into(),
+            request: "Check task".into(),
+            mode: "once".into(),
+            condition: "unassigned".into(),
+            wake_at: now,
+        })
+        .await
+        .unwrap();
+    sqlx::query("UPDATE bots SET inbox_enabled=0 WHERE id='11111111-1111-4111-8111-111111111111'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(store.enqueue_due(&inbox, now, 10).await.unwrap(), 0);
+    let state: (String, Option<String>) =
+        sqlx::query_as("SELECT status,blocker FROM heartbeat_goals WHERE id=?")
+            .bind(third.id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        state,
+        ("waiting_input".into(), Some("chat_unavailable".into()))
+    );
+}

@@ -1424,7 +1424,7 @@ impl SpaceStore {
         let mut presence = Vec::new();
         if let Some((run_id, _)) = runs.get(&file.conversation_id) {
             presence.push(Presence {
-                bot_id: rushdino_agent::agent_manager::MAIN_BOT_ID.to_owned(),
+                bot_id: rushdino_common::bot_identity::main_id(&self.pool).await?,
                 bot_name: None,
                 path: file.path.clone(),
                 conversation_id: file.conversation_id.clone(),

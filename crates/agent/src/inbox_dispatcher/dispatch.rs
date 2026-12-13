@@ -102,7 +102,7 @@ impl InboxDispatcher {
             let snapshot = self.store.get(&message).await.ok().flatten();
             let blocked = self.fail_message(&message, error).await?;
             if let Some(msg) = snapshot {
-                if !blocked && msg.to_agent != crate::agent_manager::MAIN_BOT_ID {
+                if !blocked && !self.turn.agent_manager.is_main(&msg.to_agent) {
                     self.notify_of_teammate_failure(&msg.to_agent, &msg, error)
                         .await;
                 }
@@ -164,14 +164,15 @@ impl InboxDispatcher {
             .list()
             .into_iter()
             .filter(|agent| agent.inbox_enabled)
-            .map(|agent| agent.name)
+            .map(|agent| agent.id)
             .collect();
         let mut queue_keys = pending
             .into_iter()
             .filter_map(|row| {
                 let agent_id: String = row.get("to_agent");
-                ((agent_id == "main" && self.has_engine()) || enabled.contains(&agent_id))
-                    .then(|| row.get::<String, _>("queue_key"))
+                ((self.turn.agent_manager.is_main(&agent_id) && self.has_engine())
+                    || enabled.contains(&agent_id))
+                .then(|| row.get::<String, _>("queue_key"))
             })
             .collect::<Vec<_>>();
         queue_keys.sort();
@@ -185,7 +186,7 @@ impl InboxDispatcher {
                 break;
             };
             let agent_id = message.to_agent.clone();
-            if agent_id == crate::agent_manager::MAIN_BOT_ID
+            if self.turn.agent_manager.is_main(&agent_id)
                 && message.kind == crate::heartbeat::KIND
                 && message.from_agent == crate::heartbeat::SENDER
             {
@@ -197,7 +198,7 @@ impl InboxDispatcher {
                 }
                 continue;
             }
-            if agent_id == crate::agent_manager::MAIN_BOT_ID {
+            if self.turn.agent_manager.is_main(&agent_id) {
                 if !self.has_engine() {
                     self.store.requeue(&message.id).await?;
                     break;
@@ -356,7 +357,7 @@ impl InboxDispatcher {
                     agent_id,
                     &message.content,
                     error_summary,
-                    to == crate::agent_manager::MAIN_BOT_ID,
+                    self.turn.agent_manager.is_main(&to),
                 );
                 self.store.queue_blocker(&to, agent_id, message, body).await
             }

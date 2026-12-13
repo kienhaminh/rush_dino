@@ -8,12 +8,23 @@ use serde::Deserialize;
 struct Trace {
     trace_id: String,
     title: String,
+    #[serde(default)]
+    channel: Option<Channel>,
+}
+
+#[derive(Deserialize)]
+struct Channel {
+    platform: String,
+    title: Option<String>,
+    outcome: Option<String>,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Task {
     title: String,
+    #[serde(default)]
+    channel: Option<Channel>,
     started_at: String,
     duration_ms: Option<f64>,
     status: String,
@@ -57,6 +68,51 @@ fn elapsed(ms: Option<f64>) -> String {
         Some(ms) if ms >= 60_000. => format!("{}m {}s", ms as u64 / 60_000, ms as u64 / 1000 % 60),
         _ => duration(ms),
     }
+}
+
+// Older servers can return an internal prompt instead of a message excerpt. Do not
+// expose its wrapper or infer a message from the instructions that follow it.
+fn display_title(title: &str) -> &str {
+    if title.trim_start().starts_with("[Started by agent channel") {
+        "Channel message"
+    } else {
+        title
+    }
+}
+
+fn channel_label(channel: Option<&Channel>) -> Option<String> {
+    let channel = channel?;
+    let platform = match channel.platform.as_str() {
+        "telegram" => "Telegram",
+        _ => return None,
+    };
+    let mut text = platform.to_owned();
+    if let Some(title) = channel
+        .title
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        text.push_str(" · ");
+        text.push_str(title);
+    }
+    if let Some(outcome) = match channel.outcome.as_deref() {
+        Some("replied") => Some("Replied"),
+        Some("reacted") => Some("Reacted"),
+        Some("no_reply") => Some("No reply"),
+        Some("replied_and_reacted") => Some("Replied and reacted"),
+        Some("delivery_failed") => Some("Delivery failed"),
+        _ => None,
+    } {
+        text.push_str(" · ");
+        text.push_str(outcome);
+    }
+    Some(text)
+}
+
+fn request_title(title: &str, channel: Option<&Channel>) -> String {
+    let title = display_title(title);
+    channel_label(channel).map_or_else(|| title.to_owned(), |label| format!("{label} · {title}"))
 }
 
 fn summary(tasks: &[Task]) -> String {
@@ -149,7 +205,11 @@ impl MetricsPanel {
                     label(&task.status),
                     elapsed(task.duration_ms)
                 );
-                let title = task.title.clone();
+                let title = display_title(&task.title).to_owned();
+                let channel = channel_label(task.channel.as_ref());
+                let tooltip = channel
+                    .as_ref()
+                    .map_or_else(|| title.clone(), |channel| format!("{channel} · {title}"));
                 let count = task.traces.len();
                 v_flex()
                     .border_t_1()
@@ -163,7 +223,7 @@ impl MetricsPanel {
                             .cursor_pointer()
                             .hover(|s| s.bg(rush.item))
                             .tooltip(move |window, cx| {
-                                Tooltip::new(title.clone()).build(window, cx)
+                                Tooltip::new(tooltip.clone()).build(window, cx)
                             })
                             .on_click(cx.listener(move |panel, _, _, cx| {
                                 panel.log.expanded = if expanded { None } else { key.clone() };
@@ -188,8 +248,11 @@ impl MetricsPanel {
                                             .truncate()
                                             .text_size(TYPE_BODY)
                                             .text_color(rush.text)
-                                            .child(task.title.clone()),
+                                            .child(title),
                                     )
+                                    .when_some(channel, |column, channel| {
+                                        column.child(muted(channel, rush))
+                                    })
                                     .child(muted(details, rush)),
                             )
                             .child(
@@ -240,6 +303,8 @@ impl MetricsPanel {
                             .children(task.traces.iter().enumerate().map(|(j, trace)| {
                                 let app = self.app_state.clone();
                                 let trace_id = trace.trace_id.clone();
+                                let title = request_title(&trace.title, trace.channel.as_ref());
+                                let tooltip = title.clone();
                                 h_flex()
                                     .items_center()
                                     .pl_6()
@@ -247,11 +312,18 @@ impl MetricsPanel {
                                     .gap_2()
                                     .child(
                                         div()
+                                            .id(SharedString::from(format!(
+                                                "task-trace-title-{i}-{j}"
+                                            )))
                                             .flex_1()
+                                            .min_w_0()
+                                            .tooltip(move |window, cx| {
+                                                Tooltip::new(tooltip.clone()).build(window, cx)
+                                            })
                                             .truncate()
                                             .text_size(TYPE_MICRO)
                                             .text_color(rush.text)
-                                            .child(trace.title.clone()),
+                                            .child(title),
                                     )
                                     .child(
                                         crate::theme::ghost_button(SharedString::from(format!(
@@ -286,6 +358,7 @@ mod tests {
     fn task(status: &str, tokens: Option<f64>) -> Task {
         Task {
             title: String::new(),
+            channel: None,
             started_at: String::new(),
             duration_ms: None,
             status: status.into(),
@@ -295,6 +368,37 @@ mod tests {
             feedback: None,
             signals: Vec::new(),
         }
+    }
+
+    #[test]
+    fn channel_titles_and_legacy_prompts_are_safe() {
+        let channel = Channel {
+            platform: "telegram".into(),
+            title: Some("Release chat".into()),
+            outcome: Some("no_reply".into()),
+        };
+        assert_eq!(
+            request_title("Can you check this?", Some(&channel)),
+            "Telegram · Release chat · No reply · Can you check this?"
+        );
+        assert_eq!(
+            request_title(
+                "[Started by agent channel:secret, not the user] instructions",
+                None
+            ),
+            "Channel message"
+        );
+        assert_eq!(
+            request_title("[Started by agent channel:abc", Some(&channel)),
+            "Telegram · Release chat · No reply · Channel message"
+        );
+        assert_eq!(request_title("Regular request", None), "Regular request");
+        let unknown = Channel {
+            platform: "telegram".into(),
+            title: None,
+            outcome: Some("new_status".into()),
+        };
+        assert_eq!(channel_label(Some(&unknown)).as_deref(), Some("Telegram"));
     }
 
     #[test]

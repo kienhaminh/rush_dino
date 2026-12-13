@@ -55,45 +55,112 @@ async fn delivered_choices_are_bound_to_one_message_in_one_topic_and_account() {
     let pool = rushdino_common::test_db::file_pool(&dir.path().join("cards.db"))
         .await
         .unwrap();
-    sqlx::query("INSERT INTO bots(id) VALUES ('card-owner')")
-        .execute(&pool)
-        .await
-        .unwrap();
+    sqlx::query(
+        "INSERT INTO bots(id,slug) VALUES ('00000000-0000-4000-8000-000000000018','card-owner')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
     let card = Card::new(vec![vec![button("A", Some("first"), None)]], "Choose").unwrap();
     let token = card.markup["inline_keyboard"][0][0]["callback_data"]
         .as_str()
         .unwrap();
     let mut tx = pool.begin().await.unwrap();
-    card.store(&mut tx, "card-owner", 12, -78, "4", None)
-        .await
-        .unwrap();
+    card.store(
+        &mut tx,
+        "00000000-0000-4000-8000-000000000018",
+        12,
+        -78,
+        "4",
+        None,
+    )
+    .await
+    .unwrap();
     tx.commit().await.unwrap();
-    assert!(resolve(&pool, "card-owner", 12, -78, "4", 155, token)
-        .await
-        .unwrap()
-        .is_none());
+    assert!(resolve(
+        &pool,
+        "00000000-0000-4000-8000-000000000018",
+        12,
+        -78,
+        "4",
+        155,
+        token
+    )
+    .await
+    .unwrap()
+    .is_none());
     let mut tx = pool.begin().await.unwrap();
     bind(&mut tx, &card.id, "155").await.unwrap();
     assert!(bind(&mut tx, &card.id, "156").await.is_err());
     tx.commit().await.unwrap();
     for (bot, account, chat, thread, message, data) in [
         ("other", 12, -78, "4", 155, token),
-        ("card-owner", 13, -78, "4", 155, token),
-        ("card-owner", 12, -79, "4", 155, token),
-        ("card-owner", 12, -78, "5", 155, token),
-        ("card-owner", 12, -78, "", 155, token),
-        ("card-owner", 12, -78, "4", 156, token),
-        ("card-owner", 12, -78, "4", 155, "first"),
+        (
+            "00000000-0000-4000-8000-000000000018",
+            13,
+            -78,
+            "4",
+            155,
+            token,
+        ),
+        (
+            "00000000-0000-4000-8000-000000000018",
+            12,
+            -79,
+            "4",
+            155,
+            token,
+        ),
+        (
+            "00000000-0000-4000-8000-000000000018",
+            12,
+            -78,
+            "5",
+            155,
+            token,
+        ),
+        (
+            "00000000-0000-4000-8000-000000000018",
+            12,
+            -78,
+            "",
+            155,
+            token,
+        ),
+        (
+            "00000000-0000-4000-8000-000000000018",
+            12,
+            -78,
+            "4",
+            156,
+            token,
+        ),
+        (
+            "00000000-0000-4000-8000-000000000018",
+            12,
+            -78,
+            "4",
+            155,
+            "first",
+        ),
     ] {
         assert!(resolve(&pool, bot, account, chat, thread, message, data)
             .await
             .unwrap()
             .is_none());
     }
-    let selection = resolve(&pool, "card-owner", 12, -78, "4", 155, token)
-        .await
-        .unwrap()
-        .unwrap();
+    let selection = resolve(
+        &pool,
+        "00000000-0000-4000-8000-000000000018",
+        12,
+        -78,
+        "4",
+        155,
+        token,
+    )
+    .await
+    .unwrap()
+    .unwrap();
     assert_eq!(
         (
             selection.prompt.as_str(),

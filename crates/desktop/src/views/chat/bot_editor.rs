@@ -7,14 +7,12 @@ use gpui_component::{
 };
 
 use crate::theme::{
-    ActiveRushTheme as _, RADIUS_LG, RushTheme, TYPE_MICRO, TYPE_SECONDARY, field_area,
-    field_control, icon_button, primary_button, toolbar_title,
+    ActiveRushTheme as _, BOT_AVATAR_COLORS, RADIUS_LG, RADIUS_MD, RushTheme, TYPE_MICRO,
+    TYPE_SECONDARY, field_control, ghost_button, icon_button, primary_button, toolbar_title,
 };
 use crate::views::chat::view::ChatView;
 
-/// The New bot dialog: the same 420px raised sheet, toolbar title and corner × as the app's other
-/// small dialogs, with labels in a column beside their fields so the form reads as three lines.
-/// ×, Escape and the backdrop cancel; Enter in Name or Create bot saves.
+/// Name and optional portrait for a new bot. Enter in Name or Create bot saves.
 pub fn render_bot_editor_overlay(
     view: &ChatView,
     _window: &mut Window,
@@ -38,6 +36,63 @@ pub fn render_bot_editor_overlay(
                 })),
         );
 
+    let current = editor
+        .avatar
+        .unwrap_or_else(|| super::avatar::resolve_bot_avatar("new-bot", None));
+    let mut shapes = v_flex().gap_1();
+    for (row_index, row) in super::avatar::BotAvatarShape::ALL.chunks(4).enumerate() {
+        let mut line = h_flex().gap_1();
+        for (column, &shape) in row.iter().enumerate() {
+            let mut preview = current;
+            preview.shape = shape;
+            line = line.child(
+                ghost_button(("new-bot-shape", row_index * 4 + column))
+                    .w(px(72.0))
+                    .h(px(52.0))
+                    .px_0()
+                    .rounded(RADIUS_MD)
+                    .when(
+                        editor.avatar.is_some_and(|avatar| avatar.shape == shape),
+                        |button| button.border_1().border_color(rush.accent),
+                    )
+                    .disabled(editor.saving)
+                    .tooltip(shape.name())
+                    .on_click(
+                        cx.listener(move |this, _, _, cx| this.choose_bot_avatar_shape(shape, cx)),
+                    )
+                    .child(super::avatar::render_avatar_preview(preview, 46.0, cx)),
+            );
+        }
+        shapes = shapes.child(line);
+    }
+    let mut colors = v_flex().gap_1();
+    for (row_index, row) in BOT_AVATAR_COLORS.chunks(8).enumerate() {
+        let mut line = h_flex().gap_1();
+        for (column, color) in row.iter().enumerate() {
+            let mut preview = current;
+            preview.color = color;
+            line = line.child(
+                ghost_button(("new-bot-color", row_index * 8 + column))
+                    .w(px(34.0))
+                    .h(px(36.0))
+                    .px_0()
+                    .rounded(RADIUS_MD)
+                    .when(
+                        editor
+                            .avatar
+                            .is_some_and(|avatar| avatar.color.id == color.id),
+                        |button| button.border_1().border_color(rush.accent),
+                    )
+                    .disabled(editor.saving)
+                    .tooltip(color.id)
+                    .on_click(
+                        cx.listener(move |this, _, _, cx| this.choose_bot_avatar_color(color, cx)),
+                    )
+                    .child(super::avatar::render_avatar_preview(preview, 30.0, cx)),
+            );
+        }
+        colors = colors.child(line);
+    }
     let form = v_flex()
         .id("bot-editor-body")
         .w_full()
@@ -47,19 +102,35 @@ pub fn render_bot_editor_overlay(
         .overflow_y_scrollbar()
         .child(form_row(
             "Name",
-            field_control(Input::new(&editor.name_input)),
+            field_control(Input::new(&editor.name_input)).disabled(editor.saving),
             rush,
         ))
-        .child(form_row(
-            "What it does",
-            field_control(Input::new(&editor.description_input)),
-            rush,
-        ))
-        .child(form_row(
-            "Personality",
-            field_area(&editor.system_prompt_input),
-            rush,
-        ));
+        .child(
+            div()
+                .text_size(TYPE_SECONDARY)
+                .text_color(rush.text_muted)
+                .child("Set the bot’s role, sources and boundaries in chat."),
+        )
+        .child(
+            div()
+                .text_size(TYPE_SECONDARY)
+                .text_color(rush.text)
+                .child("Choose a look"),
+        )
+        .child(
+            div()
+                .text_size(TYPE_MICRO)
+                .text_color(rush.text_muted)
+                .child("Optional — we’ll choose one if you skip this."),
+        )
+        .child(shapes)
+        .child(
+            div()
+                .text_size(TYPE_SECONDARY)
+                .text_color(rush.text)
+                .child("Skin color"),
+        )
+        .child(colors);
 
     // The footer keeps a save error beside the button that will retry it.
     let footer = h_flex()

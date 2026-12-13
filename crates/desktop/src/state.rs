@@ -221,6 +221,9 @@ pub struct AppState {
     backend: Option<BackendProcess>,
     composer_session: Option<crate::client::composer_drafts::ComposerDraftSession>,
     feed: Option<Arc<ConversationFeed>>,
+    peer_feed: Option<Arc<ConversationFeed>>,
+    peer_conversation_state: Option<ConversationState>,
+    peer_feed_generation: u64,
 
     pub active_section: NavSection,
     pub active_settings_section: SettingsSectionKind,
@@ -364,8 +367,8 @@ pub fn classify_snapshot_metadata_refresh(
 
 pub fn sort_agents_list(agents: &mut [AgentSummary]) {
     agents.sort_by(|a, b| {
-        (a.id != "main")
-            .cmp(&(b.id != "main"))
+        (!a.is_main())
+            .cmp(&(!b.is_main()))
             .then_with(|| {
                 a.name
                     .to_ascii_lowercase()
@@ -653,6 +656,9 @@ impl AppState {
             backend: None,
             composer_session: None,
             feed: None,
+            peer_feed: None,
+            peer_conversation_state: None,
+            peer_feed_generation: 0,
             active_section: NavSection::Chat,
             active_settings_section: SettingsSectionKind::Providers,
             settings_return: NavSection::Chat,
@@ -1032,6 +1038,7 @@ impl AppState {
         self.refresh_updates(cx);
         self.refresh_all(cx);
         self.start_feed(cx);
+        self.start_peer_feed(cx);
         self.deliver_attachment_drafts(cx);
         self.start_inspector_refresh(cx);
         self.start_board_refresh(cx);
@@ -1572,8 +1579,16 @@ impl AppState {
     }
 
     pub fn select_bot(&mut self, id: Option<String>, cx: &mut Context<Self>) {
+        let id = id.map(|id| {
+            if self.agents.iter().any(|a| a.id == id && a.is_main()) {
+                "main".to_owned()
+            } else {
+                id
+            }
+        });
         if self.active_bot_id != id {
             self.active_bot_id = id.clone();
+            self.start_peer_feed(cx);
             self.persist_dev_state();
             if let Some(bot_id) = id.filter(|id| id != "main") {
                 self.direct_bot_messages.clear();
@@ -1705,10 +1720,32 @@ impl AppState {
     /// Apply the confirmed name immediately and discard roster reads issued before the rename.
     pub(crate) fn apply_main_name(&mut self, updated: AgentSummary, cx: &mut Context<Self>) {
         self.roster_edit_generation = self.roster_edit_generation.wrapping_add(1);
-        if let Some(main) = self.agents.iter_mut().find(|a| a.id == "main") {
+        if let Some(main) = self.agents.iter_mut().find(|a| a.is_main()) {
             main.name = updated.name;
         } else {
             self.agents.insert(0, updated);
+        }
+        self.agents_version = self.agents_version.wrapping_add(1);
+        self.refresh_agents(cx);
+        cx.notify();
+    }
+
+    /// Apply only the confirmed identity field and discard older roster reads.
+    pub(crate) fn apply_bot_identity(
+        &mut self,
+        updated: AgentSummary,
+        name: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.roster_edit_generation = self.roster_edit_generation.wrapping_add(1);
+        if let Some(agent) = self.agents.iter_mut().find(|agent| agent.id == updated.id) {
+            if name {
+                agent.name = updated.name;
+            } else {
+                agent.description = updated.description;
+            }
+        } else {
+            self.agents.push(updated);
         }
         self.agents_version = self.agents_version.wrapping_add(1);
         self.refresh_agents(cx);
@@ -2028,9 +2065,8 @@ impl AppState {
             async move {
                 let (agents_res, main_res) = tokio::join!(api.list_agents(), api.get_main_agent());
                 let mut agents = agents_res?.items;
-                // `/api/agents` lists the peer bots; Dino comes from `/api/agents/main`
-                // (web `agentsApi.getMain`), and views find it by id `main` here.
-                if !agents.iter().any(|a| a.id == "main")
+                // Older servers omit Main from the list; fetch it separately as a fallback.
+                if !agents.iter().any(|a| a.is_main())
                     && let Ok(main) = main_res
                 {
                     agents.insert(0, main);
@@ -2160,7 +2196,11 @@ impl AppState {
         let Some(api) = self.api.clone() else {
             return;
         };
-        let feed = self.feed.clone();
+        let feed = if self.active_peer_bot_id().is_some() {
+            self.peer_feed.clone()
+        } else {
+            self.feed.clone()
+        };
         self.spawn_tokio(
             cx,
             async move {
@@ -2202,12 +2242,110 @@ impl AppState {
     }
 
     fn stop_feed(&mut self) {
+        self.stop_peer_feed();
         if let Some(feed) = self.feed.take() {
             let rt = Arc::clone(&self.runtime);
             rt.spawn(async move {
                 feed.stop().await;
             });
         }
+    }
+
+    fn stop_peer_feed(&mut self) {
+        self.peer_feed_generation = self.peer_feed_generation.wrapping_add(1);
+        if let Some(feed) = self.peer_feed.take() {
+            self.runtime.spawn(async move { feed.stop().await });
+        }
+        if self.peer_conversation_state.take().is_some() {
+            self.conv_state_version = self.conv_state_version.wrapping_add(1);
+        }
+    }
+
+    fn start_peer_feed(&mut self, cx: &mut Context<Self>) {
+        self.stop_peer_feed();
+        let (Some(bot_id), Some(api)) = (self.active_peer_bot_id(), self.api.clone()) else {
+            return;
+        };
+        let conversation = format!("desktop-peer:{bot_id}");
+        let generation = self.peer_feed_generation;
+        let (feed, mut rx) = ConversationFeed::start(&self.runtime, api, conversation.clone());
+        let refresh = Arc::clone(&feed);
+        self.runtime.spawn(async move { refresh.refresh().await });
+        self.peer_feed = Some(feed);
+        cx.spawn(async move |this, cx| {
+            while let Some(snapshot) = rx.recv().await {
+                if this
+                    .update(cx, |state, cx| {
+                        if state.apply_peer_feed_snapshot(snapshot, &bot_id, generation) {
+                            cx.notify();
+                        }
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn apply_peer_feed_snapshot(
+        &mut self,
+        snapshot: FeedSnapshot,
+        bot_id: &str,
+        generation: u64,
+    ) -> bool {
+        let conversation = format!("desktop-peer:{bot_id}");
+        if self.peer_feed_generation != generation
+            || self.active_peer_bot_id().as_deref() != Some(bot_id)
+            || snapshot.conversation_id != conversation
+        {
+            return false;
+        }
+        let Some(mut next) = snapshot.state else {
+            return false;
+        };
+        // Refuse a misplaced request even if a server returns it on this feed.
+        next.pending_input_requests.retain(|request| {
+            request.conversation_id.as_deref() == Some(conversation.as_str())
+                && request.agent_id.as_deref() == Some(bot_id)
+        });
+        if self.peer_conversation_state.as_ref() == Some(&next) {
+            return false;
+        }
+        self.peer_conversation_state = Some(next);
+        self.conv_state_version = self.conv_state_version.wrapping_add(1);
+        true
+    }
+
+    pub(crate) fn refresh_selected_input_requests(&self) {
+        let feed = if self.active_peer_bot_id().is_some() {
+            self.peer_feed.clone()
+        } else {
+            self.feed.clone()
+        };
+        if let Some(feed) = feed {
+            self.runtime.spawn(async move { feed.refresh().await });
+        }
+    }
+
+    pub(crate) fn selected_input_scope(&self) -> Option<String> {
+        if let Some(bot) = self.active_peer_bot_id() {
+            self.peer_conversation_state.as_ref()?;
+            Some(format!("desktop-peer:{bot}"))
+        } else {
+            self.conversation_state.as_ref()?;
+            Some(self.active_conversation_id.clone())
+        }
+    }
+
+    pub(crate) fn selected_input_requests(&self) -> &[crate::models::InputRequest] {
+        let state = if self.active_peer_bot_id().is_some() {
+            self.peer_conversation_state.as_ref()
+        } else {
+            self.conversation_state.as_ref()
+        };
+        state.map_or(&[], |state| state.pending_input_requests.as_slice())
     }
 
     fn refresh_feed_metadata(&mut self, cx: &mut Context<Self>) {
@@ -2221,7 +2359,9 @@ impl AppState {
     }
 
     fn start_feed(&mut self, cx: &mut Context<Self>) {
-        self.stop_feed();
+        if let Some(feed) = self.feed.take() {
+            self.runtime.spawn(async move { feed.stop().await });
+        }
         let Some(api) = self.api.clone() else {
             return;
         };
@@ -2458,6 +2598,45 @@ mod tests {
     }
 
     #[test]
+    fn peer_requests_are_scoped_and_stale_snapshots_are_ignored() {
+        let mut state = AppState::new_idle();
+        state.active_bot_id = Some("builder".into());
+        let make_request = |id: &str, agent: &str, conversation: &str| {
+            serde_json::from_value(serde_json::json!({
+                "requestId": id, "agentId": agent, "conversationId": conversation,
+                "payload": {"spec": {"title": "Continue?", "fields": []}}
+            }))
+            .unwrap()
+        };
+        let snapshot = FeedSnapshot {
+            conversation_id: "desktop-peer:builder".into(),
+            state: Some(ConversationState {
+                active_run: None,
+                pending_input_requests: vec![
+                    make_request("peer", "builder", "desktop-peer:builder"),
+                    make_request("other", "reviewer", "desktop-peer:builder"),
+                    make_request("main", "builder", "desktop"),
+                ],
+                latest_metrics: None,
+                epoch_id: None,
+            }),
+            ..Default::default()
+        };
+        let generation = state.peer_feed_generation;
+        assert!(state.apply_peer_feed_snapshot(snapshot.clone(), "builder", generation));
+        assert_eq!(state.selected_input_requests().len(), 1);
+        assert_eq!(state.selected_input_requests()[0].request_id, "peer");
+        state.active_bot_id = Some("reviewer".into());
+        assert!(!state.apply_peer_feed_snapshot(snapshot.clone(), "builder", generation));
+        state.stop_peer_feed();
+        state.active_bot_id = Some("builder".into());
+        assert!(!state.apply_peer_feed_snapshot(snapshot, "builder", generation));
+        assert!(state.selected_input_requests().is_empty());
+        state.active_bot_id = Some("main".into());
+        assert!(state.selected_input_requests().is_empty());
+    }
+
+    #[test]
     fn feed_snapshot_marks_refresh_on_new_message_or_run_transition_only() {
         let mut state = AppState::new_idle();
         let conv_id = state.active_conversation_id.clone();
@@ -2565,6 +2744,8 @@ mod tests {
     fn sort_agents_list_places_main_first_and_sorts_peers_case_insensitively() {
         let agent = |id: &str, name: &str| AgentSummary {
             id: id.to_owned(),
+            slug: String::new(),
+            is_main: false,
             name: name.to_owned(),
             emoji: String::new(),
             workspace: String::new(),

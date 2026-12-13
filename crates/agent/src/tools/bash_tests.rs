@@ -40,7 +40,10 @@ impl ShellExecutor for MockBroker {
     async fn prepare_shell(&self, request: &ShellExecRequest) -> Result<ShellLaunch> {
         Ok(ShellLaunch {
             workspace: request.workspace.clone(),
-            cwd: PathBuf::from("/tmp/host"),
+            cwd: request
+                .host_cwd
+                .clone()
+                .unwrap_or_else(|| request.workspace.clone()),
             env: Vec::new(),
             fence: rushdino_security::fence::Fence::open(),
         })
@@ -597,6 +600,7 @@ async fn server_rejects_coding_cli_before_launch() {
     let tool = super::ShellExecTool::new(30, broker.clone(), home.path().to_owned())
         .with_process_launcher(launcher.clone());
     let ctx = ToolExecutionContext {
+        actor_id: "builder".to_owned(),
         background_process_allowed: true,
         ..Default::default()
     };

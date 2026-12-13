@@ -33,7 +33,7 @@ pub async fn live_receipt(
          JOIN channel_messages m ON m.id=t.inbound_id
          JOIN channels c ON c.id=m.channel_id
          JOIN channel_seats s ON s.channel_id=c.id AND s.bot_id=t.bot_id AND s.role IN ('lead','member')
-         JOIN bots b ON b.id=t.bot_id AND (b.id='main' OR b.inbox_enabled=1)
+         JOIN bots b ON b.id=t.bot_id AND (b.is_main=1 OR b.inbox_enabled=1)
          JOIN bot_telegram_connections conn ON conn.agent_id=b.id AND conn.enabled=1
          JOIN agent_messages a ON a.id=t.agent_message_id AND a.to_agent=t.bot_id
          LEFT JOIN telegram_group_dialogue d ON d.position=m.rowid AND d.direction='in' AND d.message_number>0
@@ -109,7 +109,7 @@ pub async fn save_delivery_choice(
             "SELECT EXISTS(SELECT 1 FROM channel_seats s JOIN bots b ON b.id=s.bot_id
              JOIN bot_telegram_connections conn ON conn.agent_id=b.id AND conn.enabled=1
              WHERE s.channel_id=?1 AND s.bot_id=?2 AND s.role IN ('lead','member')
-               AND b.inbox_enabled=1)",
+               AND (b.is_main=1 OR b.inbox_enabled=1))",
         )
         .bind(&channel)
         .bind(id)

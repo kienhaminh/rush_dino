@@ -40,7 +40,7 @@ impl MessageKindArg {
 
 #[derive(Deserialize, JsonSchema)]
 pub struct MessageAgentArgs {
-    /// Target agent id (e.g. 'researcher', 'pocket-rex', or 'main')
+    /// Bot UUID from team_tasks list_agents. The address 'main' also selects Main.
     pub to: String,
     /// Clear task brief, handoff note, question, or deliverable
     pub content: String,

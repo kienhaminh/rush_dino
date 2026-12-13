@@ -105,7 +105,7 @@ pub(super) fn avatar_picker(
     .content(move |_, _, cx| {
         let rush = cx.rush_theme().bot_avatar_picker();
         let app = state.read(cx);
-        let agent = app.agents.iter().find(|a| a.id == bot_id);
+        let agent = app.agents.iter().find(|a| a.matches_id(&bot_id));
         let current = resolve_shown_avatar(agent, &bot_id);
         let saving = app.avatar_saving.is_some();
         let error = app

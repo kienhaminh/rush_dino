@@ -8,6 +8,9 @@ async fn local_policies_pin_revisions_and_isolate_groups_with_identical_titles()
     let home = tempfile::tempdir().unwrap();
     let h = ToolHarness::start(home.path(), |_| {}).await;
     let pool = h.state.pool();
+    let main = rushdino_common::bot_identity::main_id(pool.as_ref())
+        .await
+        .unwrap();
     let external = tempfile::tempdir().unwrap();
     let space = external.path().canonicalize().unwrap();
     sqlx::query("INSERT INTO spaces(id,name,path) VALUES('space','Docs',?)")
@@ -50,7 +53,7 @@ async fn local_policies_pin_revisions_and_isolate_groups_with_identical_titles()
                 ("inbox-main@channel-b", "EN"),
                 ("desktop", "VI"),
             ] {
-                let instruction = for_turn(&pool, chat, "main", chat, None).await.unwrap();
+                let instruction = for_turn(&pool, chat, &main, chat, None).await.unwrap();
                 assert!(
                     instruction.contains(&format!("Use {expected}.")),
                     "{instruction}"
@@ -58,16 +61,16 @@ async fn local_policies_pin_revisions_and_isolate_groups_with_identical_titles()
                 assert_eq!(instruction.matches("Use ").count(), 1);
             }
         } else if code == "ES" {
-            assert!(for_turn(&pool, "conflicting", "main", "channel-a", None)
+            assert!(for_turn(&pool, "conflicting", &main, "channel-a", None)
                 .await
                 .is_err());
         }
     }
-    assert!(for_turn(&pool, "locked", "main", "channel-a", None)
+    assert!(for_turn(&pool, "locked", &main, "channel-a", None)
         .await
         .unwrap()
         .contains("Use FR."));
-    assert!(for_turn(&pool, "channel-a", "main", "channel-a", None)
+    assert!(for_turn(&pool, "channel-a", &main, "channel-a", None)
         .await
         .unwrap()
         .contains("Use KO."));
@@ -80,7 +83,7 @@ async fn local_policies_pin_revisions_and_isolate_groups_with_identical_titles()
         )
         .await;
     assert!(status.is_success());
-    assert!(for_turn(&pool, "next", "main", "channel-b", None)
+    assert!(for_turn(&pool, "next", &main, "channel-b", None)
         .await
         .unwrap()
         .contains("Use EN."));
@@ -110,11 +113,14 @@ async fn replacing_a_rule_is_atomic_retriable_and_preserves_earlier_turns() {
         )
         .await;
     let route = "/api/context-hub/policies";
-    let mut req = json!({"spaceId":id,"path":"Language.md","revision":v1["revision"],"topic":"language",
-        "subjectKind":"bot","subjectId":"main","scopeKind":"all","scopeId":"","publishToScope":true});
-    let original = h.api.post(route, req.clone()).await;
     let pool = h.state.pool();
-    let old = for_turn(&pool, "first", "main", "desktop", None)
+    let main = rushdino_common::bot_identity::main_id(pool.as_ref())
+        .await
+        .unwrap();
+    let mut req = json!({"spaceId":id,"path":"Language.md","revision":v1["revision"],"topic":"language",
+        "subjectKind":"bot","subjectId":main,"scopeKind":"all","scopeId":"","publishToScope":true});
+    let original = h.api.post(route, req.clone()).await;
+    let old = for_turn(&pool, "first", &main, "desktop", None)
         .await
         .unwrap();
     assert!(old.contains("Use VI."));
@@ -129,11 +135,11 @@ async fn replacing_a_rule_is_atomic_retriable_and_preserves_earlier_turns() {
     assert_eq!(h.api.get(route).await["items"].as_array().unwrap().len(), 1);
     assert_eq!(
         old,
-        for_turn(&pool, "first", "main", "desktop", None)
+        for_turn(&pool, "first", &main, "desktop", None)
             .await
             .unwrap()
     );
-    assert!(for_turn(&pool, "second", "main", "desktop", None)
+    assert!(for_turn(&pool, "second", &main, "desktop", None)
         .await
         .unwrap()
         .contains("Use EN."));

@@ -123,6 +123,7 @@ async fn memory_tool_searches_memory_and_blocks_background_inbox() {
         .execute_with_context(
             &ToolExecutionContext {
                 actor_id: "main".into(),
+                actor_is_main: true,
                 ..Default::default()
             },
             lookup,
@@ -147,6 +148,7 @@ async fn memory_tool_searches_memory_and_blocks_background_inbox() {
         .execute_with_context(
             &ToolExecutionContext {
                 actor_id: "main".to_owned(),
+                actor_is_main: true,
                 turn: Turn::Background,
                 ..Default::default()
             },
@@ -172,7 +174,9 @@ async fn memory_tool_self_manages_rules_and_notes_per_actor() {
     agent_manager.hydrate().await.unwrap();
     agent_manager
         .save_bot(&crate::agent_manager::AgentTemplate {
-            name: "builder".to_owned(),
+            id: "builder".to_owned(),
+            slug: "builder".to_owned(),
+            is_main: false,
             display_name: Some("Builder".to_owned()),
             description: "Builds changes".to_owned(),
             system_prompt: "You are Builder.".to_owned(),
@@ -197,7 +201,8 @@ async fn memory_tool_self_manages_rules_and_notes_per_actor() {
     let tool = MemoryTool::new(pool.clone(), store, agent_manager.clone());
 
     let main_ctx = ToolExecutionContext {
-        actor_id: "main".to_owned(),
+        actor_id: agent_manager.resolve("main").unwrap(),
+        actor_is_main: true,
         turn: Turn::Main,
         ..Default::default()
     };
@@ -227,7 +232,7 @@ async fn memory_tool_self_manages_rules_and_notes_per_actor() {
             .unwrap(),
     )
     .unwrap();
-    assert_eq!(main_self["bot_id"], "main");
+    assert_eq!(main_self["bot_id"], main_ctx.actor_id);
     assert_eq!(main_self["self_notes"], "Prefer fast incremental builds.");
     assert_eq!(
         main_self["self_rules"],
@@ -235,7 +240,7 @@ async fn memory_tool_self_manages_rules_and_notes_per_actor() {
     );
 
     let builder_ctx = ToolExecutionContext {
-        actor_id: "builder".to_owned(),
+        actor_id: agent_manager.resolve("builder").unwrap(),
         turn: Turn::Agent,
         ..Default::default()
     };
@@ -255,7 +260,7 @@ async fn memory_tool_self_manages_rules_and_notes_per_actor() {
             .unwrap(),
     )
     .unwrap();
-    assert_eq!(builder_self["bot_id"], "builder");
+    assert_eq!(builder_self["bot_id"], builder_ctx.actor_id);
     assert_eq!(builder_self["self_rules"], "Always run cargo test.");
     assert_eq!(builder_self["rules"], "Operator rule: be precise.");
     assert_eq!(builder_self["self_notes"], "");
@@ -282,7 +287,7 @@ async fn memory_tool_self_manages_rules_and_notes_per_actor() {
 
     crate::agent_task_memory::AgentTaskMemory::new(pool.clone())
         .append_task(
-            "main",
+            &main_ctx.actor_id,
             crate::agent_task_memory::TaskEntry {
                 mission_id: None,
                 space_id: None,
@@ -308,9 +313,9 @@ async fn memory_tool_self_manages_rules_and_notes_per_actor() {
     );
     assert_eq!(search["self"]["notes"]["source"], "self");
     assert_eq!(search["tasks"][0]["outcome"], "verified");
-    sqlx::query("INSERT INTO bot_personal_lessons (bot_id, lesson, search_text, created_at) VALUES ('main', 'Use incremental builds.', 'use incremental builds.', 'now')")
+    sqlx::query("INSERT INTO bot_personal_lessons (bot_id, lesson, search_text, created_at) VALUES ((SELECT id FROM bots WHERE is_main=1), 'Use incremental builds.', 'use incremental builds.', 'now')")
         .execute(pool.as_ref()).await.unwrap();
-    sqlx::query("INSERT INTO bot_experience_processed (bot_id, request_id, processed_at, lesson) VALUES ('main', 'request-lesson', 'now', 'Use incremental builds.')")
+    sqlx::query("INSERT INTO bot_experience_processed (bot_id, request_id, processed_at, lesson) VALUES ((SELECT id FROM bots WHERE is_main=1), 'request-lesson', 'now', 'Use incremental builds.')")
         .execute(pool.as_ref()).await.unwrap();
     let search: Value = serde_json::from_str(
         &tool
@@ -355,7 +360,8 @@ async fn memory_tool_self_manages_rules_and_notes_per_actor() {
     let bg_self_err = tool
         .execute_with_context(
             &ToolExecutionContext {
-                actor_id: "main".to_owned(),
+                actor_id: agent_manager.resolve("main").unwrap(),
+                actor_is_main: true,
                 turn: Turn::Background,
                 ..Default::default()
             },
@@ -387,6 +393,7 @@ async fn a_channel_turn_reads_itself_but_cannot_change_rules_or_notes() {
     ] {
         let ctx = ToolExecutionContext {
             actor_id: "main".to_owned(),
+            actor_is_main: true,
             turn: Turn::Agent,
             conversation_id: Some(conversation.to_owned()),
             root_chat: root.map(|id| crate::runtime_context::RootChat {

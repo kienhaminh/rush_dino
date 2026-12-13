@@ -27,10 +27,38 @@ async fn core_startup_and_provider_refresh_leave_background_work_pending() {
         .execute(pool.as_ref())
         .await
         .unwrap();
+    let bot_mgr = rushdino_agent::AgentManager::with_pool(pool.clone(), home.path().join("agents"));
+    bot_mgr
+        .save_bot(&rushdino_agent::AgentTemplate {
+            id: "fixture".to_owned(),
+            slug: "fixture".to_owned(),
+            is_main: false,
+            display_name: None,
+            description: "Explicit test teammate".to_owned(),
+            system_prompt: "Reply briefly.".to_owned(),
+            rules: None,
+            icon: None,
+            tools: None,
+            skills: None,
+            color: None,
+            avatar: None,
+            profile_id: None,
+            model: None,
+            model_tier: None,
+            effort: None,
+            inbox_enabled: true,
+            claim_tags: None,
+            temperament: None,
+        })
+        .await
+        .unwrap();
+
+    let fixture = bot_mgr.resolve("fixture").unwrap();
+    let main_id = rushdino_common::bot_identity::main_id(&pool).await.unwrap();
     let queued = store
         .send(
-            "Main",
-            "fixture",
+            &main_id,
+            &fixture,
             "Do not dispatch at boot",
             AgentMessageState::Pending,
             None,
@@ -92,30 +120,6 @@ async fn core_startup_and_provider_refresh_leave_background_work_pending() {
         },
     );
     credentials.save_to_path(state.credentials_path()).unwrap();
-    let bot_mgr = rushdino_agent::AgentManager::with_pool(pool.clone(), home.path().join("agents"));
-    bot_mgr
-        .save_bot(&rushdino_agent::AgentTemplate {
-            name: "fixture".to_owned(),
-            display_name: None,
-            description: "Explicit test teammate".to_owned(),
-            system_prompt: "Reply briefly.".to_owned(),
-            rules: None,
-            icon: None,
-            tools: None,
-            skills: None,
-            color: None,
-            avatar: None,
-            profile_id: None,
-            model: None,
-            model_tier: None,
-            effort: None,
-            inbox_enabled: true,
-            claim_tags: None,
-            temperament: None,
-        })
-        .await
-        .unwrap();
-
     for _ in 0..2 {
         crate::refresh_engine_provider(&state).await.unwrap();
         let engine = state.engine().unwrap();
@@ -179,7 +183,7 @@ async fn core_startup_and_provider_refresh_leave_background_work_pending() {
     .await
     .expect("explicit activation dispatches the queued inbox message");
     let messages = rushdino_agent::conversation::ConversationManager::new(pool)
-        .display_messages("inbox-fixture")
+        .display_messages(&format!("inbox-{fixture}"))
         .await
         .unwrap();
     assert_eq!(
@@ -208,10 +212,12 @@ async fn startup_reconciles_processing_inbox_messages_without_pausing_bot() {
             .unwrap(),
     );
     let store = AgentMessageStore::new(pool.clone());
+    let main_id = rushdino_common::bot_identity::main_id(&pool).await.unwrap();
+    let architect = uuid::Uuid::new_v4().to_string();
     let stuck = store
         .send(
-            "main",
-            "architect",
+            &main_id,
+            &architect,
             "Web lane, build session interrupted",
             AgentMessageState::Processing,
             None,
@@ -237,8 +243,10 @@ async fn startup_reconciles_processing_inbox_messages_without_pausing_bot() {
     );
     let blockers: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM agent_messages \
-         WHERE from_agent = 'architect' AND to_agent = 'main' AND kind = 'blocker'",
+         WHERE from_agent = ? AND to_agent = ? AND kind = 'blocker'",
     )
+    .bind(&architect)
+    .bind(&main_id)
     .fetch_one(pool.as_ref())
     .await
     .unwrap();
@@ -248,11 +256,11 @@ async fn startup_reconciles_processing_inbox_messages_without_pausing_bot() {
         pool.as_ref(),
         state.runtime.safety().auto_pause.as_ref(),
         &[],
-        &["architect".to_owned()],
+        std::slice::from_ref(&architect),
     )
     .await
     .unwrap();
-    let status = statuses.get("architect").expect("architect status");
+    let status = statuses.get(&architect).expect("architect status");
     assert_eq!(status.mood, rushdino_agent::AgentMood::Idle);
     assert_eq!(status.active_task, None);
     assert!(!status.health.paused());

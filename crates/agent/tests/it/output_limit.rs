@@ -238,7 +238,8 @@ async fn steering_during_truncation_discards_the_stale_partial_answer() {
     .await;
     fixture.script.pause_at.store(0, Ordering::SeqCst);
     let context = ToolExecutionContext {
-        actor_id: "main".into(),
+        actor_id: rushdino_common::bot_identity::main_id(&pool).await.unwrap(),
+        actor_is_main: true,
         session_id: None,
         conversation_id: Some("desktop".into()),
         run_id: Some("run".into()),
@@ -427,7 +428,8 @@ async fn continuation_keeps_sent_progress_but_refuses_to_send_it_again() {
             Arc::new(rushdino_agent::file_state::FileStateStore::default()),
         ));
         let context = ToolExecutionContext {
-            actor_id: "main".into(),
+            actor_id: rushdino_common::bot_identity::main_id(&pool).await.unwrap(),
+            actor_is_main: true,
             session_id: None,
             conversation_id: Some("desktop".into()),
             run_id: Some("run".into()),

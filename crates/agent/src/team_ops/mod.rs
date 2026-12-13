@@ -1,20 +1,24 @@
 //! Operator team operations: persist teammates, assign work, and hand off tasks.
 //!
 //! These functions are the shipped persist / assign / handoff path used by the
-//! HTTP API, CLI, and desktop HQ. They do not call an LLM.
+//! HTTP API, CLI, and desktop HQ. In-chat lifecycle actions also check the operator’s intent.
 
 mod assign;
+mod bot_access;
 mod bot_admin;
 mod teammates;
 mod validation;
 
 pub use assign::assign_work;
 pub(crate) use assign::assign_work_with_root;
-pub use bot_admin::{is_main_operator_turn, BotAdmin, BotSummary};
+pub(crate) use bot_access::is_peer_operator_turn;
+pub use bot_access::{
+    ensure_main_operator_turn, ensure_main_operator_turn_to, is_main_operator_turn,
+};
+pub use bot_admin::{BotAdmin, BotSummary};
 pub use teammates::{
-    create_agent, create_agent_for_caller, ensure_main_operator_turn, ensure_main_operator_turn_to,
-    list_teammates, persist_teammate, persist_teammate_async, update_agent_for_caller,
-    BotCapabilityContext,
+    create_agent, create_agent_for_caller, list_teammates, persist_teammate,
+    persist_teammate_async, update_agent_for_caller, BotCapabilityContext,
 };
 pub use validation::{
     assign_temperament, default_temperament, normalize_agent_name, teammate_is_data_capable,

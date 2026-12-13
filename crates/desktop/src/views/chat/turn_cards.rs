@@ -180,9 +180,9 @@ fn note_bot_identity<'a>(
     String,
     Option<&'a str>,
 ) {
-    let agent = agents.iter().find(|a| a.id == id);
+    let agent = agents.iter().find(|a| a.matches_id(id));
     let name = crate::models::agent_display_name(id, agents).to_owned();
-    let role = if id == "main" {
+    let role = if id == "main" || agent.is_some_and(|a| a.is_main()) {
         Some("Main")
     } else {
         agent

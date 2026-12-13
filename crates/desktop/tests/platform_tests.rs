@@ -667,14 +667,18 @@ fn backend_starts_and_fetches_live_endpoints_with_a_retired_web_section() {
         let _agents = api.list_agents().await.expect("GET /api/agents");
         let face =
             serde_json::json!({ "shape": "triangle", "expression": "happy", "color": "red" });
-        api.update_agent_avatar("main", &face)
+        let primary = api.get_main_agent().await.expect("load primary bot");
+        assert!(primary.is_main);
+        assert_eq!(primary.slug, "main");
+        uuid::Uuid::parse_str(&primary.id).expect("Main has a UUID");
+        api.update_agent_avatar(&primary.id, &face)
             .await
             .expect("save Dino's avatar");
         let dino = api.get_main_agent().await.expect("read back Dino's avatar");
         assert_eq!(dino.avatar.as_ref(), Some(&face));
         let previous_name = dino.name.clone();
         let renamed = api.rename_main_bot("Nova").await.expect("rename main bot");
-        assert_eq!(renamed.id, "main");
+        assert_eq!(renamed.id, primary.id);
         assert_eq!(renamed.name, "Nova");
         assert_eq!(
             api.get_main_agent()

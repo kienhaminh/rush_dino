@@ -212,7 +212,12 @@ async fn bundled_skills_install_and_survive_restarts() {
             .unwrap()
     };
     // A bot created by name keeps that name as its display name.
-    let taker = json!([{"id": "note-taker", "name": "note taker"}]);
+    let taker_id = teammate["id"].as_str().unwrap();
+    assert_eq!(
+        uuid::Uuid::parse_str(taker_id).unwrap().get_version_num(),
+        4
+    );
+    let taker = json!([{"id": taker_id, "name": "note taker"}]);
     assert_eq!(skill("standup")["usedBy"], taker);
     assert_eq!(skill("cli-delegation")["usedBy"], taker);
     evidence.record(

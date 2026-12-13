@@ -1217,10 +1217,12 @@ async fn seat_notes_recorded_at_the_baseline_version_still_upgrade() {
     let upgraded = open_and_migrate(&db_path)
         .await
         .expect("the database upgrades");
-    let text: String = sqlx::query_scalar("SELECT text FROM bot_seat_notes WHERE bot_id = 'main'")
-        .fetch_one(&upgraded)
-        .await
-        .unwrap();
+    let text: String = sqlx::query_scalar(
+        "SELECT text FROM bot_seat_notes WHERE bot_id = (SELECT id FROM bots WHERE is_main = 1)",
+    )
+    .fetch_one(&upgraded)
+    .await
+    .unwrap();
     assert_eq!(text, "kept note");
     let versions: Vec<i64> =
         sqlx::query_scalar("SELECT version FROM _sqlx_migrations ORDER BY version")
@@ -1317,7 +1319,7 @@ async fn a_v0_1_3_telegram_setup_survives_the_upgrade() {
         String,
     ) = sqlx::query_as(
         "SELECT enabled, bot_username, allowed_chat_id, allowed_username, last_update_id, state \
-         FROM bot_telegram_connections WHERE agent_id = 'main'",
+         FROM bot_telegram_connections WHERE agent_id = (SELECT id FROM bots WHERE is_main = 1)",
     )
     .fetch_one(&upgraded)
     .await
@@ -1615,7 +1617,8 @@ async fn retired_space_skills_leave_bots_skill_lists() {
         ("plain", Some("cli-delegation")),
         ("none", None),
     ] {
-        sqlx::query("INSERT INTO bots (id, skills) VALUES (?1, ?2)")
+        sqlx::query("INSERT INTO bots (id, slug, skills) VALUES (?1, ?2, ?3)")
+            .bind(uuid::Uuid::new_v4().to_string())
             .bind(id)
             .bind(skills)
             .execute(&pool)
@@ -1632,7 +1635,7 @@ async fn retired_space_skills_leave_bots_skill_lists() {
     let skills = |id: &'static str| {
         let pool = pool.clone();
         async move {
-            sqlx::query_scalar::<_, Option<String>>("SELECT skills FROM bots WHERE id = ?1")
+            sqlx::query_scalar::<_, Option<String>>("SELECT skills FROM bots WHERE slug = ?1")
                 .bind(id)
                 .fetch_one(&pool)
                 .await
@@ -1858,13 +1861,17 @@ async fn channel_memory_upgrade_keeps_each_leads_summary_as_an_about_item() {
     .fetch_all(&pool)
     .await
     .unwrap();
+    let main_id: String = sqlx::query_scalar("SELECT id FROM bots WHERE is_main = 1")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
     assert_eq!(
         items,
         vec![(
             "kept".into(),
             "about".into(),
             "Anna wants four chairs.".into(),
-            Some("main".into()),
+            Some(main_id),
             "2026-12-01T10:00:00Z".into()
         )]
     );

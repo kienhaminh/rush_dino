@@ -24,7 +24,7 @@ pub(super) enum Gate {
 async fn cursor(eval: &Eval, update: i64) -> Result<(), &'static str> {
     for _ in 0..200 {
         let current = sqlx::query_scalar::<_, i64>(
-            "SELECT last_update_id FROM bot_telegram_connections WHERE agent_id='main'",
+            "SELECT last_update_id FROM bot_telegram_connections WHERE agent_id=(SELECT id FROM bots WHERE is_main=1)",
         )
         .fetch_optional(&eval.pool)
         .await
@@ -84,7 +84,7 @@ pub(super) async fn exercise(
         }
         Gate::Observer => {
             sqlx::query(
-                "UPDATE channel_seats SET role='observer' WHERE channel_id=? AND bot_id='main'",
+                "UPDATE channel_seats SET role='observer' WHERE channel_id=? AND bot_id=(SELECT id FROM bots WHERE is_main=1)",
             )
             .bind(&channel)
             .execute(&eval.pool)

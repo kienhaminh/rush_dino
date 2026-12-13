@@ -7,8 +7,12 @@ use serde_json::json;
 async fn operator_note_remains_silent_until_a_real_turn_after_restart() {
     let home = tempfile::tempdir().unwrap();
     let h = ToolHarness::start(home.path(), |_| {}).await;
+    let main_id = h.api.get("/api/agents/main").await["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
     let body = json!({"operation_id":"write-1", "handoff_id":null, "parent_revision":null,
-        "recipient":"main", "scope_kind":"chat", "scope_id":"desktop", "target_conversation":"desktop",
+        "recipient":main_id, "scope_kind":"chat", "scope_id":"desktop", "target_conversation":"desktop",
         "content":"Mix version one", "source_ids":[]});
     let (status, first) = h
         .api
@@ -22,7 +26,7 @@ async fn operator_note_remains_silent_until_a_real_turn_after_restart() {
     assert!(status.is_success());
     assert_eq!(first, retry);
     let (status, second) = h.api.call(Method::POST, "/api/context-handoffs", Some(json!({"operation_id":"write-2", "handoff_id":first["handoff_id"], "parent_revision":first["revision"],
-        "recipient":"main", "scope_kind":"chat", "scope_id":"desktop", "target_conversation":"desktop", "content":"Mix version two", "source_ids":[]}))).await;
+        "recipient":main_id, "scope_kind":"chat", "scope_id":"desktop", "target_conversation":"desktop", "content":"Mix version two", "source_ids":[]}))).await;
     assert!(status.is_success(), "{status}: {second}");
     tokio::time::sleep(std::time::Duration::from_secs(2)).await;
     assert_eq!(h.requests.lock().unwrap().len(), 0);
@@ -52,7 +56,7 @@ async fn peer_handoff_waits_for_a_real_assignment_and_then_delivers_once() {
     let (result, _) = h.tool_request("desktop", "context_handoff", json!({"operation_id":"peer-1", "handoff_id":null, "parent_revision":null, "recipient":"mix-editor", "scope":"chat", "content":"Use the third mix", "source_ids":[]})).await;
     assert!(result.contains("revision"), "{result}");
     let peers: i64 =
-        sqlx::query_scalar("SELECT count(*) FROM agent_messages WHERE to_agent='mix-editor'")
+        sqlx::query_scalar("SELECT count(*) FROM agent_messages WHERE to_agent=(SELECT id FROM bots WHERE slug='mix-editor')")
             .fetch_one(h.state.pool().as_ref())
             .await
             .unwrap();
@@ -70,7 +74,7 @@ async fn peer_handoff_waits_for_a_real_assignment_and_then_delivers_once() {
     assert!(result.contains("message_id"), "{result}");
     tokio::time::timeout(std::time::Duration::from_secs(20), async {
         loop {
-            let replies: i64 = sqlx::query_scalar("SELECT count(*) FROM agent_messages WHERE from_agent='mix-editor' AND kind='deliverable'").fetch_one(h.state.pool().as_ref()).await.unwrap();
+            let replies: i64 = sqlx::query_scalar("SELECT count(*) FROM agent_messages WHERE from_agent=(SELECT id FROM bots WHERE slug='mix-editor') AND kind='deliverable'").fetch_one(h.state.pool().as_ref()).await.unwrap();
             if replies == 1 { break; }
             tokio::time::sleep(std::time::Duration::from_millis(100)).await;
         }
@@ -92,6 +96,11 @@ async fn peer_source_grant_allows_exact_revision_then_revocation_denies_it() {
     let h = ToolHarness::start(home.path(), |_| {}).await;
     let (status, bot) = h.api.call(Method::POST, "/api/agents", Some(json!({"name":"grant-editor", "description":"source reader", "systemPrompt":"GRANT_EDITOR_SOURCE_TEST", "inboxEnabled":true, "greet":false, "create":true}))).await;
     assert!(status.is_success(), "{status}: {bot}");
+    let main_id = h.api.get("/api/agents/main").await["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let peer_id = bot["id"].as_str().unwrap().to_owned();
     let source_conversation = h
         .api
         .post("/api/conversations", json!({"source":"session"}))
@@ -110,10 +119,10 @@ async fn peer_source_grant_allows_exact_revision_then_revocation_denies_it() {
         .unwrap();
     let mut peer_grant = String::new();
     let mut main_grant = String::new();
-    for recipient in ["main", "grant-editor"] {
+    for recipient in [&main_id, &peer_id] {
         let (status, grant) = h.api.call(Method::POST, "/api/context-hub/source-grants", Some(json!({"sourceId":id, "sourceConversation":source_chat, "recipientAgent":recipient, "targetConversation":"desktop"}))).await;
         assert!(status.is_success(), "{status}: {grant}");
-        if recipient == "grant-editor" {
+        if recipient == &peer_id {
             peer_grant = grant["id"].as_str().unwrap().to_owned();
         } else {
             main_grant = grant["id"].as_str().unwrap().to_owned();
@@ -122,11 +131,13 @@ async fn peer_source_grant_allows_exact_revision_then_revocation_denies_it() {
     let (note, _) = h.tool_request("desktop", "context_handoff", json!({"operation_id":"peer-grant", "handoff_id":null, "parent_revision":null, "recipient":"grant-editor", "scope":"chat", "content":"Read the linked revision", "source_ids":[id]})).await;
     assert!(note.contains("revision"), "{note}");
     let source_id = id.clone();
+    let main_inbox_header = format!("From: {main_id}\nKind: request");
+    let tool_inbox_header = main_inbox_header.clone();
     *h.llm.tool_responder.lock().unwrap() = Some(std::sync::Arc::new(move |request| {
         let messages = request["messages"].as_array()?;
         let last_user = messages.iter().rposition(|m| m["role"] == "user")?;
         let task = messages[last_user]["content"].as_str()?;
-        if !task.contains("Read revision attempt") || !task.contains("From: main\nKind: request") {
+        if !task.contains("Read revision attempt") || !task.contains(&tool_inbox_header) {
             return None;
         }
         if messages[last_user..].iter().any(|m| m["role"] == "tool") {
@@ -151,7 +162,7 @@ async fn peer_source_grant_allows_exact_revision_then_revocation_denies_it() {
         assert!(result.contains("message_id"), "{result}");
         tokio::time::timeout(std::time::Duration::from_secs(20), async {
             loop {
-                let replies: i64 = sqlx::query_scalar("SELECT count(*) FROM agent_messages WHERE from_agent='grant-editor' AND kind='deliverable'").fetch_one(pool.as_ref()).await.unwrap();
+                let replies: i64 = sqlx::query_scalar("SELECT count(*) FROM agent_messages WHERE from_agent=(SELECT id FROM bots WHERE slug='grant-editor') AND kind='deliverable'").fetch_one(pool.as_ref()).await.unwrap();
                 if replies >= index { break; }
                 tokio::time::sleep(std::time::Duration::from_millis(100)).await;
             }
@@ -163,9 +174,7 @@ async fn peer_source_grant_allows_exact_revision_then_revocation_denies_it() {
             .find_map(|messages| {
                 let last_user = messages.iter().rposition(|m| m["role"] == "user")?;
                 let task = messages[last_user]["content"].as_str()?;
-                if !task.contains("Read revision attempt")
-                    || !task.contains("From: main\nKind: request")
-                {
+                if !task.contains("Read revision attempt") || !task.contains(&main_inbox_header) {
                     return None;
                 }
                 messages[last_user..]

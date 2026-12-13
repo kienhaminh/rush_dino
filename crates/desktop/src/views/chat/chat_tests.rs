@@ -39,6 +39,8 @@ fn make_conv(id: &str, title: Option<&str>, source: &str) -> ConversationSummary
 fn make_agent(id: &str, name: &str) -> AgentSummary {
     AgentSummary {
         id: id.to_owned(),
+        slug: String::new(),
+        is_main: false,
         name: name.to_owned(),
         emoji: String::new(),
         workspace: String::new(),
@@ -339,10 +341,10 @@ fn filters_and_groups_agent_dispatches_by_turn_index() {
         make_team_msg("m-r", "main", "reviewer", "2026-11-29T10:02:00Z"),
     ];
 
-    assert!(!is_agent_to_agent_dispatch(&team_msgs[1]));
-    assert!(!is_agent_to_agent_dispatch(&team_msgs[2]));
-    assert!(!is_agent_to_agent_dispatch(&team_msgs[3]));
-    assert!(is_agent_to_agent_dispatch(&team_msgs[4]));
+    assert!(!is_agent_to_agent_dispatch(&team_msgs[1], None));
+    assert!(!is_agent_to_agent_dispatch(&team_msgs[2], None));
+    assert!(!is_agent_to_agent_dispatch(&team_msgs[3], None));
+    assert!(is_agent_to_agent_dispatch(&team_msgs[4], None));
     let greeting = make_team_msg(
         "m-hi",
         "system:greeting",
@@ -350,10 +352,10 @@ fn filters_and_groups_agent_dispatches_by_turn_index() {
         "2026-11-29T10:00:13Z",
     );
     assert!(is_system_wake(&greeting));
-    assert!(!is_agent_to_agent_dispatch(&greeting));
+    assert!(!is_agent_to_agent_dispatch(&greeting, None));
     assert!(!is_system_wake(&team_msgs[4]));
 
-    let grouped = group_agent_notes_by_turn_index(&turns, &team_msgs);
+    let grouped = group_agent_notes_by_turn_index(&turns, &team_msgs, None);
     assert_eq!(grouped.len(), 2);
 
     let turn1_notes = grouped.get(&1).expect("expected notes after turn 1");
@@ -392,7 +394,7 @@ fn a_bots_chat_leaves_outside_chat_traffic_to_the_channels_page() {
     ];
     for item in &team_msgs[..3] {
         assert!(involves_outside_chat(item), "{}", item.id);
-        assert!(!is_agent_to_agent_dispatch(item), "{}", item.id);
+        assert!(!is_agent_to_agent_dispatch(item, None), "{}", item.id);
         assert!(!shows_in_peer_chat(item), "{}", item.id);
     }
 
@@ -913,4 +915,93 @@ fn a_team_room_card_follows_the_answer_that_opened_it_and_its_steps_stay_quiet()
             .unwrap()
     };
     assert_ne!(room_key(&folded), room_key(&opened));
+}
+
+#[test]
+fn peer_transcript_includes_computer_and_question_requests() {
+    use super::transcript::{TranscriptRow, build_transcript_plan};
+
+    let agent = make_agent("builder", "Builder");
+    let options = build_bot_options(std::slice::from_ref(&agent));
+    let peer = active_bot_option(&options, Some("builder"));
+    let request = |id: &str, computer: serde_json::Value| {
+        serde_json::from_value(json!({
+            "requestId": id, "agentId": "builder", "conversationId": "desktop-peer:builder",
+            "computer": computer,
+            "payload": {"spec": {"title": "Continue?", "fields": []}}
+        }))
+        .unwrap()
+    };
+    let requests = vec![
+        request("computer", json!({"kind": "capabilities"})),
+        request("question", serde_json::Value::Null),
+    ];
+    let plan = build_transcript_plan(
+        &peer,
+        &[],
+        &[],
+        &[],
+        &[agent],
+        None,
+        &requests,
+        60,
+        false,
+        false,
+    );
+    let shown: Vec<_> = plan
+        .rows
+        .iter()
+        .filter_map(|row| match row {
+            TranscriptRow::PendingInputRequest { request, .. } => Some(request.request_id.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(shown, ["computer", "question"]);
+}
+
+#[test]
+fn uuid_main_uses_home_and_peers_keep_uuid_identity() {
+    let mut main = make_agent("11111111-1111-1111-1111-111111111111", "Dino");
+    main.is_main = true;
+    main.slug = "main".into();
+    let mut peer = make_agent("22222222-2222-2222-2222-222222222222", "Builder");
+    peer.slug = "builder".into();
+    peer.reports_to = Some(main.id.clone());
+    let agents = vec![main.clone(), peer.clone()];
+    let options = build_bot_options(&agents);
+    assert_eq!(options.len(), 2);
+    assert!(options[0].is_main);
+    assert_eq!(options[0].id, "main");
+    assert_eq!(options[1].id, peer.id);
+    assert_eq!(crate::models::agent_display_name("main", &agents), "Dino");
+    assert_eq!(crate::models::bots_below(&agents, &main.id).len(), 1);
+    assert_eq!(crate::models::team_order(&agents, &[&peer])[0].1, 1);
+    assert_eq!(
+        super::bot_form::new_bot_id("Builder", &agents).as_deref(),
+        Some("builder-2")
+    );
+}
+
+#[test]
+fn agent_response_accepts_legacy_and_uuid_identity() {
+    let old: AgentSummary =
+        serde_json::from_value(serde_json::json!({"id": "main", "name": "Dino"})).unwrap();
+    assert!(old.is_main());
+    assert_eq!(old.mention_slug(), "main");
+    let new: AgentSummary = serde_json::from_value(serde_json::json!({
+        "id": "11111111-1111-1111-1111-111111111111", "slug": "main", "name": "Dino", "isMain": true
+    }))
+    .unwrap();
+    assert!(new.is_main());
+    assert!(new.matches_id("main"));
+    assert_eq!(new.mention_slug(), "main");
+}
+
+#[test]
+fn uuid_main_messages_keep_main_routing_semantics() {
+    let main = "11111111-1111-1111-1111-111111111111";
+    let message = make_team_msg("reply", "builder", main, "2026-11-29T10:00:10Z");
+    assert!(is_human_or_main(main, Some(main)));
+    assert!(!is_agent_to_agent_dispatch(&message, Some(main)));
+    assert!(is_agent_to_agent_dispatch(&message, None));
 }

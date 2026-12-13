@@ -66,9 +66,9 @@ async fn assistant_usage_metrics_record_the_execution_provider_and_model() {
 
 #[test]
 fn main_and_background_sessions_keep_their_rules() {
-    assert!(accepts_new_work("desktop", DESKTOP_CONVERSATION_ID));
-    assert!(!accepts_new_work("desktop", "old-desktop"));
-    assert!(!accepts_new_work("background", "bg-1"));
+    assert!(accepts_new_work("desktop", DESKTOP_CONVERSATION_ID, "main"));
+    assert!(!accepts_new_work("desktop", "old-desktop", "main"));
+    assert!(!accepts_new_work("background", "bg-1", "main"));
 }
 
 #[tokio::test]
@@ -537,6 +537,7 @@ mod authority {
             AuthMethod::ApiKey,
         )
         .unwrap();
+        engine.hydrate_bots().await.unwrap();
         Arc::new(engine)
     }
 
@@ -620,6 +621,9 @@ mod authority {
             .await
             .unwrap();
 
+        let main_id = rushdino_common::bot_identity::main_id(engine.pool.as_ref())
+            .await
+            .unwrap();
         PinnedInstructions::new(engine.pool.clone(), 2000)
             .create_scoped(
                 NewPin {
@@ -627,11 +631,11 @@ mod authority {
                     ..Default::default()
                 },
                 TrustedPinSource {
-                    bot_id: "main".into(),
+                    bot_id: main_id.clone(),
                     message_id: "operator-message".into(),
                     conversation_id: "desktop".into(),
                 },
-                PinScope::Personal("main".into()),
+                PinScope::Personal(main_id),
             )
             .await
             .unwrap();

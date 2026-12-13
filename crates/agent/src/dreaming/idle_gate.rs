@@ -19,7 +19,17 @@ pub(crate) fn target_bot_id(target: Option<&str>) -> &str {
     if target == Some("team") {
         TEAM_SCOPE
     } else {
-        checks::guidance_agent_id(target).unwrap_or(crate::agent_manager::MAIN_BOT_ID)
+        checks::guidance_agent_id(target).unwrap_or(crate::agent_manager::MAIN_BOT_SLUG)
+    }
+}
+
+/// Resolve a symbolic guidance target to its actual prompt recipient.
+pub(crate) fn target_bot_id_for<'a>(target: Option<&'a str>, main_id: &'a str) -> &'a str {
+    let bot = target_bot_id(target);
+    if bot == crate::agent_manager::MAIN_BOT_SLUG {
+        main_id
+    } else {
+        bot
     }
 }
 
@@ -58,7 +68,12 @@ pub(crate) async fn change_target_bot(pool: &SqlitePool, change_id: &str) -> Res
     .bind(change_id)
     .fetch_optional(pool)
     .await?;
-    Ok(target_bot_id(target.flatten().as_deref()).to_owned())
+    let target = target.flatten();
+    if target_bot_id(target.as_deref()) == crate::agent_manager::MAIN_BOT_SLUG {
+        rushdino_common::bot_identity::main_id(pool).await
+    } else {
+        Ok(target_bot_id(target.as_deref()).to_owned())
+    }
 }
 
 /// Returns true when `bot_id` has no active run, no queued/processing inbox work, and
@@ -73,6 +88,7 @@ pub(crate) async fn bot_ready_for_silent_commit(
         // Work turns freeze their prompt, so publishing only affects future turns.
         return Ok(true);
     }
+    let is_main = bot_id == rushdino_common::bot_identity::main_id(pool).await?;
     let active_runs = sqlx::query(
         "SELECT conversation_id, session_id, source \
          FROM runtime_runs \
@@ -84,7 +100,13 @@ pub(crate) async fn bot_ready_for_silent_commit(
         let conv: Option<String> = row.try_get("conversation_id")?;
         let sess: Option<String> = row.try_get("session_id")?;
         let src: Option<String> = row.try_get("source")?;
-        if run_matches_agent(conv.as_deref(), sess.as_deref(), src.as_deref(), bot_id) {
+        if run_matches_agent(
+            conv.as_deref(),
+            sess.as_deref(),
+            src.as_deref(),
+            bot_id,
+            is_main,
+        ) {
             return Ok(false);
         }
     }
@@ -150,6 +172,7 @@ pub(crate) async fn flush_staged_for_idle_bots(
 
 async fn last_bot_activity(pool: &SqlitePool, bot_id: &str) -> Result<Option<DateTime<Utc>>> {
     let mut latest: Option<DateTime<Utc>> = None;
+    let is_main = bot_id == rushdino_common::bot_identity::main_id(pool).await?;
 
     let run_rows = sqlx::query(
         "SELECT conversation_id, session_id, source, COALESCE(completed_at, updated_at) AS at \
@@ -162,7 +185,13 @@ async fn last_bot_activity(pool: &SqlitePool, bot_id: &str) -> Result<Option<Dat
         let conv: Option<String> = row.try_get("conversation_id")?;
         let sess: Option<String> = row.try_get("session_id")?;
         let src: Option<String> = row.try_get("source")?;
-        if !run_matches_agent(conv.as_deref(), sess.as_deref(), src.as_deref(), bot_id) {
+        if !run_matches_agent(
+            conv.as_deref(),
+            sess.as_deref(),
+            src.as_deref(),
+            bot_id,
+            is_main,
+        ) {
             continue;
         }
         let at: String = row.try_get("at")?;
@@ -172,14 +201,15 @@ async fn last_bot_activity(pool: &SqlitePool, bot_id: &str) -> Result<Option<Dat
         }
     }
 
-    let message_at: Option<String> = if bot_id == crate::agent_manager::MAIN_BOT_ID {
+    let message_at: Option<String> = if is_main {
         sqlx::query_scalar(
             "SELECT MAX(m.created_at) \
              FROM messages m \
              JOIN conversations c ON c.id = m.conversation_id \
              WHERE c.kind = 'user' AND (c.source IN ('desktop', 'session')
-               OR (c.source='telegram_dm' AND c.id GLOB 'telegram-dm:main:*'))",
+               OR (c.source='telegram_dm' AND c.id LIKE 'telegram-dm:' || ?1 || ':%'))",
         )
+        .bind(bot_id)
         .fetch_one(pool)
         .await?
     } else {
@@ -219,8 +249,9 @@ fn run_matches_agent(
     session_id: Option<&str>,
     source: Option<&str>,
     agent_id: &str,
+    is_main: bool,
 ) -> bool {
-    if agent_id == crate::agent_manager::MAIN_BOT_ID {
+    if is_main {
         let is_main_conv = conversation_id.is_some_and(|val| {
             val == rushdino_common::models::DESKTOP_CONVERSATION_ID
                 || crate::operator_chat::is_dm(agent_id, val)

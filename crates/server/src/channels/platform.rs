@@ -42,6 +42,15 @@ pub(crate) trait ChannelPlatform: Send + Sync {
     fn max_message_len(&self) -> usize;
     fn format_hint(&self) -> String;
 
+    async fn cleanup_deleted_bot(
+        &self,
+        _pool: &SqlitePool,
+        _config: &crate::config_store::ConfigStore,
+        _bot_id: &str,
+    ) -> Result<()> {
+        Ok(())
+    }
+
     async fn deliver(
         &self,
         bot_id: &str,

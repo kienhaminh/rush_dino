@@ -36,8 +36,8 @@ impl AgentEngine {
         text: &str,
     ) -> Result<Option<String>> {
         use sha2::{Digest, Sha256};
-        let bot_id = crate::team_ops::normalize_agent_name(bot);
-        let template = if bot_id == crate::agent_manager::MAIN_BOT_ID {
+        let bot_id = bot.to_owned();
+        let template = if self.agent_manager.is_main(&bot_id) {
             self.agent_manager.get_main()
         } else {
             let peer = self
@@ -101,8 +101,8 @@ impl AgentEngine {
         &self,
         input: ChannelTurnInput<'_>,
     ) -> Result<Option<String>> {
-        let bot_id = crate::team_ops::normalize_agent_name(input.bot_id);
-        let is_main = bot_id == crate::agent_manager::MAIN_BOT_ID;
+        let bot_id = input.bot_id.to_owned();
+        let is_main = self.agent_manager.is_main(&bot_id);
         let bot = if is_main {
             self.agent_manager.get_main()
         } else {

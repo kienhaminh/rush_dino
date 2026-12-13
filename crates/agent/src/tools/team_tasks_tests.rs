@@ -15,12 +15,12 @@ async fn team_tasks_tool_creates_updates_and_dispatches_in_process() {
         pool.clone(),
         dir.path().join("agents"),
     ));
-    agent_manager
-        .save(&crate::agent_manager::default_main_template())
-        .unwrap();
+    agent_manager.hydrate().await.unwrap();
     let mut scout = crate::agent_manager::default_main_template();
-    scout.name = "scout".to_owned();
-    agent_manager.save(&scout).unwrap();
+    scout.id = "scout".to_owned();
+    agent_manager.save_bot(&scout).await.unwrap();
+    let scout_id = agent_manager.resolve("scout").unwrap();
+    let main_id = agent_manager.get_main().id;
 
     let store = Arc::new(AgentMessageStore::new(pool.clone()));
     let tool = TeamTasksTool::new(pool, store.clone(), agent_manager);
@@ -44,7 +44,7 @@ async fn team_tasks_tool_creates_updates_and_dispatches_in_process() {
         .await
         .unwrap();
     let created: Value = serde_json::from_str(&created_raw).unwrap();
-    assert_eq!(created["created_by"], "main");
+    assert_eq!(created["created_by"], main_id);
     let task_id = created["id"].as_str().unwrap().to_owned();
 
     let dispatched_raw = tool
@@ -59,7 +59,7 @@ async fn team_tasks_tool_creates_updates_and_dispatches_in_process() {
         .unwrap();
     let dispatched: Value = serde_json::from_str(&dispatched_raw).unwrap();
     assert_eq!(dispatched["task"]["status"], "in_progress");
-    let inbox = store.inbox("scout", true).await.unwrap();
+    let inbox = store.inbox(&scout_id, true).await.unwrap();
     assert_eq!(inbox.len(), 1);
     assert_eq!(inbox[0].mission_id.as_deref(), Some("mission-tasks"));
 }
@@ -111,7 +111,7 @@ async fn main_and_peers_can_discover_the_full_roster_and_load_assigned_skills() 
     main.skills = Some("writing".into());
     manager.save_bot(&main).await.unwrap();
     let mut peer = crate::agent_manager::default_main_template();
-    peer.name = "writer".into();
+    peer.id = "writer".into();
     peer.description = "Writes documentation".into();
     peer.claim_tags = Some("docs,copy".into());
     peer.skills = Some("writing".into());
@@ -123,10 +123,16 @@ async fn main_and_peers_can_discover_the_full_roster_and_load_assigned_skills() 
             .unwrap();
         let items = roster["items"].as_array().unwrap();
         assert_eq!(items.len(), 2);
-        let main = items.iter().find(|bot| bot["id"] == "main").unwrap();
+        let main = items
+            .iter()
+            .find(|bot| bot["id"] == manager.get_main().id)
+            .unwrap();
         assert_eq!(main["description"], "Coordinates work");
         assert_eq!(main["skills"], "writing");
-        let writer = items.iter().find(|bot| bot["id"] == "writer").unwrap();
+        let writer = items
+            .iter()
+            .find(|bot| bot["id"] == manager.resolve("writer").unwrap())
+            .unwrap();
         assert_eq!(writer["description"], "Writes documentation");
         assert_eq!(writer["claim_tags"], "docs,copy");
         assert_eq!(writer["skills"], "writing");
@@ -168,6 +174,10 @@ async fn a_task_created_in_a_channel_turn_records_that_channel_as_its_origin() {
         pool.clone(),
         dir.path().join("agents"),
     ));
+    agent_manager.hydrate().await.unwrap();
+    let mut sales = crate::agent_manager::default_main_template();
+    sales.id = "sales".to_owned();
+    agent_manager.save_bot(&sales).await.unwrap();
     let store = Arc::new(AgentMessageStore::new(pool.clone()));
     let tool = TeamTasksTool::new(pool.clone(), store, agent_manager);
     let channel_turn = |channel: &str| ToolExecutionContext {
@@ -227,7 +237,7 @@ async fn team_with_pm() -> (tempfile::TempDir, Arc<AgentMessageStore>, TeamTasks
     let (dir, manager, _registry, _skills, _tool) = setup_team_tasks_with_bots().await;
     for id in ["pm", "dev", "qa", "writer"] {
         let mut bot = crate::agent_manager::default_main_template();
-        bot.name = id.to_owned();
+        bot.id = id.to_owned();
         manager.save_bot(&bot).await.unwrap();
     }
     let pool = Arc::new(
@@ -287,7 +297,14 @@ async fn board_rights_follow_the_branch() {
     let claim = run(&tool, "dev", json!({"action": "claim", "id": qa_id}))
         .await
         .unwrap_err();
-    assert!(claim.to_string().contains("qa's board"), "{claim}");
+    let qa = tool.agent_manager.resolve("qa").unwrap();
+    let dev = tool.agent_manager.resolve("dev").unwrap();
+    let pm = tool.agent_manager.resolve("pm").unwrap();
+    let writer = tool.agent_manager.resolve("writer").unwrap();
+    assert!(
+        claim.to_string().contains(&format!("{qa}'s board")),
+        "{claim}"
+    );
     assert!(run(
         &tool,
         "dev",
@@ -304,7 +321,7 @@ async fn board_rights_follow_the_branch() {
     )
     .await
     .unwrap();
-    assert_eq!(own["assigned_agent"], "dev");
+    assert_eq!(own["assigned_agent"], dev);
 
     // dev lists only its own board.
     let listed = run(&tool, "dev", json!({"action": "list"})).await.unwrap();
@@ -336,9 +353,11 @@ async fn board_rights_follow_the_branch() {
     let board = run(&tool, "pm", json!({"action": "my_board"}))
         .await
         .unwrap();
-    assert_eq!(board["direct_reports"], json!(["dev", "qa"]));
-    assert!(board["boards"]["dev"].as_array().unwrap().len() >= 2);
-    assert!(board["boards"]["qa"].as_array().unwrap().len() == 1);
+    let mut expected_reports = vec![dev.clone(), qa.clone()];
+    expected_reports.sort();
+    assert_eq!(board["direct_reports"], json!(expected_reports));
+    assert!(board["boards"][dev.as_str()].as_array().unwrap().len() >= 2);
+    assert_eq!(board["boards"][qa.as_str()].as_array().unwrap().len(), 1);
     let got = run(&tool, "dev", json!({"action": "get", "id": dev_id}))
         .await
         .unwrap();
@@ -352,11 +371,11 @@ async fn board_rights_follow_the_branch() {
     )
     .await
     .unwrap();
-    assert_eq!(req["sent_to"], "pm");
-    let pm_inbox = store.inbox("pm", true).await.unwrap();
-    assert!(pm_inbox
-        .iter()
-        .any(|m| m.content.contains("Work request from writer for qa")));
+    assert_eq!(req["sent_to"], pm);
+    let pm_inbox = store.inbox(&pm, true).await.unwrap();
+    assert!(pm_inbox.iter().any(|m| m
+        .content
+        .contains(&format!("Work request from {writer} for {qa}"))));
 }
 
 #[tokio::test]
@@ -402,8 +421,9 @@ async fn bot_completes_its_task_and_sees_whats_next() {
 async fn concurrent_dispatch_retry_keeps_one_inbox_brief() {
     let (dir, bots, _registry, _skills, tool) = setup_team_tasks_with_bots().await;
     let mut builder = crate::agent_manager::default_main_template();
-    builder.name = "builder".to_owned();
+    builder.id = "builder".to_owned();
     bots.save_bot(&builder).await.unwrap();
+    let builder_id = bots.resolve("builder").unwrap();
     let ctx = ToolExecutionContext {
         actor_id: "main".into(),
         conversation_id: Some("chat-a".into()),
@@ -431,5 +451,5 @@ async fn concurrent_dispatch_retry_keeps_one_inbox_brief() {
         .await
         .unwrap();
     let messages = AgentMessageStore::new(Arc::new(pool));
-    assert_eq!(messages.inbox("builder", true).await.unwrap().len(), 1);
+    assert_eq!(messages.inbox(&builder_id, true).await.unwrap().len(), 1);
 }

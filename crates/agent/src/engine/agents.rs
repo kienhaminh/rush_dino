@@ -41,6 +41,32 @@ impl super::AgentEngine {
             .await
     }
 
+    /// Preview discovery in the bot's direct desktop conversation. This synthetic
+    /// context describes the inspector's tools and is never used for dispatch.
+    pub fn desktop_tool_descriptions(&self, actor: &str) -> HashMap<String, String> {
+        let primary = self.agent_manager.is_main(actor);
+        let home = crate::operator_chat::home_id(if primary { "main" } else { actor });
+        let ctx = crate::ToolExecutionContext {
+            actor_id: actor.to_owned(),
+            actor_is_main: primary,
+            turn: if primary {
+                crate::caller::Turn::Main
+            } else {
+                crate::caller::Turn::Agent
+            },
+            desktop_turn: true,
+            conversation_id: Some(home.clone()),
+            operator_chat_id: Some(home),
+            ..Default::default()
+        };
+        self.session_ctx()
+            .workspace()
+            .offered_definitions(&ctx)
+            .into_iter()
+            .map(|tool| (tool.name, tool.description))
+            .collect()
+    }
+
     pub fn list_agent_templates(&self) -> Vec<AgentTemplate> {
         crate::team_ops::list_teammates(&self.agent_manager)
     }
@@ -62,7 +88,6 @@ impl super::AgentEngine {
         input: crate::team_ops::PersistTeammateInput,
     ) -> Result<AgentTemplate> {
         let slug = crate::team_ops::normalize_agent_name(&input.name);
-        let is_main = slug == crate::agent_manager::MAIN_BOT_ID;
         let existing = if slug.is_empty() {
             None
         } else {
@@ -73,9 +98,9 @@ impl super::AgentEngine {
             .as_deref()
             .or_else(|| existing.as_ref().and_then(|agent| agent.skills.as_deref()));
         crate::team_ops::validate_capabilities(&self.skill_manager, skills)?;
-        let greet = existing.is_none() && !is_main && input.greet != Some(false);
+        let greet = existing.is_none() && input.greet != Some(false);
         let saved = crate::team_ops::persist_teammate_async(&self.agent_manager, input).await?;
-        if is_main {
+        if saved.is_main {
             if let Err(error) = crate::fresh_bootstrap::mark_completed(&self.pool).await {
                 tracing::warn!(%error, "could not retire fresh-install bootstrap after main edit");
             }
@@ -138,7 +163,9 @@ impl super::AgentEngine {
                 "invalid requestId".into(),
             ));
         }
-        let agent_id = crate::team_ops::normalize_agent_name(&input.agent_id);
+        let agent_id = self
+            .agent_manager
+            .resolve(&crate::team_ops::normalize_agent_name(&input.agent_id))?;
         let message = input.message.trim();
         if let Some(record) = self
             .message_store

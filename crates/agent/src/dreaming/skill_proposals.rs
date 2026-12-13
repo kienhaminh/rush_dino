@@ -159,7 +159,7 @@ async fn evidence(
                AND (SELECT count(DISTINCT t.task_id) FROM dream_tasks t JOIN json_each(t.trace_ids) j
                     JOIN dream_exposures x ON x.trace_id=j.value AND x.agent_id=t.agent_id AND x.kind='skill' AND x.subject=p.skill
                     JOIN json_each(t.observation_ids) o JOIN shareable_observations s ON s.id=o.value
-                    WHERE t.agent_id='main' AND s.sequence>p.through_sequence AND (t.feedback='correction' OR t.status='failed'))>=2))",
+                    WHERE t.agent_id=COALESCE((SELECT id FROM bots WHERE is_main=1), 'main') AND s.sequence>p.through_sequence AND (t.feedback='correction' OR t.status='failed'))>=2))",
     )
     .bind(skill)
     .fetch_one(pool)
@@ -309,9 +309,10 @@ impl Proposer<'_> {
             return Ok(Vec::new());
         }
         let mut shared = Vec::new();
+        let main_id = rushdino_common::bot_identity::main_id(self.pool).await?;
         for mut observation in observations {
             let owner = super::routing::observation_owner(self.pool, &observation).await?;
-            if owner.as_deref() == Some(crate::agent_manager::MAIN_BOT_ID) {
+            if owner.as_deref() == Some(main_id.as_str()) {
                 shared.push(observation);
                 continue;
             }

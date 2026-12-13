@@ -243,7 +243,13 @@ fn scenes() -> Vec<Scene> {
         scene("home_form_long_choice", setup_home_form_long_choice, false),
         scene("home_bot", setup_home_bot, false),
         click_scene("home_bot_personality", setup_home_bot, |w, _| {
-            (w - 40.0, 305.0)
+            (w - 40.0, 342.0)
+        }),
+        click_scene("home_bot_edit_name", setup_home_bot, |w, _| {
+            (w - 170.0, 232.0)
+        }),
+        click_scene("home_bot_edit_label", setup_home_bot, |w, _| {
+            (w - 170.0, 264.0)
         }),
         scene("home_starting", setup_home_starting, false),
         scene("home_server_error", setup_home_server_error, false),
@@ -1081,7 +1087,7 @@ fn scenes() -> Vec<Scene> {
         scene("settings_usage_dreaming", setup_usage_dreaming, true),
         scene("settings_usage_tasks", setup_usage_tasks, true),
         click_scene("settings_usage_tasks_trace", setup_usage_tasks, |_, _| {
-            (1064.0, 284.0)
+            (1024.0, 315.0)
         }),
         scene("settings_usage_sparse", setup_metrics_sparse, false),
         scene("settings_usage_empty", setup_metrics_empty, false),
@@ -4469,14 +4475,15 @@ fn setup_usage_tasks(state: &mut AppState) {
             "tasks": [
                 {"title": "Review the weekly sales report", "startedAt": "2026-11-30T06:20:00Z",
                  "durationMs": 84000, "status": "completed", "totalTokens": 39450, "costUsd": 0.19,
-                 "traces": [{"title": "Review the weekly sales report", "traceId": "request-a"},
+                 "traces": [{"title": "Review the weekly sales report", "traceId": "request-a",
+                             "channel": {"platform": "telegram", "title": "Sales team", "outcome": "replied"}},
                             {"title": "Include a regional breakdown", "traceId": "request-b"}]},
-                {"title": "Update the release notes", "startedAt": "2026-11-30T04:02:00Z",
+                {"title": "Can we ship the release today?", "channel": {"platform": "telegram", "title": "Release team", "outcome": "reacted"}, "startedAt": "2026-11-30T04:02:00Z",
                  "durationMs": 9100, "status": "failed", "totalTokens": 5400, "costUsd": null,
-                 "traces": [{"title": "Update the release notes", "traceId": "request-c"}]},
-                {"title": "Check inventory", "startedAt": "2026-11-29T00:10:00Z",
+                 "traces": [{"title": "Can we ship the release today?", "traceId": "request-c", "channel": {"platform": "telegram", "title": "Release team", "outcome": "reacted"}}]},
+                {"title": "[Started by agent channel:legacy-id, not the user] instructions", "startedAt": "2026-11-29T00:10:00Z",
                  "durationMs": 24600, "status": "completed", "totalTokens": 27800, "costUsd": 0.12,
-                 "traces": [{"title": "Check inventory", "traceId": "request-d"}]}
+                 "traces": [{"title": "[Started by agent channel:legacy-id, not the user] instructions", "traceId": "request-d"}]}
             ]
         }),
     );
@@ -5357,6 +5364,8 @@ fn fixture_agent(
 ) -> AgentSummary {
     AgentSummary {
         id: id.to_owned(),
+        slug: String::new(),
+        is_main: false,
         name: name.to_owned(),
         emoji: String::new(),
         workspace: format!("/tmp/agents/{id}"),

@@ -372,7 +372,7 @@ async fn a_tool_call_left_running_by_a_stopped_server_does_not_hide_later_failur
     sqlx::query(
         "INSERT INTO tool_invocations (id,tool_call_id,conversation_id,agent_id,provider,model,\
          selection_source,tool_name,status,task_excerpt,arguments_excerpt,judge_status,\
-         created_at) VALUES ('stale','stale','desktop','main','recorded','recorded','default',\
+         created_at) VALUES ('stale','stale','desktop',(SELECT id FROM bots WHERE is_main=1),'recorded','recorded','default',\
          'bash','running','','','not_ready',?1)",
     )
     .bind((chrono::Utc::now() - chrono::Duration::minutes(5)).to_rfc3339())

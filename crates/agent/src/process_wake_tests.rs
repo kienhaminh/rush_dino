@@ -3,6 +3,7 @@ use std::{sync::Arc, time::Duration};
 use rushdino_common::db::open_and_migrate;
 
 use super::*;
+use crate::agent_manager::MAIN_BOT_SLUG;
 use crate::{
     background_processes::{Launch, WaitQuery},
     caller::Caller,
@@ -10,7 +11,8 @@ use crate::{
 
 fn main_caller() -> Caller {
     Caller {
-        actor: MAIN_BOT_ID.to_owned(),
+        actor: MAIN_BOT_SLUG.to_owned(),
+        actor_is_main: true,
         conversation: Some("desktop-chat".to_owned()),
         ..Caller::default()
     }
@@ -56,7 +58,10 @@ async fn dino_is_woken_with_the_result_when_its_process_ends_unseen() {
     assert_eq!(messages.len(), 1);
     let wake = &messages[0];
     assert_eq!(wake.from_agent, PROCESS_SENDER);
-    assert_eq!(wake.to_agent, MAIN_BOT_ID);
+    assert_eq!(
+        wake.to_agent,
+        rushdino_common::bot_identity::main_id(&pool).await.unwrap()
+    );
     assert_eq!(
         wake.root_chat_conversation_id.as_deref(),
         Some("desktop-chat")

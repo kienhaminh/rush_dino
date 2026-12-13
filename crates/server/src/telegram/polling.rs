@@ -14,7 +14,6 @@ use tokio::sync::Mutex;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
-use rushdino_agent::agent_manager::MAIN_BOT_ID;
 use rushdino_common::{
     models::{LOCAL_CONVERSATION_OWNER_ID, TELEGRAM_DM_SOURCE},
     AppError, Result,
@@ -520,7 +519,7 @@ impl TelegramManager {
                     let Some(rt) = runtime_weak.upgrade() else {
                         return;
                     };
-                    let reply_text = if bot_id == MAIN_BOT_ID {
+                    let reply_text = if engine.agent_manager().is_main(&bot_id) {
                         let turn = async {
                             match run_main_turn(&engine, &conversation_id, &text).await {
                                 Ok(content) => content,

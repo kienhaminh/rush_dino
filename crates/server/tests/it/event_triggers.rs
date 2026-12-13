@@ -22,7 +22,7 @@ async fn event_trigger_wakes_sleeping_bot_with_untrusted_framing_and_suppresses_
     assert_eq!(unauth.status(), StatusCode::UNAUTHORIZED);
 
     // Create a sleeping peer bot.
-    let (status, _) = h
+    let (status, bot) = h
         .api
         .call(
             Method::POST,
@@ -123,7 +123,9 @@ async fn event_trigger_wakes_sleeping_bot_with_untrusted_framing_and_suppresses_
     assert!(prompt_text.contains("workflow_run.completed"));
 
     // Verify isolated lane conversation was created.
-    let expected_conv = format!("inbox-triage@trigger-{trigger_id}");
+    let triage = bot["id"].as_str().unwrap();
+    assert_eq!(created["targetBotId"], triage);
+    let expected_conv = format!("inbox-{triage}@trigger-{trigger_id}");
     let conv_exists: bool =
         sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM conversations WHERE id = ?1)")
             .bind(&expected_conv)

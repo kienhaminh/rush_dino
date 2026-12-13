@@ -74,7 +74,7 @@ impl Refused {
                 },
             )
             .await;
-            if bot != "main" {
+            if !ctx.is_main() {
                 if let Err(error) = AutoPause::pause_now(
                     pool,
                     ItemKind::Agent,

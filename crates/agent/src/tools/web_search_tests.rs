@@ -38,11 +38,13 @@ async fn search_attributes_only_dispatched_requests_to_the_bot() {
             .await
             .unwrap(),
     );
-    sqlx::query("INSERT INTO bots (id) VALUES ('scout')")
-        .execute(pool.as_ref())
-        .await
-        .unwrap();
-    let account: String = sqlx::query_scalar("SELECT account_id FROM bots WHERE id='scout'")
+    sqlx::query(
+        "INSERT INTO bots (id,slug) VALUES ('11111111-1111-4111-8111-111111111111','scout')",
+    )
+    .execute(pool.as_ref())
+    .await
+    .unwrap();
+    let account: String = sqlx::query_scalar("SELECT id FROM bots WHERE slug='scout'")
         .fetch_one(pool.as_ref())
         .await
         .unwrap();
@@ -55,7 +57,7 @@ async fn search_attributes_only_dispatched_requests_to_the_bot() {
         "oauth",
         None,
     );
-    trace.bind_bot_account("scout", &account);
+    trace.bind_bot_account(&account, &account);
     let app = Router::new().route("/", get(|| async { r#"{"results":[]}"# }));
     let (base, server) = spawn_server(app).await;
     let unconfigured = WebSearchTool::new(base.clone(), None);

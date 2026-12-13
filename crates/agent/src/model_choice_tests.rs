@@ -33,14 +33,14 @@ fn delegation_tiers_and_pinned_agents_resolve_on_the_provider() {
         assert_eq!(choice.source, "delegation");
     }
     let template: AgentTemplate = serde_json::from_value(serde_json::json!({
-        "name": "specialist", "description": "", "system_prompt": "",
+        "id": "8205d57a-082e-4a3c-9f63-30d848cf8e16", "slug": "specialist", "description": "", "system_prompt": "",
         "model": "gpt-6.2-astra", "model_tier": "deep"
     }))
     .unwrap();
     assert_eq!(resolve_agent_model(&template, &provider()).source, "pinned");
 
     let default_bot: AgentTemplate = serde_json::from_value(serde_json::json!({
-        "name": "researcher", "description": "", "system_prompt": "",
+        "id": "33297068-9638-404d-98eb-e730f8d09268", "slug": "researcher", "description": "", "system_prompt": "",
         "model": "gpt-6.2-sol"
     }))
     .unwrap();
@@ -63,7 +63,7 @@ fn delegation_tiers_and_pinned_agents_resolve_on_the_provider() {
 #[test]
 fn an_unassigned_bot_follows_the_active_provider_model() {
     let bot: AgentTemplate = serde_json::from_value(serde_json::json!({
-        "name": "researcher", "description": "", "system_prompt": ""
+        "id": "33297068-9638-404d-98eb-e730f8d09268", "slug": "researcher", "description": "", "system_prompt": ""
     }))
     .unwrap();
     assert_eq!(resolve_agent_model(&bot, &provider()).model, "gpt-6.2-sol");

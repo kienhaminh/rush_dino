@@ -505,19 +505,21 @@ async fn file_chat_reads_only_the_source_attached_to_its_own_conversation() {
 async fn direct_peer_assignment_reads_and_links_its_attached_source() {
     let home = tempfile::tempdir().unwrap();
     let h = ToolHarness::start(home.path(), |_| {}).await;
-    let bot = "source-scout";
+    let bot_slug = "source-scout";
     let (status, created) = h
         .api
         .call(
             Method::POST,
             "/api/agents",
             Some(json!({
-                "name":bot, "description":"source reader", "systemPrompt":"Read the reference.",
+                "name":bot_slug, "description":"source reader", "systemPrompt":"Read the reference.",
                 "inboxEnabled":true, "greet":false, "create":true
             })),
         )
         .await;
     assert_eq!(status, StatusCode::OK, "{created}");
+    let bot = created["id"].as_str().unwrap();
+    assert_eq!(uuid::Uuid::parse_str(bot).unwrap().get_version_num(), 4);
     let bytes = b"Direct peer fact: 53 amber stones.";
     let source = start(
         &h.api,

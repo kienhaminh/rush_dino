@@ -352,6 +352,7 @@ pub(crate) fn build_transcript_plan_with_older(
     let is_live = active_bot.is_main && active_run.is_some_and(ConversationRun::is_active);
     let has_pending_requests = !pending_requests.is_empty();
     let today = Local::now().date_naive();
+    let main_id = agents.iter().find(|a| a.is_main()).map(|a| a.id.as_str());
 
     if active_bot.is_main {
         let turns = group_messages_into_turns(combined_messages);
@@ -365,7 +366,7 @@ pub(crate) fn build_transcript_plan_with_older(
         let first_day_label = visible_turns
             .first()
             .and_then(|t| format_day_label_with_today(t.created_at(), today));
-        let agent_notes = group_agent_notes_by_turn_index(visible_turns, team_activity);
+        let agent_notes = group_agent_notes_by_turn_index(visible_turns, team_activity, main_id);
         let room_slots = room_slots(visible_turns, rooms, hidden_turns > 0 || has_older_server);
 
         if hidden_turns > 0 || has_older_server {
@@ -504,8 +505,8 @@ pub(crate) fn build_transcript_plan_with_older(
             }
             let from_this_bot = item.from_agent == active_bot.id;
             let to_this_bot = item.to_agent == active_bot.id;
-            let is_operator_side = to_this_bot && is_human_or_main(&item.from_agent);
-            let is_direct_reply = from_this_bot && is_human_or_main(&item.to_agent);
+            let is_operator_side = to_this_bot && is_human_or_main(&item.from_agent, main_id);
+            let is_direct_reply = from_this_bot && is_human_or_main(&item.to_agent, main_id);
             if !is_operator_side && !is_direct_reply {
                 let target_id = if from_this_bot {
                     item.to_agent.clone()
@@ -830,7 +831,7 @@ fn render_transcript_row(
             trace_id,
             ..
         } => {
-            let agent = agents.iter().find(|a| a.id == "main");
+            let agent = agents.iter().find(|a| a.is_main());
             let bubble = render_live_stream_bubble(
                 run,
                 live_text.as_ref(),
@@ -967,17 +968,13 @@ pub fn render_transcript_area(
         let active_agent = app_state
             .agents
             .iter()
-            .find(|a| a.id == active_bot.id)
+            .find(|a| a.matches_id(&active_bot.id))
             .cloned();
         let active_run = app_state
             .conversation_state
             .as_ref()
             .and_then(|s| s.active_run.clone());
-        let pending_requests = app_state
-            .conversation_state
-            .as_ref()
-            .map(|s| s.pending_input_requests.clone())
-            .unwrap_or_default();
+        let pending_requests = app_state.selected_input_requests().to_vec();
         let is_live =
             active_bot.is_main && active_run.as_ref().is_some_and(ConversationRun::is_active);
         let has_live_draft = active_bot.is_main

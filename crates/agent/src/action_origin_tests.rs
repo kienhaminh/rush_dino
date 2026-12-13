@@ -10,16 +10,16 @@ async fn operator_authority_requires_the_current_direct_receipt() {
             .unwrap(),
     );
     for sql in [
-        "INSERT INTO bots(id) VALUES ('alice'),('pairing')",
-        "INSERT INTO bot_telegram_connections(agent_id,enabled,allowed_chat_id) VALUES ('alice',1,NULL),('pairing',1,42)",
+        "INSERT INTO bots(id,slug) VALUES ('11111111-1111-4111-8111-111111111111','alice'),('22222222-2222-4222-8222-222222222222','pairing')",
+        "INSERT INTO bot_telegram_connections(agent_id,enabled,allowed_chat_id) VALUES ('11111111-1111-4111-8111-111111111111',1,NULL),('22222222-2222-4222-8222-222222222222',1,42)",
         "INSERT INTO channels(id,platform,external_chat_id,kind,state,conversation_id) VALUES ('group','telegram','-1','group','active','channel-group')",
-        "INSERT INTO channel_seats(channel_id,bot_id,role) VALUES ('group','alice','member')",
-        "INSERT INTO channel_messages(id,channel_id,direction,sender_user_id,text,state,bot_id,agent_message_id) VALUES ('in','group','in','42','hello','routed','alice','receipt')",
-        "INSERT INTO agent_messages(id,from_agent,to_agent,content,state,created_at) VALUES ('receipt','channel:group','alice','hello','processing','now')",
-        "INSERT INTO channel_message_turns(inbound_id,bot_id,agent_message_id) VALUES ('in','alice','receipt')",
+        "INSERT INTO channel_seats(channel_id,bot_id,role) VALUES ('group','11111111-1111-4111-8111-111111111111','member')",
+        "INSERT INTO channel_messages(id,channel_id,direction,sender_user_id,text,state,bot_id,agent_message_id) VALUES ('in','group','in','42','hello','routed','11111111-1111-4111-8111-111111111111','receipt')",
+        "INSERT INTO agent_messages(id,from_agent,to_agent,content,state,created_at) VALUES ('receipt','channel:group','11111111-1111-4111-8111-111111111111','hello','processing','now')",
+        "INSERT INTO channel_message_turns(inbound_id,bot_id,agent_message_id) VALUES ('in','11111111-1111-4111-8111-111111111111','receipt')",
     ] { sqlx::query(sql).execute(pool.as_ref()).await.unwrap(); }
     let ctx = ToolExecutionContext {
-        actor_id: "alice".into(),
+        actor_id: "11111111-1111-4111-8111-111111111111".into(),
         conversation_id: Some("channel-group".into()),
         channel_receipt_id: Some("receipt".into()),
         run_pool: Some(pool.clone()),
@@ -38,8 +38,8 @@ async fn operator_authority_requires_the_current_direct_receipt() {
         ("UPDATE channel_messages SET direction='out'", "UPDATE channel_messages SET direction='in'"),
         ("UPDATE channel_seats SET role='observer'", "UPDATE channel_seats SET role='member'"),
         ("UPDATE agent_messages SET state='processed'", "UPDATE agent_messages SET state='processing'"),
-        ("UPDATE bot_telegram_connections SET enabled=0 WHERE agent_id='pairing'", "UPDATE bot_telegram_connections SET enabled=1 WHERE agent_id='pairing'"),
-        ("UPDATE bot_telegram_connections SET allowed_chat_id=43 WHERE agent_id='pairing'", "UPDATE bot_telegram_connections SET allowed_chat_id=42 WHERE agent_id='pairing'"),
+        ("UPDATE bot_telegram_connections SET enabled=0 WHERE agent_id='22222222-2222-4222-8222-222222222222'", "UPDATE bot_telegram_connections SET enabled=1 WHERE agent_id='22222222-2222-4222-8222-222222222222'"),
+        ("UPDATE bot_telegram_connections SET allowed_chat_id=43 WHERE agent_id='22222222-2222-4222-8222-222222222222'", "UPDATE bot_telegram_connections SET allowed_chat_id=42 WHERE agent_id='22222222-2222-4222-8222-222222222222'"),
         ("INSERT INTO channel_participants(platform,platform_user_id,role) VALUES ('telegram','42','blocked')", "DELETE FROM channel_participants"),
     ] {
         sqlx::query(change).execute(pool.as_ref()).await.unwrap();

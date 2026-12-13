@@ -136,7 +136,11 @@ impl TypedTool for TeamRoomTool {
 
 impl TeamRoomTool {
     async fn run(&self, ctx: &ToolContext, args: TeamRoomArgs) -> Result<Value> {
-        let actor = normalize_agent_name(ctx.actor_or_main());
+        let actor = if ctx.is_main() {
+            rushdino_common::bot_identity::main_id(self.rooms.pool()).await?
+        } else {
+            normalize_agent_name(ctx.actor_or_main())
+        };
         let room_id = || require_non_empty(args.room_id.clone(), "room_id");
         match args.action {
             TeamRoomAction::Open => {

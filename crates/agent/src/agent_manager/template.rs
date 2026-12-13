@@ -83,7 +83,7 @@ pub fn shown_avatar_color(id: &str, avatar: Option<&BotAvatarSpec>) -> &'static 
     }) {
         return color;
     }
-    if id == MAIN_BOT_ID {
+    if id == MAIN_BOT_SLUG {
         return "blue";
     }
     BOT_AVATAR_COLORS[((avatar_seed(id) >> 8) as usize) % 12]
@@ -114,7 +114,7 @@ pub fn default_avatar_for_roster(
     let mut shapes = [0usize; 16];
     let mut colors = [0usize; 16];
     for &(other_id, avatar) in roster {
-        let fallback = if other_id == MAIN_BOT_ID {
+        let fallback = if other_id == MAIN_BOT_SLUG {
             BotAvatarSpec {
                 shape: "circle".into(),
                 expression: "happy".into(),
@@ -183,15 +183,15 @@ pub fn spread_peer_avatar_colors(
     bots: &[(String, Option<BotAvatarSpec>)],
 ) -> Vec<(String, BotAvatarSpec)> {
     let peers: Vec<&(String, Option<BotAvatarSpec>)> =
-        bots.iter().filter(|(id, _)| id != MAIN_BOT_ID).collect();
+        bots.iter().filter(|(id, _)| id != MAIN_BOT_SLUG).collect();
     if peers.iter().all(|(_, avatar)| avatar.is_some()) {
         return Vec::new();
     }
     let main_avatar = bots
         .iter()
-        .find(|(id, _)| id == MAIN_BOT_ID)
+        .find(|(id, _)| id == MAIN_BOT_SLUG)
         .and_then(|(_, a)| a.as_ref());
-    let mut taken = vec![shown_avatar_color(MAIN_BOT_ID, main_avatar)];
+    let mut taken = vec![shown_avatar_color(MAIN_BOT_SLUG, main_avatar)];
     let mut changed = Vec::new();
     // Stored avatars claim their colors first, so a color someone picked wins over a hashed one.
     let (stored, bare): (Vec<_>, Vec<_>) = peers.into_iter().partition(|(_, a)| a.is_some());
@@ -256,13 +256,15 @@ pub fn validate_avatar(spec: &BotAvatarSpec) -> Result<BotAvatarSpec> {
     })
 }
 
-/// Database ID of the seeded primary bot (`Dino`).
-pub const MAIN_BOT_ID: &str = "main";
+/// Reserved address for the primary bot. Resolve it before recording activity.
+pub const MAIN_BOT_SLUG: &str = "main";
 
 /// Default template for the primary bot when `bots` has not been seeded (e.g. isolated unit tests).
 pub fn default_main_template() -> AgentTemplate {
     AgentTemplate {
-        name: MAIN_BOT_ID.to_owned(),
+        id: MAIN_BOT_SLUG.to_owned(),
+        slug: "main".to_owned(),
+        is_main: true,
         display_name: Some("Dino".to_owned()),
         description: "Primary workspace bot".to_owned(),
         system_prompt: crate::system_prompt::MAIN_PERSONALITY.to_owned(),
@@ -292,7 +294,12 @@ fn default_inbox_enabled() -> bool {
 /// Represents a named bot definition stored in SQLite (`bots` table).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct AgentTemplate {
-    pub name: String,
+    /// Immutable bot UUID used for storage and routing.
+    pub id: String,
+    #[serde(default)]
+    pub slug: String,
+    #[serde(default)]
+    pub is_main: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub display_name: Option<String>,
     pub description: String,
@@ -333,6 +340,18 @@ pub struct AgentTemplate {
     /// Permanent personality trait(s).
     #[serde(default)]
     pub temperament: Option<String>,
+}
+
+impl AgentTemplate {
+    /// Name for people and conversation titles. Routing always uses `id`.
+    pub fn label(&self) -> String {
+        self.display_name
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_owned)
+            .unwrap_or_else(|| crate::humanize_agent_name(&self.slug))
+    }
 }
 
 #[cfg(test)]

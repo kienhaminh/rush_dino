@@ -246,7 +246,7 @@ pub struct BotOption {
 }
 
 pub fn build_bot_options(agents: &[AgentSummary]) -> Vec<BotOption> {
-    let main_agent = agents.iter().find(|a| a.id == "main");
+    let main_agent = agents.iter().find(|a| a.is_main());
     let mut options = vec![BotOption {
         id: "main".to_owned(),
         name: main_agent
@@ -262,7 +262,7 @@ pub fn build_bot_options(agents: &[AgentSummary]) -> Vec<BotOption> {
         is_main: true,
     }];
 
-    let mut peers: Vec<&AgentSummary> = agents.iter().filter(|a| a.id != "main").collect();
+    let mut peers: Vec<&AgentSummary> = agents.iter().filter(|a| !a.is_main()).collect();
     peers.sort_by(|a, b| {
         a.name
             .to_ascii_lowercase()
@@ -452,8 +452,8 @@ pub struct AgentNoteGroup {
     pub target_agent_ids: Vec<String>,
 }
 
-pub fn is_human_or_main(actor: &str) -> bool {
-    matches!(actor, "operator" | "user" | "main")
+pub fn is_human_or_main(actor: &str, main_id: Option<&str>) -> bool {
+    matches!(actor, "operator" | "user" | "main") || main_id == Some(actor)
 }
 
 /// A wake the system queued for a bot (`system:greeting`, `system:process`), not a message
@@ -478,11 +478,11 @@ pub fn shows_in_peer_chat(item: &TeamMessage) -> bool {
     !is_system_wake(item) && !involves_outside_chat(item)
 }
 
-pub fn is_agent_to_agent_dispatch(item: &TeamMessage) -> bool {
+pub fn is_agent_to_agent_dispatch(item: &TeamMessage, main_id: Option<&str>) -> bool {
     !is_system_wake(item)
         && !involves_outside_chat(item)
         && !matches!(item.from_agent.as_str(), "operator" | "user" | "loop")
-        && !matches!(item.to_agent.as_str(), "operator" | "user" | "main")
+        && !is_human_or_main(&item.to_agent, main_id)
 }
 
 fn parse_timestamp_ms(timestamp: Option<&str>) -> Option<i64> {
@@ -500,6 +500,7 @@ fn parse_timestamp_ms(timestamp: Option<&str>) -> Option<i64> {
 pub fn group_agent_notes_by_turn_index(
     turns: &[TranscriptTurn],
     team_messages: &[TeamMessage],
+    main_id: Option<&str>,
 ) -> HashMap<usize, Vec<AgentNoteGroup>> {
     let mut result = HashMap::new();
     if turns.is_empty() || team_messages.is_empty() {
@@ -527,7 +528,7 @@ pub fn group_agent_notes_by_turn_index(
 
     let mut dispatches: Vec<(&TeamMessage, i64)> = team_messages
         .iter()
-        .filter(|item| is_agent_to_agent_dispatch(item))
+        .filter(|item| is_agent_to_agent_dispatch(item, main_id))
         .filter_map(|item| {
             let ms = parse_timestamp_ms(Some(item.created_at.as_str()))?;
             (ms >= earliest_ms).then_some((item, ms))

@@ -163,6 +163,7 @@ background work must not slow it.
 - **Spaces own the team's deliverables.** Each Space has a stable ID and either a server-managed storage directory or an existing folder the operator links. Coding and research produce files in the chosen Space, with file kinds and viewers provided by the server and desktop. See [Spaces](features/spaces.md).
 - **The operator talks to Main by default.** Main starts a conversation, routes work and brings teammate results together.
 - **Single-operator runtime, local or self-hosted.** Each install belongs to one operator and keeps its runtime, SQLite store and workspaces on that host (local machine, Linux VPS, or persistent-volume container such as Railway). Remote access goes through the server's remote port, which admits only the operator's registered desktops (one-time connect code, a key per desktop, the certificate pinned by the code), or over the operator's private Tailscale tailnet; never a shared multi-tenant hosted loop.
+- **Bot identity.** SQLite stores one immutable UUID per bot in `bots.id`. The upgrade reuses each former `account_id`, preserves its short address as `slug` and rekeys structured references in one transaction. UUIDs are unique across bot lifetimes. On startup the server completes pending workspace and credential moves before starting workers. See [Team](features/team.md#definitions-rules-and-sessions).
 - **Development data is disposable.** Until a release, tables that no feature uses may be dropped without a compatibility migration.
 
 Why: the operator wants one product that is as quick to talk to as a thin chat client. A module that does not serve that chat makes it slower and harder to reason about. A small core is built and made fast first.
@@ -178,6 +179,8 @@ Why: the operator wants one product that is as quick to talk to as a thin chat c
 #### Evidence
 
 The ideas below come from static inspection of the Reason and Grok Bot desktop builds in November 2026. Both run their agent loop remotely, so their loop, prompt, compaction and model routing were visible only as API descriptions, wire schemas, error names and flag names, never as running code. Items marked *described* rest on that weaker evidence and are tried behind a benchmark or eval before they are kept. Items marked *observed* were read in shipped local code.
+
+A December 2026 review of Grok Bot desktop 1.11.1 examined 15 selected renderer modules. The client separates role instructions, learned rules, skills, automation settings and access controls. The [bot guide](https://docs.grok.com/grok-bot/bots) describes assigning durable responsibilities through chat. The [security overview](https://docs.grok.com/grok-bot/security) describes separate controls for local execution and risky actions. This evidence does not reveal the remote prompt or authorization implementation. RushDino uses [role instructions and reporting lines](features/team.md#definitions-rules-and-sessions) for lasting duties. In a direct desktop conversation the operator can ask any bot to create, edit or delete other peers. Main retains control of reporting lines, model and inbox settings, pause recovery and channel roles. Telegram excludes both management tools, including in paired DMs. The runtime checks the caller and current scope at execution.
 
 #### Adopted
 

@@ -1,5 +1,7 @@
 use super::*;
 
+const MAIN: &str = "9cb11a04-b70b-4738-b06e-81e6ed6a4c1f";
+
 #[tokio::test]
 async fn a_caller_round_trips_from_the_turn_to_a_tool_context() {
     let context = ToolExecutionContext {
@@ -47,10 +49,11 @@ fn authors_are_the_operator_or_the_agent() {
     assert_eq!(author(Some(&agent(0))), "agent:bronto");
 }
 
-/// Actor `main` in a turn of `turn`.
+/// A primary bot admitted in a turn of `turn`.
 fn main_as(turn: Turn, depth: u8, conversation: &str) -> Caller {
     Caller {
         actor: MAIN.into(),
+        actor_is_main: true,
         depth,
         conversation: Some(conversation.into()),
         turn,
@@ -146,6 +149,7 @@ fn only_main_starts_turns() {
 fn an_agent_started_turn_is_marked_as_the_agent_s_and_the_operator_s_is_not() {
     let main = Caller {
         actor: MAIN.into(),
+        actor_is_main: true,
         ..Default::default()
     };
     let input = turn_input(Some(&main), "Summarize the notes");

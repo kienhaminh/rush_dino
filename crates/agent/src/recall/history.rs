@@ -38,7 +38,7 @@ impl HistoryRecall {
             }
         }
         Ok(own
-            .filter(|_| context.actor_id == "main")
+            .filter(|_| context.is_main())
             .unwrap_or_else(|| DESKTOP_CONVERSATION_ID.to_owned()))
     }
 

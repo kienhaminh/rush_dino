@@ -4,6 +4,10 @@ use sqlx::{Row, SqlitePool};
 
 use super::rollup;
 
+// Inline this projection so the caller can restrict it by time or trace ID.
+// The persisted spans and daily summaries keep their original attribution.
+pub const USAGE_SPANS: &str = include_str!("usage_spans.sql");
+
 pub struct UsageBucket {
     pub bucket: String,
     pub provider: String,
@@ -27,17 +31,18 @@ pub struct BotUsage {
 }
 
 /// Use the same partial-day boundary as the timeline. For each rolled bot/day, use the
-/// detailed calls only if they reconcile with that aggregate. A few pinned spans must
+/// detailed calls only if they reconcile with that aggregate. Reconcile by
+/// recorded ID before grouping the retained calls by their recovered owners. A few pinned spans must
 /// never stand in for an entire day. Rollups alone lack trace IDs and pricing coverage.
 pub async fn bots(pool: &SqlitePool, since: &str) -> Result<Vec<BotUsage>> {
     let mark = rollup::watermark(pool).await?;
     let boundary = rollup::partial_day(pool, &mark, &Some(since.to_owned())).await?;
-    let rows = sqlx::query(
+    let rows = sqlx::query(&format!(
         "WITH detail AS ( \
-           SELECT substr(started_at, 1, 10) AS day, COALESCE(agent_id, '') AS agent_id, trace_id, \
+           SELECT substr(started_at, 1, 10) AS day, COALESCE(agent_id, '') AS agent_id, usage_agent_id, trace_id, \
              COALESCE(provider, '') AS provider, COALESCE(model, '') AS model, \
              COALESCE(prompt_tokens, 0) + COALESCE(completion_tokens, 0) AS tokens, cost_micro_usd AS cost \
-           FROM trace_spans WHERE kind = 'llm_call' AND started_at >= ?1 \
+           FROM ({USAGE_SPANS}) WHERE kind = 'llm_call' AND started_at >= ?1 \
          ), daily AS ( \
            SELECT day, agent_id, SUM(call_count) AS calls, SUM(prompt_tokens + completion_tokens) AS tokens, \
              SUM(cost_micro_usd) AS cost FROM trace_purpose_rollups \
@@ -49,7 +54,7 @@ pub async fn bots(pool: &SqlitePool, since: &str) -> Result<Vec<BotUsage>> {
            HAVING COUNT(*) = daily.calls AND SUM(detail.tokens) = daily.tokens \
              AND SUM(COALESCE(detail.cost, 0)) = daily.cost \
          ), calls AS ( \
-           SELECT agent_id, trace_id, tokens, cost, 0 AS rolled, provider, model FROM detail \
+           SELECT usage_agent_id AS agent_id, trace_id, tokens, cost, 0 AS rolled, provider, model FROM detail \
            WHERE ?2 IS NULL OR day > ?2 OR day = ?3 OR (day, agent_id) IN (SELECT * FROM retained) \
            UNION ALL \
            SELECT agent_id, NULL, tokens, cost, 1, NULL, NULL FROM daily \
@@ -59,7 +64,7 @@ pub async fn bots(pool: &SqlitePool, since: &str) -> Result<Vec<BotUsage>> {
              json_group_array(DISTINCT json_array(provider, model)) \
                FILTER (WHERE rolled = 0 AND cost = 0 AND tokens > 0) AS zero_prices \
            FROM calls GROUP BY agent_id ORDER BY tokens DESC, agent_id",
-    )
+    ))
     .bind(since)
     .bind(mark)
     .bind(boundary)

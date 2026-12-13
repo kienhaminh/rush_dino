@@ -40,10 +40,13 @@ async fn a_pair_trading_messages_alone_is_held_after_the_streak() {
     let pool = test_pool(home.path()).await;
     let agents = home.path().join("agents");
     let manager = Arc::new(AgentManager::with_pool(pool.clone(), agents));
+    manager.hydrate().await.unwrap();
     for name in ["rex", "bronto"] {
         manager
             .save_bot(&rushdino_agent::AgentTemplate {
-                name: name.to_owned(),
+                id: name.to_owned(),
+                slug: name.to_owned(),
+                is_main: false,
                 display_name: None,
                 description: "test agent".to_owned(),
                 system_prompt: format!("You are {name}."),
@@ -64,12 +67,19 @@ async fn a_pair_trading_messages_alone_is_held_after_the_streak() {
             .await
             .unwrap();
     }
+    let rex_id = manager.resolve("rex").unwrap();
+    let bronto_id = manager.resolve("bronto").unwrap();
+    let main_id = rushdino_common::bot_identity::main_id(pool.as_ref())
+        .await
+        .unwrap();
     let store = Arc::new(AgentMessageStore::new(pool.clone()));
     let inbox = TeamInbox::new(store.clone(), manager.clone());
-    let send = |from: &'static str, to: &'static str| {
+    let send = |from: &str, to: &str| {
+        let from = from.to_owned();
+        let to = to.to_owned();
         let inbox = &inbox;
         async move {
-            let ctx = context(from);
+            let ctx = context(&from);
             inbox
                 .run(
                     &ctx,
@@ -91,23 +101,33 @@ async fn a_pair_trading_messages_alone_is_held_after_the_streak() {
 
     // A dispatcher reply in between is the conversation itself, not a new message.
     let first = store
-        .send("rex", "bronto", "Start", AgentMessageState::Pending, None)
+        .send(
+            &rex_id,
+            &bronto_id,
+            "Start",
+            AgentMessageState::Pending,
+            None,
+        )
         .await
         .unwrap();
     store
         .send(
-            "bronto",
-            "rex",
+            &bronto_id,
+            &rex_id,
             "On it",
             AgentMessageState::Processed,
             Some(&first.id),
         )
         .await
         .unwrap();
-    for (from, to) in [("bronto", "rex"), ("rex", "bronto"), ("bronto", "rex")] {
+    for (from, to) in [
+        (&bronto_id, &rex_id),
+        (&rex_id, &bronto_id),
+        (&bronto_id, &rex_id),
+    ] {
         assert!(send(from, to).await.contains("queued"));
     }
-    let held = send("rex", "bronto").await;
+    let held = send(&rex_id, &bronto_id).await;
     assert!(held.contains("Not delivered"), "{held}");
     assert!(held.contains("automatically"), "{held}");
 
@@ -124,12 +144,15 @@ async fn a_pair_trading_messages_alone_is_held_after_the_streak() {
     // Someone else joining the conversation starts a new streak.
     inbox
         .run(
-            &context("main"),
-            json!({"action":"send","to":"rex","content":"Status?"}),
+            &ToolExecutionContext {
+                actor_is_main: true,
+                ..context(&main_id)
+            },
+            json!({"action":"send","to":rex_id,"content":"Status?"}),
         )
         .await
         .unwrap();
-    assert!(send("rex", "bronto").await.contains("queued"));
+    assert!(send(&rex_id, &bronto_id).await.contains("queued"));
 }
 
 #[tokio::test]
@@ -138,10 +161,13 @@ async fn the_sender_is_the_running_agent_and_reads_only_its_own_inbox() {
     let pool = test_pool(home.path()).await;
     let agents = home.path().join("agents");
     let manager = Arc::new(AgentManager::with_pool(pool.clone(), agents));
+    manager.hydrate().await.unwrap();
     for name in ["rex", "trike"] {
         manager
             .save_bot(&rushdino_agent::AgentTemplate {
-                name: name.to_owned(),
+                id: name.to_owned(),
+                slug: name.to_owned(),
+                is_main: false,
                 display_name: None,
                 description: "test agent".to_owned(),
                 system_prompt: format!("You are {name}."),
@@ -162,33 +188,47 @@ async fn the_sender_is_the_running_agent_and_reads_only_its_own_inbox() {
             .await
             .unwrap();
     }
+    let rex_id = manager.resolve("rex").unwrap();
+    let trike_id = manager.resolve("trike").unwrap();
+    let main_id = rushdino_common::bot_identity::main_id(pool.as_ref())
+        .await
+        .unwrap();
     let store = Arc::new(AgentMessageStore::new(pool.clone()));
     let inbox = TeamInbox::new(store.clone(), manager);
     store
-        .send("main", "rex", "private", AgentMessageState::Processed, None)
+        .send(
+            &main_id,
+            &rex_id,
+            "private",
+            AgentMessageState::Processed,
+            None,
+        )
         .await
         .unwrap();
 
-    let trike = context("trike");
+    let trike = context(&trike_id);
     assert!(inbox
-        .run(&trike, json!({"action":"check","from":"rex"}))
+        .run(&trike, json!({"action":"check","from":rex_id}))
         .await
         .is_err());
     assert!(inbox
         .run(
             &trike,
-            json!({"action":"send","from":"main","to":"rex","content":"forged"})
+            json!({"action":"send","from":main_id,"to":rex_id,"content":"forged"})
         )
         .await
         .is_err());
     inbox
-        .run(&trike, json!({"action":"send","to":"rex","content":"real"}))
+        .run(
+            &trike,
+            json!({"action":"send","to":rex_id,"content":"real"}),
+        )
         .await
         .unwrap();
     inbox.run(&trike, json!({"action":"check"})).await.unwrap();
-    let rex = store.inbox("rex", true).await.unwrap();
+    let rex = store.inbox(&rex_id, true).await.unwrap();
     assert_eq!(rex.len(), 2, "trike's check must not read rex's inbox");
-    assert!(rex.iter().any(|message| message.from_agent == "trike"));
+    assert!(rex.iter().any(|message| message.from_agent == trike_id));
 
     assert!(inbox
         .run(&context("ghost"), json!({"action":"check"}))
@@ -210,10 +250,13 @@ async fn team(
         pool.clone(),
         home.path().join("agents"),
     ));
+    manager.hydrate().await.unwrap();
     for name in names {
         manager
             .save_bot(&rushdino_agent::AgentTemplate {
-                name: (*name).to_owned(),
+                id: (*name).to_owned(),
+                slug: (*name).to_owned(),
+                is_main: false,
                 display_name: None,
                 description: "test agent".to_owned(),
                 system_prompt: format!("You are {name}."),
@@ -241,13 +284,23 @@ async fn team(
 
 #[tokio::test]
 async fn main_woken_by_a_teammate_is_held_in_a_loop_but_not_in_the_operators_turn() {
-    let (_home, _pool, _store, inbox) = team(&["echo"]).await;
-    let send = |from: &'static str, to: &'static str, turn| {
+    let (_home, pool, _store, inbox) = team(&["echo"]).await;
+    let main_id = rushdino_common::bot_identity::main_id(pool.as_ref())
+        .await
+        .unwrap();
+    let echo_id = rushdino_common::bot_identity::resolve(pool.as_ref(), "echo")
+        .await
+        .unwrap();
+    let send = |from: &str, to: &str, turn| {
+        let actor_is_main = from == main_id;
+        let from = from.to_owned();
+        let to = to.to_owned();
         let inbox = &inbox;
         async move {
             let ctx = ToolExecutionContext {
                 turn,
-                ..context(from)
+                actor_is_main,
+                ..context(&from)
             };
             inbox
                 .run(
@@ -261,28 +314,46 @@ async fn main_woken_by_a_teammate_is_held_in_a_loop_but_not_in_the_operators_tur
     use rushdino_agent::caller::Turn;
     // The operator's own turn starts it; Main then answers each new message from echo with a
     // new one of its own, each time in a turn echo's message woke.
-    assert!(send("main", "echo", Turn::Main).await.contains("queued"));
-    assert!(send("echo", "main", Turn::Agent).await.contains("queued"));
-    assert!(send("main", "echo", Turn::Agent).await.contains("queued"));
-    assert!(send("echo", "main", Turn::Agent).await.contains("queued"));
-    let held = send("main", "echo", Turn::Agent).await;
+    assert!(send(&main_id, &echo_id, Turn::Main)
+        .await
+        .contains("queued"));
+    assert!(send(&echo_id, &main_id, Turn::Agent)
+        .await
+        .contains("queued"));
+    assert!(send(&main_id, &echo_id, Turn::Agent)
+        .await
+        .contains("queued"));
+    assert!(send(&echo_id, &main_id, Turn::Agent)
+        .await
+        .contains("queued"));
+    let held = send(&main_id, &echo_id, Turn::Agent).await;
     assert!(held.contains("Not delivered"), "{held}");
     assert!(held.contains("tell the operator"), "{held}");
     // The operator asking Main directly is never held.
-    assert!(send("main", "echo", Turn::Main).await.contains("queued"));
+    assert!(send(&main_id, &echo_id, Turn::Main)
+        .await
+        .contains("queued"));
 }
 
 #[tokio::test]
 async fn parallel_sends_in_one_response_cannot_pass_the_streak_together() {
     let (_home, pool, _store, inbox) = team(&["gamma", "delta"]).await;
+    let gamma = rushdino_common::bot_identity::resolve(pool.as_ref(), "gamma")
+        .await
+        .unwrap();
+    let delta = rushdino_common::bot_identity::resolve(pool.as_ref(), "delta")
+        .await
+        .unwrap();
     let inbox = Arc::new(inbox);
     let sends = (0..8).map(|i| {
         let inbox = inbox.clone();
+        let gamma = gamma.clone();
+        let delta = delta.clone();
         tokio::spawn(async move {
             inbox
                 .run(
-                    &context("gamma"),
-                    json!({"action":"send","to":"delta","content":format!("burst {i}")}),
+                    &context(&gamma),
+                    json!({"action":"send","to":delta,"content":format!("burst {i}")}),
                 )
                 .await
                 .unwrap()
@@ -292,8 +363,9 @@ async fn parallel_sends_in_one_response_cannot_pass_the_streak_together() {
         send.await.unwrap();
     }
     let delivered: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM agent_messages WHERE from_agent='gamma' AND state='pending'",
+        "SELECT COUNT(*) FROM agent_messages WHERE from_agent=? AND state='pending'",
     )
+    .bind(&gamma)
     .fetch_one(pool.as_ref())
     .await
     .unwrap();

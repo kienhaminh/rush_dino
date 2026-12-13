@@ -205,3 +205,93 @@ async fn retention_removes_old_orphans_but_preserves_pinned_and_recent_associati
         .unwrap();
     assert_eq!(count, 0, "orphan cleanup does not depend on a rollup");
 }
+
+#[tokio::test]
+async fn usage_recovers_legacy_owners_without_rewriting_or_double_counting() {
+    let pool = test_pool().await;
+    let day = "2026-11-08T10:00:00Z";
+    let main_id = rushdino_common::bot_identity::main_id(&pool).await.unwrap();
+    sqlx::raw_sql(
+        "INSERT INTO agent_messages(id,from_agent,to_agent,queue_key,content,created_at)
+            VALUES ('msg',(SELECT id FROM bots WHERE is_main=1),'egg','egg@channel-Team','Review','2026-11-08T10:00:00Z');
+         INSERT INTO runtime_runs(id,kind,state,conversation_id,title,provider,model,trace_id,created_at,updated_at)
+            VALUES ('run','assistant','completed','desktop','Task','p','m','old','now','now'),
+                   ('x','assistant','completed','desktop','Task','p','m','conflict','now','now'),
+                   ('y','assistant','completed','desktop','Task','p','m','conflict','now','now');",
+    ).execute(&pool).await.unwrap();
+    for (id, name, agent, chat, attrs) in [
+        ("old", "request", None, "desktop", None),
+        ("parent", "request", Some(main_id.as_str()), "desktop", None),
+        ("conflict", "request", None, "desktop", None),
+        (
+            "receipt",
+            "inbox: egg",
+            None,
+            "inbox-egg@channel-Team",
+            Some(r#"{"messageId":"msg"}"#),
+        ),
+        (
+            "wrong",
+            "inbox: egg",
+            None,
+            "inbox-egg@channel-Other",
+            Some(r#"{"messageId":"msg"}"#),
+        ),
+        ("orphan", "request", None, "desktop", None),
+    ] {
+        sqlx::query("INSERT INTO trace_spans(span_id,trace_id,kind,name,agent_id,conversation_id,attributes_json,status,started_at,created_at)
+                     VALUES (?1,?1,'request',?2,?3,?4,?5,'ok',?6,?6)")
+            .bind(id).bind(name).bind(agent).bind(chat).bind(attrs).bind(day)
+            .execute(&pool).await.unwrap();
+    }
+    for (id, trace, parent, agent, purpose) in [
+        ("a", "old", "old", None, "chat"),
+        ("b", "old", "old", Some(""), "tool_loop"),
+        ("c", "parent", "parent", None, "chat"),
+        ("d", "receipt", "receipt", None, "inbox"),
+        ("e", "old", "old", Some("egg"), "chat"),
+        ("f", "conflict", "conflict", None, "chat"),
+        ("g", "wrong", "wrong", None, "inbox"),
+        ("h", "orphan", "orphan", None, "chat"),
+        ("i", "old", "old", None, "dreaming"),
+        ("j", "orphan", "parent", None, "chat"),
+    ] {
+        sqlx::query("INSERT INTO trace_spans(span_id,trace_id,parent_span_id,kind,name,agent_id,status,
+                    attributes_json,prompt_tokens,completion_tokens,cost_micro_usd,started_at,created_at)
+                    VALUES (?1,?2,?3,'llm_call','llm_call',?4,'ok',json_object('purpose',?5),8,2,50,?6,?6)")
+            .bind(id).bind(trace).bind(parent).bind(agent).bind(purpose).bind(day)
+            .execute(&pool).await.unwrap();
+    }
+    let since = "2026-11-07T00:00:00Z";
+    let check = |rows: Vec<usage::BotUsage>| {
+        assert_eq!(rows.len(), 3);
+        for (id, tokens, turns) in [(main_id.as_str(), 30, 2), ("egg", 20, 2), ("", 50, 4)] {
+            let row = rows.iter().find(|r| r.agent_id == id).unwrap();
+            assert_eq!(row.total_tokens, tokens);
+            assert_eq!(row.turns, Some(turns));
+            assert_eq!(row.cost_micro_usd, Some(tokens * 5));
+        }
+    };
+    check(usage::bots(&pool, since).await.unwrap());
+    let now = instant("2026-11-10T00:00:00Z");
+    retention::run(&pool, 30, now).await.unwrap();
+    check(usage::bots(&pool, since).await.unwrap());
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>(
+            "SELECT count(*) FROM trace_spans WHERE kind='llm_call' AND COALESCE(agent_id,'')=''"
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap(),
+        9
+    );
+
+    // Once detail expires, the stored daily totals still count exactly once.
+    retention::run(&pool, 0, now).await.unwrap();
+    let rows = usage::bots(&pool, since).await.unwrap();
+    assert_eq!(rows.iter().map(|r| r.total_tokens).sum::<i64>(), 100);
+    let unknown = rows.iter().find(|r| r.agent_id.is_empty()).unwrap();
+    assert_eq!(unknown.total_tokens, 90);
+    assert_eq!(unknown.turns, None);
+    assert_eq!(unknown.cost_micro_usd, None);
+}

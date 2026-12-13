@@ -67,9 +67,8 @@ pub(crate) async fn assign_work_with_root(
     let teammate = manager
         .get(&agent_id)
         .ok_or_else(|| AppError::Validation(format!("unknown agent: {agent_id}")))?;
-    if direct_root.is_some()
-        && (agent_id == crate::agent_manager::MAIN_BOT_ID || !teammate.inbox_enabled)
-    {
+    let agent_id = teammate.id.clone();
+    if direct_root.is_some() && (teammate.is_main || !teammate.inbox_enabled) {
         return Err(AppError::Validation(
             "direct peer turn requires a peer with its inbox enabled".into(),
         ));
@@ -118,15 +117,13 @@ pub(crate) async fn assign_work_with_root(
         } else {
             false
         };
-        if mission_exceeded && agent_id != crate::agent_manager::MAIN_BOT_ID {
+        if mission_exceeded && !teammate.is_main {
             return Err(AppError::Validation(format!(
                 "assignment blocked to stop a runaway mission: exceeded maximum {} inter-agent hops",
                 crate::team_inbox::MAX_MISSION_HOPS
             )));
         }
-        if sender != crate::agent_manager::MAIN_BOT_ID
-            && agent_id != crate::agent_manager::MAIN_BOT_ID
-        {
+        if !manager.is_main(&sender) && !teammate.is_main {
             let since = (chrono::Utc::now() - chrono::Duration::minutes(10))
                 .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
             if messages.pair_streak(&sender, &agent_id, &since).await? >= 4 {
@@ -183,16 +180,11 @@ pub(crate) async fn assign_work_with_root(
         hop_count,
         ..Default::default()
     };
+    let agent_name = teammate.label();
     if let Some(request_id) = request_id {
-        let title = format!("{agent_id}: {}", title_from(message));
+        let title = format!("{agent_name}: {}", title_from(message));
         return messages
-            .send_operator_assignment_once(
-                conversations,
-                request_id,
-                &teammate.name,
-                &title,
-                options,
-            )
+            .send_operator_assignment_once(conversations, request_id, &agent_name, &title, options)
             .await;
     }
     let delivered = messages.send_structured(options).await?;
@@ -201,7 +193,7 @@ pub(crate) async fn assign_work_with_root(
         .map(str::to_owned)
         .unwrap_or_else(|| agent_id.clone());
     if direct_root.is_none() {
-        let title = format!("{agent_id}: {}", title_from(message));
+        let title = format!("{agent_name}: {}", title_from(message));
         conversations
             .create_agent_conversation_with_id(&conversation_id, &title)
             .await?;
@@ -219,8 +211,8 @@ pub(crate) async fn assign_work_with_root(
 
     Ok(AssignmentRecord {
         assignment_id: delivered.id,
-        agent_id: teammate.name.clone(),
-        agent_name: teammate.name,
+        agent_id: teammate.id.clone(),
+        agent_name,
         conversation_id,
         from: sender,
         to: agent_id,

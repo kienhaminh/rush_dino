@@ -369,3 +369,37 @@ fn a_teammates_question_on_the_desktop_chat_is_the_teammate_waiting_not_main() {
     );
     assert_eq!(main.mood, AgentMood::WaitingApproval);
 }
+
+#[test]
+fn uuid_main_owns_desktop_activity_but_not_a_peers_explicit_request() {
+    let main_id = "00000000-0000-4000-8000-000000000001";
+    let peer_id = "00000000-0000-4000-8000-000000000002";
+    let mut main_run = run_signal(RunState::Running, Some("web_search"));
+    main_run.conversation_id = Some("desktop".into());
+    main_run.session_id = Some("desktop".into());
+    main_run.source = Some("desktop".into());
+    let status = super::live_status::derive_agent_live_status_with_main(
+        main_id,
+        ItemHealth::default(),
+        &[main_run],
+        &[],
+        &[],
+        &HashSet::new(),
+        main_id,
+    );
+    assert_eq!(status.mood, AgentMood::Researching);
+    let req = InputRequest {
+        agent_id: Some(peer_id.into()),
+        ..input_req("desktop", "Approve?")
+    };
+    let status = super::live_status::derive_agent_live_status_with_main(
+        main_id,
+        ItemHealth::default(),
+        &[],
+        &[],
+        &[req],
+        &HashSet::new(),
+        main_id,
+    );
+    assert_eq!(status.pending_approval_count, 0);
+}

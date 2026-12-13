@@ -105,11 +105,15 @@ async fn main_messages_teammate_with_contract_and_auto_wakes_on_reply() {
     );
 
     // 2. Main wakes up automatically on the originating chat lane when scout replies.
+    let scout_id = h.api.get("/api/agents/scout").await["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let expected_sender = format!("Incoming team message from `{scout_id}`");
     let main_wake_req = wait_for_request_matching(&h, "Main inbox wake-up", |req| {
-        req["messages"].as_array().is_some_and(|msgs| {
-            msgs.iter()
-                .any(|m| text_of(m).contains("Incoming team message from `scout`"))
-        })
+        req["messages"]
+            .as_array()
+            .is_some_and(|msgs| msgs.iter().any(|m| text_of(m).contains(&expected_sender)))
     })
     .await;
     let last_wake_text = text_of(
@@ -127,7 +131,7 @@ async fn main_messages_teammate_with_contract_and_auto_wakes_on_reply() {
     let deadline = Instant::now() + Duration::from_secs(15);
     loop {
         let count: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*) FROM agent_messages WHERE from_agent='scout' AND to_agent='main' AND state='processed'",
+            "SELECT COUNT(*) FROM agent_messages WHERE from_agent=(SELECT id FROM bots WHERE slug='scout') AND to_agent=(SELECT id FROM bots WHERE slug='main') AND state='processed'",
         )
         .fetch_one(h.state.pool().as_ref())
         .await
@@ -141,7 +145,7 @@ async fn main_messages_teammate_with_contract_and_auto_wakes_on_reply() {
 
     let reply_row: (String, i64, Option<String>, Option<String>) = sqlx::query_as(
         "SELECT kind, hop_count, mission_id, root_chat_conversation_id \
-         FROM agent_messages WHERE from_agent='scout' AND to_agent='main' LIMIT 1",
+         FROM agent_messages WHERE from_agent=(SELECT id FROM bots WHERE slug='scout') AND to_agent=(SELECT id FROM bots WHERE slug='main') LIMIT 1",
     )
     .fetch_one(h.state.pool().as_ref())
     .await
@@ -188,13 +192,13 @@ async fn peer_to_peer_handoff_wakes_requester_without_reply_loop() {
         .await
         .unwrap();
         let builder_reply: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*) FROM agent_messages WHERE from_agent='builder' AND to_agent='planner' AND state='processed'",
+            "SELECT COUNT(*) FROM agent_messages WHERE from_agent=(SELECT id FROM bots WHERE slug='builder') AND to_agent=(SELECT id FROM bots WHERE slug='planner') AND state='processed'",
         )
         .fetch_one(h.state.pool().as_ref())
         .await
         .unwrap();
         let planner_final_ack: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*) FROM agent_messages WHERE from_agent='planner' AND to_agent='builder' AND reply_to_message_id IS NOT NULL",
+            "SELECT COUNT(*) FROM agent_messages WHERE from_agent=(SELECT id FROM bots WHERE slug='planner') AND to_agent=(SELECT id FROM bots WHERE slug='builder') AND reply_to_message_id IS NOT NULL",
         )
         .fetch_one(h.state.pool().as_ref())
         .await
@@ -210,7 +214,7 @@ async fn peer_to_peer_handoff_wakes_requester_without_reply_loop() {
     }
 
     let (handoff_kind, handoff_hop, mission_id): (String, i64, Option<String>) = sqlx::query_as(
-        "SELECT kind, hop_count, mission_id FROM agent_messages WHERE from_agent='planner' AND to_agent='builder' AND reply_to_message_id IS NULL LIMIT 1",
+        "SELECT kind, hop_count, mission_id FROM agent_messages WHERE from_agent=(SELECT id FROM bots WHERE slug='planner') AND to_agent=(SELECT id FROM bots WHERE slug='builder') AND reply_to_message_id IS NULL LIMIT 1",
     )
     .fetch_one(h.state.pool().as_ref())
     .await
@@ -221,7 +225,7 @@ async fn peer_to_peer_handoff_wakes_requester_without_reply_loop() {
 
     // Confirm planner did not emit a second pending loop after receiving builder's reply.
     let planner_to_builder_total: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM agent_messages WHERE from_agent='planner' AND to_agent='builder'",
+        "SELECT COUNT(*) FROM agent_messages WHERE from_agent=(SELECT id FROM bots WHERE slug='planner') AND to_agent=(SELECT id FROM bots WHERE slug='builder')",
     )
     .fetch_one(h.state.pool().as_ref())
     .await
@@ -246,8 +250,12 @@ async fn hop_ceiling_holds_peer_loops_while_allowing_escalation_to_main() {
         .tool_registry()
         .get("message_agent")
         .expect("message_agent");
+    let planner_id = h.api.get("/api/agents/planner").await["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
     let planner_ctx = rushdino_agent::runtime_context::ToolExecutionContext {
-        actor_id: "planner".into(),
+        actor_id: planner_id,
         conversation_id: Some("desktop".into()),
         hop_count: MAX_MISSION_HOPS,
         mission_id: Some("mission-cap".into()),
@@ -270,7 +278,7 @@ async fn hop_ceiling_holds_peer_loops_while_allowing_escalation_to_main() {
         "expected hop cap hold message: {held_resp}"
     );
     let held_state: String = sqlx::query_scalar(
-        "SELECT state FROM agent_messages WHERE from_agent='planner' AND to_agent='guardian' LIMIT 1",
+        "SELECT state FROM agent_messages WHERE from_agent=(SELECT id FROM bots WHERE slug='planner') AND to_agent=(SELECT id FROM bots WHERE slug='guardian') LIMIT 1",
     )
     .fetch_one(h.state.pool().as_ref())
     .await
@@ -326,7 +334,7 @@ async fn a_new_bot_greets_the_operator_first_and_an_update_does_not() {
     let deadline = Instant::now() + Duration::from_secs(15);
     loop {
         let to_operator: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*) FROM agent_messages WHERE from_agent='greeter' AND to_agent='operator' \
+            "SELECT COUNT(*) FROM agent_messages WHERE from_agent=(SELECT id FROM bots WHERE slug='greeter') AND to_agent='operator' \
              AND kind='deliverable'",
         )
         .fetch_one(h.state.pool().as_ref())

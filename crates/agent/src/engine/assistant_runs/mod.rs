@@ -252,10 +252,10 @@ pub(crate) async fn forward_runtime_events_with_live_stream(
 }
 
 /// Whether a conversation takes a new Run.
-pub(super) fn accepts_new_work(source: &str, conversation_id: &str) -> bool {
+pub(super) fn accepts_new_work(source: &str, conversation_id: &str, primary: &str) -> bool {
     !(source == "desktop_peer"
         || (source == rushdino_common::models::TELEGRAM_DM_SOURCE
-            && !crate::operator_chat::is_dm(crate::agent_manager::MAIN_BOT_ID, conversation_id))
+            && !crate::operator_chat::is_dm(primary, conversation_id))
         || source == "background"
         || (source == "desktop"
             && conversation_id != rushdino_common::models::DESKTOP_CONVERSATION_ID))

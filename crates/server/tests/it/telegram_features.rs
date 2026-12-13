@@ -274,3 +274,115 @@ async fn paired_dm_can_create_list_and_cancel_a_scheduled_message() {
         .iter()
         .any(|(_, text)| text == "Scheduled tea"));
 }
+
+#[tokio::test]
+async fn paired_dm_cannot_discover_or_call_management_tools() {
+    const PROMPT: &str = "Check the Telegram tool boundary";
+    for bot in ["main", "pm"] {
+        let home = tempfile::tempdir().unwrap();
+        let (api, state, tg, _server, _llm, _tg_server) = start_env(home.path()).await;
+        for id in ["pm", "dev"] {
+            let (status, body) = api
+                .call(
+                    Method::POST,
+                    "/api/agents",
+                    Some(json!({
+                        "name":id,"greet":false,"rules":"Original rules."
+                    })),
+                )
+                .await;
+            assert!(status.is_success(), "{body}");
+        }
+        pair_dm(&api, &tg, bot, 1, 777).await;
+        wait_for_telegram_cursor(&state, bot, 1).await;
+        let participants_before: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM channel_participants")
+                .fetch_one(state.pool().as_ref())
+                .await
+                .unwrap();
+        *tg.tool_responder.lock().unwrap() = Some(Arc::new(|body| {
+            let messages = body["messages"].as_array()?;
+            let user = messages.iter().rposition(|m| m["role"] == "user")?;
+            if !support::text_of(&messages[user]).contains(PROMPT) {
+                return None;
+            }
+            let calls = messages[user + 1..]
+                .iter()
+                .filter(|m| m["role"] == "tool")
+                .count();
+            Some(match calls {
+                0 => json!({"tool":"tool_search","args":{"query":"manage_bots"}}),
+                1 => json!({"tool":"tool_search","args":{"query":"channel_roles"}}),
+                2 => json!({"tool":"manage_bots","args":{"action":"delete","agent_ids":["dev"]}}),
+                3 => {
+                    json!({"tool":"channel_roles","args":{"action":"set_person","platform":"telegram","user_id":"777","role":"staff"}})
+                }
+                4 => json!({"tool":"tool_search","args":{"query":"channel_send"}}),
+                5 => json!({"tool":"channel_send","args":{"text":"Delivery available"}}),
+                _ => return None,
+            })
+        }));
+        *tg.responder.lock().unwrap() = Some(Arc::new(|_| Some("Boundary checked".into())));
+        exchange(&tg, 2, 777, PROMPT, "Boundary checked").await;
+        let requests: Vec<_> = tg
+            .requests
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|body| {
+                body["messages"].as_array().is_some_and(|messages| {
+                    messages
+                        .iter()
+                        .any(|m| m["role"] == "user" && support::text_of(m).contains(PROMPT))
+                })
+            })
+            .cloned()
+            .collect();
+        assert!(!requests.is_empty());
+        for request in &requests {
+            let names: Vec<_> = request["tools"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|t| t["function"]["name"].as_str())
+                .collect();
+            assert!(
+                !names.contains(&"manage_bots") && !names.contains(&"channel_roles"),
+                "{bot}: {names:?}"
+            );
+        }
+        assert!(
+            requests.iter().any(
+                |request| request["tools"].as_array().is_some_and(|tools| tools
+                    .iter()
+                    .any(|t| t["function"]["name"] == "channel_send"))
+            ),
+            "{bot}: channel_send was not discovered"
+        );
+        let messages = requests.last().unwrap()["messages"].as_array().unwrap();
+        for name in ["manage_bots", "channel_roles"] {
+            assert!(
+                messages.iter().any(|m| m["role"] == "tool"
+                    && support::text_of(m).contains(&format!("[tool_error:{name}]"))),
+                "{bot}: missing rejected {name} call: {messages:?}"
+            );
+        }
+        assert!(tg
+            .sent_messages
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(chat, text)| *chat == 777 && text == "Delivery available"));
+        assert!(state
+            .engine_opt()
+            .unwrap()
+            .get_agent_template("dev")
+            .is_some());
+        let participants_after: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM channel_participants")
+                .fetch_one(state.pool().as_ref())
+                .await
+                .unwrap();
+        assert_eq!(participants_after, participants_before);
+    }
+}
