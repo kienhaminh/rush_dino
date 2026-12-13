@@ -53,6 +53,12 @@
   /* The soft indigo light behind the hero and the closing call. */
   --glow: rgb(79 70 229 / 0.14);
   --glow-2: rgb(101 132 255 / 0.12);
+  --aurora-1: rgb(79 70 229 / 0.2);
+  --aurora-2: rgb(101 132 255 / 0.18);
+  --aurora-3: rgb(172 123 232 / 0.18);
+  --grid-dot: rgb(28 28 28 / 0.11);
+  --beam-idle: rgb(28 28 28 / 0.16);
+  --gradient-text: linear-gradient(100deg, #4F46E5 0%, #7B61FF 45%, #4F7BFF 100%);
 }
 
 :root[data-theme="dark"] {
@@ -102,6 +108,12 @@
 
   --glow: rgb(91 91 214 / 0.22);
   --glow-2: rgb(101 132 255 / 0.12);
+  --aurora-1: rgb(91 91 214 / 0.26);
+  --aurora-2: rgb(101 132 255 / 0.16);
+  --aurora-3: rgb(172 123 232 / 0.16);
+  --grid-dot: rgb(245 245 245 / 0.08);
+  --beam-idle: rgb(245 245 245 / 0.16);
+  --gradient-text: linear-gradient(100deg, #9BA3FF 0%, #C2A8FF 45%, #8FB0FF 100%);
 }
 
 @theme inline {
@@ -181,7 +193,7 @@
   font-weight: 650;
   letter-spacing: -0.035em;
   line-height: 1.02;
-  font-size: clamp(2.6rem, 1.4rem + 3.6vw, 4.6rem);
+  font-size: clamp(2.6rem, 1.2rem + 4.2vw, 5.25rem);
   text-wrap: balance;
 }
 
@@ -224,8 +236,333 @@
   animation: float 6s ease-in-out infinite;
 }
 
+/* ---- Hero ---- */
+
+/* The second half of the headline, in the accent's gradient. */
+@utility text-gradient {
+  color: transparent;
+  background-image: var(--gradient-text);
+  background-size: 200% 100%;
+  background-clip: text;
+  -webkit-background-clip: text;
+  animation: gradient-drift 9s ease-in-out infinite alternate;
+  /* Keeps descenders inside the painted box. */
+  padding-bottom: 0.06em;
+}
+
+@keyframes gradient-drift {
+  from { background-position: 0% 50%; }
+  to { background-position: 100% 50%; }
+}
+
+.hero-grid {
+  background-image: radial-gradient(var(--grid-dot) 1px, transparent 1.4px);
+  background-size: 22px 22px;
+  mask-image: radial-gradient(ellipse 62% 55% at 50% 34%, #000 20%, transparent 78%);
+}
+
+.aurora {
+  position: absolute;
+  border-radius: 9999px;
+  will-change: transform;
+}
+
+.aurora-a {
+  top: -320px;
+  left: 50%;
+  width: 1200px;
+  height: 760px;
+  margin-left: -600px;
+  background: radial-gradient(closest-side, var(--aurora-1), transparent);
+  animation: drift-a 18s ease-in-out infinite alternate;
+}
+
+.aurora-b {
+  top: 360px;
+  left: -160px;
+  width: 760px;
+  height: 560px;
+  background: radial-gradient(closest-side, var(--aurora-2), transparent);
+  animation: drift-b 22s ease-in-out infinite alternate;
+}
+
+.aurora-c {
+  top: 300px;
+  right: -200px;
+  width: 760px;
+  height: 600px;
+  background: radial-gradient(closest-side, var(--aurora-3), transparent);
+  animation: drift-c 20s ease-in-out infinite alternate;
+}
+
+@keyframes drift-a {
+  from { transform: translate3d(-6%, 0, 0) scale(1); }
+  to { transform: translate3d(6%, 40px, 0) scale(1.08); }
+}
+
+@keyframes drift-b {
+  from { transform: translate3d(0, 0, 0); }
+  to { transform: translate3d(140px, -60px, 0) scale(1.1); }
+}
+
+@keyframes drift-c {
+  from { transform: translate3d(0, 0, 0); }
+  to { transform: translate3d(-160px, 50px, 0) scale(1.06); }
+}
+
+/* Beams between the conversation and each bot. Dashes flow toward whoever is receiving. */
+.beam {
+  opacity: 0;
+  stroke-dasharray: 5 9;
+  transition: opacity 0.5s ease;
+  filter: drop-shadow(0 0 4px color-mix(in srgb, var(--tone) 70%, transparent));
+}
+
+.beam-out,
+.beam-busy {
+  opacity: 0.9;
+  animation: beam-flow 0.9s linear infinite;
+}
+
+.beam-back {
+  opacity: 0.9;
+  animation: beam-flow 0.9s linear infinite reverse;
+}
+
+.beam-done {
+  opacity: 0.4;
+  stroke-dasharray: none;
+  filter: none;
+}
+
+@keyframes beam-flow {
+  to { stroke-dashoffset: -28; }
+}
+
+/* A message travelling along a beam. */
+.pulse {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 12px;
+  height: 12px;
+  border-radius: 9999px;
+  background: var(--tone);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--tone) 28%, transparent), 0 0 18px 4px color-mix(in srgb, var(--tone) 60%, transparent);
+  offset-rotate: 0deg;
+  offset-distance: 0%;
+  opacity: 0;
+  animation: travel 1s cubic-bezier(0.45, 0, 0.25, 1) forwards;
+}
+
+.pulse-back {
+  animation-name: travel-back;
+}
+
+@keyframes travel {
+  0% { offset-distance: 0%; opacity: 0; }
+  15% { opacity: 1; }
+  85% { opacity: 1; }
+  100% { offset-distance: 100%; opacity: 0; }
+}
+
+@keyframes travel-back {
+  0% { offset-distance: 100%; opacity: 0; }
+  15% { opacity: 1; }
+  85% { opacity: 1; }
+  100% { offset-distance: 0%; opacity: 0; }
+}
+
+/* A working bot glows softly in its own colour. */
+.halo {
+  background: radial-gradient(closest-side, color-mix(in srgb, var(--tone) 42%, transparent), transparent);
+  animation: breathe 2.4s ease-in-out infinite;
+}
+
+@keyframes breathe {
+  0%, 100% { transform: scale(0.92); }
+  50% { transform: scale(1.06); }
+}
+
+/* The live conversation: a light that runs around its edge. */
+@property --edge-angle {
+  syntax: "<angle>";
+  inherits: false;
+  initial-value: 0deg;
+}
+
+.live-card {
+  box-shadow: var(--shadow-float), 0 40px 90px -40px rgb(79 70 229 / 0.45);
+}
+
+.live-card::before {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  padding: 1.5px;
+  background: conic-gradient(from var(--edge-angle), transparent 0deg 220deg, #4F46E5 290deg, #AC7BE8 330deg, transparent 360deg);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  animation: edge-spin 5s linear infinite;
+  pointer-events: none;
+}
+
+@keyframes edge-spin {
+  to { --edge-angle: 360deg; }
+}
+
+/* A line arriving in the conversation. */
+.appear {
+  animation: appear 0.5s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes appear {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: none; }
+}
+
+.spinner {
+  border-radius: 9999px;
+  border: 2px solid color-mix(in srgb, var(--accent-text) 22%, transparent);
+  border-top-color: var(--accent-text);
+  animation: spin 0.8s linear infinite;
+}
+
+/* A task Dino hasn't written yet. */
+.skeleton {
+  background: linear-gradient(90deg, var(--fill) 0%, var(--fill) 35%, var(--item) 50%, var(--fill) 65%, var(--fill) 100%);
+  background-size: 300% 100%;
+  animation: shimmer 1.6s linear infinite;
+}
+
+@keyframes spin {
+  to { transform: rotate(360deg); }
+}
+
+/* Coding agents drifting past. */
+.marquee {
+  mask-image: linear-gradient(90deg, transparent, #000 10%, #000 90%, transparent);
+}
+
+.marquee-track {
+  animation: marquee 32s linear infinite;
+}
+
+.marquee:hover .marquee-track {
+  animation-play-state: paused;
+}
+
+@keyframes marquee {
+  to { transform: translateX(-50%); }
+}
+
+/* ---- Sections ---- */
+
+/* Fades up once in view (components/site/effects.tsx). Hidden only when scripts run, so it never stays hidden. */
+[data-reveal] {
+  transition: opacity 0.8s cubic-bezier(0.22, 1, 0.36, 1), transform 0.8s cubic-bezier(0.22, 1, 0.36, 1);
+  transition-delay: var(--delay, 0ms);
+}
+
+.js [data-reveal]:not([data-shown]) {
+  opacity: 0;
+  transform: translateY(22px);
+}
+
+/* A light that follows the pointer across a card, and lights its edge. */
+.spotlight {
+  position: relative;
+}
+
+.spotlight::before,
+.spotlight::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.35s ease;
+}
+
+.spotlight::before {
+  background: radial-gradient(420px circle at var(--mx, 50%) var(--my, 50%), color-mix(in srgb, var(--accent) 9%, transparent), transparent 65%);
+}
+
+.spotlight::after {
+  padding: 1px;
+  background: radial-gradient(280px circle at var(--mx, 50%) var(--my, 50%), color-mix(in srgb, var(--accent) 70%, transparent), transparent 70%);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+}
+
+.spotlight:hover::before,
+.spotlight:hover::after {
+  opacity: 1;
+}
+
+/* The fence log plays line by line once it scrolls into view. */
+.js .fence:not([data-shown]) .fence-line {
+  opacity: 0;
+}
+
+.fence[data-shown] .fence-line {
+  animation: line-in 0.5s cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation-delay: calc(var(--i) * var(--step) + 400ms);
+}
+
+@keyframes line-in {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: none; }
+}
+
+/* The closing band: the team circling Dino. */
+.orbit {
+  animation: orbit 48s linear infinite;
+}
+
+.orbit-reverse {
+  animation-direction: reverse;
+  animation-duration: 64s;
+}
+
+/* Keeps each bot upright while its ring turns. */
+.orbit > * > * {
+  animation: orbit 48s linear infinite reverse;
+}
+
+.orbit-reverse > * > * {
+  animation-direction: normal;
+  animation-duration: 64s;
+}
+
+@keyframes orbit {
+  to { transform: rotate(360deg); }
+}
+
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
+  .js .fence:not([data-shown]) .fence-line,
+  .fence[data-shown] .fence-line { opacity: 1; animation: none; }
+  .orbit,
+  .orbit > * > * { animation: none; }
+  .js [data-reveal]:not([data-shown]) { opacity: 1; transform: none; }
   .shimmer { animation: none; color: var(--fg-muted); background: none; }
-  .float { animation: none; }
+  .float,
+  .aurora,
+  .text-gradient,
+  .halo,
+  .beam,
+  .live-card::before,
+  .spinner,
+  .skeleton,
+  .appear { animation: none; }
+  .pulse { display: none; }
+  .marquee { mask-image: none; }
+  .marquee-track { animation: none; width: auto; flex-wrap: wrap; justify-content: center; gap: 16px 32px; }
+  .marquee-track > li { padding-right: 0; }
+  .marquee-copy { display: none; }
 }

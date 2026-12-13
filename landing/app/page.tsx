@@ -2,6 +2,7 @@ import { Features } from "@/components/site/features";
 import { Hero } from "@/components/site/hero";
 import { Nav } from "@/components/site/nav";
 import { Safety } from "@/components/site/safety";
+import { PageEffects } from "@/components/site/effects";
 import { Closing, Footer, Start } from "@/components/site/start";
 
 export default function Home() {
@@ -19,6 +20,7 @@ export default function Home() {
         <Closing />
       </main>
       <Footer />
+      <PageEffects />
     </>
   );
 }

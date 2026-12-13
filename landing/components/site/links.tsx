@@ -24,16 +24,21 @@ export function GitHubButton({ className }: { className?: string }) {
   );
 }
 
-/** The Mac download isn't published yet, so the control says so and does nothing. */
-export function DownloadSoon() {
+/** The Mac download isn't published yet, so the control says so and does nothing. `dark` sits on the closing band. */
+export function DownloadSoon({ tone }: { tone?: "dark" }) {
+  const dark = tone === "dark";
   return (
     <span
       aria-disabled
       title="The Mac app isn't released yet"
-      className="inline-flex h-11 cursor-default items-center gap-2.5 rounded-[10px] bg-tonal pr-2 pl-4 text-[15px] font-semibold text-fg-muted"
+      className={`inline-flex h-11 cursor-default items-center gap-2.5 rounded-[10px] pr-2 pl-4 text-[15px] font-semibold ${dark ? "bg-white/10 text-white/75" : "bg-tonal text-fg-muted"}`}
     >
       Download for Mac
-      <span className="rounded-[6px] bg-accent-surface px-2 py-1 text-[12px] font-semibold text-accent-text">Coming soon</span>
+      <span
+        className={`rounded-[6px] px-2 py-1 text-[12px] font-semibold ${dark ? "bg-[#5B5BD6]/30 text-[#C3C8FF]" : "bg-accent-surface text-accent-text"}`}
+      >
+        Coming soon
+      </span>
     </span>
   );
 }

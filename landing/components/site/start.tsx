@@ -1,9 +1,10 @@
 "use client";
 
 import Image from "next/image";
-import { useState } from "react";
+import { useState, type CSSProperties } from "react";
 import { Icon, type IconName } from "./icons";
 import { DownloadSoon, GitHubButton, GitHubMark, LICENSE_URL, RELEASES_URL, REPO_URL } from "./links";
+import { BotAvatar, type BotId } from "./team";
 
 const INSTALL = "curl -fsSL https://raw.githubusercontent.com/kienhaminh/rush_dino/main/scripts/install.sh | sudo bash -s -- --server";
 
@@ -17,14 +18,14 @@ export function Start() {
   return (
     <section id="start" aria-labelledby="start-title" className="border-t border-hair bg-sunken px-5 py-24 sm:px-8 sm:py-28">
       <div className="mx-auto max-w-[1160px]">
-        <div className="mx-auto max-w-[640px] text-center">
+        <div data-reveal className="mx-auto max-w-[640px] text-center">
           <h2 id="start-title" className="title-section">
             Get started
           </h2>
           <p className="lede mx-auto mt-5">Run the server on a machine you own, then connect the app to it.</p>
         </div>
 
-        <div className="mt-14 grid gap-4 lg:grid-cols-[minmax(0,0.8fr)_minmax(0,1.2fr)]">
+        <div data-reveal className="mt-14 grid gap-4 lg:grid-cols-[minmax(0,0.8fr)_minmax(0,1.2fr)]">
           <Option icon="laptop" title="Mac app" badge="Coming soon">
             <p className="text-[15px] leading-[1.55] text-fg-muted">
               A native app for talking to your team. It isn&apos;t released yet; until then, you can build it from source.
@@ -57,7 +58,7 @@ export function Start() {
 
         <ol className="mt-12 grid gap-8 sm:grid-cols-3">
           {STEPS.map((step, i) => (
-            <li key={step.title}>
+            <li key={step.title} data-reveal style={{ "--delay": `${i * 90}ms` } as CSSProperties}>
               <span className="flex size-8 items-center justify-center rounded-full bg-accent-surface text-[14px] font-semibold text-accent-text">
                 {i + 1}
               </span>
@@ -84,23 +85,73 @@ function Option({ icon, title, badge, children }: { icon: IconName; title: strin
   );
 }
 
-/** The closing call: the Mac app is on its way. */
+/** The team circling Dino on the closing band: two rings turning opposite ways. */
+const RINGS: { size: number; reverse?: boolean; bots: { bot: BotId; angle: number; px: number }[] }[] = [
+  { size: 270, bots: [{ bot: "anky", angle: 200, px: 52 }, { bot: "steg", angle: 20, px: 48 }] },
+  { size: 410, reverse: true, bots: [{ bot: "cera", angle: 130, px: 46 }, { bot: "para", angle: 320, px: 50 }] },
+];
+
+/** The closing call: the Mac app is on its way. Always dark, so the page ends on one strong note. */
 export function Closing() {
   return (
-    <section id="download" aria-labelledby="download-title" className="relative overflow-hidden border-t border-hair px-5 py-24 text-center sm:px-8 sm:py-32">
-      <div aria-hidden className="pointer-events-none absolute top-1/2 left-1/2 h-[620px] w-[900px] -translate-x-1/2 -translate-y-1/2 rounded-full bg-[radial-gradient(closest-side,var(--glow),transparent)]" />
-      <div className="relative mx-auto max-w-[640px]">
-        {/* eslint-disable-next-line @next/next/no-img-element -- a static portrait rendered by the app's avatar renderer */}
-        <img src="/bots/dino-hello.webp" alt="" width={136} height={136} className="float mx-auto size-[136px]" draggable={false} />
-        <h2 id="download-title" className="title-section mt-6">
+    <section id="download" aria-labelledby="download-title" className="relative overflow-hidden bg-[#09090F] px-5 pt-20 pb-28 text-center text-white sm:px-8 sm:pt-24 sm:pb-32">
+      <div aria-hidden className="pointer-events-none absolute inset-0">
+        <div className="absolute inset-0 bg-[radial-gradient(rgb(255_255_255/0.07)_1px,transparent_1.4px)] [background-size:24px_24px] [mask-image:radial-gradient(ellipse_60%_55%_at_50%_40%,#000,transparent_80%)]" />
+        <div className="absolute top-[180px] left-1/2 h-[640px] w-[980px] -translate-x-1/2 -translate-y-1/2 rounded-full bg-[radial-gradient(closest-side,rgb(91_91_214/0.5),transparent)]" />
+        <div className="absolute top-[260px] left-[62%] h-[420px] w-[560px] -translate-y-1/2 rounded-full bg-[radial-gradient(closest-side,rgb(172_123_232/0.25),transparent)]" />
+        <div className="absolute inset-x-0 top-0 h-px bg-[linear-gradient(90deg,transparent,rgb(139_147_255/0.5),transparent)]" />
+      </div>
+
+      <div className="relative mx-auto max-w-[720px]">
+        <div aria-hidden className="relative mx-auto h-[330px] w-[330px] scale-[0.8] sm:h-[430px] sm:w-[430px] sm:scale-100">
+          {RINGS.map((ring) => (
+            <div
+              key={ring.size}
+              className={`orbit absolute top-1/2 left-1/2 rounded-full border border-white/10 ${ring.reverse ? "orbit-reverse" : ""}`}
+              style={{ width: ring.size, height: ring.size, marginLeft: -ring.size / 2, marginTop: -ring.size / 2 }}
+            >
+              {ring.bots.map((b) => {
+                const r = ring.size / 2;
+                const rad = (b.angle * Math.PI) / 180;
+                return (
+                  <span
+                    key={b.bot}
+                    className="absolute -translate-x-1/2 -translate-y-1/2"
+                    style={{ left: r + r * Math.cos(rad), top: r + r * Math.sin(rad) }}
+                  >
+                    <span className="block">
+                      <BotAvatar bot={b.bot} presence="rest" size={b.px} />
+                    </span>
+                  </span>
+                );
+              })}
+            </div>
+          ))}
+          <div className="absolute top-1/2 left-1/2 size-[210px] -translate-x-1/2 -translate-y-1/2 rounded-full bg-[radial-gradient(closest-side,rgb(101_132_255/0.45),transparent)]" />
+          {/* eslint-disable-next-line @next/next/no-img-element -- a static portrait rendered by the app's avatar renderer */}
+          <img
+            src="/bots/dino-hello.webp"
+            alt=""
+            width={156}
+            height={156}
+            className="float absolute top-1/2 left-1/2 -mt-[78px] -ml-[78px] size-[156px]"
+            draggable={false}
+          />
+        </div>
+
+        <h2
+          id="download-title"
+          data-reveal
+          className="mt-4 bg-[linear-gradient(180deg,#FFFFFF_35%,#B4BBFF)] bg-clip-text text-[clamp(2.4rem,1.3rem+3.2vw,4.25rem)] leading-[1.04] font-[650] tracking-[-0.035em] text-balance text-transparent"
+        >
           Coming soon to your Mac.
         </h2>
-        <p className="lede mx-auto mt-5 max-w-[30rem]">
+        <p data-reveal className="mx-auto mt-5 max-w-[30rem] text-[1.0625rem] leading-[1.6] text-white/65" style={{ "--delay": "80ms" } as CSSProperties}>
           Follow along on GitHub to hear when the Mac app is out. Windows comes after that.
         </p>
-        <div className="mt-9 flex flex-wrap items-center justify-center gap-3">
+        <div data-reveal className="mt-9 flex flex-wrap items-center justify-center gap-3" style={{ "--delay": "160ms" } as CSSProperties}>
           <GitHubButton />
-          <DownloadSoon />
+          <DownloadSoon tone="dark" />
         </div>
       </div>
     </section>

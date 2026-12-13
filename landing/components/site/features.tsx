@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import type { CSSProperties, ReactNode } from "react";
 import { Icon } from "./icons";
 import { BotAvatar, HarnessLogo, Logo, type BotId } from "./team";
 
@@ -120,7 +120,7 @@ export function Features() {
   return (
     <section id="features" aria-labelledby="features-title" className="px-5 py-24 sm:px-8 sm:py-28">
       <div className="mx-auto max-w-[1160px]">
-        <div className="mx-auto max-w-[640px] text-center">
+        <div data-reveal className="mx-auto max-w-[640px] text-center">
           <h2 id="features-title" className="title-section">
             Everything you&apos;d want in a team.
           </h2>
@@ -129,15 +129,17 @@ export function Features() {
           </p>
         </div>
         <ul className="mt-14 grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-          {FEATURES.map((f) => (
-            <li key={f.title} className="flex flex-col rounded-[20px] bg-item p-2">
-              <figure className="flex h-[188px] items-center justify-center rounded-[14px] px-5">
-                <figcaption className="sr-only">{f.label}</figcaption>
-                {f.moment}
-              </figure>
-              <div className="px-4 pt-2 pb-5">
-                <h3 className="text-[17px] font-semibold tracking-[-0.01em]">{f.title}</h3>
-                <p className="mt-1.5 text-[15px] leading-[1.55] text-fg-muted">{f.body}</p>
+          {FEATURES.map((f, i) => (
+            <li key={f.title} data-reveal style={{ "--delay": `${(i % 3) * 90}ms` } as CSSProperties} className="flex">
+              <div className="spotlight flex flex-1 flex-col rounded-[20px] bg-item p-2 transition-transform duration-300 ease-out-soft hover:-translate-y-1">
+                <figure className="flex h-[188px] items-center justify-center rounded-[14px] px-5">
+                  <figcaption className="sr-only">{f.label}</figcaption>
+                  {f.moment}
+                </figure>
+                <div className="px-4 pt-2 pb-5">
+                  <h3 className="text-[17px] font-semibold tracking-[-0.01em]">{f.title}</h3>
+                  <p className="mt-1.5 text-[15px] leading-[1.55] text-fg-muted">{f.body}</p>
+                </div>
               </div>
             </li>
           ))}
