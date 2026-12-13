@@ -1,16 +1,17 @@
-//! Board page: a read-only five-column view of the bots' tasks beside a collapsible sidebar of
-//! views (all tasks, any checked bots), with a search filter and a live task drawer.
+//! Board page: a read-only five-column view of the bots' tasks, a view picker (all tasks, any
+//! checked bots) and a search filter in the header row, and a live task drawer.
 //! The rules live in `crate::models::board`; this module only renders them.
 
 use gpui::{
-    AnyElement, App, AppContext as _, BoxShadow, Context, Entity, FocusHandle, Focusable as _,
-    FontWeight, Hsla, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _,
-    Render, SharedString, StatefulInteractiveElement as _, Styled, Subscription, Window, div,
-    prelude::FluentBuilder as _, px,
+    Anchor, AnyElement, App, AppContext as _, BoxShadow, Context, Entity, FocusHandle,
+    Focusable as _, FontWeight, Hsla, InteractiveElement as _, IntoElement, KeyDownEvent,
+    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled,
+    Subscription, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
     ActiveTheme as _, Icon, IconName, Sizable as _, h_flex,
     input::{Input, InputEvent, InputState},
+    menu::{DropdownMenu as _, PopupMenuItem},
     scroll::{ScrollableElement as _, Scrollbar, ScrollbarMode},
     spinner::Spinner,
     v_flex,
@@ -23,13 +24,12 @@ use crate::models::{
     board_columns, board_empty_column_text, board_expected_proof, board_load_state,
     board_open_task, board_sidebar, board_status_tone, task_status_label,
 };
-use crate::shell::page_sidebar::{sidebar_header, sidebar_page};
 use crate::shell::{WINDOW_HEADER_HEIGHT, window_drag};
 use crate::state::{AppState, NavSection};
 use crate::theme::{
-    ActiveRushTheme as _, PAGE_SIDEBAR_WIDTH, RADIUS_LG, RADIUS_MD, RADIUS_PILL, RADIUS_SM,
-    RADIUS_XS, RushTheme, TYPE_BODY, TYPE_HEADLINE, TYPE_MICRO, TYPE_SECONDARY, TYPE_TITLE,
-    field_control, ghost_button, icon_button, primary_button,
+    ActiveRushTheme as _, RADIUS_LG, RADIUS_MD, RADIUS_PILL, RADIUS_XS, RushTheme, TYPE_BODY,
+    TYPE_HEADLINE, TYPE_MICRO, TYPE_SECONDARY, TYPE_TITLE, field_control, ghost_button,
+    icon_button, primary_button,
 };
 use crate::views::chat::avatar::render_bot_avatar;
 
@@ -55,8 +55,6 @@ pub struct BoardView {
     was_open: bool,
     /// Take focus at the next render, so Tab and Esc reach the page once it opens.
     needs_focus: bool,
-    /// The sidebar's list of views.
-    views_scroll: gpui::ScrollHandle,
     /// The columns' sideways scroll, shown by a scrollbar when the window is narrow.
     columns_scroll: gpui::ScrollHandle,
     _subscriptions: Vec<Subscription>,
@@ -90,7 +88,6 @@ impl BoardView {
             focused_task: None,
             was_open: open,
             needs_focus: open,
-            views_scroll: gpui::ScrollHandle::new(),
             columns_scroll: gpui::ScrollHandle::new(),
             _subscriptions: vec![search_sub, state_sub],
         }
@@ -141,151 +138,101 @@ impl BoardView {
         }
     }
 
-    fn render_sidebar(
+    /// The view picker at the left of the header row: the current view (All tasks, one bot or
+    /// a count of bots) with its avatar and a chevron. Its menu lists All tasks and each bot with
+    /// its count, in the old sidebar's order; a bot item checks or unchecks that bot, so several
+    /// bots can show at once. Tab reaches the button; Enter or Space opens the menu, and the
+    /// arrow keys and Enter choose.
+    fn view_picker(
         &self,
         views: &BoardSidebar,
         show_counts: bool,
         rush: RushTheme,
-        window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let agents = self.app_state.read(cx).agents.clone();
-        let count = |n: usize| show_counts.then_some(n);
-        let all = self.view_row(
-            0,
-            BoardScope::All,
-            Icon::new(KitIcon::Columns3)
-                .size(px(16.0))
-                .text_color(rush.icon)
-                .into_any_element(),
-            "All tasks".to_owned(),
-            count(views.all),
-            rush,
-            cx,
-        );
-        let bots: Vec<AnyElement> = views
+        let scope = self.filter.scope.clone();
+        let (leading, label) = match &scope {
+            BoardScope::Bots(ids) if ids.len() == 1 => (
+                avatar(&ids[0], &agents, 18.0, cx),
+                board_agent_name(&ids[0], &agents),
+            ),
+            BoardScope::Bots(ids) => (
+                Icon::new(KitIcon::Columns3)
+                    .size(px(16.0))
+                    .text_color(rush.icon)
+                    .into_any_element(),
+                format!("{} bots", ids.len()),
+            ),
+            BoardScope::All => (
+                Icon::new(KitIcon::Columns3)
+                    .size(px(16.0))
+                    .text_color(rush.icon)
+                    .into_any_element(),
+                "All tasks".to_owned(),
+            ),
+        };
+        let all = views.all;
+        let bots: Vec<(String, String, usize)> = views
             .bots
             .iter()
-            .enumerate()
-            .map(|(index, (id, n))| {
-                let leading = if id == "operator" {
-                    div().size(px(18.0)).into_any_element()
-                } else {
-                    avatar(id, &agents, 18.0, cx)
-                };
-                self.view_row(
-                    1 + index,
-                    BoardScope::bot(id.clone()),
-                    leading,
-                    board_agent_name(id, &agents),
-                    count(*n),
-                    rush,
-                    cx,
-                )
-            })
+            .map(|(id, n)| (id.clone(), board_agent_name(id, &agents), *n))
             .collect();
-        v_flex()
-            .w(px(PAGE_SIDEBAR_WIDTH))
-            .h_full()
-            .flex_shrink_0()
-            .child(sidebar_header(
-                "board-sidebar-header",
-                self.app_state.read(cx),
-                window,
-            ))
+        let board = cx.entity();
+        ghost_button("board-view-picker")
             .child(
-                div()
-                    .id("board-views")
-                    .relative()
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .track_scroll(&self.views_scroll)
+                h_flex()
+                    .gap_2()
+                    .items_center()
+                    .text_color(rush.text)
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(leading)
+                    .child(div().max_w(px(220.0)).truncate().child(label))
                     .child(
-                        v_flex()
-                            .w_full()
-                            .px_2()
-                            .pb_3()
-                            .gap_1()
-                            .child(all)
-                            .child(self.bots_label(rush, cx))
-                            .child(v_flex().gap_px().children(bots)),
-                    )
-                    .vertical_scrollbar(&self.views_scroll),
+                        Icon::new(IconName::ChevronDown)
+                            .size(px(12.0))
+                            .text_color(rush.icon),
+                    ),
             )
-            .into_any_element()
-    }
-
-    /// A sidebar view row (mock `.vr`): icon or avatar, name, count; the chosen one on
-    /// `selection`. Tab reaches it and Enter or Space chooses it. A bot row checks or unchecks
-    /// its bot, so several bots can show at once, and a checked bot row shows a check.
-    #[allow(clippy::too_many_arguments)]
-    fn view_row(
-        &self,
-        index: usize,
-        scope: BoardScope,
-        leading: AnyElement,
-        label: String,
-        count: Option<usize>,
-        rush: RushTheme,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let bot_row = match &scope {
-            BoardScope::Bots(ids) if ids.len() == 1 => Some(ids[0].clone()),
-            _ => None,
-        };
-        let selected = match &bot_row {
-            Some(id) => self.filter.scope.has_bot(id),
-            None => self.filter.scope == scope,
-        };
-        let checked = selected && bot_row.is_some();
-        h_flex()
-            .id(("board-view", index))
-            .h(px(32.0))
-            .px(px(10.0))
-            .gap(px(10.0))
-            .items_center()
-            .rounded(RADIUS_SM)
-            .tab_index(0)
-            .border_1()
-            .border_color(gpui::transparent_black())
-            .focus_visible(move |s| s.border_color(rush.accent))
-            .cursor_pointer()
-            .text_size(TYPE_SECONDARY)
-            .text_color(rush.text)
-            .map(|this| {
-                if selected {
-                    this.bg(rush.selection)
-                } else {
-                    this.hover(|s| s.bg(rush.fill))
-                }
-            })
-            .active(|s| s.bg(rush.selection))
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.filter.scope = match &bot_row {
-                    Some(id) => this.filter.scope.toggle_bot(id),
-                    None => scope.clone(),
+            .dropdown_menu_with_anchor(Anchor::TopLeft, move |menu, _, _| {
+                let with_count = |label: &str, n: usize| {
+                    if show_counts {
+                        format!("{label}  {n}")
+                    } else {
+                        label.to_owned()
+                    }
                 };
-                cx.notify();
-            }))
-            .child(leading)
-            .child(div().flex_1().min_w_0().truncate().child(label))
-            .when_some(count, |this, n| {
-                this.child(
-                    div()
-                        .flex_shrink_0()
-                        .text_size(TYPE_MICRO)
-                        .text_color(rush.text_subtle)
-                        .child(n.to_string()),
-                )
-            })
-            .when(checked, |this| {
-                this.child(
-                    Icon::new(IconName::Check)
-                        .size(px(14.0))
-                        .flex_shrink_0()
-                        .text_color(rush.text),
-                )
+                let mut menu = menu.min_w(px(220.0)).item(
+                    PopupMenuItem::new(with_count("All tasks", all))
+                        .checked(scope == BoardScope::All)
+                        .on_click({
+                            let board = board.clone();
+                            move |_, _, cx| {
+                                board.update(cx, |this, cx| {
+                                    this.filter.scope = BoardScope::All;
+                                    cx.notify();
+                                });
+                            }
+                        }),
+                );
+                if !bots.is_empty() {
+                    menu = menu.separator().label("Bots");
+                }
+                for (id, name, n) in &bots {
+                    let board = board.clone();
+                    let bot = id.clone();
+                    menu = menu.item(
+                        PopupMenuItem::new(with_count(name, *n))
+                            .checked(scope.has_bot(id))
+                            .on_click(move |_, _, cx| {
+                                board.update(cx, |this, cx| {
+                                    this.filter.scope = this.filter.scope.toggle_bot(&bot);
+                                    cx.notify();
+                                });
+                            }),
+                    );
+                }
+                menu
             })
             .into_any_element()
     }
@@ -732,30 +679,27 @@ impl Render for BoardView {
             }
         };
 
+        // Counts wait for the first load and hide on an error: a missing count is not zero.
+        let show_counts = load == BoardLoad::Ready;
+        let picker = self.view_picker(&views, show_counts, rush, cx);
+
         let content = v_flex()
             .relative()
             .size_full()
             .child(
-                window_drag(h_flex().id("board-header"))
+                h_flex()
                     .h(WINDOW_HEADER_HEIGHT)
                     .flex_shrink_0()
-                    .pl(padding)
+                    .pl(crate::shell::row_start(
+                        padding,
+                        self.app_state.read(cx),
+                        window,
+                    ))
                     .pr(padding)
+                    .gap_3()
                     .items_center()
-                    .child(
-                        crate::theme::toolbar_title(div())
-                            .min_w_0()
-                            .truncate()
-                            .text_color(rush.text)
-                            .child("Board"),
-                    ),
-            )
-            .child(
-                h_flex()
-                    .flex_shrink_0()
-                    .items_center()
-                    .px(padding)
-                    .pt(padding)
+                    .child(picker)
+                    .child(window_drag(div().id("board-header")).flex_1().h_full())
                     .child(
                         div()
                             .w(px(SEARCH_WIDTH))
@@ -768,46 +712,17 @@ impl Render for BoardView {
             })
             .into_any_element();
 
-        // Counts wait for the first load and hide on an error: a missing count is not zero.
-        let show_counts = load == BoardLoad::Ready;
-        let sidebar = self.render_sidebar(&views, show_counts, rush, window, cx);
-
         div()
             .id("board")
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(Self::on_key))
             .size_full()
-            .child(sidebar_page(sidebar, content, rush))
-    }
-}
-
-/// A sidebar group label (mock `.vl`): 12px `textSubtle`, sitting low in its 28px band.
-impl BoardView {
-    /// The Bots group label; while any bot is checked it carries Clear, which unchecks them
-    /// all and goes back to All tasks.
-    fn bots_label(&self, rush: RushTheme, cx: &mut Context<Self>) -> AnyElement {
-        let checked = matches!(self.filter.scope, BoardScope::Bots(_));
-        h_flex()
-            .h(px(28.0))
-            .pt_2()
-            .pl(px(10.0))
-            .items_center()
-            .text_size(TYPE_MICRO)
-            .text_color(rush.text_subtle)
-            .child(div().flex_1().min_w_0().child("Bots"))
-            .when(checked, |this| {
-                this.child(
-                    // 20px tall so the label row keeps its 28px height.
-                    ghost_button("board-bots-clear")
-                        .h(px(20.0))
-                        .label("Clear")
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.filter.scope = BoardScope::All;
-                            cx.notify();
-                        })),
-                )
-            })
-            .into_any_element()
+            .child(crate::shell::work_area(
+                content,
+                rush,
+                self.app_state.read(cx),
+                window,
+            ))
     }
 }
 

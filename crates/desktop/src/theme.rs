@@ -1233,9 +1233,26 @@ pub fn segmented<T: Copy + PartialEq + 'static>(
     rush: &RushTheme,
     on_select: impl Fn(T, &mut Window, &mut App) + Clone + 'static,
 ) -> SegmentedControl<T> {
+    segmented_labeled(
+        id_prefix,
+        options.iter().map(|&(v, l)| (v, l.into())).collect(),
+        selected,
+        rush,
+        on_select,
+    )
+}
+
+/// [`segmented`] with labels built at run time (for example a name and its count).
+pub fn segmented_labeled<T: Copy + PartialEq + 'static>(
+    id_prefix: &'static str,
+    options: Vec<(T, SharedString)>,
+    selected: T,
+    rush: &RushTheme,
+    on_select: impl Fn(T, &mut Window, &mut App) + Clone + 'static,
+) -> SegmentedControl<T> {
     SegmentedControl {
         id_prefix,
-        options: options.to_vec(),
+        options,
         selected,
         rush: *rush,
         disabled: false,
@@ -1266,7 +1283,7 @@ type SegmentHandler<T> = std::rc::Rc<dyn Fn(T, &mut Window, &mut App)>;
 #[derive(IntoElement)]
 pub struct SegmentedControl<T: Copy + PartialEq + 'static> {
     id_prefix: &'static str,
-    options: Vec<(T, &'static str)>,
+    options: Vec<(T, SharedString)>,
     selected: T,
     rush: RushTheme,
     disabled: bool,

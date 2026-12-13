@@ -79,6 +79,22 @@ fn page_x0(w: f32) -> f32 {
     side_width(w) + 288.0
 }
 
+/// Centre of Brain's tab `index` (Memory, Skills, Learning) in the header row: after the app
+/// sidebar, or after the notch when it is hidden.
+fn tab_x(w: f32, index: usize) -> f32 {
+    let first = if side_width(w) > 0.0 {
+        side_width(w) + 66.0
+    } else {
+        174.0
+    };
+    first + [0.0, 74.0, 151.0][index]
+}
+
+/// Centre of Learning's section `index` (Health, Agenda, Research) in the second row.
+fn sub_x(w: f32, index: usize) -> f32 {
+    side_width(w) + 52.0 + [0.0, 58.0, 124.0][index]
+}
+
 fn shift(w: f32) -> f32 {
     side_width(w) - 48.0
 }
@@ -281,7 +297,7 @@ fn scenes() -> Vec<Scene> {
         click_scene("home_work_board", setup_home, |w, _| (w - 160.0, 192.0)),
         // Inspector Setup "Model" select opens its popup menu.
         click_scene("home_setup_model", setup_home, |w, _| (w - 80.0, 680.0)),
-        // Board: views sidebar, columns, drawer, empty, loading and error; the small window
+        // Board: view picker, columns, drawer, empty, loading and error; the small window
         // scrolls sideways.
         scene("board", setup_board, true),
         scene("board_task", setup_board_task, true),
@@ -300,20 +316,31 @@ fn scenes() -> Vec<Scene> {
         click_scene("board_expand_click", setup_board_collapsed, |_, _| {
             (106.0, 23.0)
         }),
-        // A bot view (sidebar rows: All tasks, Bots).
-        click_scene("board_view_bot", setup_board, |w, _| {
-            (180.0 + shift(w), 229.0)
+        // The view picker's menu (All tasks, then each bot with its count).
+        click_scene("board_view_menu", setup_board, |w, _| {
+            (side_width(w) + 80.0, 23.0)
         }),
-        // Tab reaches the views, ↓ walks them and Enter chooses the focused one (Dino).
+        // A bot view: open the picker, choose the first bot (Dino).
+        steps_scene(
+            "board_view_bot",
+            setup_board,
+            Some(|w, _| (side_width(w) + 80.0, 23.0)),
+            &[|w, _| (side_width(w) + 80.0, 117.0)],
+            None,
+        ),
+        // Tab reaches the picker, Enter opens its menu, ↓ walks the views and Enter chooses
+        // the focused one.
         steps_scene(
             "board_keyboard_view",
             setup_board,
             None,
             &[],
-            Some("tab tab down enter"),
+            Some("tab enter down down enter"),
         ),
-        // Many bots: the views list scrolls.
-        scene("board_many_bots", setup_board_many_bots, false),
+        // Many bots: the picker's menu lists them all.
+        click_scene("board_many_bots", setup_board_many_bots, |w, _| {
+            (side_width(w) + 80.0, 23.0)
+        }),
         // A click on the scrim closes the drawer without opening the card under it.
         click_scene("board_task_scrim", setup_board_task, |w, _| {
             (560.0 + shift(w), 200.0)
@@ -330,7 +357,7 @@ fn scenes() -> Vec<Scene> {
         steps_scene(
             "board_filter_none",
             setup_board,
-            Some(|w, _| (450.0 + shift(w), 84.0)),
+            Some(|w, _| (w - 136.0, 23.0)),
             &[],
             Some("z z z"),
         ),
@@ -338,45 +365,43 @@ fn scenes() -> Vec<Scene> {
         steps_scene(
             "board_search_escape",
             setup_board,
-            Some(|w, _| (450.0 + shift(w), 84.0)),
+            Some(|w, _| (w - 136.0, 23.0)),
             &[],
             Some("z z z escape"),
         ),
         // Brain: Memory list, inspector (docked and floating), History with Undo, Skills,
-        // Learning, loading and error. Sidebar tabs sit at y 61/93/125; the
-        // Memory rows used below are a pin (120), Guidance (230), a bot's (377) and a
-        // project's memory with inline code (470).
+        // Learning, loading and error. The tabs sit in the header row; the
+        // Memory rows used below are a pin (152), Guidance (262), a bot's (409) and a
+        // project's memory with inline code (502).
         scene("brain", setup_brain, true),
         Scene {
             small: true,
             ..click_scene("brain_inspector", setup_brain, |w, _| {
-                (472.0 + shift(w), 120.0)
+                (472.0 + shift(w), 152.0)
             })
         },
         Scene {
             small: true,
             ..click_scene("brain_record_inspector", setup_brain, |w, _| {
-                (472.0 + shift(w), 470.0)
+                (472.0 + shift(w), 502.0)
             })
         },
         click_scene("brain_guidance_inspector", setup_brain, |w, _| {
-            (472.0 + shift(w), 230.0)
+            (472.0 + shift(w), 262.0)
         }),
         click_scene("brain_bot_inspector", setup_brain, |w, _| {
-            (472.0 + shift(w), 377.0)
+            (472.0 + shift(w), 409.0)
         }),
         // Esc closes the inspector. Search hides until wanted: its button atop the sidebar or
         // "/" opens it; Esc clears it, then hides it.
         steps_scene(
             "brain_inspector_esc",
             setup_brain,
-            Some(|w, _| (472.0 + shift(w), 470.0)),
+            Some(|w, _| (472.0 + shift(w), 502.0)),
             &[],
             Some("escape"),
         ),
-        click_scene("brain_search_open", setup_brain, |w, _| {
-            (314.0 + shift(w), 23.0)
-        }),
+        click_scene("brain_search_open", setup_brain, |w, _| (w - 38.0, 23.0)),
         steps_scene("brain_search", setup_brain, None, &[], Some("/ b u n")),
         steps_scene(
             "brain_search_cleared",
@@ -404,7 +429,7 @@ fn scenes() -> Vec<Scene> {
         steps_scene(
             "brain_collapsed_inspector",
             setup_brain_collapsed,
-            Some(|w, _| (300.0 + shift(w), 470.0)),
+            Some(|w, _| (300.0 + shift(w), 502.0)),
             &[],
             None,
         ),
@@ -412,21 +437,21 @@ fn scenes() -> Vec<Scene> {
         steps_scene(
             "brain_collapsed_skills",
             setup_brain,
-            Some(|w, _| (140.0 + shift(w), 93.0)),
+            Some(|w, _| (tab_x(w, 1), 23.0)),
             &[],
             Some("cmd-\\"),
         ),
         steps_scene(
             "brain_collapsed_learning",
             setup_brain_learning,
-            Some(|w, _| (140.0 + shift(w), 125.0)),
-            &[|w, _| (458.0 + shift(w), 23.0)],
+            Some(|w, _| (tab_x(w, 2), 23.0)),
+            &[|w, _| (sub_x(w, 1), 66.0)],
             Some("cmd-\\"),
         ),
         steps_scene(
             "brain_collapsed_history",
             setup_brain,
-            Some(|w, _| (w - 56.0, 23.0)),
+            Some(|w, _| (w - 56.0, 66.0)),
             &[],
             Some("cmd-\\"),
         ),
@@ -434,33 +459,33 @@ fn scenes() -> Vec<Scene> {
         Scene {
             small: true,
             ..click_scene("brain_long_code_inspector", setup_brain, |w, _| {
-                (472.0 + shift(w), 578.0)
+                (472.0 + shift(w), 610.0)
             })
         },
         // A staged Guidance item: its row's marker, then its inspector's title.
         scene("brain_staged", setup_brain_learning, false),
         click_scene("brain_staged_inspector", setup_brain_learning, |w, _| {
-            (472.0 + shift(w), 120.0)
+            (472.0 + shift(w), 152.0)
         }),
-        click_scene("brain_history", setup_brain, |w, _| (w - 56.0, 23.0)),
+        click_scene("brain_history", setup_brain, |w, _| (w - 56.0, 66.0)),
         click_scene(
             "brain_history_undo_failed",
             setup_brain_undo_failed,
-            |w, _| (w - 56.0, 23.0),
+            |w, _| (w - 56.0, 66.0),
         ),
-        click_scene("brain_skills", setup_brain, |w, _| (140.0 + shift(w), 93.0)),
+        click_scene("brain_skills", setup_brain, |w, _| (tab_x(w, 1), 23.0)),
         steps_scene(
             "brain_skill_inspector",
             setup_brain,
-            Some(|w, _| (140.0 + shift(w), 93.0)),
-            &[|w, _| (536.0 + shift(w), 120.0)],
+            Some(|w, _| (tab_x(w, 1), 23.0)),
+            &[|w, _| (536.0 + shift(w), 152.0)],
             None,
         ),
         steps_scene(
             "brain_undo_menu",
             setup_brain,
-            Some(|w, _| (w - 56.0, 23.0)),
-            &[|w, _| (w - 56.0, 153.0)],
+            Some(|w, _| (w - 56.0, 66.0)),
+            &[|w, _| (w - 56.0, 196.0)],
             None,
         ),
         scene("brain_loading", setup_brain_loading, false),
@@ -477,34 +502,34 @@ fn scenes() -> Vec<Scene> {
             setup_brain,
             None,
             &[],
-            Some("tab tab tab tab tab tab tab tab tab tab tab tab down down"),
+            Some("tab tab tab tab tab tab tab down"),
         ),
         steps_scene(
             "brain_skill_proposals",
             setup_brain_skill_proposals,
-            Some(|w, _| (140.0 + shift(w), 93.0)),
-            &[|w, _| (536.0 + shift(w), 120.0)],
+            Some(|w, _| (tab_x(w, 1), 23.0)),
+            &[|w, _| (536.0 + shift(w), 152.0)],
             None,
         ),
         steps_scene(
             "brain_learning_health",
             setup_brain_learning,
-            Some(|w, _| (140.0 + shift(w), 125.0)),
-            &[|w, _| (536.0 + shift(w), 254.0)],
+            Some(|w, _| (tab_x(w, 2), 23.0)),
+            &[|w, _| (536.0 + shift(w), 286.0)],
             None,
         ),
         steps_scene(
             "brain_learning_agenda",
             setup_brain_learning,
-            Some(|w, _| (140.0 + shift(w), 125.0)),
-            &[|w, _| (458.0 + shift(w), 23.0), |_, _| (536.0, 134.0)],
+            Some(|w, _| (tab_x(w, 2), 23.0)),
+            &[|w, _| (sub_x(w, 1), 66.0), |_, _| (536.0, 134.0)],
             None,
         ),
         steps_scene(
             "brain_learning_research",
             setup_brain_learning,
-            Some(|w, _| (140.0 + shift(w), 125.0)),
-            &[|w, _| (534.0 + shift(w), 23.0), |_, _| (536.0, 164.0)],
+            Some(|w, _| (tab_x(w, 2), 23.0)),
+            &[|w, _| (sub_x(w, 2), 66.0), |_, _| (536.0, 164.0)],
             None,
         ),
         // Spaces: sources and quick access on the left; the open Space's files, and beside them who works

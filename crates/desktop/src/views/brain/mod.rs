@@ -1,6 +1,6 @@
-//! Brain page (docs/features/memory.md, "The desktop Brain screen"): a collapsible left column
-//! with the Memory, Skills and Learning tabs, the Scope filter and a search that
-//! shows when wanted; the tab's list under a header row; and an inspector.
+//! Brain page (docs/features/memory.md, "The desktop Brain screen"): a header row with the
+//! Memory, Skills and Learning tabs and the search, a second row with the tab's own controls
+//! (Scope and filters, Learning's sections), the tab's list, and an inspector.
 //! Rules live in `crate::models::brain`; data lives on `AppState::brain` (see `load`).
 
 mod learning;
@@ -10,15 +10,13 @@ mod parts;
 mod skills;
 
 use gpui::{
-    AnyElement, AppContext as _, Context, Entity, FocusHandle, Focusable as _, FontWeight,
-    InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Render,
-    StatefulInteractiveElement as _, Styled, Subscription, Window, div,
-    prelude::FluentBuilder as _, px,
+    AnyElement, AppContext as _, Context, Entity, FocusHandle, Focusable as _,
+    InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Render, Styled,
+    Subscription, Window, div, px,
 };
 use gpui_component::{
-    h_flex,
+    Icon, h_flex,
     input::{InputEvent, InputState},
-    v_flex,
 };
 use gpui_kit_assets::IconName as KitIcon;
 
@@ -26,14 +24,13 @@ use crate::fonts::MONO_FONT_FAMILY;
 use crate::models::AgentSummary;
 use crate::models::brain::{
     BrainData, BrainTab, EscapeStep, LearningSection, MemoryFilter, ScopeNames, escape_step,
-    memory_entries, scope_counts, tab_count,
+    tab_count,
 };
-use crate::shell::page_sidebar::{header_icon_button, sidebar_header_with, sidebar_page};
 use crate::shell::{WINDOW_HEADER_HEIGHT, window_drag};
 use crate::state::{AppState, NavSection};
 use crate::theme::{
-    ActiveRushTheme as _, EmbeddedField, PAGE_SIDEBAR_WIDTH, RADIUS_SM, RushTheme, TYPE_MICRO,
-    TYPE_SECONDARY, embedded_search,
+    ActiveRushTheme as _, EmbeddedField, RADIUS_SM, RushTheme, TYPE_MICRO, embedded_search,
+    icon_button, segmented_labeled,
 };
 
 /// Inspector width (mock `.br-ins`).
@@ -269,7 +266,7 @@ impl BrainView {
         }
     }
 
-    /// The search field shared by the sidebar and compact header.
+    /// The search field in the header row.
     fn search_field(&self, rush: RushTheme) -> AnyElement {
         let field = embedded_search(&self.search, &rush).bg(rush.item).suffix(
             div()
@@ -278,127 +275,88 @@ impl BrainView {
                 .text_color(rush.text_subtle)
                 .child("/"),
         );
-        EmbeddedField::new(field, self.search.clone()).into_any_element()
-    }
-
-    /// The Search button of the sidebar's top band.
-    fn search_button(&self, id: &'static str, cx: &mut Context<Self>) -> AnyElement {
-        header_icon_button(id, KitIcon::Search, search_label(self.tab))
-            .on_click(cx.listener(|this, _, window, cx| this.open_search(window, cx)))
+        div()
+            .w(px(220.0))
+            .child(EmbeddedField::new(field, self.search.clone()))
             .into_any_element()
     }
 
-    /// The tab's header row (46px, drags the window): `leading` then `trailing` at its end.
-    pub(super) fn header_row(
+    /// The first header row (46px, drags the window): the tabs with their counts at the left,
+    /// the search at the right.
+    pub(super) fn top_row(
+        &self,
+        data: &BrainData,
+        rush: RushTheme,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let state = self.app_state.read(cx);
+        let options: Vec<(BrainTab, gpui::SharedString)> = BrainTab::shown(state.developer_mode)
+            .iter()
+            .map(|&tab| {
+                let label = match tab_count(data, tab) {
+                    Some(n) => format!("{} {n}", tab.label()),
+                    None => tab.label().to_owned(),
+                };
+                (tab, label.into())
+            })
+            .collect();
+        let pad = crate::theme::page_content_padding(window);
+        let start = crate::shell::row_start(pad, state, window);
+        let brain = cx.entity();
+        let tabs = segmented_labeled(
+            "brain-tab",
+            options,
+            self.tab,
+            &rush,
+            move |tab, window, cx| {
+                brain.update(cx, |this, cx| this.set_tab(tab, window, cx));
+            },
+        );
+        let search = if self.search_shown() {
+            self.search_field(rush)
+        } else {
+            icon_button("brain-search")
+                .w(px(28.0))
+                .h(px(28.0))
+                .p_0()
+                .rounded(RADIUS_SM)
+                .tooltip(search_label(self.tab))
+                .child(Icon::new(KitIcon::Search).size(px(16.0)))
+                .on_click(cx.listener(|this, _, window, cx| this.open_search(window, cx)))
+                .into_any_element()
+        };
+        h_flex()
+            .h(WINDOW_HEADER_HEIGHT)
+            .flex_shrink_0()
+            .pl(start)
+            .pr(pad)
+            .gap_3()
+            .items_center()
+            .child(tabs)
+            .child(window_drag(div().id("brain-drag")).flex_1().h_full())
+            .child(search)
+            .into_any_element()
+    }
+
+    /// The tab's second row (40px, drags the window): `leading` then `trailing` at its end.
+    pub(super) fn sub_row(
         &self,
         id: &'static str,
         leading: Vec<AnyElement>,
         trailing: Vec<AnyElement>,
         window: &Window,
     ) -> AnyElement {
+        let pad = crate::theme::page_content_padding(window);
         h_flex()
-            .h(WINDOW_HEADER_HEIGHT)
+            .h(px(40.0))
             .flex_shrink_0()
-            .pl(crate::theme::page_content_padding(window))
-            .pr(crate::theme::page_content_padding(window))
+            .px(pad)
             .gap_3()
             .items_center()
             .children(leading)
             .child(window_drag(div().id(id)).flex_1().h_full())
             .children(trailing)
-            .into_any_element()
-    }
-
-    fn render_side(
-        &self,
-        data: &BrainData,
-        names: &ScopeNames,
-        rush: RushTheme,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let developer_mode = self.app_state.read(cx).developer_mode;
-        let tabs: Vec<AnyElement> = BrainTab::shown(developer_mode)
-            .iter()
-            .map(|&tab| {
-                let count = tab_count(data, tab).map(|n| n.to_string());
-                let row = side_row(
-                    ("brain-tab", tab as usize),
-                    tab.label().into(),
-                    count,
-                    self.tab == tab,
-                    rush,
-                );
-                parts::activatable(row, rush, cx, move |this, window, cx| {
-                    this.set_tab(tab, window, cx)
-                })
-                .into_any_element()
-            })
-            .collect();
-
-        // History has no scope, so the Scope filter shows only beside the list.
-        let scopes = (self.tab == BrainTab::Memory && !self.history)
-            .then(|| {
-                let records = data.records.ready()?;
-                let pins = data.pins.ready().map_or(&[][..], Vec::as_slice);
-                let entries = memory_entries(records, pins, &[]);
-                Some(scope_counts(&entries, self.filter.status, names))
-            })
-            .flatten();
-
-        let header_buttons = vec![self.search_button("brain-side-search", cx)];
-
-        v_flex()
-            .id("brain-side")
-            .w(px(PAGE_SIDEBAR_WIDTH))
-            .h_full()
-            .flex_shrink_0()
-            .child(sidebar_header_with(
-                "brain-side-header",
-                header_buttons,
-                self.app_state.read(cx),
-                window,
-            ))
-            .when(self.search_shown(), |this| {
-                this.child(div().px(px(10.0)).pb_3().child(self.search_field(rush)))
-            })
-            .child(v_flex().px(px(10.0)).children(tabs))
-            .when_some(scopes, |this, scopes| {
-                let rows = scopes.into_iter().enumerate().map(|(index, scope)| {
-                    let selected = self.filter.scope == scope.key;
-                    let key = scope.key.clone();
-                    let row = side_row(
-                        ("brain-scope", index),
-                        scope.label.into(),
-                        Some(scope.count.to_string()),
-                        selected,
-                        rush,
-                    );
-                    parts::activatable(row, rush, cx, move |this, _, cx| {
-                        this.filter.scope = key.clone();
-                        cx.notify();
-                    })
-                    .into_any_element()
-                });
-                this.child(
-                    v_flex()
-                        .mx(px(10.0))
-                        .mt_3()
-                        .pt_3()
-                        .border_t_1()
-                        .border_color(rush.hair)
-                        .child(
-                            div()
-                                .px_2()
-                                .pb_1()
-                                .text_size(TYPE_MICRO)
-                                .line_height(px(16.0))
-                                .text_color(rush.text_subtle)
-                                .child("Scope"),
-                        )
-                        .children(rows),
-                )
-            })
             .into_any_element()
     }
 }
@@ -409,45 +367,6 @@ fn search_label(tab: BrainTab) -> &'static str {
         BrainTab::Skills => "Search skills",
         BrainTab::Learning => "Search learning",
     }
-}
-
-/// A left-column row: a tab or scope, text only; the chosen one is `text` at weight 500, the
-/// others quieter in `textSubtle`.
-fn side_row(
-    id: (&'static str, usize),
-    label: gpui::SharedString,
-    count: Option<String>,
-    selected: bool,
-    rush: RushTheme,
-) -> gpui::Stateful<gpui::Div> {
-    h_flex()
-        .id(id)
-        .h(px(32.0))
-        .px_2()
-        .gap_2()
-        .items_center()
-        .rounded(RADIUS_SM)
-        .cursor_pointer()
-        .text_size(TYPE_SECONDARY)
-        .text_color(if selected {
-            rush.text
-        } else {
-            rush.text_subtle
-        })
-        .when(selected, |this| this.font_weight(FontWeight::MEDIUM))
-        .hover(|s| s.bg(rush.fill).text_color(rush.text))
-        .active(|s| s.bg(rush.selection))
-        .child(div().flex_1().min_w_0().truncate().child(label))
-        .when_some(count, |this, count| {
-            this.child(
-                div()
-                    .flex_shrink_0()
-                    .font_weight(FontWeight::NORMAL)
-                    .text_size(TYPE_MICRO)
-                    .text_color(rush.text_subtle)
-                    .child(count),
-            )
-        })
 }
 
 impl Render for BrainView {
@@ -498,15 +417,18 @@ impl Render for BrainView {
             self.selected = None;
         }
 
-        let sidebar = self.render_side(&data, &context.names, rush, window, cx);
-
         div()
             .id("brain")
             .key_context("Brain")
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(Self::on_key))
             .size_full()
-            .child(sidebar_page(sidebar, content, rush))
+            .child(crate::shell::work_area(
+                content,
+                rush,
+                self.app_state.read(cx),
+                window,
+            ))
     }
 }
 
