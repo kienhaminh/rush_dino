@@ -1363,7 +1363,12 @@ impl<T: Copy + PartialEq + 'static> gpui::RenderOnce for SegmentedControl<T> {
             );
         }
 
-        track
+        if fill {
+            return track.into_any_element();
+        }
+        // A column stretches its children across, which would spread the track over the full
+        // width. The row around it keeps the track as wide as its segments wherever it sits.
+        h_flex().child(track).into_any_element()
     }
 }
 

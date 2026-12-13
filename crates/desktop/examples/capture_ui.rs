@@ -3138,8 +3138,8 @@ fn setup_settings_providers(state: &mut AppState) {
 }
 
 /// The Bot Info panel's Telegram "Connect" button and "Create a routine" row (right-anchored).
-const TELEGRAM_CONNECT: ClickAt = |w, _| (w - 63.0, 592.0);
-const CREATE_ROUTINE: ClickAt = |w, _| (w - 195.0, 497.0);
+const TELEGRAM_CONNECT: ClickAt = |w, _| (w - 63.0, 665.0);
+const CREATE_ROUTINE: ClickAt = |w, _| (w - 195.0, 582.0);
 
 fn setup_telegram_disconnected(_: &mut AppState) {
     telegram_snapshot::set(Some(json!({
