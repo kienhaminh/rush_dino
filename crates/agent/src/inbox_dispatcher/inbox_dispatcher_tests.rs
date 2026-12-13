@@ -700,6 +700,15 @@ async fn operator_direct_turn_keeps_memory_on_demand_and_records_usage() {
     .unwrap();
     assert_eq!(metric_count, 1);
 
+    let links:i64=sqlx::query_scalar(
+        "SELECT count(DISTINCT m.role) FROM trace_message_links l JOIN messages m ON m.id=l.message_id
+         WHERE l.conversation_id='inbox-writer' AND m.role IN ('user','assistant')")
+        .fetch_one(pool.as_ref()).await.unwrap();
+    assert_eq!(
+        links, 2,
+        "operator request and bot answer must share a trace"
+    );
+
     let _ = fs::remove_dir_all(&temp_dir);
 }
 
