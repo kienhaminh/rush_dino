@@ -1200,18 +1200,13 @@ fn field_row(
 ) -> gpui::Div {
     v_flex()
         .w_full()
-        .gap_1()
+        .gap_1p5()
         .child(
             h_flex()
                 .w_full()
                 .items_center()
                 .justify_between()
-                .child(
-                    div()
-                        .text_size(TYPE_MICRO)
-                        .text_color(rush.text_muted)
-                        .child(label),
-                )
+                .child(crate::theme::form_label(label, rush))
                 .children(trailing),
         )
         .child(input)

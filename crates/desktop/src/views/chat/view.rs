@@ -33,6 +33,8 @@ pub(crate) struct BotEditorState {
     pub description_input: Entity<InputState>,
     pub system_prompt_input: Entity<TextareaState>,
     pub error: Option<String>,
+    /// The error is about the name (empty or taken), so the Name field shows it.
+    pub name_invalid: bool,
     pub saving: bool,
     /// Enter in Name saves.
     _submit_on_enter: Subscription,
@@ -353,6 +355,7 @@ impl ChatView {
             description_input,
             system_prompt_input,
             error: None,
+            name_invalid: false,
             saving: false,
             _submit_on_enter: submit_on_enter,
         });
@@ -380,6 +383,7 @@ impl ChatView {
         if let Err(err) = validate_bot_form(&values, &state.agents) {
             if let Some(ed) = &mut self.bot_editor {
                 ed.error = Some(err);
+                ed.name_invalid = true;
             }
             cx.notify();
             return;
@@ -391,6 +395,7 @@ impl ChatView {
         if let Some(ed) = &mut self.bot_editor {
             ed.saving = true;
             ed.error = None;
+            ed.name_invalid = false;
         }
         cx.notify();
 

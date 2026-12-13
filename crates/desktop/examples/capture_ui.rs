@@ -801,6 +801,12 @@ fn scenes() -> Vec<Scene> {
         ),
         click_scene("routines_dialog_list", setup_routines_list, CREATE_ROUTINE),
         click_scene("routines_dialog_form", setup_routines_form, CREATE_ROUTINE),
+        // A save stopped on an empty name: the Name field's edge turns red.
+        click_scene(
+            "routines_dialog_form_invalid",
+            setup_routines_form_invalid,
+            CREATE_ROUTINE,
+        ),
         click_scene(
             "routines_dialog_empty",
             setup_routines_empty,
@@ -3456,6 +3462,14 @@ fn routines_fixture() -> serde_json::Value {
 
 fn setup_routines_list(_: &mut AppState) {
     routines_snapshot::set(Some(routines_fixture()));
+}
+
+fn setup_routines_form_invalid(_: &mut AppState) {
+    let mut fixture = routines_fixture();
+    fixture["form"] = json!("new");
+    fixture["formError"] = json!("Name the routine.");
+    fixture["history"] = serde_json::Value::Null;
+    routines_snapshot::set(Some(fixture));
 }
 
 fn setup_routines_form(_: &mut AppState) {

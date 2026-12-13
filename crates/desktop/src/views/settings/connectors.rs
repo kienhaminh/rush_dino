@@ -36,6 +36,9 @@ use crate::theme::{
 use super::components::{DotTone, inline_feedback, page_header};
 use super::{SettingsView, count_noun};
 
+/// Adding a custom server stops here while a field is empty; the empty fields show it.
+pub(super) const NAME_AND_ADDRESS_MISSING: &str = "Enter a name and an address.";
+
 pub const CONNECTORS_REFRESH: Duration = Duration::from_secs(10);
 /// How long the browser has to come back from a sign-in.
 const SIGN_IN_TIMEOUT: Duration = Duration::from_secs(10 * 60);
@@ -669,7 +672,7 @@ impl SettingsView {
             .to_owned();
         let url = self.connectors.url_input.read(cx).value().trim().to_owned();
         if name.is_empty() || url.is_empty() {
-            self.connectors.feedback = Some(("Enter a name and an address.".to_owned(), true));
+            self.connectors.feedback = Some((NAME_AND_ADDRESS_MISSING.to_owned(), true));
             cx.notify();
             return;
         }

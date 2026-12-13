@@ -12,13 +12,18 @@ use gpui::{
     AnyElement, App, Context, Entity, InteractiveElement as _, IntoElement, ParentElement,
     StatefulInteractiveElement as _, Styled, Window, div, px,
 };
-use gpui_component::{Disableable as _, IconName, WindowExt as _, h_flex, input::Input, v_flex};
+use gpui_component::{
+    Disableable as _, IconName, WindowExt as _, h_flex,
+    input::{Input, InputState},
+    v_flex,
+};
 
 use crate::brand_logos::render_provider_logo;
 use crate::theme::{
     ActiveRushTheme as _, DialogWidth, RADIUS_MD, RushTheme, TYPE_MICRO, TYPE_SECONDARY,
     destructive_button, dialog_footer, dialog_frame, error_line, field_area, field_control,
-    ghost_button, primary_button, section_heading, segmented, toolbar_title,
+    field_invalid, form_field, form_label, ghost_button, primary_button, section_heading,
+    segmented, toolbar_title,
 };
 
 use super::SettingsView;
@@ -338,7 +343,7 @@ impl SettingsView {
         let field_block = v_flex()
             .w_full()
             .gap_1p5()
-            .child(section_heading(div()).child(label))
+            .child(form_label(label, rush))
             .children(self.credential_inputs.get(field).map(|input| {
                 field_control(Input::new(input))
                     .mask_toggle()
@@ -485,20 +490,33 @@ impl SettingsView {
             ServerAuth::OAuth => "You sign in through your browser once it is added.",
             ServerAuth::Key => "Sent with every request as a Bearer token.",
         };
+        // After a save stopped on an empty field, each still-empty field shows it.
+        let missing =
+            self.connector_error().as_deref() == Some(super::connectors::NAME_AND_ADDRESS_MISSING);
+        let empty = |input: &Entity<InputState>| input.read(cx).value().trim().is_empty();
+        let name_missing = missing && empty(&self.connectors.name_input);
+        let url_missing = missing && empty(&self.connectors.url_input);
         let body = v_flex()
             .w_full()
             .gap_3()
+            .child(form_field(
+                "Name",
+                field_invalid(
+                    field_control(Input::new(&self.connectors.name_input)).disabled(busy),
+                    name_missing,
+                    rush,
+                ),
+                rush,
+            ))
             .child(
                 v_flex()
                     .gap_1p5()
-                    .child(section_heading(div()).child("Name"))
-                    .child(field_control(Input::new(&self.connectors.name_input)).disabled(busy)),
-            )
-            .child(
-                v_flex()
-                    .gap_1p5()
-                    .child(section_heading(div()).child("Address"))
-                    .child(field_control(Input::new(&self.connectors.url_input)).disabled(busy))
+                    .child(form_label("Address", rush))
+                    .child(field_invalid(
+                        field_control(Input::new(&self.connectors.url_input)).disabled(busy),
+                        url_missing,
+                        rush,
+                    ))
                     .child(note_line(
                         "The server's MCP address over HTTP.".to_owned(),
                         rush,
@@ -507,7 +525,7 @@ impl SettingsView {
             .child(
                 v_flex()
                     .gap_1p5()
-                    .child(section_heading(div()).child("Sign-in"))
+                    .child(form_label("Sign-in", rush))
                     .child(auth_choice)
                     .when(auth == ServerAuth::Key, |this| {
                         this.child(
@@ -562,7 +580,7 @@ impl SettingsView {
         let mut body = v_flex().w_full().gap_3().child(
             v_flex()
                 .gap_1p5()
-                .child(section_heading(div()).child("Address"))
+                .child(form_label("Address", rush))
                 .child(field_control(Input::new(&self.connectors.url_input)).disabled(busy))
                 .child(note_line(address_note.to_owned(), rush)),
         );
@@ -570,7 +588,7 @@ impl SettingsView {
             body = body.child(
                 v_flex()
                     .gap_1p5()
-                    .child(section_heading(div()).child("API key"))
+                    .child(form_label("API key", rush))
                     .child(
                         field_control(Input::new(&self.connectors.key_input))
                             .mask_toggle()

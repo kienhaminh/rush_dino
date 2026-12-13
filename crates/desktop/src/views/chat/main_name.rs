@@ -15,7 +15,12 @@ use crate::state::AppState;
 use crate::theme::{
     ActiveRushTheme as _, field_control, ghost_button, icon_button, primary_button,
 };
-use crate::theme::{DialogWidth, dialog_footer, dialog_frame, dialog_title, error_line};
+use crate::theme::{
+    DialogWidth, dialog_footer, dialog_frame, dialog_title, error_line, field_invalid,
+};
+
+/// The save stops here when the field is empty; the field shows it.
+const NAME_MISSING: &str = "Enter a name.";
 
 /// Leave the name centered at rest. Reveal a separate button so clicking the surrounding
 /// tile or header still performs its usual navigation.
@@ -95,11 +100,13 @@ fn open(app: Entity<AppState>, window: &mut Window, cx: &mut App) {
         .child(
             v_flex()
                 .gap_2()
-                .child(
+                .child(field_invalid(
                     field_control(Input::new(&form.input))
                         .aria_label("Main bot name")
                         .disabled(saving),
-                )
+                    form.error.as_deref() == Some(NAME_MISSING),
+                    &rush,
+                ))
                 .when_some(form.error.clone(), |el, err| {
                     el.child(error_line(&err, &rush))
                 }),
@@ -143,7 +150,7 @@ impl NameEditor {
         let state = self.app.read(cx);
         let changed_server = "The active server changed. Reopen the name editor.";
         if name.is_empty() {
-            self.error = Some("Enter a name.".into());
+            self.error = Some(NAME_MISSING.into());
         } else if state.connection_generation != self.server_generation {
             self.error = Some(changed_server.into());
         } else if let Some(api) = state.api.clone().filter(|_| state.server_status.is_ready()) {

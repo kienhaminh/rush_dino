@@ -35,9 +35,9 @@ use crate::state::AppState;
 use crate::theme::error_line;
 use crate::theme::{
     ActiveRushTheme, NOTE_HIDE_AFTER, RADIUS_MD, RushTheme, TYPE_SECONDARY, action_icon,
-    destructive_button, field_control, ghost_button, primary_button, section_heading,
+    destructive_button, field_control, ghost_button, primary_button,
 };
-use crate::theme::{DialogWidth, dialog_frame, dialog_title};
+use crate::theme::{DialogWidth, dialog_frame, dialog_title, field_invalid, form_label};
 use gpui::{
     App, AppContext as _, ClipboardItem, Context, Div, Entity, InteractiveElement as _,
     IntoElement, ParentElement, Render, SharedString, StatefulInteractiveElement as _, Styled,
@@ -543,16 +543,21 @@ impl TelegramDialog {
         v_flex()
             .w_full()
             .gap_1p5()
-            .child(section_heading(div()).child(if replacing {
-                "New bot token"
-            } else {
-                "Bot token"
-            }))
-            .child(
+            .child(form_label(
+                if replacing {
+                    "New bot token"
+                } else {
+                    "Bot token"
+                },
+                rush,
+            ))
+            .child(field_invalid(
                 field_control(Input::new(&self.token_input))
                     .mask_toggle()
                     .disabled(self.busy.is_some()),
-            )
+                self.validation_error.is_some(),
+                rush,
+            ))
             .child(match self.validation_error {
                 Some(err) => error_line(err, rush),
                 None if replacing => {

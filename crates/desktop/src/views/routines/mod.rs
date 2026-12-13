@@ -52,14 +52,17 @@ use crate::client::{ApiClient, ApiError};
 use crate::state::AppState;
 use crate::theme::error_line;
 use crate::theme::{
-    ActiveRushTheme, RushTheme, TYPE_MICRO, TYPE_SECONDARY, action_icon, field_area, field_control,
-    ghost_button, grouped_list, list_row, primary_button, secondary_button, section_label,
+    ActiveRushTheme, RushTheme, TYPE_MICRO, TYPE_SECONDARY, action_icon, field_control,
+    ghost_button, grouped_list, list_row, primary_button, section_label,
 };
-use crate::theme::{DialogWidth, dialog_frame, dialog_title};
+use crate::theme::{
+    DialogWidth, dialog_frame, dialog_title, field_area_invalid, field_invalid, form_field,
+    select_button,
+};
 
 use self::model::{
-    Cadence, IntervalUnit, Items, RoutineDraft, RoutineLoop, RoutineRun, Timezone, format_stamp,
-    schedule_label, status_label,
+    Cadence, Field, IntervalUnit, Items, RoutineDraft, RoutineLoop, RoutineRun, Timezone,
+    format_stamp, schedule_label, status_label,
 };
 
 /// How often the list refreshes while the dialog is open (web `refetchInterval`).
@@ -438,45 +441,6 @@ fn text(value: impl Into<SharedString>, size: gpui::Pixels, color: gpui::Hsla) -
         .child(value.into())
 }
 
-/// Fits the longest form label ("Prompt") with the bot form's spacing.
-const FORM_LABEL_WIDTH: f32 = 64.0;
-
-/// A label in its own column, on the first text line of the control beside it; an empty label
-/// keeps the column so a checkbox or note lines up under the fields.
-fn form_row(label: &'static str, control: impl IntoElement, rush: &RushTheme) -> gpui::Div {
-    h_flex()
-        .w_full()
-        .items_start()
-        .gap_3()
-        .child(
-            div()
-                .w(px(FORM_LABEL_WIDTH))
-                .flex_shrink_0()
-                // Centres the 18px line on a 28px single-line field.
-                .pt(px(5.0))
-                .text_size(TYPE_SECONDARY)
-                .line_height(px(18.0))
-                .text_color(rush.text_muted)
-                .child(label),
-        )
-        .child(div().flex_1().min_w_0().child(control))
-}
-
-/// A secondary button that opens a menu: its current choice and a chevron.
-fn menu_button(
-    id: &'static str,
-    label: &'static str,
-    rush: &RushTheme,
-) -> gpui_component::button::Button {
-    secondary_button(id).child(
-        h_flex().gap_1p5().items_center().child(label).child(
-            Icon::new(IconName::ChevronDown)
-                .size(px(12.0))
-                .text_color(rush.icon),
-        ),
-    )
-}
-
 /// What a routine row says under its name: the schedule, then when it runs next. A routine
 /// that is off has no next run; its switch says it is off.
 fn schedule_line(routine: &RoutineLoop) -> String {
@@ -519,8 +483,9 @@ impl RoutinesDialog {
     fn render_form(&mut self, rush: &RushTheme, cx: &mut Context<Self>) -> AnyElement {
         let editing = matches!(self.form, Form::Edit(_));
         let entity = cx.entity();
+        let invalid = self.form_error.as_deref().and_then(model::invalid_field);
 
-        let cadence_menu = menu_button("routine-cadence", self.draft.cadence.label(), rush)
+        let cadence_menu = select_button("routine-cadence", self.draft.cadence.label(), rush)
             .disabled(self.saving)
             .dropdown_menu({
                 let entity = entity.clone();
@@ -554,13 +519,13 @@ impl RoutinesDialog {
                     .min_w_0()
                     .gap_2()
                     .items_center()
+                    .child(div().w(px(64.0)).child(field_invalid(
+                        field_control(Input::new(&self.interval_input)),
+                        invalid == Some(Field::When),
+                        rush,
+                    )))
                     .child(
-                        div()
-                            .w(px(64.0))
-                            .child(field_control(Input::new(&self.interval_input))),
-                    )
-                    .child(
-                        menu_button(
+                        select_button(
                             "routine-interval-unit",
                             self.draft.interval_unit.label(),
                             rush,
@@ -598,12 +563,11 @@ impl RoutinesDialog {
                     .min_w_0()
                     .gap_2()
                     .items_center()
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .child(field_control(Input::new(&self.cron_input))),
-                    )
+                    .child(div().flex_1().min_w_0().child(field_invalid(
+                        field_control(Input::new(&self.cron_input)),
+                        invalid == Some(Field::When),
+                        rush,
+                    )))
                     .when(self.draft.timezone == Timezone::Utc, |this| {
                         this.child(text("UTC", TYPE_SECONDARY, rush.text_muted))
                     })
@@ -633,12 +597,16 @@ impl RoutinesDialog {
                 },
                 rush,
             ))
-            .child(form_row(
+            .child(form_field(
                 "Name",
-                field_control(Input::new(&self.name_input)),
+                field_invalid(
+                    field_control(Input::new(&self.name_input)),
+                    invalid == Some(Field::Name),
+                    rush,
+                ),
                 rush,
             ))
-            .child(form_row(
+            .child(form_field(
                 "When",
                 h_flex()
                     .w_full()
@@ -648,10 +616,14 @@ impl RoutinesDialog {
                     .children(custom),
                 rush,
             ))
-            .child(form_row("Prompt", field_area(&self.prompt_input), rush))
-            .child(form_row("", quiet, rush))
+            .child(form_field(
+                "Prompt",
+                field_area_invalid(&self.prompt_input, invalid == Some(Field::Prompt), rush),
+                rush,
+            ))
+            .child(quiet)
             .when_some(self.form_error.as_deref(), |this, err| {
-                this.child(form_row("", error_line(err, rush), rush))
+                this.child(error_line(err, rush))
             })
             .child(
                 h_flex()

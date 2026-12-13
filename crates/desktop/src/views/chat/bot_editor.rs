@@ -5,7 +5,7 @@ use gpui_component::{Disableable as _, WindowExt as _, input::Input, v_flex};
 
 use crate::theme::{
     ActiveRushTheme as _, DialogWidth, dialog_footer, dialog_frame, dialog_title, error_line,
-    field_area, field_control, form_field, ghost_button, primary_button,
+    field_area, field_control, field_invalid, form_field, ghost_button, primary_button,
 };
 use crate::views::chat::view::ChatView;
 
@@ -41,7 +41,11 @@ fn open_bot_editor_dialog(view: Entity<ChatView>, window: &mut Window, cx: &mut 
             .gap_3()
             .child(form_field(
                 "Name",
-                field_control(Input::new(&editor.name_input)),
+                field_invalid(
+                    field_control(Input::new(&editor.name_input)),
+                    editor.name_invalid,
+                    &rush,
+                ),
                 &rush,
             ))
             .child(form_field(

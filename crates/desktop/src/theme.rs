@@ -1077,15 +1077,62 @@ pub fn field_control_sm<T: Styled + Sizable>(control: T) -> T {
         .text_size(TYPE_MICRO)
 }
 
+/// A dropdown inside a form, sized and faced like the fields beside it (28px, `field_face`,
+/// `hair2` edge, md corners, 13px text): its current choice, then a chevron at the end. Add
+/// `.dropdown_menu(..)`. A menu in a toolbar or among `sm` buttons stays a secondary or ghost
+/// button instead.
+pub fn select_button(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    rush: &RushTheme,
+) -> Button {
+    field_control(Button::new(id).outline()).child(
+        h_flex()
+            .w_full()
+            .min_w_0()
+            .gap_1p5()
+            .items_center()
+            .justify_between()
+            .child(div().min_w_0().truncate().child(label.into()))
+            .child(
+                Icon::new(IconName::ChevronDown)
+                    .size(px(12.0))
+                    .text_color(rush.icon),
+            ),
+    )
+}
+
+/// Marks a field whose value stopped a save: its edge turns `danger`, focused or not, until the
+/// next try. The message goes in an [`error_line`]; the edge only points at the field.
+pub fn field_invalid<T: FieldControl>(control: T, invalid: bool, rush: &RushTheme) -> T {
+    if invalid {
+        control.keep_edge_on_focus().border_color(rush.danger)
+    } else {
+        control
+    }
+}
+
 /// A field or select whose disabled flag the field helpers can set (each has its own inherent
 /// `disabled`, not the shared `Disableable` trait).
 pub trait FieldControl: Styled {
     fn set_disabled(self, disabled: bool) -> Self;
+
+    /// Stops focus from repainting the edge, so a marked edge stays (see [`field_invalid`]).
+    fn keep_edge_on_focus(self) -> Self
+    where
+        Self: Sized,
+    {
+        self
+    }
 }
 
 impl FieldControl for Input {
     fn set_disabled(self, disabled: bool) -> Self {
         self.disabled(disabled)
+    }
+
+    fn keep_edge_on_focus(self) -> Self {
+        self.focus_bordered(false)
     }
 }
 
@@ -1127,7 +1174,18 @@ pub fn dialog_surface<T: Styled>(dialog: T, rush: &RushTheme) -> T {
 
 /// A form textarea shares the single-line text inset and grows to fit its rows.
 pub fn field_area(editor: &Entity<TextareaState>) -> Div {
-    let field = style_field_area(Textarea::new(editor));
+    area_frame(editor, style_field_area(Textarea::new(editor)))
+}
+
+/// [`field_area`] whose edge turns `danger` while `invalid` (see [`field_invalid`]).
+pub fn field_area_invalid(editor: &Entity<TextareaState>, invalid: bool, rush: &RushTheme) -> Div {
+    area_frame(
+        editor,
+        field_invalid(style_field_area(Textarea::new(editor)), invalid, rush),
+    )
+}
+
+fn area_frame(editor: &Entity<TextareaState>, field: Textarea) -> Div {
     let editor = editor.clone();
     div()
         .w_full()

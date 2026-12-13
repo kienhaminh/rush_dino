@@ -5,7 +5,7 @@ use super::{
     RADIUS_CONTROL_SM, RADIUS_LG, RADIUS_MD, RADIUS_PILL, RADIUS_SM, RADIUS_TRACK, RADIUS_XS,
     RushTheme, TYPE_BODY, TYPE_EYEBROW, TYPE_HEADING, TYPE_HEADLINE, TYPE_MICRO, TYPE_SECONDARY,
     TYPE_TITLE, dialog_entrance, dialog_surface, field_control, field_control_sm, field_disabled,
-    floating_surface, motion_tokens, style_field_area,
+    field_invalid, floating_surface, motion_tokens, select_button, style_field_area,
 };
 use super::{
     DIALOG_WIDTH_LG, DIALOG_WIDTH_MD, DIALOG_WIDTH_SM, DialogWidth, DotTone, TRY_AGAIN,
@@ -425,4 +425,31 @@ fn dialogs_come_in_three_widths() {
     assert_eq!(DialogWidth::Medium.px(), px(440.0));
     assert_eq!(DialogWidth::Large.px(), px(560.0));
     assert_eq!(DialogWidth::Viewer(px(900.0)).px(), px(900.0));
+}
+
+#[test]
+fn an_invalid_field_edge_is_danger_and_reads_on_the_field() {
+    for rush in [RushTheme::light(), RushTheme::dark()] {
+        let mut field = field_invalid(ProbeField::default(), true, &rush);
+        assert_eq!(field.style().border_color, Some(rush.danger));
+        let mut field = field_invalid(ProbeField::default(), false, &rush);
+        assert_eq!(field.style().border_color, None);
+        // WCAG 1.4.11: the edge that marks the field needs 3:1 against the face it frames,
+        // wherever forms sit (page or dialog).
+        for surface in [rush.canvas, rush.raised] {
+            let face = over(rush.field_face(), surface);
+            let ratio = contrast_ratio(rush.danger, face);
+            assert!(ratio >= 3.0, "invalid edge {ratio:.2} on {face:?}");
+        }
+    }
+}
+
+#[test]
+fn a_form_select_is_as_tall_as_the_fields_beside_it() {
+    let rush = RushTheme::light();
+    let mut select = select_button("probe-select", "Every day", &rush);
+    let style = select.style();
+    assert_eq!(height_of(style), Some(px(28.0)));
+    assert_eq!(px_of(style.corner_radii.top_left), Some(RADIUS_MD));
+    assert_eq!(px_of(style.text.font_size), Some(TYPE_SECONDARY));
 }
