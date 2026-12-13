@@ -369,6 +369,97 @@ fn filters_and_groups_agent_dispatches_by_turn_index() {
 }
 
 #[test]
+fn a_bots_chat_leaves_outside_chat_traffic_to_the_channels_page() {
+    use crate::views::chat::transcript::{TranscriptRow, build_transcript_plan};
+
+    const CHAT: &str = "channel:6c81ed5f-348c-419a-8be2-22c0b32d31ae";
+    let mut u1 = make_msg("u1", ChatRole::User, "Check the deploy");
+    u1.created_at = Some("2026-11-29T10:00:00Z".to_owned());
+    let mut a1 = make_msg("a1", ChatRole::Assistant, "Deploy is healthy.");
+    a1.created_at = Some("2026-11-29T10:00:05Z".to_owned());
+    let history = vec![u1, a1];
+    let team_msgs = vec![
+        // Dino's answer in a Telegram group, and a group message that woke a teammate.
+        make_team_msg("to-chat", "main", CHAT, "2026-11-29T10:00:10Z"),
+        make_team_msg("from-chat", CHAT, "architect", "2026-11-29T10:00:11Z"),
+        make_team_msg(
+            "architect-answer",
+            "architect",
+            CHAT,
+            "2026-11-29T10:00:12Z",
+        ),
+        make_team_msg("handoff", "main", "builder", "2026-11-29T10:00:13Z"),
+    ];
+    for item in &team_msgs[..3] {
+        assert!(involves_outside_chat(item), "{}", item.id);
+        assert!(!is_agent_to_agent_dispatch(item), "{}", item.id);
+        assert!(!shows_in_peer_chat(item), "{}", item.id);
+    }
+
+    // Dino's chat names only the teammate Dino really messaged.
+    let options = build_bot_options(&[]);
+    let main_bot = &active_bot_option(&options, None);
+    let plan = build_transcript_plan(
+        main_bot,
+        &history,
+        &[],
+        &team_msgs,
+        &[],
+        None,
+        &[],
+        60,
+        false,
+        false,
+    );
+    let notes: Vec<(&[String], &str)> = plan
+        .rows
+        .iter()
+        .filter_map(|row| match row {
+            TranscriptRow::AgentNote {
+                target_agent_ids,
+                prefix,
+                ..
+            } => Some((target_agent_ids.as_slice(), *prefix)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(notes, [(&["builder".to_owned()][..], "Messaged")]);
+
+    // The teammate's chat keeps the operator's exchange and drops the group's.
+    let architect = make_agent("architect", "Architect");
+    let options = build_bot_options(std::slice::from_ref(&architect));
+    let peer = &active_bot_option(&options, Some("architect"));
+    let mut direct = vec![
+        make_team_msg("ask", "operator", "architect", "2026-11-29T10:00:01Z"),
+        make_team_msg("answer", "architect", "operator", "2026-11-29T10:00:02Z"),
+    ];
+    direct.extend(team_msgs[1..3].iter().cloned());
+    let plan = build_transcript_plan(
+        peer,
+        &[],
+        &direct,
+        &[],
+        std::slice::from_ref(&architect),
+        None,
+        &[],
+        60,
+        false,
+        false,
+    );
+    let shown: Vec<&str> = plan
+        .rows
+        .iter()
+        .filter_map(|row| match row {
+            TranscriptRow::PeerOperatorMessage { .. } => Some("operator"),
+            TranscriptRow::PeerBotReply { id, .. } => Some(id.as_str()),
+            TranscriptRow::PeerHandoffNote { target_id, .. } => Some(target_id.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(shown, ["operator", "answer"]);
+}
+
+#[test]
 fn active_run_bubble_hides_while_pending_request_card_is_visible() {
     use crate::models::ConversationRun;
     use crate::views::chat::transcript::should_show_active_run_bubble;

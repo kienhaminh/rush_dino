@@ -26,8 +26,8 @@ use crate::theme::{
 use crate::views::chat::avatar::bot_accent;
 use crate::views::chat::helpers::{
     BotOption, TranscriptTurn, active_bot_option, build_bot_options, format_day_label_with_today,
-    group_agent_notes_by_turn_index, group_messages_into_turns, is_human_or_main, is_system_wake,
-    paginate_turns,
+    group_agent_notes_by_turn_index, group_messages_into_turns, is_human_or_main, paginate_turns,
+    shows_in_peer_chat,
 };
 use crate::views::chat::input_requests::render_pending_input_request;
 use crate::views::chat::motion::{EnterMotion, animate_enter};
@@ -489,7 +489,10 @@ pub(crate) fn build_transcript_plan_with_older(
     } else {
         let mut prev_day: Option<String> = None;
         let mut prev_side: Option<&'static str> = None;
-        for item in direct_messages.iter().filter(|item| !is_system_wake(item)) {
+        for item in direct_messages
+            .iter()
+            .filter(|item| shows_in_peer_chat(item))
+        {
             let day = format_day_label_with_today(Some(item.created_at.as_str()), today);
             let show_day = day.is_some() && day != prev_day;
             if let Some(label) = day {
@@ -1000,7 +1003,7 @@ pub fn render_transcript_area(
                 && !is_live
                 && !has_live_draft
         } else {
-            app_state.direct_bot_messages.is_empty()
+            !app_state.direct_bot_messages.iter().any(shows_in_peer_chat)
                 && pending_requests.is_empty()
                 && !bot_is_working
         };
