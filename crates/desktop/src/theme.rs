@@ -81,13 +81,15 @@ pub const COLUMN_MAX_WIDTH: Pixels = px(768.0);
 /// Maximum width of a chat bubble: `80%` of the column it sits in, however narrow.
 pub const BUBBLE_MAX_SHARE: f32 = 0.8;
 
-/// 8-color chart palette (`DESIGN.md` §2.1).
+/// 8-color chart palette. Fields are named for their hue; `indigo` matches the app accent.
+/// Adjacent slots slate, mist, indigo, magenta and green pass the dataviz validator
+/// (CVD ΔE >= 8, normal-vision ΔE >= 15) on `surface` in both themes.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Series {
+    pub slate: Hsla,
+    pub mist: Hsla,
     pub indigo: Hsla,
-    pub teal: Hsla,
-    pub sky: Hsla,
-    pub purple: Hsla,
+    pub magenta: Hsla,
     pub green: Hsla,
     pub amber: Hsla,
     pub pink: Hsla,
@@ -97,50 +99,44 @@ pub struct Series {
 impl Series {
     pub const fn dark_hex() -> [u32; 8] {
         [
-            0x8FAAD0, 0x50627A, 0x4D9BFF, 0xA582FF, 0x00BA69, 0xE28600, 0xFF6463, 0x8D8D8D,
+            0x8FAAD0, 0x50627A, 0x858DFF, 0xD96BC2, 0x00BA69, 0xE28600, 0xFF6463, 0x8D8D8D,
         ]
     }
 
     pub const fn light_hex() -> [u32; 8] {
         [
-            0x4C6D96, 0x93A7BF, 0x0B6DD3, 0x7547D0, 0x00854A, 0xAA6300, 0xCD2834, 0x7E7E7E,
+            0x4C6D96, 0x93A7BF, 0x4F46E5, 0xB4379A, 0x00854A, 0xAA6300, 0xCD2834, 0x7E7E7E,
         ]
     }
 
     pub fn dark() -> Self {
-        let [s1, s2, s3, s4, s5, s6, s7, s8] = Self::dark_hex().map(hex);
-        Self {
-            indigo: s1,
-            teal: s2,
-            sky: s3,
-            purple: s4,
-            green: s5,
-            amber: s6,
-            pink: s7,
-            grey: s8,
-        }
+        Self::from_hex(Self::dark_hex())
     }
 
     pub fn light() -> Self {
-        let [s1, s2, s3, s4, s5, s6, s7, s8] = Self::light_hex().map(hex);
+        Self::from_hex(Self::light_hex())
+    }
+
+    fn from_hex(values: [u32; 8]) -> Self {
+        let [slate, mist, indigo, magenta, green, amber, pink, grey] = values.map(hex);
         Self {
-            indigo: s1,
-            teal: s2,
-            sky: s3,
-            purple: s4,
-            green: s5,
-            amber: s6,
-            pink: s7,
-            grey: s8,
+            slate,
+            mist,
+            indigo,
+            magenta,
+            green,
+            amber,
+            pink,
+            grey,
         }
     }
 
     pub fn all(&self) -> [Hsla; 8] {
         [
+            self.slate,
+            self.mist,
             self.indigo,
-            self.teal,
-            self.sky,
-            self.purple,
+            self.magenta,
             self.green,
             self.amber,
             self.pink,
@@ -361,13 +357,13 @@ impl RushTheme {
             on_primary: hex(0x141414),
             primary_hover: hex(0xDBDBDB),
 
-            accent: hex(0x116DD2),
+            accent: hex(0x5B5BD6),
             on_accent: hex(0xFFFFFF),
-            accent_hover: hex(0x1784FB),
-            accent_text: hex(0x4D9BFF),
-            accent_surface: hex(0x122131),
+            accent_hover: hex(0x6C6AE6),
+            accent_text: hex(0x8B93FF),
+            accent_surface: hex(0x1D1E3D),
 
-            user_bubble: hex(0x1C3046),
+            user_bubble: hex(0x292A52),
             on_user_bubble: text,
 
             attention,
@@ -426,13 +422,13 @@ impl RushTheme {
             on_primary: hex(0xFCFCFC),
             primary_hover: hex(0x363636),
 
-            accent: hex(0x126FD4),
+            accent: hex(0x4F46E5),
             on_accent: hex(0xFFFFFF),
-            accent_hover: hex(0x0E5CB5),
-            accent_text: hex(0x0B6DD3),
-            accent_surface: hex(0xE5F0FB),
+            accent_hover: hex(0x4338CA),
+            accent_text: hex(0x4F46E5),
+            accent_surface: hex(0xEEF0FE),
 
-            user_bubble: hex(0x126FD4),
+            user_bubble: hex(0x4F46E5),
             on_user_bubble: hex(0xFFFFFF),
 
             attention,
@@ -532,7 +528,7 @@ impl RushTheme {
     /// Projects RushDino tokens onto `gpui_component::ThemeColor`.
     ///
     /// Note: in `gpui_component`, `ThemeColor::accent` is used for neutral hover fills
-    /// (MenuItem, ListItem, Ghost buttons), whereas RushDino's blue signal maps to
+    /// (MenuItem, ListItem, Ghost buttons), whereas RushDino's indigo signal maps to
     /// `info`, `progress_bar`, and `link`.
     pub fn apply_to_component_colors(&self, c: &mut ThemeColor) {
         c.background = self.canvas;
@@ -687,10 +683,10 @@ impl RushTheme {
         c.scrollbar_thumb = self.border;
         c.scrollbar_thumb_hover = self.border_strong;
 
-        c.chart_1 = self.series.indigo;
-        c.chart_2 = self.series.teal;
-        c.chart_3 = self.series.sky;
-        c.chart_4 = self.series.purple;
+        c.chart_1 = self.series.slate;
+        c.chart_2 = self.series.mist;
+        c.chart_3 = self.series.indigo;
+        c.chart_4 = self.series.magenta;
         c.chart_5 = self.series.green;
         c.chart_bullish = self.success;
         c.chart_bearish = self.danger;
@@ -704,10 +700,10 @@ impl RushTheme {
         c.blue_light = self.accent_surface;
         c.yellow = self.attention;
         c.yellow_light = self.attention_surface;
-        c.magenta = self.series.purple;
-        c.magenta_light = self.series.purple.alpha(0.2);
-        c.cyan = self.series.teal;
-        c.cyan_light = self.series.teal.alpha(0.2);
+        c.magenta = self.series.magenta;
+        c.magenta_light = self.series.magenta.alpha(0.2);
+        c.cyan = self.series.mist;
+        c.cyan_light = self.series.mist.alpha(0.2);
     }
 }
 

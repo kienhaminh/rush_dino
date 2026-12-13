@@ -530,7 +530,7 @@ impl FileWindow {
                     .h(px(18.0))
                     .px_1()
                     .rounded(RADIUS_XS)
-                    .bg(rush.series.indigo)
+                    .bg(rush.series.slate)
                     .when(self.song.note == Some(ix), |d| {
                         d.border_1().border_color(rush.text)
                     })

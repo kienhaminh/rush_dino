@@ -489,7 +489,7 @@ impl MetricsPanel {
             rush.success,
             rush.danger,
             rush.series.amber,
-            rush.series.sky,
+            rush.series.indigo,
         ];
         let labels: Vec<String> = a
             .timeline
@@ -626,7 +626,7 @@ impl MetricsPanel {
             .unwrap_or_else(|| data.timeline.iter().map(|b| b.bucket.clone()).collect());
         let (rates, assessed) = quality(&filtered, &buckets);
         let hidden = self.tabs.quality_hidden;
-        let qcolors = [rush.series.sky, rush.series.green, rush.series.pink];
+        let qcolors = [rush.series.indigo, rush.series.green, rush.series.pink];
         let series: Vec<(Vec<Option<f64>>, Hsla)> = (0..3)
             .filter(|i| !hidden[*i])
             .map(|i| (rates.iter().map(|r| r[i]).collect(), qcolors[i]))
@@ -760,7 +760,7 @@ impl MetricsPanel {
             0 => rush.text_muted,
             5 => rush.danger,
             3 => rush.series.amber,
-            _ => rush.series.teal,
+            _ => rush.series.mist,
         };
         let dots = timed.iter().enumerate().map(|(i, t)| {
             let r = scale.radius(t.total_duration_ms);
@@ -830,7 +830,7 @@ impl MetricsPanel {
             .child(muted("Calls · log scale · p95 (seconds)", rush))
             .child(legend(
                 &[
-                    ("<5% failed", rush.series.teal),
+                    ("<5% failed", rush.series.mist),
                     ("5–<20%", rush.series.amber),
                     ("≥20%", rush.danger),
                 ],
@@ -918,7 +918,7 @@ impl MetricsPanel {
                     .child(legend(
                         &[
                             ("Total input", rush.text_muted),
-                            ("Input not read from cache", rush.series.indigo),
+                            ("Input not read from cache", rush.series.slate),
                         ],
                         rush,
                     ))
@@ -938,7 +938,7 @@ impl MetricsPanel {
                         lines_chart(
                             "metrics-cache",
                             &labels,
-                            vec![(total, rush.text_muted), (uncached, rush.series.indigo)],
+                            vec![(total, rush.text_muted), (uncached, rush.series.slate)],
                             top,
                             compact,
                             &cards,
@@ -1597,7 +1597,7 @@ fn heatmap(a: &ToolActivity, tz: i32, rush: &RushTheme) -> AnyElement {
                         } else if total == 0.0 {
                             this.border_1().border_color(rush.hair)
                         } else {
-                            this.bg(rush.series.teal.opacity(intensity(total, max)))
+                            this.bg(rush.series.mist.opacity(intensity(total, max)))
                         }
                     })
                     .tooltip(move |window, cx| Tooltip::new(card.clone()).build(window, cx))
@@ -1626,7 +1626,7 @@ fn heatmap(a: &ToolActivity, tz: i32, rush: &RushTheme) -> AnyElement {
                 .child(muted("Less", rush))
                 .children(
                     [0.25_f32, 0.5, 0.75, 1.0]
-                        .map(|o| swatch(Some(rush.series.teal.opacity(o)), false)),
+                        .map(|o| swatch(Some(rush.series.mist.opacity(o)), false)),
                 )
                 .child(muted("More", rush)),
         )
