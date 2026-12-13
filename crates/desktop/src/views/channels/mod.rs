@@ -629,7 +629,7 @@ fn confirm(
                     .justify_end()
                     .gap_2()
                     .child(
-                        secondary_button("channels-confirm-cancel")
+                        ghost_button("channels-confirm-cancel")
                             .label("Cancel")
                             .on_click(|_, window, cx| window.close_dialog(cx)),
                     )

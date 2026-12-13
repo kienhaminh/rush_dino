@@ -15,12 +15,11 @@ use crate::client::ServerKind;
 use crate::fonts::MONO_FONT_FAMILY;
 use crate::models::UpdateMode;
 use crate::state::ServerStatus;
-use crate::theme::{RushTheme, TYPE_MICRO, kv_row};
+use crate::theme::{RushTheme, TYPE_MICRO, kv_row, secondary_button};
 
 use super::SettingsView;
 use super::components::{
-    DotTone, GROUP_GAP, inline_feedback, page_header, settings_group, settings_row, soft_button,
-    status_line,
+    DotTone, GROUP_GAP, inline_feedback, page_header, settings_group, settings_row, status_line,
 };
 
 /// How this desktop reaches a server elsewhere: its tailnet name, or HTTPS at its own address,
@@ -119,7 +118,7 @@ pub fn render_server_section(
         None => connection_status,
     };
 
-    let switch_server_btn = soft_button("settings-server-switch", cx, rush)
+    let switch_server_btn = secondary_button("settings-server-switch")
         .label("Switch server")
         .on_click(cx.listener(|this, _, _, cx| {
             this.app_state.update(cx, |s, cx| s.open_server_connect(cx));
@@ -178,7 +177,7 @@ pub fn render_server_section(
                 "Move data",
                 None,
                 Some(status),
-                [soft_button("settings-move-data", cx, rush)
+                [secondary_button("settings-move-data")
                     .label(label)
                     .on_click(cx.listener(|this, _, window, cx| this.open_move_data(window, cx)))
                     .into_any_element()],
@@ -340,7 +339,7 @@ fn render_update_rows(
     {
         if s.failure.is_some() {
             actions.push(
-                soft_button("settings-updates-retry", cx, rush)
+                secondary_button("settings-updates-retry")
                     .label("Retry update")
                     .disabled(view.update_busy || !has_api)
                     .on_click(cx.listener(|this, _, _, cx| this.retry_update(cx)))
@@ -348,7 +347,7 @@ fn render_update_rows(
             );
         } else if s.staged.is_some() && !s.apply_requested {
             actions.push(
-                soft_button("settings-updates-install", cx, rush)
+                secondary_button("settings-updates-install")
                     .label("Install update")
                     .disabled(view.update_busy || !has_api)
                     .on_click(cx.listener(|this, _, _, cx| this.install_server_update(cx)))

@@ -803,7 +803,6 @@ impl Render for MetricsPanel {
                         h_flex().child(
                             secondary_button("metrics-retry")
                                 .label("Try again")
-                                .small()
                                 .disabled(!ready || self.load.loading)
                                 .on_click(cx.listener(|this, _, _, cx| this.reload(cx))),
                         ),

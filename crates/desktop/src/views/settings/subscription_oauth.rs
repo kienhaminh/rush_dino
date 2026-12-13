@@ -1,10 +1,10 @@
 //! Direct subscription sign-in for the connected remote server.
 use super::{
     SettingsView,
-    components::{DotTone, settings_group, settings_row_with_leading, soft_button, status_line},
+    components::{DotTone, settings_group, settings_row_with_leading, status_line},
 };
 use crate::brand_logos::render_provider_logo;
-use crate::theme::{RushTheme, action_icon, field_control_sm};
+use crate::theme::{RushTheme, action_icon, field_control_sm, secondary_button};
 use gpui::{AppContext as _, Context, Entity, IntoElement, ParentElement, Styled, Window, div};
 use gpui_component::{
     Disableable as _, h_flex,
@@ -338,7 +338,7 @@ pub(crate) fn render_sign_in_session(
                         .child(field_control_sm(Input::new(input))),
                 )
                 .child(
-                    soft_button("subscription-complete", cx, rush)
+                    secondary_button("subscription-complete")
                         .label("Complete sign-in")
                         .disabled(session.busy)
                         .on_click(

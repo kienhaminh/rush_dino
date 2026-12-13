@@ -6,8 +6,7 @@ use gpui::{
     div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
-    Disableable as _, Icon, IconName, Sizable as _, h_flex, input::Input,
-    scroll::ScrollableElement as _, v_flex,
+    Disableable as _, Icon, IconName, h_flex, input::Input, scroll::ScrollableElement as _, v_flex,
 };
 
 use crate::fonts::MONO_FONT_FAMILY;
@@ -130,7 +129,6 @@ fn render_header(
         let open = view.agenda_form_open;
         trailing.push(
             secondary_button("brain-agenda-add")
-                .small()
                 .label(if open { "Close" } else { "Add gap" })
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.agenda_form_open = !this.agenda_form_open;
@@ -483,7 +481,6 @@ fn render_agenda(
                     .pt_1()
                     .child(
                         primary_button("brain-agenda-submit")
-                            .small()
                             .label(if busy { "Queueing…" } else { "Queue gap" })
                             .disabled(busy)
                             .on_click(cx.listener(|this, _, window, cx| {
@@ -509,7 +506,6 @@ fn render_agenda(
                     )
                     .child(
                         ghost_button("brain-agenda-cancel")
-                            .small()
                             .label("Cancel")
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.agenda_form_open = false;
@@ -679,7 +675,6 @@ fn render_agenda_inspector(
         let id = item.id.clone();
         body.push(
             secondary_button("brain-agenda-dismiss")
-                .small()
                 .label(if busy { "Dismissing…" } else { "Dismiss gap" })
                 .disabled(busy)
                 .on_click(cx.listener(move |view, _, _, cx| {

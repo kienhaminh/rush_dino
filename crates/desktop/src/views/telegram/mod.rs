@@ -491,7 +491,7 @@ impl TelegramDialog {
             });
         };
         let cancel = self.panel_button(
-            secondary_button("telegram-cancel").label("Cancel"),
+            ghost_button("telegram-cancel").label("Cancel"),
             Panel::Overview,
             cx,
         );

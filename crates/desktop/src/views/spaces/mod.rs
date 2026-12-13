@@ -38,8 +38,8 @@ use crate::shell::{WINDOW_HEADER_HEIGHT, window_drag};
 use crate::state::{AppState, NavSection};
 use crate::theme::{
     ActiveRushTheme as _, PAGE_SIDEBAR_WIDTH, RADIUS_LG, RADIUS_PILL, RADIUS_SM, RushTheme,
-    TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY, action_icon, field_control, primary_button,
-    secondary_button,
+    TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY, action_icon, field_control, ghost_button,
+    primary_button, secondary_button,
 };
 use crate::views::chat::avatar::render_bot_avatar;
 use crate::views::composer::kind_icon;

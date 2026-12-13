@@ -48,7 +48,7 @@ impl SpacesView {
                 h_flex().gap_2().items_center()
                     .child(div().w(px(240.0)).child(crate::theme::field_control_sm(Input::new(input))))
                     .child(secondary_button("create-space-confirm").label("Create Space").on_click(cx.listener(|this, _, _, cx| this.commit_new_space(cx))))
-                    .child(secondary_button("create-space-cancel").label("Cancel").on_click(cx.listener(|this, _, _, cx| { this.new_space = None; this.new_space_subscription = None; cx.notify(); })))
+                    .child(ghost_button("create-space-cancel").label("Cancel").on_click(cx.listener(|this, _, _, cx| { this.new_space = None; this.new_space_subscription = None; cx.notify(); })))
             ))
             .when(has_spaces, |body| {
                 let searching = !query.trim().is_empty();

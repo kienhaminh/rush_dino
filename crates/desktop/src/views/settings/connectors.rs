@@ -33,7 +33,7 @@ use crate::theme::{
     action_icon, destructive_button, field_control, ghost_button, secondary_button, section_label,
 };
 
-use super::components::{DotTone, inline_feedback, page_header, soft_button};
+use super::components::{DotTone, inline_feedback, page_header};
 use super::{SettingsView, count_noun};
 
 pub const CONNECTORS_REFRESH: Duration = Duration::from_secs(10);
@@ -1156,7 +1156,7 @@ fn connector_row(
     } else if connector.oauth && !connector.signed_in {
         let target = connector.name.clone();
         actions.push(
-            soft_button(("connector-sign-in", idx), cx, rush)
+            secondary_button(("connector-sign-in", idx))
                 .label("Sign in")
                 .disabled(state.busy)
                 .on_click(cx.listener(move |this, _, _, cx| {

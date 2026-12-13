@@ -5,9 +5,7 @@ use gpui::{
     AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, Styled, Window,
     div, px,
 };
-use gpui_component::{
-    Disableable as _, Sizable as _, h_flex, scroll::ScrollableElement as _, v_flex,
-};
+use gpui_component::{Disableable as _, h_flex, scroll::ScrollableElement as _, v_flex};
 
 use crate::fonts::MONO_FONT_FAMILY;
 use crate::models::brain::{
@@ -294,7 +292,6 @@ fn render_proposal_inspector(
                 .pt_1()
                 .child(
                     primary_button("brain-proposal-apply")
-                        .small()
                         .label(if busy { "Applying…" } else { "Apply update" })
                         .disabled(busy)
                         .on_click(move |_, _, cx| {
@@ -304,7 +301,6 @@ fn render_proposal_inspector(
                 )
                 .child(
                     secondary_button("brain-proposal-dismiss")
-                        .small()
                         .label("Dismiss")
                         .disabled(busy)
                         .on_click(move |_, _, cx| {

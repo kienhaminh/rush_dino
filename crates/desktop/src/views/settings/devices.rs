@@ -24,12 +24,13 @@ use crate::fonts::MONO_FONT_FAMILY;
 use crate::state::{AppState, NavSection};
 use crate::theme::{
     RushTheme, TYPE_MICRO, action_icon, destructive_button, field_control_sm, ghost_button,
+    secondary_button,
 };
 
 use super::SettingsView;
 use super::components::{
     DotTone, ROW_MIN_HEIGHT, inline_feedback, settings_add_row, settings_group, settings_row,
-    settings_row_with_leading, soft_button, status_line,
+    settings_row_with_leading, status_line,
 };
 
 pub const DEVICES_REFRESH: Duration = Duration::from_secs(5);
@@ -466,7 +467,7 @@ fn render_requests(
                             this.answer_pairing(deny_code.clone(), false, cx);
                         }))
                         .into_any_element(),
-                    soft_button(("pair-approve", idx), cx, rush)
+                    secondary_button(("pair-approve", idx))
                         .label("Approve")
                         .tooltip("Approve only a code you also see on the computer you are adding.")
                         .disabled(busy)
