@@ -12,6 +12,40 @@ use rushdino_security::taint::TaintLevel;
 use serde_json::{json, Value};
 
 #[test]
+fn telegram_memory_claims_need_the_matching_commit_in_this_turn() {
+    use super::unconfirmed_memory;
+    use crate::runtime_context::PinReceipt;
+    let ctx = ToolExecutionContext {
+        actor_id: "main".into(),
+        operator_chat_id: Some("telegram-dm:main:987654:777".into()),
+        action_request: Some(Arc::from("Nhớ mã dự án là Cam.")),
+        ..Default::default()
+    };
+    for claim in [
+        "SAVED",
+        "✅ Em đã ghi nhớ.",
+        "Mình đã lưu mã dự án.",
+        "I've saved that.",
+    ] {
+        assert!(unconfirmed_memory(&ctx, claim).is_some(), "{claim}");
+    }
+    assert!(unconfirmed_memory(&ctx, "Mình chưa lưu được.").is_none());
+    *ctx.pin_receipt.write().unwrap() = Some(PinReceipt::Saved);
+    assert!(unconfirmed_memory(&ctx, "Mình đã ghi nhớ.").is_none());
+    assert!(unconfirmed_memory(&ctx, "Đã quên.").is_some());
+    *ctx.pin_receipt.write().unwrap() = Some(PinReceipt::Forgotten);
+    assert!(unconfirmed_memory(&ctx, "Đã quên.").is_none());
+    assert!(unconfirmed_memory(&ctx, "Đã ghi nhớ.").is_some());
+    let ordinary = ToolExecutionContext {
+        actor_id: "main".into(),
+        operator_chat_id: ctx.operator_chat_id.clone(),
+        action_request: Some(Arc::from("Xuất file nhé.")),
+        ..Default::default()
+    };
+    assert!(unconfirmed_memory(&ordinary, "Đã lưu file.").is_none());
+}
+
+#[test]
 fn reviews_decoded_argument_values_and_keys() {
     let literal = "fixture-with-quoted-\"and-newline\nvalue";
     let redactor = rushdino_security::SecretRedactor::new(vec![literal.to_owned()]);

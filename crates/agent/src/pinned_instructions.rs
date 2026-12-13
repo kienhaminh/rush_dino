@@ -36,6 +36,7 @@ pub struct PinnedInstruction {
     /// The pin that replaced it; `None` while it is active or once removed. A pin is created
     /// already superseded when one on its key was given later.
     pub superseded_by: Option<String>,
+    pub removed_at: Option<String>,
 }
 
 /// A pin to create. `attribute` is any registry name or alias; a new name is registered.
@@ -72,7 +73,7 @@ pub struct PinnedInstructions {
 }
 
 const COLUMNS: &str = "id,text,subject,attribute,scope_owner,source_bot_id,conversation_id,COALESCE(operator_message_id,source_message_id) AS source_message_id,\
-                       created_at,updated_at,superseded_by";
+                       created_at,updated_at,superseded_by,removed_at";
 const ACTIVE: &str = "superseded_by IS NULL AND removed_at IS NULL";
 
 impl PinnedInstructions {
@@ -89,15 +90,37 @@ impl PinnedInstructions {
     /// the newest such pin. A pin already created from the
     /// same source message is returned unchanged.
     pub async fn create(&self, pin: NewPin) -> Result<PinnedInstruction> {
-        self.create_inner(pin, "", None).await
+        self.create_inner(pin, "", None, None).await
     }
 
     /// Creates a scoped pin from a caller-validated direct operator message.
     pub async fn create_scoped(
         &self,
+        pin: NewPin,
+        source: TrustedPinSource,
+        scope: PinScope,
+    ) -> Result<PinnedInstruction> {
+        self.create_scoped_target(pin, source, scope, None).await
+    }
+
+    /// Replace one active personal pin using a newly authenticated operator message.
+    pub async fn replace_personal(
+        &self,
+        pin: NewPin,
+        source: TrustedPinSource,
+        target_id: &str,
+    ) -> Result<PinnedInstruction> {
+        let owner = source.bot_id.clone();
+        self.create_scoped_target(pin, source, PinScope::Personal(owner), Some(target_id))
+            .await
+    }
+
+    async fn create_scoped_target(
+        &self,
         mut pin: NewPin,
         source: TrustedPinSource,
         scope: PinScope,
+        target_id: Option<&str>,
     ) -> Result<PinnedInstruction> {
         if source.bot_id.trim().is_empty()
             || source.message_id.trim().is_empty()
@@ -122,6 +145,10 @@ impl PinnedInstructions {
             digest.update((part.len() as u64).to_be_bytes());
             digest.update(part.as_bytes());
         }
+        if let Some(target) = target_id {
+            digest.update((target.len() as u64).to_be_bytes());
+            digest.update(target.as_bytes());
+        }
         let dedupe = format!("{:x}", digest.finalize());
         pin.source_message_id = None;
         pin.conversation_id = Some(source.conversation_id);
@@ -129,6 +156,7 @@ impl PinnedInstructions {
             pin,
             &owner,
             Some((&source.message_id, &dedupe, &source.bot_id)),
+            target_id,
         )
         .await
     }
@@ -138,6 +166,7 @@ impl PinnedInstructions {
         pin: NewPin,
         owner: &str,
         scoped_source: Option<(&str, &str, &str)>,
+        target_id: Option<&str>,
     ) -> Result<PinnedInstruction> {
         let text = self.checked_text(&pin.text)?;
         let instructed_at = pin.instructed_at.unwrap_or_else(Utc::now);
@@ -163,7 +192,25 @@ impl PinnedInstructions {
                 return map_row(&row);
             }
         }
-        let attribute = resolve_attribute(&mut tx, &pin.attribute, &text).await?;
+        let attribute = if let Some(target_id) = target_id {
+            let row = sqlx::query(&format!(
+                "SELECT attribute, COALESCE(instructed_at, created_at) AS given FROM pinned_instructions WHERE id=?1 AND scope_owner=?2 AND {ACTIVE}"
+            ))
+            .bind(target_id).bind(owner).fetch_optional(&mut *tx).await?
+            .ok_or_else(not_found)?;
+            let given: String = row.try_get("given")?;
+            if DateTime::parse_from_rfc3339(&given)
+                .map_err(|_| AppError::Validation("Invalid pin timestamp".into()))?
+                > instructed_at
+            {
+                return Err(AppError::Validation(
+                    "Replacement source predates the active pin".into(),
+                ));
+            }
+            row.try_get("attribute")?
+        } else {
+            resolve_attribute(&mut tx, &pin.attribute, &text).await?
+        };
         let id = Uuid::new_v4().to_string();
         let now = Utc::now().to_rfc3339();
         let on_key: Vec<(String, String)> = sqlx::query_as(
@@ -231,6 +278,43 @@ impl PinnedInstructions {
             .iter()
             .map(map_row)
             .collect()
+    }
+
+    /// All active personal pins, independent of the prompt delivery budget.
+    pub async fn personal_active(&self, bot_id: &str) -> Result<Vec<PinnedInstruction>> {
+        if bot_id.trim().is_empty() {
+            return Err(not_found());
+        }
+        sqlx::query(&format!("SELECT {COLUMNS} FROM pinned_instructions WHERE scope_owner=?1 AND {ACTIVE} ORDER BY created_at, rowid"))
+            .bind(bot_id).fetch_all(self.pool.as_ref()).await?.iter().map(map_row).collect()
+    }
+
+    /// Remove only the selected active personal pin; superseded rows remain inactive.
+    pub async fn forget_personal(
+        &self,
+        bot_id: &str,
+        id: &str,
+        requested_at: DateTime<Utc>,
+    ) -> Result<()> {
+        if bot_id.trim().is_empty() {
+            return Err(not_found());
+        }
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        let given: String = sqlx::query_scalar(&format!("SELECT COALESCE(instructed_at, created_at) FROM pinned_instructions WHERE id=?1 AND scope_owner=?2 AND {ACTIVE}"))
+            .bind(id).bind(bot_id).fetch_optional(&mut *tx).await?.ok_or_else(not_found)?;
+        if DateTime::parse_from_rfc3339(&given)
+            .map_err(|_| AppError::Validation("Invalid pin timestamp".into()))?
+            > requested_at
+        {
+            return Err(AppError::Validation(
+                "Forget request predates the active pin".into(),
+            ));
+        }
+        let now = Utc::now().to_rfc3339();
+        sqlx::query(&format!("UPDATE pinned_instructions SET removed_at=?1, updated_at=?1 WHERE id=?2 AND scope_owner=?3 AND {ACTIVE}"))
+            .bind(now).bind(id).bind(bot_id).execute(&mut *tx).await?;
+        tx.commit().await?;
+        Ok(())
     }
 
     /// The pins delivered to a context: newest first, each whole while the budget lasts;
@@ -583,6 +667,7 @@ fn map_row(row: &SqliteRow) -> Result<PinnedInstruction> {
         created_at: row.try_get("created_at")?,
         updated_at: row.try_get("updated_at")?,
         superseded_by: row.try_get("superseded_by")?,
+        removed_at: row.try_get("removed_at")?,
     })
 }
 

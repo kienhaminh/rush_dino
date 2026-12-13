@@ -33,6 +33,8 @@ pub struct ToolExecutionContext {
     pub actor_id: String,
     /// Trusted messages admitted to this run; never inherited by delegated turns.
     pub operator_messages: Arc<RwLock<Vec<OperatorMessage>>>,
+    /// The last operator pin mutation in this turn. Shared with calls via the CLI bridge.
+    pub pin_receipt: Arc<RwLock<Option<PinReceipt>>>,
     /// Successful source reads by this run, also shared with the local CLI tool bridge.
     pub source_reads: crate::source_reads::SourceReads,
     /// Current invocation, set by the tool dispatcher. Identifies a replay within a run.
@@ -84,6 +86,13 @@ pub struct ToolExecutionContext {
     pub run_pool: Option<Arc<SqlitePool>>,
     /// Event-driven cancellation signal for the active run and its descendants.
     pub cancellation_token: Option<tokio_util::sync::CancellationToken>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PinReceipt {
+    Attempted,
+    Saved,
+    Forgotten,
 }
 
 impl std::fmt::Debug for ToolExecutionContext {

@@ -201,6 +201,7 @@ async fn drive(
     // A compaction whose summary call failed is not retried this turn.
     let mut compaction_stuck = false;
     let mut output_continuations = 0;
+    let mut memory_recheck = false;
     let mut iteration = 0;
     while iteration <= config.max_iterations && !guard.stalled() {
         if inject_steering(exec_ctx, &mut messages, &archived, false).await? {
@@ -352,6 +353,30 @@ async fn drive(
         };
 
         if response.tool_calls.is_empty() {
+            // Give a skipped write one chance to run. Do not replay an attempted
+            // mutation, turn a quote into a request, or persist the draft claim.
+            if !memory_recheck
+                && iteration < config.max_iterations
+                && crate::action_review::needs_memory_recheck(exec_ctx, &response.content)
+                && active_tools.iter().any(|tool| tool.name == "memory")
+            {
+                memory_recheck = true;
+                let mut reminder = Message::new(
+                    Uuid::new_v4().to_string(),
+                    Role::User,
+                    "[runtime context — ephemeral] No memory change was committed this turn. \
+                     Check the original operator request. Only if it explicitly asks for a lasting \
+                     change, use the memory tool with that direct source before confirming. \
+                     Never save a quote or attachment. Otherwise answer without claiming a change. \
+                     Keep the requested output format and do not repeat other actions.",
+                );
+                reminder.is_ephemeral = Some(true);
+                messages.push(reminder);
+                if let Some(tx) = tool_events {
+                    let _ = tx.send(StreamingEvent::DraftReset).await;
+                }
+                continue;
+            }
             if inject_steering(exec_ctx, &mut messages, &archived, true).await? {
                 last_sent_user_content = None;
                 forget_sent_reply(&turns.sent_reply);

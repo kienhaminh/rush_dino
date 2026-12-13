@@ -56,6 +56,20 @@ async fn remember_instruction_requires_operator_prose_and_delivers_by_scope() {
     let default_scope: Value = serde_json::from_str(&tool.execute_with_context(&ctx, json!({"action":"remember_instruction", "content":"Always keep my replies brief.", "source_message_id":"request-1"})).await.unwrap()).unwrap();
     assert_eq!(default_scope["scope"], "self");
     assert!(tool.execute_with_context(&ToolExecutionContext::default(), json!({"action":"remember_instruction", "content":"Always keep my replies brief.", "source_message_id":"request-1"})).await.is_err());
+    let without_id =
+        json!({"action":"remember_instruction","content":"Always keep my replies brief."});
+    let retry = tool
+        .execute_with_context(&ctx, without_id.clone())
+        .await
+        .unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(&retry).unwrap()["id"],
+        default_scope["id"]
+    );
+    let mut second = ctx.operator_messages.read().unwrap()[0].clone();
+    second.id = "request-2".into();
+    ctx.operator_messages.write().unwrap().push(second);
+    assert!(tool.execute_with_context(&ctx, without_id).await.is_err());
     let limited = MemoryTool::new(
         pool.clone(),
         tool.message_store.clone(),
@@ -307,4 +321,111 @@ async fn a_channel_turn_reads_itself_but_cannot_change_rules_or_notes() {
             .await
             .unwrap();
     }
+}
+
+#[tokio::test]
+async fn personal_pin_lifecycle_targets_active_owned_pins() {
+    let dir = tempfile::tempdir().unwrap();
+    let pool = Arc::new(
+        rushdino_common::test_db::file_pool(&dir.path().join("data.db"))
+            .await
+            .unwrap(),
+    );
+    let tool = MemoryTool::new(
+        pool.clone(),
+        Arc::new(AgentMessageStore::new(pool.clone())),
+        Arc::new(AgentManager::with_pool(
+            pool.clone(),
+            dir.path().join("agents"),
+        )),
+    );
+    let ctx = ToolExecutionContext {
+        actor_id: "alice".into(),
+        ..Default::default()
+    };
+    let message = |id: &str, text: &str| crate::runtime_context::OperatorMessage {
+        id: id.into(),
+        conversation_id: "chat".into(),
+        said_at: chrono::Utc::now(),
+        text: text.into(),
+    };
+    ctx.operator_messages
+        .write()
+        .unwrap()
+        .push(message("one", "Remember my contact is Alice."));
+    let first: Value = serde_json::from_str(&tool.execute_with_context(&ctx, json!({"action":"remember_instruction", "content":"Remember my contact is Alice.", "attribute":"contact", "source_message_id":"one"})).await.unwrap()).unwrap();
+    let id = first["id"].as_str().unwrap();
+    let other = ToolExecutionContext {
+        actor_id: "bob".into(),
+        ..Default::default()
+    };
+    let empty: Value = serde_json::from_str(
+        &tool
+            .execute_with_context(&other, json!({"action":"list_instructions"}))
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(empty["instructions"], json!([]));
+    ctx.operator_messages
+        .write()
+        .unwrap()
+        .push(message("two", "Remember my contact is Bob."));
+    let replacement: Value = serde_json::from_str(&tool.execute_with_context(&ctx, json!({"action":"update_instruction", "pin_id":id, "content":"Remember my contact is Bob.", "source_message_id":"two"})).await.unwrap()).unwrap();
+    assert_eq!(replacement["active"], true);
+    let new_id = replacement["id"].as_str().unwrap();
+    let listed: Value = serde_json::from_str(
+        &tool
+            .execute_with_context(&ctx, json!({"action":"list_instructions"}))
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(listed["instructions"].as_array().unwrap().len(), 1);
+    assert_eq!(listed["instructions"][0]["id"], new_id);
+    ctx.operator_messages
+        .write()
+        .unwrap()
+        .push(message("three", "Forget my contact."));
+    other
+        .operator_messages
+        .write()
+        .unwrap()
+        .push(message("three", "Forget my contact."));
+    let team: Value = serde_json::from_str(&tool.execute_with_context(&ctx, json!({"action":"remember_instruction", "content":"Forget my contact.", "source_message_id":"three", "scope":"team", "attribute":"team-topic"})).await.unwrap()).unwrap();
+    let team_id = team["id"].as_str().unwrap();
+    assert!(tool.execute_with_context(&ctx, json!({"action":"forget_instruction", "pin_id":team_id, "content":"Forget my contact.", "source_message_id":"three"})).await.is_err());
+    assert!(tool.execute_with_context(&ctx, json!({"action":"update_instruction", "pin_id":team_id, "content":"Forget my contact.", "source_message_id":"three"})).await.is_err());
+    let forget = json!({"action":"forget_instruction", "pin_id":new_id, "content":"Forget my contact.", "source_message_id":"three"});
+    assert!(tool
+        .execute_with_context(&other, forget.clone())
+        .await
+        .is_err());
+    assert!(tool.execute_with_context(&ctx, json!({"action":"forget_instruction", "pin_id":id, "content":"Forget my contact.", "source_message_id":"three"})).await.is_err());
+    assert!(tool.execute_with_context(&ctx, json!({"action":"forget_instruction", "pin_id":new_id, "content":"invented", "source_message_id":"three"})).await.is_err());
+    let receipt: Value = serde_json::from_str(
+        &tool
+            .execute_with_context(&ctx, forget.clone())
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(receipt["forgotten"], true);
+    assert!(tool.execute_with_context(&ctx, forget).await.is_err());
+    let listed: Value = serde_json::from_str(
+        &tool
+            .execute_with_context(&ctx, json!({"action":"list_instructions"}))
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(listed["instructions"], json!([]));
+    let delivered = PinnedInstructions::new(pool, DEFAULT_BUDGET_CHARS)
+        .delivered_for("alice")
+        .await
+        .unwrap();
+    assert_eq!(delivered.len(), 1);
+    assert_eq!(delivered[0].id, team_id);
+    let retry: Value = serde_json::from_str(&tool.execute_with_context(&ctx, json!({"action":"update_instruction", "pin_id":id, "content":"Remember my contact is Bob.", "source_message_id":"two"})).await.unwrap()).unwrap();
+    assert_eq!(retry["active"], false);
 }
