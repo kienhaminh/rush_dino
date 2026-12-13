@@ -10,6 +10,7 @@ mod pairing;
 mod polling;
 mod profile;
 mod reconcile;
+mod table_text;
 mod typing;
 
 use std::{

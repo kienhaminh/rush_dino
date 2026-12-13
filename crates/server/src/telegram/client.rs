@@ -337,6 +337,16 @@ impl TelegramManager {
         text: &str,
     ) -> std::result::Result<Option<i64>, DeliveryError> {
         self.check_outgoing_text(text)?;
+        let rendered;
+        let text = if text.contains('|') && text.contains('\n') {
+            rendered = super::table_text::render_tables(text);
+            if rendered != text {
+                self.check_outgoing_text(&rendered)?;
+            }
+            rendered.as_str()
+        } else {
+            text
+        };
         let mut first = None;
         for (index, chunk) in chunk_telegram_text(text, TELEGRAM_MAX_MESSAGE_CHARS)
             .into_iter()
