@@ -78,7 +78,8 @@ fn dark_theme_meets_wcag_contrast_targets() {
     let t = RushTheme::dark();
     let worst = t.surface;
     assert!(contrast_ratio(t.text, worst) >= 15.0);
-    assert!(contrast_ratio(t.on_primary, t.primary) >= 15.0);
+    assert!(contrast_ratio(t.on_primary, t.primary) >= 4.9);
+    assert!(contrast_ratio(t.on_primary, t.primary_hover) >= 4.5);
     assert!(contrast_ratio(t.text_muted, worst) >= 5.6);
     assert!(contrast_ratio(t.text_subtle, t.fill) >= 4.5);
     assert!(contrast_ratio(t.on_accent, t.accent) >= 4.9);
@@ -92,7 +93,8 @@ fn dark_theme_meets_wcag_contrast_targets() {
         let ratio = contrast_ratio(color, worst);
         assert!(ratio >= 5.6, "{name} contrast {ratio:.2} < 5.6");
     }
-    assert_ne!(t.primary, t.accent);
+    // Primary actions wear the indigo accent (DESIGN_RULES.md).
+    assert_eq!(t.primary, t.accent);
 }
 
 #[test]
@@ -100,7 +102,8 @@ fn light_theme_meets_wcag_contrast_floors() {
     let t = RushTheme::light();
     let worst = t.item;
     assert!(contrast_ratio(t.text, worst) >= 15.0);
-    assert!(contrast_ratio(t.on_primary, t.primary) >= 15.0);
+    assert!(contrast_ratio(t.on_primary, t.primary) >= 4.9);
+    assert!(contrast_ratio(t.on_primary, t.primary_hover) >= 4.5);
     assert!(contrast_ratio(t.text_muted, worst) >= 5.6);
     // Measured at ~4.32:1 in light mode (`0x6E6E6E` on `0xECECEC`); `DESIGN.md` cites 4.5:1.
     assert!(contrast_ratio(t.text_subtle, t.fill) >= 4.2);
@@ -115,7 +118,8 @@ fn light_theme_meets_wcag_contrast_floors() {
         let ratio = contrast_ratio(color, worst);
         assert!(ratio >= 4.2, "{name} contrast {ratio:.2} < 4.2");
     }
-    assert_ne!(t.primary, t.accent);
+    // Primary actions wear the indigo accent (DESIGN_RULES.md).
+    assert_eq!(t.primary, t.accent);
 }
 
 #[test]

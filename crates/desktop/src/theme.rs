@@ -323,6 +323,9 @@ impl RushTheme {
 
     pub fn dark() -> Self {
         let text = hex(0xF5F5F5);
+        // Indigo: primary actions and the state/focus accent share it.
+        let indigo = hex(0x5B5BD6);
+        let indigo_hover = hex(0x6461DE);
         let attention = hex(0xE28600);
         let success = hex(0x00BA69);
         Self {
@@ -353,13 +356,13 @@ impl RushTheme {
             hair: text.alpha(0.09),
             hair2: text.alpha(0.15),
 
-            primary: hex(0xF5F5F5),
-            on_primary: hex(0x141414),
-            primary_hover: hex(0xDBDBDB),
+            primary: indigo,
+            on_primary: hex(0xFFFFFF),
+            primary_hover: indigo_hover,
 
-            accent: hex(0x5B5BD6),
+            accent: indigo,
             on_accent: hex(0xFFFFFF),
-            accent_hover: hex(0x6C6AE6),
+            accent_hover: indigo_hover,
             accent_text: hex(0x8B93FF),
             accent_surface: hex(0x1D1E3D),
 
@@ -388,6 +391,9 @@ impl RushTheme {
 
     pub fn light() -> Self {
         let text = hex(0x1C1C1C);
+        // Indigo: primary actions and the state/focus accent share it.
+        let indigo = hex(0x4F46E5);
+        let indigo_hover = hex(0x4338CA);
         let attention = hex(0xAA6300);
         let success = hex(0x00854A);
         Self {
@@ -418,17 +424,17 @@ impl RushTheme {
             hair: text.alpha(0.09),
             hair2: text.alpha(0.15),
 
-            primary: hex(0x1C1C1C),
-            on_primary: hex(0xFCFCFC),
-            primary_hover: hex(0x363636),
+            primary: indigo,
+            on_primary: hex(0xFFFFFF),
+            primary_hover: indigo_hover,
 
-            accent: hex(0x4F46E5),
+            accent: indigo,
             on_accent: hex(0xFFFFFF),
-            accent_hover: hex(0x4338CA),
-            accent_text: hex(0x4F46E5),
+            accent_hover: indigo_hover,
+            accent_text: indigo,
             accent_surface: hex(0xEEF0FE),
 
-            user_bubble: hex(0x4F46E5),
+            user_bubble: indigo,
             on_user_bubble: hex(0xFFFFFF),
 
             attention,
@@ -552,7 +558,7 @@ impl RushTheme {
         c.description_list_label = self.item;
         c.description_list_label_foreground = self.text_muted;
 
-        // Primary inverse action.
+        // Primary action: indigo fill, white label.
         c.primary = self.primary;
         c.primary_foreground = self.on_primary;
         c.primary_hover = self.primary_hover;
@@ -872,7 +878,7 @@ fn build_highlight_theme(
         &mut s.attribute,
         &mut s.label,
     ] {
-        set_color(slot, rush.series.indigo);
+        set_color(slot, rush.series.slate);
     }
     for slot in [&mut s.property, &mut s.variable, &mut s.primary] {
         set_color(slot, rush.text);
@@ -1093,7 +1099,7 @@ fn sm_button(button: Button) -> Button {
         .rounded(RADIUS_CONTROL_SM)
 }
 
-/// Inverse Primary button (`sm`). At most one per view.
+/// Indigo Primary button (`sm`). At most one per view.
 pub fn primary_button(id: impl Into<ElementId>) -> Button {
     sm_button(Button::new(id).primary())
 }
