@@ -1,11 +1,12 @@
 //! `rushdino security`: the security log (control-plane changes, hosts bots reached first), the
-//! hosts bots' commands connected to, and a check that the log is intact.
+//! hosts bots' commands connected to, a check that the log is intact, the folders and hosts the
+//! sandbox lets each bot reach, and the checkpoints taken before bots' runs with their undo.
 use clap::{Args, Subcommand};
 use colored::Colorize;
 use rushdino_common::Result;
 use serde_json::Value;
 
-use super::{print_json, with_query};
+use super::{print_json, segment, with_query};
 
 #[derive(Args, Debug)]
 pub struct SecurityArgs {
@@ -46,6 +47,46 @@ pub enum SecurityCommand {
     },
     /// Check that no row of the security log was changed or removed
     Verify {
+        /// Output raw JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// List the folders and hosts the sandbox lets bots reach beyond their turn's own
+    Grants {
+        /// Only this bot's grants
+        #[arg(long)]
+        bot: Option<String>,
+        /// Output raw JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Remove a folder or host a bot was granted
+    Revoke {
+        /// The bot
+        #[arg(long)]
+        bot: String,
+        /// The folder to take back
+        #[arg(long, conflicts_with = "host", required_unless_present = "host")]
+        path: Option<String>,
+        /// The host to take back (as listed, `*.example.com` included)
+        #[arg(long)]
+        host: Option<String>,
+    },
+    /// List the snapshots taken before bots' runs changed a repository
+    Checkpoints {
+        /// Only this bot's checkpoints
+        #[arg(long)]
+        bot: Option<String>,
+        #[arg(long, default_value_t = 20)]
+        limit: u32,
+        /// Output raw JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Put a repository's files back as they were before a bot's run
+    Undo {
+        /// The checkpoint id (`rushdino security checkpoints`)
+        id: String,
         /// Output raw JSON
         #[arg(long)]
         json: bool,
@@ -134,6 +175,103 @@ pub async fn run(args: SecurityArgs) -> Result<()> {
                     "✘".red()
                 ),
             }
+        }
+        SecurityCommand::Grants { bot, json } => {
+            let mut query = Vec::new();
+            if let Some(bot) = bot {
+                query.push(("bot", bot));
+            }
+            let path = with_query("/api/security/grants", &query);
+            let data = client.get(&path).await?;
+            if json {
+                return print_json(&data);
+            }
+            let items = data["items"].as_array().cloned().unwrap_or_default();
+            if items.is_empty() {
+                println!("No bot has been granted a folder or host beyond its turn's own.");
+            }
+            for grant in &items {
+                println!(
+                    "  {}  {} {}  by {}, {}  {}",
+                    grant["botId"].as_str().unwrap_or("-").bold(),
+                    grant["kind"].as_str().unwrap_or("-"),
+                    grant["value"].as_str().unwrap_or("-"),
+                    grant["grantedBy"].as_str().unwrap_or("-"),
+                    grant["createdAt"].as_str().unwrap_or("-").dimmed(),
+                    grant["reason"].as_str().unwrap_or("").dimmed(),
+                );
+            }
+        }
+        SecurityCommand::Revoke { bot, path, host } => {
+            let (kind, value) = match (path, host) {
+                (Some(path), _) => ("path", path),
+                (None, Some(host)) => ("host", host),
+                (None, None) => unreachable!("clap requires --path or --host"),
+            };
+            let query = vec![
+                ("bot", bot.clone()),
+                ("kind", kind.to_owned()),
+                ("value", value.clone()),
+            ];
+            let path = with_query("/api/security/grants", &query);
+            client.delete(&path).await?;
+            println!("{} {bot} no longer has {kind} {value}.", "✔".green());
+        }
+        SecurityCommand::Checkpoints { bot, limit, json } => {
+            let mut query = vec![("limit", limit.to_string())];
+            if let Some(bot) = bot {
+                query.push(("bot", bot));
+            }
+            let path = with_query("/api/security/checkpoints", &query);
+            let data = client.get(&path).await?;
+            if json {
+                return print_json(&data);
+            }
+            let items = data["items"].as_array().cloned().unwrap_or_default();
+            if items.is_empty() {
+                println!("No checkpoint has been taken yet.");
+            }
+            for checkpoint in &items {
+                let restored = match checkpoint["restoredAt"].as_str() {
+                    Some(at) => format!("undone {at}").yellow().to_string(),
+                    None => String::new(),
+                };
+                println!(
+                    "  {}  {}  {}  {}  {restored}",
+                    checkpoint["id"].as_str().unwrap_or("-").bold(),
+                    checkpoint["createdAt"].as_str().unwrap_or("-").dimmed(),
+                    checkpoint["botId"].as_str().unwrap_or("-"),
+                    checkpoint["repo"].as_str().unwrap_or("-"),
+                );
+            }
+        }
+        SecurityCommand::Undo { id, json } => {
+            let path = format!("/api/security/checkpoints/{}/restore", segment(&id));
+            let data = client.post(&path, serde_json::json!({})).await?;
+            if json {
+                return print_json(&data);
+            }
+            let count = |key: &str| data[key].as_array().map_or(0, Vec::len);
+            println!(
+                "{} {}: {} files put back, {} files the run added removed.",
+                "✔".green(),
+                data["repo"].as_str().unwrap_or("-"),
+                count("restored"),
+                count("removed"),
+            );
+            if let (Some(then), Some(now)) = (data["headThen"].as_str(), data["headNow"].as_str()) {
+                println!(
+                    "  The run moved HEAD from {then} to {now}; its commits stay \
+                     (`git reset --keep {then}` drops them)."
+                );
+            }
+            if data["untrackedKept"].as_bool() == Some(true) {
+                println!("  Untracked files were too large to snapshot, so new ones stayed.");
+            }
+            println!(
+                "  The files from just before are kept: `git restore --source {} -- .`",
+                data["undoCommit"].as_str().unwrap_or("-")
+            );
         }
     }
     Ok(())

@@ -6,6 +6,7 @@ mod dialogs;
 mod mcp_servers;
 mod move_data;
 mod providers;
+mod sandbox;
 mod server;
 #[cfg(feature = "visual-snapshot")]
 pub mod snapshot;
@@ -14,6 +15,8 @@ pub(crate) mod usage;
 
 #[cfg(test)]
 mod connectors_tests;
+#[cfg(test)]
+mod sandbox_tests;
 #[cfg(test)]
 mod settings_tests;
 
@@ -121,6 +124,9 @@ pub struct SettingsView {
 
     // Server -> Computers (remote servers only)
     pub(crate) devices: devices::DevicesState,
+
+    // Sandbox: undoing bots' runs and what bots were allowed beyond their turn
+    pub(crate) sandbox: sandbox::SandboxState,
 
     // Server -> Move data: the dialog, while it is open
     pub(crate) move_data: Option<move_data::MoveData>,
@@ -246,6 +252,7 @@ impl SettingsView {
             config_error: None,
             connectors,
             devices: Default::default(),
+            sandbox: Default::default(),
             move_data: None,
             cli_providers: None,
             cli_providers_loading: false,
@@ -332,6 +339,13 @@ impl SettingsView {
             if let Some(requests) = fixture.pair_requests {
                 view.devices.requests = devices::parse_pair_requests(&requests);
             }
+            if let Some(checkpoints) = fixture.checkpoints {
+                view.sandbox.checkpoints = Some(sandbox::parse_checkpoints(&checkpoints));
+            }
+            if let Some(grants) = fixture.grants {
+                view.sandbox.grants = Some(sandbox::parse_grants(&grants));
+            }
+            view.sandbox.confirm_undo = fixture.checkpoint_undoing;
             view.move_data = fixture.move_data.map(move_data::from_fixture);
             view.notify_background_move(window.window_handle(), cx);
             view.devices.new_code = fixture.connect_code.map(|code| devices::NewConnectCode {
@@ -447,6 +461,7 @@ impl SettingsView {
         if devices::devices_visible(self.app_state.read(cx)) {
             self.refresh_devices(cx);
         }
+        self.refresh_sandbox(cx);
 
         self.spawn_api(
             cx,
@@ -801,7 +816,7 @@ impl SettingsView {
 }
 
 impl SettingsView {
-    /// Opens one of the six pages. Choosing one closes a connector's panel and refreshes what
+    /// Opens one of the seven pages. Choosing one closes a connector's panel and refreshes what
     /// the page lists.
     fn select_section(&mut self, kind: SettingsSectionKind, cx: &mut Context<Self>) {
         match kind {
@@ -811,6 +826,7 @@ impl SettingsView {
             SettingsSectionKind::Server if devices::devices_visible(self.app_state.read(cx)) => {
                 self.refresh_devices(cx)
             }
+            SettingsSectionKind::Sandbox => self.refresh_sandbox(cx),
             _ => {}
         }
         self.connectors.panel = None;
@@ -819,7 +835,7 @@ impl SettingsView {
         cx.notify();
     }
 
-    /// The app sidebar's body while Settings shows: "Back to app", then the six pages, Providers
+    /// The app sidebar's body while Settings shows: "Back to app", then the seven pages, Providers
     /// first (it is what chat needs). Pairing codes waiting for an answer count on Server.
     pub fn render_sidebar_nav(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let rush = *cx.rush_theme();
@@ -830,7 +846,7 @@ impl SettingsView {
         } else {
             0
         };
-        let pages: [(SettingsSectionKind, &str, &str, Icon, usize); 6] = [
+        let pages: [(SettingsSectionKind, &str, &str, Icon, usize); 7] = [
             (
                 SettingsSectionKind::Providers,
                 "settings-nav-providers",
@@ -857,6 +873,13 @@ impl SettingsView {
                 "settings-nav-usage",
                 "Usage",
                 Icon::new(IconName::ChartPie),
+                0,
+            ),
+            (
+                SettingsSectionKind::Sandbox,
+                "settings-nav-sandbox",
+                "Sandbox",
+                Icon::new(KitIcon::ShieldCheck),
                 0,
             ),
             (
@@ -968,7 +991,7 @@ impl Render for SettingsView {
         let active_section = self.app_state.read(cx).active_settings_section;
 
         // The header row only drags the window (and clears the notch while the sidebar is
-        // hidden); the six pages are listed in the sidebar, see `render_sidebar_nav`.
+        // hidden); the seven pages are listed in the sidebar, see `render_sidebar_nav`.
         let header = crate::shell::window_drag(h_flex().id("settings-header"))
             .w_full()
             .h(crate::shell::WINDOW_HEADER_HEIGHT)
@@ -985,6 +1008,7 @@ impl Render for SettingsView {
             SettingsSectionKind::Usage => self.metrics.clone().into_any_element(),
             SettingsSectionKind::Server => server::render_server_section(self, &rush, cx),
             SettingsSectionKind::App => app::render_app_section(self, &rush, cx),
+            SettingsSectionKind::Sandbox => sandbox::render_sandbox_section(self, &rush, cx),
         };
 
         #[cfg(feature = "visual-snapshot")]

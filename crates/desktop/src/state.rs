@@ -48,6 +48,8 @@ pub enum SettingsSectionKind {
     Server,
     /// This desktop app: appearance, its version, Developer mode.
     App,
+    /// Runs and grants within the sandbox.
+    Sandbox,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]

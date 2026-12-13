@@ -91,3 +91,11 @@ channel_profile	Update my bot's own Telegram bio to describe its research role.
 channel_profile	Set the connected bot's public Telegram avatar from this local PNG.
 channel_profile	Update the bot’s own public Telegram bio to describe its research role.
 channel_profile	Set the connected bot’s Telegram avatar using this PNG file.
+git_remote	Push our local branch to the upstream remote.
+git_remote	Clone the repository into a new directory.
+git_remote	Fetch new branches from origin.
+git_remote	Pull the latest changes from the Git remote.
+github	Start a pull request for this branch.
+github	List open GitHub issues.
+github	View the last failed workflow run on GitHub.
+github	Read the comments on a PR with gh.

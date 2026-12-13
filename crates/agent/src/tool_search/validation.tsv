@@ -24,3 +24,5 @@ skill_search	Find an enabled skill suited to audio processing.
 channel_profile	Change my connected bot's public Telegram display name.
 channel_schedule	Schedule a text message to my paired Telegram DM for tomorrow morning.
 channel_schedule	Schedule a text message to my paired Telegram chat for tomorrow morning.
+git_remote	Sync the local Git branch by fetching from origin.
+github	Check the status of GitHub Actions for a pull request.

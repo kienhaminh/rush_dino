@@ -1,9 +1,12 @@
 //! Where bots' commands connect: one `egress_hosts` row per bot and host, and a security log
-//! event the first time a bot reaches a host that is not on the known list.
+//! event the first time a bot reaches a host that is not on the known list. Connections the
+//! proxy refused are kept in memory for the command that made them (`bash` reports them) and
+//! logged once per bot and host.
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{HashMap, HashSet, VecDeque},
     sync::{Arc, Mutex},
+    time::Instant,
 };
 
 use rushdino_common::{
@@ -22,7 +25,14 @@ pub(crate) struct Recorder {
     seen: Mutex<HashSet<Key>>,
     /// Connections counted since the last flush.
     pending: Mutex<HashMap<Key, i64>>,
+    /// Each bot's latest refused hosts, newest last.
+    refused: Mutex<HashMap<String, VecDeque<(Instant, String)>>>,
+    /// Bots and hosts whose refusal is already in the security log.
+    refusals_logged: Mutex<HashSet<(String, String)>>,
 }
+
+/// Refused hosts kept per bot.
+const REFUSED_KEPT: usize = 50;
 
 impl Recorder {
     pub(crate) fn new(pool: Arc<SqlitePool>) -> Self {
@@ -30,7 +40,68 @@ impl Recorder {
             pool,
             seen: Mutex::default(),
             pending: Mutex::default(),
+            refused: Mutex::default(),
+            refusals_logged: Mutex::default(),
         }
+    }
+
+    pub(crate) fn pool(&self) -> &SqlitePool {
+        self.pool.as_ref()
+    }
+
+    /// Records that the proxy refused `bot` a connection to `host:port`, and `why`.
+    pub(crate) async fn refused(
+        &self,
+        bot: &str,
+        host: &str,
+        port: u16,
+        why: &str,
+        widenable: bool,
+    ) {
+        if widenable {
+            let mut refused = self
+                .refused
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let hosts = refused.entry(bot.to_owned()).or_default();
+            hosts.push_back((Instant::now(), host.to_owned()));
+            while hosts.len() > REFUSED_KEPT {
+                hosts.pop_front();
+            }
+        }
+        let first = self
+            .refusals_logged
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .insert((bot.to_owned(), format!("{host}:{port}")));
+        if first {
+            security_log::record_or_warn(
+                self.pool.as_ref(),
+                NewEvent {
+                    actor_kind: ActorKind::Bot,
+                    actor_id: bot.to_owned(),
+                    kind: "egress_blocked".to_owned(),
+                    subject: format!("{host}:{port}"),
+                    detail: serde_json::json!({ "why": why }),
+                },
+            )
+            .await;
+        }
+    }
+
+    /// The hosts `bot` was refused since `since`, each once, oldest first.
+    pub(crate) fn refused_since(&self, bot: &str, since: Instant) -> Vec<String> {
+        let refused = self
+            .refused
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut hosts: Vec<String> = Vec::new();
+        for (at, host) in refused.get(bot).into_iter().flatten() {
+            if *at >= since && !hosts.contains(host) {
+                hosts.push(host.clone());
+            }
+        }
+        hosts
     }
 
     /// Records one connection of `bot` to `host:port`.

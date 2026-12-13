@@ -128,6 +128,18 @@ pub(super) fn lookup(name: &str) -> Option<Metadata> {
             "space files project folders canvas frames video timeline editing song text documents results draft save import export",
             ["list files in a Space", "show saved project deliverables"]
         ),
+        "git_remote" => entry!(
+            "Push, fetch, pull or clone a Git repository.",
+            ["git push", "git fetch", "git pull", "git clone"],
+            "git origin upstream remote repository branch sync",
+            ["push the current branch to origin", "clone a repository"]
+        ),
+        "github" => entry!(
+            "Use GitHub for pull requests, issues and workflow runs.",
+            ["gh", "github cli"],
+            "github gh pull request pr issue review release workflow actions checks",
+            ["create a GitHub pull request", "view GitHub workflow runs"]
+        ),
         "capabilities" => entry!(
             "Explain how to request client coding CLI work.",
             ["client coding capabilities", "coding cli guidance"],

@@ -1,7 +1,8 @@
-//! What the egress log thinks of a host a bot's command connected to. In GĐ0 a verdict only
-//! labels the record; nothing is blocked.
+//! Classify destinations for the egress proxy and its security log.
 
 use std::net::IpAddr;
+
+use rushdino_security::egress_hosts;
 
 /// A host's label in `egress_hosts` and in the security log.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -27,45 +28,6 @@ impl Verdict {
     }
 }
 
-/// Hosts (and their subdomains) that coding work reaches every day.
-const KNOWN: &[&str] = &[
-    "github.com",
-    "githubusercontent.com",
-    "crates.io",
-    "static.rust-lang.org",
-    "registry.npmjs.org",
-    "registry.yarnpkg.com",
-    "nodejs.org",
-    "pypi.org",
-    "files.pythonhosted.org",
-    "proxy.golang.org",
-    "sum.golang.org",
-    "go.dev",
-    "rubygems.org",
-    "dl.google.com",
-];
-
-/// Hosts (and their subdomains) whose purpose is to receive what a machine sends out.
-const DENYLISTED: &[&str] = &[
-    "metadata.google.internal",
-    "webhook.site",
-    "requestbin.com",
-    "requestbin.net",
-    "pipedream.net",
-    "hookbin.com",
-    "beeceptor.com",
-    "pastebin.com",
-    "transfer.sh",
-    "ngrok.io",
-    "ngrok.app",
-    "ngrok-free.app",
-    "interact.sh",
-    "oast.fun",
-    "oast.pro",
-    "oast.live",
-    "burpcollaborator.net",
-];
-
 /// The public host of this server's remote port, once it is known. A bot that connects to it
 /// reaches the server from outside, as a desktop would, so it counts as a private address.
 static OWN_HOST: std::sync::OnceLock<String> = std::sync::OnceLock::new();
@@ -79,7 +41,7 @@ pub(crate) fn set_own_host(host: &str) {
 /// and a private address (or this server's own public host) over a known name.
 pub(crate) fn classify(host: &str, addresses: &[IpAddr]) -> Verdict {
     let host = normalize(host);
-    if matches_any(&host, DENYLISTED) {
+    if egress_hosts::denylisted(&host) {
         return Verdict::Denylisted;
     }
     if is_own_host(&host, OWN_HOST.get().map(String::as_str)) {
@@ -93,32 +55,16 @@ pub(crate) fn classify(host: &str, addresses: &[IpAddr]) -> Verdict {
     {
         return Verdict::Private;
     }
-    if matches_any(&host, KNOWN) {
+    if egress_hosts::known(&host) {
         return Verdict::Known;
     }
     Verdict::New
 }
 
-/// Lower case, without a trailing dot or IPv6 brackets.
-pub(crate) fn normalize(host: &str) -> String {
-    host.trim()
-        .trim_start_matches('[')
-        .trim_end_matches(']')
-        .trim_end_matches('.')
-        .to_ascii_lowercase()
-}
+pub(crate) use rushdino_security::egress_hosts::normalize;
 
 fn is_own_host(host: &str, own: Option<&str>) -> bool {
     own.is_some_and(|own| !own.is_empty() && host == own)
-}
-
-fn matches_any(host: &str, list: &[&str]) -> bool {
-    list.iter().any(|entry| {
-        host == *entry
-            || host
-                .strip_suffix(entry)
-                .is_some_and(|prefix| prefix.ends_with('.'))
-    })
 }
 
 #[cfg(test)]

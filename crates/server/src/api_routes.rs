@@ -110,6 +110,16 @@ api_routes! {
     "/api/security/verify" {
         GET routes::security::verify => "Check that no row of the security log was changed or removed",
     }
+    "/api/security/grants" {
+        GET routes::security::grants => "List the folders and hosts the sandbox lets bots reach beyond their turn's own",
+        DELETE routes::security::revoke_grant => "Remove a folder or host a bot was granted",
+    }
+    "/api/security/checkpoints" {
+        GET routes::security::checkpoints => "List the snapshots taken before bots' runs changed a repository",
+    }
+    "/api/security/checkpoints/:id/restore" {
+        POST routes::security::restore_checkpoint [body crate::routes::common::EmptyBody] => "Put a repository's files back as they were before a bot's run",
+    }
     "/api/metrics" {
         GET routes::metrics::get_metrics => "Usage and cost metrics",
     }
