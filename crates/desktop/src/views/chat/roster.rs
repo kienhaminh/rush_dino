@@ -14,10 +14,12 @@ use gpui::{
 };
 use gpui_component::{
     Icon, IconName, VirtualListScrollHandle, h_flex, input::Input, scroll::ScrollableElement as _,
-    v_flex, v_virtual_list,
+    tooltip::Tooltip, v_flex, v_virtual_list,
 };
+use gpui_kit_assets::IconName as KitIcon;
 
 use crate::models::{AgentSummary, ConversationSummary};
+use crate::shell::quota::{ExhaustedQuota, bot_exhausted_quota, exhausted_quotas};
 use crate::state::NavSection;
 use crate::theme::{
     ActiveRushTheme as _, RADIUS_XS, TYPE_BODY, TYPE_EYEBROW, TYPE_MICRO, TYPE_SECONDARY,
@@ -35,6 +37,12 @@ const ROW_AVATAR_SIZE: f32 = 34.0;
 const BOT_ROW_HEIGHT: f32 = ROW_AVATAR_SIZE + 12.0;
 /// Corner radius of a bot row.
 const BOT_ROW_RADIUS: f32 = 8.0;
+/// The exhausted-provider clock on a bot's avatar: its own diameter, and the ring in the
+/// sidebar's colour that separates it from the portrait. The presence badges (question,
+/// alert) sit at the avatar's top-right, so the clock never meets them.
+const CLOCK_BADGE_SIZE: f32 = 13.0;
+const CLOCK_BADGE_RING: f32 = 2.0;
+const CLOCK_GLYPH_SIZE: f32 = 9.0;
 /// Extra left inset per team level.
 const TEAM_INDENT: f32 = 18.0;
 
@@ -46,6 +54,44 @@ fn conversation_source_label(source: &str) -> String {
         Some(first) => first.to_uppercase().chain(chars).collect(),
         None => String::new(),
     }
+}
+
+/// The clock badge at the avatar's bottom-right: a light danger disc with a danger clock,
+/// hover for which provider is out and when it resets.
+fn quota_clock_badge(
+    bot_id: &str,
+    exhausted: &ExhaustedQuota,
+    rush: &crate::theme::RushTheme,
+) -> AnyElement {
+    let tip = SharedString::from(exhausted.tooltip(chrono::Local::now()));
+    let total = CLOCK_BADGE_SIZE + 2.0 * CLOCK_BADGE_RING;
+    div()
+        .id(SharedString::from(format!("roster-quota-clock-{bot_id}")))
+        .absolute()
+        .right(px(-CLOCK_BADGE_RING))
+        .bottom(px(-CLOCK_BADGE_RING))
+        .size(px(total))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded_full()
+        .bg(rush.chrome)
+        .child(
+            div()
+                .size(px(CLOCK_BADGE_SIZE))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded_full()
+                .bg(rush.danger_surface)
+                .child(
+                    Icon::new(KitIcon::Clock)
+                        .size(px(CLOCK_GLYPH_SIZE))
+                        .text_color(rush.danger),
+                ),
+        )
+        .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+        .into_any_element()
 }
 
 // Bots and conversation hits share one scroll owner. The list creates
@@ -193,6 +239,11 @@ pub fn render(view: &ChatView, window: &mut Window, cx: &mut Context<ChatView>) 
         move |view, range, _, cx| {
             let state = view.app_state().read(cx);
             let agents = &state.agents;
+            let exhausted = exhausted_quotas(&state.subscriptions, chrono::Utc::now());
+            let default_profile = state
+                .capabilities
+                .as_ref()
+                .and_then(|c| c.effective_profile_id.as_deref());
             range
                 .map(|ix| match &rows[ix] {
                     RosterRow::Message(label) => div()
@@ -277,15 +328,25 @@ pub fn render(view: &ChatView, window: &mut Window, cx: &mut Context<ChatView>) 
                                     this.show_bot(id.clone(), cx);
                                 })
                             })
-                            .child(render_presence_avatar(
-                                avatar_id,
-                                agent,
-                                &id,
-                                ROW_AVATAR_SIZE,
-                                *presence,
-                                work,
-                                list_hovered.as_deref() == Some(id.as_str()),
-                            ))
+                            .child(
+                                div()
+                                    .relative()
+                                    .size(px(ROW_AVATAR_SIZE))
+                                    .flex_shrink_0()
+                                    .child(render_presence_avatar(
+                                        avatar_id,
+                                        agent,
+                                        &id,
+                                        ROW_AVATAR_SIZE,
+                                        *presence,
+                                        work,
+                                        list_hovered.as_deref() == Some(id.as_str()),
+                                    ))
+                                    .when_some(
+                                        bot_exhausted_quota(agent, default_profile, &exhausted),
+                                        |this, out| this.child(quota_clock_badge(&id, out, &rush)),
+                                    ),
+                            )
                             .child(
                                 v_flex()
                                     .flex_1()
