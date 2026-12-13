@@ -22,6 +22,15 @@ pub struct FolderSpace {
     pub updated_at: String,
 }
 
+impl FolderSpace {
+    /// Reserved by PUT /api/spaces/personal. Display names are mutable and need not be unique.
+    pub const PERSONAL_ID: &'static str = "00000000-0000-4000-8000-000000000001";
+
+    pub fn is_personal(&self) -> bool {
+        self.managed && self.id == Self::PERSONAL_ID
+    }
+}
+
 /// What kind of entry a tree path holds, which decides its icon and how it opens.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -1059,6 +1068,14 @@ impl SpacesData {
             self.trees.get(id),
             Some(Load::Failed(TreeError::FolderMissing))
         )
+    }
+
+    /// Never redirect a write intended for a missing selected folder to My Space.
+    pub fn current_folder(&self) -> Option<&FolderSpace> {
+        match self.selected.as_ref() {
+            Some(_) => self.selected_space(),
+            None => self.list.iter().find(|space| space.is_personal()),
+        }
     }
 
     pub fn selected_space(&self) -> Option<&FolderSpace> {
