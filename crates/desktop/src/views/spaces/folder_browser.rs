@@ -20,6 +20,9 @@ impl SpacesView {
     fn browse(&mut self, space_id: &str, path: &str, cx: &mut Context<Self>) {
         self.new_entry = None;
         self.filter = FileFilter::All;
+        if self.app_state.read(cx).spaces.selected.is_none() {
+            self.open_space(space_id, cx);
+        }
         self.target_folder = Some((space_id.to_owned(), path.to_owned()));
         self.reset_listing();
         cx.notify();
@@ -59,13 +62,15 @@ impl SpacesView {
             ));
             path = parent_path(path);
         }
-        route.push(("", space.name.as_str()));
+        if !space.is_personal() {
+            route.push(("", space.name.as_str()));
+        }
         route.reverse();
 
         let mut trail = h_flex().min_w_0().flex_1().items_center().gap_0p5().child(
             ghost_button("spaces-back")
                 .px(px(TRAIL_PAD_X))
-                .label("Spaces")
+                .label(super::MY_SPACE)
                 .on_click(cx.listener(|this, _, _, cx| this.show_overview(cx))),
         );
         for (index, &(path, name)) in route.iter().enumerate() {
@@ -546,7 +551,9 @@ impl SpacesView {
                 .rounded(RADIUS_LG)
                 .bg(rush.item)
                 .child(section_heading(
-                    if parent.is_empty() {
+                    if space.is_personal() && parent.is_empty() {
+                        "My Space is empty"
+                    } else if parent.is_empty() {
                         "This Space is empty"
                     } else {
                         "This folder is empty"
@@ -695,6 +702,7 @@ impl SpacesView {
             self.target_folder = Some((space.id.clone(), parent.clone()));
         }
         let at_root = parent.is_empty() || missing;
+        let home = space.is_personal() && spaces.selected.is_none();
         let in_local = parent == "@local" || parent.starts_with("@local/");
 
         let mut tools = h_flex().flex_shrink_0().items_center().gap_1();
@@ -714,7 +722,7 @@ impl SpacesView {
                 if can_filter {
                     tools = tools.child(self.render_filter_menu(contents.counts.clone(), cx));
                 }
-                if !in_local || mount_available {
+                if !home && (!in_local || mount_available) {
                     tools = tools.child(self.render_new_menu(space, cx)).child(
                         primary_button("spaces-add-files")
                             .ml_1()
@@ -822,6 +830,7 @@ impl SpacesView {
                     })
                     .when_some(proposals, |body, proposals| body.child(proposals))
                     .child(files)
+                    .when(home, |body| body.child(self.overview_sections(rush, cx)))
                     .children(stacked),
             );
         h_flex()

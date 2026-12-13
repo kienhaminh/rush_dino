@@ -1835,7 +1835,7 @@ impl AppState {
                     {
                         state.refresh_space_activity(cx);
                         // Files bots made or renamed show without leaving the page.
-                        if let Some(id) = state.spaces.selected_space().map(|s| s.id.clone()) {
+                        if let Some(id) = state.spaces.current_folder().map(|s| s.id.clone()) {
                             state.load_space_tree(&id, cx);
                         }
                     }

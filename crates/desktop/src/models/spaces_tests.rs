@@ -305,6 +305,29 @@ fn recent_files_come_from_every_read_space_newest_first() {
 }
 
 #[test]
+fn personal_files_never_target_a_same_named_or_missing_folder() {
+    let mut data = SpacesData::default();
+    data.list.push(FolderSpace {
+        id: "existing".into(),
+        name: "My Space".into(),
+        managed: true,
+        ..Default::default()
+    });
+    assert!(data.current_folder().is_none());
+    data.list.push(FolderSpace {
+        id: FolderSpace::PERSONAL_ID.into(),
+        name: "Renamed".into(),
+        managed: true,
+        ..Default::default()
+    });
+    assert!(data.current_folder().unwrap().is_personal());
+    data.selected = Some("existing".into());
+    assert_eq!(data.current_folder().unwrap().id, "existing");
+    data.selected = Some("removed".into());
+    assert!(data.current_folder().is_none());
+}
+
+#[test]
 fn overview_recent_files_span_available_folders_and_exclude_undated_entries() {
     let mut data = SpacesData::default();
     for id in ["a", "b", "missing"] {

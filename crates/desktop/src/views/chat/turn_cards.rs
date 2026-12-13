@@ -437,13 +437,30 @@ pub(crate) fn build_markdown_style(rush: &RushTheme) -> TextViewStyle {
         .text_size(TYPE_MICRO);
     code_block.overflow.x = Some(gpui::Overflow::Scroll);
 
-    let mut table = StyleRefinement::default();
+    // An open table: rows ruled on the bubble fill, no frame of its own. A framed table needs
+    // rounded corners, and gpui-base paints a scrolling table's corners over with the window
+    // background, which shows as square white (or black) corners on the reply bubble's `item`
+    // fill. Square corners paint no cover, and a wide table still scrolls sideways.
+    let mut table = StyleRefinement::default()
+        .bg(gpui::transparent_black())
+        .border_0()
+        .rounded(px(0.));
     table.overflow.x = Some(gpui::Overflow::Scroll);
+    // The header row: heavier weight and a stronger rule under it than between body rows.
+    let table_head = StyleRefinement::default()
+        .bg(gpui::transparent_black())
+        .text_color(rush.text)
+        .font_weight(gpui::FontWeight::SEMIBOLD)
+        .border_color(rush.border_strong);
+    // No column rules: the open table separates rows only.
+    let table_cell = StyleRefinement::default().border_color(gpui::transparent_black());
 
     let mut style = TextViewStyle::default()
         .paragraph_gap(rems(0.6))
         .code_block(code_block)
         .table(table)
+        .table_head(table_head)
+        .table_cell(table_cell)
         .inline_code(HighlightStyle {
             background_color: Some(rush.fill),
             color: Some(rush.text),

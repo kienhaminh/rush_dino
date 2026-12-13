@@ -834,7 +834,8 @@ async fn upload_round_trip(api: &ApiClient) {
         "the server holds the same bytes"
     );
 
-    let space = api.create_space("Uploads").await.expect("create Space");
+    let space = api.personal_space().await.expect("open My Space");
+    assert!(space.is_personal());
     let placed = api
         .upload(
             UploadTarget::Space {

@@ -21,6 +21,53 @@ fn runtime(pool: &Arc<SqlitePool>) -> rushdino_agent::AgentRuntime {
 }
 
 #[tokio::test]
+async fn personal_space_is_unique_and_keeps_its_identity_and_files() {
+    let (store, _, home) = store().await;
+    let ordinary = store.create("My Space").await.unwrap();
+    let (first, second) = tokio::join!(store.personal(), store.personal());
+    let first = first.unwrap();
+    let second = second.unwrap();
+    assert_eq!(first.id, PERSONAL_SPACE_ID);
+    assert_eq!(first.id, second.id);
+    assert_ne!(first.id, ordinary.id);
+    assert!(first.managed);
+    fs::write(Path::new(&first.path).join("note"), "saved").unwrap();
+    store.rename(&first.id, "Renamed").await.unwrap();
+    assert_eq!(store.personal().await.unwrap().name, "Renamed");
+    let background =
+        rushdino_agent::background_processes::BackgroundProcesses::new(home.path().join("bg"));
+    assert!(store.remove(&background, &first.id).await.is_err());
+    assert_eq!(
+        fs::read_to_string(Path::new(&first.path).join("note")).unwrap(),
+        "saved"
+    );
+    assert_eq!(store.list().await.unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn personal_space_does_not_adopt_an_unowned_directory() {
+    let (store, _, _home) = store().await;
+    let path = store.data_dir.join("space-files").join(PERSONAL_SPACE_ID);
+    fs::create_dir_all(&path).unwrap();
+    fs::write(path.join("unrelated"), "keep").unwrap();
+    assert!(store.personal().await.is_err());
+    assert_eq!(fs::read_to_string(path.join("unrelated")).unwrap(), "keep");
+    assert!(store.list().await.unwrap().is_empty());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn personal_space_rechecks_managed_storage_on_reuse() {
+    let (store, _, home) = store().await;
+    let space = store.personal().await.unwrap();
+    let outside = home.path().join("outside");
+    fs::create_dir(&outside).unwrap();
+    fs::remove_dir(&space.path).unwrap();
+    std::os::unix::fs::symlink(&outside, &space.path).unwrap();
+    assert!(store.personal().await.is_err());
+}
+
+#[tokio::test]
 async fn managed_spaces_keep_their_own_files_and_results_after_rename_and_reopen() {
     let (store, pool, home) = store().await;
     assert!(store.create("  ").await.is_err());

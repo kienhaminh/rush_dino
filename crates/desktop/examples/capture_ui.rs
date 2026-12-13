@@ -163,6 +163,7 @@ fn scenes() -> Vec<Scene> {
         scene("home_empty", setup_home_empty, false),
         scene("home_tools", setup_home_tools, false),
         scene("home_team_replies", setup_home_team_replies, false),
+        scene("home_table", setup_home_table, false),
         scene("home_team_room", setup_team_room, true),
         click_scene("home_team_room_details", setup_team_room, |_, _| {
             (788.0, 690.0)
@@ -479,11 +480,11 @@ fn scenes() -> Vec<Scene> {
             &[|_, _| (534.0, 23.0), |_, _| (536.0, 164.0)],
             None,
         ),
-        // Spaces: the list of Spaces on the left; the open Space's files, and beside them who works
+        // Spaces: sources and quick access on the left; the open Space's files, and beside them who works
         // there, Results and this computer's folder.
         Scene {
             small: true,
-            ..click_scene("spaces", setup_spaces_overview, |_, _| (245.0, 118.0))
+            ..click_scene("spaces", setup_spaces_overview, |_, _| (140.0, 164.0))
         },
         scene(
             "spaces_hybrid_online",
@@ -501,13 +502,14 @@ fn scenes() -> Vec<Scene> {
             true,
         ),
         scene("spaces_overview", setup_spaces_overview, true),
-        click_scene("spaces_show_sidebar", setup_spaces_overview, |_, _| {
+        click_scene("spaces_my_space", setup_spaces, |_, _| (130.0, 91.0)),
+        click_scene("spaces_hide_sidebar", setup_spaces_overview, |_, _| {
             (106.0, 23.0)
         }),
         steps_scene(
             "spaces_find_folder",
             setup_spaces,
-            Some(|_, _| (138.0, 23.0)),
+            Some(|_, _| (314.0, 23.0)),
             &[],
             Some("a l b u m"),
         ),
@@ -516,26 +518,26 @@ fn scenes() -> Vec<Scene> {
             ..steps_scene(
                 "spaces_find_file",
                 setup_spaces_overview,
-                Some(|_, _| (138.0, 23.0)),
+                Some(|_, _| (314.0, 23.0)),
                 &[],
                 Some("s o n g"),
             )
         },
         Scene {
             small: true,
-            ..click_scene("spaces_subfolder", setup_spaces, |_, _| (170.0, 108.0))
+            ..click_scene("spaces_subfolder", setup_spaces, |_, _| (426.0, 108.0))
         },
         steps_scene(
             "spaces_parent_folder",
             setup_spaces,
-            Some(|_, _| (170.0, 108.0)),
-            &[|_, _| (304.0, 23.0)],
+            Some(|_, _| (426.0, 108.0)),
+            &[|_, _| (490.0, 23.0)],
             None,
         ),
         steps_scene(
             "spaces_subfolder_new",
             setup_spaces,
-            Some(|_, _| (170.0, 108.0)),
+            Some(|_, _| (426.0, 108.0)),
             &[|w, _| (w - 443.0, 68.0)],
             None,
         ),
@@ -551,13 +553,20 @@ fn scenes() -> Vec<Scene> {
         }),
         scene("spaces_empty_folder", setup_spaces_empty_folder, false),
         scene("spaces_empty", setup_spaces_empty, false),
+        Scene {
+            small: true,
+            ..click_scene("spaces_home_new", setup_personal, |w, _| (w - 52.0, 23.0))
+        },
         steps_scene(
-            "spaces_new_named",
-            setup_spaces_empty,
-            Some(|_, _| (147.0, 224.0)),
-            &[],
+            "spaces_home_folder",
+            setup_personal,
+            Some(|w, _| (w - 52.0, 23.0)),
+            &[|w, _| (w - 105.0, 64.0)],
             Some("r e s e a r c h"),
         ),
+        click_scene("spaces_empty_new", setup_spaces_empty, |w, _| {
+            (w - 52.0, 23.0)
+        }),
         scene("spaces_missing_folder", setup_spaces_missing_folder, true),
         // The Library search lists the open Space's matching files and Results.
         steps_scene(
@@ -569,7 +578,7 @@ fn scenes() -> Vec<Scene> {
         ),
         // "New" opens the menu of folder, canvas, song, doc and upload.
         click_scene("spaces_new_menu", setup_spaces, |w, _| (w - 417.0, 68.0)),
-        click_scene("spaces_all_folders", setup_spaces, |_, _| (214.0, 23.0)),
+        click_scene("spaces_all_folders", setup_spaces, |_, _| (392.0, 23.0)),
         steps_scene(
             "spaces_filtered",
             setup_spaces,
@@ -1905,6 +1914,37 @@ fn setup_home_tools(state: &mut AppState) {
     ));
 }
 
+/// A bot reply with Markdown tables: rounded frame corners on the bubble fill, a header row
+/// that reads apart from the body, and a wide table that has to fit the bubble.
+fn setup_home_table(state: &mut AppState) {
+    state.messages = Arc::new(vec![
+        message(
+            "t1",
+            ChatRole::User,
+            "kiểm tra sức khỏe server giúp anh",
+            "2026-12-13T05:40:00Z",
+        ),
+        message(
+            "t2",
+            ChatRole::Assistant,
+            "Server đang chạy ổn, chỉ còn lỗi xác thực qua CLI.\n\n\
+| Hạng mục | Kết quả | Trạng thái |\n\
+| --- | --- | --- |\n\
+| RushDino Server | Healthy | Ổn |\n\
+| Uptime | 25 phút | Mới khởi động |\n\
+| CPU | Giới hạn tương đương 8 core, chưa bị throttling | Ổn |\n\
+| RAM | 318 MB / 8 GB (4%) | Ổn |\n\
+| API xác thực qua CLI | `401 Invalid signature` | Lỗi |\n\n\
+Các bot đang chạy:\n\n\
+| Bot | Model | Phiên | Bắt đầu | Token vào | Token ra | Chi phí |\n\
+| --- | --- | ---: | --- | ---: | ---: | ---: |\n\
+| Architect | claude-opus-5-5 | 3 | 05:12 | 182,340 | 12,904 | $4.21 |\n\
+| Builder | gpt-5.5-codex | 7 | 05:20 | 96,118 | 30,552 | $1.87 |",
+            "2026-12-13T05:40:20Z",
+        ),
+    ]);
+}
+
 /// Bots' replies that woke Dino read as "Message from …" notes, never as the operator's words.
 fn setup_home_team_replies(state: &mut AppState) {
     state.messages = Arc::new(vec![
@@ -2436,6 +2476,16 @@ fn setup_spaces_missing_folder(state: &mut AppState) {
         .spaces
         .trees
         .insert("s1".to_owned(), Load::Failed(TreeError::FolderMissing));
+}
+
+fn setup_personal(state: &mut AppState) {
+    setup_spaces_overview(state);
+    let root = &mut state.spaces.list[0];
+    root.name = "My Space".into();
+    root.managed = true;
+    root.id = rushdino_desktop::models::spaces::FolderSpace::PERSONAL_ID.into();
+    let tree = state.spaces.trees.remove("s1").unwrap();
+    state.spaces.trees.insert(root.id.clone(), tree);
 }
 
 fn setup_spaces_empty(state: &mut AppState) {

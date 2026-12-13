@@ -25,6 +25,7 @@ use crate::runtime_state::RuntimeState;
 
 /// The editor recorded for writes the operator makes.
 pub const OPERATOR_EDITOR: &str = "operator";
+const PERSONAL_SPACE_ID: &str = "00000000-0000-4000-8000-000000000001";
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -349,6 +350,10 @@ impl SpaceStore {
         if name.is_empty() {
             return Err(AppError::Validation("Space name is required".into()));
         }
+        self.create_managed(&Uuid::new_v4().to_string(), name).await
+    }
+
+    fn managed_parent(&self) -> Result<PathBuf> {
         let parent = self.data_dir.canonicalize()?.join("space-files");
         match std::fs::create_dir(&parent) {
             Ok(()) => {}
@@ -360,19 +365,45 @@ impl SpaceStore {
                 "invalid managed Space storage directory".into(),
             ));
         }
-        let id = Uuid::new_v4().to_string();
-        let path = parent.join(&id);
-        let mut tx = self.pool.begin().await?;
+        Ok(parent)
+    }
+
+    /// Ensures a single personal root without adopting an existing unowned directory.
+    pub(crate) async fn personal(&self) -> Result<Space> {
+        self.create_managed(PERSONAL_SPACE_ID, "My Space").await
+    }
+
+    async fn create_managed(&self, id: &str, name: &str) -> Result<Space> {
+        let parent = self.managed_parent()?;
+        let path = parent.join(id);
+        // Serialize the directory and database allocation across concurrent requests.
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        if id == PERSONAL_SPACE_ID {
+            let existing =
+                sqlx::query(&format!("SELECT {SPACE_COLUMNS} FROM spaces WHERE id = ?1"))
+                    .bind(id)
+                    .fetch_optional(&mut *tx)
+                    .await?;
+            if let Some(row) = existing {
+                let space = map_space(&row)?;
+                if !space.managed {
+                    return Err(AppError::Validation("invalid personal Space record".into()));
+                }
+                self.folder(&space)?;
+                tx.commit().await?;
+                return Ok(space);
+            }
+        }
         sqlx::query(
             "INSERT INTO spaces (id, name, path, managed, created_at, updated_at) VALUES (?1, ?2, ?3, 1, ?4, ?4)",
         )
-        .bind(&id)
+        .bind(id)
         .bind(name)
         .bind(path.to_string_lossy().as_ref())
         .bind(now_iso())
         .execute(&mut *tx)
         .await?;
-        let space = load_space(&mut tx, &id).await?;
+        let space = load_space(&mut tx, id).await?;
         std::fs::create_dir(&path)?;
         if let Err(err) = tx.commit().await {
             let _ = std::fs::remove_dir(&path);
@@ -421,6 +452,11 @@ impl SpaceStore {
         background_processes: &rushdino_agent::background_processes::BackgroundProcesses,
         id: &str,
     ) -> Result<()> {
+        if id == PERSONAL_SPACE_ID {
+            return Err(AppError::Validation(
+                "the personal Space cannot be removed".into(),
+            ));
+        }
         self.get(id).await?;
         // Rows go first, in one transaction, so no file can be opened in this Space once its
         // missions are collected; then every collected mission is retired.
