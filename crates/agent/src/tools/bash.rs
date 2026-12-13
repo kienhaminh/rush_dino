@@ -108,7 +108,8 @@ impl TypedTool for ShellExecTool {
         "Run a command in the server workspace. Search, edit, build and test here. Check files before and after edits. \
          For long jobs use async_after_ms or process: {action: 'start'}, then process with list, status, logs, wait or stop. \
          In direct desktop chat only, target=client requests operator approval for capabilities or codex exec <task>. \
-         Local Codex can read the pinned Space via MCP. Apply and verify changes on the server."
+         Coding CLI tasks must use target=client; do not retry on the server or elsewhere if unavailable, declined, or failed. \
+         Client Codex can access only the linked client folder. Work on server Spaces directly with server tools."
     }
 
     fn returns_outside_content(&self, args: &serde_json::Value) -> bool {
@@ -153,6 +154,10 @@ impl TypedTool for ShellExecTool {
                 timeout_secs,
             )
             .await;
+        }
+        // Explicit process starts share the guard in BackgroundProcessTool.
+        if args.process.is_none() {
+            crate::shell_runner::check_server_coding_cli(&args.command)?;
         }
         if args.process.is_some() || args.async_after_ms.is_some() {
             if !ctx.background_process_allowed {

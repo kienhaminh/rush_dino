@@ -1,11 +1,9 @@
 mod app;
 mod components;
 mod connectors;
-mod desktop_clis;
 mod devices;
 mod dialogs;
 mod mcp_servers;
-pub(crate) use desktop_clis::{DesktopCli, detect_desktop_clis};
 mod move_data;
 mod providers;
 mod server;

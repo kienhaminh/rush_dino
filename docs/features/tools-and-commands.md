@@ -75,17 +75,14 @@ For `@local/` items the `space` tool accepts a relative path and a unique `opera
 | `enqueue_local_read` | Read a UTF-8 text file up to 32 KiB. The `text:` result is untrusted file data. |
 | `enqueue_local_render` | Render a saved local video project. Only the relative output path is returned. |
 
-Use `local_job_status` or `cancel_local_job` with the same operation ID. Content jobs are scoped to the requesting chat and bot. If the computer is offline, leave the job queued and tell the operator. A changed input revision or revoked grant invalidates pending work. The Codex Space bridge still excludes desktop files. These actions grant no local shell access.
+Use `local_job_status` or `cancel_local_job` with the same operation ID. Content jobs are scoped to the requesting chat and bot. If the computer is offline, leave the job queued and tell the operator. A changed input revision or revoked grant invalidates pending work. These actions grant no local shell access.
 
 ### Local CLI capabilities
 
-- `read` and `bash` default to `target=server`. The server owns the Space and runs commands in its pinned folder. The `capabilities` tool reports server installations.
-- In an interactive desktop chat, `bash` with `target=client` accepts `capabilities` or `codex exec <task>`. The desktop asks for approval each time. The task goes to Codex as text on stdin. A temporary MCP connection exposes the tree and text files of the pinned Space for inspection. The server bot applies and tests edits. A refusal or missing CLI never retries on another host.
+- `read` and `bash` default to `target=server`. The bot works on server files directly with its configured model and server tools. Bot shell tools reject direct coding CLI commands (`codex`, `claude`, `agy`, `opencode`) before foreground, asynchronous or background launch, including the internal `background_process` tool. The check catches direct routing mistakes. It does not interpret arbitrary scripts.
+- In direct desktop chat, `bash` with `target=client` and `command=capabilities` requests approval to share only whether Codex is installed. Running `codex exec <task>` on the same target needs a separate approval. Codex receives plain text on stdin and runs in an empty temporary directory. Only a pinned Space with a verified link on that desktop gets read-only MCP tools for its local folder. A missing or revoked link stops the task. Never retry on another host.
 - `read` with `target=client` suggests a file. The operator selects the actual file. Client responses are outside content, limited to 4,096 characters.
-
-- **Read-only discovery before delegation.** `GET /api/system/capabilities` (for the operator UI/CLI) and the `capabilities` tool (for agents) share one detector (`LocalCliProbe`) to report installed coding agent CLIs (`codex`, `claude`, `agy`, `opencode`) alongside configured LLM provider connections separating Layer A provider transports (`subscription_oauth`, `api_key`) from Layer B CLI work tools (`cli_only`).
-- **Agents check presence first and keep the CLI boundary.** Coding and specialist bots (guided by the bundled `cli-delegation` skill) call the `capabilities` tool before invoking `codex`, `claude`, `opencode` or `agy`, never assume a binary is installed, and use `bash` for bounded runs or `bash.process` for long-running work.
-- **Delegate within scope.** The agent tool returns `local_clis` and `usage_hint`. The HTTP API uses `localClis` and `usageHint`. Availability indicates installation. Each CLI handles sign-in. Choose permissions for the assigned work and check the actual changes and results.
+- The bot’s `capabilities` tool explains routing. Operator diagnostics at `GET /api/system/capabilities` still report server installations and provider transports. [Model connections](models.md) are configured separately.
 - **Isolate conflicting edits.** The bundled `git-worktrees` skill explains how to separate concurrent writers and preserve local changes. It grants no permission to commit, publish, delete branches or rewrite shared instructions.
 
 ### Repository context

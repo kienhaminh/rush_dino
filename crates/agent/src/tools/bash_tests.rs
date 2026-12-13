@@ -546,3 +546,85 @@ async fn supervised_operations_and_async_handoff_share_one_process() {
         .await
         .unwrap();
 }
+
+#[tokio::test]
+async fn server_rejects_coding_cli_before_launch() {
+    let broker = Arc::new(MockBroker::default());
+    let home = tempfile::tempdir().unwrap();
+    let pool = rushdino_common::test_db::memory_pool().await.unwrap();
+    let launcher = Arc::new(crate::engine::background_processes::ProcessLauncher {
+        processes: crate::background_processes::BackgroundProcesses::new(home.path().join("bg")),
+        broker: broker.clone(),
+        home: home.path().to_owned(),
+        safety: Arc::new(crate::safety::Safety::load(pool, 1).await.unwrap()),
+        tracer: None,
+    });
+    let tool = super::ShellExecTool::new(30, broker.clone(), home.path().to_owned())
+        .with_process_launcher(launcher.clone());
+    let ctx = ToolExecutionContext {
+        background_process_allowed: true,
+        ..Default::default()
+    };
+    for command in [
+        "codex exec task",
+        "cd src && env X=y /bin/claude",
+        "true | agy",
+        "exec 'opencode'",
+        "if true; then codex<input.txt; fi",
+        "/usr/bin/claude>result.txt",
+    ] {
+        for options in [
+            json!({}),
+            json!({"async_after_ms":10}),
+            json!({"process":{"action":"start"}}),
+        ] {
+            let mut args = options;
+            args["command"] = json!(command);
+            let error = tool.execute_with_context(&ctx, args).await.unwrap_err();
+            assert!(error.to_string().contains("target=client"), "{error}");
+        }
+        let legacy = super::super::background_process::BackgroundProcessTool::new(launcher.clone());
+        let error = legacy
+            .execute_with_context(&ctx, json!({"command":command, "action":"start"}))
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("target=client"), "{error}");
+    }
+    assert!(broker.last_request.lock().unwrap().is_none());
+    for command in [
+        "echo codex",
+        "rg 'claude' src",
+        "printf 'a; codex exec b'",
+        "git status",
+    ] {
+        crate::shell_runner::check_server_coding_cli(command).unwrap();
+    }
+    tool.execute_with_context(&ctx, json!({"command":"echo codex"}))
+        .await
+        .unwrap();
+    assert_eq!(
+        broker
+            .last_request
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .command,
+        "echo codex"
+    );
+    let legacy = super::super::background_process::BackgroundProcessTool::new(launcher);
+    let started = legacy
+        .execute_with_context(
+            &ctx,
+            json!({"command":"printf ordinary", "action":"start", "cwd":home.path()}),
+        )
+        .await
+        .unwrap();
+    let started: serde_json::Value = serde_json::from_str(&started).unwrap();
+    let id = started["id"].as_str().unwrap();
+    let result = legacy
+        .execute_with_context(&ctx, json!({"action":"wait", "id":id, "timeout_secs":5}))
+        .await
+        .unwrap();
+    assert!(result.contains("ordinary"), "{result}");
+}

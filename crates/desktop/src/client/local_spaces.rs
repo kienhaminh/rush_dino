@@ -252,6 +252,18 @@ impl ApiClient {
     pub(super) fn local_space_root(&self, id: &str) -> Result<PathBuf, ApiError> {
         self.binding(id)?.verify()
     }
+    pub(super) async fn verified_local_root(&self, id: &str) -> Result<PathBuf, ApiError> {
+        let _guard = self.gate(id).sync.clone().lock_owned().await;
+        let binding = self.binding(id)?;
+        binding.verify()?;
+        self.send_catalog(id, &binding, "check").await?;
+        let current = self.binding(id)?;
+        if current.token != binding.token {
+            return Err(error("The linked folder changed. Try again."));
+        }
+        binding.verify()?;
+        current.verify()
+    }
     pub fn local_space_path(&self, id: &str, path: &str) -> Result<PathBuf, ApiError> {
         local_disk::resolve(&self.local_space_root(id)?, path).map_err(error)
     }
@@ -312,7 +324,11 @@ impl ApiClient {
                 Ok(()) => {
                     return self.send_catalog(id, &old, "sync").await;
                 }
-                Err(e) if e.code.as_deref() == Some("local_link_forbidden") => {}
+                Err(e) if e.code.as_deref() == Some("local_link_forbidden") => {
+                    // A replacement grant must not keep work started under the old token alive,
+                    // even when it points to the same folder.
+                    self.stop_local_work(id);
+                }
                 Err(e) => return Err(e),
             }
         }
