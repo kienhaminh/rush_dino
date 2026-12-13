@@ -76,7 +76,7 @@ pub async fn perform(
     claim(&api, &request_id, &claim_id, &task)
         .await
         .map_err(ClientError::ClaimLost)?;
-    // If a request is withdrawn, drop the operation (including the child and its bridge).
+    // If a request is withdrawn, drop the operation (including the child).
     let monitor = async {
         loop {
             tokio::time::sleep(Duration::from_secs(3)).await;
@@ -275,6 +275,20 @@ async fn run_codex_with_cli(
     let directory = tempfile::tempdir()
         .map_err(|_| "Could not create a temporary working directory".to_owned())?;
     let output = directory.path().join("last-message.txt");
+    let (working_dir, cancellation) = match &space {
+        Some(id) => {
+            let cancellation = api.cancellation(id);
+            let root = api
+                .verified_local_root(id)
+                .await
+                .map_err(|_| "The Space is not linked and verified on this computer".to_owned())?;
+            if cancellation.load(std::sync::atomic::Ordering::Acquire) {
+                return Err("The linked folder is no longer available".to_owned());
+            }
+            (root, Some(cancellation))
+        }
+        None => (directory.path().to_path_buf(), None),
+    };
     let mut command = tokio::process::Command::new(executable);
     command
         .current_dir(directory.path())
@@ -297,9 +311,18 @@ async fn run_codex_with_cli(
             command.env(key, value);
         }
     }
-    let _bridge = match space {
-        Some(id) => Some(super::space_mcp::attach(api, id, &mut command).await?),
-        None => None,
+    let _bridge = match (&space, &cancellation) {
+        (Some(id), Some(cancel)) => Some(
+            super::space_mcp::attach(
+                api.clone(),
+                id.clone(),
+                working_dir.clone(),
+                cancel.clone(),
+                &mut command,
+            )
+            .await?,
+        ),
+        _ => None,
     };
     command
         .arg("exec")
@@ -337,12 +360,35 @@ async fn run_codex_with_cli(
         .await
         .map_err(|_| "Could not send the task to Codex".to_owned())?;
     drop(stdin);
-    let status = child
-        .wait()
-        .await
-        .map_err(|_| "Could not wait for Codex".to_owned())?;
+    let monitor = async {
+        let Some(id) = space.as_deref() else {
+            return std::future::pending::<String>().await;
+        };
+        loop {
+            tokio::time::sleep(Duration::from_secs(3)).await;
+            if cancellation
+                .as_ref()
+                .is_some_and(|c| c.load(std::sync::atomic::Ordering::Acquire))
+                || api.local_space_root(id).ok().as_deref() != Some(working_dir.as_path())
+            {
+                return "The linked folder is no longer available".to_owned();
+            }
+        }
+    };
+    let status = tokio::select! {
+        result = child.wait() => result.map_err(|_| "Could not wait for Codex".to_owned())?,
+        error = monitor => return Err(error),
+    };
     if !status.success() {
         return Err("Codex did not complete successfully".to_owned());
+    }
+    if let Some(id) = space.as_deref()
+        && (cancellation
+            .as_ref()
+            .is_some_and(|c| c.load(std::sync::atomic::Ordering::Acquire))
+            || api.verified_local_root(id).await.ok().as_deref() != Some(working_dir.as_path()))
+    {
+        return Err("The linked folder is no longer available".to_owned());
     }
     let file = tokio::fs::File::open(output)
         .await
@@ -480,5 +526,72 @@ printf 'fixture result' > "$out"
                 .any(|pair| pair == ["--disable", "unified_exec"])
         );
         assert_eq!(args.last(), Some(&"-"));
+    }
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn codex_uses_only_a_verified_linked_folder() {
+        use axum::{Json, Router, routing::post};
+        use std::os::unix::fs::PermissionsExt;
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let app = Router::new().route(
+                "/api/spaces/:id/local",
+                post(|| async { Json(serde_json::json!({})) }),
+            );
+            axum::serve(listener, app).await.unwrap();
+        });
+        let api = ApiClient::new(format!("http://{addr}"), &"22".repeat(32)).unwrap();
+        let dir = tempfile::Builder::new()
+            .prefix("client-test-")
+            .tempdir()
+            .unwrap();
+        let project = dir.path().join("project");
+        std::fs::create_dir(&project).unwrap();
+        let cli = dir.path().join("fake-codex");
+        let marker = dir.path().join("started");
+        let script = format!(
+            r#"#!/bin/sh
+/bin/pwd > '{}'
+out=''
+while [ "$#" -gt 0 ]; do
+  if [ "$1" = '--output-last-message' ]; then shift; out="$1"; fi
+  shift
+done
+printf 'ok' > "$out"
+"#,
+            marker.display()
+        );
+        std::fs::write(&cli, script).unwrap();
+        std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let id = uuid::Uuid::new_v4().to_string();
+        assert!(
+            run_codex_with_cli(api.clone(), "task".into(), Some(id.clone()), cli.clone())
+                .await
+                .is_err()
+        );
+        assert!(!marker.exists());
+        api.link_local_space(&id, &project).await.unwrap();
+        assert_eq!(
+            run_codex_with_cli(api.clone(), "task".into(), Some(id.clone()), cli.clone())
+                .await
+                .unwrap(),
+            "ok"
+        );
+        assert_ne!(
+            std::fs::read_to_string(&marker).unwrap().trim(),
+            project.canonicalize().unwrap().to_str().unwrap()
+        );
+        std::fs::rename(&project, dir.path().join("old-project")).unwrap();
+        std::fs::create_dir(&project).unwrap();
+        std::fs::remove_file(&marker).unwrap();
+        assert!(
+            run_codex_with_cli(api, "task".into(), Some(id), cli)
+                .await
+                .is_err()
+        );
+        assert!(!marker.exists());
+        server.abort();
     }
 }

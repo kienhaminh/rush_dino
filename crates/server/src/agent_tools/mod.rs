@@ -1,10 +1,9 @@
-//! In-process backend tools that depend on server-owned modules (Spaces, channels, and
-//! `LocalCliProbe`), injected into `AgentEngine` without looping back over HTTP.
+//! In-process backend tools that depend on server-owned modules (Spaces and channels), injected into `AgentEngine` without looping back over HTTP.
 
 use std::{path::PathBuf, sync::Arc};
 
 use rushdino_agent::tool_registry::{Tool, ToolContributor, ToolSource};
-use rushdino_common::{config::Provider, AppError, Result};
+use rushdino_common::{AppError, Result};
 
 pub mod browser;
 pub mod capabilities;
@@ -23,12 +22,8 @@ pub struct ServerCoreToolContributor {
     pub pool: Arc<sqlx::SqlitePool>,
     pub channel_platforms: crate::channels::ChannelPlatformSlot,
     pub channel_outbox: Arc<tokio::sync::Notify>,
-    pub config_path: PathBuf,
-    pub credentials_path: PathBuf,
     /// Runtime home containing managed Space storage and bot-generated documents.
     pub data_dir: PathBuf,
-    pub effective_profile_id: Option<String>,
-    pub effective_provider_kind: Option<Provider>,
     /// The bots' browser, when `[browser]` lets bots use one.
     pub browser: Option<Arc<crate::browser::BrowserService>>,
 }
@@ -49,12 +44,7 @@ impl ToolContributor for ServerCoreToolContributor {
                 self.pool.clone(),
                 self.data_dir.clone(),
             ))),
-            Arc::new(capabilities::CapabilitiesTool::new(
-                self.config_path.clone(),
-                self.credentials_path.clone(),
-                self.effective_profile_id.clone(),
-                self.effective_provider_kind.clone(),
-            )),
+            Arc::new(capabilities::CapabilitiesTool),
             Arc::new(channels::ChannelMemoryTool::new(
                 self.pool.clone(),
                 self.channel_platforms.clone(),

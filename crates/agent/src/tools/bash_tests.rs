@@ -546,3 +546,27 @@ async fn supervised_operations_and_async_handoff_share_one_process() {
         .await
         .unwrap();
 }
+
+#[tokio::test]
+async fn server_rejects_coding_cli_before_launch() {
+    let broker = Arc::new(MockBroker::default());
+    let tool = super::ShellExecTool::new(30, broker.clone(), PathBuf::from("/tmp/home"));
+    for command in [
+        "codex exec task",
+        "cd src && env X=y /bin/claude",
+        "true | agy",
+        "exec 'opencode'",
+    ] {
+        let error = tool.execute(json!({"command":command})).await.unwrap_err();
+        assert!(error.to_string().contains("target=client"), "{error}");
+    }
+    assert!(broker.last_request.lock().unwrap().is_none());
+    for command in [
+        "echo codex",
+        "rg 'claude' src",
+        "printf 'a; codex exec b'",
+        "git status",
+    ] {
+        crate::shell_runner::check_server_coding_cli(command).unwrap();
+    }
+}

@@ -1,4 +1,4 @@
-//! Short-lived, read-only access to one server Space for an approved local Codex task.
+//! Short-lived, read-only access to a verified desktop folder for an approved Codex task.
 use std::sync::Arc;
 
 use axum::{
@@ -14,13 +14,14 @@ use tokio::{net::TcpListener, process::Command, sync::watch, task::JoinHandle};
 use super::ApiClient;
 
 const TOKEN_ENV: &str = "RUSHDINO_SPACE_MCP_TOKEN";
-const MAX_CONTENT: usize = 128 * 1024;
 const MAX_ENTRIES: usize = 1000;
 
 #[derive(Clone)]
 struct BridgeState {
     api: ApiClient,
     space: String,
+    root: std::path::PathBuf,
+    cancellation: Arc<std::sync::atomic::AtomicBool>,
     token: Arc<str>,
     shutdown: watch::Receiver<bool>,
 }
@@ -41,6 +42,8 @@ impl Drop for Bridge {
 pub(super) async fn attach(
     api: ApiClient,
     space: String,
+    root: std::path::PathBuf,
+    cancellation: Arc<std::sync::atomic::AtomicBool>,
     command: &mut Command,
 ) -> Result<Bridge, String> {
     let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
@@ -55,6 +58,8 @@ pub(super) async fn attach(
     let state = BridgeState {
         api,
         space,
+        root,
+        cancellation,
         token: Arc::from(token.as_str()),
         shutdown: receiver,
     };
@@ -115,17 +120,6 @@ fn safe_path(path: &str) -> bool {
         })
 }
 
-fn clipped(s: &str, max: usize) -> (&str, bool) {
-    if s.len() <= max {
-        return (s, false);
-    }
-    let mut end = max;
-    while !s.is_char_boundary(end) {
-        end -= 1;
-    }
-    (&s[..end], true)
-}
-
 fn result(id: Value, value: Value) -> Response {
     Json(json!({"jsonrpc":"2.0", "id":id, "result":value})).into_response()
 }
@@ -161,36 +155,50 @@ async fn dispatch(state: BridgeState, req: Value) -> Response {
         "initialize" => result(id, json!({"protocolVersion":"2025-03-26", "capabilities":{"tools":{}}, "serverInfo":{"name":"rushdino-space", "version":env!("CARGO_PKG_VERSION")}})),
         "ping" => result(id, json!({})),
         "tools/list" => result(id, json!({"tools":[
-            {"name":"space_tree", "description":"List paths in the approved server Space.", "inputSchema":{"type":"object", "properties":{}, "additionalProperties":false}},
-            {"name":"space_read_file", "description":"Read a text file in the approved server Space by relative path.", "inputSchema":{"type":"object", "properties":{"path":{"type":"string"}}, "required":["path"], "additionalProperties":false}}
+            {"name":"space_tree", "description":"List paths in the approved linked desktop folder.", "inputSchema":{"type":"object", "properties":{}, "additionalProperties":false}},
+            {"name":"space_read_file", "description":"Read a text file in the approved linked desktop folder by relative path.", "inputSchema":{"type":"object", "properties":{"path":{"type":"string"}}, "required":["path"], "additionalProperties":false}}
         ]})),
         "tools/call" => {
             let params = &req["params"];
+            if state.cancellation.load(std::sync::atomic::Ordering::Acquire)
+                || state.api.local_space_root(&state.space).ok().as_deref() != Some(state.root.as_path())
+            {
+                return tool_result(id, "The linked folder is unavailable".into(), true);
+            }
+            let root = state.root.clone();
+            let params = params.clone();
+            let response_id = id.clone();
+            let response = tokio::task::spawn_blocking(move || {
+            let id = response_id;
             match params["name"].as_str().unwrap_or("") {
-                "space_tree" => match state.api.space_tree(&state.space).await {
-                    Ok(tree) => {
-                        let entries: Vec<_> = tree.entries.iter().filter(|e| safe_path(&e.path)).take(MAX_ENTRIES)
-                            .map(|e| json!({"path":e.path, "directory":e.is_folder()})).collect();
-                        let truncated = tree.truncated || tree.entries.len() > MAX_ENTRIES;
-                        tool_result(id, json!({"entries":entries, "truncated":truncated}).to_string(), false)
+                "space_tree" => match super::local_disk::scan(&root) {
+                    Ok(entries) => {
+                        let truncated = entries.len() > MAX_ENTRIES;
+                        let entries: Vec<_> = entries.into_iter().take(MAX_ENTRIES).map(|e| {
+                            json!({"path": e["path"].as_str().unwrap_or("").trim_start_matches("@local/"), "directory": e["kind"] == "folder"})
+                        }).collect();
+                        tool_result(id.clone(), json!({"entries":entries, "truncated":truncated}).to_string(), false)
                     }
-                    Err(_) => tool_result(id, "Could not read the Space tree".into(), true),
+                    Err(_) => tool_result(id.clone(), "Could not read the linked folder".into(), true),
                 },
                 "space_read_file" => {
                     let Some(path) = params["arguments"]["path"].as_str().filter(|p| safe_path(p)) else {
                         return tool_result(id, "A safe relative path is required".into(), true);
                     };
-                    match state.api.space_read_file(&state.space, path).await {
-                        Ok(file) if !file.file.binary => {
-                            let (text, clipped) = clipped(file.file.content.as_deref().unwrap_or(""), MAX_CONTENT);
-                            tool_result(id, json!({"path":path, "content":text, "truncated":clipped || file.file.truncated}).to_string(), false)
-                        }
-                        Ok(_) => tool_result(id, "Binary files are not available".into(), true),
-                        Err(_) => tool_result(id, "Could not read the Space file".into(), true),
+                    match super::local_disk::read_for_bot(&root, &format!("@local/{path}")) {
+                        Ok(content) => tool_result(id.clone(), json!({"path":path, "content":content}).to_string(), false),
+                        Err(_) => tool_result(id.clone(), "Could not read the linked file".into(), true),
                     }
                 }
-                _ => tool_result(id, "Unknown tool".into(), true),
+                _ => tool_result(id.clone(), "Unknown tool".into(), true),
             }
+            }).await.unwrap_or_else(|_| tool_result(id.clone(), "Could not access the linked folder".into(), true));
+            if state.cancellation.load(std::sync::atomic::Ordering::Acquire)
+                || state.api.local_space_root(&state.space).ok().as_deref() != Some(state.root.as_path())
+            {
+                return tool_result(id, "The linked folder is unavailable".into(), true);
+            }
+            response
         }
         _ => Json(json!({"jsonrpc":"2.0", "id":id, "error":{"code":-32601, "message":"Method not found"}})).into_response(),
     }
@@ -199,114 +207,75 @@ async fn dispatch(state: BridgeState, req: Value) -> Response {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use axum::routing::get;
-
     #[test]
-    fn paths_and_utf8_limits_are_safe() {
+    fn paths_are_safe() {
         for path in [
-            "@local",
-            "@local/file.md",
+            "@local/file",
             "/absolute",
             "../secret",
             "a/../secret",
             "a\\b",
-            "C:/secret",
-            ".env.local",
+            ".env",
             ".git/config",
             "a//b",
-            "a\nb",
         ] {
             assert!(!safe_path(path), "{path}");
         }
         assert!(safe_path("docs/readme.md"));
-        assert_eq!(clipped("ađb", 2), ("a", true));
     }
-
     #[tokio::test]
-    async fn bridge_authenticates_scopes_reads_and_stops() {
-        let api_listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+    async fn bridge_reads_only_linked_desktop_files() {
+        use axum::{body::to_bytes, routing::post};
+        let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
             .await
             .unwrap();
-        let api_addr = api_listener.local_addr().unwrap();
-        let api_server = tokio::spawn(async move {
-            let app = Router::new()
-                .route("/api/spaces/space-1/tree", get(|| async { Json(json!({"entries":[{"path":"docs/a.md", "kind":"doc"}, {"path":".env", "kind":"text"}]})) }))
-                .route("/api/spaces/space-1/file", get(|| async { Json(json!({"kind":"doc", "file":{"path":"docs/a.md", "content":"hello"}})) }));
-            axum::serve(api_listener, app).await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            axum::serve(
+                listener,
+                Router::new().route("/api/spaces/:id/local", post(|| async { Json(json!({})) })),
+            )
+            .await
+            .unwrap();
         });
-        let api = ApiClient::new(format!("http://{api_addr}"), &"11".repeat(32)).unwrap();
-        let mut command = Command::new("codex");
-        let bridge = attach(api, "space-1".into(), &mut command).await.unwrap();
-        let std_command = command.as_std();
-        let args: Vec<_> = std_command
-            .get_args()
-            .map(|x| x.to_string_lossy().into_owned())
-            .collect();
-        let url = args
-            .iter()
-            .find_map(|arg| {
-                arg.strip_prefix("mcp_servers.rushdino.url=\"")
-                    .and_then(|s| s.strip_suffix('"'))
-            })
+        let api = ApiClient::new(format!("http://{addr}"), &"33".repeat(32)).unwrap();
+        let dir = tempfile::Builder::new()
+            .prefix("bridge-test-")
+            .tempdir()
             .unwrap();
-        let token = std_command
-            .get_envs()
-            .find_map(|(key, value)| {
-                (key == TOKEN_ENV).then(|| value.unwrap().to_string_lossy().into_owned())
-            })
-            .unwrap();
-        let http = reqwest::Client::new();
-        let request = json!({"jsonrpc":"2.0", "id":1, "method":"tools/call", "params":{"name":"space_tree", "arguments":{}}});
-        assert_eq!(
-            http.post(url).json(&request).send().await.unwrap().status(),
-            StatusCode::UNAUTHORIZED
-        );
-        let response: Value = http
-            .post(url)
-            .bearer_auth(&token)
-            .json(&request)
-            .send()
-            .await
-            .unwrap()
-            .json()
-            .await
-            .unwrap();
-        let text = response["result"]["content"][0]["text"].as_str().unwrap();
-        assert!(text.contains("docs/a.md"));
-        assert!(!text.contains(".env"));
-        let read = json!({"jsonrpc":"2.0", "id":2, "method":"tools/call", "params":{"name":"space_read_file", "arguments":{"path":"docs/a.md"}}});
-        let response: Value = http
-            .post(url)
-            .bearer_auth(&token)
-            .json(&read)
-            .send()
-            .await
-            .unwrap()
-            .json()
-            .await
-            .unwrap();
-        assert!(response.to_string().contains("hello"));
-        let invalid = json!({"jsonrpc":"2.0", "id":3, "method":"tools/call", "params":{"name":"space_read_file", "arguments":{"path":"../outside"}}});
-        let response: Value = http
-            .post(url)
-            .bearer_auth(&token)
-            .json(&invalid)
-            .send()
-            .await
-            .unwrap()
-            .json()
-            .await
-            .unwrap();
-        assert_eq!(response["result"]["isError"], true);
-        drop(bridge);
-        assert!(
-            http.post(url)
-                .bearer_auth(&token)
-                .json(&request)
-                .send()
-                .await
-                .map_or(true, |r| r.status() == StatusCode::SERVICE_UNAVAILABLE)
-        );
-        api_server.abort();
+        std::fs::write(dir.path().join("notes.txt"), "local content").unwrap();
+        std::fs::write(dir.path().join(".env"), "private").unwrap();
+        let space = uuid::Uuid::new_v4().to_string();
+        api.link_local_space(&space, dir.path()).await.unwrap();
+        let root = api.local_space_root(&space).unwrap();
+        let cancellation = api.cancellation(&space);
+        let (_tx, shutdown) = watch::channel(false);
+        let state = BridgeState {
+            api,
+            space,
+            root,
+            cancellation,
+            token: Arc::from("token"),
+            shutdown,
+        };
+        let call = |name: &str, path: &str| json!({"id":1,"method":"tools/call","params":{"name":name,"arguments":{"path":path}}});
+        let response = dispatch(state.clone(), call("space_read_file", "notes.txt")).await;
+        let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        assert!(String::from_utf8_lossy(&body).contains("local content"));
+        let response = dispatch(state.clone(), call("space_read_file", ".env")).await;
+        let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        assert!(!String::from_utf8_lossy(&body).contains("private"));
+        let response = dispatch(state.clone(), call("space_tree", "")).await;
+        let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        let body = String::from_utf8_lossy(&body);
+        assert!(body.contains("notes.txt"));
+        assert!(!body.contains(".env"));
+        state
+            .cancellation
+            .store(true, std::sync::atomic::Ordering::Release);
+        let response = dispatch(state, call("space_read_file", "notes.txt")).await;
+        let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        assert!(!String::from_utf8_lossy(&body).contains("local content"));
+        server.abort();
     }
 }

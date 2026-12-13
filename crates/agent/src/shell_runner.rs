@@ -360,6 +360,41 @@ impl Drain {
     }
 }
 
+/// Catch direct delegation mistakes, including pipelines and common wrappers.
+/// This routing check does not interpret shell expansions or scripts.
+pub(crate) fn check_server_coding_cli(command: &str) -> Result<()> {
+    static TOKENS: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r#"(?m)[;&|\n()]|#[^\n]*|(?:'[^']*'|"[^"]*"|\\.|[^\s;&|()'"\\])+"#)
+            .unwrap()
+    });
+    let mut at_command = true;
+    for token in TOKENS.find_iter(command) {
+        let word = token.as_str();
+        if matches!(word, ";" | "&" | "|" | "\n" | "(" | ")") {
+            at_command = true;
+            continue;
+        }
+        if !at_command || word.contains('=') || word.starts_with('-') {
+            continue;
+        }
+        let name = word
+            .trim_matches(['\'', '"'])
+            .rsplit('/')
+            .next()
+            .unwrap_or("");
+        match name {
+            "codex" | "claude" | "agy" | "opencode" => {
+                return Err(AppError::Validation(
+                    "Coding CLIs run only on the client. Use target=client for local Codex or work directly with server tools for server files.".into(),
+                ));
+            }
+            "env" | "command" | "exec" | "nohup" | "sudo" | "npx" | "time" | "!" => {}
+            _ => at_command = false,
+        }
+    }
+    Ok(())
+}
+
 /// Returns `true` if the command appears to reference a credential file.
 /// This is best-effort — it blocks naive attempts but is not exhaustive.
 pub fn references_sensitive_file(command: &str) -> bool {

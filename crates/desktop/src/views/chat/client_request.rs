@@ -52,7 +52,7 @@ pub(crate) fn render_client_request<V: ClientRequestHost>(
                 "{task}\n\nRead-only · {timeout_seconds}s limit. The server will receive the result.{}",
                 space
                     .as_ref()
-                    .map(|id| format!("\nCodex can read files in server Space {id}."))
+                    .map(|id| format!("\nCodex can read files in the folder linked to Space {id} on this computer. The request fails if no verified folder is linked."))
                     .unwrap_or_default()
             ),
             "Run once",
