@@ -51,6 +51,62 @@ pub(crate) trait ChannelPlatform: Send + Sync {
         text: &str,
     ) -> std::result::Result<Option<String>, DeliveryError>;
 
+    #[allow(clippy::too_many_arguments)]
+    async fn send_interactive(
+        &self,
+        _bot_id: &str,
+        _expected_account: u64,
+        _chat_id: &str,
+        _thread_id: &str,
+        _reply_to: Option<&str>,
+        _text: &str,
+    ) -> std::result::Result<String, DeliveryError> {
+        Err(DeliveryError::Permanent(
+            "interactive delivery is not supported by this platform".into(),
+        ))
+    }
+
+    async fn edit_text(
+        &self,
+        _bot_id: &str,
+        _expected_account: u64,
+        _chat_id: &str,
+        _message_id: &str,
+        _text: &str,
+    ) -> std::result::Result<(), DeliveryError> {
+        Err(DeliveryError::Permanent(
+            "message edits are not supported by this platform".into(),
+        ))
+    }
+
+    async fn set_pin(
+        &self,
+        _bot_id: &str,
+        _expected_account: u64,
+        _chat_id: &str,
+        _message_id: &str,
+        _pin: bool,
+    ) -> std::result::Result<(), DeliveryError> {
+        Err(DeliveryError::Permanent(
+            "message pinning is not supported by this platform".into(),
+        ))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn send_poll(
+        &self,
+        _bot_id: &str,
+        _expected_account: u64,
+        _chat_id: &str,
+        _thread_id: &str,
+        _question: &str,
+        _options: &[String],
+    ) -> std::result::Result<String, DeliveryError> {
+        Err(DeliveryError::Permanent(
+            "polls are not supported by this platform".into(),
+        ))
+    }
+
     async fn deliver_media(
         &self,
         _bot_id: &str,

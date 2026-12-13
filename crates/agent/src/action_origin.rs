@@ -32,7 +32,7 @@ pub(crate) async fn operator_channel_request(
            JOIN bot_telegram_connections conn ON conn.agent_id=b.id AND conn.enabled=1
            JOIN agent_messages a ON a.id=?1 AND a.to_agent=b.id
            WHERE c.id=?3 AND c.platform='telegram' AND c.state='active'
-             AND m.direction='in' AND m.state='routed' AND m.error IS NULL
+             AND m.direction='in' AND m.state='routed' AND m.error IS NULL AND m.indirect=0
              AND COALESCE(m.platform_message_id,'') NOT GLOB 'callback:*'
              AND a.from_agent='channel:' || c.id AND a.kind='request'
              AND a.loop_id IS NULL AND a.state='processing'
@@ -41,7 +41,7 @@ pub(crate) async fn operator_channel_request(
                   OR (m.agent_message_id=a.id AND m.bot_id=b.id AND NOT EXISTS
                       (SELECT 1 FROM channel_message_turns t WHERE t.agent_message_id=a.id)))
              AND EXISTS (SELECT 1 FROM bot_telegram_connections paired
-                         WHERE CAST(paired.allowed_chat_id AS TEXT)=m.sender_user_id)
+                         WHERE paired.enabled=1 AND CAST(paired.allowed_chat_id AS TEXT)=m.sender_user_id)
              AND NOT EXISTS (SELECT 1 FROM channel_participants p
                              WHERE p.platform='telegram' AND p.platform_user_id=m.sender_user_id
                                AND p.role='blocked')

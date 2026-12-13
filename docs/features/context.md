@@ -9,7 +9,7 @@ description: "What goes into a prompt, when it changes, and how skills are loade
 
 ### Live deterministic system prompt
 
-- Workspace turns offer two computer tools, `bash` and `read`. Their server actions share the existing workspace. Channel and other domain tools retain their own visibility rules. Fixed review scopes retain their explicit tool lists.
+- Workspace turns offer two computer tools, `bash` and `read`. Their server actions share the existing workspace. Outside chats receive a filtered list based on the current sender and receipt. When an authenticated group request can use the shell, its Git guidance travels with that tool. Channel and other domain tools retain their own visibility rules. Fixed review scopes retain their explicit tool lists.
 
 Main and peers share one system prompt assembled from the current SQLite bot definition and the context allowed for that turn. Editing a bot, skill, pin or guidance affects later turns. Admitted runs retain their inputs.
 

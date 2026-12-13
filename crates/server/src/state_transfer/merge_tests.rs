@@ -240,6 +240,34 @@ async fn merge(target: &[&str], source: &[&str]) -> (tempfile::TempDir, SqlitePo
     (dir, pool, merged)
 }
 
+#[tokio::test]
+async fn telegram_merge_preserves_receipts_without_importing_pending_sends() {
+    let (_dir, pool, _) = merge(&[], &[
+        "INSERT INTO telegram_inbound_messages(bot_id,account_id,chat_id,thread_id,message_id)
+         VALUES ('main','123',42,'','17')",
+        "INSERT INTO telegram_interactive_messages(bot_id,account_id,chat_id,thread_id,message_id)
+         VALUES ('main','123',42,'','18')",
+        "INSERT INTO telegram_scheduled_messages(id,bot_id,account_id,chat_id,request_id,text,due_at,due_time,created_at,updated_at)
+         VALUES ('scheduled','main','123',42,'request','test reminder',1893456000000,'2030-01-01T00:00:00Z','now','now')",
+    ]).await;
+    assert_eq!(
+        text(&pool, "SELECT message_id FROM telegram_inbound_messages").await,
+        "17"
+    );
+    assert_eq!(
+        text(
+            &pool,
+            "SELECT message_id FROM telegram_interactive_messages"
+        )
+        .await,
+        "18"
+    );
+    assert_eq!(
+        number(&pool, "SELECT COUNT(*) FROM telegram_scheduled_messages").await,
+        0
+    );
+}
+
 async fn text(pool: &SqlitePool, sql: &str) -> String {
     sqlx::query_scalar(sql)
         .fetch_one(pool)

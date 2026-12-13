@@ -79,6 +79,8 @@ impl InboxDispatcher {
         };
         let from_channel = crate::channel_turn::channel_of_sender(&message.from_agent).is_some()
             || crate::channel_turn::channel_of_conversation(&conv_id).is_some();
+        let outside =
+            from_channel || message.from_agent == crate::agent_message_store::TELEGRAM_CARD_SENDER;
         let from_trigger = crate::event_triggers::trigger_of_sender(&message.from_agent).is_some()
             || crate::event_triggers::trigger_of_conversation(&conv_id).is_some();
         let scoped_ctx = Arc::new(scoped_ctx);
@@ -115,13 +117,9 @@ impl InboxDispatcher {
         // Run independent pre-TTFT DB lookups & conversation setup concurrently.
         let (folder_res, guidance, private_memory, recent_task_log, prior_res, other_channel) = tokio::join!(
             crate::mission_folders::folder_for(pool.as_ref(), message.mission_id.as_deref(),),
-            crate::dreaming::records::prompt_guidance_section(
-                pool.as_ref(),
-                agent_name,
-                !from_channel
-            ),
+            crate::dreaming::records::prompt_guidance_section(pool.as_ref(), agent_name, !outside),
             async {
-                if from_channel {
+                if outside {
                     return (None, None);
                 }
                 let pins = crate::pinned_instructions::PinnedInstructions::new(
@@ -214,7 +212,11 @@ impl InboxDispatcher {
             &self.turn.config.system_prompt,
             &agent_workspace,
             prompt_skills,
-            scoped_ctx.active_prompt_guides(),
+            if outside {
+                Vec::new()
+            } else {
+                scoped_ctx.active_prompt_guides()
+            },
             Some(&template),
             &peers,
         );

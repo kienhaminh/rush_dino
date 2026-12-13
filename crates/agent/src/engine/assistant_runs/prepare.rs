@@ -90,7 +90,8 @@ impl AgentEngine {
             _ => run_id.to_owned(),
         };
         excluded_ids.push(request_id.clone());
-        let outside = source.as_deref() == Some("channel");
+        let outside = source.as_deref() == Some("channel")
+            || origin == AdmissionOrigin::TelegramCardSelection;
         let (prior_res, system_res, recall_hint, other_channel) = tokio::join!(
             crate::engine::turn_pipeline::prepare_prior_history(
                 &self.conversation,
@@ -101,7 +102,11 @@ impl AgentEngine {
             self.build_conversation_system_prompt(
                 selected_skills,
                 background,
-                source.as_deref(),
+                if outside {
+                    Some("channel")
+                } else {
+                    source.as_deref()
+                },
                 turn == Turn::Main
             ),
             async {

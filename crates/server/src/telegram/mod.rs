@@ -2,6 +2,9 @@
 
 pub(crate) mod cards;
 mod client;
+mod extract;
+mod inbound;
+mod interactive_delivery;
 mod media;
 mod media_types;
 mod output;
@@ -425,6 +428,63 @@ impl ChannelPlatform for TelegramManager {
         self.send_to_classified(&token, target, text)
             .await
             .map(|id| id.map(|value| value.to_string()))
+    }
+
+    async fn send_interactive(
+        &self,
+        bot_id: &str,
+        expected_account: u64,
+        chat_id: &str,
+        thread_id: &str,
+        reply_to: Option<&str>,
+        text: &str,
+    ) -> std::result::Result<String, DeliveryError> {
+        self.send_interactive_text(bot_id, expected_account, chat_id, thread_id, reply_to, text)
+            .await
+    }
+
+    async fn edit_text(
+        &self,
+        bot_id: &str,
+        expected_account: u64,
+        chat_id: &str,
+        message_id: &str,
+        text: &str,
+    ) -> std::result::Result<(), DeliveryError> {
+        self.edit_interactive_text(bot_id, expected_account, chat_id, message_id, text)
+            .await
+    }
+
+    async fn set_pin(
+        &self,
+        bot_id: &str,
+        expected_account: u64,
+        chat_id: &str,
+        message_id: &str,
+        pin: bool,
+    ) -> std::result::Result<(), DeliveryError> {
+        self.set_interactive_pin(bot_id, expected_account, chat_id, message_id, pin)
+            .await
+    }
+
+    async fn send_poll(
+        &self,
+        bot_id: &str,
+        expected_account: u64,
+        chat_id: &str,
+        thread_id: &str,
+        question: &str,
+        options: &[String],
+    ) -> std::result::Result<String, DeliveryError> {
+        self.send_interactive_poll(
+            bot_id,
+            expected_account,
+            chat_id,
+            thread_id,
+            question,
+            options,
+        )
+        .await
     }
 
     async fn deliver_media(

@@ -28,6 +28,7 @@ fn inbound(text: &str, reply_to: Option<&str>) -> InboundMessage {
         sender_name: "Anna".to_owned(),
         sender_username: Some("anna".to_owned()),
         sender_is_operator: false,
+        indirect: false,
         text: text.to_owned(),
         mentions: mentioned_usernames(text),
         reply_to_username: reply_to.map(str::to_owned),

@@ -164,7 +164,7 @@ async fn drive(
     let trace = turns.trace;
     let (registry, session_ctx) = session_ctx.for_turn(&registry);
     let registry = Arc::new(registry);
-    let session_ctx = Arc::new(session_ctx);
+    let session_ctx = Arc::new(session_ctx.for_audience(exec_ctx).await);
     let mut tool_observer = session_ctx.tool_observer(
         &tool_assessment_task(&messages),
         provider,
@@ -500,7 +500,9 @@ async fn drive_cli_headless(
     let prepare = rushdino_common::timing::Stage::new("provider", "prepare");
     let guard = TurnGuard::new(config.repeated_tool_calls);
     let mut request = build_chat_request(messages.clone(), &session_ctx, config, &guard, exec_ctx);
-    if crate::channel_turn::channel_of_context(exec_ctx).is_some() {
+    if crate::channel_turn::channel_of_context(exec_ctx).is_some()
+        || exec_ctx.telegram_card_dm_id.is_some()
+    {
         request.cli_sandbox = CliSandbox::ChannelRestricted;
     }
     let allowed_tools = request.tools.take().unwrap_or_default();
@@ -548,7 +550,9 @@ async fn drive_cli_headless(
 /// only read; RushDino's own tools on the bridge stay available for the rest. Outside-channel
 /// turns use the adapter's extra restrictions, including when they have no bridge.
 fn cli_sandbox(exec_ctx: &ToolExecutionContext) -> CliSandbox {
-    if crate::channel_turn::channel_of_context(exec_ctx).is_some() {
+    if crate::channel_turn::channel_of_context(exec_ctx).is_some()
+        || exec_ctx.telegram_card_dm_id.is_some()
+    {
         return CliSandbox::ChannelRestricted;
     }
     match &exec_ctx.workspace_override {

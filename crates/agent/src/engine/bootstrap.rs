@@ -200,7 +200,11 @@ impl super::AgentEngine {
             &self.config,
             &self.home_dir,
             skills,
-            tools.active_prompt_guides(),
+            if source == Some("channel") {
+                Vec::new()
+            } else {
+                tools.active_prompt_guides()
+            },
             Some(&main_bot),
             &agents,
         );

@@ -18,6 +18,7 @@ pub(crate) mod reaction;
 mod records;
 mod review;
 mod routing;
+pub(crate) mod schedule;
 
 use std::sync::{Arc, OnceLock};
 
@@ -84,6 +85,8 @@ pub struct InboundMessage {
     pub sender_username: Option<String>,
     /// Whether the sender is the operator's paired platform user.
     pub sender_is_operator: bool,
+    /// A forward, attachment or callback cannot grant access to private resources.
+    pub indirect: bool,
     pub text: String,
     /// The account usernames the text mentions, lowercased and without `@`.
     pub mentions: Vec<String>,

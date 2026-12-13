@@ -96,6 +96,7 @@ impl TelegramManager {
                 message.chat.title.clone().unwrap_or_default()
             },
             message_id: format!("callback:{}", callback.id),
+            indirect: true,
             sender_user_id: callback.from.id.to_string(),
             sender_name: callback.from.display_name(),
             sender_username: callback.from.username.clone(),

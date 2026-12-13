@@ -11,6 +11,7 @@ pub mod capabilities;
 pub mod channel_history;
 mod channel_profile;
 mod channel_react;
+mod channel_schedule;
 mod channel_send;
 pub mod channels;
 mod context_source;
@@ -59,6 +60,11 @@ impl ToolContributor for ServerCoreToolContributor {
                 self.channel_platforms.clone(),
             )),
             Arc::new(channel_history::ChannelHistoryTool::new(self.pool.clone())),
+            Arc::new(channel_schedule::ChannelScheduleTool::new(
+                self.pool.clone(),
+                self.channel_platforms.clone(),
+                self.channel_outbox.clone(),
+            )),
             Arc::new(channel_send::ChannelSendTool::new(
                 self.pool.clone(),
                 self.data_dir.clone(),

@@ -138,16 +138,24 @@ async fn run_guarded(
         .get("action")
         .and_then(serde_json::Value::as_str);
     let publishes_or_delegates = match invocation.tool_name.as_str() {
-        "message_agent" | "channel_react" | "channel_profile" | "send_user"
-        | "request_user_input" => true,
-        "channel_send" => ["channel_id", "text", "caption", "media", "buttons"]
-            .iter()
-            .any(|key| {
-                invocation
-                    .arguments
-                    .get(key)
-                    .is_some_and(|value| !value.is_null())
-            }),
+        "message_agent" | "channel_react" | "channel_profile" | "channel_schedule"
+        | "send_user" | "request_user_input" => true,
+        "channel_send" => [
+            "channel_id",
+            "text",
+            "caption",
+            "media",
+            "buttons",
+            "pin_message_id",
+            "unpin_message_id",
+        ]
+        .iter()
+        .any(|key| {
+            invocation
+                .arguments
+                .get(key)
+                .is_some_and(|value| !value.is_null())
+        }),
         "team_room" => !matches!(action, Some("status" | "list")),
         "team_tasks" => matches!(action, Some("dispatch" | "request_work")),
         "background_process" => action == Some("start"),

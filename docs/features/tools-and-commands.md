@@ -25,7 +25,8 @@ Agents execute RushDino backend operations directly through typed in-process too
   - `capabilities`: discover installed coding agent CLIs (`codex`, `claude`, `agy`, `opencode`) and active provider transport layers before delegation.
   - `browser`: drive a real web browser in a tab of the bot's own ([Browser](#browser)).
   - `space`: list the operator's Spaces, list and read their files and canvases, write text files, make folders and new canvases, songs or docs, and save and list Results; a turn fenced to one Space folder may change files only in that Space ([Spaces](spaces.md#the-space-tool)).
-  - `channel_send`: post text, a card of buttons or one media item from the bot's own Telegram account, or list the channels it can post into ([Channels](channels.md#speaking-out)).
+  - `channel_send` posts text, buttons and media. In the current Telegram chat it also supports immediate text replies and edits, plus anonymous polls in groups and topics. [Channels](channels.md#speaking-out)
+  - `channel_schedule` creates, lists and cancels one-off messages in the operator’s paired Telegram DM on direct request.
   - `channel_memory`: read or change the shared memory of the chat a channel turn serves (items and headline); its lead and members write, and only the operator's or staff's own messages make an instruction. Offered only in channel turns ([Channels](channels.md#chat-memory)).
   - `channel_react` lets a speaking bot place a native emoji reaction on the current group member’s message; `channel_delivery` chooses who speaks next and which message the final post replies to. Both are offered only in a channel turn with a live receipt ([Channel routing](channels.md#routing)).
   - `channel_history` lets a seated bot look up a public Telegram message by ID, search its text, or page through its current active group or topic. Offered only in channel turns ([Channel turns](channels.md#channel-turns)).
@@ -39,7 +40,7 @@ Why: keeping core backend operations in a few compact tools, Spaces included in 
 
 ### Harness
 
-- **One workspace catalog.** Main and every teammate receive the enabled built-in and server tools plus the tools currently offered by connected MCP servers. Existing and newly created bots pick tools from the same catalog in desktop and channel turns.
+- **One workspace catalog.** Main and teammates share enabled built-in, server and connected MCP tools. The current chat and authenticated sender determine which definitions and actions the model sees on each turn. [External channels](safety.md#external-channels)
 - **Selection and execution.** Each turn offers one definition per registered tool name. The runtime checks the proposed action before executing it. The dedicated machine and disk review jobs use their fixed read-only tool sets.
 - **The loop ends when the model returns no tool calls.** No `final_answer` or `finish` call is required. Text produced alongside tool calls stays internal; plain text is the reply only when no presentation tool succeeded in the turn.
 - **The iteration limit bounds executed tool rounds:** `agent.max_iterations`, 100 when unset, and at least 150 on a Space file's mission. After the last round the model may read its results and finish. A further tool request fails the run; no forced summary turns exhaustion into success, and a safety stop is not a successful answer. Messages already delivered stay visible. On operator chats with `agent.auto_recovery` enabled, the server follows up by waking Main in a separate bounded recovery turn rather than leaving only a raw error banner.

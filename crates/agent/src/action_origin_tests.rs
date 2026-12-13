@@ -31,12 +31,14 @@ async fn operator_authority_requires_the_current_direct_receipt() {
     assert!(!channel_request_is_from_operator(&delegated, "group").await);
     assert!(!channel_request_is_from_operator(&ctx, "other").await);
     for (change, restore) in [
+        ("UPDATE channel_messages SET indirect=1", "UPDATE channel_messages SET indirect=0"),
         ("UPDATE channel_messages SET platform_message_id='callback:57'", "UPDATE channel_messages SET platform_message_id='57'"),
         ("UPDATE channel_messages SET sender_user_id='43'", "UPDATE channel_messages SET sender_user_id='42'"),
         ("UPDATE channel_messages SET state='held'", "UPDATE channel_messages SET state='routed'"),
         ("UPDATE channel_messages SET direction='out'", "UPDATE channel_messages SET direction='in'"),
         ("UPDATE channel_seats SET role='observer'", "UPDATE channel_seats SET role='member'"),
         ("UPDATE agent_messages SET state='processed'", "UPDATE agent_messages SET state='processing'"),
+        ("UPDATE bot_telegram_connections SET enabled=0 WHERE agent_id='pairing'", "UPDATE bot_telegram_connections SET enabled=1 WHERE agent_id='pairing'"),
         ("UPDATE bot_telegram_connections SET allowed_chat_id=43 WHERE agent_id='pairing'", "UPDATE bot_telegram_connections SET allowed_chat_id=42 WHERE agent_id='pairing'"),
         ("INSERT INTO channel_participants(platform,platform_user_id,role) VALUES ('telegram','42','blocked')", "DELETE FROM channel_participants"),
     ] {

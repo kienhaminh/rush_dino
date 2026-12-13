@@ -9,6 +9,7 @@ pub mod mock_provider;
 pub mod responses_mock;
 pub mod server;
 pub mod signed;
+pub mod telegram;
 pub mod tool_llm;
 
 /// Polls `probe` until `ready` holds or 5 s pass, returning the last value.

@@ -151,7 +151,11 @@ pub(crate) const TABLES: &[(&str, TableClass)] = &[
     ("team_rooms", TableClass::Carry),
     ("telegram_card_replies", TableClass::Carry),
     ("telegram_cards", TableClass::Carry),
+    ("telegram_inbound_messages", TableClass::Carry),
+    ("telegram_interactive_messages", TableClass::Carry),
     ("telegram_message_media", TableClass::Carry),
+    // A copied workspace must never replay a pending external delivery.
+    ("telegram_scheduled_messages", TableClass::RuntimeOnly),
     ("tool_invocations", TableClass::Trace),
     ("tool_logs", TableClass::Trace),
     ("trace_bot_services", TableClass::Trace),

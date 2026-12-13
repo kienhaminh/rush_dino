@@ -335,3 +335,240 @@ async fn paired_card_response_is_confined_to_its_dm_and_cannot_send_private_file
         assert!(error.to_string().contains(expected), "{error}");
     }
 }
+
+#[tokio::test]
+async fn immediate_messages_are_scoped_and_edits_require_own_delivery_receipts() {
+    use crate::channels::{ChannelPlatform, ChannelPlatformRegistry, DeliveryError};
+    use std::collections::{HashMap, HashSet};
+    struct Telegram;
+    #[async_trait::async_trait]
+    impl ChannelPlatform for Telegram {
+        fn id(&self) -> &'static str {
+            "telegram"
+        }
+        fn max_message_len(&self) -> usize {
+            4000
+        }
+        fn format_hint(&self) -> String {
+            String::new()
+        }
+        fn telegram_account_id(&self, _: &str) -> Option<u64> {
+            Some(123)
+        }
+        async fn deliver(
+            &self,
+            _: &str,
+            _: &str,
+            _: &str,
+            _: Option<&str>,
+            _: &str,
+        ) -> std::result::Result<Option<String>, DeliveryError> {
+            unreachable!()
+        }
+        async fn send_interactive(
+            &self,
+            _: &str,
+            _: u64,
+            _: &str,
+            _: &str,
+            _: Option<&str>,
+            _: &str,
+        ) -> std::result::Result<String, DeliveryError> {
+            Ok("99".into())
+        }
+        async fn edit_text(
+            &self,
+            _: &str,
+            _: u64,
+            _: &str,
+            _: &str,
+            _: &str,
+        ) -> std::result::Result<(), DeliveryError> {
+            Ok(())
+        }
+        async fn set_pin(
+            &self,
+            _: &str,
+            _: u64,
+            _: &str,
+            _: &str,
+            _: bool,
+        ) -> std::result::Result<(), DeliveryError> {
+            Ok(())
+        }
+        async fn send_poll(
+            &self,
+            _: &str,
+            _: u64,
+            _: &str,
+            _: &str,
+            _: &str,
+            _: &[String],
+        ) -> std::result::Result<String, DeliveryError> {
+            Ok("101".into())
+        }
+        async fn resolve_bot_usernames(
+            &self,
+            _: &SqlitePool,
+            _: &[String],
+        ) -> Result<HashMap<String, String>> {
+            Ok(HashMap::new())
+        }
+        async fn is_operator(&self, _: &SqlitePool, _: &str) -> Result<bool> {
+            Ok(false)
+        }
+        async fn operator_user_ids(&self, _: &SqlitePool) -> Result<HashSet<String>> {
+            Ok(HashSet::new())
+        }
+    }
+    let (dir, pool) = pool_with_channels().await;
+    let mut registry = ChannelPlatformRegistry::new();
+    registry.register(Arc::new(Telegram));
+    let platforms: ChannelPlatformSlot = Default::default();
+    assert!(platforms.set(Arc::new(registry)).is_ok());
+    let tool = ChannelSendTool::new(
+        pool.clone(),
+        dir.path().into(),
+        platforms,
+        Default::default(),
+    );
+    let turn = channel_turn("sales", "vip");
+    let sent: Value = serde_json::from_str(
+        &tool
+            .execute_with_context(&turn, json!({"text":"Starting", "deliver_now":true}))
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(sent["message_id"], "99");
+    let edited: Value = serde_json::from_str(
+        &tool
+            .execute_with_context(&turn, json!({"text":"Finished", "edit_message_id":"99"}))
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(edited["edited"], true);
+    let text: String =
+        sqlx::query_scalar("SELECT text FROM channel_messages WHERE platform_message_id='99'")
+            .fetch_one(pool.as_ref())
+            .await
+            .unwrap();
+    assert_eq!(text, "Finished");
+    assert!(tool
+        .execute_with_context(&turn, json!({"text":"No", "edit_message_id":"98"}))
+        .await
+        .is_err());
+    assert!(tool
+        .execute_with_context(
+            &channel_turn("sales", "other"),
+            json!({"text":"No", "edit_message_id":"99"})
+        )
+        .await
+        .is_err());
+    assert!(tool
+        .execute_with_context(
+            &office_turn("sales"),
+            json!({"channel_id":"vip", "text":"No", "deliver_now":true})
+        )
+        .await
+        .is_err());
+    assert!(tool
+        .execute_with_context(&turn, json!({"text":"No", "reply_to_message_id":"98"}))
+        .await
+        .is_err());
+    for args in [
+        json!({"text":"Choose", "poll_options":["yes"]}),
+        json!({"text":"Choose", "poll_options":["yes", " yes "]}),
+        json!({"text":"Choose", "poll_options":["yes", "no"], "deliver_now":true}),
+        json!({"text":"Choose", "poll_options":["yes", "no"]}),
+    ] {
+        assert!(tool.execute_with_context(&turn, args).await.is_err());
+    }
+    for sql in [
+        "UPDATE bots SET inbox_enabled=1 WHERE id='sales'",
+        "INSERT INTO bot_telegram_connections(agent_id,enabled) VALUES ('sales',1)",
+        "INSERT INTO channel_messages(id,channel_id,direction,platform_message_id,sender_user_id,text,state,bot_id) VALUES ('trigger','vip','in','12','42','hello','routed','sales')",
+        "INSERT INTO agent_messages(id,from_agent,to_agent,content,state,created_at,kind) VALUES ('receipt','channel:vip','sales','hello','processing','now','request')",
+        "INSERT INTO channel_message_turns(inbound_id,bot_id,agent_message_id) VALUES ('trigger','sales','receipt')",
+    ] { sqlx::query(sql).execute(pool.as_ref()).await.unwrap(); }
+    let mut live_turn = turn.clone();
+    live_turn.channel_receipt_id = Some("receipt".into());
+    let result: Value = serde_json::from_str(
+        &tool
+            .execute_with_context(
+                &live_turn,
+                json!({"text":"Choose", "poll_options":["yes", "no"]}),
+            )
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(result["message_id"], "101");
+    let mut operator_turn = live_turn.clone();
+    operator_turn.run_pool = Some(pool.clone());
+    assert!(tool
+        .execute_with_context(&operator_turn, json!({"pin_message_id":"12"}))
+        .await
+        .is_err());
+    sqlx::query("UPDATE bot_telegram_connections SET allowed_chat_id=42 WHERE agent_id='sales'")
+        .execute(pool.as_ref())
+        .await
+        .unwrap();
+    let pinned: Value = serde_json::from_str(
+        &tool
+            .execute_with_context(&operator_turn, json!({"pin_message_id":"12"}))
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(pinned["pinned"], true);
+    let unpinned: Value = serde_json::from_str(
+        &tool
+            .execute_with_context(&operator_turn, json!({"unpin_message_id":"12"}))
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(unpinned["unpinned"], true);
+    for args in [
+        json!({"pin_message_id":"98"}),
+        json!({"pin_message_id":"0"}),
+        json!({"pin_message_id":"12", "unpin_message_id":"12"}),
+        json!({"pin_message_id":"12", "text":"hello"}),
+        json!({"pin_message_id":"12", "list_channels":true}),
+    ] {
+        assert!(tool
+            .execute_with_context(&operator_turn, args)
+            .await
+            .is_err());
+    }
+    let mut delegated = operator_turn.clone();
+    delegated.delegation_depth = 1;
+    assert!(tool
+        .execute_with_context(&delegated, json!({"pin_message_id":"12"}))
+        .await
+        .is_err());
+    sqlx::query("UPDATE channel_messages SET indirect=1 WHERE id='trigger'")
+        .execute(pool.as_ref())
+        .await
+        .unwrap();
+    assert!(tool
+        .execute_with_context(&operator_turn, json!({"unpin_message_id":"12"}))
+        .await
+        .is_err());
+    sqlx::query("UPDATE channel_messages SET indirect=0 WHERE id='trigger'")
+        .execute(pool.as_ref())
+        .await
+        .unwrap();
+    sqlx::query(
+        "UPDATE channel_seats SET role='observer' WHERE channel_id='vip' AND bot_id='sales'",
+    )
+    .execute(pool.as_ref())
+    .await
+    .unwrap();
+    assert!(tool
+        .execute_with_context(&operator_turn, json!({"pin_message_id":"12"}))
+        .await
+        .is_err());
+}

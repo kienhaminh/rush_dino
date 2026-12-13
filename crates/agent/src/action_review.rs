@@ -126,6 +126,24 @@ pub(crate) fn needs_memory_recheck(
     })
 }
 
+/// A turn's stable provider catalog. This is only a visibility decision.
+/// The dispatcher keeps the full registry and checks each actual invocation again.
+pub(crate) fn visible_outside(tool: &dyn Tool, operator: bool, card: bool) -> bool {
+    use ActionScope::*;
+    if tool.metadata().source.is_external() {
+        return operator && !card;
+    }
+    match tool.name() {
+        "memory" => true, // schema restricted to search_experience
+        "bash" | "read" => operator && !card,
+        _ => match tool.action_scope(&Value::Null) {
+            PublicOrCurrentChat => true,
+            Conversation => !card,
+            Workspace => false,
+        },
+    }
+}
+
 pub(crate) fn screen_arguments(
     args: &Value,
     serialized: &str,

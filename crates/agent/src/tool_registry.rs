@@ -272,6 +272,7 @@ pub struct SessionToolContext {
     tool_metrics: Option<Arc<crate::tool_call_metrics::ToolCallMetricsStore>>,
     cached_base_defs: OnceLock<Vec<ToolDefinition>>,
     workspace_catalog: bool,
+    group_operator: bool,
 }
 
 impl SessionToolContext {
@@ -282,6 +283,7 @@ impl SessionToolContext {
             tool_metrics: None,
             cached_base_defs: OnceLock::new(),
             workspace_catalog: false,
+            group_operator: false,
         }
     }
 
@@ -293,6 +295,7 @@ impl SessionToolContext {
             tool_metrics: None,
             cached_base_defs: OnceLock::new(),
             workspace_catalog: false,
+            group_operator: false,
         }
     }
 
@@ -309,6 +312,7 @@ impl SessionToolContext {
             tool_metrics: self.tool_metrics.clone(),
             cached_base_defs: OnceLock::new(),
             workspace_catalog: true,
+            group_operator: false,
         }
     }
 
@@ -326,6 +330,7 @@ impl SessionToolContext {
             tool_metrics: None,
             cached_base_defs: OnceLock::new(),
             workspace_catalog: false,
+            group_operator: false,
         }
     }
 
@@ -444,6 +449,7 @@ impl SessionToolContext {
                 tool_metrics: self.tool_metrics.clone(),
                 cached_base_defs: OnceLock::new(),
                 workspace_catalog: self.workspace_catalog,
+                group_operator: false,
             },
         )
     }
@@ -451,6 +457,27 @@ impl SessionToolContext {
     /// Returns the tools available in this context.
     pub fn pool_tools(&self) -> &[Arc<dyn Tool>] {
         &self.tools
+    }
+
+    /// Snapshot visibility once per run. Keep dispatch independent of the prompt:
+    /// stale calls, even from an earlier turn, must still pass live action review.
+    pub(crate) async fn for_audience(mut self, ctx: &ToolContext) -> Self {
+        let channel = crate::channel_turn::channel_of_context(ctx);
+        let card = ctx.telegram_card_dm_id.is_some();
+        if channel.is_some() || card {
+            let operator = match channel.as_deref() {
+                Some(id) if !card && ctx.channel_group => {
+                    crate::action_origin::channel_request_is_from_operator(ctx, id).await
+                }
+                _ => false,
+            };
+            self.group_operator = operator;
+            self.tools
+                .retain(|t| crate::action_review::visible_outside(t.as_ref(), operator, card));
+            self.external = None;
+            self.cached_base_defs.take();
+        }
+        self
     }
 
     /// The prompt guides of this context's own tools, in tool-name order
@@ -503,6 +530,60 @@ impl SessionToolContext {
         let mut defs = self.active_definitions();
         if !withheld.is_empty() {
             defs.retain(|def| !withheld.contains(def.name.as_str()));
+        }
+        let outside = ctx.telegram_card_dm_id.is_some()
+            || crate::channel_turn::channel_of_context(ctx).is_some();
+        // The shared channel prompt omits private tool guides. Keep the Git
+        // safeguards with the shell when this specific sender may use it.
+        if self.group_operator {
+            if let Some(shell) = defs.iter_mut().find(|t| t.name == "bash") {
+                if let Some(guide) = self
+                    .visible_tools()
+                    .find(|t| t.name() == "bash")
+                    .and_then(|t| t.prompt_guide())
+                {
+                    shell.description.push('\n');
+                    shell.description.push_str(guide);
+                }
+            }
+        }
+        if let Some(send) = defs.iter_mut().find(|t| t.name == "channel_send") {
+            let direct = ctx.telegram_card_dm_id.is_none() && ctx.delegation_depth == 0;
+            let paired_dm = ctx
+                .operator_chat_id
+                .as_deref()
+                .is_some_and(|id| crate::operator_chat::is_dm(&ctx.actor_id, id));
+            if let Some(fields) = send.parameters["properties"].as_object_mut() {
+                if outside {
+                    fields.remove("list_channels");
+                    fields.remove("channel_id");
+                }
+                if !self.group_operator {
+                    fields.remove("pin_message_id");
+                    fields.remove("unpin_message_id");
+                }
+                if !direct || !ctx.channel_group || ctx.channel_receipt_id.is_none() {
+                    fields.remove("poll_options");
+                }
+                if !direct || !(outside || paired_dm) {
+                    fields.remove("deliver_now");
+                    fields.remove("reply_to_message_id");
+                    fields.remove("edit_message_id");
+                }
+            }
+        }
+        if outside {
+            if let Some(memory) = defs.iter_mut().find(|t| t.name == "memory") {
+                memory.description = "Find lessons from your past conversations that apply to this chat. Personal memory is unavailable here.".to_owned();
+                memory.parameters = serde_json::json!({
+                    "type":"object", "additionalProperties":false, "required":["action","query"],
+                    "properties":{
+                        "action":{"type":"string","enum":["search_experience"]},
+                        "query":{"type":"string","minLength":1},
+                        "limit":{"type":"integer","minimum":1,"maximum":50}
+                    }
+                });
+            }
         }
         defs
     }

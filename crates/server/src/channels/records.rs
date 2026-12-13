@@ -159,8 +159,8 @@ pub(super) async fn record_inbound(
     let inserted = sqlx::query(
         "INSERT OR IGNORE INTO channel_messages \
          (id, channel_id, direction, platform_message_id, sender_user_id, sender_name, \
-          reply_to_platform_message_id, text, state, created_at, updated_at, error, per_account_turns) \
-         VALUES (?1, ?2, 'in', ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9, ?10, ?11)",
+          reply_to_platform_message_id, text, state, created_at, updated_at, error, per_account_turns, indirect) \
+         VALUES (?1, ?2, 'in', ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9, ?10, ?11, ?12)",
     )
     .bind(&message_row_id)
     .bind(channel_id)
@@ -173,6 +173,7 @@ pub(super) async fn record_inbound(
     .bind(&now)
     .bind(hold_reason)
     .bind(per_account)
+    .bind(inbound.indirect)
     .execute(pool)
     .await?
     .rows_affected();
