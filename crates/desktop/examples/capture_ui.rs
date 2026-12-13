@@ -181,6 +181,15 @@ fn scenes() -> Vec<Scene> {
                 false,
             )
         },
+        // Footer update button and its popover (fixture state, no network).
+        scene("updates_button", setup_updates_button, false),
+        scene("updates_two", setup_updates_two, false),
+        scene("updates_app_bound", setup_updates_app_bound, false),
+        scene("updates_hosted", setup_updates_hosted, false),
+        scene("updates_mismatch", setup_updates_mismatch, false),
+        scene("updates_installing", setup_updates_installing, false),
+        scene("updates_failed", setup_updates_failed, false),
+        scene("updates_uptodate", setup_updates_uptodate, false),
         scene("home_empty", setup_home_empty, false),
         scene("home_tools", setup_home_tools, false),
         scene("home_team_replies", setup_home_team_replies, false),
@@ -3310,6 +3319,119 @@ fn connector_presets_fixture() -> serde_json::Value {
     ])
 }
 
+/// The next patch release after this app's own version.
+fn next_app_version() -> semver::Version {
+    let mut v = semver::Version::parse(rushdino_desktop::updates::app_version()).unwrap();
+    v.patch += 1;
+    v
+}
+
+/// Update state for the footer scenes: the server runs 0.1.3 (the base fixture), the app is
+/// current and so is every release, unless a scene says otherwise.
+fn updates_fixture(
+    state: &mut AppState,
+    managed: bool,
+    staged: Option<&str>,
+    app_update: bool,
+    open: bool,
+) {
+    use rushdino_desktop::updates::LatestReleases;
+    let app = rushdino_desktop::updates::app_version();
+    let mut status = update_status_fixture();
+    status.managed_service = managed;
+    status.install_supported = managed;
+    status.last_update = None;
+    status.staged = staged.map(|version| rushdino_desktop::models::chat::StagedUpdateInfo {
+        version: version.to_owned(),
+        sha256: "00".repeat(32),
+    });
+    state.updates.server_status = Some(status);
+    state.updates.latest = LatestReleases {
+        desktop: Some(if app_update {
+            next_app_version()
+        } else {
+            semver::Version::parse(app).unwrap()
+        }),
+        server: Some(
+            staged
+                .and_then(|v| semver::Version::parse(v).ok())
+                .unwrap_or_else(|| semver::Version::parse("0.1.3").unwrap()),
+        ),
+        checked: true,
+    };
+    state.updates.open = open;
+}
+
+fn setup_updates_button(state: &mut AppState) {
+    setup_home(state);
+    updates_fixture(state, true, None, true, false);
+}
+
+fn setup_updates_two(state: &mut AppState) {
+    setup_home(state);
+    state.updates.server_host = Some(host_fixture("vps-1", None));
+    updates_fixture(state, true, Some("0.1.4"), true, true);
+}
+
+fn setup_updates_app_bound(state: &mut AppState) {
+    setup_home(state);
+    updates_fixture(state, true, Some("0.1.4"), true, true);
+    state.updates.placement_override =
+        Some(rushdino_desktop::updates::decide::ServerPlacement::AppBound);
+}
+
+fn setup_updates_hosted(state: &mut AppState) {
+    setup_home(state);
+    state.updates.server_host = Some(host_fixture("web", Some("Railway")));
+    updates_fixture(state, false, None, true, true);
+    // The server's latest release is newer than what runs there.
+    state.updates.latest.server = Some(semver::Version::parse("0.1.4").unwrap());
+}
+
+fn setup_updates_mismatch(state: &mut AppState) {
+    use rushdino_desktop::client::backend::CompatIssue;
+    setup_home(state);
+    updates_fixture(state, true, None, true, true);
+    state.server_status =
+        ServerStatus::Error(CompatIssue::ServerNeedsNewerApp.message(false).to_owned());
+}
+
+fn setup_updates_installing(state: &mut AppState) {
+    setup_home(state);
+    updates_fixture(state, true, Some("0.1.4"), false, true);
+    if let Some(status) = state.updates.server_status.as_mut() {
+        status.apply_requested = true;
+    }
+}
+
+fn setup_updates_failed(state: &mut AppState) {
+    setup_home(state);
+    updates_fixture(state, true, Some("0.1.4"), false, true);
+    if let Some(status) = state.updates.server_status.as_mut() {
+        status.failure = Some(rushdino_desktop::models::chat::UpdateFailureReceipt {
+            version: "0.1.4".to_owned(),
+            message: "The downloaded server did not pass its checksum.".to_owned(),
+            at: "2026-12-13T10:00:00Z".to_owned(),
+        });
+    }
+}
+
+/// After Check for Updates… with nothing new: the quiet "up to date" note.
+fn setup_updates_uptodate(state: &mut AppState) {
+    setup_home(state);
+    updates_fixture(state, true, None, false, true);
+}
+
+fn host_fixture(name: &str, platform: Option<&str>) -> rushdino_desktop::models::chat::ServerHost {
+    rushdino_desktop::models::chat::ServerHost {
+        name: name.to_owned(),
+        os: "linux".to_owned(),
+        arch: "x86_64".to_owned(),
+        version: "0.1.3".to_owned(),
+        platform: platform.map(str::to_owned),
+    }
+}
+
 fn update_status_fixture() -> rushdino_desktop::models::UpdateStatusSnapshot {
     serde_json::from_value(json!({
         "currentVersion": "0.1.3",
@@ -4556,6 +4678,7 @@ fn apply_base_fixture(state: &mut AppState) {
     metrics_snapshot::set(None);
     dev_snapshot::set(None);
     state.show_server_connect = false;
+    state.updates = Default::default();
     state.saved_servers = SavedServers::default();
     state.active_server = Some(ActiveServerInfo {
         profile_id: Some("local".to_owned()),

@@ -6,8 +6,8 @@ use gpui::{
 use gpui_component::{h_flex, v_flex};
 
 use crate::app_menu::{
-    CloseWindow, GoBoard, GoBrain, GoChannels, GoHome, GoSpaces, Minimize, NewConversation,
-    OpenSettings, ToggleSidebar, Zoom,
+    CheckForUpdates, CloseWindow, GoBoard, GoBrain, GoChannels, GoHome, GoSpaces, Minimize,
+    NewConversation, OpenSettings, ToggleSidebar, Zoom,
 };
 use crate::dev_state::{self, SavedWindowBounds};
 
@@ -230,6 +230,10 @@ impl Render for RootShell {
             .on_action(|_: &Zoom, window, _| window.zoom_window())
             .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| {
                 this.app_state.update(cx, |s, cx| s.toggle_sidebar(cx));
+            }))
+            .on_action(cx.listener(|this, _: &CheckForUpdates, _, cx| {
+                this.app_state
+                    .update(cx, |s, cx| s.check_for_updates(true, cx));
             }))
             .on_action(cx.listener(|this, _: &GoHome, _, cx| this.go(NavSection::Chat, cx)))
             .on_action(cx.listener(|this, _: &GoBrain, _, cx| this.go(NavSection::Brain, cx)))
