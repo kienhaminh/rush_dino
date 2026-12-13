@@ -78,6 +78,8 @@ For a disposable test database, run `RUSHDINO_HOME=/path/to/test-home scripts/sa
 
 Run `python3 scripts/deadcode.py --full` for a semantic scan of both Rust workspaces. A completed report exits 1 for findings. Check that both rust-analyzer indexes finished and that no checks were skipped before comparing reports.
 
+Run `python3 scripts/eval.py demo` for five everyday tasks and a paired Dreaming check using a scripted local provider. The [evaluation guide](docs/research/rushdino-evals.md) covers saved comparisons across code, prompts and models.
+
 ## Providers, CLI & updates
 
 - **Providers:** Chat needs a subscription sign-in (OpenAI or Anthropic, in Desktop `Settings › Providers`) or a signed-in coding CLI (Claude Code, Codex, Antigravity, OpenCode). OpenRouter / OpenCode / Vercel AI Gateway add models via API key (`rushdino configure --provider <id> --api-key-stdin`); a running server picks the change up at once.
