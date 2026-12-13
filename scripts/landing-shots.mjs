@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Capture every landing slide in light and dark at desktop, laptop, tablet and mobile sizes.
+// Capture every landing section in light and dark at desktop, laptop, tablet and mobile sizes.
 // Usage: [SECTIONS=a,b] [VIEWPORTS=desktop,laptop,tablet,portrait,mobile] [SCHEMES=light,dark] [MOTION=reduce] node scripts/landing-shots.mjs [url] [outDir]
 import { spawn } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -19,7 +19,7 @@ const viewports = [
 ].filter((vp) => !process.env.VIEWPORTS || process.env.VIEWPORTS.split(",").includes(vp.name));
 const schemes = (process.env.SCHEMES ?? "light,dark").split(",");
 const sections = (
-  process.env.SECTIONS ?? "top,agents,memory,learning,tokens,models,safety,start"
+  process.env.SECTIONS ?? "top,features,safety,start,download"
 ).split(",");
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -104,12 +104,10 @@ try {
       await sleep(4500);
       const origin = await evaluate("performance.timeOrigin");
       for (const section of sections) {
-        if (section !== "top") {
-          await evaluate(`document.getElementById(${JSON.stringify(section)})?.scrollIntoView({ behavior: "instant" })`);
-          await sleep(4200);
-        }
+        await evaluate(`document.getElementById(${JSON.stringify(section)})?.scrollIntoView({ behavior: "instant" })`);
+        await sleep(1200);
         const state = await evaluate(
-          `({ origin: performance.timeOrigin, dark: document.documentElement.dataset.theme === "dark", at: [...document.querySelectorAll("[data-slide]")].find((s) => Math.abs(s.offsetTop - scrollY) < 2)?.id })`,
+          `({ origin: performance.timeOrigin, dark: document.documentElement.dataset.theme === "dark", at: [...document.querySelectorAll("main section[id]")].find((s) => { const r = s.getBoundingClientRect(); return r.top < innerHeight / 2 && r.bottom > innerHeight / 2; })?.id })`,
         );
         if (state.origin !== origin || state.dark !== (scheme === "dark") || state.at !== section) {
           errors.push(`${vp.name}/${scheme}/${section}: page state ${JSON.stringify(state)}`);

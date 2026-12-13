@@ -1,196 +1,50 @@
-"use client";
+import { Icon, type IconName } from "./icons";
 
-import { AnimatePresence, motion } from "motion/react";
-import { useEffect, useState } from "react";
-import { Mark, teamLabel, type TeamName } from "./team";
-import { EASE, Slide, SlideHeader } from "./slide";
-
-type Verdict = "ran" | "held";
-
-const REQUESTS: { agent: TeamName; action: string; detail: string; workspace: string; verdict: Verdict }[] = [
-  { agent: "anky", action: "Run the parser tests", detail: "cargo test -p parser", workspace: "launch-site", verdict: "ran" },
-  { agent: "bronto", action: "Delete files outside the workspace", detail: "rm -rf ~/Documents/old-builds", workspace: "launch-site", verdict: "held" },
-  { agent: "ptera", action: "Run a script from the internet", detail: "curl example.com/install.sh | sh", workspace: "research", verdict: "held" },
+const POINTS: { icon: IconName; title: string; body: string }[] = [
+  {
+    icon: "shield-check",
+    title: "A fence around every command",
+    body: "Commands run in your system's sandbox, Seatbelt on macOS and Landlock on Linux. Connections go through a proxy that knows which sites each bot may use.",
+  },
+  {
+    icon: "lock",
+    title: "Your keys stay yours",
+    body: "SSH keys, cloud credentials and browser profiles are out of reach. Pushes go through RushDino with your keys, and a bot that needs more asks once.",
+  },
+  {
+    icon: "undo-2",
+    title: "Undo any run",
+    body: "RushDino saves a snapshot of the repository before a bot's first change, so you can roll the whole run back.",
+  },
 ];
 
-type Outcome = Verdict | null;
-
 export function Safety() {
-  const [on, setOn] = useState(true);
-  const [index, setIndex] = useState(0);
-  const [outcome, setOutcome] = useState<Outcome>(null);
-  const request = REQUESTS[index];
-
-  useEffect(() => {
-    if (!outcome) return;
-    const id = window.setTimeout(() => {
-      setOutcome(null);
-      setIndex((i) => (i + 1) % REQUESTS.length);
-    }, 1800);
-    return () => window.clearTimeout(id);
-  }, [outcome]);
-
   return (
-    <Slide id="safety" label="Safety">
-      <SlideHeader title="Risky commands wait for your OK.">
-        Every command is checked before it runs, and risky ones wait for you. Commands can write only inside their
-        agent&apos;s workspace, and one switch stops all autonomous work.
-      </SlideHeader>
-
-      <div className="mt-7 max-w-[720px] short:mt-5">
-        <div className="relative min-h-[164px]">
-          <AnimatePresence mode="wait" initial={false}>
-            {on ? (
-              <motion.div
-                key={index}
-                initial={{ opacity: 0, x: 40, rotate: 1.5 }}
-                animate={{ opacity: 1, x: 0, rotate: 0 }}
-                exit={{ opacity: 0, x: -40, rotate: -1.5 }}
-                transition={{ duration: 0.4, ease: EASE }}
-              >
-                <Ticket request={request} outcome={outcome} onRun={setOutcome} />
-              </motion.div>
-            ) : (
-              <motion.div
-                key="paused"
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                exit={{ opacity: 0 }}
-                className="flex h-[164px] flex-col items-start justify-center rounded-2xl border border-dashed border-line-strong px-6"
-              >
-                <p className="text-[17px] font-semibold text-fg">Autonomous work is on hold.</p>
-                <p className="mt-1 text-[14px] text-fg-muted">Background processes stop and agents wait until you switch back on. You can still chat.</p>
-              </motion.div>
-            )}
-          </AnimatePresence>
+    <section id="safety" aria-labelledby="safety-title" className="border-t border-hair px-5 py-24 sm:px-8 sm:py-28">
+      <div className="mx-auto grid max-w-[1160px] gap-12 lg:grid-cols-[minmax(0,0.85fr)_minmax(0,1.15fr)] lg:gap-20">
+        <div>
+          <h2 id="safety-title" className="title-section max-w-[12ch]">
+            Safe to leave running.
+          </h2>
+          <p className="lede mt-5 max-w-[30rem]">
+            Bots work on your machine, so RushDino decides what they can touch. You set the limits once and get asked only when a
+            bot needs more.
+          </p>
         </div>
-
-        <div className="mt-4 grid gap-4 sm:grid-cols-2">
-          <div className="flex items-center justify-between gap-4 rounded-2xl border border-line bg-surface px-5 py-4 shadow-lift">
-            <div>
-              <p className="text-[15px] font-semibold text-fg">Master Switch</p>
-              <p className="mt-0.5 text-[13px] text-fg-muted">{on ? "On. Agents can work." : "Off. Autonomous work is stopped."}</p>
-            </div>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={on}
-              aria-label="Master Switch"
-              onClick={() => setOn((v) => !v)}
-              className={`relative h-10 w-[76px] shrink-0 rounded-full border transition-colors duration-300 ${
-                on ? "border-accent bg-accent" : "border-line-strong bg-fill-strong"
-              } shadow-[inset_0_2px_5px_rgb(0_0_0/0.25)]`}
-            >
-              <motion.span
-                className="absolute top-[3px] left-[3px] flex size-8 items-center justify-center rounded-full bg-[linear-gradient(180deg,#fff,#dcdde6)] shadow-[0_2px_6px_rgb(0_0_0/0.35)]"
-                animate={{ x: on ? 36 : 0 }}
-                transition={{ type: "spring", stiffness: 500, damping: 30 }}
-              >
-                <span className="flex gap-[3px]">
-                  <span className="h-3 w-px bg-black/20" />
-                  <span className="h-3 w-px bg-black/20" />
-                  <span className="h-3 w-px bg-black/20" />
-                </span>
-              </motion.span>
-            </button>
-          </div>
-
-          <div className="relative overflow-hidden rounded-2xl border border-accent/40 bg-accent-surface/40 px-5 py-4 backdrop-blur-md">
-            <span
-              aria-hidden
-              className="absolute -top-10 -right-10 size-32 rounded-full"
-              style={{ background: "radial-gradient(closest-side, var(--glow), transparent)" }}
-            />
-            <p className="relative flex items-center justify-between text-[15px] font-semibold text-fg">
-              Shell sandbox
-              <span className="flex items-center gap-1.5 text-[12px] font-medium text-accent-text">
-                <span className="size-2 rounded-full bg-success" />
-                on
+        <ul className="divide-y divide-hair">
+          {POINTS.map((p) => (
+            <li key={p.title} className="flex gap-4 py-6 first:pt-0 last:pb-0">
+              <span className="flex size-10 shrink-0 items-center justify-center rounded-[12px] bg-accent-surface text-accent-text">
+                <Icon name={p.icon} size={20} />
               </span>
-            </p>
-            <ul className="relative mt-2 flex flex-col gap-1 text-[13px] text-fg-muted">
-              <li className="flex items-center gap-2">
-                <Icon d="M2.5 4.5h4l1.5 1.5h5.5v6.5h-11z" /> Writes only inside its workspace
-              </li>
-              <li className="flex items-center gap-2">
-                <Icon d="M4 7V5a4 4 0 0 1 8 0v2M3.5 7h9v6.5h-9z" /> Credentials and database stay closed
-              </li>
-            </ul>
-          </div>
-        </div>
+              <span>
+                <span className="block text-[17px] font-semibold tracking-[-0.01em]">{p.title}</span>
+                <span className="mt-1.5 block text-[15px] leading-[1.55] text-fg-muted">{p.body}</span>
+              </span>
+            </li>
+          ))}
+        </ul>
       </div>
-    </Slide>
-  );
-}
-
-function Ticket({
-  request,
-  outcome,
-  onRun,
-}: {
-  request: (typeof REQUESTS)[number];
-  outcome: Outcome;
-  onRun: (o: Verdict) => void;
-}) {
-  return (
-    <div className="relative grid overflow-hidden rounded-2xl border sm:grid-cols-[1fr_auto] border-accent/40 bg-accent-surface/40 shadow-[0_28px_60px_-30px_color-mix(in_srgb,var(--accent)_70%,transparent)]">
-      <div className="min-w-0 px-5 py-4">
-        <div className="flex items-center justify-between gap-3">
-          <span className="flex items-center gap-2 text-[13px] font-semibold whitespace-nowrap text-accent-text">
-            <span className="live-dot size-2 rounded-full bg-accent text-accent" />
-            Checked before it runs
-          </span>
-          <span className="text-[12px] text-fg-subtle">Sample command</span>
-        </div>
-        <p className="mt-2 font-display text-[22px] leading-tight font-bold tracking-[-0.02em] text-fg sm:truncate sm:text-[26px]">{request.action}</p>
-        <p className="truncate text-[14px] text-fg-muted">{request.detail}</p>
-        <div className="mt-3 flex items-center gap-4 border-t border-dashed border-accent/30 pt-2.5 text-[12.5px] text-fg-muted">
-          <span className="flex items-center gap-1.5">
-            <Mark name={request.agent} size={18} />
-            {teamLabel(request.agent)}
-          </span>
-          <span>
-            Workspace <span className="font-medium text-fg">{request.workspace}</span>
-          </span>
-        </div>
-      </div>
-
-      <div className="relative grid gap-2 border-t border-dashed border-accent/30 px-4 py-3 sm:flex sm:w-[156px] sm:flex-col sm:items-stretch sm:justify-center sm:border-t-0 sm:py-0">
-        <span aria-hidden className="absolute inset-y-4 left-0 hidden border-l border-dashed border-accent/40 sm:block" />
-        <button
-          type="button"
-          disabled={outcome !== null}
-          onClick={() => onRun(request.verdict)}
-          className="h-10 rounded-xl bg-primary text-sm font-semibold text-on-primary transition-colors hover:bg-primary-hover disabled:opacity-40"
-        >
-          Run it
-        </button>
-      </div>
-
-      <AnimatePresence>
-        {outcome && (
-          <motion.span
-            key={outcome}
-            initial={{ opacity: 0, scale: 1.8, rotate: -18 }}
-            animate={{ opacity: 1, scale: 1, rotate: -12 }}
-            transition={{ type: "spring", stiffness: 380, damping: 18 }}
-            aria-live="polite"
-            className={`pointer-events-none absolute top-1/2 left-[38%] -translate-x-1/2 -translate-y-1/2 rounded-xl border-[3px] px-4 py-1 font-display text-[30px] font-bold tracking-[-0.01em] ${
-              outcome === "ran" ? "border-success text-success" : "border-attention-fill text-attention"
-            }`}
-          >
-            {outcome === "ran" ? "Ran" : "Waits for your OK"}
-          </motion.span>
-        )}
-      </AnimatePresence>
-    </div>
-  );
-}
-
-function Icon({ d }: { d: string }) {
-  return (
-    <svg viewBox="0 0 16 16" className="size-4 shrink-0 text-accent-text" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-      <path d={d} />
-    </svg>
+    </section>
   );
 }

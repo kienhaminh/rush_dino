@@ -11,6 +11,8 @@ Open [localhost:3000](http://localhost:3000). Before shipping changes, run `bun 
 
 - Main page: `app/page.tsx`; shared styles: `app/globals.css`.
 - Follow `crates/desktop/src/theme.rs` tokens, [design rules](../DESIGN_RULES.md), and [contributor instructions](../AGENTS.md).
+- Sections live in `components/site/`: `nav`, `hero`, `features`, `safety` and `start` (get started, closing call, footer). Each feature shows one small moment from the app, not a whole screen.
+- Bot portraits in `public/bots/` come from the desktop's avatar renderer (`crates/desktop/dino`, `render`), one WebP per bot and presence the page shows (rest, thinking, reading, writing, focused or done), plus a larger `dino-hello.webp`. Icons in `components/site/icons.tsx` are generated from the app's Lucide set. Service marks in `public/logos/` are copies from `crates/desktop/assets/providers/` (see the README and licenses there).
 
 ## Visual checks
 

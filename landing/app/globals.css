@@ -1,222 +1,231 @@
 @import "tailwindcss";
 
 @custom-variant dark (&:where([data-theme=dark], [data-theme=dark] *));
-@custom-variant short (@media (min-width: 768px) and (max-height: 780px));
 
-/* Values follow docs/design.md §2 and match web/src/styles/tokens.css. */
+/* Values copy crates/desktop/src/theme.rs (RushTheme::light / ::dark), so the page and the app share one palette. */
 :root {
   color-scheme: light;
 
+  --chrome: #F5F5F5;
+  --chrome-glass: rgb(245 245 245 / 0.7);
   --canvas: #FFFFFF;
   --surface: #FFFFFF;
-  --surface-raised: #FFFFFF;
-  --surface-sunken: #F9F9F9;
+  --raised: #FFFFFF;
+  --sunken: #F9F9F9;
+  --item: #F3F3F3;
+  --item-raised: #FFFFFF;
   --fill: #ECECEC;
-  --fill-strong: #E9E9E9;
-  --line: #E1E1E1;
-  --line-strong: #C6C6C6;
+  --selection: #E3E3E3;
+  --tonal: rgb(28 28 28 / 0.06);
+  --tonal-hover: rgb(28 28 28 / 0.1);
+  --tonal-press: rgb(28 28 28 / 0.14);
+  --border: #E1E1E1;
+  --border-strong: #C6C6C6;
+  --hair: rgb(28 28 28 / 0.09);
+  --hair2: rgb(28 28 28 / 0.15);
+
   --fg: #1C1C1C;
   --fg-muted: #5F5F5F;
   --fg-subtle: #6E6E6E;
-  --accent: #126FD4;
-  --accent-hover: #0E5CB5;
-  --accent-text: #0B6DD3;
+  --icon: #7E7E7E;
+
+  --accent: #4F46E5;
+  --accent-hover: #4338CA;
+  --accent-text: #4F46E5;
   --on-accent: #FFFFFF;
-  --accent-surface: #E5F0FB;
-  --primary: #1C1C1C;
-  --primary-hover: #363636;
-  --on-primary: #FCFCFC;
+  --accent-surface: #EEF0FE;
+  --user-bubble: #4F46E5;
+  --on-user-bubble: #FFFFFF;
+
   --attention: #AA6300;
-  --attention-fill: #AA6300;
   --attention-surface: #F2EADE;
   --success: #00854A;
+  --success-surface: #DEEEE7;
   --danger: #CD2834;
   --danger-surface: #F6E3E4;
-  --teal: #077067;
-  --sky: #046892;
-  --rose: #BA457B;
-  --shadow: 0 1px 2px rgb(0 0 0 / 0.04), 0 8px 24px rgb(0 0 0 / 0.07);
-  --lift: 0 1px 2px rgb(0 0 0 / 0.05), 0 18px 40px -12px rgb(0 0 0 / 0.16);
-  --glow: color-mix(in srgb, var(--accent) 22%, transparent);
+
+  /* shadow_panel(): where the work panel meets the window frame. */
+  --shadow-panel: 0 0 0 1px rgb(0 0 0 / 0.06), 0 1px 3px rgb(0 0 0 / 0.05), 0 8px 24px -12px rgb(0 0 0 / 0.08);
+  /* shadow_float(): popovers and separate windows. */
+  --shadow-float: 0 0 0 1px rgb(0 0 0 / 0.06), 0 12px 32px -8px rgb(0 0 0 / 0.18), 0 2px 6px rgb(0 0 0 / 0.06);
+  --shadow-control: 0 1px 2px rgb(0 0 0 / 0.06);
+
+  /* The soft indigo light behind the hero and the closing call. */
+  --glow: rgb(79 70 229 / 0.14);
+  --glow-2: rgb(101 132 255 / 0.12);
 }
 
 :root[data-theme="dark"] {
   color-scheme: dark;
+
+  --chrome: #0E0E0E;
+  --chrome-glass: rgb(14 14 14 / 0.72);
   --canvas: #141414;
   --surface: #1F1F1F;
-  --surface-raised: #1F1F1F;
-  --surface-sunken: #0E0E0E;
+  --raised: #262626;
+  --sunken: #0E0E0E;
+  --item: #1F1F1F;
+  --item-raised: #292929;
   --fill: #2A2A2A;
-  --fill-strong: #2C2C2C;
-  --line: #292929;
-  --line-strong: #444444;
+  --selection: #2C2C2C;
+  --tonal: rgb(245 245 245 / 0.08);
+  --tonal-hover: rgb(245 245 245 / 0.12);
+  --tonal-press: rgb(245 245 245 / 0.16);
+  --border: #2E2E2E;
+  --border-strong: #444444;
+  --hair: rgb(245 245 245 / 0.09);
+  --hair2: rgb(245 245 245 / 0.15);
+
   --fg: #F5F5F5;
   --fg-muted: #A8A8A8;
   --fg-subtle: #969696;
-  --accent: #116DD2;
-  --accent-hover: #1784FB;
-  --accent-text: #4D9BFF;
+  --icon: #8D8D8D;
+
+  --accent: #5B5BD6;
+  --accent-hover: #6461DE;
+  --accent-text: #8B93FF;
   --on-accent: #FFFFFF;
-  --accent-surface: #122131;
-  --primary: #F5F5F5;
-  --primary-hover: #DBDBDB;
-  --on-primary: #141414;
+  --accent-surface: #1D1E3D;
+  --user-bubble: #292A52;
+  --on-user-bubble: #F5F5F5;
+
   --attention: #E28600;
-  --attention-fill: #E28600;
   --attention-surface: #37270F;
   --success: #00BA69;
+  --success-surface: #0F3022;
   --danger: #FF6463;
   --danger-surface: #3D2121;
-  --teal: #10C1B2;
-  --sky: #45B4ED;
-  --rose: #EE7DAC;
-  --shadow: none;
-  --lift: 0 0 0 1px rgb(255 255 255 / 0.07), 0 24px 60px -24px rgb(0 0 0 / 0.6);
-  --glow: color-mix(in srgb, var(--accent) 30%, transparent);
+
+  --shadow-panel: 0 0 0 1px rgb(255 255 255 / 0.06), 0 8px 24px -12px rgb(0 0 0 / 0.6);
+  --shadow-float: 0 0 0 1px rgb(255 255 255 / 0.08), 0 16px 40px -10px rgb(0 0 0 / 0.7);
+  --shadow-control: 0 1px 2px rgb(0 0 0 / 0.24);
+
+  --glow: rgb(91 91 214 / 0.22);
+  --glow-2: rgb(101 132 255 / 0.12);
 }
 
 @theme inline {
+  --color-chrome: var(--chrome);
   --color-canvas: var(--canvas);
   --color-surface: var(--surface);
-  --color-surface-raised: var(--surface-raised);
-  --color-surface-sunken: var(--surface-sunken);
+  --color-raised: var(--raised);
+  --color-sunken: var(--sunken);
+  --color-item: var(--item);
+  --color-item-raised: var(--item-raised);
   --color-fill: var(--fill);
-  --color-fill-strong: var(--fill-strong);
-  --color-line: var(--line);
-  --color-line-strong: var(--line-strong);
+  --color-selection: var(--selection);
+  --color-tonal: var(--tonal);
+  --color-tonal-hover: var(--tonal-hover);
+  --color-tonal-press: var(--tonal-press);
+  --color-border: var(--border);
+  --color-border-strong: var(--border-strong);
+  --color-hair: var(--hair);
+  --color-hair2: var(--hair2);
   --color-fg: var(--fg);
   --color-fg-muted: var(--fg-muted);
   --color-fg-subtle: var(--fg-subtle);
+  --color-icon: var(--icon);
   --color-accent: var(--accent);
   --color-accent-hover: var(--accent-hover);
   --color-accent-text: var(--accent-text);
   --color-on-accent: var(--on-accent);
   --color-accent-surface: var(--accent-surface);
-  --color-primary: var(--primary);
-  --color-primary-hover: var(--primary-hover);
-  --color-on-primary: var(--on-primary);
+  --color-user-bubble: var(--user-bubble);
+  --color-on-user-bubble: var(--on-user-bubble);
   --color-attention: var(--attention);
-  --color-attention-fill: var(--attention-fill);
   --color-attention-surface: var(--attention-surface);
   --color-success: var(--success);
+  --color-success-surface: var(--success-surface);
   --color-danger: var(--danger);
   --color-danger-surface: var(--danger-surface);
-  --color-teal: var(--teal);
-  --color-sky: var(--sky);
-  --color-rose: var(--rose);
-  --font-sans: var(--font-inter), system-ui, sans-serif;
+  --font-sans: var(--font-vietnam), system-ui, sans-serif;
   --font-mono: var(--font-jetbrains-mono), ui-monospace, monospace;
-  --font-display: var(--font-bricolage), var(--font-inter), system-ui, sans-serif;
+  --radius-xs: 4px;
   --radius-sm: 6px;
   --radius-md: 10px;
+  --radius-work: 12px;
   --radius-lg: 14px;
-  --shadow-card: var(--shadow);
-  --shadow-lift: var(--lift);
+  --shadow-panel: var(--shadow-panel);
+  --shadow-float: var(--shadow-float);
+  --shadow-control: var(--shadow-control);
   --ease-out-soft: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 @layer base {
   html {
     scroll-behavior: smooth;
-    scroll-snap-type: y proximity;
-  }
-
-  @media (min-width: 768px) and (min-height: 700px) {
-    html {
-      scroll-snap-type: y mandatory;
-    }
+    scroll-padding-top: 72px;
   }
 
   body {
     background-color: var(--canvas);
     color: var(--fg);
     font-family: var(--font-sans);
-    font-feature-settings: "cv11", "ss01";
+    font-size: 16px;
     overflow-x: hidden;
   }
 
   ::selection {
-    background: color-mix(in srgb, var(--accent) 30%, transparent);
+    background: color-mix(in srgb, var(--accent) 28%, transparent);
   }
 
   :focus-visible {
     outline: 2px solid var(--accent);
     outline-offset: 2px;
-    border-radius: 4px;
+    border-radius: 6px;
   }
 }
 
-@utility eyebrow {
-  font-family: var(--font-mono);
-  font-size: 0.75rem;
-  font-weight: 600;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-  color: var(--accent-text);
+/* Page headings. One family (Be Vietnam Pro, the app's UI face); size and weight carry the hierarchy. */
+@utility title-hero {
+  font-weight: 650;
+  letter-spacing: -0.035em;
+  line-height: 1.02;
+  font-size: clamp(2.6rem, 1.4rem + 3.6vw, 4.6rem);
+  text-wrap: balance;
 }
 
-@utility display {
-  font-family: var(--font-display);
-  font-weight: 700;
-  font-variation-settings: "wdth" 88, "opsz" 96;
-  letter-spacing: -0.022em;
-  line-height: 0.94;
-  font-size: clamp(2.75rem, min(6.4vw, 10svh), 6.5rem);
+@utility title-section {
+  font-weight: 650;
+  letter-spacing: -0.03em;
+  line-height: 1.08;
+  font-size: clamp(1.9rem, 1.3rem + 1.8vw, 2.9rem);
+  text-wrap: balance;
 }
 
-@utility headline {
-  font-family: var(--font-display);
-  font-weight: 700;
-  font-variation-settings: "wdth" 90, "opsz" 72;
-  letter-spacing: -0.02em;
-  line-height: 0.98;
-  font-size: clamp(2.1rem, min(4.6vw, 7.4svh), 4rem);
+@utility lede {
+  font-size: 1.0625rem;
+  line-height: 1.6;
+  color: var(--fg-muted);
+  text-wrap: pretty;
 }
 
-@keyframes live-ring {
-  0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, currentColor 45%, transparent); }
-  50% { box-shadow: 0 0 0 5px color-mix(in srgb, currentColor 0%, transparent); }
+/* The app's working status line: a soft highlight sweeping across the current step. */
+@keyframes shimmer {
+  from { background-position: 100% 0; }
+  to { background-position: -100% 0; }
 }
 
-@keyframes caret {
-  50% { opacity: 0; }
+@utility shimmer {
+  color: transparent;
+  background-image: linear-gradient(90deg, var(--fg-subtle) 0%, var(--fg-subtle) 40%, var(--fg) 50%, var(--fg-subtle) 60%, var(--fg-subtle) 100%);
+  background-size: 200% 100%;
+  background-clip: text;
+  animation: shimmer 1.8s linear infinite;
 }
 
-@utility live-dot {
-  animation: live-ring 2.4s ease-out infinite;
+/* The hero's bots drift a little, each on its own beat. */
+@keyframes float {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-7px); }
 }
 
-@utility caret {
-  animation: caret 1s steps(1) infinite;
-}
-
-@keyframes flow {
-  to { stroke-dashoffset: -24; }
-}
-
-@keyframes trace {
-  to { stroke-dashoffset: -100; }
-}
-
-@keyframes bob {
-  50% { transform: translateY(-6px); }
-}
-
-@utility flow {
-  stroke-dasharray: 3 9;
-  animation: flow 0.9s linear infinite;
-}
-
-@utility trace {
-  stroke-dasharray: 24 76;
-  animation: trace 1.2s linear infinite;
-}
-
-@utility bob {
-  animation: bob 4s ease-in-out infinite;
+@utility float {
+  animation: float 6s ease-in-out infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
-  .live-dot, .caret, .flow, .trace, .bob { animation: none; }
+  .shimmer { animation: none; color: var(--fg-muted); background: none; }
+  .float { animation: none; }
 }
