@@ -58,7 +58,7 @@ pub struct ChatView {
     pub(crate) transcript_cache_key: Option<TranscriptCacheKey>,
     pub(crate) transcript_agents: Arc<Vec<AgentSummary>>,
     pub(crate) transcript_agents_version: Option<(u64, usize)>,
-    markdown_style: Option<(bool, gpui::Hsla, gpui::Hsla, gpui::Hsla, TextViewStyle)>,
+    markdown_style: Option<(RushTheme, TextViewStyle)>,
 
     search_open: bool,
     /// Inspector Setup model picker (popover body).
@@ -207,22 +207,13 @@ impl ChatView {
     }
 
     pub(crate) fn markdown_style(&mut self, rush: &RushTheme) -> TextViewStyle {
-        if let Some((is_dark, sunken, fill, text, style)) = &self.markdown_style
-            && *is_dark == rush.is_dark
-            && *sunken == rush.sunken
-            && *fill == rush.fill
-            && *text == rush.text
+        if let Some((built_for, style)) = &self.markdown_style
+            && built_for == rush
         {
             return style.clone();
         }
         let style = build_markdown_style(rush);
-        self.markdown_style = Some((
-            rush.is_dark,
-            rush.sunken,
-            rush.fill,
-            rush.text,
-            style.clone(),
-        ));
+        self.markdown_style = Some((*rush, style.clone()));
         style
     }
 
