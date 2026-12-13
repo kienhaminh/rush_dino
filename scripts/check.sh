@@ -15,6 +15,7 @@
 # non-zero. Tests get a disposable RUSHDINO_HOME, so nothing here reads or writes ~/.rushdino.
 set -uo pipefail
 
+original_args=("$@")
 level=fast base=""
 while (($#)); do
   case "$1" in
@@ -28,15 +29,49 @@ done
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 cd "$root" || exit 2
 
+# Serialize gates in linked worktrees: separate Cargo target directories otherwise allow each
+# check to consume its full CPU and RAM budget. The supervising process holds the lock.
+if [[ -z "${RUSHDINO_CHECK_LOCKED:-}" ]]; then
+  common_dir="$(git rev-parse --git-common-dir)" || exit 2
+  common_dir="$(cd "$common_dir" && pwd -P)" || exit 2
+  export RUSHDINO_CHECK_LOCKED=1
+  exec python3 -c '
+import fcntl, hashlib, os, signal, subprocess, sys
+key = hashlib.sha256(os.fsencode(sys.argv[1])).hexdigest()
+path = "/tmp/rushdino-check-{}-{}.lock".format(os.getuid(), key)
+fd = os.open(path, os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0), 0o600)
+try:
+    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+except BlockingIOError:
+    print("check: waiting for other checks in this repository", flush=True)
+    fcntl.flock(fd, fcntl.LOCK_EX)
+child = subprocess.Popen(["bash"] + sys.argv[2:], start_new_session=True)
+def forward(signum, frame):
+    try:
+        os.killpg(child.pid, signum)
+    except ProcessLookupError:
+        pass
+for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+    signal.signal(sig, forward)
+status = child.wait()
+sys.exit(status if status >= 0 else 128 - status)
+' "$common_dir" "$root/scripts/check.sh" ${original_args[@]+"${original_args[@]}"}
+fi
+unset RUSHDINO_CHECK_LOCKED
+
 # Tests make their own temp homes; this keeps a test that forgets away from the real one.
 check_home="$(mktemp -d "${TMPDIR:-/tmp}/rushdino-check-home.XXXXXX")"
 trap 'rm -rf "$check_home"' EXIT
 export RUSHDINO_HOME="$check_home"
 
-# Like scripts/dev-build.sh: a machine config that names sccache must not break the build where
-# sccache is not installed.
-if [[ -z "${RUSTC_WRAPPER+set}" ]] && ! command -v sccache >/dev/null; then
-  export RUSTC_WRAPPER=""
+# A machine-local wrapper may be installed but unable to contact its daemon in a sandbox.
+if [[ -z "${RUSTC_WRAPPER+set}" && -z "${CARGO_BUILD_RUSTC_WRAPPER+set}" ]]; then
+  if ! command -v sccache >/dev/null || ! sccache "$(command -v rustc)" -vV >/dev/null 2>&1; then
+    printf 'check: sccache unavailable; building without it\n' >&2
+    export RUSTC_WRAPPER=""
+  elif [[ ! -f .cargo/config && ! -f .cargo/config.toml ]]; then
+    export RUSTC_WRAPPER=sccache
+  fi
 fi
 
 # Keep CPU and RAM headroom so the machine stays responsive during local runs.
@@ -224,4 +259,8 @@ printf '\n==> check %s summary (%ss)\n' "$level" "$((SECONDS - started))"
 for item in ${passed[@]+"${passed[@]}"}; do printf '  ok    %s\n' "$item"; done
 for item in ${skipped[@]+"${skipped[@]}"}; do printf '  skip  %s\n' "$item"; done
 for item in ${failed[@]+"${failed[@]}"}; do printf '  FAIL  %s\n' "$item"; done
+# These are shared server totals, not per-check deltas; never reset another build's counters.
+if command -v sccache >/dev/null && [[ "${RUSTC_WRAPPER-${CARGO_BUILD_RUSTC_WRAPPER-sccache}}" == *sccache ]]; then
+  sccache --show-stats 2>/dev/null | awk '/^Cache hits[[:space:]]+[0-9]/ || /^Cache misses[[:space:]]+[0-9]/ { print "  sccache " $0 " (shared total)" }' || true
+fi
 [[ -z "${failed[*]:-}" ]]
