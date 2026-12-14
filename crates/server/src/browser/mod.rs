@@ -478,7 +478,11 @@ impl BrowserService {
 
     fn screenshot_path(&self, ctx: &ToolContext, name: Option<&str>) -> Result<(PathBuf, String)> {
         let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S");
-        let file = format!("{stamp}-{}.png", file_stem(name.unwrap_or("page")));
+        let file = format!(
+            "{stamp}-{}-{}.png",
+            uuid::Uuid::new_v4(),
+            file_stem(name.unwrap_or("page"))
+        );
         let (dir, relative) = match ctx.workspace_override.as_deref() {
             Some(workspace) => (workspace.join("screenshots"), format!("screenshots/{file}")),
             None => (

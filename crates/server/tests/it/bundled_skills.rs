@@ -22,7 +22,73 @@ use rushdino_common::{skill_format, skills};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
-const BUNDLED_SKILLS: [&str; 2] = ["cli-delegation", "git-worktrees"];
+const BUNDLED_SKILLS: [&str; 12] = [
+    "art-direction",
+    "cli-delegation",
+    "design-handoff",
+    "design-iteration",
+    "emil-design-eng",
+    "frontend-design",
+    "git-worktrees",
+    "modern-web-guidance",
+    "product-marketing",
+    "visual-critique",
+    "visual-design",
+    "visual-research",
+];
+
+#[tokio::test]
+async fn specialist_can_find_a_pack_and_read_its_local_reference() {
+    let home = tempfile::tempdir().unwrap();
+    let h = ToolHarness::start(home.path(), |_| {}).await;
+    for (query, name, resource) in [
+        (
+            "frontend composition",
+            "frontend-design",
+            "references/studio.md",
+        ),
+        (
+            "tooltip timing gestures",
+            "emil-design-eng",
+            "references/interactions.md",
+        ),
+        (
+            "container queries",
+            "modern-web-guidance",
+            "guides/size-aware-styling.md",
+        ),
+    ] {
+        let results = h
+            .steps(
+                "desktop",
+                vec![
+                    vec![("tool_search", json!({"query": "skill_search, skill_load"}))],
+                    vec![("skill_search", json!({"query":query, "limit":1}))],
+                    vec![("skill_load", json!({"name":name}))],
+                ],
+            )
+            .await;
+        let found: Value = serde_json::from_str(results[1]["content"].as_str().unwrap()).unwrap();
+        assert_eq!(found["skills"][0]["name"], name, "{query}");
+        let skill: Value = serde_json::from_str(results[2]["content"].as_str().unwrap()).unwrap();
+        let body = skill["instructions"].as_str().unwrap();
+        assert!(body.contains(resource));
+        let dir = std::path::Path::new(skill["path"].as_str().unwrap())
+            .parent()
+            .unwrap();
+        let path = dir.join(resource);
+        let expected = std::fs::read_to_string(&path).unwrap();
+        let read = h
+            .tool("desktop", "read", json!({"path":path,"limit":4}))
+            .await;
+        assert!(
+            read.contains(expected.lines().next().unwrap()),
+            "{name}: {read}"
+        );
+        assert!(!body.contains(expected.lines().next().unwrap()));
+    }
+    h.stop().await;
+}
 const LEGACY: &str = "---\nname: release-notes\ndescription: Write release notes from merged changes.\n\
 tools: read, grep\ncategory: writing\ntags: release, notes\n---\n\n# Release notes\n\nList the changes.\n";
 

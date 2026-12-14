@@ -15,7 +15,9 @@ mod channel_send;
 pub mod channels;
 mod context_source;
 mod knowledge;
+mod preview_render;
 pub mod spaces;
+mod vision;
 
 /// Server-owned core tools exposed to Main and teammates.
 pub struct ServerCoreToolContributor {
@@ -45,6 +47,8 @@ impl ToolContributor for ServerCoreToolContributor {
                 self.data_dir.clone(),
             ))),
             Arc::new(capabilities::CapabilitiesTool),
+            Arc::new(vision::ViewImage(self.data_dir.clone())),
+            Arc::new(vision::RenderPreview(self.data_dir.clone())),
             Arc::new(channels::ChannelMemoryTool::new(
                 self.pool.clone(),
                 self.channel_platforms.clone(),
