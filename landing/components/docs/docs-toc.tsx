@@ -48,6 +48,7 @@ export function DocsToc({ items }: { items: DocsTocItem[] }) {
               <li key={item.id} className={item.level === 3 ? "pl-3" : ""}>
                 <a
                   href={`#${item.id}`}
+                  aria-current={active ? "location" : undefined}
                   className={`block py-0.5 leading-snug transition-colors ${
                     active ? "font-medium text-accent-text" : "text-fg-muted hover:text-fg"
                   }`}

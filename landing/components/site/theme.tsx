@@ -24,6 +24,7 @@ export function ThemeToggle() {
       onClick={() => {
         localStorage.setItem("theme", next);
         document.documentElement.dataset.theme = next;
+        document.querySelector('meta[name="color-scheme"]')?.setAttribute("content", next);
       }}
       aria-label={label}
       title={label}

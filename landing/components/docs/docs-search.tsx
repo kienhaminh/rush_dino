@@ -63,6 +63,28 @@ export function DocsSearchModal({ entries, basePath, open, onClose }: Props) {
 
   useEffect(() => {
     if (!open) return;
+    const { body, documentElement } = document;
+    const prevOverflow = body.style.overflow;
+    const prevPaddingRight = body.style.paddingRight;
+    const prevOverscroll = documentElement.style.overscrollBehavior;
+
+    const scrollbarWidth = window.innerWidth - documentElement.clientWidth;
+    if (scrollbarWidth > 0) {
+      const computedPadding = Number.parseFloat(getComputedStyle(body).paddingRight) || 0;
+      body.style.paddingRight = `${computedPadding + scrollbarWidth}px`;
+    }
+    body.style.overflow = "hidden";
+    documentElement.style.overscrollBehavior = "contain";
+
+    return () => {
+      body.style.overflow = prevOverflow;
+      body.style.paddingRight = prevPaddingRight;
+      documentElement.style.overscrollBehavior = prevOverscroll;
+    };
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.preventDefault();
@@ -87,14 +109,14 @@ export function DocsSearchModal({ entries, basePath, open, onClose }: Props) {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center bg-black/45 px-4 pt-[12vh] backdrop-blur-[2px]"
+      className="docs-overlay fixed inset-0 z-50 flex items-start justify-center overscroll-contain bg-black/45 px-4 pt-[12vh] backdrop-blur-[2px]"
       role="dialog"
       aria-modal="true"
       aria-label="Search documentation"
       onClick={onClose}
     >
       <div
-        className="w-full max-w-[560px] overflow-hidden rounded-[14px] border border-hair2 bg-raised shadow-float"
+        className="docs-dialog-panel w-full max-w-[560px] overflow-hidden rounded-[14px] border border-hair2 bg-raised shadow-float"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center gap-2.5 border-b border-hair px-4 py-3">

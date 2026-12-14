@@ -68,6 +68,7 @@ function SidebarGroups({
                   <Link
                     href={navHref(item.slug, basePath)}
                     onClick={onNavigate}
+                    aria-current={active ? "page" : undefined}
                     className={`block rounded-[8px] px-2.5 py-1.5 text-[14px] transition-colors ${
                       active
                         ? "bg-accent-surface font-medium text-accent-text"
@@ -97,12 +98,44 @@ export function DocsShell({ tabs, searchIndex, basePath, children }: Props) {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
+        setMobileOpen(false);
         setSearchOpen((prev) => !prev);
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
+
+  useEffect(() => {
+    if (!mobileOpen) return;
+    const { body, documentElement } = document;
+    const prevOverflow = body.style.overflow;
+    const prevPaddingRight = body.style.paddingRight;
+    const prevOverscroll = documentElement.style.overscrollBehavior;
+
+    const scrollbarWidth = window.innerWidth - documentElement.clientWidth;
+    if (scrollbarWidth > 0) {
+      const computedPadding = Number.parseFloat(getComputedStyle(body).paddingRight) || 0;
+      body.style.paddingRight = `${computedPadding + scrollbarWidth}px`;
+    }
+    body.style.overflow = "hidden";
+    documentElement.style.overscrollBehavior = "contain";
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        setMobileOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+
+    return () => {
+      body.style.overflow = prevOverflow;
+      body.style.paddingRight = prevPaddingRight;
+      documentElement.style.overscrollBehavior = prevOverscroll;
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [mobileOpen]);
 
   const docsHomeHref = basePath || "/";
   const landingHomeHref = basePath === "" ? "https://rushdino.app" : "/";
@@ -115,6 +148,8 @@ export function DocsShell({ tabs, searchIndex, basePath, children }: Props) {
             type="button"
             onClick={() => setMobileOpen(true)}
             aria-label="Open documentation menu"
+            aria-expanded={mobileOpen}
+            aria-controls="docs-mobile-drawer"
             className="flex size-8 items-center justify-center rounded-[8px] text-fg-muted transition-colors hover:bg-tonal hover:text-fg lg:hidden"
           >
             <svg viewBox="0 0 24 24" width={18} height={18} fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" aria-hidden>
@@ -179,6 +214,7 @@ export function DocsShell({ tabs, searchIndex, basePath, children }: Props) {
                 <Link
                   key={tab.id}
                   href={navHref(tab.firstSlug, basePath)}
+                  aria-current={active ? "page" : undefined}
                   className={`relative px-3 py-2.5 text-[13.5px] transition-colors ${
                     active
                       ? "font-medium text-accent-text"
@@ -199,13 +235,17 @@ export function DocsShell({ tabs, searchIndex, basePath, children }: Props) {
       {/* Mobile sidebar drawer (all tabs + groups) */}
       {mobileOpen ? (
         <div
+          id="docs-mobile-drawer"
           className="fixed inset-0 z-50 flex lg:hidden"
           role="dialog"
           aria-modal="true"
           aria-label="Documentation navigation"
         >
-          <div className="fixed inset-0 bg-black/45" onClick={() => setMobileOpen(false)} />
-          <div className="relative z-10 flex h-full w-[280px] flex-col border-r border-hair bg-canvas px-4 py-5 shadow-float">
+          <div
+            className="docs-overlay fixed inset-0 overscroll-contain bg-black/45"
+            onClick={() => setMobileOpen(false)}
+          />
+          <div className="docs-drawer-panel relative z-10 flex h-full w-[280px] flex-col overscroll-contain border-r border-hair bg-canvas px-4 py-5 shadow-float">
             <div className="mb-5 flex items-center justify-between">
               <span className="text-[14px] font-semibold">Documentation</span>
               <button
