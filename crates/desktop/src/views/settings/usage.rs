@@ -3,7 +3,7 @@ use gpui::{
     AnyElement, Hsla, IntoElement, ParentElement, Styled, div, prelude::FluentBuilder as _, px,
     relative,
 };
-use gpui_component::{h_flex, v_flex};
+use gpui_component::h_flex;
 
 use crate::models::{QuotaCredits, QuotaWindow, SubscriptionMetrics};
 use crate::theme::{RADIUS_PILL, RushTheme, TYPE_MICRO};
@@ -338,12 +338,8 @@ pub(crate) fn quota_meter(
 }
 
 /// Every quota window of a plan, grouped by model family, then its credits; under a Providers row
-/// that was opened, starting `indent` in so the lines start where the row's name does.
-pub(crate) fn render_quota_details(
-    sub: &SubscriptionMetrics,
-    indent: f32,
-    rush: &RushTheme,
-) -> AnyElement {
+/// that was opened, starting where the row's name does.
+pub(crate) fn render_quota_details(sub: &SubscriptionMetrics, rush: &RushTheme) -> AnyElement {
     let using_credits = is_using_credits_active(sub);
     let credit_summary = format_credits_summary(sub.credits.as_ref());
     let credit_pct = sub
@@ -351,7 +347,7 @@ pub(crate) fn render_quota_details(
         .as_ref()
         .and_then(QuotaCredits::remaining_percent);
 
-    let mut body = v_flex().w_full().pl(px(indent)).pb_3().gap_1();
+    let mut body = crate::theme::row_body().gap_1();
 
     if let Some(err) = sub.error.as_ref().filter(|e| !e.trim().is_empty()) {
         body = body.child(status_line(

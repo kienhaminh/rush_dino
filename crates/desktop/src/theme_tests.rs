@@ -2,11 +2,11 @@ use gpui::{Hsla, Pixels, Styled, px};
 
 use super::{
     BUBBLE_MAX_SHARE, DIALOG_TRAVEL, DISABLED_OPACITY, FieldControl, ICON_LG, ICON_MD, ICON_SM,
-    ICON_TILE, MOTION_FAST, RADIUS_LG, RADIUS_MARK, RADIUS_MD, RADIUS_PILL, RADIUS_SM, RushTheme,
-    TAG_HEIGHT, TYPE_BODY, TYPE_EYEBROW, TYPE_HEADING, TYPE_HEADLINE, TYPE_MICRO, TYPE_SECONDARY,
-    TYPE_TITLE, TypeScale as _, dialog_entrance, dialog_surface, field_control, field_control_sm,
-    field_disabled, field_invalid, floating_surface, line_height, motion_tokens, prose_line_height,
-    select_button, style_field_area,
+    ICON_TILE, MOTION_FAST, RADIUS_LG, RADIUS_MARK, RADIUS_MD, RADIUS_PILL, RADIUS_SM,
+    ROW_NAME_INSET, RushTheme, TAG_HEIGHT, TYPE_BODY, TYPE_EYEBROW, TYPE_HEADING, TYPE_HEADLINE,
+    TYPE_MICRO, TYPE_SECONDARY, TYPE_TITLE, TypeScale as _, dialog_entrance, dialog_surface,
+    field_control, field_control_sm, field_disabled, field_invalid, floating_surface, line_height,
+    motion_tokens, prose_line_height, select_button, style_field_area,
 };
 use super::{
     DIALOG_WIDTH_LG, DIALOG_WIDTH_MD, DIALOG_WIDTH_SM, DialogWidth, DotTone, TRY_AGAIN,
@@ -520,4 +520,10 @@ fn a_form_select_is_as_tall_as_the_fields_beside_it() {
     assert_eq!(height_of(style), Some(px(28.0)));
     assert_eq!(px_of(style.corner_radii.top_left), Some(RADIUS_MD));
     assert_eq!(px_of(style.text.font_size), Some(TYPE_SECONDARY));
+}
+
+#[test]
+fn a_row_body_starts_where_the_row_name_does() {
+    // A leading logo is ICON_TILE wide and list rows keep a 12px gap after it.
+    assert_eq!(ROW_NAME_INSET, ICON_TILE + px(12.0));
 }

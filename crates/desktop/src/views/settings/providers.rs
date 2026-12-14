@@ -748,8 +748,7 @@ fn account_row(
         })
         .child(row)
         .when_some(account.sub.filter(|_| expanded), |this, sub| {
-            // The lines start where the account's name does: past the logo and its gap.
-            this.child(render_quota_details(sub, 32.0, rush))
+            this.child(render_quota_details(sub, rush))
         })
         .into_any_element()
 }
