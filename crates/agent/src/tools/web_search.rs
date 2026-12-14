@@ -74,9 +74,7 @@ impl TypedTool for WebSearchTool {
     type Args = WebSearchArgs;
     type Output = Value;
 
-    fn name(&self) -> &str {
-        "web_search"
-    }
+    const SPEC: &'static crate::tool_catalog::ToolSpec = &crate::tool_catalog::WEB_SEARCH;
 
     fn action_scope(&self, _args: &serde_json::Value) -> crate::ActionScope {
         crate::ActionScope::PublicOrCurrentChat
@@ -88,16 +86,10 @@ impl TypedTool for WebSearchTool {
     }
 
     fn metadata(&self) -> ToolMetadata {
-        ToolMetadata::builtin("web_search", ToolCategory::Web)
+        ToolMetadata::builtin(Self::SPEC.name, ToolCategory::Web)
             .with_concurrency_safe(true)
             .with_max_calls_per_turn(1)
             .with_timeout(CALL_TIMEOUT)
-    }
-
-    fn description(&self) -> &str {
-        "Search the web. Returns structured results with titles, URLs, and snippets. \
-         Allowed once per turn: put every topic you need in `queries` in that one call. If results are insufficient, use web_fetch to read \
-         specific URLs rather than searching again."
     }
 
     async fn call(&self, _ctx: &ToolContext, args: Self::Args) -> Result<Self::Output> {

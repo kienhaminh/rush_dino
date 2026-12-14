@@ -1,0 +1,1 @@
+Hi! I'm Dino, your local-first AI assistant. We can jump straight into any task, or take a moment to set things up — what should I call you, how do you like me to work, or what would you like to start with?

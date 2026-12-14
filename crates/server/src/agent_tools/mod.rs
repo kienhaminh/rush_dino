@@ -24,7 +24,7 @@ pub struct ServerCoreToolContributor {
     pub pool: Arc<sqlx::SqlitePool>,
     pub channel_platforms: crate::channels::ChannelPlatformSlot,
     pub channel_outbox: Arc<tokio::sync::Notify>,
-    /// Runtime home for backend services. Space files stay on the desktop.
+    /// Runtime home containing managed Space storage and bot-generated documents.
     pub data_dir: PathBuf,
     /// The bots' browser, when `[browser]` lets bots use one.
     pub browser: Option<Arc<crate::browser::BrowserService>>,
@@ -91,4 +91,23 @@ pub(crate) fn require_non_empty(value: Option<String>, key: &str) -> Result<Stri
         .map(|s| s.trim().to_owned())
         .filter(|s| !s.is_empty())
         .ok_or_else(|| AppError::Validation(format!("{key} is required")))
+}
+
+#[test]
+fn yaml_matches_tool_arguments() {
+    use rushdino_agent::tool_catalog::check_schema;
+    check_schema::<browser::BrowserTool>();
+    check_schema::<capabilities::CapabilitiesTool>();
+    check_schema::<channel_history::ChannelHistoryTool>();
+    check_schema::<channels::ChannelMemoryTool>();
+    check_schema::<channel_profile::ChannelProfileTool>();
+    check_schema::<channel_react::ChannelReactTool>();
+    check_schema::<channels::ChannelRolesTool>();
+    check_schema::<channel_schedule::ChannelScheduleTool>();
+    check_schema::<channel_send::ChannelSendTool>();
+    check_schema::<context_source::ContextSource>();
+    check_schema::<knowledge::KnowledgeTool>();
+    check_schema::<vision::RenderPreview>();
+    check_schema::<spaces::SpaceTool>();
+    check_schema::<vision::ViewImage>();
 }

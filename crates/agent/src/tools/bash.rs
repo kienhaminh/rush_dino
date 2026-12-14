@@ -106,23 +106,14 @@ impl TypedTool for ShellExecTool {
     type Args = ShellExecArgs;
     type Output = String;
 
-    fn name(&self) -> &str {
-        "bash"
-    }
+    const SPEC: &'static crate::tool_catalog::ToolSpec = &crate::tool_catalog::BASH;
 
     fn prompt_guide(&self) -> Option<&str> {
-        Some("In a git repository, the first tool result there shows its status and its own instructions for coding agents; follow those instructions. Leave changes you did not make as they are: never run `git reset --hard`, `git clean`, `git checkout -- <path>` or `git stash` over them, never force-push a shared or default branch or rewrite pushed history, and commit or push only when the request calls for it.")
+        Some(include_str!("../../../catalog/prompts/tools/git.md"))
     }
 
     fn metadata(&self) -> ToolMetadata {
-        ToolMetadata::builtin("bash", ToolCategory::Runtime)
-    }
-
-    fn description(&self) -> &str {
-        "Work on server files directly. Never run coding CLIs on the server, even through scripts. \
-         Inspect files before editing and verify changes. Use git_remote for network Git operations and github for gh. For long jobs use async_after_ms or process: {action: 'start'}, then list, status, logs, wait or stop. \
-         In direct desktop chat only, use target=client for command=capabilities, then codex exec <plain text task> if available. \
-         Each request needs approval. No Space files are attached. Never retry on another host."
+        ToolMetadata::builtin(Self::SPEC.name, ToolCategory::Runtime)
     }
 
     fn returns_outside_content(&self, args: &serde_json::Value) -> bool {

@@ -1,0 +1,1 @@
+Use your built-in image generation tool to create exactly one actual image now. Requested resolution: {resolution}.

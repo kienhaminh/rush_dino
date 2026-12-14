@@ -1,5 +1,5 @@
-//! Declarative tool contract (Layer 1): typed argument/output schemas (`schemars`),
-//! source metadata, explicit `ToolContext`, and dynamic dispatch trait.
+//! Tool dispatch binds a catalog declaration to typed Rust arguments and outputs.
+//! Tests compare the declared input schema with the shape derived by `schemars`.
 
 use std::{
     any::TypeId,
@@ -286,15 +286,13 @@ impl<T: Serialize + Send> IntoToolOutput for JsonOutput<T> {
     }
 }
 
-/// Typed, declarative tool trait: derives its JSON Schema directly from `Args` via `schemars`,
-/// deserializes arguments once, and converts structured `Output` consistently.
+/// YAML defines the model contract. Rust owns argument decoding and execution.
 #[async_trait]
 pub trait TypedTool: Send + Sync {
     type Args: DeserializeOwned + JsonSchema + Send + 'static;
     type Output: IntoToolOutput;
 
-    fn name(&self) -> &str;
-    fn description(&self) -> &str;
+    const SPEC: &'static crate::tool_catalog::ToolSpec;
     fn metadata(&self) -> ToolMetadata;
 
     /// See [`Tool::prompt_guide`].
@@ -326,15 +324,15 @@ pub trait TypedTool: Send + Sync {
 #[async_trait]
 impl<T: TypedTool> Tool for T {
     fn name(&self) -> &str {
-        TypedTool::name(self)
+        T::SPEC.name
     }
 
     fn description(&self) -> &str {
-        TypedTool::description(self)
+        T::SPEC.description
     }
 
     fn parameters(&self) -> Value {
-        schema_for_type::<T::Args>()
+        T::SPEC.parameters.clone()
     }
 
     fn prompt_guide(&self) -> Option<&str> {
@@ -374,7 +372,7 @@ impl<T: TypedTool> Tool for T {
     }
 
     async fn execute_with_context(&self, ctx: &ToolContext, args: Value) -> Result<String> {
-        let name = TypedTool::name(self);
+        let name = T::SPEC.name;
         let parsed: T::Args = serde_json::from_value(args).map_err(|err| {
             AppError::Validation(format!("invalid arguments for `{name}`: {err}"))
         })?;
@@ -563,13 +561,14 @@ mod tests {
         type Args = SampleArgs;
         type Output = JsonOutput<EchoOut>;
 
-        fn name(&self) -> &str {
-            "echo"
-        }
-
-        fn description(&self) -> &str {
-            "Echo test"
-        }
+        const SPEC: &'static crate::tool_catalog::ToolSpec = {
+            static ECHO: crate::tool_catalog::ToolSpec = crate::tool_catalog::ToolSpec {
+                name: "echo",
+                description: "Echo test",
+                parameters: std::sync::LazyLock::new(schema_for_type::<SampleArgs>),
+            };
+            &ECHO
+        };
 
         fn metadata(&self) -> ToolMetadata {
             ToolMetadata::builtin("echo", ToolCategory::Registered).with_concurrency_safe(true)

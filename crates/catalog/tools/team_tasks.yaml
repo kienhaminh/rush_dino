@@ -1,0 +1,213 @@
+name: team_tasks
+description: >-
+  Manage shared Kanban board tasks (`backlog`, `in_progress`, `review`, `blocked`, `done`) and discover
+  Main and teammates with `list_agents` or `get_agent` (id, description, claim tags, assigned skills).
+  Check inbox_enabled and auto_paused before assigning work. An auto-paused bot cannot process new assignments
+  until resumed. For work that depends on a specific result, use wait_for with the card id and note.
+  Inspect get for evidence and wait status. Use `skill_load` to read an assigned skill's instructions.
+parameters:
+  additionalProperties: false
+  properties:
+    action:
+      description: Operation to execute
+      oneOf:
+        - enum:
+            - list
+            - get
+            - create
+            - update
+            - delete
+            - dispatch
+          type: string
+        - const: list_agents
+          description: List Main and teammates, including descriptions, claim tags and assigned skill
+            names.
+          type: string
+        - const: get_agent
+          description: Look up a bot by id, including its assigned skill names.
+          type: string
+        - const: my_board
+          description: Your own board, and for a manager the boards of every bot below it.
+          type: string
+        - const: add_note
+          description: Leave a note on a task without changing it; the assignee reads it at its next
+            turn.
+          type: string
+        - const: claim
+          description: Take a task and start it (one holder per task).
+          type: string
+        - const: complete
+          description: Mark your task done, review, or blocked, with a result note.
+          type: string
+        - const: team_now
+          description: What every bot is doing now, and requests waiting between bots.
+          type: string
+        - const: request_work
+          description: 'Ask for work on another branch: goes to that bot''s manager to decide.'
+          type: string
+        - const: split
+          description: Split a task into subtasks for bots you manage.
+          type: string
+        - const: pause_autopull
+          description: Pause or resume a bot pulling its next task by itself.
+          type: string
+        - const: wait_for
+          description: |-
+            Block your active card until one dependency completes, one review is decided,
+            or a new note from agent_id arrives. Send any request separately.
+          type: string
+        - const: cancel_wait
+          description: Stop waiting without automatically restarting work.
+          type: string
+    agent:
+      description: Filter assignee on `list` (`unassigned` or bot id)
+      type:
+        - string
+        - 'null'
+    agent_id:
+      description: |-
+        Bot id: target override for `dispatch`, the branch's bot for `request_work`, the bot for
+        `pause_autopull`
+      type:
+        - string
+        - 'null'
+    areas:
+      description: Work areas such as `desktop/chat` or a folder (`create`, `update`, `claim`)
+      items:
+        type: string
+      type:
+        - array
+        - 'null'
+    assigned_agent:
+      description: Assigned bot id (`create`, `update`)
+      type:
+        - string
+        - 'null'
+    dependency_id:
+      description: For wait_for, choose exactly one of dependency_id, review_id or agent_id.
+      type:
+        - string
+        - 'null'
+    description:
+      description: Task details (`create`, `update`)
+      type:
+        - string
+        - 'null'
+    due_at:
+      description: Optional RFC3339 deadline for a single escalation. Never implies approval.
+      type:
+        - string
+        - 'null'
+    expected_proof:
+      description: Expected proof of completion (`create`, `update`)
+      type:
+        - string
+        - 'null'
+    id:
+      description: >-
+        Task id (for `get`, `update`, `delete`, `dispatch`, `complete`) or bot id (for `get_agent`)
+      type:
+        - string
+        - 'null'
+    labels:
+      description: Task labels such as `build:<session_id>`
+      items:
+        type: string
+      type:
+        - array
+        - 'null'
+    note:
+      description: Note text (`add_note`) or result note (`complete`)
+      type:
+        - string
+        - 'null'
+    paused:
+      description: '`pause_autopull`: true pauses, false resumes'
+      type:
+        - boolean
+        - 'null'
+    position:
+      description: Column position (`update`)
+      format: int64
+      type:
+        - integer
+        - 'null'
+    priority:
+      anyOf:
+        - enum:
+            - low
+            - medium
+            - high
+            - urgent
+          type: string
+        - type: 'null'
+      description: Task priority (`create`, `update`)
+    q:
+      description: Search query on `list`
+      type:
+        - string
+        - 'null'
+    review_id:
+      description: A pending document review requested by you for this card.
+      type:
+        - string
+        - 'null'
+    status:
+      anyOf:
+        - enum:
+            - backlog
+            - in_progress
+            - review
+            - blocked
+            - done
+          type: string
+        - type: 'null'
+      description: Filter status (`list`) or target status (`create`, `update`)
+    subtasks:
+      description: Subtasks for `split`
+      items:
+        additionalProperties: false
+        properties:
+          areas:
+            default: null
+            items:
+              type: string
+            type:
+              - array
+              - 'null'
+          assigned_agent:
+            default: null
+            description: Bot that will do it (yourself or a bot below you)
+            type:
+              - string
+              - 'null'
+          description:
+            default: null
+            type:
+              - string
+              - 'null'
+          title:
+            type: string
+        required:
+          - title
+        type: object
+      type:
+        - array
+        - 'null'
+    title:
+      description: Task title (`create`, `update`)
+      type:
+        - string
+        - 'null'
+  required:
+    - action
+  type: object
+discovery:
+  summary: Manage Board tasks and discover teammates.
+  aliases:
+    - board tasks
+    - kanban tasks
+  keywords: task board backlog review assigned agents skills kanban blocked tickets roster teammates
+  examples:
+    - list Board tasks
+    - look up the team roster

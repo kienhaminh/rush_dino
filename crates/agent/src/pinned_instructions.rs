@@ -556,7 +556,7 @@ pub fn render(pins: &[PinnedInstruction]) -> Option<String> {
         })
         .collect();
     Some(format!(
-        "The user gave these instructions. Follow them until the user changes them.\n\n{}",
+        include_str!("../../catalog/prompts/chat/pins.md"),
         lines.join("\n")
     ))
 }

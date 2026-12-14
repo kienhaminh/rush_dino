@@ -37,16 +37,10 @@ impl TypedTool for SkillSearchTool {
     type Args = SkillSearchArgs;
     type Output = String;
 
-    fn name(&self) -> &str {
-        "skill_search"
-    }
+    const SPEC: &'static crate::tool_catalog::ToolSpec = &crate::tool_catalog::SKILL_SEARCH;
 
     fn metadata(&self) -> ToolMetadata {
-        ToolMetadata::builtin("skill_search", ToolCategory::Skills).with_concurrency_safe(true)
-    }
-
-    fn description(&self) -> &str {
-        "Find currently installed, enabled skills by name and description for the task. Returns only names and descriptions; use skill_load to read instructions. For assigned skill names, use team_tasks list_agents or get_agent."
+        ToolMetadata::builtin(Self::SPEC.name, ToolCategory::Skills).with_concurrency_safe(true)
     }
 
     async fn call(&self, _ctx: &ToolContext, args: Self::Args) -> Result<Self::Output> {

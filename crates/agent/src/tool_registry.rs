@@ -272,8 +272,8 @@ pub(crate) fn unavailable_in_space(mission: Option<&str>, name: &str) -> bool {
                 | "grep"
                 | "git_remote"
                 | "github"
-                | "capabilities"
                 | "build"
+                | "capabilities"
                 | "generate_image"
         )
 }
@@ -618,15 +618,9 @@ impl SessionToolContext {
         }
         if outside {
             if let Some(memory) = defs.iter_mut().find(|t| t.name == "memory") {
-                memory.description = "Find lessons from your past conversations that apply to this chat. Personal memory is unavailable here.".to_owned();
-                memory.parameters = serde_json::json!({
-                    "type":"object", "additionalProperties":false, "required":["action","query"],
-                    "properties":{
-                        "action":{"type":"string","enum":["search_experience"]},
-                        "query":{"type":"string","minLength":1},
-                        "limit":{"type":"integer","minimum":1,"maximum":50}
-                    }
-                });
+                let outside = &crate::tool_catalog::MEMORY_OUTSIDE;
+                memory.description = outside.description.into();
+                memory.parameters = outside.parameters.clone();
             }
         }
         defs

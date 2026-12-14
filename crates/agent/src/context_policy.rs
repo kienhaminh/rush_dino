@@ -98,7 +98,13 @@ pub async fn for_turn(
             topic,
             Policy {
                 rank,
-                text: format!("Binding {id}, {path} @ {revision}\n{content}"),
+                text: format!(
+                    include_str!("../../catalog/prompts/chat/policy-binding.md"),
+                    id = id,
+                    path = path,
+                    revision = revision,
+                    content = content
+                ),
                 revision,
                 conflict: false,
             },
@@ -112,7 +118,11 @@ pub async fn for_turn(
             )));
         }
         if rendered.is_empty() {
-            rendered.push_str("\n\nOperator-activated policies for this turn:\n");
+            rendered.push_str(concat!(
+                "\n\n",
+                include_str!("../../catalog/prompts/chat/policies.md"),
+                "\n"
+            ));
         }
         rendered.push_str(&rule.text);
         rendered.push('\n');

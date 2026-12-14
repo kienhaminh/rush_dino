@@ -1,0 +1,37 @@
+name: read
+description: >-
+  Read numbered lines on the server. Relative paths start in the workspace, then the runtime home. With
+  target=client, reads directly from the connected desktop computer (supports absolute and ~/ paths;
+  available to Main and teammates). Direct client reads include the whole-file revision for edits
+  and overwrites, even for a partial read. The file picker provides no revision.
+parameters:
+  additionalProperties: false
+  properties:
+    limit:
+      description: Maximum number of lines to return (default 2000)
+      format: uint64
+      minimum: 1
+      type:
+        - integer
+        - 'null'
+    offset:
+      description: Line number to start reading from (0-indexed, default 0)
+      format: uint64
+      minimum: 0
+      type:
+        - integer
+        - 'null'
+    path:
+      description: |-
+        Client paths must be absolute or start with ~/. On the server, relative reads check the current workspace (default work
+        folder) first and fall back to the RushDino home for paths such as `documents/notes.txt`.
+      type: string
+    target:
+      description: Server by default. On client read directly via the connected bridge. Only a direct desktop chat without a bridge can fall back to a file picker.
+      enum:
+        - server
+        - client
+      type: string
+  required:
+    - path
+  type: object

@@ -83,18 +83,10 @@ impl TypedTool for GrepSearchTool {
     type Args = GrepSearchArgs;
     type Output = Value;
 
-    fn name(&self) -> &str {
-        "grep"
-    }
+    const SPEC: &'static crate::tool_catalog::ToolSpec = &crate::tool_catalog::GREP;
 
     fn metadata(&self) -> ToolMetadata {
-        ToolMetadata::builtin("grep", ToolCategory::Registered).with_concurrency_safe(true)
-    }
-
-    fn description(&self) -> &str {
-        "Search file contents using regex patterns. Returns matches with file paths and line numbers. \
-         Supports three output modes: `files` (file paths only), `content` (matching lines with context), \
-         `count` (match counts per file). Skips binary files and common build directories."
+        ToolMetadata::builtin(Self::SPEC.name, ToolCategory::Registered).with_concurrency_safe(true)
     }
 
     async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Self::Output> {

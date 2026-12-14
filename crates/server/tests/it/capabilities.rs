@@ -176,7 +176,7 @@ async fn system_capabilities_reports_layers_clis_and_redacts_secrets() {
     assert!(caps_json["guidance"]
         .as_str()
         .unwrap()
-        .contains("target=client"));
+        .contains("Check Codex CLI"));
     let denied_res = reqwest::Client::new()
         .get(format!("{}/api/system/capabilities", server.base))
         .header(

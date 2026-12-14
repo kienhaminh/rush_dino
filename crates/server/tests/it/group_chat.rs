@@ -237,9 +237,9 @@ async fn open_messages_invite_members_and_mentions_target_one_without_dm_leak() 
                 .filter(|m| matches!(m["role"].as_str(), Some("system" | "developer")))
                 .filter_map(|m| m["content"].as_str())
                 .map(|text| {
-                    assert!(!text.contains("look up teammates early"));
+                    assert!(!text.contains("look them up early"));
                     assert!(!text.contains("Use team_room"));
-                    assert!(!text.contains("When seeking review"));
+                    assert!(!text.contains("When asking the operator to approve"));
                     assert!(!text.contains("search installed skills"));
                     text.matches(rushdino_agent::reply_surface::WIDE_CHAT_HINT)
                         .count()

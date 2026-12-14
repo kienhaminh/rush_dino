@@ -37,28 +37,20 @@ impl TypedTool for ChannelReactTool {
     type Args = ChannelReactArgs;
     type Output = Value;
 
-    fn name(&self) -> &str {
-        "channel_react"
-    }
+    const SPEC: &'static rushdino_agent::tool_catalog::ToolSpec =
+        &rushdino_agent::tool_catalog::CHANNEL_REACT;
 
     fn action_scope(&self, _args: &Value) -> rushdino_agent::ActionScope {
         rushdino_agent::ActionScope::Conversation
     }
 
     fn metadata(&self) -> ToolMetadata {
-        ToolMetadata::server_core("channel_react", ToolCategory::Messaging)
+        ToolMetadata::server_core(Self::SPEC.name, ToolCategory::Messaging)
             .with_max_calls_per_turn(1)
     }
 
     fn offered(&self, ctx: &ToolContext) -> bool {
         ctx.channel_group && ctx.channel_receipt_id.is_some() && ctx.turn != Turn::Background
-    }
-
-    fn description(&self) -> &str {
-        "Put one emoji reaction from your own account on the person's message that started this \
-         turn, when it fits the tone: for example, to acknowledge a useful update or celebrate good \
-         news. A reaction can be your whole response. The group decides which reactions it accepts; \
-         if one fails, skip it without announcing it."
     }
 
     async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Value> {

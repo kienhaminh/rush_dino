@@ -1,0 +1,1 @@
+The previous run stopped because it reached the per-run tool-call iteration limit.

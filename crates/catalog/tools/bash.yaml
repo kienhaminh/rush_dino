@@ -1,0 +1,156 @@
+name: bash
+description: >-
+  Work directly on server files. Inspect before editing and verify changes. Never run coding CLIs
+  on the server, even through scripts. Use git_remote for network Git and github for gh. For long
+  jobs use async_after_ms or process: {action: 'start'}, then list, status, logs, wait or stop.
+  Only an explicit Codex instruction in the current direct desktop message permits one matching
+  target=client action. For a run use codex exec <task> without preflight or confirmation. The
+  desktop uses the original task. For an explicit installation check only, use
+  command=capabilities. Codex starts in an empty folder. Space file chats disable CLI
+  requests. Never retry on another host.
+parameters:
+  additionalProperties: false
+  properties:
+    async_after_ms:
+      description: Start once under supervision and wait this many milliseconds before returning its
+        handle.
+      format: uint64
+      maximum: 3600000
+      minimum: 1
+      type:
+        - integer
+        - 'null'
+    command:
+      default: ''
+      description: Command to execute. Omit when inspecting or stopping a process.
+      type: string
+    cwd:
+      description: Optional working directory for the command, relative to the workspace
+      type:
+        - string
+        - 'null'
+    process:
+      anyOf:
+        - additionalProperties: false
+          properties:
+            action:
+              enum:
+                - start
+                - list
+                - status
+                - logs
+                - wait
+                - stop
+              type: string
+            follow_for_secs:
+              description: Wait up to N seconds for new logs (`logs`)
+              format: uint64
+              minimum: 0
+              type:
+                - integer
+                - 'null'
+            for_output:
+              description: Regex line to wait for (`wait`)
+              type:
+                - string
+                - 'null'
+            grep:
+              description: Regex filter (`logs`)
+              type:
+                - string
+                - 'null'
+            id:
+              description: Process id or name (`status`, `logs`, `wait`, `stop`)
+              type:
+                - string
+                - 'null'
+            max_lifetime_secs:
+              description: Max lifetime in seconds (`start`)
+              format: uint64
+              minimum: 0
+              type:
+                - integer
+                - 'null'
+            name:
+              description: Optional unique process name for start
+              type:
+                - string
+                - 'null'
+            since:
+              description: Line sequence cursor (`logs`, `wait`)
+              format: uint64
+              minimum: 0
+              type:
+                - integer
+                - 'null'
+            stream:
+              anyOf:
+                - enum:
+                    - stdout
+                    - stderr
+                  type: string
+                - type: 'null'
+              description: Output stream filter (`logs`)
+            tail:
+              description: Last N output lines (`logs`)
+              format: uint64
+              minimum: 0
+              type:
+                - integer
+                - 'null'
+            timeout_secs:
+              description: Wait timeout in seconds (`wait`)
+              format: uint64
+              minimum: 0
+              type:
+                - integer
+                - 'null'
+          required:
+            - action
+          type: object
+        - type: 'null'
+      description: Supervised server process operation. For start, the top-level command and cwd are
+        used.
+    target:
+      description: Defaults to server. Omit cwd, process, async_after_ms and widen for client requests.
+      enum:
+        - server
+        - client
+      type: string
+    timeout_seconds:
+      default: null
+      description: >-
+        Optional deadline for long builds or tests, up to one hour. Omit to use the default tool timeout.
+      format: uint64
+      maximum: 3600
+      minimum: 1
+      type:
+        - integer
+        - 'null'
+    widen:
+      anyOf:
+        - additionalProperties: false
+          properties:
+            hosts:
+              default: []
+              description: Hosts the command must reach (`api.example.com`, or `*.example.com` for subdomains).
+              items:
+                type: string
+              type: array
+            paths:
+              default: []
+              description: Absolute folders (or files) outside the sandbox the command must write.
+              items:
+                type: string
+              type: array
+            reason:
+              description: Why the operator's task needs them.
+              type: string
+          required:
+            - reason
+          type: object
+        - type: 'null'
+      description: >-
+        After a blocked server command, request only the access the task needs. Grants persist for this
+        bot.
+  type: object

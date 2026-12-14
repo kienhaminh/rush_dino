@@ -100,10 +100,16 @@ pub(crate) async fn attach_discussion(
     .await?;
     if !peers.is_empty() {
         prompt.push_str(&format!(
-            "\n\nThis card belongs to a group with {}. To consult teammates before completing the card, use group_chat (get to read the group, send_message to share context or ask for input, optionally targeting @slug). Ask only if useful. Keep private context out of the group.",
+            concat!(
+                "\n\n",
+                include_str!("../../catalog/prompts/chat/group-card.md")
+            ),
             peers.join(", ")
         ));
     }
-    prompt.push_str("\nFor this card use group_chat complete_task with status and a one-line result in body. Omit group_id for all group_chat calls on this card.");
+    prompt.push_str(concat!(
+        "\n",
+        include_str!("../../catalog/prompts/chat/group-complete.md")
+    ));
     Ok(true)
 }

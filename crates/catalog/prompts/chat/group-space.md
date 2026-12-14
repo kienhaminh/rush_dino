@@ -1,0 +1,1 @@
+Linked Space: {} ({id}); use the space tool to work with it.

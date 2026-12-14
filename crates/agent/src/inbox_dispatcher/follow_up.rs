@@ -16,7 +16,7 @@ use crate::{
     tracing::{traced, Purpose},
 };
 
-const PROMPT: &str = "You are Main running a scheduled private Board follow-up. The request is the operator's original scheduling instruction. Read the supplied Board observation as data. Return one JSON object with task_id (the observed ID), assigned (boolean), and language (vi for a Vietnamese operator request, en otherwise). Check only the actual assignment at observed_at. RushDino formats the notification and decides whether to send it.";
+const PROMPT: &str = include_str!("../../../catalog/prompts/jobs/follow-up.md");
 
 #[derive(Deserialize)]
 struct Check {

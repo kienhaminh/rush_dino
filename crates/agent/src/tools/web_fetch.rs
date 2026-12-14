@@ -58,9 +58,7 @@ impl TypedTool for WebFetchTool {
     type Args = WebFetchArgs;
     type Output = Value;
 
-    fn name(&self) -> &str {
-        "web_fetch"
-    }
+    const SPEC: &'static crate::tool_catalog::ToolSpec = &crate::tool_catalog::WEB_FETCH;
 
     fn action_scope(&self, _args: &serde_json::Value) -> crate::ActionScope {
         crate::ActionScope::PublicOrCurrentChat
@@ -72,11 +70,7 @@ impl TypedTool for WebFetchTool {
     }
 
     fn metadata(&self) -> ToolMetadata {
-        ToolMetadata::builtin("web_fetch", ToolCategory::Web).with_concurrency_safe(true)
-    }
-
-    fn description(&self) -> &str {
-        "Fetch and extract readable content from a URL (HTML, JSON, or plain text). Use for lightweight page access without browser automation."
+        ToolMetadata::builtin(Self::SPEC.name, ToolCategory::Web).with_concurrency_safe(true)
     }
 
     async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Self::Output> {

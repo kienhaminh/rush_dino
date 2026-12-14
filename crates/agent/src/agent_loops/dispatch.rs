@@ -15,6 +15,26 @@ use super::{
     AgentLoop, AgentLoopStore,
 };
 
+// The quiet setting may change between enqueue and admission. Use the same snapshot
+// as completion, replacing the suffix attached by older dispatchers on pending runs.
+pub(crate) fn routine_input(content: &str, has_destination: bool, quiet: bool) -> String {
+    const LEGACY_QUIET: &str = "\n\nQuiet mode is enabled: if there is nothing actionable or new to report, reply with `[NO_UPDATE]`.";
+    let task = content.strip_suffix(LEGACY_QUIET).unwrap_or(content);
+    let delivery = if has_destination {
+        include_str!("../../../catalog/prompts/chat/routine-origin.md")
+    } else {
+        include_str!("../../../catalog/prompts/chat/routine-private.md")
+    };
+    let mut input = format!("{task}\n\n{delivery}");
+    if quiet {
+        input.push_str(concat!(
+            "\n",
+            include_str!("../../../catalog/prompts/chat/routine-quiet.md")
+        ));
+    }
+    input
+}
+
 impl AgentLoopStore {
     /// Dispatches all due enabled loops into `AgentMessageStore`, respecting `auto_pause`
     /// and spend budgets.
@@ -317,14 +337,9 @@ impl AgentLoopStore {
                 },
                 _ => (None, None, None),
             };
-        let quiet_hint = if loop_item.quiet_if_empty {
-            "\n\nQuiet mode is enabled: if there is nothing actionable or new to report, reply with `[NO_UPDATE]`."
-        } else {
-            ""
-        };
         let content = format!(
-            "[Recurring loop: {}]\n\n{}{}",
-            loop_item.name, loop_item.prompt, quiet_hint
+            "[Recurring loop: {}]\n\n{}",
+            loop_item.name, loop_item.prompt
         );
         SendMessageOptions {
             from: "loop".to_owned(),

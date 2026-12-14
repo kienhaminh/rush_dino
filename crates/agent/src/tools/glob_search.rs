@@ -62,18 +62,10 @@ impl TypedTool for GlobSearchTool {
     type Args = GlobSearchArgs;
     type Output = Value;
 
-    fn name(&self) -> &str {
-        "glob"
-    }
+    const SPEC: &'static crate::tool_catalog::ToolSpec = &crate::tool_catalog::GLOB;
 
     fn metadata(&self) -> ToolMetadata {
-        ToolMetadata::builtin("glob", ToolCategory::Registered).with_concurrency_safe(true)
-    }
-
-    fn description(&self) -> &str {
-        "Find files by glob pattern. Returns matching file paths sorted by modification time \
-         (newest first). Supports: `**/*.rs` (recursive), `*.ts` (single dir), \
-         `{a,b}` (alternation), `[abc]` (character class)."
+        ToolMetadata::builtin(Self::SPEC.name, ToolCategory::Registered).with_concurrency_safe(true)
     }
 
     async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Self::Output> {

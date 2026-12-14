@@ -297,7 +297,10 @@ fn render(repo: &Path, new_repo: bool, status: Option<&str>, files: &[PathBuf]) 
                 note.push_str("\ngit status --short --branch:\n");
                 note.push_str(status);
             }
-            _ => note.push_str("\n(git status unavailable; run it yourself before changing files)"),
+            _ => note.push_str(concat!(
+                "\n",
+                include_str!("../../catalog/prompts/chat/repo-status-unavailable.md")
+            )),
         }
     }
     let mut budget = MAX_NOTE_CHARS;
@@ -312,16 +315,19 @@ fn render(repo: &Path, new_repo: bool, status: Option<&str>, files: &[PathBuf]) 
         }
         if budget == 0 {
             note.push_str(&format!(
-                "\n(more instructions in {}; read it before changing files there)",
+                concat!(
+                    "\n",
+                    include_str!("../../catalog/prompts/chat/repo-more.md")
+                ),
                 file.display()
             ));
             continue;
         }
         if !wrote_heading {
-            note.push_str(
-                "\nThis repository's instructions for coding agents (the repository's own files; \
-                 follow them for work in it unless the user or your rules say otherwise):",
-            );
+            note.push_str(concat!(
+                "\n",
+                include_str!("../../catalog/prompts/chat/repo-instructions.md")
+            ));
             wrote_heading = true;
         }
         let name = file
@@ -336,7 +342,10 @@ fn render(repo: &Path, new_repo: bool, status: Option<&str>, files: &[PathBuf]) 
         note.push_str(&format!("\n--- {name} ---\n{kept}"));
         if total > limit {
             note.push_str(&format!(
-                "\n[… {} more characters; read {} for the rest]",
+                concat!(
+                    "\n",
+                    include_str!("../../catalog/prompts/chat/repo-truncated.md")
+                ),
                 total - limit,
                 file.display()
             ));

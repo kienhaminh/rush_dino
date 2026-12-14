@@ -77,7 +77,7 @@ fi
     def checkout(self, name):
         root = self.root / name
         (root / "scripts").mkdir(parents=True)
-        for crate in ("common", "server", "desktop"):
+        for crate in ("agent", "common", "providers", "server", "desktop"):
             manifest = root / "crates" / crate / "Cargo.toml"
             manifest.parent.mkdir(parents=True)
             manifest.write_text(f'[package]\nname = "rushdino-{crate}"\n')
@@ -115,6 +115,15 @@ fi
         self.assertNotIn("build ", log)
         self.assertIn("clippy --locked --lib", log)
         self.assertIn("-p rushdino-server --lib migration -- --test-threads=3", log)
+
+    def test_catalog_changes_check_consumers_once(self):
+        result = self.run_check(CHANGED="crates/catalog/tools/read.yaml\ncrates/agent/src/lib.rs")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        log = self.log.read_text()
+        self.assertEqual(log.count("-p rushdino-agent"), 1)
+        self.assertEqual(log.count("-p rushdino-providers"), 1)
+        self.assertEqual(log.count("-p rushdino-common"), 1)
+        self.assertEqual(log.count("-p rushdino-server"), 1)
 
     def test_default_runs_repo_rules_once(self):
         result = self.run_check(CHANGED="crates/common/src/lib.rs")

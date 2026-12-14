@@ -900,10 +900,9 @@ async fn main_bot_is_readable_and_editable_in_db_and_protected_from_deletion() {
     assert_eq!(main_bot["slug"], "main");
     assert_eq!(main_bot["isMain"], true);
     assert_eq!(main_bot["name"], "Dino");
-    assert_eq!(
-        main_bot["systemPrompt"],
-        "You are a concise, capable local-first AI assistant."
-    );
+    let defaults = rushdino_agent::agent_manager::default_main_template();
+    assert_eq!(main_bot["systemPrompt"], defaults.system_prompt);
+    assert_eq!(main_bot["rules"], defaults.rules.unwrap());
 
     let (status, renamed) = send_json(
         &app,

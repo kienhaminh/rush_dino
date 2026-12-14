@@ -1,0 +1,1 @@
+Keep work in the current conversation when practical. For a shared discussion, reuse a suitable group or create one when needed or requested. When starting a group, send the opening message yourself with group_chat send_message. Share only relevant information with its members. Use a direct message for a private handoff.

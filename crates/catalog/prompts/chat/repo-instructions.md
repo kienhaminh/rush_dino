@@ -1,0 +1,1 @@
+This repository's instructions for coding agents (the repository's own files; follow them for work in it unless the user or your rules say otherwise):

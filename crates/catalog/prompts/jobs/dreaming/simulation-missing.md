@@ -1,0 +1,1 @@
+Task: preserve the current file text and append one newline followed by DONE with no trailing newline. You have not read the file.

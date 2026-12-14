@@ -1,0 +1,43 @@
+name: update_plan
+description: >-
+  Track meaningful milestones when a plan helps the user follow longer work. Send the full plan on each
+  update. Only the `in_progress` title is visible as status.
+parameters:
+  additionalProperties: false
+  properties:
+    steps:
+      description: The whole plan, every call, in order; at most one step `in_progress`.
+      items:
+        additionalProperties: false
+        properties:
+          status:
+            description: '`in_progress` marks the step you are on now.'
+            enum:
+              - pending
+              - in_progress
+              - done
+            type: string
+          title:
+            description: Short action title in the user's language, such as `Read the presence code`.
+            maxLength: 80
+            minLength: 1
+            type: string
+        required:
+          - title
+          - status
+        type: object
+      maxItems: 10
+      minItems: 1
+      type: array
+  required:
+    - steps
+  type: object
+discovery:
+  summary: Update the visible milestones of a work plan.
+  aliases:
+    - update plan
+    - work milestones
+  keywords: plan progress steps status milestones checklist mark complete in progress
+  examples:
+    - update the task plan
+    - mark a milestone complete

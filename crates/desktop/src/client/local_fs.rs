@@ -205,7 +205,11 @@ async fn handle_message(text: &str) -> Option<String> {
     let Ok(req) = serde_json::from_str::<RpcRequest>(text) else {
         let msg = serde_json::from_str::<Value>(text).ok()?;
         let id = msg.get("id")?.as_str()?;
-        return Some(json!({"id": id, "ok": false, "error": "Invalid or outdated client file request. Update both server and desktop and read the file again."}).to_string());
+        return Some(json!({
+            "id": id,
+            "ok": false,
+            "error": "Invalid or outdated client file request. Update both server and desktop and read the file again."
+        }).to_string());
     };
     let id = req.id;
     let op = req.op;
@@ -944,6 +948,24 @@ mod tests {
             std::os::unix::fs::symlink(project.join(".env"), &link).unwrap();
             assert!(is_sensitive_path(&link, Some(&home), Some(&rd_home)));
         }
+    }
+
+    #[tokio::test]
+    async fn legacy_mutations_fail_without_changing_the_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("test");
+        fs::write(&path, "original").unwrap();
+        for op in ["write", "edit", "checked_edit"] {
+            let request = json!({
+                "id":"x", "op":op, "path":path, "content":"changed",
+                "edits":[{"old_text":"original", "new_text":"changed"}]
+            });
+            let reply = handle_message(&request.to_string()).await.unwrap();
+            let reply: Value = serde_json::from_str(&reply).unwrap();
+            assert_eq!(reply["id"], "x");
+            assert_eq!(reply["ok"], false);
+        }
+        assert_eq!(fs::read_to_string(path).unwrap(), "original");
     }
 
     #[test]

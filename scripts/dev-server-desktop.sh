@@ -173,6 +173,7 @@ s.close()
           --why \
           -w crates/agent \
           -w crates/auth \
+          -w crates/catalog \
           -w crates/cli \
           -w crates/common \
           -w crates/providers \
@@ -230,7 +231,7 @@ echo "[dev-server-desktop] Dev state: $RUSHDINO_DESKTOP_DEV_STATE"
 if [[ "$DESKTOP_ONLY" == "1" ]]; then
   echo "[dev-server-desktop] Server:    static"
 else
-  echo "[dev-server-desktop] Server watch: crates/{agent,auth,cli,common,providers,security,server}, Cargo.toml"
+  echo "[dev-server-desktop] Server watch: crates/{agent,auth,catalog,cli,common,providers,security,server}, Cargo.toml"
 fi
 
 cd "$ROOT/crates/desktop"

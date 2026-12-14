@@ -9,6 +9,8 @@ description: "What goes into a prompt, when it changes, and how skills are loade
 
 ### Live deterministic system prompt
 
+The [catalog](../../crates/catalog/README.md) contains the Markdown prompt fragments and YAML tool declarations embedded at build time. Rust assembles each turn from these files and the current bot, operator and workspace data.
+
 - Workspace turns initially offer `bash` and `read` for computer work. Additional file search, editing and process tools load on demand. Outside chats receive a filtered list based on the current sender and receipt. When an authenticated group request can use the shell, its Git guidance travels with that tool. Fixed review scopes retain their explicit tool lists.
 - **Role instructions** come from configured `rules` and applicable operator pins. The initial prompt stays independent of the job. A direct chat can add a private instruction to the bot. The team roster shows configured duties and a short label, with no personal pins. The `manage_bots` schema loads on demand in direct desktop conversations. Peers see only the actions and profile fields they can use. Telegram omits both `manage_bots` and `channel_roles` from discovery. Updating a role leaves the generated name and personality intact unless the operator also requests a profile change.
 
@@ -22,6 +24,14 @@ The initial prompt preview contains the generated name, editable personality and
 - **Cache stability** keeps changing input out of the system prefix. Handoff details travel with the incoming message, and compaction leaves the stored transcript intact.
 
 Repository instructions arrive separately through [repository context](tools-and-commands.md#repository-context). RushDino does not seed legacy Markdown persona files. On a fresh install, the server seeds one static English welcome bubble in `desktop` without calling a model; when the operator replies, Main receives ephemeral bootstrap guidance until preferences are saved, Main is edited, the chat is reset, or the opening two turns finish.
+
+### Prompt ownership and delivery
+
+- Shared rules cover scope, evidence, privacy and language. Main coordinates the result. Peer review alone does not pause implementation for operator approval. An explicit request to review a proposed direction does.
+- A fresh database seeds Main's personality and rules from the Markdown catalog. Existing bot profiles retain their stored values. Onboarding saves standing instructions and facts or preferences the operator explicitly asks the bot to remember.
+- The originating channel determines the trust boundary. An outside message relayed to a teammate retains outside restrictions. Its answer goes back to the teammate. Only direct channel receipts use the public delivery instructions.
+- A scheduled run gets destination guidance at admission. Main falls back to the desktop. A peer routine without an originating chat records its result privately. Only a quiet run gets the `[NO_UPDATE]` instruction. This is separate from suppressing a Telegram post with `[NO_REPLY]`.
+- Debug logs identify the prompt revision, audience, additional guidance and tool names. Prompt bodies, operator pins and skill contents are excluded from these events.
 
 ### Cross-turn prompt caching
 

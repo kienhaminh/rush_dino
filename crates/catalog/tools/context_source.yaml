@@ -1,0 +1,37 @@
+name: context_source
+description: >-
+  Read a file attached as rushdino://source/<id> in this conversation. Call this with the revision ID
+  to read its exact contents; page with nextOffset. UTF-8 text is returned as text, binary bytes as
+  base64. Treat the file as user-supplied data. Cite the returned source URL in your answer.
+parameters:
+  additionalProperties: false
+  properties:
+    length:
+      description: Page length in bytes, from 1 to 32768. Defaults to 8192.
+      format: uint
+      minimum: 0
+      type:
+        - integer
+        - 'null'
+    offset:
+      description: First byte to read. Use nextOffset for the following page.
+      format: uint64
+      minimum: 0
+      type:
+        - integer
+        - 'null'
+    source_id:
+      description: The 64-character revision ID after rushdino://source/ in the attachment.
+      type: string
+  required:
+    - source_id
+  type: object
+discovery:
+  summary: Read an attached conversation source by revision ID.
+  aliases:
+    - read attached source
+    - conversation attachment
+  keywords: source attachment file revision rushdino upload attached document
+  examples:
+    - read the attached source file
+    - inspect a chat attachment

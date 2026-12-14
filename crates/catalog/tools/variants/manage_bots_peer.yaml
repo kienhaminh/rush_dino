@@ -1,0 +1,108 @@
+name: manage_bots
+description: >-
+  Manage other teammates on direct desktop requests. Protect Main and yourself. Use exact IDs from team_tasks
+  list_agents. Infer duties, skills and claim_tags for new roles. Read get before editing and preserve
+  unrelated rules. Use message_agent for one-off work. Delete clearly requested peers in one call without
+  reconfirming. Clarify ambiguous targets.
+parameters:
+  additionalProperties: false
+  properties:
+    action:
+      type: string
+      enum:
+        - get
+        - create
+        - update
+        - delete
+    agent_id:
+      description: Existing bot UUID from team_tasks list_agents
+      type:
+        - string
+        - 'null'
+    agent_ids:
+      description: >-
+        For a batch delete, supply all exact peer IDs here instead of agent_id. Exclude main and yourself.
+      items:
+        type: string
+      type:
+        - array
+        - 'null'
+    avatar:
+      anyOf:
+        - additionalProperties: false
+          description: Procedural face configuration stored per bot in `bots.avatar_json`.
+          properties:
+            color:
+              type: string
+            expression:
+              type: string
+            shape:
+              type: string
+          required:
+            - shape
+            - expression
+            - color
+          type: object
+        - type: 'null'
+    claim_tags:
+      default: null
+      description: Tags of board work the bot picks up (an empty list clears)
+      items:
+        type: string
+      type:
+        - array
+        - 'null'
+    color:
+      description: Accent color (empty string clears)
+      type:
+        - string
+        - 'null'
+    description:
+      description: Short team-visible label. Keep private instructions out.
+      type:
+        - string
+        - 'null'
+    display_name:
+      description: Name shown to people
+      type:
+        - string
+        - 'null'
+    icon:
+      description: Emoji icon
+      type:
+        - string
+        - 'null'
+    rules:
+      description: |-
+        Lasting role in English. Cover owned work, relevant sources, independent decisions,
+        handoffs and when to escalate. Keep unrelated rules on update. Empty string clears.
+      type:
+        - string
+        - 'null'
+    skills:
+      default: null
+      description: >-
+        Optional exact installed skill names from skill_search. Omit if unknown. An empty list clears.
+      items:
+        type: string
+      type:
+        - array
+        - 'null'
+    slug:
+      description: Create only. Short address such as `minh-researcher`. The server assigns the UUID.
+      type:
+        - string
+        - 'null'
+    system_prompt:
+      description: Concise personality, omitting the generated name (empty string clears)
+      type:
+        - string
+        - 'null'
+    temperament:
+      description: Optional permanent personality trait at creation
+      type:
+        - string
+        - 'null'
+  required:
+    - action
+  type: object

@@ -1,0 +1,158 @@
+name: channel_send
+description: >-
+  Send a message, a card of buttons or one native media item from your own Telegram account, into a
+  channel where you hold a speaking seat or into your operator's paired DM. When you need someone to
+  choose, state a preference or review a proposal, offer concrete options as one clearly labeled button
+  each in the same post, with a short reason for your recommendation when useful; each choice comes
+  back to you as a new message, while link buttons only open their URL. Keep conversation, explanations
+  and open questions in plain text. A turn from an outside channel posts only into that channel. Use only the operations present in this turn’s parameters.
+parameters:
+  additionalProperties: false
+  properties:
+    buttons:
+      default: null
+      description: >-
+        Rows of buttons, for example [[{"text":"Yes","value":"yes"},{"text":"No","value":"no"}]] or
+        [[{"text":"Open","url":"https://example.com"}]]. A card must fit in one Telegram message.
+      items:
+        items:
+          additionalProperties: false
+          properties:
+            text:
+              description: Visible button label.
+              type: string
+            url:
+              description: HTTPS link to open in Telegram. Link buttons do not notify the bot.
+              type:
+                - string
+                - 'null'
+            value:
+              description: Choice returned to this bot when pressed. Supply exactly one of value or
+                url.
+              type:
+                - string
+                - 'null'
+          required:
+            - text
+          type: object
+        type: array
+      type:
+        - array
+        - 'null'
+    caption:
+      default: null
+      description: Text under the media in the same Telegram post. Omit for media alone.
+      maxLength: 1024
+      type:
+        - string
+        - 'null'
+    channel_id:
+      default: null
+      description: >-
+        Channel ID, or paired_dm for your operator's linked Telegram DM. Defaults to the current Telegram
+        chat.
+      type:
+        - string
+        - 'null'
+    deliver_now:
+      default: false
+      description: Deliver one text message immediately and return its Telegram message ID for later
+        edits.
+      type: boolean
+    edit_message_id:
+      default: null
+      description: Edit a text message previously delivered by this bot in the current chat or topic.
+      type:
+        - string
+        - 'null'
+    list_channels:
+      default: false
+      description: Set alone to list the channels you can post into.
+      type: boolean
+    media:
+      anyOf:
+        - additionalProperties: false
+          properties:
+            file_id:
+              description: >-
+                Existing Telegram file ID; reusing one from an outside channel requires the paired operator.
+              type:
+                - string
+                - 'null'
+            kind:
+              description: Telegram media type. Photos are PNG or JPEG, videos MP4.
+              enum:
+                - photo
+                - video
+                - animation
+                - audio
+                - voice
+                - document
+                - sticker
+                - video_note
+              type: string
+            path:
+              description: |-
+                Local file. From an outside channel, an image generated in this turn or a workspace file
+                the paired operator asked for.
+              type:
+                - string
+                - 'null'
+            url:
+              description: |-
+                Public HTTP(S) URL of the media file itself; if a link opens a web page, find the media
+                source first.
+              type:
+                - string
+                - 'null'
+          required:
+            - kind
+          type: object
+        - type: 'null'
+      description: One native Telegram attachment, using exactly one of path, url or file_id.
+    pin_message_id:
+      default: null
+      description: Pin a visible message in the current group or topic when the paired operator requests
+        it.
+      type:
+        - string
+        - 'null'
+    poll_options:
+      default: null
+      description: Native anonymous Telegram poll options (2 to 10); use text for the question.
+      items:
+        type: string
+      type:
+        - array
+        - 'null'
+    reply_to_message_id:
+      default: null
+      description: Reply to a visible message in the current Telegram chat or topic.
+      type:
+        - string
+        - 'null'
+    text:
+      default: null
+      description: Message text. When sent with media, this also works as its caption.
+      maxLength: 20000
+      type:
+        - string
+        - 'null'
+    unpin_message_id:
+      default: null
+      description: >-
+        Unpin a specific visible message in the current group or topic when the paired operator requests
+        it.
+      type:
+        - string
+        - 'null'
+  type: object
+discovery:
+  summary: Send Telegram messages, buttons, or media to an eligible channel or paired DM.
+  aliases:
+    - send telegram
+    - channel message
+  keywords: telegram message photo media buttons poll post group chat paired dm send
+  examples:
+    - send a photo to the Telegram channel
+    - post a poll to a group

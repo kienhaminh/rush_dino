@@ -160,22 +160,10 @@ impl TypedTool for FileEditTool {
     type Args = FileEditArgs;
     type Output = String;
 
-    fn name(&self) -> &str {
-        "edit"
-    }
+    const SPEC: &'static crate::tool_catalog::ToolSpec = &crate::tool_catalog::EDIT;
 
     fn metadata(&self) -> ToolMetadata {
-        ToolMetadata::builtin("edit", ToolCategory::Files)
-    }
-
-    fn description(&self) -> &str {
-        "With target=client use an absolute or ~/ desktop path. Client changes return no diff. \
-         On the server, replace exact text in a text file you have read. `edits` apply in order, all or \
-         nothing; each old_text must match the file exactly once (add surrounding lines to make \
-         it unique) unless replace_all. Line endings are kept. Returns a unified diff. If the \
-         file changed since your last read, read it again. Paths are relative to the workspace \
-         or absolute under it. Example: {\"path\": \"src/lib.rs\", \"edits\": [{\"old_text\": \
-         \"let retries = 3;\", \"new_text\": \"let retries = 5;\"}]}"
+        ToolMetadata::builtin(Self::SPEC.name, ToolCategory::Files)
     }
 
     async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Self::Output> {

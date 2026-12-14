@@ -174,12 +174,17 @@ pub(crate) fn selected_skills_prompt(
     if skills.is_empty() {
         return None;
     }
-    let mut prompt = String::from(
-        "## Skills selected for this run\nThese instructions apply only to this run. Selecting a skill does not grant any additional tools or permissions.\n",
-    );
+    let mut prompt = String::from(concat!(
+        include_str!("../../../../catalog/prompts/chat/selected-skills.md"),
+        "\n"
+    ));
     for skill in skills {
         prompt.push_str(&format!(
-            "\n### {}\n{}\nSource: {}\nSHA-256: {}\n\n{}\n",
+            concat!(
+                "\n",
+                include_str!("../../../../catalog/prompts/chat/selected-skill.md"),
+                "\n"
+            ),
             skill.name, skill.description, skill.path, skill.hash, skill.instructions
         ));
     }

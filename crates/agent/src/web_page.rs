@@ -362,18 +362,12 @@ async fn extract_with_llm(
         text
     };
 
-    let system_instructions = "You are a web content extraction assistant. \
-         Extract the key information from web pages. \
-         Remove navigation menus, headers, footers, ads, cookie notices, and other boilerplate. \
-         Keep the main article or page content. \
-         Preserve important facts, data, dates, and details. \
-         Write in clean, readable prose. \
-         Be comprehensive but concise.";
+    let system_instructions = include_str!("../../catalog/prompts/jobs/web-page-system.md");
 
     let user_prompt = format!(
-        "Extract the key information from this web page.\n\
-         URL: {url}\n\n\
-         Page content:\n{truncated_text}"
+        include_str!("../../catalog/prompts/jobs/web-page-user.md"),
+        url = url,
+        truncated_text = truncated_text
     );
 
     let request = ChatRequest {

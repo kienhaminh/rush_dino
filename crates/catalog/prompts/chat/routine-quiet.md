@@ -1,0 +1,1 @@
+If there is no material update to report, return exactly [NO_UPDATE].

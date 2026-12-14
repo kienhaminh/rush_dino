@@ -117,7 +117,10 @@ pub async fn board_context(
     }
     let org = HierarchyStore::new(pool).org().await?;
     let manager = org.manager_of(agent).unwrap_or(org.main_id());
-    let mut out = format!("You report to {manager}.");
+    let mut out = format!(
+        include_str!("../../catalog/prompts/chat/manager.md"),
+        manager = manager
+    );
     for note in tasks.take_unseen_notes(agent, &current.id).await? {
         let _ = write!(out, "\n- {}: {}", note.author, note.body);
     }

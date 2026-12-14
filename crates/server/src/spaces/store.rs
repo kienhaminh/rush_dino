@@ -750,7 +750,7 @@ async fn ensure_local_mission(pool: &SqlitePool, mission: &str) -> Result<()> {
 fn file_prompt(space: &Space, file: &SpaceFile, message: &str) -> String {
     let path = file.path.replace(['|', ']', '\n', '\r'], " ");
     format!(
-        "[Space: My Space ({id}) | File: {path} | Kind: {kind} | Mission: {mission} | Board label: {label}]\nUse the space tool for this local artifact and confirm completion on the desktop.\n\n{message}",
+        include_str!("../../../catalog/prompts/chat/space-file.md"),
         path = path,
         message = message,
         id = space.id,

@@ -157,6 +157,15 @@ async fn fresh_database_migrates_and_reopens() {
 
     let main = crate::bot_identity::main_id(&pool).await.unwrap();
     assert!(uuid::Uuid::try_parse(&main).is_ok());
+    let profile = "SELECT system_prompt, rules FROM bots WHERE is_main = 1";
+    let (personality, rules): (String, String) =
+        sqlx::query_as(profile).fetch_one(&pool).await.unwrap();
+    assert_eq!(personality, crate::bot_identity::MAIN_PERSONALITY.trim());
+    assert_eq!(rules, crate::bot_identity::MAIN_RULES.trim());
+    sqlx::query("UPDATE bots SET system_prompt = 'Custom voice', rules = NULL WHERE is_main = 1")
+        .execute(&pool)
+        .await
+        .unwrap();
     assert!(sqlx::query("PRAGMA foreign_key_check")
         .fetch_optional(&pool)
         .await
@@ -166,6 +175,9 @@ async fn fresh_database_migrates_and_reopens() {
 
     let reopened = open_and_migrate(&db_path).await.expect("reopen current db");
     assert_eq!(crate::bot_identity::main_id(&reopened).await.unwrap(), main);
+    let saved: (String, Option<String>) =
+        sqlx::query_as(profile).fetch_one(&reopened).await.unwrap();
+    assert_eq!(saved, ("Custom voice".to_owned(), None));
     let integrity: String = sqlx::query_scalar("PRAGMA integrity_check")
         .fetch_one(&reopened)
         .await

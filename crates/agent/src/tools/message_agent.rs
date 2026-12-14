@@ -73,22 +73,14 @@ impl TypedTool for MessageAgentTool {
     type Args = MessageAgentArgs;
     type Output = String;
 
-    fn name(&self) -> &str {
-        "message_agent"
-    }
+    const SPEC: &'static crate::tool_catalog::ToolSpec = &crate::tool_catalog::MESSAGE_AGENT;
 
     fn action_scope(&self, _args: &serde_json::Value) -> crate::ActionScope {
         crate::ActionScope::Conversation
     }
 
     fn metadata(&self) -> ToolMetadata {
-        ToolMetadata::builtin("message_agent", ToolCategory::Agents).with_concurrency_safe(true)
-    }
-
-    fn description(&self) -> &str {
-        "Send a structured message to a teammate (or `main`) in their inbox. \
-         Teammates wake up automatically, execute in their own workspace, and reply back when finished. \
-         Give clear scope and expected proof, then combine the replies into one answer."
+        ToolMetadata::builtin(Self::SPEC.name, ToolCategory::Agents).with_concurrency_safe(true)
     }
 
     async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Self::Output> {

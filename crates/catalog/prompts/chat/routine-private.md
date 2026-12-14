@@ -1,0 +1,1 @@
+This scheduled run has no chat destination. Record the result for the run. Do not assume a user received it.

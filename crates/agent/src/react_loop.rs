@@ -229,6 +229,11 @@ async fn drive(
             observer.task = tool_assessment_task(&messages);
         }
         let active_tools = tools.definitions();
+        tracing::debug!(
+            iteration,
+            tools = ?active_tools.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(),
+            "model tool menu"
+        );
         if !compaction_stuck
             && needs_compaction_with_tools(
                 &messages,
@@ -316,9 +321,7 @@ async fn drive(
                 let mut reminder = Message::new(
                     Uuid::new_v4().to_string(),
                     Role::User,
-                    "[runtime context — ephemeral] The last response contained no usable tool call. \
-                     No action from it ran. Send one valid call with a JSON object matching the tool schema, \
-                     or answer directly. Do not repeat earlier successful actions.",
+                    include_str!("../../catalog/prompts/recovery/empty-call.md"),
                 );
                 reminder.is_ephemeral = Some(true);
                 continuation_messages.push(reminder);
@@ -385,11 +388,7 @@ async fn drive(
             let mut instruction = Message::new(
                 Uuid::new_v4().to_string(),
                 Role::User,
-                "[runtime context — ephemeral] The previous response reached its output limit. \
-                 Continue from the exact text boundary without repeating earlier text or messages \
-                 already sent through send_user. No tools from the interrupted response executed; \
-                 regenerate any needed calls in full. Earlier completed tools and their results \
-                 remain valid; do not repeat those calls.",
+                include_str!("../../catalog/prompts/recovery/continue.md"),
             );
             instruction.is_ephemeral = Some(true);
             continuation_messages.push(instruction);
@@ -407,11 +406,7 @@ async fn drive(
                 let mut reminder = Message::new(
                     Uuid::new_v4().to_string(),
                     Role::User,
-                    "[runtime context — ephemeral] No memory change was committed this turn. \
-                     Check the original operator request. Only if it explicitly asks for a lasting \
-                     change, use the memory tool with that direct source before confirming. \
-                     Never save a quote or attachment. Otherwise answer without claiming a change. \
-                     Keep the requested output format and do not repeat other actions.",
+                    include_str!("../../catalog/prompts/recovery/memory.md"),
                 );
                 reminder.is_ephemeral = Some(true);
                 messages.push(reminder);

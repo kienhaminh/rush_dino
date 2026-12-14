@@ -231,85 +231,38 @@ where
     Option::<T>::deserialize(deserializer).map(Some)
 }
 
-#[cfg(test)]
-mod tests {
-    use serde_json::Value;
-
-    use crate::tool_contract::schema_for_type;
-
-    use super::{
-        background_process::BackgroundProcessArgs, bash::ShellExecArgs,
-        channel_delivery::ChannelDeliveryArgs, file_edit::FileEditArgs, file_read::FileReadArgs,
-        file_write::FileWriteArgs, generate_image::GenerateImageArgs, glob_search::GlobSearchArgs,
-        grep_search::GrepSearchArgs, manage_bots::ManageBotsArgs, memory::MemoryArgs,
-        message_agent::MessageAgentArgs, request_user_input::RequestUserInputArgs,
-        routines::RoutinesArgs, send_message::SendUserArgs, skill_load::SkillLoadArgs,
-        skill_search::SkillSearchArgs, team_tasks::TeamTasksArgs, update_plan::UpdatePlanArgs,
-        web_fetch::WebFetchArgs, web_search::WebSearchArgs,
-    };
-
-    fn assert_clean_object_schema(name: &str, schema: &Value) {
-        assert_eq!(schema["type"], "object", "{name}: expected object schema");
-        let serialized = serde_json::to_string(schema).expect("serialize schema");
-        for forbidden in ["\"$schema\"", "\"$defs\"", "\"definitions\"", "\"$ref\""] {
-            assert!(
-                !serialized.contains(forbidden),
-                "{name}: unexpected {forbidden} in normalized schema: {serialized}"
-            );
-        }
-    }
-
-    #[test]
-    fn builtin_tool_schemas_are_normalized() {
-        let schemas = [
-            ("read", schema_for_type::<FileReadArgs>()),
-            ("write", schema_for_type::<FileWriteArgs>()),
-            ("edit", schema_for_type::<FileEditArgs>()),
-            ("glob", schema_for_type::<GlobSearchArgs>()),
-            ("grep", schema_for_type::<GrepSearchArgs>()),
-            ("bash", schema_for_type::<ShellExecArgs>()),
-            (
-                "background_process",
-                schema_for_type::<BackgroundProcessArgs>(),
-            ),
-            ("generate_image", schema_for_type::<GenerateImageArgs>()),
-            (
-                "git_remote",
-                schema_for_type::<super::git_remote::GitRemoteArgs>(),
-            ),
-            ("github", schema_for_type::<super::git_remote::GithubArgs>()),
-            ("web_fetch", schema_for_type::<WebFetchArgs>()),
-            ("web_search", schema_for_type::<WebSearchArgs>()),
-            ("skill_load", schema_for_type::<SkillLoadArgs>()),
-            ("skill_search", schema_for_type::<SkillSearchArgs>()),
-            ("send_user", schema_for_type::<SendUserArgs>()),
-            ("channel_delivery", schema_for_type::<ChannelDeliveryArgs>()),
-            (
-                "request_user_input",
-                schema_for_type::<RequestUserInputArgs>(),
-            ),
-            ("message_agent", schema_for_type::<MessageAgentArgs>()),
-            ("memory", schema_for_type::<MemoryArgs>()),
-            ("routines", schema_for_type::<RoutinesArgs>()),
-            (
-                "follow_up",
-                schema_for_type::<super::follow_up::FollowUpArgs>(),
-            ),
-            ("team_tasks", schema_for_type::<TeamTasksArgs>()),
-            ("manage_bots", schema_for_type::<ManageBotsArgs>()),
-            (
-                "group_chat",
-                schema_for_type::<super::group_chat::GroupChatArgs>(),
-            ),
-            ("update_plan", schema_for_type::<UpdatePlanArgs>()),
-        ];
-
-        for (name, schema) in &schemas {
-            assert_clean_object_schema(name, schema);
-        }
-
-        // Regression check: `request_user_input` must never expose `secret` in its schema.
-        let rui_json = schema_for_type::<RequestUserInputArgs>().to_string();
-        assert!(!rui_json.contains("\"secret\""), "{rui_json}");
-    }
+#[test]
+fn yaml_matches_tool_arguments() {
+    use crate::tool_catalog::check_schema;
+    check_schema::<background_process::BackgroundProcessTool>();
+    check_schema::<bash::ShellExecTool>();
+    check_schema::<channel_delivery::ChannelDeliveryTool>();
+    check_schema::<context_handoff::ContextHandoffTool>();
+    check_schema::<context_handoff::ContextHandoffReadTool>();
+    check_schema::<file_edit::FileEditTool>();
+    check_schema::<follow_up::FollowUpTool>();
+    check_schema::<generate_image::GenerateImageTool>();
+    check_schema::<git_remote::GitRemoteTool>();
+    check_schema::<git_remote::GithubTool>();
+    check_schema::<glob_search::GlobSearchTool>();
+    check_schema::<grep_search::GrepSearchTool>();
+    check_schema::<group_chat::GroupChatTool>();
+    check_schema::<manage_bots::ManageBotsTool>();
+    check_schema::<memory::MemoryTool>();
+    check_schema::<message_agent::MessageAgentTool>();
+    check_schema::<file_read::FileReadTool>();
+    check_schema::<request_user_input::RequestUserInputTool>();
+    check_schema::<routines::RoutinesTool>();
+    check_schema::<send_message::SendUserTool>();
+    check_schema::<skill_load::SkillLoadTool>();
+    check_schema::<skill_search::SkillSearchTool>();
+    check_schema::<team_tasks::TeamTasksTool>();
+    check_schema::<update_plan::UpdatePlanTool>();
+    check_schema::<web_fetch::WebFetchTool>();
+    check_schema::<web_search::WebSearchTool>();
+    check_schema::<file_write::FileWriteTool>();
+    let input = crate::tool_catalog::REQUEST_USER_INPUT
+        .parameters
+        .to_string();
+    assert!(!input.contains("\"secret\""), "{input}");
 }

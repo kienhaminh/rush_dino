@@ -91,6 +91,7 @@ pub mod team_inbox;
 pub mod team_ops;
 pub mod tool_activity;
 pub mod tool_call_metrics;
+pub mod tool_catalog;
 pub mod tool_contract;
 mod tool_orchestrator;
 pub mod tool_registry;

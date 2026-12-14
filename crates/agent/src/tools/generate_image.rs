@@ -126,25 +126,15 @@ impl TypedTool for GenerateImageTool {
     type Args = GenerateImageArgs;
     type Output = Value;
 
-    fn name(&self) -> &str {
-        "generate_image"
-    }
+    const SPEC: &'static crate::tool_catalog::ToolSpec = &crate::tool_catalog::GENERATE_IMAGE;
 
     fn metadata(&self) -> ToolMetadata {
-        ToolMetadata::builtin("generate_image", ToolCategory::Registered)
+        ToolMetadata::builtin(Self::SPEC.name, ToolCategory::Registered)
             .with_timeout(Duration::from_secs(240))
     }
 
     fn action_scope(&self, _args: &Value) -> ActionScope {
         ActionScope::Conversation
-    }
-
-    fn description(&self) -> &str {
-        "Generate one PNG image in the current Space, in your workspace for an outside channel, or under documents/images otherwise, from a visual prompt. Omit `provider` \
-         (auto) to try Codex, then Antigravity, then Gemini, stopping at the first image; a \
-         named backend never falls back. Keep the user's subject, style and any exact text. \
-         Correct rejected inputs before retrying. Avoid duplicate generations and respect provider limits. Show the returned \
-         image to the user: on Telegram, pass its `path` to channel_send as a photo; in RushDino show the returned `path`."
     }
 
     async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Self::Output> {

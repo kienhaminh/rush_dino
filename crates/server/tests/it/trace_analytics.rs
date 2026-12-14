@@ -136,7 +136,9 @@ async fn mock_completions(State(mock): State<Mock>, Json(body): Json<Value>) -> 
         }
     } else if last_user.starts_with("Summarize the following conversation") {
         ("summary", "- fetched the notes".to_owned(), Vec::new())
-    } else if system.contains("web content extraction assistant") {
+    } else if system.contains(include_str!(
+        "../../../catalog/prompts/jobs/web-page-system.md"
+    )) {
         ("web_fetch", "Version 7 ships today.".to_owned(), Vec::new())
     } else {
         ("other", "ok".to_owned(), Vec::new())

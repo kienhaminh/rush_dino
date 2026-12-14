@@ -966,7 +966,7 @@ mod sandbox_widen {
 }
 
 #[tokio::test]
-async fn space_keeps_desktop_prompts_and_tools_stable_across_turns() {
+async fn catalog_keeps_desktop_prompts_and_tools_stable_across_turns() {
     use crate::engine::bootstrap::{Audience, TurnContext, TurnScope};
     use crate::pinned_instructions::PinnedInstructions;
     use crate::tool_registry::SessionToolContext;
@@ -1026,7 +1026,7 @@ async fn space_keeps_desktop_prompts_and_tools_stable_across_turns() {
             });
             assert_eq!(defs.len(), usize::from(mission.is_none()));
             assert_eq!(system.content.matches("~/.rushdino/space/").count(), 1);
-            let guide = "In a git repository, the first tool result";
+            let guide = include_str!("../../../catalog/prompts/tools/git.md");
             assert_eq!(
                 system.content.matches(guide).count(),
                 usize::from(mission.is_none())

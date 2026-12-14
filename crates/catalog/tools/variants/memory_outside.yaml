@@ -1,0 +1,22 @@
+name: memory
+description: >-
+  Find lessons from your past conversations that apply to this chat. Personal memory is unavailable
+  here.
+parameters:
+  type: object
+  additionalProperties: false
+  required:
+    - action
+    - query
+  properties:
+    action:
+      type: string
+      enum:
+        - search_experience
+    query:
+      type: string
+      minLength: 1
+    limit:
+      type: integer
+      minimum: 1
+      maximum: 50

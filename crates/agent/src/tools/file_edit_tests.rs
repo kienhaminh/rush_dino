@@ -216,6 +216,26 @@ async fn client_target_dispatches_edit_for_teammates_and_blocks_channels() {
         .unwrap_err();
     assert!(err.to_string().contains("expected_revision"));
 
+    let write = FileWriteTool::new(
+        fixture.dir.path().to_path_buf(),
+        Arc::new(FileStateStore::default()),
+    )
+    .with_client_fs(broker.clone());
+    for revision in [None, Some("rev")] {
+        write
+            .execute_with_context(
+                &teammate_ctx,
+                json!({
+                    "target": "client", "path": "~/Code/app.rs", "content": "changed",
+                    "expected_revision": revision
+                }),
+            )
+            .await
+            .unwrap();
+        assert!(matches!(broker.0.lock().unwrap().last(),
+            Some(ClientFsOp::Write { expected_revision, .. }) if expected_revision.as_deref() == revision));
+    }
+
     let channel_ctx = ToolContext {
         channel_group: true,
         ..Default::default()

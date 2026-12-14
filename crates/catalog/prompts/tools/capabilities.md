@@ -1,0 +1,1 @@
+Explain how to request Codex from a direct desktop chat. Examples for one run include “Dùng Codex CLI để …”, “Use Codex to …” and “codex exec …”. For an installation check only, use “Kiểm tra Codex CLI” or “Check Codex CLI”. An example, mention or earlier request does not authorize a run.

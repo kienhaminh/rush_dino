@@ -127,17 +127,10 @@ impl TypedTool for FileReadTool {
     type Args = FileReadArgs;
     type Output = String;
 
-    fn name(&self) -> &str {
-        "read"
-    }
+    const SPEC: &'static crate::tool_catalog::ToolSpec = &crate::tool_catalog::READ;
 
     fn metadata(&self) -> ToolMetadata {
-        ToolMetadata::builtin("read", ToolCategory::Files).with_concurrency_safe(true)
-    }
-
-    fn description(&self) -> &str {
-        "Read numbered lines on the server. Relative paths start in the workspace, then the runtime home. \
-         Use target=client to read directly on the connected desktop. Keep the revision for edits and overwrites."
+        ToolMetadata::builtin(Self::SPEC.name, ToolCategory::Files).with_concurrency_safe(true)
     }
 
     fn concurrency_safe_for_args(&self, args: &serde_json::Value) -> bool {

@@ -1,0 +1,1 @@
+Recover it: send the teammate a new request with a safer or simpler approach, give the work to another teammate, or do it yourself. If you cannot, tell whoever gave you this work what was tried and what help is needed. Your final answer here does not wake the teammate or reach anyone else.

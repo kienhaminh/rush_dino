@@ -182,21 +182,10 @@ impl TypedTool for FileWriteTool {
     type Args = FileWriteArgs;
     type Output = String;
 
-    fn name(&self) -> &str {
-        "write"
-    }
+    const SPEC: &'static crate::tool_catalog::ToolSpec = &crate::tool_catalog::WRITE;
 
     fn metadata(&self) -> ToolMetadata {
-        ToolMetadata::builtin("write", ToolCategory::Files)
-    }
-
-    fn description(&self) -> &str {
-        "With target=client use an absolute or ~/ desktop path. Client changes return no diff. \
-         On the server, create a file, or replace a whole text file you have read (refused if it changed \
-         since your last read). Overwriting keeps the file's line endings and final newline \
-         and returns a unified diff; prefer edit to change part of a file. Paths are relative \
-         to the workspace or absolute under it. Example: {\"path\": \"notes/todo.md\", \
-         \"content\": \"- ship the fix\\n\"}"
+        ToolMetadata::builtin(Self::SPEC.name, ToolCategory::Files)
     }
 
     async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Self::Output> {

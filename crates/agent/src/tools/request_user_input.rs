@@ -26,16 +26,10 @@ impl TypedTool for RequestUserInputTool {
     type Args = RequestUserInputArgs;
     type Output = Value;
 
-    fn name(&self) -> &str {
-        "request_user_input"
-    }
+    const SPEC: &'static crate::tool_catalog::ToolSpec = &crate::tool_catalog::REQUEST_USER_INPUT;
 
     fn metadata(&self) -> ToolMetadata {
-        ToolMetadata::builtin("request_user_input", ToolCategory::Registered)
-    }
-
-    fn description(&self) -> &str {
-        "Ask the workspace user for informational input through a question or form, pause the current run, and resume when they respond. Forms collect data only and do not grant permissions."
+        ToolMetadata::builtin(Self::SPEC.name, ToolCategory::Registered)
     }
 
     async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Self::Output> {

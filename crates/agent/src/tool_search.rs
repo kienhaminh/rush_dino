@@ -11,13 +11,12 @@ use serde_json::{json, Value};
 
 use crate::tool_registry::{ToolCategory, ToolContext, ToolMetadata, ToolRegistry, TypedTool};
 
-mod metadata;
+use crate::tool_catalog as metadata;
 mod rank;
 
 #[cfg(test)]
 mod eval;
 
-const SEARCH: &str = "tool_search";
 const CORE: &[&str] = &["bash", "memory", "read", "send_user"];
 
 pub(crate) struct TurnTools {
@@ -27,7 +26,8 @@ pub(crate) struct TurnTools {
 
 impl TurnTools {
     pub fn new(initial: Vec<ToolDefinition>, registry: &ToolRegistry, discover: bool) -> Self {
-        if !discover || registry.is_disabled(SEARCH) || registry.get(SEARCH).is_some() {
+        let name = crate::tool_catalog::TOOL_SEARCH.name;
+        if !discover || registry.is_disabled(name) || registry.get(name).is_some() {
             return Self {
                 initial,
                 search: None,
@@ -51,28 +51,31 @@ impl TurnTools {
         for (name, hint) in [
             (
                 "team_tasks",
-                " To find existing teammates, load team_tasks and call list_agents.",
+                include_str!("../../catalog/prompts/tools/find-team-tasks.md"),
             ),
             (
                 "manage_bots",
-                " To create a requested teammate, load manage_bots.",
+                include_str!("../../catalog/prompts/tools/find-manage-bots.md"),
             ),
             (
                 "group_chat",
-                " For persistent group conversations, load group_chat.",
+                include_str!("../../catalog/prompts/tools/find-group-chat.md"),
             ),
             (
                 "skill_search",
-                " To find installed skills, load skill_search.",
+                include_str!("../../catalog/prompts/tools/find-skill-search.md"),
             ),
-            ("skill_load", " Read matching skills with skill_load."),
+            (
+                "skill_load",
+                include_str!("../../catalog/prompts/tools/find-skill-load.md"),
+            ),
             (
                 "view_image",
-                " Inspect local images visually with view_image.",
+                include_str!("../../catalog/prompts/tools/find-view-image.md"),
             ),
             (
                 "render_preview",
-                " See a local HTML render at a chosen viewport with render_preview.",
+                include_str!("../../catalog/prompts/tools/find-render-preview.md"),
             ),
         ] {
             if search.catalog.iter().any(|tool| tool.name == name) {
@@ -115,16 +118,10 @@ impl TypedTool for Search {
     type Args = SearchArgs;
     type Output = Value;
 
-    fn name(&self) -> &str {
-        SEARCH
-    }
+    const SPEC: &'static crate::tool_catalog::ToolSpec = &crate::tool_catalog::TOOL_SEARCH;
 
     fn metadata(&self) -> ToolMetadata {
-        ToolMetadata::builtin(SEARCH, ToolCategory::Registered)
-    }
-
-    fn description(&self) -> &str {
-        "Discover and load tools by task keywords or up to 3 exact names. Use * to list available tools. Select ambiguous matches by exact name. Loaded tools remain available for this turn."
+        ToolMetadata::builtin(Self::SPEC.name, ToolCategory::Registered)
     }
 
     async fn call(&self, _: &ToolContext, args: SearchArgs) -> Result<Value> {
@@ -158,13 +155,13 @@ impl TypedTool for Search {
                 })
                 .collect();
             return Ok(
-                json!({"candidates":candidates,"hint":"Search by exact name to load a tool."}),
+                json!({"candidates":candidates,"hint":include_str!("../../catalog/prompts/tools/ambiguous.md")}),
             );
         }
         let indices = ranked.load();
         if indices.is_empty() {
             return Ok(
-                json!({"loaded":[], "hint":"Try other keywords or * to list available names."}),
+                json!({"loaded":[], "hint":include_str!("../../catalog/prompts/tools/miss.md")}),
             );
         }
         let mut loaded = self.loaded.lock().unwrap_or_else(|e| e.into_inner());
@@ -176,4 +173,9 @@ impl TypedTool for Search {
         let names: Vec<_> = indices.iter().map(|&i| &self.catalog[i].name).collect();
         Ok(json!({"loaded":names}))
     }
+}
+
+#[test]
+fn yaml_matches_tool_arguments() {
+    crate::tool_catalog::check_schema::<Search>();
 }

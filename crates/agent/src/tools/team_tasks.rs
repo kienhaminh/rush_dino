@@ -166,12 +166,10 @@ impl TypedTool for TeamTasksTool {
     type Args = TeamTasksArgs;
     type Output = Value;
 
-    fn name(&self) -> &str {
-        "team_tasks"
-    }
+    const SPEC: &'static crate::tool_catalog::ToolSpec = &crate::tool_catalog::TEAM_TASKS;
 
     fn metadata(&self) -> ToolMetadata {
-        ToolMetadata::builtin("team_tasks", ToolCategory::Registered)
+        ToolMetadata::builtin(Self::SPEC.name, ToolCategory::Registered)
     }
 
     fn concurrency_safe_for_args(&self, args: &Value) -> bool {
@@ -179,15 +177,6 @@ impl TypedTool for TeamTasksTool {
             args.get("action").and_then(Value::as_str),
             Some("list" | "get" | "list_agents" | "get_agent")
         )
-    }
-
-    fn description(&self) -> &str {
-        "Manage shared Kanban board tasks (`backlog`, `in_progress`, `review`, `blocked`, `done`) \
-         and discover Main and teammates with `list_agents` or `get_agent` (id, description, \
-         claim tags, assigned skills). Check inbox_enabled and auto_paused before assigning work. \
-         An auto-paused bot cannot process new assignments until resumed. \
-         For work that depends on a specific result, use wait_for with the card id and note. \
-         Inspect get for evidence and wait status. Use `skill_load` to read an assigned skill's instructions."
     }
 
     async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Self::Output> {

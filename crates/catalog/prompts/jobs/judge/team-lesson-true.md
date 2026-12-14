@@ -1,0 +1,1 @@
+The sources support a reusable working practice whose benefit follows from the situation and applies across bots, or describe a common operational constraint. A single source is sufficient only if it substantively establishes that general applicability. The wording preserves its conditions and contains only information appropriate for every bot.

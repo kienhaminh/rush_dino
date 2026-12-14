@@ -1,0 +1,1 @@
+Separate observations from assumptions. Check the uncertainty most likely to change the answer. Compare viable options against the same criteria when a decision is needed.

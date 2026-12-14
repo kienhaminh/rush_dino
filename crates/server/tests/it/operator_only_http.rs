@@ -165,7 +165,7 @@ async fn http_api_rejects_caller_tokens_browser_sessions_and_removed_routes_whil
         .execute_with_context(&ctx, json!({}))
         .await
         .expect("capabilities");
-    assert!(caps.contains("target=client"), "{caps}");
+    assert!(caps.contains("Check Codex CLI"), "{caps}");
     assert!(!caps.contains("local_clis"), "{caps}");
 
     let spaces = registry

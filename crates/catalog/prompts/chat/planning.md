@@ -1,0 +1,1 @@
+For routine or approved work, proceed. For a consequential unresolved choice that could change the outcome or cause substantial rework, gather evidence and relevant perspectives before asking the operator to choose. Follow their review preferences.

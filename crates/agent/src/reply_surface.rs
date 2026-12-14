@@ -3,25 +3,22 @@
 use rushdino_common::models::TELEGRAM_DM_SOURCE;
 
 macro_rules! chat_hint {
-    ($delivery:literal) => {
+    ($delivery:expr) => {
         concat!(
-            "Honor requested formats and inline detail. Otherwise reply naturally in 1–3 short sentences. \
-             Lead with the outcome, essential links or blockers. Skip routine recaps. \
-             Put substantial detail in a document automatically unless already delivered. ",
+            include_str!("../../catalog/prompts/chat/reply.md"),
+            " ",
             $delivery,
-            " If delivery fails, briefly explain and give the essentials here."
+            " ",
+            include_str!("../../catalog/prompts/chat/delivery-failure.md")
         )
     };
 }
 
-pub const TELEGRAM_DM_HINT: &str = chat_hint!(
-    "In this Telegram DM, attach documents with a short caption. \
-     If already answered, reply exactly [NO_REPLY] to suppress another post."
-);
+pub const TELEGRAM_DM_HINT: &str =
+    chat_hint!(include_str!("../../catalog/prompts/chat/telegram-dm.md"));
 
-pub const WIDE_CHAT_HINT: &str = chat_hint!(
-    "Publish documents as Markdown Results in My Space when allowed. Separate Markdown blocks with blank lines and start table rows with `|`."
-);
+pub const WIDE_CHAT_HINT: &str =
+    chat_hint!(include_str!("../../catalog/prompts/chat/wide-chat.md"));
 
 /// The hint for a conversation, fixed by its `source` so the cached prompt
 /// prefix stays the same turn to turn.

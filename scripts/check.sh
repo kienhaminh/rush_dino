@@ -223,6 +223,13 @@ else
     case "$path" in
       Cargo.toml | Cargo.lock | rust-toolchain.toml | clippy.toml) all_workspace=1 ;;
       crates/desktop/*) desktop=1 ;;
+      crates/catalog/*)
+        for dir in agent server providers common; do
+          if [[ "$crate_dirs" != *" $dir "* ]]; then
+            crate_dirs="$crate_dirs$dir "
+          fi
+        done
+        ;;
       crates/*/*)
         dir="${path#crates/}"
         dir="${dir%%/*}"

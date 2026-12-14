@@ -96,12 +96,10 @@ impl TypedTool for RoutinesTool {
     type Args = RoutinesArgs;
     type Output = String;
 
-    fn name(&self) -> &str {
-        "routines"
-    }
+    const SPEC: &'static crate::tool_catalog::ToolSpec = &crate::tool_catalog::ROUTINES;
 
     fn metadata(&self) -> ToolMetadata {
-        ToolMetadata::builtin("routines", ToolCategory::Registered)
+        ToolMetadata::builtin(Self::SPEC.name, ToolCategory::Registered)
     }
 
     fn concurrency_safe_for_args(&self, args: &serde_json::Value) -> bool {
@@ -109,11 +107,6 @@ impl TypedTool for RoutinesTool {
             args.get("action").and_then(serde_json::Value::as_str),
             Some("list" | "get" | "list_runs")
         )
-    }
-
-    fn description(&self) -> &str {
-        "List, inspect, create, update, or delete recurring scheduled routines (`agent_loops`) \
-         and check their run history (`list_runs`)."
     }
 
     async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Self::Output> {

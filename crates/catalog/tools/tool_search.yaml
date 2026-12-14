@@ -1,0 +1,12 @@
+name: tool_search
+description: >-
+  Discover and load tools by task keywords or up to 3 exact names. Use * to list available tools. Select
+  ambiguous matches by exact name. Loaded tools remain available for this turn.
+parameters:
+  additionalProperties: false
+  properties:
+    query:
+      type: string
+  required:
+    - query
+  type: object
