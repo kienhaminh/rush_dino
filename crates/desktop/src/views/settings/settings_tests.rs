@@ -10,8 +10,8 @@ use super::components::DotTone;
 use super::count_noun;
 use super::profile_key_provider;
 use super::providers::{
-    account_status, accounts, chat_blocker_copy, credential_is_set, oauth_status_label,
-    profile_api_key_set,
+    Account, account_status, accounts, chat_blocker_copy, credential_is_set, missing_subscriptions,
+    oauth_status_label, profile_api_key_set,
 };
 use super::server::{connection_line, network_label};
 use super::should_reload_on_settings_observe;
@@ -313,8 +313,11 @@ fn plan(profile_id: &str, provider: &str, status: &str) -> SubscriptionMetrics {
     }
 }
 
+// Failure case: a coding CLI is folded into the subscription of the same provider (Codex into
+// ChatGPT, Claude Code into Claude), so a CLI found on the machine reads as an account RushDino
+// signed in to.
 #[test]
-fn a_cli_and_the_plan_it_reads_are_one_account() {
+fn subscriptions_and_clis_stay_apart() {
     let subs = [
         plan("cli:antigravity", "antigravity", "available"),
         plan("codex-oauth", "openai", "available"),
@@ -326,47 +329,77 @@ fn a_cli_and_the_plan_it_reads_are_one_account() {
         cli("claude", "not_installed", None),
     ];
     let rows = accounts(&subs, &clis, &["openrouter_api_key"]);
-    let names: Vec<&str> = rows.iter().map(|row| row.name.as_str()).collect();
+    let names =
+        |rows: &[Account]| -> Vec<String> { rows.iter().map(|row| row.name.clone()).collect() };
+    // Only the sign-in RushDino holds is a subscription, named for the account.
+    assert_eq!(names(&rows.subscriptions), ["ChatGPT"]);
+    assert!(rows.subscriptions[0].cli.is_none());
+    // Each CLI found is its own row under its own name, with only its own reading; one not
+    // installed is offered under Add instead.
     assert_eq!(
-        names,
-        ["Google Antigravity", "ChatGPT", "OpenCode", "OpenRouter"]
+        names(&rows.clis),
+        ["codex CLI", "antigravity CLI", "opencode CLI"]
     );
-    // Antigravity joins its own `cli:` plan; Codex the OpenAI plan.
-    assert_eq!(rows[0].cli.map(|c| c.id.as_str()), Some("antigravity"));
-    assert_eq!(rows[1].cli.map(|c| c.id.as_str()), Some("codex"));
-    // A CLI without a plan is its own row; one not installed is offered under Add instead.
-    assert!(rows[2].sub.is_none());
-    assert_eq!(rows[3].key_field, Some("openrouter_api_key"));
+    assert!(
+        rows.clis[0].sub.is_none(),
+        "Codex never takes ChatGPT's usage"
+    );
+    assert_eq!(
+        rows.clis[1].sub.map(|s| s.profile_id.as_str()),
+        Some("cli:antigravity")
+    );
+    assert_eq!(names(&rows.keys), ["OpenRouter"]);
 
-    // Two plans of one provider keep their own names.
+    // A CLI's reading whose CLI was not listed (the server's own) is still a CLI.
+    let subs = [plan("cli:codex", "openai", "available")];
+    let rows = accounts(&subs, &[], &[]);
+    assert!(rows.subscriptions.is_empty());
+    assert_eq!(rows.clis[0].key, "cli:codex");
+    assert_eq!(rows.clis[0].logo, "codex");
+
+    // Two subscriptions of one provider keep their own names.
     let subs = [
         plan("a", "anthropic", "available"),
         plan("b", "anthropic", "available"),
     ];
     let rows = accounts(&subs, &[], &[]);
-    assert_eq!(rows[0].name, "anthropic plan");
+    assert_eq!(rows.subscriptions[0].name, "anthropic plan");
+}
+
+// Failure case: Codex CLI's usage reading counts as a ChatGPT subscription, so Add hides
+// ChatGPT's sign-in and the server never gets a session of its own.
+#[test]
+fn add_offers_each_subscription_the_server_has_no_sign_in_for() {
+    assert_eq!(
+        missing_subscriptions(&[plan("cli:codex", "openai", "available")]),
+        [("openai", "ChatGPT"), ("anthropic", "Claude")]
+    );
+    assert_eq!(
+        missing_subscriptions(&[plan("codex-oauth", "openai", "disconnected")]),
+        [("anthropic", "Claude")]
+    );
 }
 
 #[test]
-fn an_account_says_it_is_ready_with_its_plan_or_what_it_needs() {
-    let subs = [plan("claude-max", "anthropic", "available")];
+fn a_row_says_it_is_ready_with_its_plan_or_what_it_needs() {
+    let subs = [plan("cli:claude", "anthropic", "available")];
     let clis = [cli("claude", "ready", Some("Max (5x)"))];
     let rows = accounts(&subs, &clis, &[]);
     // The CLI's own plan name reads better than the plan's code.
     assert_eq!(
-        account_status(&rows[0], false),
+        account_status(&rows.clis[0], false),
         (DotTone::Ok, "Ready", Some("Max (5x)".to_owned()))
     );
     // The CLI's version is a Developer mode detail.
     assert_eq!(
-        account_status(&rows[0], true).2.as_deref(),
+        account_status(&rows.clis[0], true).2.as_deref(),
         Some("Max (5x) · 1.0.0")
     );
 
     let subs = [plan("codex", "openai", "stale")];
     let rows = accounts(&subs, &[], &[]);
     assert_eq!(
-        account_status(&rows[0], false),
+        account_status(&rows.subscriptions[0], false),
         (
             DotTone::Ok,
             "Ready",
@@ -374,17 +407,20 @@ fn an_account_says_it_is_ready_with_its_plan_or_what_it_needs() {
         )
     );
 
+    // A subscription without its sign-in needs RushDino's, while a CLI beside it stays ready.
     let subs = [plan("codex", "openai", "disconnected")];
-    let rows = accounts(&subs, &[], &[]);
+    let clis = [cli("codex", "ready", None)];
+    let rows = accounts(&subs, &clis, &[]);
     assert_eq!(
-        account_status(&rows[0], false),
+        account_status(&rows.subscriptions[0], false),
         (DotTone::Live, "Sign in required", None)
     );
+    assert_eq!(account_status(&rows.clis[0], false).1, "Ready");
 
     let clis = [cli("opencode", "needs_login", None)];
     let rows = accounts(&[], &clis, &[]);
     assert_eq!(
-        account_status(&rows[0], false),
+        account_status(&rows.clis[0], false),
         (
             DotTone::Live,
             "Sign in required",
@@ -397,7 +433,7 @@ fn an_account_says_it_is_ready_with_its_plan_or_what_it_needs() {
     let clis = [failed];
     let rows = accounts(&[], &clis, &[]);
     assert_eq!(
-        account_status(&rows[0], false),
+        account_status(&rows.clis[0], false),
         (
             DotTone::Bad,
             "Check failed",
@@ -406,9 +442,9 @@ fn an_account_says_it_is_ready_with_its_plan_or_what_it_needs() {
     );
 
     let rows = accounts(&[], &[], &["vercel_api_key"]);
-    assert_eq!(rows[0].name, "Vercel AI Gateway");
+    assert_eq!(rows.keys[0].name, "Vercel AI Gateway");
     assert_eq!(
-        account_status(&rows[0], false),
+        account_status(&rows.keys[0], false),
         (DotTone::Ok, "Ready", Some("API key".to_owned()))
     );
 }

@@ -328,6 +328,14 @@ impl SettingsView {
                 view.profiles = profiles;
             }
             view.expanded_accounts = fixture.expanded_accounts.into_iter().collect();
+            if let Some((label, catches_redirect)) = fixture.subscription_sign_in {
+                let input = cx.new(|cx| InputState::new(window, cx));
+                view.subscription_sign_in = Some(subscription_oauth::SubscriptionSignIn::waiting(
+                    label,
+                    catches_redirect,
+                    input,
+                ));
+            }
             if let Some(update_status) = fixture.update_status {
                 view.app_state
                     .update(cx, |s, _| s.updates.server_status = Some(update_status));

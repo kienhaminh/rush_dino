@@ -989,6 +989,19 @@ fn scenes() -> Vec<Scene> {
             setup_hosted_providers_signed_in,
             false,
         ),
+        // On this computer with no subscription yet: the CLIs found here, and ChatGPT and
+        // Claude to sign in to under Add.
+        scene(
+            "settings_providers_local_sign_in",
+            setup_settings_providers_local_sign_in,
+            false,
+        ),
+        // ChatGPT's sign-in waiting; the server on this computer catches the redirect.
+        scene(
+            "settings_providers_signing_in",
+            setup_settings_providers_signing_in,
+            false,
+        ),
         scene(
             "settings_server_devmode",
             setup_settings_server_devmode,
@@ -3778,6 +3791,25 @@ fn setup_settings_providers_add_service(state: &mut AppState) {
         cli_providers: Some(Ok(cli_providers_fixture())),
         credentials: Some(json!({ "tinyfish_api_key": "***" })),
         connector_panel: Some(ConnectorPanel::Key("gemini_api_key")),
+        ..Default::default()
+    }));
+}
+
+/// Settings › Providers on this computer with no subscription: only the CLIs' own readings.
+fn setup_settings_providers_local_sign_in(state: &mut AppState) {
+    setup_settings_providers(state);
+    state.hand_over = None;
+    state
+        .subscriptions
+        .retain(|sub| sub.profile_id.starts_with("cli:"));
+}
+
+/// Settings › Providers on this computer, ChatGPT's sign-in waiting in the browser.
+fn setup_settings_providers_signing_in(state: &mut AppState) {
+    setup_settings_providers_local_sign_in(state);
+    settings_snapshot::set(Some(SettingsFixture {
+        cli_providers: Some(Ok(cli_providers_fixture())),
+        subscription_sign_in: Some(("ChatGPT", true)),
         ..Default::default()
     }));
 }
