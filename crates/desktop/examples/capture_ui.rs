@@ -3128,7 +3128,7 @@ fn cli_providers_fixture() -> Vec<CliProviderStatus> {
                 "codex" => "https://developers.openai.com/codex/cli",
                 "claude" => "https://code.claude.com/docs/en/setup",
                 "antigravity" => "https://antigravity.google/docs/cli/install",
-                _ => "https://opencode.ai/docs/",
+                _ => "https://opencode.ai/v2/docs",
             }
             .to_owned(),
         );
@@ -3854,7 +3854,7 @@ fn clis_not_installed() -> Vec<CliProviderStatus> {
         .map(|mut cli| {
             let script = match cli.id.as_str() {
                 "claude" => Some("curl -fsSL https://claude.ai/install.sh | bash"),
-                "opencode" => Some("curl -fsSL https://opencode.ai/install | bash"),
+                "opencode" => Some("curl -fsSL https://opencode.ai/v2/install | bash"),
                 _ => None,
             };
             if let Some(script) = script {
