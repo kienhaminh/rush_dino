@@ -9,7 +9,10 @@ mod design_inspector;
 use design::Panel;
 mod song;
 mod text;
-pub(crate) use text::{markdown_body, markdown_link};
+pub(crate) use text::{
+    NOTION_PAGE_MAX_WIDTH, frontmatter_meta, markdown_body, markdown_link,
+    render_notion_markdown_body, render_page_header,
+};
 mod vector_paint;
 mod video;
 
@@ -1288,6 +1291,11 @@ impl Render for FileWindow {
                         FileKind::Canvas => this.save_canvas(cx),
                         _ => this.save_text(window, cx),
                     }
+                    cx.stop_propagation();
+                } else if this.kind == FileKind::Doc
+                    && ((keys.key.as_str() == "escape" && this.close_doc_overlays(cx))
+                        || this.handle_doc_window_hotkey(keys, cx))
+                {
                     cx.stop_propagation();
                 } else if this.kind == FileKind::Video && this.focus.is_focused(window) {
                     this.video_key(keys, cx);

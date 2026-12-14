@@ -76,6 +76,220 @@ pub(crate) fn link(space: &str, document: &str, href: &str) -> Option<String> {
     space_relative_path(&result).then(|| space_file_link(space, &result))
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum FrontmatterValue {
+    Text(String),
+    Tags(Vec<String>),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct FrontmatterProp {
+    pub key: String,
+    pub value: FrontmatterValue,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct FrontmatterMeta {
+    pub title: Option<String>,
+    pub properties: Vec<FrontmatterProp>,
+}
+
+/// Read-only YAML frontmatter extraction for Notion-style page headers.
+/// Never modifies the raw frontmatter bytes preserved by `edited()`.
+pub(crate) fn frontmatter_meta(source: &str) -> FrontmatterMeta {
+    let (header, _) = parts(source);
+    if header.is_empty() {
+        return FrontmatterMeta::default();
+    }
+    let mut lines = header
+        .lines()
+        .map(|line| line.trim_end_matches('\r'))
+        .peekable();
+    // Skip opening `---`.
+    let _ = lines.next();
+
+    let mut meta = FrontmatterMeta::default();
+    let mut pending_key: Option<String> = None;
+    let mut pending_list: Vec<String> = Vec::new();
+
+    let flush_list = |meta: &mut FrontmatterMeta,
+                      pending_key: &mut Option<String>,
+                      pending_list: &mut Vec<String>| {
+        if let Some(key) = pending_key.take()
+            && !pending_list.is_empty()
+        {
+            meta.properties.push(FrontmatterProp {
+                key,
+                value: FrontmatterValue::Tags(std::mem::take(pending_list)),
+            });
+        } else {
+            pending_list.clear();
+        }
+    };
+
+    for raw in lines {
+        let trimmed = raw.trim();
+        if matches!(trimmed, "---" | "...") {
+            break;
+        }
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let indent = raw.len() - raw.trim_start().len();
+        if indent > 0 || trimmed.starts_with("- ") {
+            if pending_key.is_some()
+                && let Some(item) = trimmed.strip_prefix("- ")
+            {
+                let item = clean_yaml_scalar(item);
+                if !item.is_empty() {
+                    pending_list.push(item);
+                }
+            }
+            continue;
+        }
+
+        flush_list(&mut meta, &mut pending_key, &mut pending_list);
+
+        let Some((key_raw, value_raw)) = raw.split_once(':') else {
+            continue;
+        };
+        let key = key_raw.trim().to_owned();
+        if key.is_empty() {
+            continue;
+        }
+        let value = strip_yaml_comment(value_raw).trim();
+        if value.is_empty() {
+            pending_key = Some(key);
+            continue;
+        }
+        if let Some(inner) = value.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+            let items: Vec<String> = split_yaml_inline_list(inner)
+                .into_iter()
+                .map(|s| clean_yaml_scalar(&s))
+                .filter(|s| !s.is_empty())
+                .collect();
+            if !items.is_empty() {
+                meta.properties.push(FrontmatterProp {
+                    key,
+                    value: FrontmatterValue::Tags(items),
+                });
+            }
+            continue;
+        }
+        let scalar = clean_yaml_scalar(value);
+        if scalar.is_empty() {
+            continue;
+        }
+        if key.eq_ignore_ascii_case("title") {
+            meta.title = Some(scalar);
+        } else {
+            meta.properties.push(FrontmatterProp {
+                key,
+                value: FrontmatterValue::Text(scalar),
+            });
+        }
+    }
+    flush_list(&mut meta, &mut pending_key, &mut pending_list);
+    meta
+}
+
+/// Whether the Markdown body already begins with an H1 heading (`# ...` or `===` setext).
+pub(crate) fn body_starts_with_h1(markdown: &str) -> bool {
+    let mut non_empty = markdown
+        .lines()
+        .map(|l| l.trim_end_matches('\r'))
+        .filter(|l| !l.trim().is_empty());
+    let Some(first) = non_empty.next() else {
+        return false;
+    };
+    if first.trim_start().starts_with("# ") {
+        return true;
+    }
+    non_empty.next().is_some_and(|second| {
+        let t = second.trim();
+        !t.is_empty() && t.chars().all(|c| c == '=')
+    })
+}
+
+fn strip_yaml_comment(input: &str) -> &str {
+    let mut quote: Option<char> = None;
+    let mut escaped = false;
+    for (idx, ch) in input.char_indices() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        if quote == Some('"') && ch == '\\' {
+            escaped = true;
+            continue;
+        }
+        if let Some(q) = quote {
+            if ch == q {
+                quote = None;
+            }
+            continue;
+        }
+        match ch {
+            '"' | '\'' => quote = Some(ch),
+            '#' if idx == 0 || input[..idx].ends_with(char::is_whitespace) => {
+                return &input[..idx];
+            }
+            _ => {}
+        }
+    }
+    input
+}
+
+fn split_yaml_inline_list(inner: &str) -> Vec<String> {
+    let mut items = Vec::new();
+    let mut current = String::new();
+    let mut quote: Option<char> = None;
+    let mut escaped = false;
+    for ch in inner.chars() {
+        if escaped {
+            current.push(ch);
+            escaped = false;
+            continue;
+        }
+        if quote == Some('"') && ch == '\\' {
+            escaped = true;
+            current.push(ch);
+            continue;
+        }
+        if let Some(q) = quote {
+            if ch == q {
+                quote = None;
+            }
+            current.push(ch);
+            continue;
+        }
+        match ch {
+            '"' | '\'' => {
+                quote = Some(ch);
+                current.push(ch);
+            }
+            ',' => {
+                items.push(std::mem::take(&mut current));
+            }
+            _ => current.push(ch),
+        }
+    }
+    items.push(current);
+    items
+}
+
+fn clean_yaml_scalar(raw: &str) -> String {
+    let trimmed = strip_yaml_comment(raw).trim();
+    if trimmed.len() >= 2
+        && ((trimmed.starts_with('"') && trimmed.ends_with('"'))
+            || (trimmed.starts_with('\'') && trimmed.ends_with('\'')))
+    {
+        trimmed[1..trimmed.len() - 1].to_owned()
+    } else {
+        trimmed.to_owned()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -96,5 +310,37 @@ mod tests {
         assert!(link("s", page, "%2e%2e/../outside").is_none());
         assert!(link("s", page, "file:///private/thing").is_none());
         assert_eq!(parts("---\nunclosed"), ("", "---\nunclosed"));
+    }
+
+    #[test]
+    fn extracts_frontmatter_title_and_properties() {
+        let doc = "---\r\ntitle: \"Release Plan #1\"\r\ntype: Decision\r\ntags: [\"roadmap\", q4] # inline\r\nowners:\r\n  - Dino\r\n  - Architect\r\n---\r\nBody text\r\n";
+        let meta = frontmatter_meta(doc);
+        assert_eq!(meta.title.as_deref(), Some("Release Plan #1"));
+        assert_eq!(
+            meta.properties,
+            vec![
+                FrontmatterProp {
+                    key: "type".into(),
+                    value: FrontmatterValue::Text("Decision".into()),
+                },
+                FrontmatterProp {
+                    key: "tags".into(),
+                    value: FrontmatterValue::Tags(vec!["roadmap".into(), "q4".into()]),
+                },
+                FrontmatterProp {
+                    key: "owners".into(),
+                    value: FrontmatterValue::Tags(vec!["Dino".into(), "Architect".into()]),
+                },
+            ]
+        );
+        assert_eq!(
+            frontmatter_meta("# Plain doc\n"),
+            FrontmatterMeta::default()
+        );
+        assert!(body_starts_with_h1("\n# Heading\nBody"));
+        assert!(body_starts_with_h1("Title\r\n=====\r\n\r\nBody"));
+        assert!(!body_starts_with_h1("## Subheading\nBody"));
+        assert!(!body_starts_with_h1("Just a paragraph."));
     }
 }

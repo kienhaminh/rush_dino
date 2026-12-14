@@ -85,7 +85,25 @@ fn open_context_source(state: &mut AppState, id: String, cx: &mut gpui::Context<
         |state, result, cx| {
             match result {
                 Ok(path) => {
-                    if let Err(err) = reveal_source(&path) {
+                    let is_doc =
+                        crate::models::spaces::FileKind::from_name(&path.to_string_lossy())
+                            == crate::models::spaces::FileKind::Doc;
+                    let content = is_doc
+                        .then(|| {
+                            std::fs::metadata(&path)
+                                .ok()
+                                .filter(|m| m.len() <= 1_048_576)
+                                .and_then(|_| std::fs::read_to_string(&path).ok())
+                        })
+                        .flatten();
+                    if let Some(content) = content {
+                        let title = path
+                            .file_name()
+                            .and_then(|n| n.to_str())
+                            .unwrap_or("Document.md")
+                            .to_owned();
+                        super::revision_view::open_markdown(title, content, Some(path), cx);
+                    } else if let Err(err) = reveal_source(&path) {
                         state.last_error = Some(format!("Could not open source: {err}"));
                     }
                 }
@@ -152,7 +170,7 @@ pub(crate) fn historical_reference(
 }
 
 /// Reveal an untrusted download without asking the OS to execute it.
-fn reveal_source(path: &std::path::Path) -> std::io::Result<()> {
+pub(crate) fn reveal_source(path: &std::path::Path) -> std::io::Result<()> {
     #[cfg(target_os = "macos")]
     {
         let status = std::process::Command::new("/usr/bin/open")

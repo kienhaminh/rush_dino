@@ -30,6 +30,9 @@ fn strip_layout(node: &mut Node) {
     match node {
         Node::List(list) => list.spread = false,
         Node::ListItem(item) => item.spread = false,
+        Node::Text(text) => {
+            text.value = collapse_ascii_space_runs(&text.value);
+        }
         _ => {}
     }
     if let Some(children) = node.children_mut() {
@@ -37,6 +40,28 @@ fn strip_layout(node: &mut Node) {
             strip_layout(child);
         }
     }
+}
+
+/// Collapse runs of 2+ ASCII spaces in prose text nodes (which `BlockEditor` folds
+/// on import like HTML), leaving code blocks and hard line breaks (`Node::Break`) intact.
+fn collapse_ascii_space_runs(input: &str) -> String {
+    if !input.contains("  ") {
+        return input.to_owned();
+    }
+    let mut out = String::with_capacity(input.len());
+    let mut prev_space = false;
+    for ch in input.chars() {
+        if ch == ' ' {
+            if !prev_space {
+                out.push(' ');
+                prev_space = true;
+            }
+        } else {
+            out.push(ch);
+            prev_space = false;
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -64,6 +89,10 @@ mod tests {
         assert!(preserves_document(
             "Một dòng\r\nvà dòng kế.\r\n",
             "Một dòng\nvà dòng kế.\n",
+        ));
+        assert!(preserves_document(
+            "Prose  with  double  spaces.\n",
+            "Prose with double spaces.\n",
         ));
     }
 
