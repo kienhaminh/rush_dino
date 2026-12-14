@@ -645,7 +645,11 @@ async fn paired_operator_context_crosses_surfaces_but_transcripts_stay_separate(
         let desktop_request = provider_request(&tg, "cedar desktop followup", false).await;
         assert_request_contains(
             &desktop_request,
-            &["cedar DM question", "cedar DM answer"],
+            &[
+                "cedar DM question",
+                "cedar DM answer",
+                rushdino_agent::reply_surface::WIDE_CHAT_HINT,
+            ],
             &["cedar other bot secret", "cedar external channel secret"],
         );
 
@@ -692,7 +696,11 @@ async fn paired_operator_context_crosses_surfaces_but_transcripts_stay_separate(
         assert_request_contains(
             &fresh,
             &["cedar desktop question"],
-            &["cedar DM question", "cedar DM answer"],
+            &[
+                "cedar DM question",
+                "cedar DM answer",
+                rushdino_agent::reply_surface::WIDE_CHAT_HINT,
+            ],
         );
 
         let roots: i64 =

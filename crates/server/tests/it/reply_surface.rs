@@ -63,9 +63,22 @@ async fn main_runs_shape_replies_for_the_surface_they_land_on() {
     let h = ToolHarness::start(home.path(), |_| {}).await;
 
     let desktop = turn(&h, "desktop", "how did p95 latency move this week").await;
-    assert!(desktop.contains(WIDE_CHAT_HINT), "{desktop}");
+    assert_eq!(desktop.matches(WIDE_CHAT_HINT).count(), 1);
+    for action in ["default_space", "save_result"] {
+        assert!(
+            !desktop.contains(action),
+            "tool details leaked into the prompt"
+        );
+    }
     let desktop_again = turn(&h, "desktop", "and the week before").await;
     assert_eq!(desktop_again, desktop, "desktop system prefix changed");
+
+    let chat = h
+        .api
+        .post("/api/conversations", json!({"source":"session"}))
+        .await;
+    let session = turn(&h, chat["id"].as_str().unwrap(), "compare both weeks").await;
+    assert!(session.contains(WIDE_CHAT_HINT), "{session}");
 
     let artifact: Value = json!({ "desktop": desktop });
     write_artifact("reply_surface_prompts.json", &artifact);
