@@ -546,6 +546,17 @@ impl ChatView {
 
     /// Upload attachments before sending the message that references them.
     fn send_composed(&mut self, message: ComposerMessage, cx: &mut Context<Self>) {
+        let state = self.app_state.read(cx);
+        let scope = state
+            .active_bot_id
+            .as_deref()
+            .filter(|id| *id != "main")
+            .map_or_else(
+                || state.active_conversation_id.clone(),
+                |id| format!("desktop-peer:{id}"),
+            );
+        self.client_request_state
+            .record_message(state.connection_generation, scope, &message.text);
         if message.attachments.is_empty() {
             self.send_text(message.into_text(), cx);
             return;
@@ -712,7 +723,12 @@ impl ChatView {
                 self.pending_scroll_to_bottom = true;
             }
         }
-        if state.active_section == NavSection::Chat {
+        let visible = state.active_section == NavSection::Chat;
+        if !requests.is_empty() {
+            let pending = requests.to_vec();
+            super::client_request::ClientRequestHost::dispatch_cli(self, &pending, cx);
+        }
+        if visible {
             cx.notify();
         }
     }

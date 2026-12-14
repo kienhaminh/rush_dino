@@ -222,6 +222,8 @@ async fn steering_authority_tracks_only_delivered_messages_of_trusted_run() {
         let unsafe_context = ToolExecutionContext {
             turn,
             workspace_fenced: fenced,
+            desktop_turn: true,
+            desktop_cli_closed: Default::default(),
             operator_messages: Default::default(),
             ..context.clone()
         };
@@ -230,6 +232,7 @@ async fn steering_authority_tracks_only_delivered_messages_of_trusted_run() {
             .await
             .unwrap());
         assert!(unsafe_context.operator_messages.read().unwrap().is_empty());
+        assert_eq!(unsafe_context.desktop_cli_closed.get().is_some(), fenced);
     }
     sqlx::query("INSERT INTO operator_message_sources(message_id,content) VALUES('s2','brief')")
         .execute(pool.as_ref())

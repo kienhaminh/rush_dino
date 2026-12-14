@@ -129,6 +129,9 @@ pub async fn run_react_loop(
         let redactor = trace
             .map(|trace| trace.store.secret_redactor())
             .or_else(|| session_ctx.secret_redactor());
+        if context.desktop_turn {
+            context.desktop_cli_redactor = redactor.clone();
+        }
         if rushdino_security::validation::screen_agent_output(
             request.as_bytes(),
             redactor.as_deref(),
@@ -642,6 +645,12 @@ async fn inject_steering(
                         said_at: message.created_at,
                     });
                 }
+            }
+            // Missing raw Space text must not leave an earlier CLI grant active.
+            if context.desktop_turn
+                && pending.last().map(|m| &m.id) != admitted.last().map(|m| &m.id)
+            {
+                let _ = context.desktop_cli_closed.set(());
             }
             context
                 .operator_messages

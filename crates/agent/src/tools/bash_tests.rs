@@ -375,8 +375,18 @@ mod lifting_the_guard {
         let ctx = ToolExecutionContext {
             turn: Turn::Main,
             desktop_turn: true,
+            action_request: Some("Dùng Codex CLI để review the changes".into()),
             ..chat_turn()
         };
+        ctx.operator_messages
+            .write()
+            .unwrap()
+            .push(crate::runtime_context::OperatorMessage {
+                id: "id".into(),
+                text: "Dùng Codex CLI để review the changes".into(),
+                conversation_id: "desktop".into(),
+                said_at: chrono::Utc::now(),
+            });
         let command = "codex exec review the changes";
         let declined = tool
             .execute_with_context(&ctx, json!({"target":"client", "command":command}))
@@ -384,6 +394,9 @@ mod lifting_the_guard {
             .unwrap_err();
         assert!(declined.to_string().contains("declined"), "{declined}");
 
+        tool.execute_with_context(&ctx, json!({"target":"client", "command":command}))
+            .await
+            .unwrap_err();
         // A mistaken retry without a target must also stop before launch.
         tool.execute_with_context(&ctx, json!({"command":command}))
             .await

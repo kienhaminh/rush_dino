@@ -2,6 +2,7 @@ mod arg_types;
 pub mod background_process;
 pub mod bash;
 pub mod channel_delivery;
+mod cli_intent;
 pub mod computer;
 pub mod context_handoff;
 pub mod file_edit;

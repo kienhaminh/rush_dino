@@ -48,6 +48,10 @@ pub struct ToolExecutionContext {
     /// Current request as presented to this turn, captured before any model output. It is
     /// evidence for reviewing an action, never proof of the sender's identity or authority.
     pub action_request: Option<Arc<str>>,
+    /// Screen raw operator text, including later steering, before desktop CLI dispatch.
+    pub desktop_cli_redactor: Option<Arc<rushdino_security::SecretRedactor>>,
+    /// A dispatch or an unverified steer closes desktop CLI access across all turn clones.
+    pub desktop_cli_closed: Arc<OnceLock<()>>,
     /// Output files generated for this channel turn, shared by its tool calls only.
     pub generated_channel_images: Option<Arc<crate::images::GeneratedChannelImages>>,
     /// Exact inbox receipt for this channel turn, never inherited by delegates.

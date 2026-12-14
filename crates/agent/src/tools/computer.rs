@@ -1,4 +1,5 @@
 //! The server owns the workspace. Desktop operations are explicit operator requests.
+use super::cli_intent::{cli_intent, CliIntent};
 use crate::{
     caller::Turn,
     system_broker::{InputRequestStatus, SharedUserInputBroker},
@@ -71,28 +72,50 @@ pub(super) async fn client_command(
             "Client tasks do not accept cwd".into(),
         ));
     }
-    let task = match command.trim() {
-        "capabilities" => ClientTask::Capabilities,
-        cmd => {
-            let task = cmd
+    let denied = || {
+        AppError::Validation(
+            "This desktop message must explicitly request the matching Codex CLI action".into(),
+        )
+    };
+    // A failed output screen clears action_request. Main's prompt may include
+    // generated file context, and only the latest delivered steer may authorize a call.
+    ctx.action_request.as_ref().ok_or_else(denied)?;
+    let chat = match ctx.turn {
+        Turn::Main => ctx.conversation_id.as_deref(),
+        Turn::Agent => ctx.operator_chat_id.as_deref(),
+        _ => None,
+    };
+    let source = ctx
+        .operator_messages
+        .read()
+        .map_err(|_| denied())?
+        .last()
+        .filter(|message| Some(message.conversation_id.as_str()) == chat)
+        .ok_or_else(denied)?
+        .text
+        .clone();
+    rushdino_security::validation::screen_agent_output(
+        source.as_bytes(),
+        ctx.desktop_cli_redactor.as_deref(),
+    )
+    .map_err(|_| denied())?;
+    let valid_task = |s: &str| {
+        !s.is_empty() && !s.starts_with('-') && s.chars().count() <= 4000 && !s.contains('\0')
+    };
+    let task = match (command.trim(), cli_intent(&source)) {
+        ("capabilities", Some(CliIntent::Check)) => ClientTask::Capabilities,
+        (cmd, Some(CliIntent::Run(task)))
+            if cmd
                 .strip_prefix("codex exec ")
                 .map(str::trim)
-                .filter(|s| {
-                    !s.is_empty()
-                        && !s.starts_with('-')
-                        && s.chars().count() <= 4000
-                        && !s.contains('\0')
-                })
-                .ok_or_else(|| {
-                    AppError::Validation(
-                        "Use capabilities or codex exec <plain text task> on client".into(),
-                    )
-                })?;
+                .is_some_and(valid_task) =>
+        {
             ClientTask::Codex {
                 task: task.into(),
                 timeout_seconds: timeout_secs.clamp(1, 600),
             }
         }
+        _ => return Err(denied()),
     };
     request(operator, ctx, task).await
 }
@@ -143,8 +166,12 @@ async fn request(
         ));
     }
     let broker = operator.ok_or_else(|| AppError::Agent("Desktop requests unavailable".into()))?;
+    let title = match task {
+        ClientTask::Read { .. } => "Open RushDino desktop to review this request",
+        ClientTask::Capabilities | ClientTask::Codex { .. } => "Waiting for desktop Codex",
+    };
     let spec = prepare_spec(serde_json::from_value(json!({
-        "kind":"form", "title":"Open RushDino desktop to review this request",
+        "kind":"form", "title":title,
         "fields":[{"name":"output","label":"Desktop result","type":"textarea","required":true,"max_length":4096}]
     })).map_err(|e|AppError::Agent(e.to_string()))?)?;
     let mut req = input_request_for(ctx, spec)?;
@@ -155,6 +182,11 @@ async fn request(
                 "Client tools require a direct desktop chat".into(),
             ));
         }
+    }
+    if !matches!(task, ClientTask::Read { .. }) && ctx.desktop_cli_closed.set(()).is_err() {
+        return Err(AppError::Agent(
+            "Desktop CLI unavailable for the rest of this turn".into(),
+        ));
     }
     req.computer = Some(task);
     let answer = crate::mission_folders::until_retired(
@@ -190,15 +222,29 @@ mod tests {
             Ok(InputRequestResult::submitted(json!({"output":"review"})))
         }
     }
+    fn steer(ctx: &ToolContext, message: &str) {
+        ctx.operator_messages
+            .write()
+            .unwrap()
+            .push(crate::runtime_context::OperatorMessage {
+                id: "id".into(),
+                text: message.into(),
+                conversation_id: "chat".into(),
+                said_at: chrono::Utc::now(),
+            });
+    }
     fn desktop() -> ToolContext {
-        ToolContext {
+        let ctx = ToolContext {
             turn: Turn::Main,
             desktop_turn: true,
+            action_request: Some("Check Codex CLI".into()),
             run_id: Some("run".into()),
             session_id: Some("session".into()),
             conversation_id: Some("chat".into()),
             ..Default::default()
-        }
+        };
+        steer(&ctx, "Check Codex CLI");
+        ctx
     }
     #[tokio::test]
     async fn client_requests_are_explicit_and_only_for_interactive_desktop() {
@@ -237,7 +283,10 @@ mod tests {
                 .await
                 .is_err());
         }
+        let run = desktop();
+        steer(&run, "Dùng Codex CLI để review");
         for cmd in [
+            "capabilities",
             "ls",
             "codex exec --help",
             "codex exec ",
@@ -245,7 +294,7 @@ mod tests {
             "opencode run review",
             "agy -p review",
         ] {
-            assert!(client_command(Some(&broker), &desktop(), cmd, None, 30)
+            assert!(client_command(Some(&broker), &run, cmd, None, 30)
                 .await
                 .is_err());
         }
@@ -264,6 +313,71 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn desktop_cli_dispatches_only_the_requested_action_once_across_clones() {
+        let capture = Arc::new(Capture::default());
+        let broker: SharedUserInputBroker = capture.clone();
+        let command = "codex exec model supplied content";
+        assert!(client_command(Some(&broker), &desktop(), command, None, 30)
+            .await
+            .is_err());
+        for ctx in [
+            ToolContext {
+                action_request: None,
+                ..desktop()
+            },
+            ToolContext {
+                conversation_id: Some("other".into()),
+                ..desktop()
+            },
+            ToolContext {
+                workspace_fenced: true,
+                operator_messages: Default::default(),
+                ..desktop()
+            },
+        ] {
+            assert!(client_command(Some(&broker), &ctx, command, None, 30)
+                .await
+                .is_err());
+            assert!(
+                client_command(Some(&broker), &ctx, "capabilities", None, 30)
+                    .await
+                    .is_err()
+            );
+        }
+        let ctx = ToolContext {
+            desktop_cli_redactor: Some(Arc::new(rushdino_security::SecretRedactor::new(vec![
+                "private-test-marker".into(),
+            ]))),
+            ..desktop()
+        };
+        steer(&ctx, "Dùng Codex CLI để review private-test-marker");
+        assert!(client_command(Some(&broker), &ctx, command, None, 30)
+            .await
+            .is_err());
+        steer(&ctx, "Dùng Codex CLI để review");
+        steer(&ctx, "review");
+        assert!(client_command(Some(&broker), &ctx, command, None, 30)
+            .await
+            .is_err());
+        steer(&ctx, "Dùng Codex CLI để review");
+        let other = ctx.clone();
+        let (a, b) = tokio::join!(
+            client_command(Some(&broker), &ctx, command, None, 30),
+            client_command(Some(&broker), &other, command, None, 30),
+        );
+        assert_ne!(a.is_ok(), b.is_ok());
+        let calls = capture.0.lock().unwrap();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(
+            calls[0].computer,
+            Some(ClientTask::Codex {
+                task: "review".into(),
+                timeout_seconds: 30,
+            })
+        );
+    }
+
+    #[tokio::test]
     async fn peer_desktop_request_is_addressed_to_its_own_chat() {
         let capture = Arc::new(Capture::default());
         let broker: SharedUserInputBroker = capture.clone();
@@ -273,6 +387,7 @@ mod tests {
             operator_chat_id: Some("desktop-peer:peer".into()),
             ..desktop()
         };
+        peer.operator_messages.write().unwrap()[0].conversation_id = "desktop-peer:peer".into();
         let spec = prepare_spec(
             serde_json::from_value(json!({
                 "kind":"form", "title":"Question",
@@ -306,13 +421,14 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn artifact_chat_cannot_launch_cli() {
+    async fn space_chat_cannot_launch_cli_even_with_explicit_intent() {
         let capture = Arc::new(Capture::default());
         let broker: SharedUserInputBroker = capture.clone();
         let ctx = ToolContext {
             mission_id: Some("space-file-example".into()),
             ..desktop()
         };
+        steer(&ctx, "Dùng Codex CLI để review");
         assert!(
             client_command(Some(&broker), &ctx, "codex exec review", None, 30)
                 .await
