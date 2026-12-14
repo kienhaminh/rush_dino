@@ -15,6 +15,10 @@ use crate::theme::{
 
 use super::sidebar_state::{APP_SIDEBAR_WIDTH, SIDEBAR_INSET};
 
+/// Most lines an error's reason takes in the card before it ends in "…"; the whole message stays
+/// one hover away.
+const ERROR_DETAIL_LINES: usize = 4;
+
 /// Width of the floating status card: it fits over the bottom of the app sidebar, inset like
 /// the footer under it on both sides, so it never covers the composer or the traffic lights.
 fn status_card_width() -> gpui::Pixels {
@@ -196,8 +200,11 @@ pub fn render_status_banner(app_state: &Entity<AppState>, cx: &App) -> Option<An
                 div()
                     .id("status-banner-detail")
                     .pl(px(22.0))
-                    // A note reads in full; an error keeps one line and shows the rest on hover.
-                    .when(!is_note, |this| this.truncate())
+                    // A note reads in full; an error wraps up to ERROR_DETAIL_LINES lines, and
+                    // its raw text shows on hover.
+                    .when(!is_note, |this| {
+                        this.line_clamp(ERROR_DETAIL_LINES).text_ellipsis()
+                    })
                     .type_size(TYPE_MICRO)
                     .text_color(rush.text_muted)
                     .child(detail)
