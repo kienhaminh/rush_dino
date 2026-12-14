@@ -7,7 +7,6 @@
 
 ## Boundaries
 
-- Never access `~/.rushdino`, real credentials or the OS Keychain. Use a disposable `RUSHDINO_HOME` and test fixtures.
 - Ask before pushing, opening a pull request or modifying the issue tracker.
 - Files in `crates/common/src/skills/` ship to product bots. They do not instruct contributors.
 
@@ -20,6 +19,8 @@
 
 ## Verification
 
-Run `scripts/check.sh` before finishing and before merging into dev. It checks formatting, Clippy, repository rules and tests affected by changes since `origin/dev`. Use `scripts/check.sh full` for all tests. On macOS, `scripts/check-worktree.sh <branch>` checks a committed branch in a disposable worktree.
+While iterating, run relevant tests as needed. Before finishing a task, scope formatting, Clippy and tests to the affected code and its dependents. For focused checks, use `scripts/check.sh focus <crate-directory> [--lib] [test-substring]` or `scripts/check.sh focus scripts [test_module]`.
+
+Run the default `scripts/check.sh` gate only before merging into `dev`. Reserve `scripts/check.sh full` for nightly checks. On macOS, `scripts/check-worktree.sh <branch>` checks a committed branch in a disposable worktree.
 
 Before committing, run `cargo fmt --all` at the root and `cargo fmt` in `crates/desktop/`. Report what you verified and any remaining limits.
