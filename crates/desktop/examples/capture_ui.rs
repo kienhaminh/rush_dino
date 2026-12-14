@@ -255,7 +255,7 @@ fn scenes() -> Vec<Scene> {
         scene("home_server_error", setup_home_server_error, false),
         scene("home_api_error", setup_home_api_error, false),
         scene("home_needs_provider", setup_home_needs_provider, false),
-        scene("server_connect", setup_server_connect, false),
+        scene("server_connect", setup_server_connect, true),
         scene(
             "server_connect_from_settings",
             |state| {
@@ -328,13 +328,21 @@ fn scenes() -> Vec<Scene> {
         click_scene("home_search", setup_home, |_, _| (SIDEBAR_SEARCH, 23.0)),
         // Sidebar "+" opens the new-bot editor overlay.
         // The Bots section's "+" button.
-        click_scene("home_bot_editor", setup_home, |_, _| (236.0, 228.0)),
+        click_scene("home_bot_editor", setup_home, NEW_BOT),
+        // Create bot with no name: the Name field's red edge and the error under the form.
+        steps_scene(
+            "home_bot_editor_invalid",
+            setup_home,
+            Some(NEW_BOT),
+            &[],
+            Some("enter"),
+        ),
         // Inspector close button (top right).
         click_scene("home_inspector_closed", setup_home, |w, _| (w - 36.0, 23.0)),
         // Inspector Work row opens that task's drawer on the Board.
-        click_scene("home_work_board", setup_home, |w, _| (w - 160.0, 386.0)),
+        click_scene("home_work_board", setup_home, |w, _| (w - 160.0, 425.0)),
         // Inspector Setup "Model" select opens its popup menu.
-        click_scene("home_setup_model", setup_home, |w, _| (w - 80.0, 747.0)),
+        click_scene("home_setup_model", setup_home, |w, _| (w - 80.0, 772.0)),
         // Board: view picker, columns, drawer, empty, loading and error; the small window
         // scrolls sideways.
         scene("board", setup_board, true),
@@ -527,6 +535,7 @@ fn scenes() -> Vec<Scene> {
             None,
         ),
         scene("brain_loading", setup_brain_loading, false),
+        scene("brain_empty", setup_brain_empty, false),
         scene("brain_error", setup_brain_error, false),
         steps_scene(
             "brain_keyboard_tab",
@@ -656,6 +665,7 @@ fn scenes() -> Vec<Scene> {
         }),
         scene("spaces_empty_folder", setup_spaces_empty_folder, false),
         scene("spaces_empty", setup_spaces_empty, false),
+        scene("spaces_loading", setup_spaces_loading, false),
         Scene {
             small: true,
             ..click_scene("spaces_home_new", setup_personal, |w, _| (w - 52.0, 23.0))
@@ -695,14 +705,12 @@ fn scenes() -> Vec<Scene> {
             setup_telegram_disconnected,
             TELEGRAM_CONNECT,
         ),
-        Scene {
-            small: true,
-            ..click_scene(
-                "telegram_dialog_enable",
-                setup_telegram_disabled,
-                TELEGRAM_CONNECT,
-            )
-        },
+        // Not at the small size: there the inspector's Connect row sits below the fold.
+        click_scene(
+            "telegram_dialog_enable",
+            setup_telegram_disabled,
+            TELEGRAM_CONNECT,
+        ),
         click_scene(
             "telegram_dialog_pairing",
             setup_telegram_pairing,
@@ -782,14 +790,6 @@ fn scenes() -> Vec<Scene> {
             &[],
             Some("enter"),
         ),
-        Scene {
-            small: true,
-            ..click_scene(
-                "telegram_dialog_pairing_small",
-                setup_telegram_pairing,
-                TELEGRAM_CONNECT,
-            )
-        },
         // Enter right after opening, empty field: validates in place, dialog stays open.
         steps_scene(
             "telegram_dialog_enter_empty",
@@ -1009,6 +1009,17 @@ fn scenes() -> Vec<Scene> {
             setup_settings_providers_signing_in,
             false,
         ),
+        // Before the CLI check answers, and when it fails.
+        scene(
+            "settings_providers_loading",
+            setup_settings_providers_loading,
+            false,
+        ),
+        scene(
+            "settings_providers_error",
+            setup_settings_providers_error,
+            false,
+        ),
         scene(
             "settings_server_devmode",
             setup_settings_server_devmode,
@@ -1067,6 +1078,16 @@ fn scenes() -> Vec<Scene> {
             setup_settings_connectors_error,
             false,
         ),
+        scene(
+            "settings_connectors_loading",
+            setup_settings_connectors_loading,
+            false,
+        ),
+        scene(
+            "settings_mcp_servers_loading",
+            setup_settings_mcp_servers_loading,
+            false,
+        ),
         scene("settings_mcp_servers", setup_settings_mcp_servers, true),
         scene("settings_sandbox", setup_settings_sandbox, true),
         scene(
@@ -1119,10 +1140,15 @@ fn scenes() -> Vec<Scene> {
         scene("settings_usage_dreaming", setup_usage_dreaming, true),
         scene("settings_usage_tasks", setup_usage_tasks, true),
         click_scene("settings_usage_tasks_trace", setup_usage_tasks, |_, _| {
-            (1024.0, 317.0)
+            (1024.0, 304.0)
         }),
         scene("settings_usage_sparse", setup_metrics_sparse, false),
         scene("settings_usage_empty", setup_metrics_empty, false),
+        scene(
+            "settings_usage_loading",
+            |state| setup_metrics_with(state, json!({ "loading": true })),
+            false,
+        ),
         scene("settings_usage_error", setup_metrics_error, false),
         scene(
             "settings_usage_refresh_error",
@@ -2796,6 +2822,12 @@ fn setup_personal(state: &mut AppState) {
     state.spaces.trees.insert(root.id.clone(), tree);
 }
 
+/// The Space list still on its way.
+fn setup_spaces_loading(state: &mut AppState) {
+    state.active_section = NavSection::Spaces;
+    state.spaces = Default::default();
+}
+
 fn setup_spaces_empty(state: &mut AppState) {
     state.active_section = NavSection::Spaces;
     state.spaces = Default::default();
@@ -3168,8 +3200,10 @@ fn setup_settings_providers(state: &mut AppState) {
 }
 
 /// The Bot Info panel's Telegram "Connect" button and "Create a routine" row (right-anchored).
-const TELEGRAM_CONNECT: ClickAt = |w, _| (w - 63.0, 665.0);
-const CREATE_ROUTINE: ClickAt = |w, _| (w - 195.0, 582.0);
+const TELEGRAM_CONNECT: ClickAt = |w, _| (w - 63.0, 691.0);
+/// The + beside "Bots" in the app sidebar.
+const NEW_BOT: ClickAt = |_, _| (236.0, 228.0);
+const CREATE_ROUTINE: ClickAt = |w, _| (w - 195.0, 610.0);
 
 fn setup_telegram_disconnected(_: &mut AppState) {
     telegram_snapshot::set(Some(json!({
@@ -3824,6 +3858,23 @@ fn setup_settings_providers_local_sign_in(state: &mut AppState) {
 }
 
 /// Settings › Providers on this computer, ChatGPT's sign-in waiting in the browser.
+/// No subscription, and the CLI check still running.
+fn setup_settings_providers_loading(state: &mut AppState) {
+    state.active_section = NavSection::Settings;
+    state.active_settings_section = SettingsSectionKind::Providers;
+    settings_snapshot::set(Some(SettingsFixture::default()));
+}
+
+/// The CLI check failed on the server.
+fn setup_settings_providers_error(state: &mut AppState) {
+    state.active_section = NavSection::Settings;
+    state.active_settings_section = SettingsSectionKind::Providers;
+    settings_snapshot::set(Some(SettingsFixture {
+        cli_providers: Some(Err("Server returned HTTP 502".to_owned())),
+        ..Default::default()
+    }));
+}
+
 fn setup_settings_providers_signing_in(state: &mut AppState) {
     setup_settings_providers_local_sign_in(state);
     settings_snapshot::set(Some(SettingsFixture {
@@ -4201,6 +4252,27 @@ fn setup_settings_mcp_servers_remove(state: &mut AppState) {
             ..Default::default()
         },
     );
+}
+
+/// The connector list not answered yet.
+fn setup_settings_connectors_loading(state: &mut AppState) {
+    setup_settings_server(state);
+    state.active_settings_section = SettingsSectionKind::Connectors;
+    settings_snapshot::set(Some(SettingsFixture {
+        config: Some(settings_config_fixture()),
+        connector_presets: Some(connector_presets_fixture()),
+        ..Default::default()
+    }));
+}
+
+fn setup_settings_mcp_servers_loading(state: &mut AppState) {
+    setup_settings_server(state);
+    state.active_settings_section = SettingsSectionKind::McpServers;
+    settings_snapshot::set(Some(SettingsFixture {
+        config: Some(settings_config_fixture()),
+        connector_presets: Some(connector_presets_fixture()),
+        ..Default::default()
+    }));
 }
 
 fn setup_settings_connectors_error(state: &mut AppState) {
@@ -4828,6 +4900,16 @@ fn setup_brain_undo_failed(state: &mut AppState) {
         "chg-guid".to_owned(),
         UndoState::Failed("Can't undo this: the record changed since".to_owned()),
     );
+}
+
+/// Memory loaded with nothing in it yet.
+fn setup_brain_empty(state: &mut AppState) {
+    state.active_section = NavSection::Brain;
+    let mut data = brain_fixture();
+    data.records = BrainLoad::Ready(Vec::new());
+    data.pins = BrainLoad::Ready(Vec::new());
+    data.changes = BrainLoad::Ready(Vec::new());
+    state.brain = data;
 }
 
 fn setup_brain_loading(state: &mut AppState) {
