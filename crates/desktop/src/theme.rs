@@ -1360,6 +1360,17 @@ pub fn list_row() -> Div {
         .items_center()
 }
 
+/// Where a list row's name starts when a logo leads it: past the [`ICON_TILE`] logo and the
+/// row's 12px gap.
+pub const ROW_NAME_INSET: Pixels = px(32.0);
+
+/// More of a list row under it, in the same item with no divider: an opened row's details, or
+/// the one value the row takes in place (a code to paste back). It starts where the row's name
+/// does. A field never goes in a row of its own: [`grouped_list`] would rule it off like an item.
+pub fn row_body() -> Div {
+    v_flex().w_full().pl(ROW_NAME_INSET).pb_3()
+}
+
 /// Label/value row (28px): label `textMuted`, value `text`, both 13px regular.
 pub fn kv_row(label: impl Into<SharedString>, value: impl IntoElement, rush: &RushTheme) -> Div {
     h_flex()

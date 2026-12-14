@@ -1008,6 +1008,12 @@ fn scenes() -> Vec<Scene> {
             setup_settings_providers_signing_in,
             false,
         ),
+        // Claude's sign-in waiting for the code its page shows, pasted back in its row.
+        scene(
+            "settings_providers_claude_paste",
+            setup_settings_providers_claude_paste,
+            false,
+        ),
         // Before the CLI check answers, and when it fails.
         scene(
             "settings_providers_loading",
@@ -4117,6 +4123,15 @@ fn setup_settings_providers_signing_in(state: &mut AppState) {
     settings_snapshot::set(Some(SettingsFixture {
         cli_providers: Some(Ok(cli_providers_fixture())),
         subscription_sign_in: Some(("ChatGPT", true)),
+        ..Default::default()
+    }));
+}
+
+fn setup_settings_providers_claude_paste(state: &mut AppState) {
+    setup_settings_providers_local_sign_in(state);
+    settings_snapshot::set(Some(SettingsFixture {
+        cli_providers: Some(Ok(cli_providers_fixture())),
+        subscription_sign_in: Some(("Claude", false)),
         ..Default::default()
     }));
 }

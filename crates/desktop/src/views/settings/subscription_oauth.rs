@@ -6,11 +6,12 @@ use super::{
     components::{DotTone, settings_group, settings_row_with_leading, status_line},
 };
 use crate::brand_logos::render_provider_logo;
-use crate::theme::{RushTheme, action_icon, field_control_sm, secondary_button};
+use crate::theme::{RushTheme, action_icon, field_control_sm, row_body, secondary_button};
 use gpui::{AppContext as _, Context, Entity, IntoElement, ParentElement, Styled, Window, div};
 use gpui_component::{
     Disableable as _, h_flex,
     input::{Input, InputState},
+    v_flex,
 };
 use gpui_kit_assets::IconName as KitIcon;
 use serde::Deserialize;
@@ -456,47 +457,52 @@ pub(crate) fn render_sign_in_session(
     } else {
         "anthropic"
     };
-    let mut rows = vec![
-        settings_row_with_leading(
-            render_provider_logo(provider, 20.0, cx),
-            session.label,
-            Some(status_line(tone, state, None, false, rush)),
-            Some(
-                session
-                    .error
-                    .clone()
-                    .unwrap_or_else(|| instruction.to_owned()),
-            ),
-            actions,
-            rush,
-        )
-        .into_any_element(),
-    ];
+    let mut row = v_flex().w_full().child(settings_row_with_leading(
+        render_provider_logo(provider, 20.0, cx),
+        session.label,
+        Some(status_line(tone, state, None, false, rush)),
+        Some(
+            session
+                .error
+                .clone()
+                .unwrap_or_else(|| instruction.to_owned()),
+        ),
+        actions,
+        rush,
+    ));
+    // The code goes back in the sign-in's own row, under its name: one item, no rule between.
     if let Some(input) = session.input.as_ref() {
-        rows.push(
-            h_flex()
-                .w_full()
-                .pb_3()
-                .gap_2()
-                .items_center()
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .child(field_control_sm(Input::new(input))),
-                )
-                .child(
-                    secondary_button("subscription-complete")
-                        .label("Complete sign-in")
-                        .disabled(session.busy)
-                        .on_click(
-                            cx.listener(|this, _, _, cx| this.complete_subscription_sign_in(cx)),
+        row =
+            row.child(
+                row_body().child(
+                    h_flex()
+                        .w_full()
+                        .gap_2()
+                        .items_center()
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .child(field_control_sm(Input::new(input))),
+                        )
+                        .child(
+                            secondary_button("subscription-complete")
+                                .label("Complete sign-in")
+                                .disabled(session.busy)
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.complete_subscription_sign_in(cx)
+                                })),
                         ),
-                )
-                .into_any_element(),
-        );
+                ),
+            );
     }
-    Some(settings_group(Some("Sign-in"), None, None, rows, rush))
+    Some(settings_group(
+        Some("Sign-in"),
+        None,
+        None,
+        [row.into_any_element()],
+        rush,
+    ))
 }
 
 #[cfg(test)]
