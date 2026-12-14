@@ -85,6 +85,7 @@ Why: a chat about a file needs the file in view and "this" to mean what the oper
 ### Results
 
 - **What the bots make is saved as files into a Space.** There is no Build or Research Space: coding and research happen in normal bot chats, and the deliverable is written into the requested Space. A file chat and its delegated turns use their own Space automatically. Generated images from those turns are saved directly in its root. From a general chat, a bot can copy an existing generated file into a chosen Space with `import_artifact`.
+- **Long replies.** Bots publish detailed reports as Markdown Results in the current or requested Space. With no destination, the `space` tool’s `default_space` action returns the pinned Space or ensures the personal Space by ID, even after a rename.
 - **A Result records a delivery.** The `space` tool records its title, summary, publishing bot and conversation. For a file or project it pins the delivered bytes and the evidence the turn actually read. For a web link it records the supplied URL. The operator can list deliveries newest first with `GET /api/spaces/:id/results`.
 
 ### Context Hub

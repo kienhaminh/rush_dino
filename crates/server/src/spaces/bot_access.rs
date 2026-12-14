@@ -32,6 +32,15 @@ impl SpaceStore {
         }
     }
 
+    pub(crate) async fn default_space_for_turn(&self, ctx: &ToolContext) -> Result<Space> {
+        if let Some(id) = self.pinned_space(ctx).await? {
+            return self.get(&id).await;
+        }
+        self.check_turn_may_change(ctx, super::store::PERSONAL_SPACE_ID)
+            .await?;
+        self.personal().await
+    }
+
     /// `space_id`, or for a fenced turn the Space it works in; a fenced turn may name no other.
     pub(crate) async fn space_for_turn(
         &self,

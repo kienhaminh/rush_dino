@@ -28,6 +28,8 @@ pub enum SpaceAction {
     CancelLocalJob,
     /// Every Space: id, name, folder.
     ListSpaces,
+    /// Resolve the current Space or ensure the personal Space for a delivery with no specified destination. Use its id as space_id.
+    DefaultSpace,
     /// The Space's tree: folders and files with kinds (a `*.canvas` folder is one canvas).
     ListFiles,
     /// One file's text.
@@ -145,7 +147,7 @@ impl TypedTool for SpaceTool {
          audio, video (`*.rdvideo`) and footage. Video projects require typed video edits; use read_timeline and read_transcript, then preview_edit and apply_edit against the returned revision. Media is not decoded by these actions. List Spaces, list and read \
          files, write text, make folders or files. Save reports, documents and other generated artifacts \
          as actual files in the Space for the task. In a Space file chat or its delegated work, omit \
-         space_id to use that same Space. In other chats use the requested Space; import_artifact \
+         space_id to use that same Space. In other chats use the requested Space or call default_space if unspecified. import_artifact \
          copies an existing file from your workspace or generated documents into it. Call save_result \
          with the saved relative path and a stable unique operation_id so it shows in Results; \
          use manifest_paths for additional project files. Reuse that ID only to retry the same \
@@ -174,13 +176,16 @@ impl SpaceTool {
         if matches!(args.action, SpaceAction::ListSpaces) {
             return Ok(json!({ "items": self.store.spaces_for_turn(ctx).await? }));
         }
+        if matches!(args.action, SpaceAction::DefaultSpace) {
+            return Ok(json!({ "space": self.store.default_space_for_turn(ctx).await? }));
+        }
         let id = self
             .store
             .space_for_turn(ctx, args.space_id.clone())
             .await?;
         let bot = ctx.actor_or_main().to_owned();
         match args.action {
-            SpaceAction::ListSpaces => unreachable!("handled above"),
+            SpaceAction::ListSpaces | SpaceAction::DefaultSpace => unreachable!("handled above"),
             SpaceAction::EnqueueLocalCheck
             | SpaceAction::EnqueueLocalRead
             | SpaceAction::EnqueueLocalRender
