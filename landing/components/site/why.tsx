@@ -74,9 +74,9 @@ const MORE: { icon: IconName | "github"; title: string; body: string }[] = [
     body: "Bot commands run in your system's sandbox, away from your keys, and ask you when they need more. Spend limits and auto-pause keep runs in check.",
   },
   {
-    icon: "sparkles",
-    title: "Learns how you work",
-    body: "While the team is idle, Dreaming turns what you said in chat into memory. You never have to rate a reply.",
+    icon: "laptop",
+    title: "Reach it from anywhere",
+    body: "Connect the desktop app from any computer over HTTPS, with Tailscale if you like, or message your bots on Telegram when you're out.",
   },
   {
     icon: "github",

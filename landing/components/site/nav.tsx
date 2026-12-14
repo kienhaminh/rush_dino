@@ -4,6 +4,7 @@ import { ThemeToggle } from "./theme";
 
 const LINKS = [
   { href: "#why", label: "Why RushDino" },
+  { href: "#features", label: "Features" },
   { href: "#how", label: "How it works" },
 ];
 

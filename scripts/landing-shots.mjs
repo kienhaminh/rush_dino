@@ -19,7 +19,7 @@ const viewports = [
 ].filter((vp) => !process.env.VIEWPORTS || process.env.VIEWPORTS.split(",").includes(vp.name));
 const schemes = (process.env.SCHEMES ?? "light,dark").split(",");
 const sections = (
-  process.env.SECTIONS ?? "top,why,how,download"
+  process.env.SECTIONS ?? "top,why,features,how,download"
 ).split(",");
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

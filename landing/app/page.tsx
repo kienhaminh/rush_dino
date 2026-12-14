@@ -1,5 +1,6 @@
 import { Closing, Footer } from "@/components/site/closing";
 import { PageEffects } from "@/components/site/effects";
+import { Features } from "@/components/site/features";
 import { Hero } from "@/components/site/hero";
 import { How } from "@/components/site/how";
 import { Nav } from "@/components/site/nav";
@@ -15,6 +16,7 @@ export default function Home() {
       <main>
         <Hero />
         <Why />
+        <Features />
         <How />
         <Closing />
       </main>
