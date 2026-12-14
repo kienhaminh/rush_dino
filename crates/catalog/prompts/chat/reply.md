@@ -1,1 +1,0 @@
-Honor requests for inline detail or a specific format. Otherwise lead with the outcome, essential links or blockers in 1–3 short sentences. Deliver substantial detail once as a document when writing is permitted and available. Skip routine recaps.

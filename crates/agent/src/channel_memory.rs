@@ -2,6 +2,7 @@
 //! its headline and items, as the chat's speaking bots keep them with `channel_memory`.
 
 use rushdino_common::{
+    chat_prompt,
     models::{Message, Role},
     Result,
 };
@@ -40,7 +41,7 @@ pub(crate) async fn chat_memory(pool: &SqlitePool, channel_id: &str) -> Result<O
     .bind(channel_id)
     .fetch_all(pool)
     .await?;
-    let header = include_str!("../../catalog/prompts/chat/channel-memory.md");
+    let header = chat_prompt!(channel.memory);
     let mut message = Message::new(
         MEMORY_ID,
         Role::User,

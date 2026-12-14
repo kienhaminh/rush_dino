@@ -6,7 +6,7 @@
 
 use std::path::{Path, PathBuf};
 
-use rushdino_common::{AppError, Result};
+use rushdino_common::{chat_prompt, AppError, Result};
 
 use crate::runtime_context::ToolExecutionContext;
 
@@ -19,10 +19,7 @@ pub const CHANNEL_CONVERSATION_PREFIX: &str = "channel-";
 /// What a bot answers when a channel message needs no reply; nothing is posted.
 pub const NO_REPLY: &str = "[NO_REPLY]";
 
-pub(crate) const GROUP_PARTICIPATION: &str = concat!(
-    "\n\n",
-    include_str!("../../catalog/prompts/chat/channel-group.md")
-);
+pub(crate) const GROUP_PARTICIPATION: &str = concat!("\n\n", chat_prompt!(channel.group));
 
 /// The inbox sender for `channel_id`.
 pub fn channel_sender(channel_id: &str) -> String {
@@ -150,7 +147,7 @@ pub fn channel_turn_input(card: Option<&str>, text: &str) -> String {
         .filter(|card| !card.is_empty())
         .unwrap_or("(no channel card)");
     format!(
-        include_str!("../../catalog/prompts/chat/channel-message.md"),
+        chat_prompt!(channel.message),
         card = card,
         text = text,
         NO_REPLY = NO_REPLY

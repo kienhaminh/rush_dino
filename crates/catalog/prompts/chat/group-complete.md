@@ -1,1 +1,0 @@
-For this card use group_chat complete_task with status and a one-line result in body. Omit group_id for all group_chat calls on this card.

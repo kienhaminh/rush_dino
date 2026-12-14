@@ -1,5 +1,5 @@
 //! Durable, silent notes. A note never schedules a recipient.
-use rushdino_common::{AppError, Result};
+use rushdino_common::{chat_prompt, AppError, Result};
 use serde::{Deserialize, Serialize};
 use sqlx::{Row, SqlitePool};
 use uuid::Uuid;
@@ -221,7 +221,7 @@ pub async fn snapshot_with_receipt(
     }
     let encoded = serde_json::to_string(&notes).map_err(|e| AppError::Agent(e.to_string()))?;
     let out = format!(
-        include_str!("../../catalog/prompts/chat/handoff.md"),
+        chat_prompt!(teamwork.handoff),
         total = total,
         encoded = encoded
     );

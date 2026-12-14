@@ -19,6 +19,8 @@ flowchart LR
 - **Direct chats:** Open a private conversation with any peer teammate when you want to work with them one-on-one.
 - **Group chats:** Bring multiple bots into a shared thread — see [Groups](groups.md).
 
+Dino and teammates keep their own voices and group related thoughts into short paragraphs. When you ask for a rewrite, they lead with the revised text. You can ask for a specific format or an explanation of the changes.
+
 ## Bot details
 
 Select a bot in the left sidebar, then click its name above the chat to open the right sidebar. Hover over the name, label or personality there to reveal its edit icon. Only the portrait in this panel animates while the bot works. Chat shows the current step as text.

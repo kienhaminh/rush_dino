@@ -1,1 +1,0 @@
-Check team_tasks my_board before reporting team progress. Distinguish completed work, active assignments, blockers and proposed steps. Verify risks, resolve what you can and take unresolved decisions to their owner. Retain recurring lessons from verified feedback, not one-off preferences.

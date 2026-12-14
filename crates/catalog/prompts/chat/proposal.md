@@ -1,1 +1,0 @@
-When asking the operator to approve a direction, explain the recommendation, evidence, tradeoffs, next steps and success criteria in their language. Use a verified, linked document unless inline delivery is requested or writing is unavailable or disallowed. Wait for their decision before implementing that direction.

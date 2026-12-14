@@ -1,6 +1,7 @@
 //! Turn context shared by Main and inbox deliveries. The bot definition is stable;
 //! the harness adds only instructions and session data applicable to this request.
 use rushdino_common::{
+    chat_prompt,
     models::{Message, Role},
     Result,
 };
@@ -11,10 +12,6 @@ use crate::{
     agent_manager::AgentTemplate, pinned_instructions::PinnedInstructions,
     skill_manager::LoadedSkill, system_prompt::runtime_prompt, tool_registry::SessionToolContext,
 };
-
-const ANALYSIS: &str = include_str!("../../../catalog/prompts/chat/analysis.md");
-
-const PROPOSAL: &str = include_str!("../../../catalog/prompts/chat/proposal.md");
 
 /// A fresh, bounded view for direct operator turns. Titles are board data, never instructions.
 async fn current_work(pool: &SqlitePool, bot: &str) -> Result<Option<Message>> {
@@ -31,10 +28,7 @@ async fn current_work(pool: &SqlitePool, bot: &str) -> Result<Option<Message>> {
     let mut data = Message::new(
         format!("board:{bot}"),
         Role::User,
-        format!(
-            include_str!("../../../catalog/prompts/chat/board.md"),
-            serde_json::json!(rows)
-        ),
+        format!(chat_prompt!(teamwork.board), serde_json::json!(rows)),
     );
     data.is_ephemeral = Some(true);
     Ok(Some(data))
@@ -94,6 +88,7 @@ impl TurnContext<'_> {
                 text.push_str(section);
             }
         };
+        append("chat-style", chat_prompt!(core.chat_style));
         if !matches!(scope.audience, Audience::Outside) {
             for guide in self.tools.active_prompt_guides(scope.mission) {
                 append("tool-guide", &guide);
@@ -105,33 +100,15 @@ impl TurnContext<'_> {
                 if self.tools.has_workspace_tool("skill_search")
                     && self.tools.has_workspace_tool("skill_load")
                 {
-                    append(
-                        "skill-search",
-                        include_str!("../../../catalog/prompts/chat/skill-search.md"),
-                    );
+                    append("skill-search", chat_prompt!(desktop.skill_search));
                 }
-                append(
-                    "planning",
-                    include_str!("../../../catalog/prompts/chat/planning.md"),
-                );
-                append("analysis", ANALYSIS);
-                append("proposal", PROPOSAL);
+                append("desktop", chat_prompt!(desktop.work));
                 if self.tools.has_workspace_tool("team_tasks") {
-                    append(
-                        "delegation",
-                        include_str!("../../../catalog/prompts/chat/delegation.md"),
-                    );
-                    append(
-                        "team-board",
-                        include_str!("../../../catalog/prompts/chat/team-board.md"),
-                    );
+                    append("teamwork", chat_prompt!(teamwork.coordination));
                     if !self.bot.description.trim().is_empty() {
                         append(
                             "role",
-                            &format!(
-                                include_str!("../../../catalog/prompts/chat/role.md"),
-                                self.bot.description.trim()
-                            ),
+                            &format!(chat_prompt!(teamwork.role), self.bot.description.trim()),
                         );
                     }
                     if let Some(work) = current_work(pool, bot).await? {
@@ -139,19 +116,13 @@ impl TurnContext<'_> {
                     }
                 }
                 if self.tools.has_workspace_tool("group_chat") {
-                    append(
-                        "group-chat",
-                        include_str!("../../../catalog/prompts/chat/group-chat.md"),
-                    );
+                    append("group-chat", chat_prompt!(group.guidance));
                 }
             }
             if let Some(folder) = self.project {
                 append(
                     "space",
-                    &format!(
-                        include_str!("../../../catalog/prompts/chat/space.md"),
-                        folder.display()
-                    ),
+                    &format!(chat_prompt!(space.folder), folder.display()),
                 );
             }
         }
@@ -164,10 +135,7 @@ impl TurnContext<'_> {
             append("pins", &crate::pinned_instructions::titled(&body));
         }
         if self.source == Some("background") {
-            append(
-                "ui-action",
-                include_str!("../../../catalog/prompts/chat/ui-action.md"),
-            );
+            append("ui-action", chat_prompt!(desktop.ui_action));
         }
         if let Some(hint) = self
             .source

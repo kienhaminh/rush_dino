@@ -10,7 +10,7 @@
 use chrono::Utc;
 use sqlx::SqlitePool;
 
-use rushdino_common::{models::DESKTOP_CONVERSATION_ID, Result};
+use rushdino_common::{chat_prompt, models::DESKTOP_CONVERSATION_ID, Result};
 
 /// Stable notification ID for the static first-run greeting bubble.
 pub const WELCOME_NOTIFICATION_ID: &str = "bootstrap:welcome";
@@ -20,7 +20,7 @@ pub const WELCOME_RUN_ID: &str = "bootstrap";
 pub const MAX_BOOTSTRAP_TURNS: i64 = 2;
 
 /// Default English greeting shown on a fresh install before any LLM call is made.
-pub const DEFAULT_WELCOME_MESSAGE: &str = include_str!("../../catalog/prompts/chat/welcome.md");
+pub const DEFAULT_WELCOME_MESSAGE: &str = chat_prompt!(identity.welcome);
 
 /// Seeds the static English greeting on a fresh database (idempotent across restarts).
 /// Returns `true` when the greeting was newly seeded.
@@ -97,7 +97,7 @@ pub async fn is_pending(pool: &SqlitePool) -> Result<bool> {
 /// Ephemeral bootstrap guidance attached to Main's initial `desktop` turns while pending.
 pub fn handoff_prompt() -> String {
     format!(
-        include_str!("../../catalog/prompts/chat/onboarding.md"),
+        chat_prompt!(identity.onboarding),
         DEFAULT_WELCOME_MESSAGE = DEFAULT_WELCOME_MESSAGE
     )
 }

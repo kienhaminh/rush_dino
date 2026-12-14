@@ -1,6 +1,6 @@
 //! Group membership and shared Kanban work.
 use crate::groups::Groups;
-use rushdino_common::{AppError, Result};
+use rushdino_common::{chat_prompt, AppError, Result};
 use serde_json::{json, Value};
 use sqlx::{Row, SqliteConnection, SqlitePool};
 
@@ -100,16 +100,10 @@ pub(crate) async fn attach_discussion(
     .await?;
     if !peers.is_empty() {
         prompt.push_str(&format!(
-            concat!(
-                "\n\n",
-                include_str!("../../catalog/prompts/chat/group-card.md")
-            ),
+            concat!("\n\n", chat_prompt!(group.card)),
             peers.join(", ")
         ));
     }
-    prompt.push_str(concat!(
-        "\n",
-        include_str!("../../catalog/prompts/chat/group-complete.md")
-    ));
+    prompt.push_str(concat!("\n", chat_prompt!(group.complete)));
     Ok(true)
 }

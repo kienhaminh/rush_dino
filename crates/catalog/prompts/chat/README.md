@@ -1,19 +1,21 @@
 # Chat prompts
 
-The agent embeds these files with `include_str!`. Keep fragments free of leading and trailing whitespace, including a final newline. Rust supplies the separators. In a `format!` template, preserve placeholders and escape literal braces as `{{` and `}}`.
+Edit the topic that owns the instruction, then rebuild the server. Keep instructions together when they apply to the same turns in the same order. Use a separate section when the audience, tool requirements or insertion point differs.
 
-## System message order
+| File | When it applies |
+| --- | --- |
+| [Core](core.md) | Shared bot rules and chat writing style. Reply and delivery failure guidance wrap the instructions for supported chat surfaces. |
+| [Desktop](desktop.md) | Direct work, skill discovery, wide chat delivery and background UI actions. |
+| [Teamwork](teamwork.md) | Delegation and board guidance for bots with team tasks, plus role, assignment and handoff templates. |
+| [Group](group.md) | Group tool guidance, member turns and group cards. |
+| [Telegram](telegram.md) | Direct message delivery, selections and cards. |
+| [Space](space.md) | Project folder scope and file chat messages. |
+| [Routines](routines.md) | Scheduled runs select the original chat or a private destination at admission. Quiet mode adds its own instruction. |
 
-1. Fresh databases and the fallback Main template share `main-personality.md` and `main-rules.md` via `common/src/bot_identity.rs`. Existing profiles keep their own values. `system_prompt.rs` renders the live bot name, editable personality, optional temperament, core rules and configured bot rules. `main-personality.md` supplies Main's default body.
-2. `engine/bootstrap.rs` adds active tool guides. Direct desktop turns can add skill discovery, planning, analysis, proposal, delegation, board guidance, the bot's role and group chat guidance. Available tools and audience determine which sections apply. The Space path follows when present.
-3. `TurnContext::prepare` adds applicable operator pins, any UI action instruction, the reply hint for the surface, admitted skill snapshots, activated policy revisions and channel group guidance. `reply_surface.rs` combines the shared reply guidance, delivery instructions and failure guidance.
+The [identity](templates/identity.md) templates supply bot introductions, Main defaults, greetings and onboarding. Existing profiles keep their own settings. [Context](templates/context.md) covers operator excerpts, pins, policies and selected skills. [Inbox](templates/inbox.md) and [channel](templates/channel.md) templates keep teammate handoffs and outside messages distinct. [Repository](templates/repository.md) instructions accompany relevant tool results.
 
-## Separate inputs
+## How sections reach the model
 
-Board rows, handoffs, operator excerpts, channel memory and recent discussion arrive as temporary history. Fresh installs use the welcome text in the initial notification and the onboarding message. Inbox turns use the relevant greeting, teammate, group, card or channel template. Rust supplies message metadata, excerpts and task details. Repository guidance accompanies tool results when the agent encounters a repository's instruction files.
+The [build script](../../../common/build.rs) embeds each section as a Rust string literal. For example, `chat_prompt!(desktop.skill_search)` reads the **Skill search** section in [desktop.md](desktop.md). The file stem identifies the topic, including for files under `templates/`. Use unique stems and start each section with a level-one heading of words separated by spaces. The heading and outer whitespace are stripped. Lower-level headings, internal line breaks and placeholders are preserved. In `format!` templates, escape literal braces as `{{` and `}}`.
 
-## Inbox and scheduled runs
-
-Direct channel requests use [channel-message](channel-message.md). A teammate working on an outside request keeps the outside boundary and uses [channel-relay](channel-relay.md) for the private handoff. Follow-ups retain [inbox-follow-up](inbox-follow-up.md).
-
-At admission, choose [routine-origin](routine-origin.md) for chat delivery or [routine-private](routine-private.md) for a peer run with no destination. Append [routine-quiet](routine-quiet.md) only if completion handles silence.
+[System prompt assembly](../../../agent/src/system_prompt.rs) combines identity, personality, temperament, core rules and bot rules. [TurnContext::prepare](../../../agent/src/engine/bootstrap.rs) adds chat style for every bot, then applicable tool guides, desktop and team instructions, Space scope, pins, UI actions, reply guidance, skills, policies and channel rules. [Reply routing](../../../agent/src/reply_surface.rs) selects delivery instructions by conversation source. Keep dynamic board rows and conversation excerpts in temporary history so the system prefix stays stable.

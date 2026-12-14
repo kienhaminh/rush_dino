@@ -1,24 +1,22 @@
 //! The system layer that tells the model where an assistant reply is read.
 
-use rushdino_common::models::TELEGRAM_DM_SOURCE;
+use rushdino_common::{chat_prompt, models::TELEGRAM_DM_SOURCE};
 
 macro_rules! chat_hint {
     ($delivery:expr) => {
         concat!(
-            include_str!("../../catalog/prompts/chat/reply.md"),
+            chat_prompt!(core.reply),
             " ",
             $delivery,
             " ",
-            include_str!("../../catalog/prompts/chat/delivery-failure.md")
+            chat_prompt!(core.delivery_failure)
         )
     };
 }
 
-pub const TELEGRAM_DM_HINT: &str =
-    chat_hint!(include_str!("../../catalog/prompts/chat/telegram-dm.md"));
+pub const TELEGRAM_DM_HINT: &str = chat_hint!(chat_prompt!(telegram.direct));
 
-pub const WIDE_CHAT_HINT: &str =
-    chat_hint!(include_str!("../../catalog/prompts/chat/wide-chat.md"));
+pub const WIDE_CHAT_HINT: &str = chat_hint!(chat_prompt!(desktop.delivery));
 
 /// The hint for a conversation, fixed by its `source` so the cached prompt
 /// prefix stays the same turn to turn.

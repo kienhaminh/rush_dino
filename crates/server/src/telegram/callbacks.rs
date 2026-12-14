@@ -5,7 +5,7 @@ use crate::{
     runtime_state::RuntimeState,
 };
 use rushdino_common::models::{LOCAL_CONVERSATION_OWNER_ID, TELEGRAM_DM_SOURCE};
-use rushdino_common::{AppError, Result};
+use rushdino_common::{chat_prompt, AppError, Result};
 
 impl TelegramManager {
     pub(super) async fn process_card_callback(
@@ -63,7 +63,7 @@ impl TelegramManager {
             return Ok(());
         }
         let text = format!(
-            include_str!("../../../catalog/prompts/chat/telegram-selection.md"),
+            chat_prompt!(telegram.selection),
             serde_json::json!({"question": selection.prompt, "choice": selection.label, "value": selection.value, "card_id": selection.card_id, "clicker_id": callback.from.id, "clicker_name": callback.from.display_name()})
         );
         let Some(channel_id) = selection.channel_id.as_deref() else {

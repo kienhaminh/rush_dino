@@ -1,5 +1,5 @@
 //! Durable group deliveries on the ordinary inbox queue.
-use rushdino_common::{AppError, Result};
+use rushdino_common::{chat_prompt, AppError, Result};
 use sqlx::{Row, SqliteConnection, SqlitePool};
 use uuid::Uuid;
 
@@ -221,7 +221,7 @@ pub async fn turn_input(pool: &SqlitePool, message: &str) -> Result<Option<(Stri
     let space = space
         .map(|id| {
             format!(
-                include_str!("../../../catalog/prompts/chat/group-space.md"),
+                chat_prompt!(group.space),
                 space_name.unwrap_or_default(),
                 id = id
             )
@@ -231,7 +231,7 @@ pub async fn turn_input(pool: &SqlitePool, message: &str) -> Result<Option<(Stri
         .map(|text| format!("\nReplying to: {}", clip(&text, 2000)))
         .unwrap_or_default();
     let input = format!(
-        include_str!("../../../catalog/prompts/chat/group-message.md"),
+        chat_prompt!(group.message),
         title = title,
         members = members,
         bot = bot,

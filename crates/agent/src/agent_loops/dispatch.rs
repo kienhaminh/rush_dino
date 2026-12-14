@@ -1,7 +1,7 @@
 use chrono::{DateTime, Utc};
 use uuid::Uuid;
 
-use rushdino_common::{AppError, Result};
+use rushdino_common::{chat_prompt, AppError, Result};
 
 use crate::{
     agent_manager::AgentManager,
@@ -21,16 +21,13 @@ pub(crate) fn routine_input(content: &str, has_destination: bool, quiet: bool) -
     const LEGACY_QUIET: &str = "\n\nQuiet mode is enabled: if there is nothing actionable or new to report, reply with `[NO_UPDATE]`.";
     let task = content.strip_suffix(LEGACY_QUIET).unwrap_or(content);
     let delivery = if has_destination {
-        include_str!("../../../catalog/prompts/chat/routine-origin.md")
+        chat_prompt!(routines.origin)
     } else {
-        include_str!("../../../catalog/prompts/chat/routine-private.md")
+        chat_prompt!(routines.private)
     };
     let mut input = format!("{task}\n\n{delivery}");
     if quiet {
-        input.push_str(concat!(
-            "\n",
-            include_str!("../../../catalog/prompts/chat/routine-quiet.md")
-        ));
+        input.push_str(concat!("\n", chat_prompt!(routines.quiet)));
     }
     input
 }

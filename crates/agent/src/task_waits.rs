@@ -5,7 +5,7 @@ use crate::{
     team_board::task_brief,
 };
 use chrono::{DateTime, Utc};
-use rushdino_common::{AppError, Result};
+use rushdino_common::{chat_prompt, AppError, Result};
 use serde_json::{json, Value};
 use sqlx::{Row, SqliteConnection, SqlitePool};
 
@@ -254,7 +254,7 @@ async fn reconcile(store: &AgentMessageStore, id: &str) -> Result<()> {
                         to,
                         kind: Some("blocker".into()),
                         content: format!(
-                            include_str!("../../catalog/prompts/chat/overdue.md"),
+                            chat_prompt!(teamwork.overdue),
                             id = id,
                             owner = owner,
                             reason = reason

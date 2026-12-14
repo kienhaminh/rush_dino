@@ -1,5 +1,5 @@
 //! Operator-activated, revision-pinned policy. Scope identifiers come from turn admission.
-use rushdino_common::{AppError, Result};
+use rushdino_common::{chat_prompt, AppError, Result};
 use sqlx::{Row, SqlitePool};
 use std::collections::BTreeMap;
 
@@ -99,7 +99,7 @@ pub async fn for_turn(
             Policy {
                 rank,
                 text: format!(
-                    include_str!("../../catalog/prompts/chat/policy-binding.md"),
+                    chat_prompt!(context.policy_binding),
                     id = id,
                     path = path,
                     revision = revision,
@@ -118,11 +118,7 @@ pub async fn for_turn(
             )));
         }
         if rendered.is_empty() {
-            rendered.push_str(concat!(
-                "\n\n",
-                include_str!("../../catalog/prompts/chat/policies.md"),
-                "\n"
-            ));
+            rendered.push_str(concat!("\n\n", chat_prompt!(context.policies), "\n"));
         }
         rendered.push_str(&rule.text);
         rendered.push('\n');

@@ -3,6 +3,7 @@ use std::sync::Arc;
 use uuid::Uuid;
 
 use rushdino_common::{
+    chat_prompt,
     models::{Message, Role},
     AppError, Result,
 };
@@ -64,17 +65,11 @@ fn peer_turn_input(message: &AgentMessage, channel: Option<&str>, provisional: b
         crate::channel_turn::channel_turn_input(message.channel_card.as_deref(), &message.content)
     } else {
         let reply_hint = if message.reply_to_message_id.is_some() {
-            format!(
-                include_str!("../../../catalog/prompts/chat/inbox-follow-up.md"),
-                message.from_agent
-            )
+            format!(chat_prompt!(inbox.follow_up), message.from_agent)
         } else if channel.is_some() {
-            include_str!("../../../catalog/prompts/chat/channel-relay.md").to_owned()
+            chat_prompt!(channel.relay).to_owned()
         } else {
-            format!(
-                include_str!("../../../catalog/prompts/chat/inbox-reply.md"),
-                message.from_agent
-            )
+            format!(chat_prompt!(inbox.reply), message.from_agent)
         };
         let mut extra_blocks = Vec::new();
         if let Some(proof) = message
@@ -118,15 +113,12 @@ fn peer_turn_input(message: &AgentMessage, channel: Option<&str>, provisional: b
             String::new()
         } else {
             format!(
-                concat!(
-                    include_str!("../../../catalog/prompts/chat/inbox-outside.md"),
-                    "\n"
-                ),
+                concat!(chat_prompt!(inbox.outside), "\n"),
                 message.from_agent, sources
             )
         };
         format!(
-            include_str!("../../../catalog/prompts/chat/inbox-message.md"),
+            chat_prompt!(inbox.message),
             message.from_agent,
             message.kind,
             message.id,

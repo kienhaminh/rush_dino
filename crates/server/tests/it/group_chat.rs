@@ -2,6 +2,7 @@
 use std::time::{Duration, Instant};
 
 use reqwest::Method;
+use rushdino_common::chat_prompt;
 use serde_json::{json, Value};
 
 use crate::support::tool_llm::ToolHarness;
@@ -230,21 +231,28 @@ async fn open_messages_invite_members_and_mentions_target_one_without_dm_leak() 
             "private context leaked into group turn"
         );
         for request in group_requests {
-            let hints = request["messages"]
+            let instructions = request["messages"]
                 .as_array()
                 .unwrap()
                 .iter()
                 .filter(|m| matches!(m["role"].as_str(), Some("system" | "developer")))
                 .filter_map(|m| m["content"].as_str())
-                .map(|text| {
-                    assert!(!text.contains("look them up early"));
-                    assert!(!text.contains("Use team_room"));
-                    assert!(!text.contains("When asking the operator to approve"));
-                    assert!(!text.contains("search installed skills"));
-                    text.matches(rushdino_agent::reply_surface::WIDE_CHAT_HINT)
-                        .count()
-                })
-                .sum::<usize>();
+                .collect::<Vec<_>>()
+                .join("\n");
+            assert!(!instructions.contains("look them up early"));
+            assert!(!instructions.contains("Use team_room"));
+            assert!(!instructions.contains("When asking the operator to approve"));
+            assert!(!instructions.contains("search installed skills"));
+            for shared in [chat_prompt!(core.rules), chat_prompt!(core.chat_style)] {
+                assert_eq!(
+                    instructions.matches(shared).count(),
+                    1,
+                    "shared rules for Main and peers"
+                );
+            }
+            let hints = instructions
+                .matches(rushdino_agent::reply_surface::WIDE_CHAT_HINT)
+                .count();
             assert_eq!(hints, 1, "each group turn gets one chat delivery hint");
         }
     }
