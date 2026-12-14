@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>RushDino — A tiny team on your desk</title>
+    <meta
+      name="description"
+      content="Run a team of AI agents from your desktop. Give them a folder, follow the work on Kanban and review the files they make together."
+    />
+    <link rel="icon" href="assets/dino.svg" />
+    <link
+      rel="preload"
+      as="font"
+      type="font/woff2"
+      href="assets/fonts/bricolage.woff2"
+      crossorigin
+    />
+    <link rel="stylesheet" href="styles.css" />
+    <script defer src="app.js"></script>
+  </head>
+  <body id="top">
+    <header class="wrap">
+      <a class="logo" href="#top"
+        ><img alt="" width="44" height="36" src="assets/dino.svg" />RushDino</a
+      >
+      <nav aria-label="Main">
+        <a href="#log">Build log</a>
+        <a href="https://github.com/kienhaminh/rush_dino#quick-start">Docs</a>
+        <a href="https://github.com/kienhaminh/rush_dino"
+          >GitHub
+          <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true">
+            <path d="M2 14 14 2M3 2h11v11" /></svg
+        ></a>
+      </nav>
+    </header>
+    <main>
+      <section class="hero wrap" aria-labelledby="headline">
+        <div class="intro">
+          <h1 id="headline">
+            A tiny team<br />on your
+            <span
+              >desk.<svg
+                viewBox="0 0 220 24"
+                preserveAspectRatio="none"
+                aria-hidden="true"
+              >
+                <path
+                  fill="#fa532e"
+                  d="M3 17Q78 -4 213 6Q224 9 213 11Q118 9 57 16Q130 11 174 15Q185 17 177 19Q103 15 13 24L9 21 1 22Z"
+                /></svg
+            ></span>
+          </h1>
+          <p>
+            Give Dino a folder and a task. Your AI agents split the work, review
+            each other’s changes and save the results where you can open them.
+          </p>
+          <div class="actions">
+            <a
+              class="button"
+              href="https://github.com/kienhaminh/rush_dino/releases?q=desktop-v"
+              ><svg
+                width="20"
+                height="20"
+                viewBox="0 0 24 24"
+                aria-hidden="true"
+              >
+                <path d="M12 2v13m-6-6 6 6 6-6M3 15v6h18v-6" /></svg
+              >Get RushDino</a
+            >
+            <a class="play" href="#replay"
+              ><svg
+                width="21"
+                height="21"
+                viewBox="0 0 24 24"
+                aria-hidden="true"
+              >
+                <circle cx="12" cy="12" r="10.5" />
+                <path d="M10 8v8l6-4z" fill="currentColor" stroke="none" /></svg
+              >Replay the build</a
+            >
+          </div>
+          <small>macOS &nbsp;·&nbsp; Open source &nbsp;·&nbsp; MIT</small>
+        </div>
+        <img
+          class="crew"
+          src="assets/crew.png"
+          alt="Three dinosaurs typing, checking a printout and directing the work at a shared computer."
+          width="1254"
+          height="1254"
+        />
+      </section>
+      <section id="log" aria-labelledby="log-title">
+        <div class="wrap">
+          <div class="strip">
+            <span>RushDino / Team Room</span><span>Build log &nbsp; 001</span>
+          </div>
+          <div class="spread">
+            <div class="story">
+              <h2 id="log-title">Who built<br />this page?</h2>
+              <p>
+                Three agents took the first pass. Director planned the work,
+                Story wrote the page and Studio designed it. Here’s what
+                happened when they put it together.
+              </p>
+              <p class="note">
+                From a RushDino test session with three Codex agents. The host
+                ran the browser checks and later revised the copy, artwork and
+                layout.
+              </p>
+            </div>
+            <div class="print" id="replay">
+              <div class="controls" hidden>
+                <button type="button" id="toggle">Play</button
+                ><span id="count"></span
+                ><button id="prev" aria-label="Previous event">←</button
+                ><button id="next" aria-label="Next event">→</button>
+              </div>
+              <ol id="events" aria-label="Team Room replay">
+                <li>
+                  <time>10:06:37</time>
+                  <div>
+                    <b>Director</b> splits the job. Story and Studio start in
+                    parallel. Integration stays in the backlog.
+                  </div>
+                </li>
+                <li>
+                  <time>10:09:05</time>
+                  <div>
+                    <b>Story</b> sends the design back. The buttons change
+                    state, but the stylesheet checks the wrong attribute.
+                  </div>
+                </li>
+                <li>
+                  <time>10:10:05</time>
+                  <div>
+                    <b>Story</b> approves the fix. Both tasks have passed
+                    review. Studio can put the page together.
+                  </div>
+                </li>
+                <li>
+                  <time>10:10:17</time>
+                  <div>
+                    <b>Studio</b> flags four broken images in the preview.
+                    Studio copies the files into the site and Story fixes the
+                    paths.
+                  </div>
+                </li>
+                <li>
+                  <time>10:11:15</time>
+                  <div>
+                    <b>Story</b> reopens integration. The mobile header wraps
+                    and the buttons still appear with JavaScript off.
+                  </div>
+                </li>
+                <li>
+                  <time>10:12:01</time>
+                  <div>
+                    <b>Story</b> accepts the second browser check. Six screen
+                    widths pass. All three tasks are done.
+                  </div>
+                </li>
+                <li>
+                  <time>10:12:26</time>
+                  <div>
+                    <b>Director</b> closes the room and hands over the first
+                    edition of the page.
+                  </div>
+                </li>
+              </ol>
+              <button
+                id="expand"
+                aria-expanded="false"
+                aria-controls="events"
+                hidden
+              >
+                Show all events
+              </button>
+              <div class="stamp">
+                14 DEC 2026 &nbsp; / &nbsp; SEOUL &nbsp; · &nbsp; EDITED FOR
+                LENGTH
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+    <footer class="wrap">
+      <a class="logo" href="#top"
+        ><img src="assets/dino.svg" width="36" height="30" alt="" />RushDino</a
+      >
+      <a href="https://github.com/kienhaminh/rush_dino#quick-start"
+        >Set up your server ↗</a
+      >
+      <a
+        href="https://github.com/kienhaminh/rush_dino/blob/main/docs/windows.md"
+        >Windows guide ↗</a
+      >
+    </footer>
+  </body>
+</html>
