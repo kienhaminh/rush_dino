@@ -115,16 +115,17 @@ With Git and rustup installed, clone the repository and start both processes in 
 git clone https://github.com/kienhaminh/rush_dino.git
 cd rush_dino
 cargo install cargo-watch
-./scripts/dev-server-desktop.sh --pair
+./scripts/run.sh --pair
 ```
 
-Follow the pairing instructions printed in the terminal. This mode uses a separate development home and reloads both processes as you edit. Add `--once` to run without file watchers or `--desktop-only` to watch just the UI.
+Follow the pairing instructions printed in the terminal. This mode uses a separate development home and reloads both processes as you edit. To run and reload them independently in separate terminals, start `./scripts/run.sh --server` first and `./scripts/run.sh --desktop` in another terminal. Add `--once` to run without file watchers or `--desktop-only` to watch just the UI.
 
 ### Development tools
 
 | Task | Command |
 | --- | --- |
-| Start both watchers using the older shortcut | `./scripts/dev-watch.sh --desktop` |
+| Build the workspace or macOS desktop bundle | `./scripts/build.sh` · `./scripts/build.sh --app` |
+| Run server and desktop watchers separately | `./scripts/run.sh --server` · `./scripts/run.sh --desktop` |
 | Inspect the last ten runs in a disposable database | `RUSHDINO_HOME=/path/to/test-home scripts/sanity/inspect.sh runs 10` opens SQLite read-only. The script also accepts `messages` and `spans`. |
 | Scan both Rust workspaces for unused code | `python3 scripts/deadcode.py --full` exits with status 1 for findings. Check that both indexes finished and no checks were skipped. |
 | Compare agent runs and Dreaming with a scripted provider | `python3 scripts/eval.py demo` runs the scripted evaluation suite. |
@@ -155,7 +156,7 @@ The Docker Hub job needs the repository secrets `DOCKERHUB_USERNAME` and `DOCKER
 
 From a clean, synchronized `dev`, run `./scripts/release.sh patch --publish` to open a release PR into `main`, wait for checks, merge it, then build and upload the package from this Mac. Use `patch --latest` or `patch --beta` to prepare a PR for manual review instead. To retry after a merge or add another platform from a supported machine, run `./scripts/local-desktop-release.sh vX.Y.Z <merge-commit>`.
 
-For a local installer, `./scripts/build-mac-installer.sh` writes `dist/RushDino-<version>-<arch>.dmg`. Set `APPLE_SIGNING_IDENTITY` and `APPLE_NOTARY_PROFILE` for signing and notarization. Otherwise the build uses ad hoc signing.
+For a local installer, `./scripts/build.sh --dmg` writes `dist/RushDino-<version>-<arch>.dmg`. Set `APPLE_SIGNING_IDENTITY` and `APPLE_NOTARY_PROFILE` for signing and notarization. Otherwise the build uses ad hoc signing.
 
 </details>
 

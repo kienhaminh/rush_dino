@@ -2,14 +2,14 @@
 """Draws Pocket Rex, the app's branded mascot: one parts list emits the rest SVG,
 the 5-second Lottie loop and the character file in assets/mascot/.
 
-    python3 scripts/mascot-avatar.py
+    python3 landing/scripts/mascot-avatar.py
 """
 import json
 import math
 import re
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parents[2]
 OUT = ROOT / "assets/mascot"
 FRAMES = 120
 

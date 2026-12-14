@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Capture every landing section in light and dark at desktop, laptop, tablet and mobile sizes.
-// Usage: [SECTIONS=a,b] [VIEWPORTS=desktop,laptop,tablet,portrait,mobile] [SCHEMES=light,dark] [MOTION=reduce] node scripts/landing-shots.mjs [url] [outDir]
+// Usage: [SECTIONS=a,b] [VIEWPORTS=desktop,laptop,tablet,portrait,mobile] [SCHEMES=light,dark] [MOTION=reduce] node landing/scripts/shots.mjs [url] [outDir]
 import { spawn } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
