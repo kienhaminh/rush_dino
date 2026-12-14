@@ -510,7 +510,11 @@ impl SpacesView {
                     )
             })
         };
-        action_icon("spaces-new", KitIcon::Plus, "Create a file or folder")
+        // One "+ New" button, as on the overview: everything that adds to this folder, creating
+        // or importing, is in its menu.
+        primary_button("spaces-new")
+            .icon(Icon::new(KitIcon::Plus).size(px(14.0)))
+            .label("New")
             .dropdown_menu(move |menu, _, _| {
                 let on = |f: fn(&mut SpacesView, &mut Window, &mut Context<SpacesView>)| {
                     let entity = entity.clone();

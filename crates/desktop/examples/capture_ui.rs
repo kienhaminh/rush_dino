@@ -635,7 +635,7 @@ fn scenes() -> Vec<Scene> {
             "spaces_subfolder_new",
             setup_spaces,
             Some(|w, _| (426.0 + shift(w), 108.0)),
-            &[|w, _| (w - 443.0, 68.0)],
+            &[|w, _| (w - 356.0, 68.0)],
             None,
         ),
         // Knowledge in a Space's files: pages shared with the team are tagged, Dreaming's
@@ -673,14 +673,14 @@ fn scenes() -> Vec<Scene> {
             &[],
             Some("r e"),
         ),
-        // "New" opens the menu of folder, canvas, song, doc and upload.
-        click_scene("spaces_new_menu", setup_spaces, |w, _| (w - 417.0, 68.0)),
+        // "+ New" opens the menu of folder, canvas, song, doc and adding files.
+        click_scene("spaces_new_menu", setup_spaces, |w, _| (w - 356.0, 68.0)),
         click_scene("spaces_all_folders", setup_spaces, SPACES_CRUMB_HOME),
         steps_scene(
             "spaces_filtered",
             setup_spaces,
-            Some(|w, _| (w - 473.0, 68.0)),
-            &[|w, _| (w - 473.0, 159.0)],
+            Some(|w, _| (w - 434.0, 68.0)),
+            &[|w, _| (w - 434.0, 152.0)],
             None,
         ),
         // Bot Info dialogs: Telegram (Connect) and routines (Create a routine).

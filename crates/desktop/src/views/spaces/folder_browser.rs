@@ -705,18 +705,7 @@ impl SpacesView {
                     tools = tools.child(self.render_filter_menu(contents.counts.clone(), cx));
                 }
                 if !home && (!in_local || mount_available) {
-                    tools = tools.child(self.render_new_menu(space, cx)).child(
-                        primary_button("spaces-add-files")
-                            .ml_1()
-                            .label(if parent.is_empty() {
-                                "Add files"
-                            } else if in_local {
-                                "Copy files here"
-                            } else {
-                                "Add to server"
-                            })
-                            .on_click(cx.listener(|this, _, window, cx| this.upload(window, cx))),
-                    );
+                    tools = tools.child(div().ml_1().child(self.render_new_menu(space, cx)));
                 }
                 v_flex()
                     .gap_2()
