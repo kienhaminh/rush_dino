@@ -251,6 +251,8 @@ fn scenes() -> Vec<Scene> {
         scene("home_starting", setup_home_starting, false),
         scene("home_server_error", setup_home_server_error, false),
         scene("home_api_error", setup_home_api_error, false),
+        // Chat can't start: the server's own error, as the card shows it.
+        scene("home_provider_error", setup_home_provider_error, false),
         scene("home_needs_provider", setup_home_needs_provider, false),
         scene("server_connect", setup_server_connect, true),
         scene(
@@ -2535,6 +2537,14 @@ fn setup_home_server_error(state: &mut AppState) {
 
 fn setup_home_api_error(state: &mut AppState) {
     state.last_error = Some("Couldn't load conversations. The server timed out.".to_owned());
+}
+
+fn setup_home_provider_error(state: &mut AppState) {
+    state.last_error = Some(
+        "provider error: Connect your ChatGPT or Claude subscription in Settings → Providers to \
+         enable chat on this server."
+            .to_owned(),
+    );
 }
 
 /// A fresh install: Main alone, and a server with no subscription or signed-in coding CLI.

@@ -12,6 +12,9 @@ use crate::state::AppState;
 
 /// The app sidebar's width.
 pub const APP_SIDEBAR_WIDTH: Pixels = px(256.0);
+/// Side inset of what sits along the sidebar's bottom: the footer's rings and buttons, and the
+/// status card floating above them.
+pub const SIDEBAR_INSET: Pixels = px(10.0);
 
 /// Below this window width the sidebar hides itself (until the operator says otherwise).
 pub const AUTO_HIDE_WIDTH: Pixels = px(1000.0);

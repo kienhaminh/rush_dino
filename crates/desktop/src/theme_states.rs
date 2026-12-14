@@ -209,7 +209,8 @@ pub fn load_failed(
 
 /// A failed request as a sentence a person can act on. Transport text ("error sending request
 /// for url (…)") and bare status codes become what happened, with the code kept in brackets for
-/// support; a sentence the server wrote passes through.
+/// support; a sentence the server wrote passes through, without the error kind it was sent
+/// under ("provider error: ").
 pub fn plain_reason(error: &str) -> String {
     let error = error.trim();
     let lower = error.to_ascii_lowercase();
@@ -232,12 +233,44 @@ pub fn plain_reason(error: &str) -> String {
             _ => format!("The server returned an error (HTTP {code})."),
         };
     }
-    let first = error.lines().next().unwrap_or_default().trim();
+    let first = without_error_kind(error.lines().next().unwrap_or_default().trim());
     if first.is_empty() {
         "Something went wrong.".to_owned()
     } else {
         first.to_owned()
     }
+}
+
+/// The kinds the server names its errors by (`AppError`'s "provider error: …"), which say
+/// nothing to the person reading the sentence after them.
+const ERROR_KINDS: [&str; 9] = [
+    "provider error",
+    "agent error",
+    "validation error",
+    "configuration error",
+    "database error",
+    "migration error",
+    "io error",
+    "not found",
+    "conflict",
+];
+
+/// `message` without a leading server error kind, also one with its reason in brackets
+/// ("provider error (rate_limit): …").
+fn without_error_kind(message: &str) -> &str {
+    for kind in ERROR_KINDS {
+        let Some(rest) = message.strip_prefix(kind) else {
+            continue;
+        };
+        let rest = match rest.strip_prefix(" (") {
+            Some(bracketed) => bracketed.split_once(')').map_or(rest, |(_, after)| after),
+            None => rest,
+        };
+        if let Some(sentence) = rest.strip_prefix(':') {
+            return sentence.trim_start();
+        }
+    }
+    message
 }
 
 /// The status in a bare "Server returned HTTP 502" message, if that is all the message says.
