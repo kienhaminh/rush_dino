@@ -1156,6 +1156,19 @@ async fn merge_hints_require_live_regular_files_and_cannot_replace() {
     let key = random_key();
     let path = "space-files/s1/already-here.bin";
     source.write(path, &"A".repeat(65536));
+    // Measure the exact saving independently of how many bundled skills ship with each home.
+    let before = export(
+        &source,
+        &key,
+        ExportOptions {
+            compress: true,
+            merge_hints: Some(shared_paths(&source, &target).await),
+            ..Default::default()
+        },
+    )
+    .await;
+    let before_bytes = inspect(&before).unwrap().file_bytes;
+    std::fs::remove_file(before).unwrap();
     target.write(path, &"B".repeat(65536));
     let hints = shared_paths(&source, &target).await;
     assert!(!hints.matches.is_empty());
@@ -1169,7 +1182,7 @@ async fn merge_hints_require_live_regular_files_and_cannot_replace() {
         },
     )
     .await;
-    assert!(inspect(&bundle).unwrap().file_bytes < 65536);
+    assert_eq!(inspect(&bundle).unwrap().file_bytes + 65536, before_bytes);
     assert!(stage_import(
         target.import(ImportMode::Replace),
         &bundle,

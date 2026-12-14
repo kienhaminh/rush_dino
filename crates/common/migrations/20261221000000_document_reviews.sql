@@ -1,3 +1,4 @@
+-- Bind each review decision to one task, reviewer and immutable Space document revision.
 CREATE TABLE document_reviews (
     id TEXT PRIMARY KEY,
     space_id TEXT NOT NULL REFERENCES spaces(id) ON DELETE CASCADE,

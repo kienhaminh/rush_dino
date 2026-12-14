@@ -1,3 +1,4 @@
+-- Grant a delegate time-limited read or edit access to one bot's board, with explicit revocation.
 CREATE TABLE board_grants (
     id TEXT PRIMARY KEY,
     delegate TEXT NOT NULL REFERENCES bots(id) ON DELETE CASCADE,

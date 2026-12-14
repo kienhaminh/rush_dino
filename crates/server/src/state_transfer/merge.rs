@@ -102,6 +102,7 @@ pub(super) const MATCHES: &[Match] = &[
             ("knowledge_shares", "space_id"),
             ("knowledge_share_withdrawals", "space_id"),
             ("knowledge_reviews", "space_id"),
+            ("document_reviews", "space_id"),
             ("knowledge_releases", "space_id"),
             ("knowledge_bundle_imports", "space_id"),
             ("knowledge_index_progress", "space_id"),
