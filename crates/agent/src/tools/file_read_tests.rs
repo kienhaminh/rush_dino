@@ -140,3 +140,84 @@ async fn symlink_to_credentials_toml_is_denied() {
     );
     assert!(result.unwrap_err().to_string().contains("Access denied"));
 }
+
+#[tokio::test]
+async fn client_fs_allows_main_and_delegated_teammates_but_blocks_channels() {
+    use std::sync::Mutex;
+
+    use crate::{
+        caller::Turn,
+        system_broker::{ClientFsBroker, ClientFsOp},
+        tool_contract::ToolContext,
+    };
+
+    struct MockClientFs(Mutex<Vec<ClientFsOp>>);
+
+    #[async_trait::async_trait]
+    impl ClientFsBroker for MockClientFs {
+        fn client_fs_connected(&self) -> bool {
+            true
+        }
+
+        async fn client_fs_call(
+            &self,
+            op: ClientFsOp,
+        ) -> rushdino_common::Result<serde_json::Value> {
+            self.0.lock().unwrap().push(op);
+            Ok(json!("1\thello from desktop\n"))
+        }
+    }
+
+    let home_dir = tempfile::tempdir().unwrap();
+    let broker = Arc::new(MockClientFs(Mutex::new(Vec::new())));
+    let tool = make_tool(home_dir.path().to_path_buf()).with_client_fs(broker.clone());
+
+    let main_ctx = ToolContext {
+        turn: Turn::Main,
+        delegation_depth: 0,
+        ..Default::default()
+    };
+    let teammate_ctx = ToolContext {
+        turn: Turn::Agent,
+        delegation_depth: 1,
+        actor_id: "pm".into(),
+        ..Default::default()
+    };
+
+    for ctx in [&main_ctx, &teammate_ctx] {
+        let out = tool
+            .execute_with_context(
+                ctx,
+                json!({"target": "client", "path": "~/Code/RushDino/README.md"}),
+            )
+            .await
+            .unwrap();
+        assert_eq!(out, "1\thello from desktop\n");
+    }
+    assert_eq!(broker.0.lock().unwrap().len(), 2);
+
+    for channel_ctx in [
+        ToolContext {
+            channel_group: true,
+            ..Default::default()
+        },
+        ToolContext {
+            channel_receipt_id: Some("receipt-1".into()),
+            ..Default::default()
+        },
+        ToolContext {
+            telegram_card_dm_id: Some("dm-1".into()),
+            ..Default::default()
+        },
+    ] {
+        let err = tool
+            .execute_with_context(
+                &channel_ctx,
+                json!({"target": "client", "path": "~/Code/RushDino/README.md"}),
+            )
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("external channels"), "{err}");
+    }
+}

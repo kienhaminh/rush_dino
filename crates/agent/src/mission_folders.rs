@@ -1,10 +1,6 @@
-//! Missions pinned to one folder (docs/features/safety.md, Runtime guardrails).
-//!
-//! A Space file's mission is pinned to the Space folder when its first turn starts: a file's team
-//! chat works in the folder that holds the file. Every turn on that mission (Main's and each teammate's) then uses the folder as its workspace, and its
-//! shell and file tools may write only there, in the temp directories and in package caches, even
-//! under Full Access. Only the server pins a mission, from a folder the operator registered; no
-//! request or tool argument names the folder.
+//! Legacy mission folder fences and retirement checks. Desktop artifact chats
+//! use a Space mission ID without a backend folder. Reject any old folder pin
+//! for such a mission, including pins left from earlier installations.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -13,7 +9,7 @@ use std::sync::{LazyLock, Mutex};
 use rushdino_common::{AppError, Result};
 use sqlx::SqlitePool;
 
-/// Tool rounds a turn on a pinned mission (a Space file's) may take: work on a folder's files
+/// Tool rounds a turn on a pinned mission may take: work on a folder's files
 /// reads, edits and checks far more than a chat reply. A higher `agent.max_iterations` still wins.
 pub const PINNED_MAX_ITERATIONS: usize = 150;
 
@@ -157,7 +153,7 @@ pub async fn folder_for(pool: &SqlitePool, mission_id: Option<&str>) -> Result<O
     let Some(folder) = folder else {
         return Ok(None);
     };
-    if folder.is_empty() {
+    if desktop_mission(Some(mission_id)) || folder.is_empty() {
         return Err(AppError::Validation(
             "this Space or file was removed; its work stops here".into(),
         ));
@@ -235,3 +231,7 @@ fn resolve_existing_prefix(path: &Path) -> PathBuf {
 #[cfg(test)]
 #[path = "mission_folders_tests.rs"]
 mod tests;
+
+pub(crate) fn desktop_mission(id: Option<&str>) -> bool {
+    id.is_some_and(|id| id.starts_with("space-file-"))
+}

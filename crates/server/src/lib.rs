@@ -15,6 +15,7 @@ mod capabilities_service;
 mod channels;
 mod cli_providers;
 mod cli_setup;
+mod client_fs;
 #[cfg(target_os = "macos")]
 mod codex_app_server;
 mod codex_dictation;

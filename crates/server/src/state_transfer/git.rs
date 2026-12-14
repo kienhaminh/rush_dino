@@ -1,9 +1,6 @@
-//! Hardened `git` runs used to list a Space folder that is a repository (`.gitignore` honoured).
-//! Bots can write the folder's `.git`, so hooks, fsmonitor, lazy fetches and environment overrides
-//! are all switched off, and every run has a time and output limit.
-
+//! Git support for transferring legacy linked repositories between installations.
 use std::path::Path;
-use std::process::{Output, Stdio};
+use std::process::Stdio;
 use std::time::Duration;
 
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(20);
@@ -15,7 +12,7 @@ const SAFE_GIT_ENV_REMOVALS: &[&str] = &[
     "GIT_CONFIG_COUNT",
 ];
 
-pub(crate) fn git(repo: &Path) -> tokio::process::Command {
+pub(super) fn git(repo: &Path) -> tokio::process::Command {
     let mut command = tokio::process::Command::new("git");
     command
         .env("GIT_TERMINAL_PROMPT", "0")
@@ -43,66 +40,21 @@ pub(crate) fn git(repo: &Path) -> tokio::process::Command {
     command
 }
 
-pub(crate) enum RunError {
-    Missing,
-    Failed,
-}
-
-/// Runs `command`, reading at most `max` bytes of its output; `true` when the output was cut.
-pub(crate) async fn run_capped(
-    mut command: tokio::process::Command,
-    max: usize,
-) -> Result<(Vec<u8>, bool), RunError> {
-    use tokio::io::AsyncReadExt;
-    command.stdout(Stdio::piped()).stderr(Stdio::null());
-    let mut child = command.spawn().map_err(|err| match err.kind() {
-        std::io::ErrorKind::NotFound => RunError::Missing,
-        _ => RunError::Failed,
-    })?;
-    let mut stdout = child.stdout.take().expect("stdout is piped");
-    let work = async {
-        let mut bytes = Vec::new();
-        (&mut stdout)
-            .take(max as u64 + 1)
-            .read_to_end(&mut bytes)
-            .await?;
-        if bytes.len() > max {
-            bytes.truncate(max);
-            child.start_kill()?;
-            child.wait().await?;
-            return Ok((bytes, true));
-        }
-        let status = child.wait().await?;
-        if status.success() {
-            Ok((bytes, false))
-        } else {
-            Err(std::io::Error::other("git failed"))
-        }
-    };
-    match tokio::time::timeout(COMMAND_TIMEOUT, work).await {
-        Err(_) => Err(RunError::Failed),
-        Ok(Err(_)) => Err(RunError::Failed),
-        Ok(Ok(result)) => Ok(result),
-    }
-}
-
-pub(crate) async fn run(mut command: tokio::process::Command) -> Result<Output, RunError> {
-    match tokio::time::timeout(COMMAND_TIMEOUT, command.output()).await {
-        Err(_) => Err(RunError::Failed),
-        Ok(Err(err)) if err.kind() == std::io::ErrorKind::NotFound => Err(RunError::Missing),
-        Ok(Err(_)) => Err(RunError::Failed),
-        Ok(Ok(output)) if output.status.success() => Ok(output),
-        Ok(Ok(_)) => Err(RunError::Failed),
-    }
+pub(super) async fn run(mut command: tokio::process::Command) -> Option<Vec<u8>> {
+    let output = tokio::time::timeout(COMMAND_TIMEOUT, command.output())
+        .await
+        .ok()?
+        .ok()?;
+    output.status.success().then_some(output.stdout)
 }
 
 const CLONE_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 const MAX_CLONE_URL: usize = 2048;
 
 /// The folder name a clone of `url` gets: its last path step without `.git`; `None` when `url` is
-/// not a remote a Space may clone (`https://`, `ssh://` or `user@host:path`, never a local path,
+/// not a remote a transfer may clone (`https://`, `ssh://` or `user@host:path`, never a local path,
 /// `file://` or a transport helper).
-pub(crate) fn clone_name(url: &str) -> Option<String> {
+pub(super) fn clone_name(url: &str) -> Option<String> {
     if url.is_empty()
         || url.len() > MAX_CLONE_URL
         || url.starts_with('-')
@@ -143,7 +95,7 @@ pub(crate) fn clone_name(url: &str) -> Option<String> {
 /// Clones `url` into the new folder `dest` with only the https and ssh transports, no prompts,
 /// no hooks and no submodules; the partial folder is removed when it fails. The error carries the
 /// end of git's own message.
-pub(crate) async fn clone(url: &str, dest: &Path) -> Result<(), String> {
+pub(super) async fn clone(url: &str, dest: &Path) -> Result<(), String> {
     use tokio::io::AsyncReadExt;
     let mut command = tokio::process::Command::new("git");
     command

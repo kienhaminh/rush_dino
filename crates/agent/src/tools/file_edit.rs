@@ -10,6 +10,7 @@ use rushdino_security::validation::validate_path;
 use crate::{
     file_edit_ops::{self, Edit},
     file_state::{session_key, FileStateStore},
+    system_broker::{ClientEditSpec, ClientFsOp, SharedClientFsBroker},
     tool_contract::{ToolCategory, ToolContext, ToolMetadata, TypedTool},
 };
 
@@ -28,8 +29,13 @@ pub struct EditSpecArg {
 
 #[derive(Deserialize, JsonSchema)]
 pub struct FileEditArgs {
-    /// File to edit, relative to the workspace or absolute under it
+    /// Server by default. With target=client, edits directly on the connected desktop computer.
+    #[serde(default)]
+    pub target: super::computer::ComputerTarget,
+    /// File to edit, inside the server workspace, or an absolute or ~/ path for client
     pub path: String,
+    /// Revision from a direct client read. Required for client edits and overwrites. Omit for creation.
+    pub expected_revision: Option<String>,
     /// Replacements applied in order; if one fails none is written
     pub edits: Option<Vec<EditSpecArg>>,
     /// Single-edit form: exact text to replace (use `edits` for several)
@@ -51,6 +57,7 @@ pub struct FileEditTool {
     pool: Option<Arc<sqlx::SqlitePool>>,
     /// Relative paths of a bot without a workspace of its own start in the `work` folder.
     start_in_work: bool,
+    client_fs: Option<SharedClientFsBroker>,
 }
 
 impl FileEditTool {
@@ -60,7 +67,13 @@ impl FileEditTool {
             states,
             pool: None,
             start_in_work: false,
+            client_fs: None,
         }
+    }
+
+    pub fn with_client_fs(mut self, broker: SharedClientFsBroker) -> Self {
+        self.client_fs = Some(broker);
+        self
     }
 
     /// Resolves relative paths from the workspace's `work` folder when the turn has no
@@ -156,7 +169,8 @@ impl TypedTool for FileEditTool {
     }
 
     fn description(&self) -> &str {
-        "Replace exact text in a text file you have read. `edits` apply in order, all or \
+        "With target=client use an absolute or ~/ desktop path. Client changes return no diff. \
+         On the server, replace exact text in a text file you have read. `edits` apply in order, all or \
          nothing; each old_text must match the file exactly once (add surrounding lines to make \
          it unique) unless replace_all. Line endings are kept. Returns a unified diff. If the \
          file changed since your last read, read it again. Paths are relative to the workspace \
@@ -166,6 +180,43 @@ impl TypedTool for FileEditTool {
 
     async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Self::Output> {
         let edits = resolve_edits(args.edits, args.old_text, args.new_text, args.replace_all)?;
+
+        if args.target == super::computer::ComputerTarget::Client {
+            super::computer::ensure_client_fs_allowed(ctx)?;
+            let broker = self.client_fs.as_ref().ok_or_else(|| {
+                AppError::Agent(
+                    "No desktop client is connected to serve local files. Open the RushDino desktop app to access local paths."
+                        .to_owned(),
+                )
+            })?;
+            let expected_revision = args
+                .expected_revision
+                .filter(|r| !r.trim().is_empty())
+                .ok_or_else(|| {
+                    AppError::Validation(
+                        "Read the client file first and supply expected_revision.".into(),
+                    )
+                })?;
+            let client_edits = edits
+                .into_iter()
+                .map(|e| ClientEditSpec {
+                    old_text: e.old_text,
+                    new_text: e.new_text,
+                    replace_all: e.replace_all,
+                })
+                .collect();
+            let value = broker
+                .client_fs_call(ClientFsOp::Edit {
+                    path: args.path,
+                    edits: client_edits,
+                    expected_revision,
+                })
+                .await?;
+            return value
+                .as_str()
+                .map(str::to_owned)
+                .ok_or_else(|| AppError::Agent("Invalid desktop edit response".to_owned()));
+        }
 
         let (base, effective_workspace) = self.base_and_root(ctx);
 

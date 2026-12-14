@@ -6,8 +6,7 @@
 //! - an upload path climbs out of its target with `..`;
 //! - a resent piece is written twice, or a piece at the wrong offset is accepted;
 //! - an upload is put in place before every piece arrived;
-//! - a downloaded Space file differs from the one on the server;
-//! - a Space clone accepts a local path or a `file://` address.
+//! - Space uploads are staged on the backend.
 use reqwest::{Method, StatusCode};
 use serde_json::{json, Value};
 
@@ -191,165 +190,20 @@ async fn upload_paths_stay_inside_their_target() {
 }
 
 #[tokio::test]
-async fn a_space_upload_lands_in_the_space_and_downloads_unchanged() {
+async fn space_upload_is_refused_before_staging() {
     let home = tempfile::tempdir().unwrap();
     let (server, _state, secret) = serve_home(home.path()).await;
     let api = Signed::new(server.base.clone(), &secret);
-    let space = api.post("/api/spaces", json!({"name": "Shots"})).await;
-    let space_id = space["id"].as_str().unwrap();
-    api.post(
-        &format!("/api/spaces/{space_id}/folders"),
-        json!({"parentPath": "", "name": "in"}),
-    )
-    .await;
-    let image: Vec<u8> = (0..1_300_000u32).map(|n| (n % 7) as u8).collect();
-    let started = api
-        .post(
-            "/api/uploads",
-            json!({
-                "spaceId": space_id,
-                "parent": "in",
-                "files": [{"path": "shot.png", "size": image.len()}],
-            }),
-        )
-        .await;
-    let id = started["id"].as_str().unwrap();
-    send_all(
-        &api,
-        id,
-        0,
-        &image,
-        started["chunkBytes"].as_u64().unwrap() as usize,
-    )
-    .await;
-    let finished = api
-        .post(&format!("/api/uploads/{id}/finish"), json!(null))
-        .await;
-    assert_eq!(finished["paths"], json!(["in/shot.png"]));
-    assert_eq!(finished["items"][0]["path"], "in/shot.png");
-
-    let url = format!(
-        "{}/api/spaces/{space_id}/download?path=in/shot.png",
-        api.base
-    );
-    let response = reqwest::Client::new()
-        .get(&url)
-        .header(
-            "authorization",
-            api.authorization("GET", &path_of(&url), b""),
-        )
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(response.status(), StatusCode::OK);
-    assert_eq!(response.bytes().await.unwrap().as_ref(), image.as_slice());
-
-    // Downloads stay inside the Space.
-    let (status, _) = api
-        .call(
-            Method::GET,
-            &format!("/api/spaces/{space_id}/download?path=../../data.db"),
-            None,
-        )
-        .await;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
-
-    // An unknown Space is refused before any piece is sent.
+    let id = crate::personal_space::local_space(&api, &[]).await;
     let (status, _) = api
         .call(
             Method::POST,
             "/api/uploads",
-            Some(json!({"spaceId": "nope", "files": [{"path": "a", "size": 1}]})),
+            Some(json!({
+                "spaceId":id,"files":[{"path":"clip.mov","size":5}]
+            })),
         )
         .await;
-    assert_eq!(status, StatusCode::NOT_FOUND);
-}
-
-#[tokio::test]
-async fn a_space_clone_takes_only_remote_git_addresses() {
-    let home = tempfile::tempdir().unwrap();
-    let (server, _state, secret) = serve_home(home.path()).await;
-    let api = Signed::new(server.base.clone(), &secret);
-    let local = tempfile::tempdir().unwrap();
-    let local_url = format!("file://{}", local.path().display());
-    for url in [
-        local.path().to_str().unwrap(),
-        local_url.as_str(),
-        "ext::sh -c touch% /tmp/pwned",
-        "--upload-pack=touch /tmp/pwned",
-        "http://example.com/repo.git",
-    ] {
-        let (status, body) = api
-            .call(
-                Method::POST,
-                "/api/spaces",
-                Some(json!({"gitUrl": url, "path": local.path()})),
-            )
-            .await;
-        assert_eq!(status, StatusCode::BAD_REQUEST, "{url}: {body}");
-        assert!(
-            body["error"]
-                .as_str()
-                .unwrap_or_default()
-                .contains("not a git address"),
-            "{url}: {body}"
-        );
-    }
-    assert_eq!(std::fs::read_dir(local.path()).unwrap().count(), 0);
-}
-
-#[tokio::test]
-async fn video_footage_download_and_caption_reads_preserve_bytes() {
-    let home = tempfile::tempdir().unwrap();
-    let (server, _state, secret) = serve_home(home.path()).await;
-    let api = Signed::new(server.base.clone(), &secret);
-    let space = api.post("/api/spaces", json!({"name": "Video"})).await;
-    let id = space["id"].as_str().unwrap();
-    let footage: Vec<u8> = (0..1_300_000u32).map(|n| (n % 251) as u8).collect();
-    let srt = "1\n00:00:00,000 --> 00:00:01,000\nXin chào\n";
-    let vtt = "WEBVTT\n\n00:00:00.000 --> 00:00:01.000\nViệt Nam\n";
-    let start = api
-        .post(
-            "/api/uploads",
-            json!({"spaceId": id, "files": [
-                {"path":"source.mov", "size":footage.len()},
-                {"path":"captions.srt", "size":srt.len()},
-                {"path":"captions.vtt", "size":vtt.len()}
-            ]}),
-        )
-        .await;
-    let upload = start["id"].as_str().unwrap();
-    let chunk = start["chunkBytes"].as_u64().unwrap() as usize;
-    for (index, bytes) in [footage.as_slice(), srt.as_bytes(), vtt.as_bytes()]
-        .iter()
-        .enumerate()
-    {
-        send_all(&api, upload, index, bytes, chunk).await;
-    }
-    api.post(&format!("/api/uploads/{upload}/finish"), json!(null))
-        .await;
-    let url = format!("{}/api/spaces/{id}/download?path=source.mov", api.base);
-    let response = reqwest::Client::new()
-        .get(&url)
-        .header(
-            "authorization",
-            api.authorization("GET", &path_of(&url), b""),
-        )
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(response.status(), StatusCode::OK);
-    assert_eq!(response.bytes().await.unwrap().as_ref(), footage.as_slice());
-    for (path, expected) in [("captions.srt", srt), ("captions.vtt", vtt)] {
-        let (status, result) = api
-            .call(
-                Method::GET,
-                &format!("/api/spaces/{id}/file?path={path}"),
-                None,
-            )
-            .await;
-        assert_eq!(status, StatusCode::OK, "{result}");
-        assert_eq!(result["file"]["content"], expected);
-        assert_eq!(result["file"]["truncated"], false);
-    }
+    assert!(status.is_client_error());
+    assert!(!home.path().join("space-files").exists());
 }

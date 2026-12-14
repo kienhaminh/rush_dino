@@ -34,7 +34,7 @@ impl TypedTool for CapabilitiesTool {
 
     async fn call(&self, _ctx: &ToolContext, _args: Self::Args) -> Result<Self::Output> {
         Ok(serde_json::json!({
-            "guidance": "In direct desktop chat, use bash with target=client and command=capabilities to check for Codex. If available, request codex exec <plain text task> on that client. Each request needs approval. Codex can only inspect a verified linked desktop folder. Do not retry on another host. Use server tools for server files."
+            "guidance": "In direct desktop chat, use bash with target=client and command=capabilities to check for Codex. If available, request codex exec <plain text task> on that client. Each request needs approval. Codex starts in an empty temporary directory. Do not retry on another host. Use server tools for server files."
         }))
     }
 }

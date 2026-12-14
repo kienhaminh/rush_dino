@@ -39,7 +39,7 @@ pub(crate) async fn run(pool: &SqlitePool) -> Result<()> {
         .fetch_all(&mut *tx)
         .await?;
         let rows = sqlx::query(
-            "SELECT r.title,r.url,x.manifest_json,x.sources_json FROM context_result_receipts x
+            "SELECT r.title,r.url,r.space_id,r.path,x.manifest_json,x.sources_json FROM context_result_receipts x
              JOIN space_results r ON r.id=x.result_id WHERE x.run_id=? AND r.conversation_id=? ORDER BY r.created_at,r.id",
         )
         .bind(&run)
@@ -51,6 +51,20 @@ pub(crate) async fn run(pool: &SqlitePool) -> Result<()> {
         for row in rows {
             let manifest: Vec<ResultFile> = serde_json::from_str(row.get("manifest_json"))
                 .map_err(|e| AppError::Validation(e.to_string()))?;
+            if manifest.is_empty() && row.get::<&str, _>("space_id") == super::PERSONAL_SPACE_ID {
+                if let Some(path) = row
+                    .get::<Option<String>, _>("path")
+                    .filter(|p| p.starts_with("@local/"))
+                {
+                    let encoded = url::form_urlencoded::byte_serialize(path.as_bytes())
+                        .collect::<String>()
+                        .replace('+', "%20");
+                    outputs.insert(
+                        format!("rushdino://space/{}/{encoded}", super::PERSONAL_SPACE_ID),
+                        path,
+                    );
+                }
+            }
             for file in manifest {
                 outputs.insert(format!("rushdino://source/{}", file.source_id), file.path);
             }

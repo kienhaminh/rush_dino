@@ -1,8 +1,4 @@
-//! Starting or steering a turn on a Space file's conversation, with its mission pinned to the
-//! Space folder (docs/features/safety.md, Runtime guardrails).
-
-use std::path::PathBuf;
-
+//! File chats carry a memory scope but never pin a server working directory.
 use serde_json::{json, Value};
 
 use rushdino_common::{AppError, Result};
@@ -12,11 +8,10 @@ use crate::{
     runtime_state::RuntimeState,
 };
 
-/// A fresh turn (`prompt`, pinned to `folder`, recalling the Space `space_id`'s memory) or, with
+/// A fresh turn (`prompt`, recalling the Space `space_id`'s memory) or, with
 /// `steering`, a message for a running one.
 pub(crate) enum FileTurn {
     Start {
-        folder: PathBuf,
         space_id: String,
         request_id: Option<String>,
     },
@@ -36,8 +31,7 @@ pub(crate) fn require_turn_message(raw: &str) -> Result<&str> {
     Ok(trimmed)
 }
 
-/// Starts a turn on `conversation_id` under `mission_id`, pinning the mission to the Space folder
-/// first, or steers the named running turn with `message`.
+/// Starts a turn on `conversation_id` under `mission_id`, or steers the named running turn with `message`.
 pub(crate) async fn submit_or_steer_turn(
     runtime: &RuntimeState,
     operator_id: &str,
@@ -47,7 +41,7 @@ pub(crate) async fn submit_or_steer_turn(
     operator_source: String,
     turn: FileTurn,
 ) -> Result<FileTurnOutcome> {
-    let (folder, space_id, request_id) = match turn {
+    let (space_id, request_id) = match turn {
         FileTurn::Steer(steering) => {
             let target = runtime.agent_runtime().get_run(&steering.run_id).await?;
             if target.conversation_id.as_deref() != Some(conversation_id) {
@@ -72,14 +66,12 @@ pub(crate) async fn submit_or_steer_turn(
             });
         }
         FileTurn::Start {
-            folder,
             space_id,
             request_id,
-        } => (folder, space_id, request_id),
+        } => (space_id, request_id),
     };
     let pool = runtime.pool();
     let pool = pool.as_ref();
-    rushdino_agent::mission_folders::pin(pool, mission_id, &folder).await?;
     // Before the turn starts, so its first recall already includes the Space's memory.
     rushdino_agent::memory_scope::set_project(pool, mission_id, Some(&space_id)).await?;
     let run = start_http_run_in_with_source(
@@ -104,15 +96,4 @@ pub(crate) async fn submit_or_steer_turn(
         run: serde_json::to_value(run).unwrap_or(json!({ "id": id })),
         steered: false,
     })
-}
-
-/// Retires `mission_id` and stops any background processes started inside it.
-pub(crate) async fn retire_mission(
-    pool: &sqlx::SqlitePool,
-    background_processes: &rushdino_agent::background_processes::BackgroundProcesses,
-    mission_id: &str,
-) -> Result<()> {
-    rushdino_agent::mission_folders::retire_and_stop(pool, background_processes, mission_id)
-        .await?;
-    Ok(())
 }

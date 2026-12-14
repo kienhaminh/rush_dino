@@ -1,11 +1,4 @@
-//! What a bot's turn may do with Spaces: which Spaces it sees, which one it means when it names
-//! none, and whether it may change files there. A turn started by an outside channel's message
-//! never uses Spaces; a background session only reads; a turn fenced to one Space folder (a
-//! file's team chat) sees and changes only that Space. A bot lists only the Results its own chat
-//! delivered.
-
-use std::path::{Path, PathBuf};
-
+//! My Space is unavailable to outside channels and server-folder missions.
 use rushdino_agent::{caller::Turn, channel_turn::channel_of_context, ToolContext};
 use rushdino_common::{AppError, Result};
 
@@ -17,65 +10,31 @@ pub(crate) struct ResultRequest {
     pub path: Option<String>,
     pub url: Option<String>,
     pub summary: Option<String>,
-    /// More files of the Space published with `path` as one project.
-    pub manifest_paths: Vec<String>,
     /// The bot's key for this delivery: a retry with the same key returns the same Result.
     pub operation_id: Option<String>,
 }
 
 impl SpaceStore {
-    /// The Spaces the turn sees: a fenced turn only its own.
     pub(crate) async fn spaces_for_turn(&self, ctx: &ToolContext) -> Result<Vec<Space>> {
-        match self.pinned_space(ctx).await? {
-            Some(id) => Ok(vec![self.get(&id).await?]),
-            None => self.list().await,
-        }
+        check_access(ctx)?;
+        self.list().await
     }
 
     pub(crate) async fn default_space_for_turn(&self, ctx: &ToolContext) -> Result<Space> {
-        if let Some(id) = self.pinned_space(ctx).await? {
-            return self.get(&id).await;
-        }
-        self.check_turn_may_change(ctx, super::store::PERSONAL_SPACE_ID)
-            .await?;
+        check_access(ctx)?;
         self.personal().await
     }
 
-    /// `space_id`, or for a fenced turn the Space it works in; a fenced turn may name no other.
     pub(crate) async fn space_for_turn(
         &self,
         ctx: &ToolContext,
         space_id: Option<String>,
     ) -> Result<String> {
-        let requested = space_id
-            .map(|s| s.trim().to_owned())
-            .filter(|s| !s.is_empty());
-        match (self.pinned_space(ctx).await?, requested) {
-            (Some(pinned), Some(requested)) if pinned != requested => Err(AppError::forbidden(
-                "outside_turn_space",
-                "this turn may use only the Space it works in",
-            )),
-            (Some(pinned), _) => Ok(pinned),
-            (None, Some(requested)) => Ok(requested),
-            (None, None) => Err(AppError::Validation("space_id is required".into())),
+        check_access(ctx)?;
+        if let Some(id) = space_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            super::require_personal(id)?;
         }
-    }
-
-    /// The Space a fenced turn works in; none for a turn that may use every Space.
-    async fn pinned_space(&self, ctx: &ToolContext) -> Result<Option<String>> {
-        if channel_of_context(ctx).is_some() {
-            return Err(AppError::forbidden(
-                "channel_turn_forbidden",
-                "a turn from an outside channel cannot use Spaces",
-            ));
-        }
-        if !ctx.workspace_fenced {
-            return Ok(None);
-        }
-        let folder = ctx.workspace_override.as_deref().ok_or_else(|| {
-            AppError::forbidden("outside_turn_space", "this turn has no Space folder")
-        })?;
-        self.id_for_folder(folder).await.map(Some)
+        Ok(super::PERSONAL_SPACE_ID.into())
     }
 
     /// The Results of Space `id` that the turn's chat delivered. A Space holds deliveries from
@@ -91,8 +50,7 @@ impl SpaceStore {
         }
     }
 
-    /// Publishes a file of Space `id` (with any `manifest_paths`), or a link, as a Result of the
-    /// turn's chat, and records the published files as delivered by the run.
+    /// Publish a desktop path or link in the turn's own chat.
     pub(crate) async fn save_result_for_turn(
         &self,
         ctx: &ToolContext,
@@ -105,12 +63,6 @@ impl SpaceStore {
             .map(|s| s.trim().to_owned())
             .filter(|s| !s.is_empty())
             .ok_or_else(|| AppError::Validation("title is required".into()))?;
-        let mut paths = request.manifest_paths;
-        if let Some(path) = &request.path {
-            if !paths.contains(path) {
-                paths.push(path.clone());
-            }
-        }
         let input = NewResult {
             title,
             path: request.path,
@@ -140,25 +92,16 @@ impl SpaceStore {
                 format!("call-{}", rushdino_common::digest::sha256_hex(identity))
             }
         };
-        let result = self
-            .publish_result(
-                id,
-                input,
-                paths,
-                &operation_id,
-                ctx.run_id.as_deref(),
-                ctx.source_reads.snapshot(),
-            )
-            .await?;
-        for entry in result.manifest.iter().flatten() {
-            ctx.source_reads
-                .record_delivered(&entry.source_id, &entry.path);
-        }
-        Ok(result)
+        self.publish_result(
+            id,
+            input,
+            &operation_id,
+            ctx.run_id.as_deref(),
+            ctx.source_reads.snapshot(),
+        )
+        .await
     }
 
-    /// Refuses a change from a turn that only reads, and a change outside the Space folder a
-    /// fenced turn is pinned to.
     pub(crate) async fn check_turn_may_change(
         &self,
         ctx: &ToolContext,
@@ -170,26 +113,25 @@ impl SpaceStore {
                 "a background session cannot change Space files",
             ));
         }
-        if channel_of_context(ctx).is_some() {
-            return Err(AppError::forbidden(
-                "channel_turn_forbidden",
-                "a turn from an outside channel cannot change Space files; ask the operator",
-            ));
-        }
-        if !ctx.workspace_fenced {
-            return Ok(());
-        }
-        let space = self.get(space_id).await?;
-        let canonical = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
-        let fenced = ctx.workspace_override.as_deref().map(canonical);
-        if fenced.as_deref() != Some(canonical(&PathBuf::from(&space.path)).as_path()) {
-            return Err(AppError::forbidden(
-                "outside_turn_space",
-                "this turn may change files only in the Space it works in",
-            ));
-        }
-        Ok(())
+        super::require_personal(space_id)?;
+        check_access(ctx)
     }
+}
+
+fn check_access(ctx: &ToolContext) -> Result<()> {
+    if channel_of_context(ctx).is_some() {
+        return Err(AppError::forbidden(
+            "channel_turn_forbidden",
+            "a turn from an outside channel cannot use My Space",
+        ));
+    }
+    if ctx.workspace_fenced {
+        return Err(AppError::forbidden(
+            "outside_turn_space",
+            "server folders cannot access My Space",
+        ));
+    }
+    Ok(())
 }
 
 /// The chat a turn delivers Results to: the operator's chat it serves, else the chat that

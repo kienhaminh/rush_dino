@@ -5,15 +5,19 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use rushdino_common::Result;
+use rushdino_common::{AppError, Result};
 
 use crate::{
     file_search,
+    system_broker::{ClientFsOp, SharedClientFsBroker},
     tool_contract::{ToolCategory, ToolContext, ToolMetadata, TypedTool},
 };
 
 #[derive(Deserialize, JsonSchema)]
 pub struct GlobSearchArgs {
+    /// Server by default. Client searches require an explicit absolute or ~/ desktop path.
+    #[serde(default)]
+    pub target: super::computer::ComputerTarget,
     /// Glob pattern to match files (e.g., `**/*.rs`, `src/**/*.ts`, `*.{js,jsx}`)
     pub pattern: String,
     /// Directory to search in. Defaults to workspace root. Supports absolute paths.
@@ -28,6 +32,7 @@ pub struct GlobSearchTool {
     /// A search without a path, or with a relative one, of a bot without a workspace of its
     /// own starts in the `work` folder.
     start_in_work: bool,
+    client_fs: Option<SharedClientFsBroker>,
 }
 
 impl GlobSearchTool {
@@ -35,7 +40,13 @@ impl GlobSearchTool {
         Self {
             workspace,
             start_in_work: false,
+            client_fs: None,
         }
+    }
+
+    pub fn with_client_fs(mut self, broker: SharedClientFsBroker) -> Self {
+        self.client_fs = Some(broker);
+        self
     }
 
     /// Starts searches in the workspace's `work` folder when the turn has no workspace of its
@@ -66,7 +77,25 @@ impl TypedTool for GlobSearchTool {
     }
 
     async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Self::Output> {
-        let limit = args.limit.unwrap_or(100) as usize;
+        let limit = args.limit.unwrap_or(100);
+        if args.target == super::computer::ComputerTarget::Client {
+            super::computer::ensure_client_fs_allowed(ctx)?;
+            let path = super::computer::client_search_path(args.path)?;
+            let broker = self.client_fs.as_ref().ok_or_else(|| {
+                AppError::Agent(
+                    "No desktop client is connected to serve local files. Open the RushDino desktop app to access local paths."
+                        .to_owned(),
+                )
+            })?;
+            return broker
+                .client_fs_call(ClientFsOp::Glob {
+                    pattern: args.pattern,
+                    path,
+                    limit,
+                })
+                .await;
+        }
+        let limit = limit as usize;
         let root = file_search::search_root(
             &self.workspace,
             self.start_in_work,

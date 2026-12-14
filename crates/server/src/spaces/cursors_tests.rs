@@ -92,7 +92,7 @@ fn space_tool_calls_count_only_for_this_space_and_creates_get_their_extension() 
     let step_here = step(&here, Path::new(FOLDER), "space-1");
     assert_eq!(
         (step_here.action, step_here.path.as_deref()),
-        (CursorAction::Create, Some("App.canvas/Pricing.md"))
+        (CursorAction::Create, Some("@local/App.canvas/Pricing.md"))
     );
 
     let page = call(
@@ -101,7 +101,7 @@ fn space_tool_calls_count_only_for_this_space_and_creates_get_their_extension() 
         &[
             ("action", "create_folder"),
             ("space_id", "space-1"),
-            ("parent", "App.canvas"),
+            ("parent", "@local/App.canvas"),
             ("name", "Mobile"),
         ],
         now,
@@ -109,7 +109,7 @@ fn space_tool_calls_count_only_for_this_space_and_creates_get_their_extension() 
     );
     assert_eq!(
         step(&page, Path::new(FOLDER), "space-1").path.as_deref(),
-        Some("App.canvas/Mobile")
+        Some("@local/App.canvas/Mobile")
     );
 
     let elsewhere = call(
@@ -176,7 +176,16 @@ fn a_bot_that_stopped_lingers_briefly_and_a_working_bot_without_calls_is_listed(
 fn a_call_still_running_keeps_its_bot_active() {
     let now = Utc::now() - chrono::Duration::minutes(5);
     let list = cursors(
-        vec![("pixel", vec![call(1, "bash", &[], now, false)])],
+        vec![(
+            "pixel",
+            vec![call(
+                1,
+                "space",
+                &[("action", "enqueue_local_render"), ("path", "Film.rdvideo")],
+                now,
+                false,
+            )],
+        )],
         &[],
         Utc::now(),
     );

@@ -314,3 +314,52 @@ async fn paired_card_selection_blocks_private_and_cross_conversation_tools() {
     assert_eq!(public.load(Ordering::SeqCst), 1);
     assert_eq!(send.load(Ordering::SeqCst), 1);
 }
+
+#[tokio::test]
+async fn artifact_chat_uses_only_the_named_client_file() {
+    let ctx = ToolContext {
+        conversation_id: Some("chat".into()),
+        mission_id: Some("space-file-test".into()),
+        ..Default::default()
+    };
+    ctx.operator_messages
+        .write()
+        .unwrap()
+        .push(crate::runtime_context::OperatorMessage {
+            id: "original".into(),
+            text: "Sửa `~/Downloads/my report.md` và /tmp/report.txt".into(),
+            conversation_id: "chat".into(),
+            said_at: chrono::Utc::now(),
+        });
+    let calls = Arc::new(AtomicUsize::new(0));
+    let registry = Arc::new(ToolRegistry::new());
+    for name in ["read", "edit", "write"] {
+        registry.register(CountedTool {
+            name,
+            external: false,
+            scope: ActionScope::Workspace,
+            calls: calls.clone(),
+        });
+        let before = calls.load(Ordering::SeqCst);
+        for args in [
+            json!({"path":"/tmp/report.txt"}),
+            json!({"target":"client","path":"~/Downloads/my"}),
+            json!({"target":"client","path":"~/Downloads/my report"}),
+            json!({"target":"client","path":"/tmp/other.txt"}),
+            json!({"target":"client","path":"/tmp/report.txt/../other"}),
+        ] {
+            invoke(registry.clone(), &ctx, name, args).await;
+        }
+        assert_eq!(calls.load(Ordering::SeqCst), before);
+        for path in ["~/Downloads/my report.md", "/tmp/report.txt"] {
+            invoke(
+                registry.clone(),
+                &ctx,
+                name,
+                json!({"target":"client","path":path}),
+            )
+            .await;
+        }
+        assert_eq!(calls.load(Ordering::SeqCst), before + 2);
+    }
+}

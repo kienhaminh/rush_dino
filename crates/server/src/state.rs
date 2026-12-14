@@ -61,6 +61,7 @@ pub struct AppState {
     pub(crate) egress: Arc<crate::egress::EgressProxy>,
     /// The remote port: its mode, certificate pin and the addresses it has shut out.
     pub(crate) remote: Arc<crate::remote::Remote>,
+    pub(crate) client_fs: Arc<crate::client_fs::ClientFsBridge>,
 }
 
 /// The application composes the chat runtime with its owners.
@@ -76,6 +77,7 @@ pub(crate) struct AppStateConfig {
     pub devices: Arc<crate::devices::DeviceRegistry>,
     pub egress: Arc<crate::egress::EgressProxy>,
     pub remote: Arc<crate::remote::Remote>,
+    pub client_fs: Arc<crate::client_fs::ClientFsBridge>,
 }
 
 impl AppState {
@@ -121,6 +123,7 @@ impl AppState {
             update_check_lock: Arc::new(tokio::sync::Mutex::new(())),
             egress: cfg.egress,
             remote: cfg.remote,
+            client_fs: cfg.client_fs,
         }
     }
 

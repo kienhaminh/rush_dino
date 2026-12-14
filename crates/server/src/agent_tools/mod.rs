@@ -24,7 +24,7 @@ pub struct ServerCoreToolContributor {
     pub pool: Arc<sqlx::SqlitePool>,
     pub channel_platforms: crate::channels::ChannelPlatformSlot,
     pub channel_outbox: Arc<tokio::sync::Notify>,
-    /// Runtime home containing managed Space storage and bot-generated documents.
+    /// Runtime home for backend services. Space files stay on the desktop.
     pub data_dir: PathBuf,
     /// The bots' browser, when `[browser]` lets bots use one.
     pub browser: Option<Arc<crate::browser::BrowserService>>,

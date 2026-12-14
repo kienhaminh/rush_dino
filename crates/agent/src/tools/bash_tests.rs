@@ -951,3 +951,81 @@ mod sandbox_widen {
         }
     }
 }
+
+#[tokio::test]
+async fn space_keeps_desktop_prompts_and_tools_stable_across_turns() {
+    use crate::engine::bootstrap::{Audience, TurnContext, TurnScope};
+    use crate::pinned_instructions::PinnedInstructions;
+    use crate::tool_registry::SessionToolContext;
+
+    let pool = Arc::new(rushdino_common::test_db::memory_pool().await.unwrap());
+    let tools = SessionToolContext::new(vec![Arc::new(super::ShellExecTool::new(
+        30,
+        Arc::new(MockBroker::default()),
+        PathBuf::new(),
+    ))])
+    .workspace();
+    for (actor, source, mission) in [
+        ("main", "desktop", None),
+        ("peer", "desktop_peer", None),
+        ("main", "desktop", Some("space-file-doc")),
+        ("peer", "desktop_peer", Some("space-file-doc")),
+    ] {
+        let bot = crate::agent_manager::AgentTemplate {
+            id: actor.into(),
+            slug: actor.into(),
+            display_name: Some(actor.into()),
+            ..crate::agent_manager::default_main_template()
+        };
+        let mut previous = None;
+        for turn in 1..=2 {
+            let event = format!("{actor}-{}-{turn}", mission.unwrap_or("chat"));
+            let system = TurnContext {
+                bot: &bot,
+                tools: &tools,
+                source: Some(source),
+                selected: &[],
+                project: None,
+                scope: TurnScope {
+                    event: &event,
+                    policy_key: &event,
+                    chat: actor,
+                    mission,
+                    receipt: None,
+                    audience: if actor == "main" {
+                        Audience::DesktopMain
+                    } else {
+                        Audience::Personal
+                    },
+                },
+            }
+            .prepare(
+                &pool,
+                PinnedInstructions::new(pool.clone(), 1000),
+                &mut Vec::new(),
+            )
+            .await
+            .unwrap();
+            let defs = tools.offered_definitions(&crate::tool_contract::ToolContext {
+                mission_id: mission.map(str::to_owned),
+                actor_is_main: actor == "main",
+                ..Default::default()
+            });
+            assert_eq!(defs.len(), usize::from(mission.is_none()));
+            assert_eq!(system.content.matches("~/.rushdino/space/").count(), 1);
+            let guide = "In a git repository, the first tool result";
+            assert_eq!(
+                system.content.matches(guide).count(),
+                usize::from(mission.is_none())
+            );
+            assert!(defs
+                .iter()
+                .all(|d| d.name == "bash" && !d.description.contains(guide)));
+            let prefix = (system.content, serde_json::to_value(defs).unwrap());
+            if let Some(prior) = previous {
+                assert_eq!(prefix, prior);
+            }
+            previous = Some(prefix);
+        }
+    }
+}

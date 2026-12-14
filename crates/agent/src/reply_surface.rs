@@ -20,8 +20,7 @@ pub const TELEGRAM_DM_HINT: &str = chat_hint!(
 );
 
 pub const WIDE_CHAT_HINT: &str = chat_hint!(
-    "Publish documents as Markdown Results in the current, requested or default Space. \
-     In chat, separate Markdown blocks with blank lines and start table rows with `|`."
+    "Publish documents as Markdown Results in My Space when allowed. Separate Markdown blocks with blank lines and start table rows with `|`."
 );
 
 /// The hint for a conversation, fixed by its `source` so the cached prompt

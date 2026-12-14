@@ -13,6 +13,7 @@ use rushdino_security::validation::validate_path;
 use crate::{
     file_edit_ops,
     file_state::{session_key, FileStateStore},
+    system_broker::{ClientFsOp, SharedClientFsBroker},
     tool_contract::{ToolCategory, ToolContext, ToolMetadata, TypedTool},
 };
 
@@ -21,7 +22,7 @@ const DEFAULT_LIMIT: u64 = 2000;
 
 #[derive(Deserialize, JsonSchema)]
 pub struct FileReadArgs {
-    /// Server by default. On client the operator chooses the file to share.
+    /// Server by default. Use client for an absolute or ~/ path on the desktop.
     #[serde(default)]
     pub target: super::computer::ComputerTarget,
     /// Absolute path or relative path. Relative reads check the current workspace (default work
@@ -36,6 +37,7 @@ pub struct FileReadArgs {
 
 pub struct FileReadTool {
     operator: Option<crate::system_broker::SharedUserInputBroker>,
+    client_fs: Option<SharedClientFsBroker>,
     /// Home directory (~/.rushdino). Relative paths are resolved here so that
     /// sub-paths like `memory/daily/YYYY-MM-DD.md` or `documents/foo.txt` work
     /// without requiring the caller to supply an absolute path.
@@ -49,11 +51,17 @@ impl FileReadTool {
             home_dir,
             states,
             operator: None,
+            client_fs: None,
         }
     }
 
     pub fn with_operator(mut self, broker: crate::system_broker::SharedUserInputBroker) -> Self {
         self.operator = Some(broker);
+        self
+    }
+
+    pub fn with_client_fs(mut self, broker: SharedClientFsBroker) -> Self {
+        self.client_fs = Some(broker);
         self
     }
 
@@ -129,29 +137,62 @@ impl TypedTool for FileReadTool {
 
     fn description(&self) -> &str {
         "Read numbered lines on the server. Relative paths start in the workspace, then the runtime home. \
-         In direct desktop chat, target=client asks the operator to choose and share a text file."
+         Use target=client to read directly on the connected desktop. Keep the revision for edits and overwrites."
     }
 
     fn concurrency_safe_for_args(&self, args: &serde_json::Value) -> bool {
         !super::computer::is_client(args)
+            || self
+                .client_fs
+                .as_ref()
+                .is_some_and(|b| b.client_fs_connected())
     }
 
     fn returns_outside_content(&self, args: &serde_json::Value) -> bool {
         super::computer::is_client(args)
+            && !self
+                .client_fs
+                .as_ref()
+                .is_some_and(|b| b.client_fs_connected())
     }
 
     async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Self::Output> {
         let offset = args.offset.unwrap_or(0);
         let limit = args.limit.unwrap_or(DEFAULT_LIMIT);
         if args.target == super::computer::ComputerTarget::Client {
-            return super::computer::client_read(
-                self.operator.as_ref(),
-                ctx,
-                args.path,
-                offset,
-                limit,
-            )
-            .await;
+            super::computer::ensure_client_fs_allowed(ctx)?;
+            if let Some(broker) = &self.client_fs {
+                if broker.client_fs_connected() {
+                    let value = broker
+                        .client_fs_call(ClientFsOp::Read {
+                            path: args.path,
+                            offset,
+                            limit,
+                        })
+                        .await?;
+                    return value.as_str().map(str::to_owned).ok_or_else(|| {
+                        AppError::Agent("Invalid desktop read response".to_owned())
+                    });
+                }
+            }
+            if self.operator.is_some()
+                && ctx.desktop_turn
+                && ctx.delegation_depth == 0
+                && ctx.root_chat.is_none()
+            {
+                return super::computer::client_read(
+                    self.operator.as_ref(),
+                    ctx,
+                    args.path,
+                    offset,
+                    limit,
+                )
+                .await;
+            }
+            return Err(AppError::Agent(
+                "No desktop client is connected to serve local files. Open the RushDino desktop app to access local paths."
+                    .to_owned(),
+            ));
         }
         let (offset, limit) = (offset as usize, limit as usize);
         let path = Path::new(&args.path);

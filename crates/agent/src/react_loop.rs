@@ -541,11 +541,6 @@ async fn drive_cli_headless(
     let prepare = rushdino_common::timing::Stage::new("provider", "prepare");
     let active_tools = session_ctx.offered_definitions(exec_ctx);
     let mut request = build_chat_request(messages.clone(), &active_tools, config, exec_ctx);
-    if crate::channel_turn::channel_of_context(exec_ctx).is_some()
-        || exec_ctx.telegram_card_dm_id.is_some()
-    {
-        request.cli_sandbox = CliSandbox::ChannelRestricted;
-    }
     let allowed_tools = request.tools.take().unwrap_or_default();
     let bridge = if allowed_tools.is_empty() {
         None
@@ -565,9 +560,9 @@ async fn drive_cli_headless(
             .await?,
         )
     };
+    request.cli_sandbox = cli_sandbox(exec_ctx, bridge.is_some());
     if let Some(bridge) = &bridge {
         request.mcp_bridge = Some(bridge.endpoint());
-        request.cli_sandbox = cli_sandbox(exec_ctx);
     }
     let call = crate::tracing::LlmCall::start(&request, crate::tracing::purpose::of_iteration(0))
         .with_context(&request, turns.trace);
@@ -584,17 +579,17 @@ async fn drive_cli_headless(
     Ok((response, messages, timing))
 }
 
-/// Select the CLI restrictions for a turn with tools (one without tools
-/// keeps the read-only default): its workspace, which is the Space folder on a Space file's
-/// mission or a teammate's own folder. Main outside a Space works in the runtime home, next to
-/// config, credentials and `data.db`, and a background session only reads, so their CLI tools
-/// only read; RushDino's own tools on the bridge stay available for the rest. Outside-channel
-/// turns use the adapter's extra restrictions, including when they have no bridge.
-fn cli_sandbox(exec_ctx: &ToolExecutionContext) -> CliSandbox {
+/// Artifact chats and external channels disable the provider's own shell, even
+/// when no RushDino tools are offered. Other turns require a bridge to write.
+fn cli_sandbox(exec_ctx: &ToolExecutionContext, bridge: bool) -> CliSandbox {
     if crate::channel_turn::channel_of_context(exec_ctx).is_some()
         || exec_ctx.telegram_card_dm_id.is_some()
+        || crate::mission_folders::desktop_mission(exec_ctx.mission_id.as_deref())
     {
         return CliSandbox::ChannelRestricted;
+    }
+    if !bridge {
+        return CliSandbox::ReadOnly;
     }
     match &exec_ctx.workspace_override {
         Some(root) if exec_ctx.turn != crate::caller::Turn::Background => {
@@ -627,7 +622,9 @@ async fn inject_steering(
         if let Some(conversation_id) = &context.conversation_id {
             let mut admitted = Vec::new();
             for message in &pending {
-                let text = if context.workspace_fenced {
+                let text = if context.workspace_fenced
+                    || crate::mission_folders::desktop_mission(context.mission_id.as_deref())
+                {
                     sqlx::query_scalar::<_, String>(
                         "SELECT content FROM operator_message_sources WHERE message_id=?",
                     )
@@ -689,6 +686,7 @@ fn completion_transcript(mut messages: Vec<Message>, archived: Vec<Message>) -> 
         .take_while(|message| message.role == Role::System || message.is_ephemeral == Some(true))
         .count();
     messages.splice(prefix..prefix, archived);
+    crate::tool_orchestrator::strip_space_history(&mut messages);
     for message in &mut messages {
         message.tool_image = None;
     }

@@ -144,7 +144,9 @@ impl AgentEngine {
         } else {
             None
         };
-        let source = if pinned_to_project {
+        let source = if pinned_to_project
+            || crate::mission_folders::desktop_mission(mission_id.as_deref())
+        {
             sqlx::query_scalar::<_, String>(
                 "SELECT content FROM operator_run_sources WHERE run_id=?",
             )

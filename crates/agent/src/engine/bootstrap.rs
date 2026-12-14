@@ -98,7 +98,7 @@ impl TurnContext<'_> {
             }
         };
         if !matches!(scope.audience, Audience::Outside) {
-            for guide in self.tools.active_prompt_guides() {
+            for guide in self.tools.active_prompt_guides(scope.mission) {
                 append(&guide);
             }
             // Keep personal advice and live work context out of shared conversations.

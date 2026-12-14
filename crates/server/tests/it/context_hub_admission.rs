@@ -86,29 +86,14 @@ async fn peer_assignment_survives_lost_ack_without_duplicate_delivery() {
 async fn space_file_turn_survives_lost_ack_without_duplicate_run() {
     let home = tempfile::tempdir().unwrap();
     let h = ToolHarness::start(home.path(), |_| {}).await;
-    let (status, space) = h
-        .api
-        .call(
-            Method::POST,
-            "/api/spaces",
-            Some(json!({"name":"Retry space"})),
-        )
-        .await;
-    assert_eq!(status, StatusCode::OK, "{space}");
-    let root = format!("/api/spaces/{}", space["id"].as_str().unwrap());
-    for name in ["source.txt", "other.txt"] {
-        let (status, file) = h
-            .api
-            .call(
-                Method::POST,
-                &format!("{root}/files"),
-                Some(json!({"kind":"file", "name":name})),
-            )
-            .await;
-        assert_eq!(status, StatusCode::OK, "{file}");
-    }
+    let space = crate::personal_space::local_space(
+        &h.api,
+        &[("source.txt", "text"), ("other.txt", "text")],
+    )
+    .await;
+    let root = format!("/api/spaces/{space}");
     let route = format!("{root}/files/messages");
-    let request = json!({"path":"source.txt", "requestId":"space-admission-1", "message":"Read attachment rushdino://source/source-2"});
+    let request = json!({"path":"@local/source.txt", "requestId":"space-admission-1", "message":"Read attachment rushdino://source/source-2"});
     lose_response(
         &h.api,
         Method::POST,
@@ -146,8 +131,8 @@ async fn space_file_turn_survives_lost_ack_without_duplicate_run() {
     ).await;
     assert_eq!(messages, 1);
     for changed in [
-        json!({"path":"source.txt", "requestId":"space-admission-1", "message":"different"}),
-        json!({"path":"other.txt", "requestId":"space-admission-1", "message":request["message"]}),
+        json!({"path":"@local/source.txt", "requestId":"space-admission-1", "message":"different"}),
+        json!({"path":"@local/other.txt", "requestId":"space-admission-1", "message":request["message"]}),
     ] {
         let (status, response) = h.api.call(Method::POST, &route, Some(changed)).await;
         assert_eq!(status, StatusCode::CONFLICT, "{response}");

@@ -122,7 +122,7 @@ impl TypedTool for ShellExecTool {
         "Work on server files directly. Never run coding CLIs on the server, even through scripts. \
          Inspect files before editing and verify changes. Use git_remote for network Git operations and github for gh. For long jobs use async_after_ms or process: {action: 'start'}, then list, status, logs, wait or stop. \
          In direct desktop chat only, use target=client for command=capabilities, then codex exec <plain text task> if available. \
-         Each request needs approval. Codex can only read the pinned Space's verified local folder. Never retry on another host."
+         Each request needs approval. No Space files are attached. Never retry on another host."
     }
 
     fn returns_outside_content(&self, args: &serde_json::Value) -> bool {

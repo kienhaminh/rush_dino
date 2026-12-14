@@ -107,7 +107,7 @@ enum Command {
     /// Skills: list, install and remove
     #[command(alias = "skills")]
     Skill(commands::skills::SkillsArgs),
-    /// Spaces: add, list and read the folders the bots work in
+    /// Inspect the desktop Space catalog and Results
     #[command(alias = "spaces")]
     Space(commands::spaces::SpaceArgs),
     /// Runs: list, start, wait for and abort

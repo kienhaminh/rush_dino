@@ -12,13 +12,19 @@ use rushdino_common::{AppError, Result};
 use crate::{
     file_edit_ops,
     file_state::{session_key, FileStateStore},
+    system_broker::{ClientFsOp, SharedClientFsBroker},
     tool_contract::{ToolCategory, ToolContext, ToolMetadata, TypedTool},
 };
 
 #[derive(Deserialize, JsonSchema)]
 pub struct FileWriteArgs {
-    /// File to create or overwrite, relative to the workspace or absolute under it
+    /// Server by default. With target=client, writes directly on the connected desktop computer.
+    #[serde(default)]
+    pub target: super::computer::ComputerTarget,
+    /// File to create or overwrite, inside the server workspace, or an absolute or ~/ path for client
     pub path: String,
+    /// Revision from a direct client read. Required for client edits and overwrites. Omit for creation.
+    pub expected_revision: Option<String>,
     /// The whole new content of the file
     pub content: String,
 }
@@ -31,6 +37,7 @@ pub struct FileWriteTool {
     pool: Option<Arc<sqlx::SqlitePool>>,
     /// Relative paths of a bot without a workspace of its own start in the `work` folder.
     start_in_work: bool,
+    client_fs: Option<SharedClientFsBroker>,
 }
 
 impl FileWriteTool {
@@ -40,7 +47,13 @@ impl FileWriteTool {
             states,
             pool: None,
             start_in_work: false,
+            client_fs: None,
         }
+    }
+
+    pub fn with_client_fs(mut self, broker: SharedClientFsBroker) -> Self {
+        self.client_fs = Some(broker);
+        self
     }
 
     /// Resolves relative paths from the workspace's `work` folder when the turn has no
@@ -178,7 +191,8 @@ impl TypedTool for FileWriteTool {
     }
 
     fn description(&self) -> &str {
-        "Create a file, or replace a whole text file you have read (refused if it changed \
+        "With target=client use an absolute or ~/ desktop path. Client changes return no diff. \
+         On the server, create a file, or replace a whole text file you have read (refused if it changed \
          since your last read). Overwriting keeps the file's line endings and final newline \
          and returns a unified diff; prefer edit to change part of a file. Paths are relative \
          to the workspace or absolute under it. Example: {\"path\": \"notes/todo.md\", \
@@ -186,6 +200,27 @@ impl TypedTool for FileWriteTool {
     }
 
     async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Self::Output> {
+        if args.target == super::computer::ComputerTarget::Client {
+            super::computer::ensure_client_fs_allowed(ctx)?;
+            let broker = self.client_fs.as_ref().ok_or_else(|| {
+                AppError::Agent(
+                    "No desktop client is connected to serve local files. Open the RushDino desktop app to access local paths."
+                        .to_owned(),
+                )
+            })?;
+            let value = broker
+                .client_fs_call(ClientFsOp::Write {
+                    path: args.path,
+                    content: args.content,
+                    expected_revision: args.expected_revision,
+                })
+                .await?;
+            return value
+                .as_str()
+                .map(str::to_owned)
+                .ok_or_else(|| AppError::Agent("Invalid desktop write response".to_owned()));
+        }
+
         let (base, effective_workspace) = self.base_and_root(ctx);
 
         let target = resolve_write_target(&effective_workspace, &base, &args.path)?;

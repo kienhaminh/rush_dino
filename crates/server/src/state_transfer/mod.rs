@@ -10,6 +10,7 @@ mod bundle;
 mod classify;
 mod context;
 mod export;
+mod git;
 mod hand_over;
 mod import;
 mod inventory;

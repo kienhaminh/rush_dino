@@ -117,28 +117,6 @@ async fn ensure_published(pool: &SqlitePool, space_id: &str, path: &str) -> Resu
     Ok(())
 }
 
-/// Opening a working OKF file in Library pins the bytes the editor actually received.
-pub(crate) async fn retain_editor_revision(
-    pool: &SqlitePool,
-    space: &str,
-    file: &serde_json::Value,
-) -> Result<Option<String>> {
-    let Some(path) = file["path"].as_str().filter(|p| p.ends_with(".md")) else {
-        return Ok(None);
-    };
-    if file["truncated"].as_bool() != Some(false) {
-        return Ok(None);
-    }
-    let Some(text) = file["content"].as_str().filter(|s| s.starts_with("---")) else {
-        return Ok(None);
-    };
-    let Ok(page) = parse(space, path, text.to_owned()) else {
-        return Ok(None);
-    };
-    sqlx::query("INSERT OR IGNORE INTO knowledge_revisions(space_id,path,revision,content) VALUES (?,?,?,?)").bind(space).bind(path).bind(&page.revision).bind(text).execute(pool).await?;
-    Ok(Some(page.revision))
-}
-
 pub(crate) async fn snapshot_staged(
     store: &SpaceStore,
     pool: &SqlitePool,
@@ -387,75 +365,18 @@ mod tests {
     use std::sync::Arc;
 
     #[tokio::test]
-    async fn catalogue_retains_exact_revisions_and_checks_space_and_path() {
+    async fn local_pages_are_never_written_or_snapshotted_by_the_backend() {
         let home = tempfile::tempdir().unwrap();
-        let data = home.path().join("runtime");
-        std::fs::create_dir(&data).unwrap();
-        let pool = Arc::new(db::open_and_migrate(&data.join("data.db")).await.unwrap());
-        let store = SpaceStore::new(pool.clone(), data);
-        let a = store.create("One").await.unwrap();
-        let b = store.create("Two").await.unwrap();
-        let old = "---\ntype: Decision\ntitle: Palette\nx-extra: [a, b]\n---\n# Red\n";
-        let new = "---\ntype: Decision\ntitle: Palette\nx-extra: [a, b]\n---\n# Blue\n";
-        std::fs::write(std::path::Path::new(&a.path).join("page.md"), old).unwrap();
-        std::fs::write(std::path::Path::new(&b.path).join("page.md"), new).unwrap();
-        let first = list(&store, &pool, &a.id, Some("red"), 50).await.unwrap();
-        assert_eq!(first.len(), 1);
-        share(&store, &pool, &a.id, "page.md", &first[0].revision)
-            .await
-            .unwrap();
-        std::fs::write(std::path::Path::new(&a.path).join("page.md"), new).unwrap();
-        let second = open(&store, &pool, &a.id, "page.md", None).await.unwrap();
-        assert_ne!(first[0].revision, second.revision);
-        assert_eq!(
-            shared(&store, &pool, Some("red"), 50).await.unwrap()[0].revision,
-            first[0].revision
-        );
-        unshare(&pool, &a.id, "page.md").await.unwrap();
-        assert!(shared(&store, &pool, None, 50).await.unwrap().is_empty());
-        assert_eq!(
-            open(&store, &pool, &a.id, "page.md", Some(&first[0].revision))
+        let pool = Arc::new(db::open_and_migrate(&home.path().join("db")).await.unwrap());
+        let store = SpaceStore::new(pool.clone(), home.path().into());
+        let id = store.personal().await.unwrap().id;
+        let text = "---\ntype: Decision\ntitle: Palette\n---\n# Red\n";
+        for path in ["page.md", "@local/page.md", "../page.md"] {
+            assert!(save(&store, &pool, &id, path, text.into(), None)
                 .await
-                .unwrap()
-                .content,
-            old
-        );
-        assert!(save(
-            &store,
-            &pool,
-            &a.id,
-            "page.md",
-            old.to_owned(),
-            Some(&first[0].revision)
-        )
-        .await
-        .is_err());
-        let saved = save(
-            &store,
-            &pool,
-            &a.id,
-            "page.md",
-            old.to_owned(),
-            Some(&second.revision),
-        )
-        .await
-        .unwrap();
-        assert_eq!(saved.revision, first[0].revision);
-        assert!(
-            open(&store, &pool, &b.id, "page.md", Some(&first[0].revision))
-                .await
-                .is_err()
-        );
-        assert!(open(&store, &pool, &a.id, "../page.md", None)
-            .await
-            .is_err());
-        std::fs::remove_file(std::path::Path::new(&a.path).join("page.md")).unwrap();
-        assert_eq!(
-            open(&store, &pool, &a.id, "page.md", Some(&first[0].revision))
-                .await
-                .unwrap()
-                .content,
-            old
-        );
+                .is_err());
+            assert!(open(&store, &pool, &id, path, None).await.is_err());
+        }
+        assert!(!home.path().join("space-files").exists());
     }
 }

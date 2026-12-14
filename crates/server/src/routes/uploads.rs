@@ -1,5 +1,5 @@
 //! Files sent from a desktop on another machine: start an upload, send its pieces, finish it into
-//! a chat's uploads folder or a Space. Domain logic lives in `crate::uploads`.
+//! a chat's uploads folder. Domain logic lives in `crate::uploads`.
 use axum::{
     body::Bytes,
     extract::{Path, State},
@@ -18,10 +18,6 @@ pub async fn start(
     State(state): State<AppState>,
     Json(request): Json<StartUploadRequest>,
 ) -> Result<Json<StartedUpload>> {
-    if let Some(space_id) = &request.space_id {
-        // Refuses an unknown Space before any piece is sent.
-        state.space_store().get(space_id).await?;
-    }
     let home = state.config().data_dir.clone();
     Ok(Json(state.uploads.start(&home, request).await?))
 }
@@ -55,14 +51,6 @@ pub async fn finish(State(state): State<AppState>, Path(id): Path<String>) -> Re
         Target::StateImport => Err(rushdino_common::AppError::Validation(
             "a state bundle upload is finished by POST /api/state/imports".into(),
         )),
-        Target::Space { id, parent } => state
-            .space_store()
-            .import_staged(&id, &parent, finished.staged)
-            .await
-            .map(|items| {
-                let paths: Vec<&str> = items.iter().map(|item| item.path.as_str()).collect();
-                json!({ "paths": paths, "items": items })
-            }),
     };
     let _ = tokio::fs::remove_dir_all(&finished.dir).await;
     Ok(Json(placed?))

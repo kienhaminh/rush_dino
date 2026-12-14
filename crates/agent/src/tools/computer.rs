@@ -22,6 +22,23 @@ pub(crate) fn is_client(args: &Value) -> bool {
     args.get("target").and_then(Value::as_str) == Some("client")
 }
 
+pub(super) fn client_search_path(path: Option<String>) -> Result<String> {
+    path.filter(|p| !p.trim().is_empty()).ok_or_else(|| {
+        AppError::Validation("Client searches require an explicit path (absolute or ~/).".into())
+    })
+}
+
+/// Client filesystem operations are available to Main and delegated teammates
+/// on operator turns, but never from external channels.
+pub(super) fn ensure_client_fs_allowed(ctx: &ToolContext) -> Result<()> {
+    if ctx.channel_receipt_id.is_some() || ctx.channel_group || ctx.telegram_card_dm_id.is_some() {
+        return Err(AppError::Agent(
+            "Client file tools are unavailable from external channels".to_owned(),
+        ));
+    }
+    Ok(())
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ClientTask {
@@ -34,30 +51,7 @@ pub enum ClientTask {
     Codex {
         task: String,
         timeout_seconds: u64,
-        space: Option<String>,
     },
-}
-
-async fn attached_space(ctx: &ToolContext) -> Result<Option<String>> {
-    if !ctx.workspace_fenced {
-        return Ok(None);
-    }
-    let missing = || AppError::Agent("The pinned Space is no longer available".into());
-    let pool = ctx.run_pool.as_deref().ok_or_else(missing)?;
-    let folder = ctx.workspace_override.as_deref().ok_or_else(missing)?;
-    let mission = ctx.mission_id.as_deref();
-    crate::mission_folders::ensure_live(mission)?;
-    if crate::mission_folders::folder_for(pool, mission)
-        .await?
-        .as_deref()
-        != Some(folder)
-    {
-        return Err(missing());
-    }
-    let id = crate::memory_scope::project_for(pool, mission)
-        .await?
-        .ok_or_else(missing)?;
-    Ok(Some(id))
 }
 
 pub(super) async fn client_command(
@@ -67,6 +61,11 @@ pub(super) async fn client_command(
     cwd: Option<&str>,
     timeout_secs: u64,
 ) -> Result<String> {
+    if ctx.workspace_fenced || crate::mission_folders::desktop_mission(ctx.mission_id.as_deref()) {
+        return Err(AppError::Validation(
+            "Desktop CLI is unavailable in artifact chats".into(),
+        ));
+    }
     if cwd.is_some() {
         return Err(AppError::Validation(
             "Client tasks do not accept cwd".into(),
@@ -92,7 +91,6 @@ pub(super) async fn client_command(
             ClientTask::Codex {
                 task: task.into(),
                 timeout_seconds: timeout_secs.clamp(1, 600),
-                space: attached_space(ctx).await?,
             }
         }
     };
@@ -308,38 +306,18 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn only_attach_the_space_pinned_to_the_current_mission() {
-        let pool = Arc::new(rushdino_common::test_db::memory_pool().await.unwrap());
-        let folder = tempfile::tempdir().unwrap();
-        crate::mission_folders::pin(&pool, "mission", folder.path())
-            .await
-            .unwrap();
-        crate::memory_scope::set_project(&pool, "mission", Some("A"))
-            .await
-            .unwrap();
-        let mut ctx = ToolContext {
-            mission_id: Some("mission".into()),
-            workspace_fenced: true,
-            workspace_override: Some(folder.path().canonicalize().unwrap()),
-            run_pool: Some(pool),
-            ..desktop()
-        };
+    async fn artifact_chat_cannot_launch_cli() {
         let capture = Arc::new(Capture::default());
         let broker: SharedUserInputBroker = capture.clone();
-        client_command(Some(&broker), &ctx, "codex exec review", None, 1200)
-            .await
-            .unwrap();
-        ctx.workspace_override = Some("/b".into());
+        let ctx = ToolContext {
+            mission_id: Some("space-file-example".into()),
+            ..desktop()
+        };
         assert!(
             client_command(Some(&broker), &ctx, "codex exec review", None, 30)
                 .await
                 .is_err()
         );
-        let calls = capture.0.lock().unwrap();
-        assert_eq!(calls.len(), 1);
-        assert_eq!(
-            serde_json::to_value(&calls[0]).unwrap()["computer"],
-            json!({"kind":"codex","task":"review","timeout_seconds":600,"space":"A"})
-        );
+        assert!(capture.0.lock().unwrap().is_empty());
     }
 }

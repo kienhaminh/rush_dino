@@ -83,7 +83,9 @@ impl ToolActivityLog {
         args: &Value,
     ) -> Option<ActivityTicket> {
         let mission_id = context.mission_id.as_deref().filter(|m| !m.is_empty())?;
-        if !context.workspace_fenced || tool.is_empty() {
+        if (!context.workspace_fenced && !crate::mission_folders::desktop_mission(Some(mission_id)))
+            || tool.is_empty()
+        {
             return None;
         }
         self.record_start(

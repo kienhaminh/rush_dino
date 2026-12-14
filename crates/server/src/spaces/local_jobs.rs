@@ -8,7 +8,52 @@ use rushdino_common::{AppError, Result};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sqlx::{Row, SqlitePool};
+use std::{
+    collections::HashMap,
+    sync::{LazyLock, Mutex},
+    time::{Duration, Instant},
+};
 use uuid::Uuid;
+
+// Never bind file bodies to SQLite (including the WAL). A restart or expiry
+// loses the payload, so the desktop must fail closed on an absent write.
+type Payloads = HashMap<String, (Instant, Value)>;
+static PAYLOADS: LazyLock<Mutex<Payloads>> = LazyLock::new(Mutex::default);
+const TTL: Duration = Duration::from_secs(600);
+
+fn remember(id: &str, value: Value) -> Result<()> {
+    let mut cache = PAYLOADS.lock().unwrap_or_else(|e| e.into_inner());
+    cache.retain(|_, (at, _)| at.elapsed() < TTL);
+    if cache.len() >= 128 && !cache.contains_key(id) {
+        return Err(AppError::Conflict("Desktop transfer queue full".into()));
+    }
+    let now = Instant::now();
+    cache.insert(id.to_owned(), (now, value));
+    let key = id.to_owned();
+    tokio::spawn(async move {
+        tokio::time::sleep(TTL).await;
+        let mut cache = PAYLOADS.lock().unwrap_or_else(|e| e.into_inner());
+        if cache.get(&key).is_some_and(|(at, _)| *at == now) {
+            cache.remove(&key);
+        }
+    });
+    Ok(())
+}
+fn payload(id: &str) -> Option<Value> {
+    PAYLOADS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(id)
+        .filter(|(at, _)| at.elapsed() < TTL)
+        .map(|(_, v)| v.clone())
+}
+pub(crate) enum Creation<'a> {
+    Template(&'a str),
+    Text {
+        content: String,
+        revision: Option<String>,
+    },
+}
 
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -85,11 +130,34 @@ pub(crate) async fn enqueue_create(
     space: &str,
     path: &str,
     operation: &str,
-    template: &str,
+    creation: Creation<'_>,
     actor: &str,
     conversation: &str,
 ) -> Result<Value> {
+    let mut body = None;
+    let signature;
+    let template = match creation {
+        Creation::Template(t) => t,
+        Creation::Text { content, revision } => {
+            if content.len() > 1024 * 1024
+                || revision.as_ref().is_some_and(|r| r.len() > 256)
+                || path.to_ascii_lowercase().ends_with(".rdvideo")
+            {
+                return Err(AppError::Validation("Invalid local text save".into()));
+            }
+            let value = json!({"content":content,"revision":revision});
+            signature = format!(
+                "write:{}",
+                rushdino_common::digest::sha256_hex(value.to_string())
+            );
+            body = Some(value);
+            &signature
+        }
+    };
     let extension = match template {
+        "doc" => Some(".md"),
+        "file" => None,
+        _ if body.is_some() => None,
         "song" => Some(".song"),
         "video" => Some(".rdvideo"),
         "canvas" => Some(".canvas"),
@@ -127,7 +195,17 @@ pub(crate) async fn enqueue_create(
             .bind(operation)
             .fetch_optional(pool)
             .await?;
-    if existing.is_none() {
+    if let (None, Some(revision)) = (
+        &existing,
+        body.as_ref().and_then(|v| v["revision"].as_str()),
+    ) {
+        let modified: Option<String> = sqlx::query_scalar("SELECT modified_at FROM space_local_entries WHERE space_id=? AND path=? AND active=1 AND kind NOT IN ('folder','canvas')").bind(space).bind(path).fetch_optional(pool).await?.flatten();
+        if modified.as_deref() != Some(revision) {
+            return Err(AppError::Conflict(
+                "Read the current file before saving".into(),
+            ));
+        }
+    } else if existing.is_none() {
         let occupied: i64 = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM space_local_entries WHERE space_id=? AND active=1 AND lower(path)=lower(?))")
             .bind(space).bind(path).fetch_one(pool).await?;
         if occupied != 0 {
@@ -137,6 +215,9 @@ pub(crate) async fn enqueue_create(
         }
     }
     let id = Uuid::new_v4().to_string();
+    if let (None, Some(value)) = (&existing, body) {
+        remember(&id, value)?;
+    }
     sqlx::query("INSERT INTO space_local_jobs (id,space_id,operation_id,local_id,path,size,modified_at,grant_hash,kind,actor,conversation) SELECT ?,?,?,?,?,0,'',?,'create',?,? WHERE EXISTS (SELECT 1 FROM space_local_grants WHERE space_id=? AND token_hash=?) ON CONFLICT(space_id,operation_id) DO NOTHING")
         .bind(id).bind(space).bind(operation).bind(template).bind(path).bind(&grant_hash).bind(actor).bind(conversation).bind(space).bind(&grant_hash).execute(pool).await?;
     let matches: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM space_local_jobs WHERE space_id=? AND operation_id=? AND local_id=? AND path=? AND grant_hash=? AND kind='create' AND actor=? AND conversation=?")
@@ -232,8 +313,16 @@ async fn status_inner(
         .bind(space).bind(operation).execute(pool).await?;
     let row = sqlx::query("SELECT id,path,size,modified_at,state,result FROM space_local_jobs WHERE space_id=? AND operation_id=?")
         .bind(space).bind(operation).fetch_optional(pool).await?.ok_or_else(|| AppError::NotFound("local job".into()))?;
+    let mut result = row.try_get::<Option<String>, _>("result")?;
+    if let Some(key) = result.as_deref().filter(|v| v.starts_with("read:")) {
+        result = Some(
+            payload(key)
+                .and_then(|v| v.as_str().map(str::to_owned))
+                .unwrap_or_else(|| "expired; request another read".into()),
+        );
+    }
     Ok(
-        json!({"id":row.try_get::<String,_>("id")?, "path":row.try_get::<String,_>("path")?, "size":row.try_get::<i64,_>("size")?, "modifiedAt":row.try_get::<String,_>("modified_at")?, "state":row.try_get::<String,_>("state")?, "result":row.try_get::<Option<String>,_>("result")?}),
+        json!({"id":row.try_get::<String,_>("id")?, "path":row.try_get::<String,_>("path")?, "size":row.try_get::<i64,_>("size")?, "modifiedAt":row.try_get::<String,_>("modified_at")?, "state":row.try_get::<String,_>("state")?, "result":result}),
     )
 }
 
@@ -290,6 +379,7 @@ pub async fn handle(
     Path(space): Path<String>,
     Json(req): Json<Request>,
 ) -> Result<Json<Value>> {
+    super::require_personal(&space)?;
     execute(&state.pool(), &space, req).await
 }
 
@@ -316,7 +406,17 @@ async fn execute(pool: &SqlitePool, space: &str, req: Request) -> Result<Json<Va
             let lease = Uuid::new_v4().to_string();
             let row = sqlx::query("UPDATE space_local_jobs SET state='running',lease_id=?,lease_until=datetime('now','+2 minutes') WHERE id=(SELECT j.id FROM space_local_jobs j WHERE j.space_id=? AND j.grant_hash=? AND (j.kind='create' OR EXISTS (SELECT 1 FROM space_local_entries e WHERE e.space_id=j.space_id AND e.local_id=j.local_id AND e.active=1 AND e.path=j.path AND e.size=j.size AND e.modified_at=j.modified_at)) AND (j.kind='check' OR (j.kind='create' AND ?) OR (j.kind IN ('read','render') AND ?)) AND j.expires_at > datetime('now') AND EXISTS (SELECT 1 FROM space_local_grants g WHERE g.space_id=j.space_id AND g.token_hash=j.grant_hash) AND (j.state='waiting_for_device' OR (j.state='running' AND j.lease_until <= datetime('now'))) ORDER BY j.created_at,j.id LIMIT 1) RETURNING id,local_id,path,size,modified_at,kind")
                 .bind(&lease).bind(space).bind(&grant_hash).bind(req.supports_create).bind(req.bot_access).fetch_optional(pool).await?;
-            let job = row.map(|row| -> Result<Value> { Ok(json!({"id":row.try_get::<String,_>("id")?,"localId":row.try_get::<String,_>("local_id")?,"path":row.try_get::<String,_>("path")?,"size":row.try_get::<i64,_>("size")?,"modifiedAt":row.try_get::<String,_>("modified_at")?,"leaseId":lease,"kind":row.try_get::<String,_>("kind")?})) }).transpose()?;
+            let mut job = row.map(|row| -> Result<Value> { Ok(json!({"id":row.try_get::<String,_>("id")?,"localId":row.try_get::<String,_>("local_id")?,"path":row.try_get::<String,_>("path")?,"size":row.try_get::<i64,_>("size")?,"modifiedAt":row.try_get::<String,_>("modified_at")?,"leaseId":lease,"kind":row.try_get::<String,_>("kind")?})) }).transpose()?;
+            if let Some(job) = job.as_mut() {
+                if job["kind"] == "create"
+                    && job["localId"]
+                        .as_str()
+                        .is_some_and(|t| t.starts_with("write:"))
+                {
+                    job["write"] =
+                        payload(job["id"].as_str().unwrap_or_default()).unwrap_or(Value::Null);
+                }
+            }
             Ok(Json(json!({"job":job})))
         }
         "renew" => {
@@ -372,6 +472,18 @@ async fn execute(pool: &SqlitePool, space: &str, req: Request) -> Result<Json<Va
             if !valid {
                 return Err(AppError::Validation("invalid local job receipt".into()));
             }
+            let result = if result.starts_with("text:") {
+                let key = format!(
+                    "read:{id}:{lease}:{}",
+                    rushdino_common::digest::sha256_hex(&result)
+                );
+                if payload(&key).is_none() {
+                    remember(&key, json!(result))?;
+                }
+                key
+            } else {
+                result
+            };
             let changed = sqlx::query("UPDATE space_local_jobs SET state='completed',result=? WHERE id=? AND space_id=? AND grant_hash=? AND state='running' AND lease_id=? AND lease_until > datetime('now') AND expires_at > datetime('now') AND EXISTS (SELECT 1 FROM space_local_grants g WHERE g.space_id=space_local_jobs.space_id AND g.token_hash=space_local_jobs.grant_hash) AND (kind='create' OR EXISTS (SELECT 1 FROM space_local_entries e WHERE e.space_id=space_local_jobs.space_id AND e.local_id=space_local_jobs.local_id AND e.active=1 AND e.path=space_local_jobs.path AND e.size=space_local_jobs.size AND e.modified_at=space_local_jobs.modified_at))")
                 .bind(&result).bind(&id).bind(space).bind(&grant_hash).bind(&lease).execute(pool).await?.rows_affected();
             if changed == 0 {
@@ -542,6 +654,37 @@ mod tests {
             status_for(&pool, "s", "op", "bot", "chat").await.unwrap()["result"],
             "text:hello"
         );
+        let stored: String =
+            sqlx::query_scalar("SELECT result FROM space_local_jobs WHERE operation_id='op'")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert!(stored.starts_with("read:") && !stored.contains("hello"));
+        let write = |rev: &str| {
+            enqueue_create(
+                &pool,
+                "s",
+                "@local/file.txt",
+                "save",
+                Creation::Text {
+                    content: "replacement text".into(),
+                    revision: Some(rev.into()),
+                },
+                "bot",
+                "chat",
+            )
+        };
+        assert!(write("stale").await.is_err());
+        write("rev").await.unwrap();
+        let mut claim = request("claim", None);
+        claim.supports_create = true;
+        let claimed = execute(&pool, "s", claim).await.unwrap().0;
+        assert_eq!(claimed["job"]["write"]["content"], "replacement text");
+        assert_eq!(claimed["job"]["write"]["revision"], "rev");
+        assert!(!claimed["job"]["localId"]
+            .as_str()
+            .unwrap()
+            .contains("replacement"));
         let mut stop = request("cancel", Some(&job));
         stop.token.clear();
         assert_eq!(
@@ -571,7 +714,7 @@ mod tests {
                 "s",
                 "@local/dir/Theme.song",
                 "op",
-                "song",
+                Creation::Template("song"),
                 "bot",
                 "chat",
             )
@@ -583,7 +726,7 @@ mod tests {
             "s",
             "@local/dir/Other.song",
             "op",
-            "song",
+            Creation::Template("song"),
             "bot",
             "chat"
         )
@@ -614,7 +757,7 @@ mod tests {
             "s",
             "@local/missing/Theme.song",
             "bad",
-            "song",
+            Creation::Template("song"),
             "bot",
             "chat"
         )
@@ -625,7 +768,7 @@ mod tests {
             "s",
             "@local/../Theme.song",
             "bad",
-            "song",
+            Creation::Template("song"),
             "bot",
             "chat"
         )

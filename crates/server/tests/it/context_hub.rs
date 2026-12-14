@@ -423,19 +423,14 @@ async fn attachment_turn_final_send_contains_one_persistent_source_link() {
 async fn file_chat_reads_only_the_source_attached_to_its_own_conversation() {
     let home = tempfile::tempdir().unwrap();
     let h = ToolHarness::start(home.path(), |_| {}).await;
-    let space = h
-        .api
-        .post("/api/spaces", json!({"name":"Source scope"}))
-        .await;
-    let route = format!("/api/spaces/{}", space["id"].as_str().unwrap());
+    let space = crate::personal_space::local_space(
+        &h.api,
+        &[("first.txt", "text"), ("second.txt", "text")],
+    )
+    .await;
+    let route = format!("/api/spaces/{space}");
     let mut conversations = Vec::new();
-    for name in ["first.txt", "second.txt"] {
-        h.api
-            .post(
-                &format!("{route}/files"),
-                json!({"kind":"file", "name":name}),
-            )
-            .await;
+    for name in ["@local/first.txt", "@local/second.txt"] {
         let opened = h
             .api
             .post(&format!("{route}/files/open"), json!({"path":name}))
@@ -466,7 +461,7 @@ async fn file_chat_reads_only_the_source_attached_to_its_own_conversation() {
                 .contains(&format!("rushdino://source/{source_id}")))
         .then(|| json!({"tool":"context_source", "args":{"source_id":source_id}}))
     }));
-    for (index, path) in ["first.txt", "second.txt"].iter().enumerate() {
+    for (index, path) in ["@local/first.txt", "@local/second.txt"].iter().enumerate() {
         let before = h.requests.lock().unwrap().len();
         let sent = h.api.post(&format!("{route}/files/messages"), json!({
             "path":path, "message":format!("Read the reference.\n\nAttached:\nevidence.txt\nrushdino://source/{id}")
@@ -617,13 +612,9 @@ async fn direct_peer_assignment_reads_and_links_its_attached_source() {
 async fn crash_after_result_commit_recovers_one_visible_delivery_without_waking_the_bot() {
     use rushdino_common::config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile};
     let home = tempfile::tempdir().unwrap();
-    let folder = tempfile::tempdir().unwrap();
     let (llm, mut provider) = support::tool_llm::serve_llm().await;
-    let bytes = b"archived recording v1";
-    let digest = hex::encode(Sha256::digest(bytes));
-    let final_request = llm.pause_request_containing(&digest);
-    std::fs::write(folder.path().join("take.wav"), bytes).unwrap();
-    std::fs::write(folder.path().join("brief.md"), "# Take").unwrap();
+    // Only the tool result contains the fully qualified desktop path.
+    let final_request = llm.pause_request_containing("@local/take.wav");
     rushdino_common::init::ensure_rushdino_dir_at(home.path()).unwrap();
     let port = support::free_port();
     let path = home.path().join("config.toml");
@@ -657,26 +648,24 @@ async fn crash_after_result_commit_recovers_one_visible_delivery_without_waking_
         .save_to_path(&home.path().join("credentials.toml"))
         .unwrap();
     let mut server = support::server::start_server(home.path(), port, secret).await;
-    let space = server
-        .api
-        .post("/api/spaces", json!({"path":folder.path()}))
-        .await;
-    let url = format!(
-        "/api/spaces/{}/files/messages",
-        space["id"].as_str().unwrap()
-    );
+    let space = crate::personal_space::local_space(
+        &server.api,
+        &[("take.wav", "audio"), ("brief.md", "doc")],
+    )
+    .await;
+    let url = format!("/api/spaces/{space}/files/messages");
     let task = json!({"tool":"space","args":{"action":"save_result","path":"take.wav","title":"Take one","operation_id":"take-one"}});
     let request =
-        json!({"path":"brief.md","message":task.to_string(),"requestId":"delivery-test-1"});
+        json!({"path":"@local/brief.md","message":task.to_string(),"requestId":"delivery-test-1"});
     let sent = server.api.post(&url, request.clone()).await;
     let chat = sent["file"]["conversationId"].as_str().unwrap();
     final_request.wait_for_request().await;
-    let results_url = format!("/api/spaces/{}/results", space["id"].as_str().unwrap());
+    let results_url = format!("/api/spaces/{space}/results");
     let results = server.api.get(&results_url).await;
-    let source = results[0]["manifest"][0]["sourceId"].as_str().unwrap();
+    assert_eq!(results[0]["path"], "@local/take.wav");
+    assert_eq!(results[0]["manifest"], json!([]));
     server.crash().await;
     final_request.release();
-    std::fs::write(folder.path().join("take.wav"), b"working recording v2").unwrap();
     let mut server = support::server::start_server(home.path(), port, secret).await;
     let repeat = server.api.post(&url, request).await;
     assert_eq!(repeat["run"]["id"], sent["run"]["id"]);
@@ -692,13 +681,12 @@ async fn crash_after_result_commit_recovers_one_visible_delivery_without_waking_
     assert!(replies[0]["content"]
         .as_str()
         .unwrap()
-        .contains(&format!("rushdino://source/{source}")));
+        .contains(&format!("rushdino://space/{space}/%40local%2Ftake.wav")));
     assert_eq!(messages.iter().filter(|v| v["role"] == "user").count(), 1);
     assert_eq!(
         server.api.get(&results_url).await.as_array().unwrap().len(),
         1
     );
-    assert_eq!(read_piece(&server.api, source, 0).await.1, bytes);
     let queries = llm.requests.lock().unwrap().len();
     assert_eq!(
         queries, 2,

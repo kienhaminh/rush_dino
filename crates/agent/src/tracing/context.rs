@@ -564,7 +564,11 @@ pub fn excerpt_of_messages(
     max_chars: usize,
 ) -> String {
     let mut out = String::new();
+    let reads = crate::tool_orchestrator::space_reads(messages);
     for message in messages.iter().rev().take(4) {
+        if reads.contains(message.id.as_str()) {
+            continue;
+        }
         let role = match message.role {
             rushdino_common::models::Role::System => "system",
             rushdino_common::models::Role::User => "user",

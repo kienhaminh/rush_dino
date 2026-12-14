@@ -261,6 +261,23 @@ pub(crate) fn is_workspace_work_tool(tool: &dyn Tool) -> bool {
         )
 }
 
+/// File chats must never fall back to a bot's backend working directory.
+pub(crate) fn unavailable_in_space(mission: Option<&str>, name: &str) -> bool {
+    crate::mission_folders::desktop_mission(mission)
+        && matches!(
+            name,
+            "bash"
+                | "background_process"
+                | "glob"
+                | "grep"
+                | "git_remote"
+                | "github"
+                | "capabilities"
+                | "build"
+                | "generate_image"
+        )
+}
+
 pub(crate) fn tool_to_definition(tool: Arc<dyn Tool>) -> ToolDefinition {
     ToolDefinition {
         name: tool.name().to_owned(),
@@ -484,9 +501,10 @@ impl SessionToolContext {
 
     /// The prompt guides of this context's own tools, in tool-name order
     /// ([`Tool::prompt_guide`]).
-    pub fn active_prompt_guides(&self) -> Vec<String> {
+    pub fn active_prompt_guides(&self, mission: Option<&str>) -> Vec<String> {
         let mut tools = dedup_tools(
             self.visible_tools()
+                .filter(|tool| !unavailable_in_space(mission, tool.name()))
                 .filter(|tool| !self.workspace_catalog || !is_workspace_work_tool(tool.as_ref()))
                 .cloned(),
         );
@@ -543,7 +561,9 @@ impl SessionToolContext {
     pub fn offered_definitions(&self, ctx: &ToolContext) -> Vec<ToolDefinition> {
         let withheld: HashSet<String> = dedup_tools(self.visible_tools().cloned())
             .into_iter()
-            .filter(|tool| !tool.offered(ctx))
+            .filter(|tool| {
+                !tool.offered(ctx) || unavailable_in_space(ctx.mission_id.as_deref(), tool.name())
+            })
             .map(|tool| tool.name().to_owned())
             .collect();
         let mut defs = self.active_definitions();

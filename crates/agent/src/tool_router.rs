@@ -146,12 +146,13 @@ pub(crate) async fn dispatch_tool_calls(
     let mut timing_records: Vec<ToolTimingRecord> = Vec::new();
 
     // Append refused tool results first.
-    for (call, refusal) in &refused {
+    for (mut call, refusal) in refused {
+        crate::tool_orchestrator::strip_space_content(&call.name, &mut call.arguments);
         let msg = &refusal.message;
         let failure =
             crate::tool_call_metrics::ToolFailure::new(refusal.kind, refusal.kind != "loop_stall");
         let invocation_id = if let Some(observer) = observer {
-            let invocation = observer.start(call).await;
+            let invocation = observer.start(&call).await;
             observer.finish(invocation, msg, 0, Some(&failure)).await
         } else {
             None
@@ -202,9 +203,13 @@ pub(crate) async fn dispatch_tool_calls(
     for outcome in
         crate::tracing::scope::within(trace, run_in_call_order(futures, concurrency_safe)).await
     {
+        let observed =
+            crate::tool_orchestrator::observable_result(&outcome.invocation, &outcome.output);
+        let hidden = observed != outcome.output;
         let call_id = outcome.invocation.call_id;
         let tool_name = outcome.invocation.tool_name;
-        let arguments = outcome.invocation.arguments;
+        let mut arguments = outcome.invocation.arguments;
+        crate::tool_orchestrator::strip_space_content(&tool_name, &mut arguments);
         let kind = outcome.failure_kind.filter(|_| outcome.is_error);
         if !outcome.is_error && tool_name == "send_user" {
             if let Some(rich_content) = outcome.presented {
@@ -215,7 +220,7 @@ pub(crate) async fn dispatch_tool_calls(
             trace,
             &tool_name,
             &arguments,
-            &outcome.output,
+            observed,
             outcome.duration_ms,
             kind.as_deref(),
         );
@@ -242,7 +247,11 @@ pub(crate) async fn dispatch_tool_calls(
             tool_call_id: call_id.clone(),
             tool_name,
             arguments,
-            result: payload.clone(),
+            result: if hidden {
+                "Desktop file contents omitted".into()
+            } else {
+                payload.clone()
+            },
             is_error: outcome.is_error,
             duration_ms: outcome.duration_ms,
             span_id,

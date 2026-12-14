@@ -1,10 +1,9 @@
 use super::*;
 use std::{
     collections::HashSet,
-    io::{Cursor, Read, Write},
-    path::Path,
+    io::{Cursor, Read},
 };
-use zip::{write::SimpleFileOptions, ZipArchive, ZipWriter};
+use zip::ZipArchive;
 
 pub(super) fn path_ok(path: &str) -> bool {
     crate::spaces::clean_path(path).is_ok_and(|p| p == path)
@@ -17,7 +16,10 @@ pub(super) fn path_ok(path: &str) -> bool {
         })
 }
 
-pub(super) fn pack(files: &Files) -> Result<Vec<u8>> {
+#[cfg(test)]
+fn pack(files: &Files) -> Result<Vec<u8>> {
+    use std::io::Write;
+    use zip::{write::SimpleFileOptions, ZipWriter};
     let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
     for (path, bytes) in files {
         writer
@@ -89,71 +91,6 @@ pub(super) fn unpack(bytes: &[u8]) -> Result<Files> {
         }
     }
     Ok(files)
-}
-
-/// Materialize under a private staging directory before any Space row becomes visible.
-fn stage(root: &Path, files: &Files) -> Result<tempfile::TempDir> {
-    let stage = tempfile::tempdir_in(root)?;
-    for (path, bytes) in files {
-        let target = stage.path().join(path);
-        if let Some(parent) = target.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        let mut f = std::fs::File::create_new(&target)?;
-        f.write_all(bytes)?;
-        f.sync_all()?;
-    }
-    Ok(stage)
-}
-
-/// Publish one complete directory. A retry may encounter the exact files from a
-/// previous interrupted import. Never adopt a directory with extra or changed files.
-pub(super) fn install(root: &Path, destination: &Path, files: &Files) -> Result<()> {
-    match std::fs::symlink_metadata(destination) {
-        Ok(meta) if meta.is_dir() => {
-            let mut seen = 0;
-            let mut dirs = vec![destination.to_path_buf()];
-            while let Some(dir) = dirs.pop() {
-                for entry in std::fs::read_dir(dir)? {
-                    let entry = entry?;
-                    let path = entry.path();
-                    let kind = entry.file_type()?;
-                    let relative = path
-                        .strip_prefix(destination)
-                        .map_err(invalid)?
-                        .to_str()
-                        .ok_or_else(|| invalid("unexpected imported filename"))?;
-                    if kind.is_dir() && files.keys().any(|f| f.starts_with(&format!("{relative}/")))
-                    {
-                        dirs.push(path);
-                        continue;
-                    }
-                    let expected = files
-                        .get(relative)
-                        .ok_or_else(|| invalid("unexpected file in interrupted import"))?;
-                    if !kind.is_file()
-                        || entry.metadata()?.len() != expected.len() as u64
-                        || std::fs::read(&path)? != *expected
-                    {
-                        return Err(invalid("interrupted import differs from archive"));
-                    }
-                    seen += 1;
-                }
-            }
-            if seen != files.len() {
-                return Err(invalid("incomplete imported directory"));
-            }
-        }
-        Ok(_) => return Err(invalid("managed import destination is not a directory")),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            let staging = stage(root, files)?;
-            std::fs::rename(staging.path(), destination)?;
-            #[cfg(unix)]
-            std::fs::File::open(root)?.sync_all()?;
-        }
-        Err(e) => return Err(e.into()),
-    }
-    Ok(())
 }
 
 #[cfg(test)]

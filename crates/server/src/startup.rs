@@ -31,6 +31,7 @@ pub(crate) struct ServerServices {
     pending_oauth: Arc<PendingOAuthStore>,
     mcp_manager: Arc<McpManager>,
     egress: Arc<crate::egress::EgressProxy>,
+    client_fs: Arc<crate::client_fs::ClientFsBridge>,
 }
 
 impl ServerServices {
@@ -56,10 +57,12 @@ impl ServerServices {
             credentials_path.clone(),
         ));
         let egress = Arc::new(crate::egress::EgressProxy::new(pool.clone()));
+        let client_fs = Arc::new(crate::client_fs::ClientFsBridge::new());
         let system_broker = Arc::new(
             LocalSystemBroker::new(input_gate.clone(), runtime.clone())
                 .with_config_store(config_store)
                 .with_egress(egress.clone())
+                .with_client_fs(client_fs.clone())
                 .with_codex_images(
                     config_path.clone(),
                     credentials_path.clone(),
@@ -111,6 +114,7 @@ impl ServerServices {
             pending_oauth,
             mcp_manager,
             egress,
+            client_fs,
         })
     }
 
@@ -127,6 +131,7 @@ impl ServerServices {
             pending_oauth,
             mcp_manager,
             egress,
+            client_fs,
         } = self;
         let hmac_auth = Arc::new(crate::request_auth::HmacAuthState::new(
             crate::request_auth::secret_bytes(credentials.api_secret().ok_or_else(|| {
@@ -157,11 +162,6 @@ impl ServerServices {
         // The HTTP client is created on first reconcile, which happens after
         // the user configures MCP servers — not unconditionally at startup.
         let servers_bg = config.mcp_servers.clone();
-
-        // Data of the old Space packages moves into folder Spaces once (users' databases are
-        // migrated, never reset).
-        crate::spaces::import_legacy_spaces(runtime_state.pool().as_ref(), &config.data_dir)
-            .await?;
 
         // Publish provider status before serving; building an engine does not activate
         // its background workers.
@@ -218,6 +218,7 @@ impl ServerServices {
             devices,
             egress,
             remote,
+            client_fs,
         });
 
         // Spawn non-critical startup work under the app worker supervisor.

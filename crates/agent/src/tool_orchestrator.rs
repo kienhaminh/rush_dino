@@ -28,6 +28,69 @@ pub(crate) struct ExecutionOutcome {
     pub presented: Option<RichContent>,
 }
 
+// Keep the live model exchange intact. Observers and conversation history
+// receive metadata only, including when the tool returns a prior read on retry.
+pub(crate) fn strip_space_content(name: &str, args: &mut serde_json::Value) {
+    if name == "space" {
+        if let Some(fields) = args.as_object_mut() {
+            fields.remove("content");
+        }
+    }
+}
+fn observable_args(call: &ToolInvocation) -> serde_json::Value {
+    let mut args = call.arguments.clone();
+    strip_space_content(&call.tool_name, &mut args);
+    args
+}
+fn may_read(name: &str, args: &serde_json::Value) -> bool {
+    name == "space"
+        && matches!(
+            args.get("action").and_then(|a| a.as_str()),
+            Some("local_job_status" | "read_file" | "enqueue_local_read")
+        )
+}
+pub(crate) fn observable_result<'a>(call: &ToolInvocation, result: &'a str) -> &'a str {
+    if may_read(&call.tool_name, &call.arguments) && result.contains("text:") {
+        "Desktop file contents omitted"
+    } else {
+        result
+    }
+}
+
+pub(crate) fn space_reads(
+    messages: &[rushdino_common::models::Message],
+) -> std::collections::HashSet<&str> {
+    messages
+        .iter()
+        .flat_map(|m| m.tool_calls.iter().flatten())
+        .filter(|c| may_read(&c.name, &c.arguments))
+        .map(|c| c.id.as_str())
+        .collect()
+}
+
+pub(crate) fn strip_space_history(messages: &mut [rushdino_common::models::Message]) {
+    let reads: std::collections::HashSet<String> = space_reads(messages)
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    for m in messages {
+        if m.role == rushdino_common::models::Role::Tool
+            && reads.contains(&m.id)
+            && m.content.contains("text:")
+        {
+            m.content = "Desktop file contents omitted".into();
+        }
+        for call in m.tool_calls.iter_mut().flatten() {
+            strip_space_content(&call.name, &mut call.arguments);
+        }
+        for block in m.anthropic_content.iter_mut().flatten() {
+            if block["type"] == "tool_use" && block["name"] == "space" {
+                strip_space_content("space", &mut block["input"]);
+            }
+        }
+    }
+}
+
 pub(crate) async fn execute_invocation(
     mut invocation: ToolInvocation,
     registry: Arc<ToolRegistry>,
@@ -60,7 +123,7 @@ pub(crate) async fn execute_invocation(
         id: invocation.call_id.clone(),
         name: invocation.tool_name.clone(),
         arguments: if argument_taint.is_ok() {
-            invocation.arguments.clone()
+            observable_args(&invocation)
         } else {
             serde_json::Value::Null
         },
@@ -107,7 +170,12 @@ pub(crate) async fn execute_invocation(
 
     let observer_id = if let Some(observer) = &observer {
         observer
-            .finish(observer_handle, &output, duration_ms, failure.as_ref())
+            .finish(
+                observer_handle,
+                observable_result(&invocation, &output),
+                duration_ms,
+                failure.as_ref(),
+            )
             .await
     } else {
         None
@@ -179,6 +247,13 @@ async fn run_guarded(
             None,
         );
     }
+    let visible;
+    let args_str = if invocation.tool_name == "space" {
+        visible = observable_args(invocation).to_string();
+        visible.as_str()
+    } else {
+        args_str
+    };
     let redacted_args = || match redactor {
         Some(redactor) => redactor.redact(args_str),
         None => args_str.to_owned(),
@@ -261,7 +336,7 @@ async fn run_guarded(
         StreamingEvent::ToolStart {
             tool_call_id: invocation.call_id.clone(),
             tool_name: invocation.tool_name.clone(),
-            args: invocation.arguments.clone(),
+            args: observable_args(invocation),
         },
     )
     .await;
@@ -361,7 +436,7 @@ async fn run_guarded(
         tool = %invocation.tool_name,
         is_error = is_error,
         duration_ms = duration_ms,
-        result = %output.chars().take(200).collect::<String>(),
+        result = %observable_result(invocation,&output).chars().take(200).collect::<String>(),
         "tool call finished"
     );
     emit_tool_end(event_tx, invocation, &output, is_error).await;
@@ -385,7 +460,7 @@ async fn emit_tool_end(
         StreamingEvent::ToolEnd {
             tool_call_id: invocation.call_id.clone(),
             tool_name: invocation.tool_name.clone(),
-            result: result.to_owned(),
+            result: observable_result(invocation, result).to_owned(),
             is_error,
         },
     )

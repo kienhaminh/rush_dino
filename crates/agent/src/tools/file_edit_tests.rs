@@ -147,3 +147,92 @@ async fn malformed_edit_arguments_are_refused() {
         assert!(error.contains(expected), "{error}");
     }
 }
+
+#[tokio::test]
+async fn client_target_dispatches_edit_for_teammates_and_blocks_channels() {
+    use std::sync::Mutex;
+
+    use crate::{
+        caller::Turn,
+        system_broker::{ClientFsBroker, ClientFsOp},
+        tool_contract::ToolContext,
+    };
+
+    struct MockClientFs(Mutex<Vec<ClientFsOp>>);
+
+    #[async_trait::async_trait]
+    impl ClientFsBroker for MockClientFs {
+        fn client_fs_connected(&self) -> bool {
+            true
+        }
+
+        async fn client_fs_call(
+            &self,
+            op: ClientFsOp,
+        ) -> rushdino_common::Result<serde_json::Value> {
+            self.0.lock().unwrap().push(op);
+            Ok(json!("Edited ~/Code/app.rs (1 edit, 1 replacement)."))
+        }
+    }
+
+    let fixture = Fixture::new();
+    let broker = Arc::new(MockClientFs(Mutex::new(Vec::new())));
+    let tool = FileEditTool::new(
+        fixture.dir.path().to_path_buf(),
+        Arc::new(FileStateStore::default()),
+    )
+    .with_client_fs(broker.clone());
+
+    let teammate_ctx = ToolContext {
+        turn: Turn::Agent,
+        delegation_depth: 1,
+        actor_id: "pm".into(),
+        ..Default::default()
+    };
+    let out = tool
+        .execute_with_context(
+            &teammate_ctx,
+            json!({
+                "target": "client",
+                "path": "~/Code/app.rs",
+                "expected_revision": "rev",
+                "old_text": "foo",
+                "new_text": "bar"
+            }),
+        )
+        .await
+        .unwrap();
+    assert!(out.contains("Edited ~/Code/app.rs"));
+    assert!(matches!(broker.0.lock().unwrap().as_slice(),
+        [ClientFsOp::Edit { expected_revision, .. }] if expected_revision == "rev"));
+    let err = tool
+        .execute_with_context(
+            &teammate_ctx,
+            json!({
+                "target": "client", "path": "~/Code/app.rs", "old_text": "foo", "new_text": "bar"
+            }),
+        )
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("expected_revision"));
+
+    let channel_ctx = ToolContext {
+        channel_group: true,
+        ..Default::default()
+    };
+    let err = tool
+        .execute_with_context(
+            &channel_ctx,
+            json!({
+                "target": "client",
+                "path": "~/Code/app.rs",
+                "expected_revision": "rev",
+                "old_text": "foo",
+                "new_text": "bar"
+            }),
+        )
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("external channels"), "{err}");
+}

@@ -489,6 +489,7 @@ mod authority {
     }
 
     impl ImageGenerator for TestBroker {}
+    impl crate::system_broker::ClientFsBroker for TestBroker {}
 
     async fn test_engine(home: &std::path::Path) -> Arc<AgentEngine> {
         let pool = Arc::new(rushdino_common::test_db::memory_pool().await.unwrap());

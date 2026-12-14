@@ -75,9 +75,13 @@ fn each_tool_brings_its_own_prompt_guide_in_name_order() {
         }),
     ];
     let ctx = SessionToolContext::new(tools);
-    assert_eq!(ctx.active_prompt_guides(), ["Bash guide.", "Write guide."]);
     assert_eq!(
-        ctx.restricted_to(&["read", "write"]).active_prompt_guides(),
+        ctx.active_prompt_guides(None),
+        ["Bash guide.", "Write guide."]
+    );
+    assert_eq!(
+        ctx.restricted_to(&["read", "write"])
+            .active_prompt_guides(None),
         ["Write guide."]
     );
 }
@@ -186,9 +190,52 @@ fn workspace_omits_legacy_tool_guides() {
         }),
     ];
     let session = SessionToolContext::new(tools);
-    assert_eq!(session.workspace().active_prompt_guides(), ["Bash guide."]);
     assert_eq!(
-        session.restricted_to(&["write"]).active_prompt_guides(),
+        session.workspace().active_prompt_guides(None),
+        ["Bash guide."]
+    );
+    assert!(session
+        .workspace()
+        .active_prompt_guides(Some("space-file-demo"))
+        .is_empty());
+    assert_eq!(
+        session.restricted_to(&["write"]).active_prompt_guides(None),
         ["Write guide."]
+    );
+}
+
+#[test]
+fn artifact_chat_omits_command_tools_for_main_and_peers() {
+    let tools = [
+        "bash",
+        "background_process",
+        "git_remote",
+        "github",
+        "build",
+        "space",
+        "read",
+        "edit",
+        "write",
+    ]
+    .into_iter()
+    .map(|n| Arc::new(FakeTool { n }) as Arc<dyn Tool>)
+    .collect();
+    let session = SessionToolContext::new(tools);
+    for actor_is_main in [true, false] {
+        let ctx = ToolContext {
+            actor_is_main,
+            mission_id: Some("space-file-x".into()),
+            ..Default::default()
+        };
+        let names = session
+            .offered_definitions(&ctx)
+            .into_iter()
+            .map(|t| t.name)
+            .collect::<Vec<_>>();
+        assert_eq!(names, ["edit", "read", "space", "write"]);
+    }
+    assert_eq!(
+        session.offered_definitions(&ToolContext::default()).len(),
+        9
     );
 }

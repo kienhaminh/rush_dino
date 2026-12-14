@@ -517,10 +517,11 @@ async fn missing_linked_folders(
     if !tables(conn).await?.iter().any(|name| name == "spaces") {
         return Ok(Vec::new());
     }
-    let spaces: Vec<(String, String, String)> =
-        sqlx::query_as("SELECT id, name, path FROM spaces WHERE managed = 0 ORDER BY name")
-            .fetch_all(&mut *conn)
-            .await?;
+    let spaces: Vec<(String, String, String)> = sqlx::query_as(
+        "SELECT id, name, path FROM spaces WHERE managed = 0 AND path != '@local' ORDER BY name",
+    )
+    .fetch_all(&mut *conn)
+    .await?;
     Ok(spaces
         .into_iter()
         .filter(|(_, _, path)| !Path::new(path).is_dir())

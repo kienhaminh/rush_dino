@@ -1,25 +1,11 @@
-//! A Space holds files, file chats and published Results. New Spaces have their own storage.
-//! Operators can also link an existing folder. Each file chat works within its Space.
-
+//! My Space indexes a desktop catalog and owns file chats and Results.
 mod bot_access;
 pub(crate) mod cursors;
 pub(crate) mod delivery_recovery;
 mod files;
-mod folders;
-mod git;
-
-pub(crate) use bot_access::ResultRequest;
-pub(crate) use git::{clone as git_clone, clone_name, git};
-
-/// Runs a hardened `git` command; its output when it succeeded.
-pub(crate) async fn git_run(command: tokio::process::Command) -> Option<Vec<u8>> {
-    git::run(command).await.ok().map(|output| output.stdout)
-}
 pub(crate) mod hybrid;
 pub(crate) mod kinds;
-mod legacy;
 pub(crate) mod local_jobs;
-mod reviews;
 pub(crate) mod safe_fs;
 mod store;
 mod turns;
@@ -29,11 +15,11 @@ use std::collections::HashMap;
 use chrono::{SecondsFormat, Utc};
 use rushdino_agent::{AgentRuntime, RunListFilter, RunState};
 
-pub(crate) use files::{clean_path, free_name, TreeEntry};
-pub(crate) use legacy::import_legacy_spaces;
+pub(crate) use bot_access::ResultRequest;
+pub(crate) use files::{clean_path, free_name};
 pub(crate) use store::{
-    insert_space, FileDetail, FileMessageRequest, NewResult, Presence, Space, SpaceResult,
-    SpaceStore, OPERATOR_EDITOR,
+    require_personal, FileDetail, FileMessageRequest, NewResult, Presence, Space, SpaceResult,
+    SpaceStore, PERSONAL_SPACE_ID,
 };
 
 pub(crate) fn now_iso() -> String {
