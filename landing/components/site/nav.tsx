@@ -1,5 +1,5 @@
 import Image from "next/image";
-import { GitHubMark, REPO_URL } from "./links";
+import { DOCS_URL, ExternalArrow, GitHubMark, REPO_URL } from "./links";
 import { ThemeToggle } from "./theme";
 
 const LINKS = [
@@ -27,6 +27,15 @@ export function Nav() {
               {link.label}
             </a>
           ))}
+          <a
+            href={DOCS_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1 rounded-[8px] px-3 py-1.5 text-[14px] text-fg-muted transition-colors hover:bg-tonal hover:text-fg"
+          >
+            Docs
+            <ExternalArrow className="opacity-70" />
+          </a>
         </nav>
         <span className="flex-1 md:hidden" />
         <ThemeToggle />

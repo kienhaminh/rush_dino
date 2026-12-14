@@ -1,6 +1,6 @@
 import Image from "next/image";
 import type { CSSProperties } from "react";
-import { DownloadSoon, GitHubButton, LICENSE_URL, RELEASES_URL, REPO_URL } from "./links";
+import { DOCS_URL, DownloadSoon, ExternalArrow, GitHubButton, LICENSE_URL, RELEASES_URL, REPO_URL } from "./links";
 import { BotAvatar, type BotId } from "./team";
 
 /** The team circling Dino on the closing band: two rings turning opposite ways. */
@@ -65,7 +65,7 @@ export function Closing() {
           Host your own AI team.
         </h2>
         <p data-reveal className="mx-auto mt-5 max-w-[32rem] text-[1.0625rem] leading-[1.6] text-white/65" style={{ "--delay": "80ms" } as CSSProperties}>
-          RushDino is free and open source. The Mac app is coming soon; follow along on GitHub to hear when it&apos;s out.
+          RushDino is free and open source. Download the Mac app from GitHub Releases or self-host the server on your own machine.
         </p>
         <div data-reveal className="mt-9 flex flex-wrap items-center justify-center gap-3" style={{ "--delay": "160ms" } as CSSProperties}>
           <GitHubButton />
@@ -84,6 +84,10 @@ export function Footer() {
           <Image src="/app-icon.png" alt="" width={20} height={20} className="size-5" />
           RushDino
         </span>
+        <a href={DOCS_URL} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 transition-colors hover:text-fg">
+          Docs
+          <ExternalArrow className="opacity-70" />
+        </a>
         <a href={REPO_URL} className="transition-colors hover:text-fg">
           GitHub
         </a>

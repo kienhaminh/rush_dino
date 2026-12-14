@@ -12,9 +12,9 @@
 
 ## Project conventions
 
-- For product changes, consult the relevant [feature rules](docs/index.md), [architecture](docs/architecture.md) and [glossary](docs/glossary.md). Update the matching rules when behavior changes.
+- For product changes, consult the [user documentation](https://docs.rushdino.app) and update [landing/content/docs/](landing/content/docs/) when user-facing behavior changes.
 - For desktop UI, follow [the design system](DESIGN_RULES.md). Run desktop Cargo commands from `crates/desktop/`.
-- For model changes, check [model selection](docs/features/models.md) and [prompt assembly](docs/features/context.md). Keep provider settings out of shared prompts. Preserve operator instructions, tool contracts and required output formats.
+- For model changes, keep provider settings out of shared prompts and preserve operator instructions, tool contracts and required output formats.
 - When changing prompts, tool guidance or injected context, cross-check the Context Manager (`TurnContext::prepare` in [bootstrap.rs](crates/agent/src/engine/bootstrap.rs)). Keep each rule in one place. Inspect the assembled requests for Main and affected peers. Check that instructions appear once, agree with each other and keep the cache prefix stable across turns.
 
 ## Verification

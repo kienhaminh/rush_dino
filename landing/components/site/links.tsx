@@ -1,6 +1,28 @@
 export const REPO_URL = "https://github.com/kienhaminh/rush_dino";
 export const LICENSE_URL = `${REPO_URL}/blob/main/LICENSE`;
 export const RELEASES_URL = `${REPO_URL}/releases`;
+export const DOCS_URL = "https://docs.rushdino.app";
+
+/** Small external-link arrow (Lucide arrow-up-right). */
+export function ExternalArrow({ className }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      width={13}
+      height={13}
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={2}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden
+      className={className}
+    >
+      <path d="M7 7h10v10" />
+      <path d="M7 17 17 7" />
+    </svg>
+  );
+}
 
 /** GitHub's mark (Primer Octicons mark-github-24, MIT). */
 export function GitHubMark({ className }: { className?: string }) {
@@ -24,21 +46,30 @@ export function GitHubButton({ className }: { className?: string }) {
   );
 }
 
-/** The Mac download isn't published yet, so the control says so and does nothing. `dark` sits on the closing band. */
+/** Secondary action: links to Desktop releases on GitHub. `dark` sits on the closing band. */
 export function DownloadSoon({ tone }: { tone?: "dark" }) {
   const dark = tone === "dark";
   return (
-    <span
-      aria-disabled
-      title="The Mac app isn't released yet"
-      className={`inline-flex h-11 cursor-default items-center gap-2.5 rounded-[10px] pr-2 pl-4 text-[15px] font-semibold ${dark ? "bg-white/10 text-white/75" : "bg-tonal text-fg-muted"}`}
+    <a
+      href={RELEASES_URL}
+      className={`inline-flex h-11 items-center gap-2 rounded-[10px] px-4 text-[15px] font-semibold transition-colors duration-150 ${dark ? "bg-white/12 text-white hover:bg-white/20" : "bg-tonal text-fg hover:bg-tonal-hover"}`}
     >
-      Download for Mac
-      <span
-        className={`rounded-[6px] px-2 py-1 text-[12px] font-semibold ${dark ? "bg-[#5B5BD6]/30 text-[#C3C8FF]" : "bg-accent-surface text-accent-text"}`}
+      <svg
+        viewBox="0 0 24 24"
+        width={17}
+        height={17}
+        fill="none"
+        stroke="currentColor"
+        strokeWidth={2}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        aria-hidden
       >
-        Coming soon
-      </span>
-    </span>
+        <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+        <polyline points="7 10 12 15 17 10" />
+        <line x1="12" x2="12" y1="15" y2="3" />
+      </svg>
+      Download for Mac
+    </a>
   );
 }
