@@ -1020,6 +1020,22 @@ fn scenes() -> Vec<Scene> {
             setup_settings_providers_error,
             false,
         ),
+        // Every supported CLI shows: two not installed yet, with Install and the command.
+        scene(
+            "settings_providers_not_installed",
+            setup_settings_providers_not_installed,
+            false,
+        ),
+        scene(
+            "settings_providers_installing",
+            setup_settings_providers_installing,
+            false,
+        ),
+        scene(
+            "settings_providers_install_failed",
+            setup_settings_providers_install_failed,
+            false,
+        ),
         scene(
             "settings_server_devmode",
             setup_settings_server_devmode,
@@ -2902,6 +2918,25 @@ fn setup_hosted_providers(state: &mut AppState) {
     setup_hosted_server(state);
     state.subscriptions.clear();
     state.active_settings_section = SettingsSectionKind::Providers;
+    // The server's machine has only Codex, signed in.
+    let clis = clis_not_installed()
+        .into_iter()
+        .map(|mut cli| {
+            if cli.id == "antigravity" {
+                cli.installed = false;
+                cli.path = None;
+                cli.version = None;
+                cli.auth_state = "not_installed".to_owned();
+                cli.install_command =
+                    Some("curl -fsSL https://antigravity.google/cli/install.sh | bash".to_owned());
+            }
+            cli
+        })
+        .collect();
+    settings_snapshot::set(Some(SettingsFixture {
+        cli_providers: Some(Ok(clis)),
+        ..Default::default()
+    }));
 }
 
 fn move_servers(state: &mut AppState) -> Vec<TransferServer> {
@@ -3107,6 +3142,7 @@ fn cli_providers_fixture() -> Vec<CliProviderStatus> {
             account: Some("ChatGPT".to_owned()),
             plan: None,
             login_command: "codex login".to_owned(),
+            install_command: None,
             note: None,
             models: vec![model("gpt-6.2-sol"), model("gpt-6.2-astra")],
             observed_at: "2026-12-03T06:00:00Z".to_owned(),
@@ -3123,6 +3159,7 @@ fn cli_providers_fixture() -> Vec<CliProviderStatus> {
             account: Some("operator@example.com".to_owned()),
             plan: Some("Max (5x)".to_owned()),
             login_command: "claude auth login".to_owned(),
+            install_command: None,
             note: None,
             models: vec![model("claude-opus-5-5")],
             observed_at: "2026-12-03T06:00:00Z".to_owned(),
@@ -3139,6 +3176,7 @@ fn cli_providers_fixture() -> Vec<CliProviderStatus> {
             account: None,
             plan: None,
             login_command: "agy".to_owned(),
+            install_command: None,
             note: None,
             models: (0..20)
                 .map(|i| model(&format!("gemini-model-{i}")))
@@ -3157,6 +3195,7 @@ fn cli_providers_fixture() -> Vec<CliProviderStatus> {
             account: None,
             plan: None,
             login_command: "opencode auth login".to_owned(),
+            install_command: None,
             note: None,
             models: Vec::new(),
             observed_at: "2026-12-03T06:00:00Z".to_owned(),
@@ -3871,6 +3910,60 @@ fn setup_settings_providers_error(state: &mut AppState) {
     state.active_settings_section = SettingsSectionKind::Providers;
     settings_snapshot::set(Some(SettingsFixture {
         cli_providers: Some(Err("Server returned HTTP 502".to_owned())),
+        ..Default::default()
+    }));
+}
+
+/// The CLI fixture with Claude Code and OpenCode not installed yet.
+fn clis_not_installed() -> Vec<CliProviderStatus> {
+    cli_providers_fixture()
+        .into_iter()
+        .map(|mut cli| {
+            let script = match cli.id.as_str() {
+                "claude" => Some("curl -fsSL https://claude.ai/install.sh | bash"),
+                "opencode" => Some("curl -fsSL https://opencode.ai/install | bash"),
+                _ => None,
+            };
+            if let Some(script) = script {
+                cli.installed = false;
+                cli.path = None;
+                cli.version = None;
+                cli.account = None;
+                cli.plan = None;
+                cli.auth_state = "not_installed".to_owned();
+                cli.install_command = Some(script.to_owned());
+            }
+            cli
+        })
+        .collect()
+}
+
+fn setup_settings_providers_not_installed(state: &mut AppState) {
+    setup_settings_providers(state);
+    settings_snapshot::set(Some(SettingsFixture {
+        cli_providers: Some(Ok(clis_not_installed())),
+        ..Default::default()
+    }));
+}
+
+fn setup_settings_providers_installing(state: &mut AppState) {
+    setup_settings_providers(state);
+    settings_snapshot::set(Some(SettingsFixture {
+        cli_providers: Some(Ok(clis_not_installed())),
+        cli_install: Some(("claude", "running", "Running the installer")),
+        ..Default::default()
+    }));
+}
+
+fn setup_settings_providers_install_failed(state: &mut AppState) {
+    setup_settings_providers(state);
+    settings_snapshot::set(Some(SettingsFixture {
+        cli_providers: Some(Ok(clis_not_installed())),
+        cli_install: Some((
+            "opencode",
+            "failed",
+            "The installer stopped: curl: (6) Could not resolve host: opencode.ai",
+        )),
         ..Default::default()
     }));
 }

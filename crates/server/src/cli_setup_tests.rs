@@ -3,7 +3,8 @@
 //! - a pasted code never reaches the CLI, or one with a line break smuggles a second line in;
 //! - a cancelled or failed sign-in leaves its CLI running, or reads done;
 //! - an install that put its binary somewhere RushDino never looks reads done;
-//! - a second click starts a second sign-in for the same CLI.
+//! - a second click starts a second sign-in for the same CLI;
+//! - the command shown for installing by hand differs from the script Install runs.
 use std::{
     path::Path,
     sync::{
@@ -84,6 +85,20 @@ fn reads_the_page_and_code_out_of_a_colored_prompt() {
         None
     );
     assert_eq!(first_url("no link here"), None);
+}
+
+#[test]
+fn the_hand_install_command_runs_the_script_install_runs() {
+    for recipe in RECIPES {
+        let command = install_command(recipe.id);
+        if cfg!(windows) {
+            assert_eq!(command, None);
+            continue;
+        }
+        let (url, shell) = recipe.installer;
+        assert_eq!(command, Some(format!("curl -fsSL {url} | {shell}")));
+    }
+    assert_eq!(install_command("gh"), None);
 }
 
 #[tokio::test]

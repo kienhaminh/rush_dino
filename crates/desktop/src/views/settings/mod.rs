@@ -1,4 +1,5 @@
 mod app;
+mod cli_install;
 mod components;
 mod connectors;
 mod devices;
@@ -140,6 +141,8 @@ pub struct SettingsView {
     pub(crate) cli_providers: Option<Result<Vec<CliProviderStatus>, String>>,
     pub(crate) cli_providers_loading: bool,
     pub(crate) cli_providers_feedback: Option<(String, bool)>,
+    /// The CLI install running on the server, or the last one that failed.
+    pub(crate) cli_install: Option<cli_install::CliInstall>,
 
     // Providers -> API keys (a key's form opens as `connectors.panel`)
     pub(crate) credential_inputs: HashMap<String, Entity<InputState>>,
@@ -258,6 +261,7 @@ impl SettingsView {
             cli_providers: None,
             cli_providers_loading: false,
             cli_providers_feedback: None,
+            cli_install: None,
             credential_inputs,
             pending_clear_credential_inputs: Vec::new(),
             dialog_open: false,
@@ -322,6 +326,15 @@ impl SettingsView {
             if let Some(clis) = fixture.cli_providers {
                 view.cli_providers = Some(clis);
             }
+            view.cli_install =
+                fixture
+                    .cli_install
+                    .map(|(cli, state, message)| cli_install::CliInstall {
+                        id: "fixture".to_owned(),
+                        cli: cli.to_owned(),
+                        state: state.to_owned(),
+                        message: Some(message.to_owned()),
+                    });
             if let Some(credentials) = fixture.credentials {
                 view.credentials = Some(credentials);
             }
@@ -451,6 +464,7 @@ impl SettingsView {
         self.cli_providers = None;
         self.cli_providers_loading = false;
         self.cli_providers_feedback = None;
+        self.cli_install = None;
         self.saving_credentials = false;
         self.credentials_feedback = None;
         self.oauth_session = None;
@@ -511,15 +525,14 @@ impl SettingsView {
         }
     }
 
+    /// Looks for the coding agent CLIs where the server runs (this computer or the server's
+    /// machine) and reads usage again; a remote server's health too.
     fn refresh_models(&mut self, cx: &mut Context<Self>) {
         if self.app_state.read(cx).server_is_remote() {
-            self.app_state.update(cx, |state, cx| {
-                state.refresh_health(cx);
-                state.refresh_usage(cx);
-            });
-        } else {
-            self.refresh_cli_providers_and_usage(cx);
+            self.app_state
+                .update(cx, |state, cx| state.refresh_health(cx));
         }
+        self.refresh_cli_providers_and_usage(cx);
     }
 
     pub(crate) fn refresh_cli_providers_and_usage(&mut self, cx: &mut Context<Self>) {
@@ -543,7 +556,10 @@ impl SettingsView {
                 }
                 view.cli_providers_loading = false;
                 match res {
-                    Ok(clis) => view.cli_providers = Some(Ok(clis)),
+                    Ok(clis) => {
+                        view.cli_providers = Some(Ok(clis));
+                        view.settle_cli_install();
+                    }
                     Err(err) if matches!(view.cli_providers, Some(Ok(_))) => {
                         view.cli_providers_feedback = Some((err.message, true));
                     }

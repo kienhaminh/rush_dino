@@ -290,6 +290,7 @@ fn cli(id: &str, auth_state: &str, plan: Option<&str>) -> CliProviderStatus {
         account: Some("op@example.com".to_owned()),
         plan: plan.map(str::to_owned),
         login_command: format!("{id} login"),
+        install_command: None,
         note: None,
         models: vec![CliModelEntry {
             id: "m1".to_owned(),
@@ -334,11 +335,11 @@ fn subscriptions_and_clis_stay_apart() {
     // Only the sign-in RushDino holds is a subscription, named for the account.
     assert_eq!(names(&rows.subscriptions), ["ChatGPT"]);
     assert!(rows.subscriptions[0].cli.is_none());
-    // Each CLI found is its own row under its own name, with only its own reading; one not
-    // installed is offered under Add instead.
+    // Every supported CLI is its own row under its own name, with only its own reading,
+    // installed or not.
     assert_eq!(
         names(&rows.clis),
-        ["codex CLI", "antigravity CLI", "opencode CLI"]
+        ["codex CLI", "antigravity CLI", "opencode CLI", "claude CLI"]
     );
     assert!(
         rows.clis[0].sub.is_none(),
@@ -387,19 +388,19 @@ fn a_row_says_it_is_ready_with_its_plan_or_what_it_needs() {
     let rows = accounts(&subs, &clis, &[]);
     // The CLI's own plan name reads better than the plan's code.
     assert_eq!(
-        account_status(&rows.clis[0], false),
+        account_status(&rows.clis[0], false, false),
         (DotTone::Ok, "Ready", Some("Max (5x)".to_owned()))
     );
     // The CLI's version is a Developer mode detail.
     assert_eq!(
-        account_status(&rows.clis[0], true).2.as_deref(),
+        account_status(&rows.clis[0], true, false).2.as_deref(),
         Some("Max (5x) · 1.0.0")
     );
 
     let subs = [plan("codex", "openai", "stale")];
     let rows = accounts(&subs, &[], &[]);
     assert_eq!(
-        account_status(&rows.subscriptions[0], false),
+        account_status(&rows.subscriptions[0], false, false),
         (
             DotTone::Ok,
             "Ready",
@@ -412,15 +413,15 @@ fn a_row_says_it_is_ready_with_its_plan_or_what_it_needs() {
     let clis = [cli("codex", "ready", None)];
     let rows = accounts(&subs, &clis, &[]);
     assert_eq!(
-        account_status(&rows.subscriptions[0], false),
+        account_status(&rows.subscriptions[0], false, false),
         (DotTone::Attention, "Sign in required", None)
     );
-    assert_eq!(account_status(&rows.clis[0], false).1, "Ready");
+    assert_eq!(account_status(&rows.clis[0], false, false).1, "Ready");
 
     let clis = [cli("opencode", "needs_login", None)];
     let rows = accounts(&[], &clis, &[]);
     assert_eq!(
-        account_status(&rows.clis[0], false),
+        account_status(&rows.clis[0], false, false),
         (
             DotTone::Attention,
             "Sign in required",
@@ -433,7 +434,7 @@ fn a_row_says_it_is_ready_with_its_plan_or_what_it_needs() {
     let clis = [failed];
     let rows = accounts(&[], &clis, &[]);
     assert_eq!(
-        account_status(&rows.clis[0], false),
+        account_status(&rows.clis[0], false, false),
         (
             DotTone::Bad,
             "Check failed",
@@ -441,10 +442,34 @@ fn a_row_says_it_is_ready_with_its_plan_or_what_it_needs() {
         )
     );
 
+    // Not installed: Install and its command carry the how-to; without a command (a Windows
+    // server) the row says where to install it.
+    let mut missing = cli("claude", "not_installed", None);
+    missing.install_command = Some("curl -fsSL https://claude.ai/install.sh | bash".to_owned());
+    let clis = [missing.clone()];
+    let rows = accounts(&[], &clis, &[]);
+    assert_eq!(
+        account_status(&rows.clis[0], false, false),
+        (DotTone::Idle, "Not installed", None)
+    );
+    missing.install_command = None;
+    let clis = [missing];
+    let rows = accounts(&[], &clis, &[]);
+    assert_eq!(
+        account_status(&rows.clis[0], false, true).2.as_deref(),
+        Some("Install `claude` in a terminal on the server")
+    );
+    let clis = [cli("codex", "needs_login", None)];
+    let rows = accounts(&[], &clis, &[]);
+    assert_eq!(
+        account_status(&rows.clis[0], false, true).2.as_deref(),
+        Some("Run `codex login` in a terminal on the server")
+    );
+
     let rows = accounts(&[], &[], &["vercel_api_key"]);
     assert_eq!(rows.keys[0].name, "Vercel AI Gateway");
     assert_eq!(
-        account_status(&rows.keys[0], false),
+        account_status(&rows.keys[0], false, false),
         (DotTone::Ok, "Ready", Some("API key".to_owned()))
     );
 }
@@ -791,4 +816,40 @@ fn package_options_read_full_access_or_what_their_label_adds() {
         option_title("GitHub", "Read-only GitHub"),
         "Read-only GitHub"
     );
+}
+
+#[test]
+fn an_install_speaks_for_its_row_until_the_cli_is_found() {
+    use super::cli_install::{CliInstall, install_status};
+    let install = |state: &str, message: Option<&str>| CliInstall {
+        id: "setup-1".to_owned(),
+        cli: "claude".to_owned(),
+        state: state.to_owned(),
+        message: message.map(str::to_owned),
+    };
+    assert_eq!(
+        install_status(&install("running", Some("Running the installer"))),
+        Some((
+            DotTone::Live,
+            "Installing",
+            Some("Running the installer".to_owned())
+        ))
+    );
+    // Done waits for the next look at the CLIs instead of flashing "Not installed".
+    assert_eq!(
+        install_status(&install("done", None)).map(|(tone, label, _)| (tone, label)),
+        Some((DotTone::Live, "Installing"))
+    );
+    assert!(install("done", None).busy());
+    let failed = install_status(&install(
+        "failed",
+        Some("Could not download the installer from https://claude.ai/install.sh: timed out"),
+    ))
+    .expect("a failure shows");
+    assert_eq!((failed.0, failed.1), (DotTone::Bad, "Install failed"));
+    assert!(
+        !failed.2.unwrap_or_default().contains("https://"),
+        "the reason reads without the address"
+    );
+    assert_eq!(install_status(&install("cancelled", None)), None);
 }

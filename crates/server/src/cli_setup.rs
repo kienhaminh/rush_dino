@@ -101,6 +101,16 @@ pub fn recipe(id: &str) -> Result<&'static CliRecipe> {
         .ok_or_else(|| AppError::NotFound(format!("No coding agent CLI named {id}")))
 }
 
+/// The command a person runs in a terminal to install the CLI `id` by hand: the same vendor
+/// script the server's Install runs. None on Windows, where the server installs nothing.
+pub fn install_command(id: &str) -> Option<String> {
+    if cfg!(windows) {
+        return None;
+    }
+    let (url, shell) = recipe(id).ok()?.installer;
+    Some(format!("curl -fsSL {url} | {shell}"))
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SetupKind {

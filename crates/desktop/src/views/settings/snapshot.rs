@@ -29,6 +29,8 @@ pub struct SettingsFixture {
     pub server_auth: Option<ServerAuth>,
     /// Seeded `/api/providers/clis` result for `capture_ui`.
     pub cli_providers: Option<Result<Vec<CliProviderStatus>, String>>,
+    /// A CLI install: the CLI's id, `running` or `failed`, and the server's message.
+    pub cli_install: Option<(&'static str, &'static str, &'static str)>,
     /// Seeded `/api/credentials` body (secrets masked) for `capture_ui`.
     pub credentials: Option<Value>,
     /// Seeded `/api/providers` profiles, which hold the model keys.

@@ -68,6 +68,10 @@ pub struct CliProviderStatus {
     pub account: Option<String>,
     pub plan: Option<String>,
     pub login_command: String,
+    /// The vendor's official install command, the one `POST /api/providers/clis/:cli/install`
+    /// runs; none where the server cannot install it (Windows).
+    #[serde(default)]
+    pub install_command: Option<String>,
     pub note: Option<String>,
     pub models: Vec<CliModelEntry>,
     pub observed_at: String,
@@ -307,6 +311,7 @@ fn base_status(
         account: None,
         plan: None,
         login_command: login_command.to_owned(),
+        install_command: crate::cli_setup::install_command(id),
         note: None,
         models: Vec::new(),
         observed_at: Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true),
