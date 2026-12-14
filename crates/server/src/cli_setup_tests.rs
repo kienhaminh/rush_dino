@@ -111,6 +111,20 @@ fn every_cli_links_a_guide_page() {
     assert_eq!(install_guide("gh"), None);
 }
 
+#[test]
+fn only_clis_with_a_sign_in_recipe_sign_in_from_the_app() {
+    for recipe in RECIPES {
+        assert_eq!(
+            signs_in_from_app(recipe.id),
+            recipe.sign_in.is_some(),
+            "{}",
+            recipe.id
+        );
+    }
+    assert!(signs_in_from_app("codex") && signs_in_from_app("claude"));
+    assert!(!signs_in_from_app("opencode") && !signs_in_from_app("gh"));
+}
+
 #[tokio::test]
 async fn a_device_code_sign_in_shows_the_page_and_code_then_finishes() {
     let dir = tempfile::tempdir().expect("tempdir");

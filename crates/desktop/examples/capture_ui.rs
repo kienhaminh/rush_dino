@@ -30,9 +30,10 @@ use rushdino_desktop::models::brain::{
 };
 use rushdino_desktop::models::{
     AgentMood, AgentSummary, AvailableModel, BotTask, BotTelegramStatus, ChatMessage, ChatRole,
-    CliModelEntry, CliProviderStatus, ConversationRun, ConversationState, ConversationSummary,
-    HealthResponse, InputRequest, LocalCliSummary, ProviderProfileSummary, QuotaCredits,
-    QuotaWindow, SubscriptionMetrics, SystemCapabilitiesResponse, TeamMessage, ToolCall,
+    CliModelEntry, CliProviderStatus, CliSignInSession, ConversationRun, ConversationState,
+    ConversationSummary, HealthResponse, InputRequest, LocalCliSummary, ProviderProfileSummary,
+    QuotaCredits, QuotaWindow, SubscriptionMetrics, SystemCapabilitiesResponse, TeamMessage,
+    ToolCall,
 };
 use rushdino_desktop::shell::RootShell;
 use rushdino_desktop::state::{
@@ -1035,6 +1036,23 @@ fn scenes() -> Vec<Scene> {
         scene(
             "settings_providers_cli_sign_in",
             setup_settings_providers_cli_sign_in,
+            false,
+        ),
+        // Codex and Claude Code sign in from the app: before it starts, Codex's code to type,
+        // and the field for Claude Code's code.
+        scene(
+            "settings_providers_cli_app_sign_in",
+            setup_settings_providers_cli_app_sign_in,
+            false,
+        ),
+        scene(
+            "settings_providers_cli_device_code",
+            setup_settings_providers_cli_device_code,
+            false,
+        ),
+        scene(
+            "settings_providers_cli_paste_code",
+            setup_settings_providers_cli_paste_code,
             false,
         ),
         scene(
@@ -3155,6 +3173,7 @@ fn cli_providers_fixture() -> Vec<CliProviderStatus> {
             login_command: "codex login".to_owned(),
             install_command: None,
             install_guide: None,
+            sign_in_from_app: false,
             note: None,
             models: vec![model("gpt-6.2-sol"), model("gpt-6.2-astra")],
             observed_at: "2026-12-03T06:00:00Z".to_owned(),
@@ -3173,6 +3192,7 @@ fn cli_providers_fixture() -> Vec<CliProviderStatus> {
             login_command: "claude auth login".to_owned(),
             install_command: None,
             install_guide: None,
+            sign_in_from_app: false,
             note: None,
             models: vec![model("claude-opus-5-5")],
             observed_at: "2026-12-03T06:00:00Z".to_owned(),
@@ -3191,6 +3211,7 @@ fn cli_providers_fixture() -> Vec<CliProviderStatus> {
             login_command: "agy".to_owned(),
             install_command: None,
             install_guide: None,
+            sign_in_from_app: false,
             note: None,
             models: (0..20)
                 .map(|i| model(&format!("gemini-model-{i}")))
@@ -3211,6 +3232,7 @@ fn cli_providers_fixture() -> Vec<CliProviderStatus> {
             login_command: "opencode auth login".to_owned(),
             install_command: None,
             install_guide: None,
+            sign_in_from_app: false,
             note: None,
             models: Vec::new(),
             observed_at: "2026-12-03T06:00:00Z".to_owned(),
@@ -3978,6 +4000,80 @@ fn setup_settings_providers_install_confirm(state: &mut AppState) {
     settings_snapshot::set(Some(SettingsFixture {
         cli_providers: Some(Ok(clis_not_installed())),
         cli_dialog: Some(("claude", true)),
+        ..Default::default()
+    }));
+}
+
+/// Codex and Claude Code signed out; the server runs their sign-ins itself.
+fn clis_signed_out() -> Vec<CliProviderStatus> {
+    cli_providers_fixture()
+        .into_iter()
+        .map(|mut cli| {
+            if matches!(cli.id.as_str(), "codex" | "claude") {
+                cli.auth_state = "needs_login".to_owned();
+                cli.account = None;
+                cli.plan = None;
+                cli.sign_in_from_app = true;
+                cli.install_guide = Some(
+                    if cli.id == "codex" {
+                        "https://developers.openai.com/codex/cli"
+                    } else {
+                        "https://code.claude.com/docs/en/setup"
+                    }
+                    .to_owned(),
+                );
+            }
+            cli
+        })
+        .collect()
+}
+
+fn cli_sign_in_session(cli: &str) -> CliSignInSession {
+    CliSignInSession {
+        id: format!("{cli}-sign-in"),
+        cli: cli.to_owned(),
+        state: "waiting".to_owned(),
+        url: None,
+        code: None,
+        asks_for_code: false,
+        message: None,
+    }
+}
+
+/// Sign in to Claude Code, before it starts: what it does, and the command to run by hand.
+fn setup_settings_providers_cli_app_sign_in(state: &mut AppState) {
+    setup_settings_providers(state);
+    settings_snapshot::set(Some(SettingsFixture {
+        cli_providers: Some(Ok(clis_signed_out())),
+        cli_dialog: Some(("claude", false)),
+        ..Default::default()
+    }));
+}
+
+/// Codex's sign-in waiting: the page to open and the code to type there.
+fn setup_settings_providers_cli_device_code(state: &mut AppState) {
+    setup_settings_providers(state);
+    let mut session = cli_sign_in_session("codex");
+    session.url = Some("https://auth.openai.com/codex/device".to_owned());
+    session.code = Some("WXYZ-1234".to_owned());
+    settings_snapshot::set(Some(SettingsFixture {
+        cli_providers: Some(Ok(clis_signed_out())),
+        cli_dialog: Some(("codex", false)),
+        cli_sign_in: Some(session),
+        ..Default::default()
+    }));
+}
+
+/// Claude Code's sign-in waiting for the code its page gives back.
+fn setup_settings_providers_cli_paste_code(state: &mut AppState) {
+    setup_settings_providers(state);
+    let mut session = cli_sign_in_session("claude");
+    session.url = Some("https://claude.ai/oauth/authorize?code=true".to_owned());
+    session.asks_for_code = true;
+    settings_snapshot::set(Some(SettingsFixture {
+        cli_providers: Some(Ok(clis_signed_out())),
+        cli_dialog: Some(("claude", false)),
+        cli_sign_in: Some(session),
         ..Default::default()
     }));
 }

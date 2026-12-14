@@ -238,6 +238,7 @@ impl SettingsView {
         self.sandbox.confirm_undo = None;
         self.cli_dialog = None;
         self.cli_command_copied = false;
+        self.stop_cli_sign_in(cx);
         if self.move_data.as_ref().is_some_and(|data| !data.background) {
             self.close_move_data(cx);
         }
@@ -286,7 +287,13 @@ impl SettingsView {
             Some(SettingsDialog::Edit(name)) => self.save_server_edit(name, false, cx),
             Some(SettingsDialog::Client { .. }) => self.save_client_and_sign_in(window, cx),
             Some(SettingsDialog::CliInstall(id)) => self.confirm_cli_install(id, cx),
-            Some(SettingsDialog::CliSignIn(_)) => self.check_cli_sign_in(cx),
+            Some(SettingsDialog::CliSignIn(id)) => {
+                if self.signs_in_from_app(&id) {
+                    self.cli_sign_in_main(id, window, cx);
+                } else {
+                    self.check_cli_sign_in(cx);
+                }
+            }
             // Enter never removes: only the red button does.
             Some(
                 SettingsDialog::MoveData | SettingsDialog::Remove(_) | SettingsDialog::UndoRun(_),
@@ -322,6 +329,9 @@ impl SettingsView {
             SettingsDialog::Remove(name) => self.remove_parts(&name, &rush, cx)?,
             SettingsDialog::UndoRun(id) => self.undo_run_parts(&id, &rush, cx)?,
             SettingsDialog::CliInstall(id) => self.cli_parts(&id, true, &rush, cx)?,
+            SettingsDialog::CliSignIn(id) if self.signs_in_from_app(&id) => {
+                self.cli_sign_in_parts(&id, &rush, cx)?
+            }
             SettingsDialog::CliSignIn(id) => self.cli_parts(&id, false, &rush, cx)?,
             SettingsDialog::MoveData => {
                 let (body, footer, running) =
@@ -764,6 +774,225 @@ impl SettingsView {
     fn check_cli_sign_in(&mut self, cx: &mut Context<Self>) {
         self.cli_dialog = None;
         self.refresh_cli_providers_and_usage(cx);
+    }
+
+    /// Whether the server runs `id`'s sign-in itself and hands back the page to open.
+    fn signs_in_from_app(&self, id: &str) -> bool {
+        matches!(&self.cli_providers, Some(Ok(clis))
+            if clis.iter().any(|cli| cli.id == id && cli.sign_in_from_app))
+    }
+
+    /// The sign-in dialog's main button: start the sign-in, hand back the page's code, or start
+    /// again after one that ended without a sign-in.
+    fn cli_sign_in_main(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
+        let waiting_for_code = self.cli_sign_in.as_ref().is_some_and(|run| {
+            run.running()
+                && run
+                    .session
+                    .as_ref()
+                    .is_some_and(|s| s.state == "waiting" && s.asks_for_code)
+        });
+        if waiting_for_code {
+            self.send_cli_sign_in_code(cx);
+        } else if !self
+            .cli_sign_in
+            .as_ref()
+            .is_some_and(super::cli_install::CliSignIn::running)
+        {
+            self.start_cli_sign_in(id, window, cx);
+        }
+    }
+
+    /// A CLI whose sign-in the server runs: what Sign in does and where; once it runs, the page
+    /// to open with the code to type there (Codex) or a field for the code it gives back
+    /// (Claude Code); and, before it starts or after it failed, the command to run by hand.
+    fn cli_sign_in_parts(
+        &mut self,
+        id: &str,
+        rush: &RushTheme,
+        cx: &mut Context<Self>,
+    ) -> Option<Parts> {
+        let cli = self
+            .cli_providers
+            .as_ref()?
+            .as_ref()
+            .ok()?
+            .iter()
+            .find(|cli| cli.id == id)?
+            .clone();
+        let place = if self.app_state.read(cx).server_is_remote() {
+            "on the server"
+        } else {
+            "on this computer"
+        };
+        let run = self.cli_sign_in.as_ref().filter(|run| run.cli == id);
+        let session = run.and_then(|run| run.session.as_ref());
+        let failure = run.and_then(|run| {
+            run.error
+                .clone()
+                .or_else(|| session.and_then(super::cli_install::sign_in_failure))
+        });
+        let running = run.is_some_and(super::cli_install::CliSignIn::running);
+        let waiting = running && session.is_some_and(|s| s.state == "waiting");
+        let busy = run.is_some_and(|run| run.busy);
+
+        let mut body = v_flex().w_full().gap_3();
+        if !waiting {
+            body = body.child(div().prose_size(TYPE_SECONDARY).child(format!(
+                "RushDino starts {name}'s own sign-in {place} and opens its sign-in page in your \
+                 browser. {name} keeps the sign-in; RushDino stores nothing.",
+                name = cli.name
+            )));
+        }
+        if let Some(session) = session.filter(|_| waiting) {
+            let page = session
+                .url
+                .clone()
+                .filter(|url| super::cli_install::openable_page(url));
+            if let Some(url) = page {
+                let host = super::cli_install::page_host(&url).unwrap_or_default();
+                body = body.child(
+                    h_flex()
+                        .w_full()
+                        .gap_2()
+                        .items_center()
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .prose_size(TYPE_SECONDARY)
+                                .child(format!("Sign in on {host} in your browser.")),
+                        )
+                        .child(
+                            ghost_button("dialog-cli-open-page")
+                                .label("Open page")
+                                .icon(IconName::ExternalLink)
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.app_state.update(cx, |s, _| s.open_external_url(&url));
+                                })),
+                        ),
+                );
+            }
+            if let Some(code) = session.code.clone() {
+                let copy_text = code.clone();
+                let copied = self.cli_command_copied;
+                let copy = crate::theme::action_icon(
+                    "dialog-cli-copy-code",
+                    if copied {
+                        gpui_kit_assets::IconName::Check
+                    } else {
+                        gpui_kit_assets::IconName::Copy
+                    },
+                    if copied {
+                        "Code copied"
+                    } else {
+                        "Copy the code"
+                    },
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(copy_text.clone()));
+                    this.cli_command_copied = true;
+                    cx.notify();
+                }));
+                body = body.child(form_field(
+                    "Code to type on that page",
+                    crate::theme::command_field(code, copy, rush),
+                    rush,
+                ));
+            }
+            if session.asks_for_code
+                && let Some(run) = run
+            {
+                body = body.child(form_field(
+                    "Code from that page",
+                    field_control(Input::new(&run.code_input)).disabled(busy),
+                    rush,
+                ));
+            }
+            body = body.child(note_line(
+                "The row turns Ready once the sign-in finishes.".to_owned(),
+                rush,
+            ));
+        } else if running {
+            body = body.child(note_line("Starting the sign-in…".to_owned(), rush));
+        }
+        if let Some(failure) = &failure {
+            body = body.child(error_line(failure, rush));
+        }
+        if !running {
+            let command = cli.login_command.clone();
+            let copied = self.cli_command_copied;
+            let copy_text = command.clone();
+            let copy = crate::theme::action_icon(
+                "dialog-cli-copy",
+                if copied {
+                    gpui_kit_assets::IconName::Check
+                } else {
+                    gpui_kit_assets::IconName::Copy
+                },
+                if copied {
+                    "Command copied"
+                } else {
+                    "Copy the command"
+                },
+            )
+            .on_click(cx.listener(move |this, _, _, cx| {
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string(copy_text.clone()));
+                this.cli_command_copied = true;
+                cx.notify();
+            }));
+            body = body.child(form_field(
+                "Or in a terminal",
+                v_flex()
+                    .w_full()
+                    .gap_1p5()
+                    .child(crate::theme::command_field(command, copy, rush))
+                    .child(note_line(
+                        format!("Run this in a terminal {place}, then check again."),
+                        rush,
+                    )),
+                rush,
+            ));
+        }
+
+        let typed = run.is_some_and(|run| !run.code_input.read(cx).value().trim().is_empty());
+        let step = super::cli_install::SignInStep::of(run, typed);
+        let (main, disabled) = (step.label(), !step.enabled());
+        let target = cli.id.clone();
+        let footer = h_flex()
+            .w_full()
+            .items_center()
+            .gap_2()
+            .children(cli.install_guide.clone().map(|url| {
+                ghost_button("dialog-cli-guide")
+                    .label("Sign-in guide")
+                    .icon(IconName::ExternalLink)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.app_state.update(cx, |s, _| s.open_external_url(&url));
+                    }))
+            }))
+            .child(div().flex_1())
+            .when(!running, |footer| {
+                footer.child(
+                    ghost_button("dialog-cli-check")
+                        .label("Check again")
+                        .on_click(cx.listener(|this, _, _, cx| this.check_cli_sign_in(cx))),
+                )
+            })
+            .child(self.cancel_button("dialog-cli-cancel", false, cx))
+            .child(
+                main_button("dialog-cli-main", main, disabled).on_click(cx.listener(
+                    move |this, _, window, cx| {
+                        this.cli_sign_in_main(target.clone(), window, cx);
+                    },
+                )),
+            );
+        Some(Parts {
+            title: dialog_title(logo(&cli.id, rush, cx), format!("Sign in to {}", cli.name)),
+            body: body.into_any_element(),
+            footer: footer.into_any_element(),
+            busy: false,
+        })
     }
 
     /// A coding CLI's install (`install`) or sign-in: what happens and where, the command to
